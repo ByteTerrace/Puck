@@ -15,15 +15,21 @@ namespace Puck.SignedDistance.Baking;
 /// the work, and a chunk of a forked phase holds items that each write their own slots, with whatever its partitions keep
 /// joined in item order.
 /// </summary>
-public sealed class SdfContourExtraction : IResumableWork, IDisposable {
+public sealed class SdfContourExtraction : IResumableWorkPhases, IDisposable {
     private readonly StrongBox<SdfContour?> m_contour;
+    // The phase the steps run (SdfSampledLattice's contour phases), read after each step.
+    private readonly Func<string?> m_phase;
     // The steps still to run, or null once they ended, failed or the run was disposed.
     private IEnumerator<bool>? m_steps;
 
-    internal SdfContourExtraction(StrongBox<SdfContour?> contour, IEnumerable<bool> steps) {
+    internal SdfContourExtraction(StrongBox<SdfContour?> contour, IEnumerable<bool> steps, Func<string?> phase) {
         m_contour = contour;
+        m_phase = phase;
         m_steps = steps.GetEnumerator();
     }
+
+    /// <inheritdoc/>
+    public string? LongestPhase { get; private set; }
 
     /// <summary>Gets whether the extraction has ended, so <see cref="Take"/> returns its contour.</summary>
     public bool Ended => ((m_steps is null) && (m_contour.Value is not null));
@@ -45,9 +51,16 @@ public sealed class SdfContourExtraction : IResumableWork, IDisposable {
             return true;
         }
 
+        var longest = 0L;
+
         try {
-            while (steps.MoveNext()) {
+            for (var started = System.Diagnostics.Stopwatch.GetTimestamp(); steps.MoveNext();) {
+                var now = System.Diagnostics.Stopwatch.GetTimestamp();
+
+                // The stretch since the last resume point is the phase's the steps now stand in.
+                if ((now - started) > longest) { (longest, LongestPhase) = ((now - started), m_phase()); }
                 if (budget.Spent) { return false; }
+                started = now;
             }
         } catch {
             Dispose();

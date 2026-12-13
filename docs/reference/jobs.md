@@ -378,17 +378,25 @@ stages, read on the jobs' clocks, sum to about a third of the process's CPU
 (500 s of 1,533 s), where they had summed to hundreds of thousands of
 seconds.
 
-The done line names the steps whose units held their worker past the bound
-and its grace (`over-bound-steps`, each with its count and longest unit, the
-five longest): on the 4070 a cold bake of the official world holds 8–9% of its
-units over the bound, most of them the contour's extraction, resumable work
-whose resume points lie too far apart (`SdfContourExtraction`, about 14,000
-units, the longest 430 ms; its vertex placement's chunks are not where, since
-steps sized by time left it as it was), and the longest the actions that run
-whole (the refinement's plan to 3.2 s, the split to 1.8 s, the surface's
-choice to 1.3 s). A unit that advanced resumable work is named by the work's
-type. The collapse reads its budget before every
-place it tries, since sixteen of its places could hold a unit for seconds.
+The done line names where units held their worker past the bound and its
+grace: a unit runs as segments (its step, each resumable work it advances,
+the continuation that runs once one ends), and an over-bound unit is counted
+under its longest segment, a work by its type and, where it names its phases
+(`IResumableWorkPhases`), the phase of its longest stretch between resume
+points. `over-bound-steps` lists the five that held a unit longest and
+`over-bound-most` the five that ran most units over, each with its count and
+longest unit. On the 4070 a cold bake of the official world holds 8–9% of its
+units over the bound. The longest are the actions that run whole: the
+refinement's plan to 3.1 s, the split to 1.8–2.5 s, the surface's choice to
+1.3 s, a stage's `Run` to 0.6 s and the contour's continuation to 0.5 s. Most
+are resumable work overshooting by tens of milliseconds: the refined
+contour's extraction (about 11,000–12,000 units, to 46 ms; not in its vertex
+placement's chunks, which steps sized by time left as they were),
+`SdfLatticeSteps` (about 3,200, to 57 ms), `BoundsDescent` (about 2,500, to
+57 ms), `CompleteFrom`'s continuation (about 1,500, to 185 ms) and the
+diagonals (about 1,400, to 33 ms). The collapse reads its budget before
+every place it tries, since sixteen of its places could hold a unit for
+seconds.
 Its known limits: the actions still one unit each, measured above or below
 a second (the refinement plan, `RefineNear` to 2.8 s, `RefinePlanned` to
 0.95 s, the split stage's `SdfContour.Finished` and material decision, a

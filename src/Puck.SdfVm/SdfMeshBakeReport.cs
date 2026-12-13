@@ -530,10 +530,13 @@ internal static class SdfMeshBakeReport {
             lock (m_overrunGate) {
                 if (m_overBoundSteps.Count == 0) { return string.Empty; }
 
-                var worst = m_overBoundSteps.OrderByDescending(keySelector: static pair => pair.Value.Longest).Take(count: 5)
-                    .Select(selector: static pair => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Key}:{pair.Value.Count}/{((pair.Value.Longest * 1000d) / Stopwatch.Frequency):0.0}ms"));
+                static string Describe(KeyValuePair<string, (long Count, long Longest)> pair) =>
+                    string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Key}:{pair.Value.Count}/{((pair.Value.Longest * 1000d) / Stopwatch.Frequency):0.0}ms");
 
-                return $" over-bound-steps=[{string.Join(separator: ',', values: worst)}]";
+                var longest = m_overBoundSteps.OrderByDescending(keySelector: static pair => pair.Value.Longest).Take(count: 5).Select(selector: Describe);
+                var most = m_overBoundSteps.OrderByDescending(keySelector: static pair => pair.Value.Count).Take(count: 5).Select(selector: Describe);
+
+                return $" over-bound-steps=[{string.Join(separator: ',', values: longest)}] over-bound-most=[{string.Join(separator: ',', values: most)}]";
             }
         }
         // The contours' crossings, the bytes each held past what its group held before it, summed, and the contour that held

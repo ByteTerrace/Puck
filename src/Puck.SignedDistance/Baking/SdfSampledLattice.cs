@@ -2892,15 +2892,21 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private IEnumerable<bool> PrepareCrossingsSteps(Func<bool>? helpersIdle) {
         if (m_nearPending) { throw new InvalidOperationException(message: "The lattice's second round of fine samples is still to choose (RefineNear)."); }
         if (m_crossingsPrepared) { yield break; }
+        m_contourPhase = "size-signs";
         SizeSigns();
         yield return false;
+        m_contourPhase = "mark-cells";
         foreach (var _ in MarkCellsSteps()) { yield return false; }
         yield return false;
+        m_contourPhase = "close-sheets";
         foreach (var _ in CloseSheetsSteps()) { yield return false; }
         yield return false;
+        m_contourPhase = "sign-blocks";
         foreach (var _ in MarkSignBlocksSteps()) { yield return false; }
         yield return false;
+        m_contourPhase = "prime-signs";
         foreach (var _ in PrimeSignsSteps(helpersIdle: helpersIdle)) { yield return false; }
+        m_contourPhase = "crossing-edges";
         foreach (var _ in CrossingEdgesSteps()) { yield return false; }
         m_crossingsPrepared = true;
     }
@@ -4426,8 +4432,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public SdfContourExtraction BeginContour(RentedScope? products = null, Func<bool>? helpersIdle = null, SdfRefinementMap? diagnostic = null) {
         var contour = new StrongBox<SdfContour?>();
 
-        return new SdfContourExtraction(contour: contour, steps: ContourSteps(contour: contour, diagnostic: diagnostic, helpersIdle: helpersIdle, products: products));
+        return new SdfContourExtraction(contour: contour, phase: () => m_contourPhase, steps: ContourSteps(contour: contour, diagnostic: diagnostic, helpersIdle: helpersIdle, products: products));
     }
+    // The phase of its contour the lattice's steps run, for a run that names where its longest stretch fell
+    // (SdfContourExtraction.LongestPhase); a diagnostic the contour never reads.
+    private string? m_contourPhase;
 
     // The quads the materials pass reads before a resume point, a lookup or two each.
     private const int ResumeQuads = 1024;
@@ -4443,11 +4452,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             ? SdfDualContouring.ExtractRefined(extracted: extracted, helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this))
             : SdfDualContouring.Extract(extracted: extracted, helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this)));
 
+        m_contourPhase = ((m_factors != SdfLatticeAxes.One) ? "extract-refined" : "extract");
         foreach (var _ in extraction) { yield return false; }
 
         var surface = extracted.Value!;
         var materials = RentedScope.Allocate<int>(products, surface.QuadCount);
 
+        m_contourPhase = "materials";
         for (var start = 0; (start < materials.Length); start += ResumeQuads) {
             var end = Math.Min(val1: materials.Length, val2: (start + ResumeQuads));
 
@@ -4461,6 +4472,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var positions = surface.Positions;
         var kept = new StrongBox<(Memory<int> Quads, Memory<int> Materials, Memory<sbyte> Axes)>();
 
+        m_contourPhase = "specks";
         foreach (var _ in WithoutSpecks(axes: surface.QuadAxes, diagnostic: diagnostic, kept: kept, materials: materials, positions: positions, products: products, quads: surface.Quads)) { yield return false; }
 
         var (quads, keptMaterials, axes) = kept.Value;
@@ -4478,6 +4490,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             Solved = surface.Solved,
         };
 
+        m_contourPhase = "diagonals";
         foreach (var _ in DiagonalSteps(allocator: m_allocator, contour: built, helpersIdle: helpersIdle, welded: false, workspace: m_observer)) { yield return false; }
 
         contour.Value = built;

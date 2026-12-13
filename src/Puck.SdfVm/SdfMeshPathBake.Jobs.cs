@@ -153,6 +153,7 @@ public sealed partial class SdfMeshPathBake {
             if (StageJob.Carry(dropped: dropped, next: () => Advance(dropped: dropped, then: then, work: work))) { return; }
             while (!work.Advance(budget: WorkBudget.Unbounded)) { }
         }
+        StageJob.Continuing(then: then);
         then();
     }
 
@@ -363,13 +364,45 @@ public sealed partial class SdfMeshPathBake {
         private static string StepName(Action step) =>
             StepNames.GetValue(key: step.Method, derive: static method => $"{method.DeclaringType?.DeclaringType?.Name ?? method.DeclaringType?.Name}.{method.Name}");
         private static readonly CodeDerivedTable<System.Reflection.MethodInfo, string> StepNames = new();
-        // The resumable work the running unit advanced last (Advance), which names an over-bound unit in place of the
-        // resume closure that ran it.
-        [ThreadStatic] private static string? AdvancedWork;
+        // A unit runs as segments: its step, then each resumable work it advances (Advance) and the continuation that runs
+        // once one ends. The running segment, its start and its work; and the longest segment the unit has closed, which an
+        // over-bound unit is counted under, a work's with the phase of its longest stretch where it names its phases.
+        [ThreadStatic] private static string? SegmentName;
+        [ThreadStatic] private static long SegmentStart;
+        [ThreadStatic] private static IResumableWork? SegmentWork;
+        [ThreadStatic] private static string? LongestSegment;
+        [ThreadStatic] private static long LongestSegmentTicks;
+        // Begins the unit's first segment, its step.
+        private static void BeginSegments(Action step, long started) {
+            (SegmentName, SegmentStart, SegmentWork) = (StepName(step: step), started, null);
+            (LongestSegment, LongestSegmentTicks) = (null, -1L);
+        }
+        // Closes the running segment at `now` and begins the next.
+        private static void NextSegment(string name, IResumableWork? work) {
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            CloseSegment(now: now);
+            (SegmentName, SegmentStart, SegmentWork) = (name, now, work);
+        }
+        private static void CloseSegment(long now) {
+            if ((SegmentName is not { } name) || ((now - SegmentStart) <= LongestSegmentTicks)) { return; }
+            LongestSegmentTicks = (now - SegmentStart);
+            LongestSegment = ((SegmentWork is IResumableWorkPhases { LongestPhase: { } phase }) ? $"{name}/{phase}" : name);
+        }
         // Notes the resumable work the calling worker's stage advances, by its type.
         public static void Advancing(IResumableWork work) {
             if (Running is null) { return; }
-            AdvancedWork = WorkNames.GetValue(key: work.GetType(), derive: static type => ((type.DeclaringType is { } outer) ? $"{outer.Name}.{type.Name}" : type.Name));
+            NextSegment(name: WorkNames.GetValue(key: work.GetType(), derive: static type => ((type.DeclaringType is { } outer) ? $"{outer.Name}.{type.Name}" : type.Name)), work: work);
+        }
+        // Notes the continuation that runs once a resumable work has ended.
+        public static void Continuing(Action then) {
+            if (Running is null) { return; }
+            NextSegment(name: StepName(step: then), work: null);
+        }
+        // The name an over-bound unit is counted under: its longest segment.
+        private static string OverBoundName() {
+            CloseSegment(now: System.Diagnostics.Stopwatch.GetTimestamp());
+            return (LongestSegment ?? "unnamed");
         }
         private static readonly CodeDerivedTable<Type, string> WorkNames = new();
 
@@ -429,17 +462,17 @@ public sealed partial class SdfMeshPathBake {
             m_stepDropped = null;
             m_budget = unit.Budget;
             Running = this;
-            AdvancedWork = null;
+            BeginSegments(started: unit.Started, step: step);
             try {
                 ended = m_run(arg: step);
             } finally {
                 Running = outer;
-                // A unit past the bound and its grace is counted under the step it ran, or the resumable work it
-                // advanced (the bake report's over-bound-steps), so the work that holds a worker too long is named.
+                // A unit past the bound and its grace is counted under its longest segment (the bake report's
+                // over-bound-steps), so the work that holds a worker too long is named.
                 var ticks = (System.Diagnostics.Stopwatch.GetTimestamp() - unit.Started);
 
-                if (ticks > OverBoundTicks) { m_bake.m_accounts.UnitOverBound(step: (AdvancedWork ?? StepName(step: step)), ticks: ticks); }
-                AdvancedWork = null;
+                if (ticks > OverBoundTicks) { m_bake.m_accounts.UnitOverBound(step: OverBoundName(), ticks: ticks); }
+                (SegmentName, SegmentWork, LongestSegment) = (null, null, null);
             }
 
             var (resumed, resumedDropped) = (m_resumed, m_resumedDropped);

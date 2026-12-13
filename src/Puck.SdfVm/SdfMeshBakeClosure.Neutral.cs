@@ -16,7 +16,11 @@ public sealed partial class SdfMeshBakeClosure {
         ["Puck.SdfVm!Puck.SdfVm.SdfMeshBakeRequest.get_SearchedRows`0()Int32 instance"] = "A take's price batches, splits and charges lattices by their GPU work, never a sample's answer.",
         // A field slice's completion job (SliceCompletion) runs the slice's completion action.
         ["Puck.SdfVm!Puck.SdfVm.SdfFieldSlice"] = "A field slice is the distance diagnostic's cut through the field: its samples and completion draw an image, never a mesh.",
+        // A stage's unit past the pool's bound is named by the phase of its work's longest stretch (StageJob.OverBoundName).
+        ["Puck.Abstractions!Puck.Abstractions.Jobs.IResumableWorkPhases"] = PhaseReason,
     };
+
+    private const string PhaseReason = "A resumable work's longest phase names where a unit past the pool's bound ran, for the bake report alone, never what the work makes.";
 
     private const string RankReason = "A stage's rank on the display orders the pool's work across residencies, never what a stage makes.";
 }

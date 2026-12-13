@@ -50,3 +50,13 @@ public interface IResumableWork {
     /// <returns><see langword="true"/> once the work has ended; <see langword="false"/> while more remains.</returns>
     bool Advance(WorkBudget budget);
 }
+/// <summary>
+/// Resumable work that names its phases, so a caller whose unit ran past its bound can say where: the phase holding the
+/// longest stretch between two of its resume points in its latest <see cref="IResumableWork.Advance"/>. A diagnostic only;
+/// what the work computes never depends on it.
+/// </summary>
+public interface IResumableWorkPhases : IResumableWork {
+    /// <summary>Gets the phase of the longest stretch between resume points the latest call ran, or
+    /// <see langword="null"/> before any.</summary>
+    string? LongestPhase { get; }
+}
