@@ -1,6 +1,6 @@
 # Bake and residency work list
 
-This finite work list consolidates the remaining unbuilt work for job-system scheduling, field-algebra authoring features, mesh-bake throughput, streaming residency and GPU/CPU memory budgets, and managed allocation churn. Items are ordered for landing within five streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands.
+This finite work list consolidates the remaining unbuilt work for job-system scheduling, field-algebra authoring features, mesh-bake throughput, streaming residency and GPU/CPU memory budgets, and managed allocation churn. Items are ordered for landing within five streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
 
 ## Stream 1: Job-system remainder
 
@@ -40,7 +40,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 11. Coarse-level skipping in the sparse final lattice
 - **Delivers:** `SdfSampledLattice.Plan` applies the sub-cell second-difference surface-crossing test at plan time to coarse region cells within half a diagonal so uncrossed cells skip refinement while thin, multi-patch, and glyph-bound cells stay dense.
-- **Done when:** Laws in `Puck.SignedDistance.Tests` prove 0 missed surface crossings against dense refinement, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts refined fine samples by >= 25% with 0 `puck mesh audit` regressions.
+- **Done when:** Laws in `Puck.SignedDistance.Tests` prove 0 missed surface crossings against dense refinement, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts refined fine samples by >= 25% *(proposed)* with 0 `puck mesh audit` regressions.
 - **Touches:** `SdfSampledLattice`, `SdfMeshPathBake`.
 - **After:** 10.
 
@@ -52,13 +52,13 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 13. Certified skipping in the main bake
 - **Delivers:** Per-vertex field certification from `SdfMeshPathBake.TryCertified` extends from field levels into the main bake's refinement and crossing stages, skipping GPU samples where coarser certified bounds prove the surface cannot enter.
-- **Done when:** A law proves matching topology and <= 0.1 mm surface deviation against uncertified baking, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts total GPU bake samples by >= 15% with 0 `puck mesh audit` open or uncovered-surface errors.
+- **Done when:** A law proves matching topology and <= 0.1 mm *(proposed)* surface deviation against uncertified baking, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts total GPU bake samples by >= 15% *(proposed)* with 0 `puck mesh audit` open or uncovered-surface errors.
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`.
 - **After:** 11.
 
 ### 14. GPU crossing selection and dual contouring
 - **Delivers:** Moves surface-row crossing selection (`Crossings` stage) and dual contouring (`Contour` stage) onto GPU compute kernels, keeping CPU `SdfDualContouring` as the `puck mesh replay-bake` oracle. Condition holds today (`crossings` + `contour` exceed 50% of bake stage CPU seconds and `worlds/debug/debug.puck` cold bake stands at 71 s vs the 60 s bar on the RTX 4070); close without implementing GPU contouring only if items 10–13 bring `puck bench startup worlds/debug --bake` to <= 60 s on both backends and `crossings` + `contour` below 50% of stage CPU seconds.
-- **Done when:** `puck bench startup worlds/debug --bake` finishes in <= 60 s on the RTX 4070 on both Direct3D 12 and Vulkan, and `puck mesh audit` confirms 0 open or non-manifold edges matching the CPU oracle within 0.1 mm.
+- **Done when:** `puck bench startup worlds/debug --bake` finishes in <= 60 s on the RTX 4070 on both Direct3D 12 and Vulkan, and `puck mesh audit` confirms 0 open or non-manifold edges matching the CPU oracle within 0.1 mm *(proposed)*.
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`, `SdfDualContouring`, `SdfKernelSet`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-surface.comp.hlsl`.
 - **After:** 10, 11, 12, 13.
 
@@ -120,13 +120,13 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 24. Step 9a: Lighting as a demand class, GPU probe placement, probe-cache compaction, and bounded byte ownership
 - **Delivers:** `SdfMeshIrradiance` reads demand points directly from `SdfResidencySelector`, sizes and allocates volume levels on demand ahead of first sight, moves probe placement (`SdfMeshIrradianceScene.TryNearestSurface`), depth classification (`SdfMeshProbeDepth`), and diagnostics onto the GPU trace, compacts sparse probe-cache block survivors, accounts `SdfMeshTraceBottoms` and `SdfMeshIrradianceScene.EstimateGpuWords` once under `SdfLightingHold` and `SdfMeshProbeScenes`, counts faulted exports in `SdfMeshProbeScenes`, and integrates lighting-floor debt and trace-scene rebuilds into `world.wait residency`.
-- **Done when:** GPU placement matches CPU placement probe-for-probe within 1 cm; after a `worlds/gallery/gallery.puck` tour on the RTX 4070, `probe-cache-blocks` payload overhead is <= 1.25x live probe bytes; retiering judge-admitted floors triggers 0 trace-scene rebuilds; and windowed wall-removal and draw-move stills match full retrace within capture noise (adding probe-spacing trace tier B only if `SdfMeshTraceJudge` declines > 10% of static floors).
+- **Done when:** GPU placement matches CPU placement probe-for-probe within 1 cm *(proposed)*; after a `worlds/gallery/gallery.puck` tour on the RTX 4070, `probe-cache-blocks` payload overhead is <= 1.25x *(proposed)* live probe bytes; retiering judge-admitted floors triggers 0 trace-scene rebuilds; and windowed wall-removal and draw-move stills match full retrace within capture noise (adding probe-spacing trace tier B only if `SdfMeshTraceJudge` declines > 10% of static floors).
 - **Touches:** `SdfMeshIrradiance`, `SdfMeshIrradianceScene`, `SdfMeshProbeDepth`, `SdfMeshProbeGpuWork`, `SdfMeshProbeScenes`, `SdfMeshTraceBottoms`, `SdfLightingHold`, `SdfMeshTraceJudge`.
 - **After:** 16, 18.
 
 ### 25. Step 9b: Lighting overlay, single-content residency sharing, and RTX 2060 device-bar fit
 - **Delivers:** Residencies with equal static scene keys and lighting inputs share one irradiance table (`trace-hits-device-bytes=0` on followers); duplicate content instances (including `sky$moon` and `routed$6~global4~moon`) share one residency via table overlays; resolve (`SdfWorldPackage.HistoryWindowWords` / `SDF_TEMPORAL_PERIOD`) compiles per temporal period for a shorter RTX 2060 window; and fixed shadow layers, screen-size targets, and `SdfLightingHold`'s coarsest rung fit within device bars.
-- **Done when:** On `worlds/debug/debug.puck` on the RTX 4070, `world.residency` lists 1 residency per distinct content with device memory <= 8192 MiB; and on the RTX 2060 warm player build (Vulkan, 1920x1080) over the `gallery` route, peak device memory stays <= 4608 MiB and loop 2 frame rate is >= 95% of loop 1.
+- **Done when:** On `worlds/debug/debug.puck` on the RTX 4070, `world.residency` lists 1 residency per distinct content with device memory <= 8192 MiB; and on the RTX 2060 warm player build (Vulkan, 1920x1080) over the `gallery` route, peak device memory stays <= 4608 MiB and loop 2 frame rate is >= 95% *(proposed)* of loop 1.
 - **Touches:** `SdfMeshIrradiance`, `SdfWorldResidency`, `WorldFramePresenter`, `SdfLightingHold`, `SdfWorldPackage`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `worlds/standard/quality.puck`.
 - **After:** 24.
 
@@ -144,7 +144,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 28. Step 10a: Predicted portal arrival, residency areas, velocity lookahead, and Ambertide distance bound
 - **Delivers:** Predicted portal arrival (prototyped on paintings with unstored destination and marker, carrying matching lighting without advancing simulation), velocity-led lookahead demand with wake lead for parked worlds and turn-away cancellation, authored residency areas (occupied floors first, unoccupied evicting first), and distance-bounded residency on `worlds/concept/ambertide/ambertide.puck` bounding parked-reserve mesh tiers at strategy-camera distance.
-- **Done when:** On the controlled paintings walk on the RTX 4070, crossing slowest frame <= 16.67 ms and <= approach slowest frame, the destination marker is complete on the crossing frame, and unused predicted bytes free within 10 s of turning away; and Ambertide's running match mesh region drops from ~940 MB to <= 450 MB on the Steam Machine.
+- **Done when:** On the controlled paintings walk on the RTX 4070, crossing slowest frame <= 16.67 ms and <= approach slowest frame, the destination marker is complete on the crossing frame, and unused predicted bytes free within 10 s of turning away; and Ambertide's running match mesh region drops from ~940 MB to <= 450 MB *(proposed)* on the Steam Machine.
 - **Touches:** `WorldPortalReach`, `SdfMeshDemand`, `SdfResidencySelector`, `SdfWorldResidency`, `worlds/concept/ambertide/ambertide.puck`.
 - **After:** 18, 24, 27.
 
@@ -176,7 +176,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 30. Rule compilation and epoch-tick dataflow allocation
 - **Delivers:** Fresh-build rule compilation cuts temporary allocations beneath `RuleCompiler.CompilePlaced` and `RuleDataflow.WalkExpression`, and epoch-moving ticks reuse unchanged rule dataflow and sweep-set bindings instead of re-walking every rule.
-- **Done when:** `puck host allocations` on a fresh build of `worlds/official/official.puck` reports `RuleCompiler.CompilePlaced` plus `RuleDataflow.WalkExpression` <= 500 MiB (down from ~3.6 GiB), and a law asserts an epoch-moving tick re-walks 0 unchanged rules.
+- **Done when:** `puck host allocations` on a fresh build of `worlds/official/official.puck` reports `RuleCompiler.CompilePlaced` plus `RuleDataflow.WalkExpression` <= 500 MiB *(proposed)* (down from ~3.6 GiB), and a law asserts an epoch-moving tick re-walks 0 unchanged rules.
 - **Touches:** `RuleCompiler`, `RuleDataflow`, `WorldRuleHost`.
 - **After:** none.
 
@@ -188,12 +188,12 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 32. LOH elimination, owned native storage for derived products, and streaming JSON serialization
 - **Delivers:** `SdfFieldEvaluator` side data (including `WorldQueryField.PartOf` and `WorldCameraClearance`) moves to reference-free native tables (`OwnedBuffer`) guarded by `ReaderEpochs` on `WorldClient.StaticField`; `SdfMeshPlanarMerge.Merge`, `SdfMeshCollapse.Levels`, `SdfMeshChunks.Bake`, and `SdfMeshCluster.Build` write directly into `SdfMeshStorage` with per-place tables and stage outputs charged to each bake group's `MemoryAccount` peak; and `CanonicalJsonDocument.SerializeCompact`, `CreationDocumentJsonConverter.Write`, and `CreationDocumentJson.Read` stream without growing multi-megabyte byte arrays or pinning 2–64 MiB `ArrayPool` buffers.
-- **Done when:** On the RTX 2060 warm player build over the `gallery` route, host memory stays <= 6144 MiB, `puck host heap` reports live large objects within 20% of committed LOH bytes across repeated loops, `sdf.mesh-cache` `loads-declined=0`, and `world.reload` serialization allocates <= 50 MiB (down from ~520 MiB).
+- **Done when:** On the RTX 2060 warm player build over the `gallery` route, host memory stays <= 6144 MiB, `puck host heap` reports live large objects within 20% *(proposed)* of committed LOH bytes across repeated loops, `sdf.mesh-cache` `loads-declined=0`, and `world.reload` serialization allocates <= 50 MiB (down from ~520 MiB).
 - **Touches:** `SdfFieldEvaluator`, `WorldQueryField`, `WorldClient`, `WorldCameraClearance`, `ReaderEpochs`, `SdfMeshStorage`, `SdfMeshPlanarMerge`, `SdfMeshCollapse`, `SdfMeshChunks`, `SdfMeshCluster`, `MemoryAccount`, `CanonicalJsonDocument`, `CreationDocumentJsonConverter`, `CreationDocumentJson`.
 - **After:** 26.
 
 ### 33. Native allocator slack and arrival-window managed churn (Step 11 closure)
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.
-- **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB per frame.
+- **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB *(proposed)* per frame.
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
 - **After:** 30, 31, 32.

@@ -1,6 +1,6 @@
 # Rendering and water work list
 
-This finite work list consolidates the remaining unbuilt rendering work (RTX 2060 qualification, colour conversion, temporal scaling, celestial sky bodies, wallpaper-fold neighbor bounds, gloss pre-filtering, shadowed air lighting, contour-rule bake quality, and exact non-uniform scale distance) and the caldera water-feature work (depth-over-bed shading, multi-media crossings, moving relief operands with source tiles, GPU presentation particles, sampled-field flow layers, and full-arc lab validation). Items are ordered for landing within four streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands.
+This finite work list consolidates the remaining unbuilt rendering work (RTX 2060 qualification, colour conversion, temporal scaling, celestial sky bodies, wallpaper-fold neighbor bounds, gloss pre-filtering, shadowed air lighting, contour-rule bake quality, and exact non-uniform scale distance) and the caldera water-feature work (depth-over-bed shading, multi-media crossings, moving relief operands with source tiles, GPU presentation particles, sampled-field flow layers, and full-arc lab validation). Items are ordered for landing within four streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
 
 ## Settled
 
@@ -37,7 +37,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 ### 4. Celestial sky bodies (`render.sky.bodies`) and infinity-view external verification
 - **Delivers:** Authored `render.sky.bodies` simulates discs, crescents, and rings bound to named lights illuminating one another while deleting legacy fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`), and `InfinityViewFrame` qualifies live external sources against capture fills.
-- **Done when:** Two moving debug-world celestial bodies mutually illuminate each other and cast cascade shadows with reorder-stable identities, legacy sun fallbacks are removed, and each external-source infinity view's capture stays within 2% mean per-channel difference of its reference capture fill.
+- **Done when:** Two moving debug-world celestial bodies mutually illuminate each other and cast cascade shadows with reorder-stable identities, legacy sun fallbacks are removed, and each external-source infinity view's capture stays within 2% *(proposed)* mean per-channel difference of its reference capture fill.
 - **Touches:** `WorldRenderSky`, `WorldRenderSkyLayer`, `SdfSkyDisc`, `SdfLights`, `InfinityViewFrame`.
 - **After:** none.
 

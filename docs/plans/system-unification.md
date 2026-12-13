@@ -1,6 +1,6 @@
 # System unification work list
 
-This finite work list consolidates the remaining unbuilt unification work for incremental change propagation, residency-driven scatter streaming, single labelled seed derivation, unified GPU work-rate estimation, and `DisplayShare` naming disambiguation. Items are ordered for landing within two streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands.
+This finite work list consolidates the remaining unbuilt unification work for incremental change propagation, residency-driven scatter streaming, single labelled seed derivation, unified GPU work-rate estimation, and `DisplayShare` naming disambiguation. Items are ordered for landing within two streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
 
 ## Settled
 
