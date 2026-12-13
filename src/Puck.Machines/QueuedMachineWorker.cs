@@ -113,6 +113,8 @@ public sealed class QueuedMachineWorker : IDisposable {
         e9: 9
     );
     private static readonly Vector128<byte> RepackAlpha = Vector128.Create(value: 0xFF000000u).AsByte();
+    private static readonly WaitReason CheckpointWait = new(Subsystem: "machines", WaitsFor: "the worker to reach a checkpoint barrier");
+    private static readonly WaitReason WorkerExitWait = new(Subsystem: "machines", WaitsFor: "a stopping worker thread to exit");
     private readonly Lock m_frameLock = new();
     private readonly Lock m_lifecycleLock = new();
     private readonly Lock m_audioLock = new();
@@ -674,7 +676,8 @@ public sealed class QueuedMachineWorker : IDisposable {
             }
 
             return () => {
-                using (completion) { completion.Wait(); }
+                // The barrier is the caller's own item on the worker: it settles, however long the worker takes.
+                using (completion) { HostWaits.Settle(reason: in CheckpointWait, signal: completion, source: "Puck.Machines"); }
                 m_lifecycle.ThrowIfFaulted();
                 if (request.Error is { } error) { throw new InvalidOperationException(message: error); }
                 return (request.Result ?? throw new InvalidOperationException(message: "machine checkpoint barrier did not complete"));
@@ -1037,7 +1040,8 @@ public sealed class QueuedMachineWorker : IDisposable {
         ))) {
             m_lifecycle.ThrowIfFaulted();
         } else {
-            worker.Join();
+            // A refused flush means the worker is stopping or faulted: its thread exits, and the save waits for that.
+            HostWaits.Settle(reason: in WorkerExitWait, source: "Puck.Machines", thread: worker);
             m_core?.FlushSave(force: force);
         }
     }

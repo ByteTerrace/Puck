@@ -7,6 +7,7 @@
         <PackageTags>audio;determinism;mixer;music;rhythm;simulation;synth</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Audio</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

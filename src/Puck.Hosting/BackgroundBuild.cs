@@ -1,3 +1,5 @@
+using Puck.Abstractions.Waiting;
+
 namespace Puck.Hosting;
 
 /// <summary>
@@ -164,19 +166,26 @@ public sealed class BackgroundBuild<T> where T : class {
         m_task = task(arg: cancellation.Token);
     }
 
-    // Waits for a build's task, whose failure is left for its taker; returns whether there was one to wait for.
+    // Waits for a build's task, whose failure is left for its taker; returns whether there was one to wait for. Nothing
+    // can abandon a build once it runs, so the wait settles through the door (HostWaits.Settle), named each budget it
+    // outlasts; a canceled token ends the wait, not the build.
     internal static bool WaitOut(Task? completion, CancellationToken cancellationToken) {
         if (completion is null) {
             return false;
         }
-
-        try {
-            completion.Wait(cancellationToken: cancellationToken);
-        } catch (AggregateException) {
+        if (!completion.IsCompleted) {
+            HostWaits.Settle(
+                reason: in FinishWait,
+                source: "Puck.Hosting",
+                task: (cancellationToken.CanBeCanceled ? completion.WaitAsync(cancellationToken: cancellationToken) : completion)
+            );
+            cancellationToken.ThrowIfCancellationRequested();
         }
 
         return true;
     }
+
+    private static readonly WaitReason FinishWait = new(Subsystem: "hosting", WaitsFor: "a background build to finish");
 
     /// <summary>Takes the finished build, if it has finished. Once this returns <see langword="true"/> the build is no
     /// longer pending and the caller owns the result.</summary>
@@ -212,6 +221,8 @@ public sealed class BackgroundBuild<T> where T : class {
 /// </summary>
 /// <typeparam name="T">The built candidate.</typeparam>
 public readonly struct CanceledBuild<T> where T : class {
+    private static readonly WaitReason CanceledWait = new(Subsystem: "hosting", WaitsFor: "a canceled background build and its callbacks to return");
+
     private readonly CancellationTokenSource? m_cancellation;
     private readonly Task<T>? m_task;
 
@@ -264,7 +275,9 @@ public readonly struct CanceledBuild<T> where T : class {
             return;
         }
 
-        ((IAsyncResult)task).AsyncWaitHandle.WaitOne();
+        // The task's own wait handle, not Task.Wait, so the waiting thread never runs the continuation inline. A canceled
+        // build cannot be abandoned: the wait settles through the door, named each budget it outlasts.
+        HostWaits.Settle(handle: ((IAsyncResult)task).AsyncWaitHandle, reason: in CanceledWait, source: "Puck.Hosting");
         BackgroundBuild<T>.Finish(
             cancellation: m_cancellation!,
             discard: discard,

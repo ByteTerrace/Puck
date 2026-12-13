@@ -1,5 +1,6 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Presentation;
+using Puck.Abstractions.Waiting;
 using Puck.Confinement;
 using System.Diagnostics;
 using System.Globalization;
@@ -109,8 +110,14 @@ public sealed partial class ShaderCompiler {
     /// output's options, so each level has its own cache entries.</summary>
     public int DxilOptimization { get; }
 
+    // The synchronous form waits for its own compile on the pool, which nothing can abandon once it runs: it settles
+    // through the door, named each budget it outlasts.
     public CompiledShader Compile(ShaderCompilationRequest descriptor) =>
-        CompileAsync(descriptor).GetAwaiter().GetResult();
+        HostWaits.SettleResult(reason: in CompileWait, source: "Puck.Shaders.Model", task: CompileAsync(descriptor));
+
+    /// <summary>Why a synchronous compile waits: the reason every synchronous caller of a shader compile settles
+    /// under.</summary>
+    public static readonly WaitReason CompileWait = new(Subsystem: "shaders", WaitsFor: "a shader compile");
     /// <summary>Compiles every stage in a descriptor away from the presentation thread.</summary>
     public Task<CompiledShader> CompileAsync(ShaderCompilationRequest descriptor, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(descriptor);

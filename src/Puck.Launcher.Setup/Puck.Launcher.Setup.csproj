@@ -5,6 +5,7 @@
         <OutputType>Exe</OutputType>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Composition roots</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Launcher.Setup</RootNamespace>
         <!-- A consumer machine has no .NET: a player build (`puck world player`) publishes this installer as one
              self-contained file. The switch is this project's alone, as Puck.World's is, so referenced libraries keep their

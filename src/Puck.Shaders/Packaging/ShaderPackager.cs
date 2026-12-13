@@ -3,6 +3,7 @@ using System.Text.Json;
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
+using Puck.Abstractions.Waiting;
 using Puck.Assets;
 using Puck.Confinement;
 using Puck.Hosting;
@@ -42,6 +43,8 @@ public sealed record ShaderPackageResult(
 /// shipped source compiles nothing; see <see cref="LoadSource"/>.</para>
 /// </summary>
 public sealed partial class ShaderPackager {
+    private static readonly WaitReason PackageLoadWait = new(Subsystem: "shaders", WaitsFor: "a shader package's load");
+
     private readonly ShaderCompiler m_compiler;
     private readonly ShaderSourceLimits m_limits;
     private readonly ShaderPipelineLoader m_loader;
@@ -351,11 +354,16 @@ public sealed partial class ShaderPackager {
             );
         }
 
-        var loaded = LoadAsync(
-            cancellationToken: cancellationToken,
-            package: fullPath,
-            tier: tier
-        ).GetAwaiter().GetResult();
+        // A synchronous load waits for its own read on the pool, which settles through the door.
+        var loaded = HostWaits.SettleResult(
+            reason: in PackageLoadWait,
+            source: "Puck.Shaders",
+            task: LoadAsync(
+                cancellationToken: cancellationToken,
+                package: fullPath,
+                tier: tier
+            )
+        );
 
         return new ShaderPipelineLoadResult(
             Dependencies: DependenciesOf(rootPath: fullPath),

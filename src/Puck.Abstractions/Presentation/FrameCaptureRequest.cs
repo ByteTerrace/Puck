@@ -1,5 +1,6 @@
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Abstractions.Presentation;
 
@@ -50,6 +51,7 @@ public sealed class FrameCaptureRequest {
     private readonly TaskCompletionSource<FrameCaptureResult> m_completion = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<Task<PresentedFrame>> m_frames = [];
     private readonly SemaphoreSlim m_pending = new(initialCount: MaxPendingFrames, maxCount: MaxPendingFrames);
+    private static readonly WaitReason EncodeSlotWait = new(Subsystem: "capture", WaitsFor: "a presented frame's encode slot");
 
     private int m_claimed;
     private long m_lastPresentation = -1;
@@ -220,7 +222,11 @@ public sealed class FrameCaptureRequest {
             : null);
         var region = Region;
 
-        m_pending.Wait();
+        // The frame is shown now and cannot be taken later, so the caller waits for one of the encodes it handed the pool
+        // to free a slot, through the door in synchronous rounds, naming each budget it outlasts.
+        while (HostWaits.Acquire(deadline: WaitDeadline.Synchronous(), reason: in EncodeSlotWait, semaphore: m_pending) != WaitOutcome.Completed) {
+            EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[{EncodeSlotWait.Subsystem}: a presented frame has waited {WaitDeadline.SynchronousBudget.TotalSeconds:0} s more for {EncodeSlotWait.WaitsFor}; waiting on]");
+        }
         m_previous = (rgba, width, height);
         m_encode = encode;
         m_frames.Add(item: Task.Run(function: () => {

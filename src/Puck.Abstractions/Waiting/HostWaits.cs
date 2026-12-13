@@ -255,6 +255,91 @@ public static class HostWaits {
             slices = wait.Slices;
         }
     }
+    /// <summary>Waits for <paramref name="signal"/> to be set however long it takes: the end of work its waiter cannot
+    /// abandon, such as an item a worker thread runs for the caller, which only the worker's completion or its fault
+    /// ends. The wait passes the door in synchronous rounds (<see cref="WaitDeadline.Synchronous()"/>: charged, never
+    /// clipped), so it stands in <c>world.wait</c> under its reason; each round it outlasts is recorded as expired and
+    /// named on <paramref name="source"/>'s diagnostics, and the wait goes on.</summary>
+    /// <param name="signal">The event the work sets when it settles.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(ManualResetEventSlim signal, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: signal);
+
+        var wait = new SignalWait(signal: signal);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Waits for <paramref name="task"/> to finish however long it takes, as
+    /// <see cref="Settle(ManualResetEventSlim, in WaitReason, string)"/> does: a faulted or canceled task counts as
+    /// finished, and the caller reads its result or exception afterwards.</summary>
+    /// <param name="task">The task.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(Task task, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: task);
+
+        var wait = new TaskWait(task: task);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Waits for <paramref name="task"/> to finish however long it takes, as
+    /// <see cref="Settle(Task, in WaitReason, string)"/> does, and answers its result, rethrowing its failure as
+    /// <see cref="System.Runtime.CompilerServices.TaskAwaiter{TResult}.GetResult"/> does: a synchronous caller of its own
+    /// work on the pool, which nothing can abandon once it runs.</summary>
+    /// <typeparam name="T">The task's result.</typeparam>
+    /// <param name="task">The task.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    /// <returns>The task's result.</returns>
+    public static T SettleResult<T>(Task<T> task, in WaitReason reason, string source) {
+        Settle(reason: in reason, source: source, task: task);
+
+        return task.GetAwaiter().GetResult();
+    }
+    /// <summary>Waits for <paramref name="handle"/> to signal however long it takes, as
+    /// <see cref="Settle(ManualResetEventSlim, in WaitReason, string)"/> does. A signal taken is consumed, as
+    /// <see cref="WaitHandle.WaitOne()"/> consumes it.</summary>
+    /// <param name="handle">The handle the work signals when it settles.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(WaitHandle handle, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: handle);
+
+        var wait = new HandleWait(handle: handle);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Waits for <paramref name="thread"/> to exit however long it takes, as
+    /// <see cref="Settle(ManualResetEventSlim, in WaitReason, string)"/> does: the join of a thread already told to stop,
+    /// which only its exit ends.</summary>
+    /// <param name="thread">The started thread.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(Thread thread, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: thread);
+
+        var wait = new JoinWait(thread: thread);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Takes a lock another holder (another process) may have, polling <paramref name="open"/>, which answers
+    /// <see langword="null"/> while another holder has it, with a backoff that doubles from one millisecond to fifty, until
+    /// it answers a held lock or <paramref name="deadline"/> passes. An exception <paramref name="open"/> throws (a lock
+    /// file that cannot be opened, a canceled caller) ends the wait at once.</summary>
+    /// <param name="open">Tries the lock without waiting.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="deadline">When the wait gives up.</param>
+    /// <returns>The held lock, which the caller disposes to release; or <see langword="null"/> when the deadline passed
+    /// first.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="open"/> is <see langword="null"/>.</exception>
+    public static FileStream? Lock(Func<FileStream?> open, in WaitReason reason, WaitDeadline deadline) {
+        ArgumentNullException.ThrowIfNull(argument: open);
+
+        var wait = new LockWait(open: open);
+
+        return ((Run(deadline: deadline, reason: in reason, wait: ref wait) == WaitOutcome.Completed) ? wait.Held : null);
+    }
     /// <summary>Sleeps until <paramref name="deadline"/>: a poll's backoff, for a condition nothing signals (a lost
     /// device's adapter returning), which the thread tests again afterwards. It is held as a deadline wait is (it stands
     /// while it sleeps; on the pump thread a slice deadline is clipped to the iteration's allowance and the sleep is
@@ -804,6 +889,16 @@ public static class HostWaits {
 
         return ((milliseconds >= (int.MaxValue - 1)) ? (int.MaxValue - 1) : Math.Max(val1: 1, val2: (int)milliseconds));
     }
+    // Waits in synchronous rounds until the wait completes, naming each round it outlasts.
+    private static void Settle<TWait>(ref TWait wait, in WaitReason reason, string source) where TWait : struct, IBlockingWait {
+        ArgumentNullException.ThrowIfNull(argument: source);
+
+        var began = Stopwatch.GetTimestamp();
+
+        while (Run(deadline: WaitDeadline.Synchronous(), reason: in reason, wait: ref wait) == WaitOutcome.DeadlinePassed) {
+            EngineDiagnostics.For(source: source)?.WriteLine(value: $"[{reason.Subsystem}: a wait has stood {Stopwatch.GetElapsedTime(startingTimestamp: began).TotalSeconds:0} s for {reason.WaitsFor}; its work cannot be abandoned, so the wait goes on]");
+        }
+    }
     // Adds a device wait's blocked time to its thread's count, and keeps where the longest of at least DeviceSiteTicks
     // since the last take blocked. Only the slot's own thread reads or writes these.
     private static void NoteDeviceWait(ThreadSlot slot, long ticks) {
@@ -986,6 +1081,23 @@ public static class HostWaits {
 
         public bool TryNow() => Slices.WaitSlice(slice: TimeSpan.Zero);
         public bool Block(int milliseconds) => Slices.WaitSlice(slice: TimeSpan.FromMilliseconds(value: milliseconds));
+    }
+    // Polls a lock opener, sleeping a backoff that doubles from a millisecond to fifty (never past the time the door
+    // allows) between tries.
+    private struct LockWait(Func<FileStream?> open) : IBlockingWait {
+        private const int MostDelayMilliseconds = 50;
+
+        private int m_delay = 1;
+
+        public FileStream? Held;
+
+        public bool TryNow() => ((Held = open()) is not null);
+        public bool Block(int milliseconds) {
+            Thread.Sleep(millisecondsTimeout: Math.Min(val1: milliseconds, val2: m_delay));
+            m_delay = Math.Min(val1: (m_delay * 2), val2: MostDelayMilliseconds);
+
+            return TryNow();
+        }
     }
     private readonly struct SleepWait : IBlockingWait {
         public bool TryNow() => false;

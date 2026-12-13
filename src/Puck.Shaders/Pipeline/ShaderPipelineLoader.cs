@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Puck.Abstractions;
 using Puck.Abstractions.Presentation;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Shaders;
 
@@ -194,10 +195,15 @@ public sealed class ShaderPipelineLoader {
                     ),
                     tier: variant
                 );
-                var shader = m_compiler.CompileAsync(
-                    cancellationToken: cancellationToken,
-                    descriptor: request
-                ).GetAwaiter().GetResult();
+                // The load is synchronous: it waits for its own compile on the pool, which settles through the door.
+                var shader = HostWaits.SettleResult(
+                    reason: in ShaderCompiler.CompileWait,
+                    source: "Puck.Shaders",
+                    task: m_compiler.CompileAsync(
+                        cancellationToken: cancellationToken,
+                        descriptor: request
+                    )
+                );
 
                 foreach (var dependency in shader.Dependencies) {
                     // The generated declarations are a function of the document, which is already watched.

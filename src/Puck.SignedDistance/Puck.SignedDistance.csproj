@@ -12,6 +12,7 @@
         <PackageTags>determinism;distance-field;fixed-point;sdf;simulation</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.SignedDistance</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

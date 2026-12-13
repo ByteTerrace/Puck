@@ -5,6 +5,7 @@
     <PropertyGroup>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Commands/Puck.Commands.csproj" />

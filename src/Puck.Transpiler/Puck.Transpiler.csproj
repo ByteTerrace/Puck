@@ -8,6 +8,7 @@
         <PackageTags>dsl;parser;transpiler;authoring</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Transpiler</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

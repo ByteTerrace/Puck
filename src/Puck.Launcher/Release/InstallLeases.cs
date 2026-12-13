@@ -35,9 +35,14 @@ public static class InstallLeases {
     /// <returns>The held lease, which the caller disposes to release.</returns>
     /// <exception cref="IOException">The root or the lease file cannot be opened, or the lease file is a link.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> fired.</exception>
-    public static Task<FileStream> AcquireAsync(string installRoot, string fileName, CancellationToken cancellationToken) => Task.Run(function: () => {
+    /// <remarks>The wait holds no thread: it polls the lease asynchronously (<see cref="FileLockWait.AcquireAsync"/>)
+    /// rather than block a pool thread for as long as another holder keeps it.</remarks>
+    public static Task<FileStream> AcquireAsync(string installRoot, string fileName, CancellationToken cancellationToken) => Task.Run(function: async () => {
         using var root = ConfinedDirectory.OpenAnchor(create: true, path: installRoot)!;
 
-        return root.AcquireLock(cancellationToken: cancellationToken, name: fileName, timeout: Timeout.InfiniteTimeSpan);
+        return ((await FileLockWait.AcquireAsync(
+            cancellationToken: cancellationToken,
+            open: () => root.TryAcquireLock(name: fileName)
+        ).ConfigureAwait(continueOnCapturedContext: false)) ?? throw new IOException(message: $"'{fileName}' could not be taken under '{installRoot}'."));
     }, cancellationToken: cancellationToken);
 }

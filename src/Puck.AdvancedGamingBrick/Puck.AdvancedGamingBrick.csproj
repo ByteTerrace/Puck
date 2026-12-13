@@ -9,6 +9,7 @@
         <PuckLicenseKind>GamingBricks</PuckLicenseKind>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.AdvancedGamingBrick</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

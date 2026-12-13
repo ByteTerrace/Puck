@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Commands;
 using Puck.Launcher.Release;
 
@@ -10,7 +11,13 @@ namespace Puck.Launcher.Commands;
 /// staging download <c>update.apply</c> triggers underneath it.
 /// </summary>
 internal sealed class UpdateCommandModule(UpdateService service) : ICommandModule {
+    private static readonly WaitReason NetworkWait = new(Subsystem: "update", WaitsFor: "a release channel's network call");
+
     private readonly UpdateService m_service = service;
+
+    // An inline verb waits for its own network call, which it cannot hand back to the loop: the wait settles through the
+    // door (HostWaits.SettleResult), standing under its reason and named each budget it outlasts.
+    private static T Settled<T>(Task<T> task) => HostWaits.SettleResult(reason: in NetworkWait, source: "Puck.Launcher", task: task);
 
     private static string Word(UpdateCheckOutcome outcome) => outcome switch {
         UpdateCheckOutcome.Available => "available",
@@ -50,10 +57,10 @@ internal sealed class UpdateCommandModule(UpdateService service) : ICommandModul
                     return refusal;
                 }
 
-                var result = m_service.CheckAsync(
+                var result = Settled(task: m_service.CheckAsync(
                     now: DateTimeOffset.UtcNow,
                     cancellationToken: CancellationToken.None
-                ).GetAwaiter().GetResult();
+                ));
                 var line = $"[update.check: {Word(outcome: result.Outcome)} — {result.Detail}]";
 
                 return (result.Outcome switch {
@@ -72,10 +79,10 @@ internal sealed class UpdateCommandModule(UpdateService service) : ICommandModul
                     return refusal;
                 }
 
-                var result = m_service.ApplyAsync(
+                var result = Settled(task: m_service.ApplyAsync(
                     now: DateTimeOffset.UtcNow,
                     cancellationToken: CancellationToken.None
-                ).GetAwaiter().GetResult();
+                ));
                 var line = $"[update.apply: {(result.Applied
                     ? "applied"
                     : "refused")} — {result.Detail}]";

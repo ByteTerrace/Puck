@@ -8,6 +8,7 @@
         <PuckKind>Production</PuckKind>
         <!-- Installed beside a host and discovered, never referenced by one. -->
         <PuckLayer>Optional extensions</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <PuckProvider>Azure</PuckProvider>
     </PropertyGroup>
     <ItemGroup>

@@ -3,6 +3,7 @@
         <EnableDynamicLoading>true</EnableDynamicLoading>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Optional extensions</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <PuckProvider>Azure</PuckProvider>
     </PropertyGroup>
     <ItemGroup>

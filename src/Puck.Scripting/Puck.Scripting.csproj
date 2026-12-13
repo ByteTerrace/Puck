@@ -6,6 +6,7 @@
         <PackageTags>addon;determinism;wasm;wasmtime;webassembly</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Shared substrate</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <!-- Exact pin — fuel counting is Cranelift-codegen-dependent (basic-block granularity,

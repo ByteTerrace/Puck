@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Puck.Abstractions;
 using Puck.Abstractions.Presentation;
+using Puck.Abstractions.Waiting;
 using Puck.Assets;
 using Puck.Confinement;
 
@@ -303,11 +304,15 @@ public sealed partial class ShaderPackager {
 
             // A store directory with no manifest is an abandoned publication, not a package, so it is a miss.
             if (IsCommitted(package: package)) {
-                var loaded = LoadAsync(
-                    cancellationToken: cancellationToken,
-                    package: package,
-                    tier: tier
-                ).GetAwaiter().GetResult();
+                var loaded = HostWaits.SettleResult(
+                    reason: in PackageLoadWait,
+                    source: "Puck.Shaders",
+                    task: LoadAsync(
+                        cancellationToken: cancellationToken,
+                        package: package,
+                        tier: tier
+                    )
+                );
 
                 if (
                     (loaded.Manifest is null) ||

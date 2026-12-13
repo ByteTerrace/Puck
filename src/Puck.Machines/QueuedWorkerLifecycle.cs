@@ -40,9 +40,14 @@ public interface IQueuedWorkItem<TSelf> where TSelf : IQueuedWorkItem<TSelf> {
 /// </summary>
 /// <typeparam name="TWorkItem">The owning type's work item.</typeparam>
 public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWorkItem<TWorkItem> {
+    private const string DiagnosticsSource = "Puck.Machines";
+
     private static readonly WaitReason CapacityWait = new("machines", "worker queue capacity");
     private static readonly WaitReason DrainWait = new("machines", "worker drain");
     private static readonly WaitReason IdleWait = new("machines", "queued worker work");
+    private static readonly WaitReason ItemWait = new("machines", "the worker to run a handed item");
+    private static readonly WaitReason StopWait = new("machines", "the worker to reach its stop marker");
+    private static readonly WaitReason ExitWait = new("machines", "the worker thread to exit");
 
     internal static QueuedMachineSubmission RequireSettled(QueuedMachineSubmission outcome) => outcome switch {
         QueuedMachineSubmission.PendingCapacity => throw new TimeoutException(CapacityWait.ToString()),
@@ -249,8 +254,11 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     public bool EnqueueAndWait(in TWorkItem item) {
         var queued = Enqueue(item: in item);
 
-        if (queued) {
-            item.Completion?.Wait();
+        // The worker runs the caller's own item, which nothing can take back once it is accepted: only the worker's
+        // completion, or its fault (FaultWith sets every abandoned item's completion), ends the wait. It passes the door
+        // as work that settles (HostWaits.Settle): it stands under its reason and each budget it outlasts is named.
+        if (queued && (item.Completion is { } completion)) {
+            HostWaits.Settle(reason: in ItemWait, signal: completion, source: DiagnosticsSource);
         }
 
         return queued;
@@ -342,11 +350,13 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
             }
         }
 
+        // The stop marker is reached once every accepted item has run, and the thread exits after it: neither can be
+        // abandoned, so both settle through the door, named each budget they outlast.
         if (queued) {
-            completion.Wait();
+            HostWaits.Settle(reason: in StopWait, signal: completion, source: DiagnosticsSource);
         }
 
-        worker.Join();
+        HostWaits.Settle(reason: in ExitWait, source: DiagnosticsSource, thread: worker);
         m_worker = null;
     }
     /// <summary>Accepts one step item for ordered execution, blocking the producer while the pending window is full

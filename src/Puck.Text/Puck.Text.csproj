@@ -7,6 +7,7 @@
         <PackageTags>cff;font;glyph;layout;msdf;opentype;sdf;text;truetype</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Text</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

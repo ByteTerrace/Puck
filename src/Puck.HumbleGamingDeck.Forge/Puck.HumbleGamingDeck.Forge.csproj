@@ -9,6 +9,7 @@
         <PackageTags>authoring;determinism;homebrew;nes;rom;6502</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.HumbleGamingDeck.Forge</RootNamespace>
     </PropertyGroup>
     <ItemGroup>
