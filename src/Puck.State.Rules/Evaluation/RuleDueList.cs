@@ -74,6 +74,13 @@ internal sealed class RuleDueList {
             Structure = structure;
             m_indexed = false;
         }
+        // Forgets the snapshot, as a new one holds none, keeping the storage it grew.
+        public void Reset() {
+            Count = 0;
+            Structure = ulong.MaxValue;
+            m_positions.Clear();
+            m_indexed = false;
+        }
         // A key's position in the snapshot, indexed on the first lookup after a snapshot. Keys are matched by
         // ordinal, which names one key of the row while its structure stands whichever table handed the key out.
         public bool TryPositionOf(CellKey key, out int position) {
@@ -126,6 +133,15 @@ internal sealed class RuleDueList {
             }
             m_structures = Structures(arena: arena, family: family, into: m_structures);
             Generation++;
+            m_indexed = false;
+        }
+        // Forgets the snapshot, as a new one holds none (no snapshot stands at generation zero), keeping the storage it
+        // grew.
+        public void Reset() {
+            Count = 0;
+            Generation = 0L;
+            m_positions.Clear();
+            m_byKey.Clear();
             m_indexed = false;
         }
         // Whether every member still holds the cells, in the order, the snapshot was taken over.
@@ -231,7 +247,11 @@ internal sealed class RuleDueList {
     // A family sweep's snapshot, and the snapshot generation the rule's due positions were marked against.
     private readonly FamilySnapshot?[] m_familySnapshots;
     private readonly long[] m_sweptGeneration;
-    private readonly int m_epoch;
+    private int m_epoch;
+    // The schedules the index follows, per rule: the judgement's, and the settled firing's or null (Follow). A list
+    // whose rules derive these same schedules under a new fact epoch follows the same declarations (TryRestart).
+    private readonly RuleSchedule[] m_followed;
+    private readonly RuleSchedule?[] m_followedFirings;
     // A rule a move reaches whole, and whether the move reached what decides its bindings (RuleSchedule.Set) rather
     // than something a judgement or a settled firing reads.
     private readonly record struct Reader(int Rule, bool Set);
@@ -293,6 +313,8 @@ internal sealed class RuleDueList {
         Array.Fill(array: m_sweptStructure, value: ulong.MaxValue);
         m_familySnapshots = new FamilySnapshot?[rules.Length];
         m_sweptGeneration = new long[rules.Length];
+        m_followed = new RuleSchedule[rules.Length];
+        m_followedFirings = new RuleSchedule?[rules.Length];
 
         var index = new Index();
 
@@ -301,6 +323,8 @@ internal sealed class RuleDueList {
             var kind = Classify(evaluator: evaluator, rule: rules[rule], schedule: schedule);
 
             m_kinds[rule] = kind;
+            m_followed[rule] = schedule;
+            m_followedFirings[rule] = SettledFiring(state: States[rule]);
             if (kind == Visit.Always) {
                 continue;
             }
@@ -315,7 +339,7 @@ internal sealed class RuleDueList {
             }
             // A Level firing taken as settled stands on everything the firing reads or writes, so a move of any of it
             // puts the rule, or the binding it reaches, back on the list.
-            Follow(firing: ((States[rule].FiringSchedule is { Volatile: false } settles) ? settles : null), index: index, kind: kind, rule: rule, schedule: schedule);
+            Follow(firing: m_followedFirings[rule], index: index, kind: kind, rule: rule, schedule: schedule);
         }
 
         m_anyRowReaders = Freeze(index: index.AnyRow);
@@ -473,6 +497,66 @@ internal sealed class RuleDueList {
         ReferenceEquals(objA: Latch, objB: latch) &&
         (m_epoch == epoch)
     );
+    /// <summary>Takes the host's new fact epoch when every rule of the list derives, under it, the schedules the list
+    /// was built from (a schedule derived again keeps itself where its derivation names what it named,
+    /// <see cref="RuleSchedule.Build"/>), and starts the list over as a list built afresh over the family starts: every
+    /// rule due in full, no wake, binding, snapshot or arena held, and no walk counted. Its index stands, since it is a
+    /// function of the schedules alone. Changes nothing and answers <see langword="false"/> when the family, the latch
+    /// or any schedule differs, for the caller to build a new list.</summary>
+    /// <param name="rules">The family the caller evaluates.</param>
+    /// <param name="latch">The family's latch.</param>
+    /// <param name="epoch">The host's fact epoch.</param>
+    /// <returns><see langword="true"/> when the list stands for the epoch.</returns>
+    public bool TryRestart(CompiledRule[] rules, RuleLatch latch, int epoch) {
+        if (!ReferenceEquals(objA: Rules, objB: rules) || !ReferenceEquals(objA: Latch, objB: latch) || !ReferenceEquals(objA: latch.States(rules: rules), objB: States)) {
+            return false;
+        }
+        for (var rule = 0; (rule < Rules.Length); rule++) {
+            var schedule = m_evaluator.ScheduleOf(rule: Rules[rule], state: States[rule]);
+
+            if (
+                !ReferenceEquals(objA: schedule, objB: m_followed[rule]) ||
+                !ReferenceEquals(objA: SettledFiring(state: States[rule]), objB: m_followedFirings[rule]) ||
+                (Classify(evaluator: m_evaluator, rule: Rules[rule], schedule: schedule) != m_kinds[rule])
+            ) {
+                return false;
+            }
+        }
+
+        m_epoch = epoch;
+        Array.Clear(array: m_due);
+        Array.Clear(array: m_settledWalk);
+        m_walk = 0L;
+        m_visits = 0;
+        Array.Clear(array: m_full);
+        Array.Clear(array: m_fullCause);
+        Array.Clear(array: m_fullRow);
+        Array.Fill(array: m_wake, value: ulong.MaxValue);
+        foreach (var wakes in m_bindingWakes) {
+            wakes?.Clear();
+        }
+        Array.Clear(array: m_bindings);
+        Array.Clear(array: m_live);
+        Array.Clear(array: m_setMoved);
+        foreach (var snapshot in m_snapshots) {
+            snapshot?.Reset();
+        }
+        Array.Fill(array: m_sweptStructure, value: ulong.MaxValue);
+        foreach (var snapshot in m_familySnapshots) {
+            snapshot?.Reset();
+        }
+        Array.Clear(array: m_sweptGeneration);
+        m_moves.Clear();
+        m_arena = null;
+        m_movesRead = -1L;
+        m_latchEpoch = -1L;
+        MarkAll();
+
+        return true;
+    }
+    // The settled firing's schedule a rule's moves are followed by, or null for a rule whose firing is never taken as
+    // settled or whose firing schedule is volatile.
+    private static RuleSchedule? SettledFiring(RuleLatch.RuleState state) => ((state.FiringSchedule is { Volatile: false } settles) ? settles : null);
     /// <summary>Returns the first due rule at or after <paramref name="from"/>, or -1.</summary>
     public int NextDue(int from) => BitWords.NextMember(from: from, words: m_due);
     /// <summary>Takes a rule off the list for its visit and records the visit, counting the walks since its last one

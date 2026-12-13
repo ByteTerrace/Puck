@@ -66,7 +66,10 @@ public sealed partial class RuleEvaluator {
 
         if ((list is null) || !list.Covers(epoch: m_host.FactScheduleEpoch, latch: latch, rules: rules)) {
             list?.SettleElided();
-            m_dueLists[slot] = list = new RuleDueList(evaluator: this, latch: latch, rules: rules);
+            // A list whose schedules all stand under the new epoch starts over in place rather than being built again.
+            if ((list is null) || !list.TryRestart(epoch: m_host.FactScheduleEpoch, latch: latch, rules: rules)) {
+                m_dueLists[slot] = list = new RuleDueList(evaluator: this, latch: latch, rules: rules);
+            }
         }
 
         MarkTraced(list: list);

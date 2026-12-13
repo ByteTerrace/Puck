@@ -259,6 +259,10 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         m_readScratch.Clear();
 
+        // The same compiled rule under this evaluator derived again for a new fact epoch keeps each schedule whose
+        // derivation names what it named (RuleSchedule.Build's held), so a host whose answers did not move leaves the
+        // schedules, and the due list built over them, as they stood.
+        var again = (ReferenceEquals(objA: state.ScheduleRule, objB: rule) && ReferenceEquals(objA: state.ScheduleEvaluator, objB: this));
         var needs = new RuleNeedsBuilder();
         var deadline = rule.Gate.Deadline;
 
@@ -272,19 +276,21 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         var schedule = RuleSchedule.Build(
             deadline: deadline,
             facts: needs.FacetFacts,
+            held: (again ? state.Schedule : null),
             needs: needs.Build(),
             reader: m_host,
             reads: m_readScratch,
             set: SetOf(rule: rule)
         );
         var locals = (rule.Locals ?? []);
-        var localSchedules = new RuleSchedule[locals.Length];
+        var heldLocals = ((again && (state.LocalSchedules is { } previous) && (previous.Length == locals.Length)) ? previous : null);
+        var localSchedules = heldLocals ?? ((locals.Length == 0) ? [] : new RuleSchedule[locals.Length]);
 
         for (var ordinal = 0; (ordinal < locals.Length); ordinal++) {
-            localSchedules[ordinal] = Schedule(binding: locals[ordinal]);
+            localSchedules[ordinal] = Schedule(binding: locals[ordinal], held: heldLocals?[ordinal]);
         }
 
-        state.FiringSchedule = FiringSchedule(deadline: deadline, rule: rule);
+        state.FiringSchedule = FiringSchedule(deadline: deadline, held: (again ? state.FiringSchedule : null), rule: rule);
         state.Schedule = schedule;
         state.LocalSchedules = localSchedules;
         state.ScheduleRule = rule;
@@ -331,7 +337,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // Everything one firing of a rule observes or writes (RuleDataflow.CollectFiring), for the rules whose firing can
     // be taken as settled: a Level rule fires every tick its gate holds, so a firing that changed nothing is the one
     // worth not repeating. An Edge fires once per crossing, and a group rewind restores state no scope encloses.
-    private RuleSchedule? FiringSchedule(CompiledRule rule, RuleDeadline? deadline) {
+    private RuleSchedule? FiringSchedule(CompiledRule rule, RuleDeadline? deadline, RuleSchedule? held) {
         if ((rule.Mode == ActionTriggerMode.Edge) || (rule.Effects is [RewindGroupEffect])) {
             return null;
         }
@@ -350,12 +356,13 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         return RuleSchedule.Build(
             deadline: deadline,
             facts: needs.FacetFacts,
+            held: held,
             needs: needs.Build(),
             reader: m_host,
             reads: m_readScratch
         );
     }
-    private RuleSchedule Schedule(CompiledRuleLocal binding) {
+    private RuleSchedule Schedule(CompiledRuleLocal binding, RuleSchedule? held) {
         m_readScratch.Clear();
         RuleDataflow.CollectExpression(
             into: m_readScratch,
@@ -371,6 +378,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         return RuleSchedule.Build(
             facts: needs.FacetFacts,
+            held: held,
             needs: needs.Build(),
             reader: m_host,
             reads: m_readScratch

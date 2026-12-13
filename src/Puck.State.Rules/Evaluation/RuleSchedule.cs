@@ -75,7 +75,8 @@ public enum RowReach : byte {
 /// when they can.</param>
 /// <param name="UnprovenRows">The rows that made the schedule volatile — a host-owned row no version covers, or an
 /// ordinal the layout does not carry — ascending, for the read-back.</param>
-/// <param name="UnversionedFacts">The kinds of the host facts no version names, for the read-back.</param>
+/// <param name="UnversionedFacts">The host facts no version names, in walk order, which the read-back spells by kind
+/// (<see cref="Describe"/>), each kind once.</param>
 /// <param name="Set">What decides the bindings a sweep holds (<see cref="SweepSet"/>): the keyed row a sweep iterates
 /// or every member row of the family it iterates, for their members; the roster a body sweep iterates; whatever a host
 /// iteration or a host-evaluated rule kind declares. A due list visits the sweep when one of them moves, since an
@@ -84,7 +85,7 @@ public enum RowReach : byte {
 /// <see cref="SweepSet.None"/> for a rule evaluated once and for a schedule of one judgement alone.</param>
 /// <param name="Deadline">The gate's deadline conjunct, whose tick read is the wake a closed verdict carries rather
 /// than a read that makes the schedule volatile, or <see langword="null"/>.</param>
-public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility Volatility, int[] UnprovenRows, string[] UnversionedFacts, SweepSet Set, RuleDeadline? Deadline = null) {
+public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility Volatility, int[] UnprovenRows, ICompiledFact[] UnversionedFacts, SweepSet Set, RuleDeadline? Deadline = null) {
     /// <summary>Gets how the judgement reaches each row of <see cref="Rows"/>, aligned with it: what a due list reads
     /// to wake one binding, rather than every one, when one cell moves.</summary>
     public RowReach[] Reaches { get; init; } = [];
@@ -184,68 +185,240 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     /// one judgement, which holds one binding (<see cref="SweepSet.None"/>).</param>
     /// <param name="deadline">The gate's deadline conjunct, whose tick side <paramref name="reads"/> and
     /// <paramref name="needs"/> leave out, or <see langword="null"/>.</param>
-    /// <returns>The schedule.</returns>
-    public static RuleSchedule Build(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader, SweepSet? set = null, RuleDeadline? deadline = null) {
+    /// <param name="held">The schedule derived before from the same judgement, or <see langword="null"/>: a schedule
+    /// derived again because the host's fact epoch moved, over a host that answers as it did, is the schedule it was,
+    /// and a due list following it follows the same declarations.</param>
+    /// <returns>The schedule: <paramref name="held"/> itself when the derivation names exactly what it names, which
+    /// allocates nothing.</returns>
+    public static RuleSchedule Build(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader, SweepSet? set = null, RuleDeadline? deadline = null, RuleSchedule? held = null) {
         ArgumentNullException.ThrowIfNull(argument: needs);
         ArgumentNullException.ThrowIfNull(argument: facts);
         ArgumentNullException.ThrowIfNull(argument: reader);
         ArgumentNullException.ThrowIfNull(argument: reads);
 
-        var volatility = RuleVolatility.None;
+        // A derivation the host's own answers start (a host that schedules a fact by building another schedule) takes a
+        // builder of its own; every other one runs on the thread's.
+        var builder = (ThreadBuilder ??= new Builder());
 
-        if (needs.ReadsTick) {
-            volatility |= RuleVolatility.ReadsTick;
+        if (builder.InUse) {
+            builder = new Builder();
         }
-        if (needs.ReadsSearchPly && !reader.SearchPlyIsFixed) {
-            volatility |= RuleVolatility.ReadsSearchPly;
+        builder.InUse = true;
+        try {
+            builder.Derive(facts: facts, needs: needs, reader: reader, reads: reads);
+
+            var resolved = (set ?? SweepSet.None);
+
+            return (((held is not null) && builder.Matches(deadline: deadline, held: held, set: resolved))
+                ? held
+                : builder.Schedule(deadline: deadline, set: resolved));
+        } finally {
+            builder.Clear();
+            builder.InUse = false;
         }
+    }
 
-        var layout = reader.Arena.Layout;
-        var descriptors = reader.Catalog.Descriptors;
-        var seen = new SortedSet<int>();
-        var reaches = new Dictionary<int, RowReach>();
-        var cells = new List<CellAccess>();
-        var unproven = new SortedSet<int>();
-        var clockRows = new SortedSet<int>();
-        var factRows = new List<CellAccess>();
-        var factReads = new List<FactRead>();
-        var unversioned = new List<string>();
+    // Each thread's schedule derivation scratch: what Build gathers before it knows the schedule, kept across builds so a
+    // build allocates the schedule's own arrays alone, and nothing when it keeps the one held.
+    [ThreadStatic] private static Builder? ThreadBuilder;
 
-        foreach (var row in needs.HostOwnedRows) {
-            var factsBefore = factReads.Count;
+    // One derivation of a schedule from a judgement's observations (Build). Its order is the walk's: the host is asked
+    // for each host-owned row and each fact in the order the judgement names them, a row the reads name is visited once
+    // per read, and the facts and literal cells keep their first-read order.
+    private sealed class Builder {
+        public bool InUse;
 
-            if (reader.TryScheduleHostOwnedRow(facts: factReads, rowOrdinal: row)) {
-                continue;
+        private readonly Dictionary<int, RowReach> m_reaches = [];
+        private readonly Dictionary<int, int> m_members = [];
+        private readonly List<int> m_rows = [];
+        private readonly List<int> m_unproven = [];
+        private readonly List<int> m_clockRows = [];
+        private readonly List<CellAccess> m_cells = [];
+        private readonly HashSet<CellAccess> m_cellSet = [];
+        private readonly List<CellAccess> m_factRows = [];
+        private readonly List<FactRead> m_factReads = [];
+        private readonly List<FactRead> m_distinctFacts = [];
+        private readonly HashSet<FactRead> m_factSet = [];
+        private readonly List<ICompiledFact> m_unversioned = [];
+        private IStateReader? m_reader;
+        private ArenaLayout? m_layout;
+        private IReadOnlyList<StateDescriptor>? m_descriptors;
+        private RuleVolatility m_volatility;
+
+        public void Derive(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader) {
+            m_reader = reader;
+            m_layout = reader.Arena.Layout;
+            m_descriptors = reader.Catalog.Descriptors;
+            m_volatility = RuleVolatility.None;
+            if (needs.ReadsTick) {
+                m_volatility |= RuleVolatility.ReadsTick;
             }
-            CollectionsTrim(count: factsBefore, list: factReads);
-            volatility |= RuleVolatility.HostOwnedRow;
-            _ = unproven.Add(item: row);
-        }
-        foreach (var fact in facts) {
-            var rowsBefore = factRows.Count;
-            var factsBefore = factReads.Count;
+            if (needs.ReadsSearchPly && !reader.SearchPlyIsFixed) {
+                m_volatility |= RuleVolatility.ReadsSearchPly;
+            }
+            foreach (var row in needs.HostOwnedRows) {
+                var factsBefore = m_factReads.Count;
 
-            if (reader.TryScheduleFact(fact: fact, rows: factRows, facts: factReads)) {
-                continue;
+                if (reader.TryScheduleHostOwnedRow(facts: m_factReads, rowOrdinal: row)) {
+                    continue;
+                }
+                CollectionsTrim(count: factsBefore, list: m_factReads);
+                m_volatility |= RuleVolatility.HostOwnedRow;
+                m_unproven.Add(item: row);
+            }
+            for (var index = 0; (index < facts.Count); index++) {
+                var fact = facts[index];
+                var rowsBefore = m_factRows.Count;
+                var factsBefore = m_factReads.Count;
+
+                if (reader.TryScheduleFact(fact: fact, rows: m_factRows, facts: m_factReads)) {
+                    continue;
+                }
+
+                CollectionsTrim(list: m_factRows, count: rowsBefore);
+                CollectionsTrim(list: m_factReads, count: factsBefore);
+                m_volatility |= RuleVolatility.HostFacet;
+                // The read-back spells the fact's kind (Describe); a derivation only keeps the fact.
+                m_unversioned.Add(item: fact);
+            }
+            for (var index = 0; (index < reads.Count); index++) {
+                var access = reads[index];
+
+                Row(ordinal: access.RowOrdinal);
+                // A row two family indices reach is no one binding's member, so any move of it reaches every binding.
+                var member = (access.OwnMember && (!m_members.TryGetValue(key: access.RowOrdinal, value: out var held) || (held == access.Member)));
+
+                if (access.OwnMember) {
+                    m_members[access.RowOrdinal] = (member ? access.Member : -1);
+                }
+                Reach(ordinal: access.RowOrdinal, reach: (access.Reach switch {
+                    CellReach.Each => RowReach.Each,
+                    CellReach.Members => RowReach.Members,
+                    CellReach.Member when member => RowReach.Member,
+                    CellReach.MemberEach when member => RowReach.MemberEach,
+                    CellReach.MemberKey => RowReach.MemberKey,
+                    CellReach.Key when access.Key.IsValid => RowReach.Cells,
+                    _ => RowReach.Any,
+                }));
+                if ((access.Reach == CellReach.Key) && access.Key.IsValid) {
+                    var cell = new CellAccess(Key: access.Key, RowOrdinal: access.RowOrdinal);
+
+                    if (m_cellSet.Add(item: cell)) {
+                        m_cells.Add(item: cell);
+                    }
+                }
+            }
+            // A row a host fact answers from is read for whichever cell the fact resolves: the cell under the binding's
+            // own key when the host says so, any cell otherwise.
+            for (var index = 0; (index < m_factRows.Count); index++) {
+                var access = m_factRows[index];
+
+                Row(ordinal: access.RowOrdinal);
+                Reach(ordinal: access.RowOrdinal, reach: (access.Each ? RowReach.Each : RowReach.Any));
+            }
+            m_rows.Sort();
+            SortDistinct(list: m_unproven);
+            SortDistinct(list: m_clockRows);
+            foreach (var fact in m_factReads) {
+                if (m_factSet.Add(item: fact)) {
+                    m_distinctFacts.Add(item: fact);
+                }
+            }
+            // A literal cell of a row the layout does not carry names nothing a version covers.
+            var kept = 0;
+
+            for (var index = 0; (index < m_cells.Count); index++) {
+                if (IsSeen(ordinal: m_cells[index].RowOrdinal)) {
+                    m_cells[kept++] = m_cells[index];
+                }
+            }
+            CollectionsTrim(count: kept, list: m_cells);
+        }
+        // Whether the derivation names exactly what the held schedule names, the set and the deadline included.
+        public bool Matches(RuleSchedule held, SweepSet set, RuleDeadline? deadline) {
+            if ((held.Volatility != m_volatility) || !ReferenceEquals(objA: held.Deadline, objB: deadline) || !SameSet(left: held.Set, right: set)) {
+                return false;
+            }
+            if (
+                !held.Rows.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_rows)) ||
+                !held.Facts.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_distinctFacts)) ||
+                !held.UnprovenRows.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_unproven)) ||
+                !held.ClockRows.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_clockRows)) ||
+                !held.Cells.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_cells)) ||
+                (held.UnversionedFacts.Length != m_unversioned.Count) ||
+                (held.Reaches.Length != m_rows.Count) ||
+                (held.MemberIndices.Length != m_rows.Count)
+            ) {
+                return false;
+            }
+            for (var index = 0; (index < m_unversioned.Count); index++) {
+                if (!ReferenceEquals(objA: held.UnversionedFacts[index], objB: m_unversioned[index])) {
+                    return false;
+                }
+            }
+            for (var index = 0; (index < m_rows.Count); index++) {
+                if ((held.Reaches[index] != ReachOf(ordinal: m_rows[index])) || (held.MemberIndices[index] != MemberOf(ordinal: m_rows[index]))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        public RuleSchedule Schedule(SweepSet set, RuleDeadline? deadline) {
+            var reaches = ((m_rows.Count == 0) ? [] : new RowReach[m_rows.Count]);
+            var members = ((m_rows.Count == 0) ? [] : new int[m_rows.Count]);
+
+            for (var index = 0; (index < m_rows.Count); index++) {
+                reaches[index] = ReachOf(ordinal: m_rows[index]);
+                members[index] = MemberOf(ordinal: m_rows[index]);
             }
 
-            CollectionsTrim(list: factRows, count: rowsBefore);
-            CollectionsTrim(list: factReads, count: factsBefore);
-            volatility |= RuleVolatility.HostFacet;
-
-            var kind = Kind(fact: fact);
-
-            if (!unversioned.Contains(item: kind)) {
-                unversioned.Add(item: kind);
-            }
+            return new RuleSchedule(
+                Deadline: deadline,
+                Facts: [.. m_distinctFacts],
+                Rows: [.. m_rows],
+                Set: set,
+                UnprovenRows: [.. m_unproven],
+                UnversionedFacts: [.. m_unversioned],
+                Volatility: m_volatility
+            ) {
+                Cells = [.. m_cells],
+                ClockRows = [.. m_clockRows],
+                Reaches = reaches,
+                MemberIndices = members,
+            };
+        }
+        public void Clear() {
+            m_reaches.Clear();
+            m_members.Clear();
+            m_rows.Clear();
+            m_unproven.Clear();
+            m_clockRows.Clear();
+            m_cells.Clear();
+            m_cellSet.Clear();
+            m_factRows.Clear();
+            m_factReads.Clear();
+            m_distinctFacts.Clear();
+            m_factSet.Clear();
+            m_unversioned.Clear();
+            m_reader = null;
+            m_layout = null;
+            m_descriptors = null;
         }
 
-        void Row(int ordinal) {
+        private bool IsSeen(int ordinal) => (m_rows.BinarySearch(item: ordinal) >= 0);
+        private RowReach ReachOf(int ordinal) => m_reaches.GetValueOrDefault(key: ordinal, defaultValue: RowReach.Any);
+        private int MemberOf(int ordinal) => (((m_reaches.GetValueOrDefault(key: ordinal) & ~RowReach.Members) is RowReach.Member or RowReach.MemberEach)
+            ? m_members.GetValueOrDefault(key: ordinal, defaultValue: -1)
+            : -1);
+        private void Row(int ordinal) {
+            var reader = m_reader!;
+            var layout = m_layout!;
+
             if (((uint)ordinal) >= ((uint)layout.RowCount)) {
                 // A read whose row the layout does not carry is unprovable rather than absent: whatever answers it
                 // answers outside the arena's versions.
-                volatility |= RuleVolatility.UnknownRow;
-                _ = unproven.Add(item: ordinal);
+                m_volatility |= RuleVolatility.UnknownRow;
+                m_unproven.Add(item: ordinal);
 
                 return;
             }
@@ -255,76 +428,51 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             // verdict carries as its wake (a dynamics trait alone reads its stored target, ArenaLayout.VariesWithTime);
             // a host-owned row answers from storage no row version covers.
             if (layout[ordinal].VariesWithTime) {
-                _ = clockRows.Add(item: ordinal);
+                m_clockRows.Add(item: ordinal);
             }
-            if ((((uint)ordinal) < ((uint)descriptors.Count)) && descriptors[ordinal].HostOwned) {
-                var factsBefore = factReads.Count;
 
-                if (!reader.TryScheduleHostOwnedRow(facts: factReads, rowOrdinal: ordinal)) {
-                    CollectionsTrim(count: factsBefore, list: factReads);
-                    volatility |= RuleVolatility.HostOwnedRow;
-                    _ = unproven.Add(item: ordinal);
+            var descriptors = m_descriptors!;
+
+            if ((((uint)ordinal) < ((uint)descriptors.Count)) && descriptors[ordinal].HostOwned) {
+                var factsBefore = m_factReads.Count;
+
+                if (!reader.TryScheduleHostOwnedRow(facts: m_factReads, rowOrdinal: ordinal)) {
+                    CollectionsTrim(count: factsBefore, list: m_factReads);
+                    m_volatility |= RuleVolatility.HostOwnedRow;
+                    m_unproven.Add(item: ordinal);
                 }
             }
-            _ = seen.Add(item: ordinal);
+            // A row joins the rows once, at the reach it is first given (Reach), which every in-layout read records.
+            if (!m_reaches.ContainsKey(key: ordinal)) {
+                m_rows.Add(item: ordinal);
+            }
         }
-
         // A member's row read whole covers its cells under $each, so a judgement that reads it both ways (a firing that
         // reads one cell and writes the row) reaches the member's bindings rather than every binding.
-        void Reach(int ordinal, RowReach reach) {
-            var reached = (reaches.GetValueOrDefault(key: ordinal) | reach);
+        private void Reach(int ordinal, RowReach reach) {
+            var reached = (m_reaches.GetValueOrDefault(key: ordinal) | reach);
 
-            reaches[ordinal] = (((reached & RowReach.Member) != RowReach.None) ? (reached & ~RowReach.MemberEach) : reached);
+            m_reaches[ordinal] = (((reached & RowReach.Member) != RowReach.None) ? (reached & ~RowReach.MemberEach) : reached);
         }
-
-        var members = new Dictionary<int, int>();
-
-        foreach (var access in reads) {
-            Row(ordinal: access.RowOrdinal);
-            // A row two family indices reach is no one binding's member, so any move of it reaches every binding.
-            var member = (access.OwnMember && (!members.TryGetValue(key: access.RowOrdinal, value: out var held) || (held == access.Member)));
-
-            if (access.OwnMember) {
-                members[access.RowOrdinal] = (member ? access.Member : -1);
+        private static void SortDistinct(List<int> list) {
+            if (list.Count < 2) {
+                return;
             }
-            Reach(ordinal: access.RowOrdinal, reach: (access.Reach switch {
-                CellReach.Each => RowReach.Each,
-                CellReach.Members => RowReach.Members,
-                CellReach.Member when member => RowReach.Member,
-                CellReach.MemberEach when member => RowReach.MemberEach,
-                CellReach.MemberKey => RowReach.MemberKey,
-                CellReach.Key when access.Key.IsValid => RowReach.Cells,
-                _ => RowReach.Any,
-            }));
-            if ((access.Reach == CellReach.Key) && access.Key.IsValid) {
-                var cell = new CellAccess(Key: access.Key, RowOrdinal: access.RowOrdinal);
+            list.Sort();
 
-                if (!cells.Contains(item: cell)) {
-                    cells.Add(item: cell);
+            var kept = 1;
+
+            for (var index = 1; (index < list.Count); index++) {
+                if (list[index] != list[(kept - 1)]) {
+                    list[kept++] = list[index];
                 }
             }
+            CollectionsTrim(count: kept, list: list);
         }
-        // A row a host fact answers from is read for whichever cell the fact resolves: the cell under the binding's
-        // own key when the host says so, any cell otherwise.
-        foreach (var access in factRows) {
-            Row(ordinal: access.RowOrdinal);
-            Reach(ordinal: access.RowOrdinal, reach: (access.Each ? RowReach.Each : RowReach.Any));
-        }
-
-        return new RuleSchedule(
-            Deadline: deadline,
-            Facts: [.. factReads.Distinct()],
-            Rows: [.. seen],
-            Set: (set ?? SweepSet.None),
-            UnprovenRows: [.. unproven],
-            UnversionedFacts: [.. unversioned],
-            Volatility: volatility
-        ) {
-            Cells = [.. cells.Where(predicate: cell => seen.Contains(item: cell.RowOrdinal))],
-            ClockRows = [.. clockRows],
-            Reaches = [.. seen.Select(selector: ordinal => reaches.GetValueOrDefault(key: ordinal, defaultValue: RowReach.Any))],
-            MemberIndices = [.. seen.Select(selector: ordinal => (((reaches.GetValueOrDefault(key: ordinal) & ~RowReach.Members) is RowReach.Member or RowReach.MemberEach) ? members.GetValueOrDefault(key: ordinal, defaultValue: -1) : -1))],
-        };
+        private static bool SameSet(SweepSet left, SweepSet right) => (
+            ReferenceEquals(objA: left, objB: right) ||
+            ((left.Versioned == right.Versioned) && left.Rows.AsSpan().SequenceEqual(other: right.Rows) && left.Facts.AsSpan().SequenceEqual(other: right.Facts))
+        );
     }
     /// <summary>Spells the schedule for a read-back: the rows and host facts it depends on by name, and every reason it
     /// is volatile.</summary>
@@ -388,8 +536,15 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         if (Volatility.HasFlag(flag: RuleVolatility.ReadsSearchPly)) {
             Reason(reason: $"reads {RuleFacts.SearchPly}");
         }
-        foreach (var kind in UnversionedFacts) {
-            Reason(reason: $"fact {kind} has no version");
+        var kinds = new List<string>(capacity: UnversionedFacts.Length);
+
+        foreach (var fact in UnversionedFacts) {
+            var kind = Kind(fact: fact);
+
+            if (!kinds.Contains(item: kind)) {
+                kinds.Add(item: kind);
+                Reason(reason: $"fact {kind} has no version");
+            }
         }
         foreach (var row in UnprovenRows) {
             var name = RowName(reader: reader, rowOrdinal: row);
