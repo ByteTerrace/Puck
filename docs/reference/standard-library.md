@@ -1610,8 +1610,8 @@ Values: `checkersNames`, `checkersDirections`, `checkersDarkSquares`, `checkersS
 | Declaration | What it does |
 |---|---|
 | `checkersStationSquareAt(cell)` |  |
-| `checkersStationRingInks(look)` |  |
-| `checkersStationRowPaints(index, row, look)` | A row's paints on station 'index''s board: each square's fill, and each dark square's ring. |
+| `checkersStationRingInks(look, cell)` |  |
+| `checkersStationRowPaints(index, row, look)` | Each square has a ring so a cursor stepping between dark squares stays visible. |
 | `checkersStationScore(index)` |  |
 | `checkersStationPrototype(station, index, look = checkersStationLook)` | Station 'index''s board, '<id>-checkers', in the station's own frame: a panel a row of squares and one a score strip, all a millimetre over the glass. |
 | `checkersStationMan(id, look, crowned)` | A man of side 'side', 'checkersStationMan<side>', and its crown, 'checkersStationCrown<side>': a turned disc with a bevelled rim and a groove on its face; the crown is the same disc with an amber ring on top, so a king reads as two men stacked under a mark. |
@@ -1622,16 +1622,18 @@ Values: `checkersNames`, `checkersDirections`, `checkersDarkSquares`, `checkersS
 | `checkersStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (checkers' place in the station's catalog), anchoring the station's square grid; and its men, a holodeck pool keyed by its place in the list. |
 | `checkersStationStep(m, side, cursor, ahead, right)` |  |
 | `checkersStationAim(x, z, seat)` |  |
-| `checkersStationState(stations)` | What the world holds for the stations' checkers, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board placement; each station's chairs, their selections and its status line (boardStationState); each dark square's ring code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; and the pool's rows. |
+| `checkersStationState(stations)` | What the world holds for the stations' checkers, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board placement; each station's chairs, their selections and its status line (boardStationState); each square's ring code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; and the pool's rows. |
+| `checkersStationMove(m, chair, seat, from, to)` | Submit a tap or drag through the same move request. |
 | `checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz)` | Select a movable piece or try its destination. |
 | `checkersStationKept(m, chair, seat, picked)` | While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the man moved, was taken, or the game was set out again) is let go. |
 | `checkersStationCode(m)` | The status line: the side to move, one that must jump again, or the game's end. |
+| `checkersStationActive(m)` | Show the cursors only while the table is playing checkers. |
 | `checkersStationRules(game)` | The stations' checkers, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks and selections; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown on its king, and the glass. |
 | `checkersCommands(stations)` | The console's commands over every station: 'checkers.move' moves a man for a side, 'checkers.new' starts a game. |
 | `checkersStationWorld(stations, row, game, options)` | Checkers in a room of stations (../../game-station-set.puck): the men's looks and kit, each station's board and its creation, the boards' shared prototypes, each station's game, and the station's rules after the stations'. |
 | `checkersStationGamePlay(stations, row, game, options)` |  |
 
-Values: `checkersStationSquare`, `checkersStationX0`, `checkersStationZ0`, `checkersStationSkin`, `checkersStationLift`, `checkersStationTop`, `checkersStationNearScore`, `checkersStationFarScore`, `checkersStationManRadius`, `checkersStationManHeight`, `checkersStationLook`, `checkersStationRings`, `checkersStationLineTexts`, `checkersHoloRows`, `checkersStationGrid`, `checkersOnStation`, `checkersStationGame`.
+Values: `checkersStationSquare`, `checkersStationX0`, `checkersStationZ0`, `checkersStationSkin`, `checkersStationLift`, `checkersStationTop`, `checkersStationNearScore`, `checkersStationFarScore`, `checkersStationManRadius`, `checkersStationManHeight`, `checkersStationLook`, `checkersStationRings`, `checkersStationMarks`, `checkersStationLineTexts`, `checkersHoloRows`, `checkersStationGrid`, `checkersOnStation`, `checkersStationGame`.
 
 ## games/chess/pieces.puck
 
@@ -2168,7 +2170,7 @@ Values: `sudokuStationCell`, `sudokuStationBoardBounds`, `sudokuStationPad`, `su
 | `ticTacToeAt(cell, size)` | A cell's coordinates in a box 'size' a side, and whether coordinates lie in a box 'layers' deep. |
 | `ticTacToeInBox(p, size, layers)` |  |
 | `ticTacToeCellOf(p, size)` |  |
-| `ticTacToeLines(size, layers)` | Every line of the box, each a list of its 'size' cells from the end a direction starts at: a line starts at a cell whose step back leaves the box and whose 'size - 1' steps on stay in it. |
+| `ticTacToeLines(size, layers)` | Enumerate each run of size cells whose last cell is inside the box. |
 | `ticTacToeThrough(lines, cell)` | The lines through each cell, padded with -1 to the most any cell lies on. |
 | `ticTacToeMostThrough(lines, cells)` |  |
 | `ticTacToeWorth(n, size, level)` | The signed count is positive for our own lines and negative for theirs. |

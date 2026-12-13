@@ -12,7 +12,7 @@
 // The board is 15 cm squares centred on the board area, a creation of its own a millimetre over the glass, which the
 // station's board placement wears while it shows checkers; the placement also anchors the station's square grid
 // (`checkersStationSquares<i>`) the men are posed on, so the board, its grid and its men turn with the table. A square
-// is the rules' own (row * 8 + column): row 0 nearest the near chair and column 0 at its right. Each dark square is a
+// is the rules' own (row * 8 + column): row 0 nearest the near chair and column 0 at its right. Each square is a
 // fill and a ring, whose ink is the square's own: the bare glass at rest, lit for each chair's cursor, a selected man and
 // the last move's two squares. A score line lies inboard of each seated player's console (gameStationPlaceLine).
 //
@@ -51,7 +51,6 @@ let checkersStationLook = {
   glass: gameStationLook.glass
   light: gameStationLook.light
   dark: gameStationLook.dark
-  rest: gameStationLook.dark
   cursor: gameStationLook.cursor
   rival: gameStationLook.rival
   picked: gameStationLook.picked
@@ -64,7 +63,10 @@ let checkersStationLook = {
 }
 // The ring codes the rules write, each the place of its ink in `checkersStationRingInks`.
 let checkersStationRings = { rest: 0, cursor: 1, rival: 2, picked: 3, last: 4 }
-function checkersStationRingInks(look) = [look.rest, look.cursor, look.rival, look.picked, look.last]
+let checkersStationMarks = { near: 1, far: 4, picked: 16, lastFrom: 32, lastTo: 64 }
+function checkersStationRingInks(look, cell) = [
+  contains(checkersDarkSquares, cell) ? look.dark : look.light, look.cursor, look.rival, look.picked, look.last
+]
 let checkersStationLineTexts = [
   "RED TO MOVE"
   "WHITE TO MOVE"
@@ -77,7 +79,7 @@ let checkersStationLineTexts = [
   "WHITE MUST JUMP"
 ]
 
-// A row's paints on station `index`'s board: each square's fill, and each dark square's ring.
+// Each square has a ring so a cursor stepping between dark squares stays visible.
 function checkersStationRowPaints(index, row, look) = concat(
   map(
     range((8 * row), ((8 * row) + 8)),
@@ -88,14 +90,14 @@ function checkersStationRowPaints(index, row, look) = concat(
     )
   ),
   map(
-    filter(range((8 * row), ((8 * row) + 8)), cell => contains(checkersDarkSquares, cell)),
+    range((8 * row), ((8 * row) + 8)),
     cell => displayRing(
       [checkersStationSquareAt(cell)[0], (checkersStationTop + 0.0004), checkersStationSquareAt(cell)[1]],
       [((checkersStationSquare / 2) - 0.006), ((checkersStationSquare / 2) - 0.006)],
       $"state.checkersStationRingCodeOf{index}.{cell}",
       0.008,
       0.15
-    ) with { inks: checkersStationRingInks(look) }
+    ) with { inks: checkersStationRingInks(look, cell) }
   )
 )
 function checkersStationScore(index) = $"RED {{state.checkersWins1.{index}}}   DRAWS {{state.checkersDraws.{index}}}   WHITE {{state.checkersWins2.{index}}}    TAP CPU {{state.checkersLevelText.{index}}}"
@@ -350,13 +352,14 @@ let checkersOnStation = {
   rules: "checkers"
   chairs [{ place: "near", seat: 1, cursor: 19 }, { place: "far", seat: 2, cursor: 44 }]
   step: checkersStationStep
+  pressOnly: true
   strict: true
   aim: checkersStationAim
 }
 
 // What the world holds for the stations' checkers, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board
-// placement; each station's chairs, their selections and its status line (boardStationState); each dark square's ring
+// placement; each station's chairs, their selections and its status line (boardStationState); each square's ring
 // code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; and
 // the pool's rows.
 template checkersStationState(stations) {
@@ -369,12 +372,12 @@ template checkersStationState(stations) {
     checkersStationZ0
   )
   boardStationDifficultyState(board: checkersOnStation, count: count)
-  boardStationState(board: checkersOnStation, count: count, lines: checkersStationLineTexts, picks: true)
-  table checkersStationRingCodeOf[count] capacity(32) {
-    for cell in checkersDarkSquares {
-      $"{cell}" = checkersStationRings.rest
-    }
+  boardStationState(board: checkersOnStation, count: count, lines: checkersStationLineTexts, picks: true, marks: true)
+  for kind in ["Picked", "LastFrom", "LastTo"] {
+    table $"checkersMarked{kind}" capacity(count) = map(range(0, count), s => -1)
   }
+  table checkersMarkOf[count] capacity(64) = map(range(0, 64), cell => 0)
+  table checkersStationRingCodeOf[count] capacity(64) = map(range(0, 64), cell => checkersStationRings.rest)
   table checkersStationBodyOf[count] as s capacity(48) {
     for p in range(0, 24) {
       $"{stations[s].id}-checker{p}" = p
@@ -386,13 +389,16 @@ template checkersStationState(stations) {
     pools: map(range(0, count), s => $"{s}"),
     rows: checkersHoloRows
   )
+}
 
-  // A dark square's number by its key.
-  table checkersStationCellNo capacity(32) {
-    for cell in checkersDarkSquares {
-      $"{cell}" = cell
-    }
-  }
+// Submit a tap or drag through the same move request. Keep the source selected on refusal.
+rule template checkersStationMove(m, chair, seat, from, to) {
+  checkersPickedOf[m][chair] = from
+  checkersCursorOf[m][chair] = to
+  checkersMark[m] = seat
+  checkersFrom[m] = from
+  checkersTo[m] = to
+  boardDoorSend(game: checkersNames, t: m)
 }
 
 // Select a movable piece or try its destination. A refused move leaves it selected.
@@ -413,10 +419,7 @@ rule template checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz
     checkersPickedOf[m][chair] = (picked == cell) ? -1 : cell
   }
   if checkersWinner[m] == 0 and checkersTurn[m] == seat and not own and picked >= 0 {
-    checkersMark[m] = seat
-    checkersFrom[m] = picked
-    checkersTo[m] = cell
-    boardDoorSend(game: checkersNames, t: m)
+    checkersStationMove(m: m, chair: chair, seat: seat, from: picked, to: cell)
   }
 }
 // While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the man
@@ -430,6 +433,9 @@ function checkersStationCode(m) = let side = checkersTurn[m] in
 (checkersWinner[m] != 0) ? (checkersWinner[m] + 3) : ((checkersChain[m] >= 0) ? (side + 1) :
   ((checkersJumpers(m, side) > 0) ? (side + 6) : (side - 1)))
 
+// Show the cursors only while the table is playing checkers.
+function checkersStationActive(m) = checkersTable[m]
+
 // The stations' checkers, one set for every station after `gameStationRules`: the station's table follows what it
 // shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks and selections; the game's
 // own rules (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown
@@ -442,6 +448,31 @@ template checkersStationRules(game) {
   boardStationDifficulty(board: board)
   boardStationStep(board: board)
   boardStationPick(board: board, picked: checkersStationPicked)
+
+  // The press may have toggled a selected man off. A drag always moves the man under
+  // the original press, never a prior selection or a disc under the release point.
+  rule "checkers-station-drag" {
+    forEach: checkersCursorOf
+    local seat = checkersSeatAt[$each]
+    local start = gameStationStartOf[$member][$each]
+    local end = gameStationPointerOf[$member][$each]
+    local from = checkersStationAim(gameStationCellX(start), gameStationCellZ(start), seat)
+    local to = checkersStationAim(gameStationCellX(end), gameStationCellZ(end), seat)
+    local piece = checkersCellOf[$member][from] ?? -1
+    when (boardStationLive(board, $member) and
+      (gameStationEdgesOf[$member][$each] & gameStationBits.drag) != 0 and
+      boardDoorClear(board, $member) and
+      checkersWinner[$member] == 0 and
+      checkersTurn[$member] == seat and
+      from >= 0 and
+      to >= 0 and
+      from != to and
+      piece >= 0 and
+      checkersSide[piece] == seat and
+      checkersWays($member, piece, checkersJumpers($member, seat) > 0))
+    mode: Level
+    checkersStationMove(m: $member, chair: $each, seat: seat, from: from, to: to)
+  }
 
   // A reset can put another man on the very same square. Drop that selection too.
   rule "checkers-station-reset" {
@@ -507,26 +538,40 @@ template checkersStationRules(game) {
     checkersAt[$each] = posed
   }
 
-  // Each dark square's ring, written when what it shows changes: a selected man, then a seated chair's cursor (the near
-  // chair's first), then the last move's squares, and otherwise the bare glass.
+  // A cursor, selection or last move changes just the squares it leaves and reaches.
+  // Separate bits keep the middle square lit when one jump starts where the last ended.
+  boardStationCursorMarks(board: board, going: checkersStationActive, shown: false)
+  for kind in [
+    { name: "Picked", bit: checkersStationMarks.picked }
+    { name: "LastFrom", bit: checkersStationMarks.lastFrom }
+    { name: "LastTo", bit: checkersStationMarks.lastTo }
+  ] {
+    rule $"checkers-station-mark-{kind.name}" {
+      forEach: gameStationOf
+      if kind.name == "Picked" {
+        local at = maximum(checkersPickedOf[$member].near, checkersPickedOf[$member].far)
+      } else {
+        local at = $"checkers{kind.name}"[$member]
+      }
+      local point = checkersTable[$member] ? at : -1
+      local was = $"checkersMarked{kind.name}"[$member]
+      when point != was
+      mode: Level
+      boardStationMove(board: board, bit: kind.bit, was: was, point: point)
+      $"checkersMarked{kind.name}"[$member] = point
+    }
+  }
+
   rule "checkers-station-rings" {
     forEach: checkersStationRingCodeOf
-    local cell = checkersStationCellNo[$each]
-    local near = gameStationChairOf[$member].near != 0
-    local far = gameStationChairOf[$member].far != 0
+    local marks = checkersMarkOf[$member][$each]
     local code = (
-      (gameStationGame[$member] != game) ? checkersStationRings.rest :
+      ((marks & checkersStationMarks.picked) != 0) ? checkersStationRings.picked :
       (
-        (checkersPickedOf[$member].near == cell or checkersPickedOf[$member].far == cell) ? checkersStationRings.picked :
+        ((marks & checkersStationMarks.near) != 0) ? checkersStationRings.cursor :
         (
-          (near and checkersCursorOf[$member].near == cell) ? checkersStationRings.cursor :
-          (
-            (far and checkersCursorOf[$member].far == cell) ? checkersStationRings.rival :
-            (
-              (checkersLastFrom[$member] == cell or checkersLastTo[$member] == cell) ? checkersStationRings.last :
-              checkersStationRings.rest
-            )
-          )
+          ((marks & checkersStationMarks.far) != 0) ? checkersStationRings.rival :
+          (marks != 0 ? checkersStationRings.last : checkersStationRings.rest)
         )
       )
     )

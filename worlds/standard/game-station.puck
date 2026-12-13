@@ -202,7 +202,19 @@ let gameStationCancelled = -3
 
 // A chair's buttons, one bit each, and NEW GAME (`action`), which a lift on the button makes in place of a pick and the
 // game shown answers by starting afresh.
-let gameStationBits = { pick: 1, cancel: 2, ahead: 4, behind: 8, right: 16, left: 32, action: 128 }
+// A pick can be the initial press, a drag landing, or both in one tick. The press point
+// stays available through the landing so a game can distinguish the two ends.
+let gameStationBits = {
+  pick: 1
+  cancel: 2
+  ahead: 4
+  behind: 8
+  right: 16
+  left: 32
+  press: 64
+  action: 128
+  drag: 256
+}
 // A player at any place of the station keyed `station` (a sweep's `$member` or `$each`) asked for a new game this tick.
 function gameStationFresh(station) = ((((gameStationEdgesOf[station].near | gameStationEdgesOf[station].left) |
   (gameStationEdgesOf[station].far | gameStationEdgesOf[station].right)) &
@@ -1211,7 +1223,8 @@ template gameStationState(stations, catalog, start = -1, starts = null) {
       [place.name] = place.side
     }
   }
-  for row in ["gameStationPressOf", "gameStationDownAtOf", "gameStationUpAtOf"] {
+  // StartOf is the origin of the current press or drag edge, even on the tick PressOf clears.
+  for row in ["gameStationPressOf", "gameStationDownAtOf", "gameStationUpAtOf", "gameStationStartOf"] {
     table $"{row}"[count] capacity(4) {
       for place in gameStationPlaces {
         [place.name] = gameStationNoCell
@@ -1392,7 +1405,10 @@ template gameStationRules(stations, catalog) {
           gameStationGame[$member] = gameStationBrowse[$member]
         }
         if not choosing and (down < 0 or at == gameStationTargets.board) {
-          gameStationEdgesOf[$member][chair.name] = gameStationEdgesOf[$member][chair.name] | gameStationBits.pick
+          gameStationEdgesOf[$member][chair.name] = (
+            gameStationEdgesOf[$member][chair.name] | gameStationBits.pick | gameStationBits.press
+          )
+          gameStationStartOf[$member][chair.name] = down
           gameStationPointerOf[$member][chair.name] = down
         }
       }
@@ -1421,7 +1437,9 @@ template gameStationRules(stations, catalog) {
             from,
             up
           ) >= gameStationDrag {
-          gameStationEdgesOf[$member][chair.name] = gameStationEdgesOf[$member][chair.name] | gameStationBits.pick
+          gameStationEdgesOf[$member][chair.name] = (
+            gameStationEdgesOf[$member][chair.name] | gameStationBits.pick | gameStationBits.drag
+          )
           gameStationPointerOf[$member][chair.name] = up
         }
         gameStationPressOf[$member][chair.name] = gameStationNoCell

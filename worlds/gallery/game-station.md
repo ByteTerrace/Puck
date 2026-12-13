@@ -270,10 +270,10 @@ text paint, each line of capitals centred on its box by the text's `anchor`
   men stand on the dark squares as bodies the rules pose
   ([`../standard/games/checkers/station.puck`](../standard/games/checkers/station.puck)):
   red at the near chair, white at the far. A king is two men stacked, its crown a
-  second disc ringed in amber. Each dark square's ring lights for a chair's
-  cursor (cyan near, pink far), a selected man (amber) and the last move's two
-  squares (terracotta), and each seated player's score line lies inboard of their
-  console.
+  second disc ringed in amber. The cursor ring (cyan near, pink far) follows
+  the chair's steps across both light and dark squares. A selected man has an
+  amber ring and the last move's two squares light up in terracotta. Each
+  seated player's score line lies inboard of their console.
 - **Hidden ranks** draws 15 cm squares centred on the board area, the lakes in
   water, a creation of its own the station wears while it shows the game, and its
   pieces stand on the squares as upright tiles the rules pose
@@ -331,7 +331,8 @@ directions. A flipped disc cannot start another capture. An illegal drop returns
 to the tray. The table announces a forced pass and gives the other player
 another turn. When neither player can move, even with empty squares, the
 larger disc count wins and equal counts draw. The final board stays up while
-a player is seated. [World Othello Federation rules](https://www.worldothello.org/about/about-othello/othello-rules/official-rules/english)
+a player is seated. Returning to the game or sitting down again restores the
+final position until someone starts a new game. [World Othello Federation rules](https://www.worldothello.org/about/about-othello/othello-rules/official-rules/english)
 
 In both games the computer plays each empty chair. NEW GAME resets the
 opening. For rules and physical arrangements, see the [Mancala rules
@@ -358,12 +359,11 @@ plays the same way: the station reads each chair through whoever holds it
 | Keyboard | W A S D or the arrows | Space or Enter | Escape or Backspace | E |
 | Pad | Left stick or d-pad | South (A) | East (B) | RB |
 
-A button acts when a press lifts on the button it went down on, so a finger slid
-off a button presses nothing. On the board a press picks where it went down, and
-a drag picks again where it lifts, so a piece or a card is moved by tapping it
-and then its destination, or by dragging it there. A finger counts once its
-player sits at the table, and belongs to that player's place; only a player's own
-console answers their buttons.
+A console button acts when a press lifts on the button it went down on. A
+board pick starts where the press lands. Tic-tac-toe and Reversi use just
+that square. In games with movable pieces or cards, tap the piece and then
+its destination, or drag it there. Touch input belongs to the seated player's
+place, and only that player's console answers their buttons.
 
 While choosing, ‹ and › browse, and so do a swipe across the glass (toward your
 left for the next game), a tap on a pip and the left and right keys; PLAY, a tap
@@ -405,10 +405,11 @@ and pick to draw, or to pass once nothing is left to draw. Between hands a pick
 deals the next, and NEW GAME starts a new match.
 
 **Choosing a CPU level in tic-tac-toe, checkers and Reversi.** Tap the score strip
-marked **TAP CPU** or press Cancel to cycle through five levels. The strip
-shows the number and name. Each game at each station starts on **3 Normal**
-and remembers its level through rematches and seat changes. The same rules
-apply to every player.
+marked **TAP CPU** or press Cancel to cycle through five levels. A press on
+the strip changes the level once, even if you slide onto the board before
+lifting. The strip shows the number and name. Each game at each station
+starts on **3 Normal** and remembers its level through rematches and seat
+changes. The same rules apply to every player.
 
 | Level | Tic-tac-toe | Checkers | Reversi |
 |---|---|---|---|
@@ -426,12 +427,13 @@ moves first.
 
 In checkers (English draughts), the near chair plays Red and moves first.
 The far chair plays White. The computer plays a side whose chair stands empty.
-Tap a movable piece and then its destination, or drag it there. Tap a selected
-piece again to release it. If a jump is available you must capture, but may
-choose any available jump. The jumping piece stays selected until it finishes
-the sequence. A man moves and jumps forward. Reaching the far row crowns it and
-ends the turn, even if the new king could jump backward. A side with no legal
-move loses. Pick the board after a result to start another game.
+Tap a movable piece and then its destination, or drag it there. You can drag
+a piece even if you already selected it. Tap it again to release it.
+If a jump is available you must capture, but may choose any available jump.
+The jumping piece stays selected until it finishes the sequence. A man
+moves and jumps forward. Reaching the far row crowns it and ends the turn,
+even if the new king could jump backward. A side with no legal move loses.
+Pick the board after a result to start another game.
 
 The station applies the [WCDF rules of play](https://wcdf.net/rules/rules_of_checkers_english.pdf)
 with fixed chair colours and automatic draws. It declares a draw when the same
@@ -549,7 +551,7 @@ snake; once the round ends, a pick or NEW GAME starts the next.
 | Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tic-tac-toe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider`, `poker`, `mancala`, `reversi`, `hidden-ranks`, `dominoes` or `snake` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
-| Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
+| Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>`, `gameStationStartOf<i>` (the original point for a press or drag) |
 | Touch a station from a script | `source.contact <id> down <x> 3 <z> 0 -1 0`, then `up` at the same place (a world ray straight down onto the glass) |
 | Read chess at the glass | `world.state chessCursorOf<i>`, `chessPickedOf<i>` (each keyed by chair, as every board game's `<game>CursorOf<i>` and `<game>PickedOf<i>`), `chessStationRingCodeOf<i>` |
 | Read the holodeck's pieces | `world.state chessShown` (1 while a station's pieces stand), `chessLive` (1 a piece the game wants), `chessAt` (the mark of the square each was last stood on), `chessPieceCellOf<i>` (the game's squares) |
@@ -601,10 +603,10 @@ nothing, and an idle station's rules, judged by change, do no work. Two instrume
 
   | | Work units a tick | Realistic tick | Dearest change |
   |---|---|---|---|
-  | One station (game-station-root) | 9,778,843 | 0.921 ms | `go-station-stone`, every stone of a board at once |
-  | Twelve stations, each a computer game (the stress lab) | 33,988,359 | 6.442 ms | `sudoku-clash`, a digit at every station |
-  | The gallery booted alone with twelve stations | 36,368,856 | 6.714 ms | `sudoku-clash` |
-  | The official world | 37,582,872 | 6.649 ms | `sudoku-clash` |
+  | One station (game-station-root) | 9,778,910 | 0.921 ms | `go-station-stone`, every stone of a board at once |
+  | Twelve stations, each a computer game (the stress lab) | 34,202,299 | 6.442 ms | `sudoku-clash`, a digit at every station |
+  | The gallery booted alone with twelve stations | 36,582,796 | 6.714 ms | `sudoku-clash` |
+  | The official world | 37,796,812 | 6.649 ms | `sudoku-clash` |
 
 - **What a tick spends**: `world.budget.rules --spent` (each rule's evaluations, firings and the evaluations a
   station's guard closed, `guarded=`) and `puck bench world worlds/debug/labs/board-games-stress.puck` (the whole tick
@@ -616,7 +618,8 @@ Tic-tac-toe shares the line geometry and score lookup across tables. It keeps a 
 and ranks cells once per CPU turn. Checkers caches legal directions as bit masks for each piece and uses them
 for move requests, selection and CPU play. Its paced `argmax` visits six of 48 candidates a tick and restarts
 if the board or difficulty changes. It shares three masks of the current position across all candidates, one
-for each colour and one for kings.
+for each colour and one for kings. Each Checkers square records which cursors, selection
+and last-move highlights it holds. A change updates the squares the highlight leaves and reaches.
 
 [Reversi](../standard/games/reversi/rules.puck) shares one 8×8 geometry across tables.
 Each table caches the two colours and legal squares as 64-bit masks. The CPU examines
@@ -685,6 +688,8 @@ tic-tac-toe at the glass, and
 [`tic-tac-toe-tests.puck`](../debug/tic-tac-toe-tests.puck) and
 [`tic-tac-toe-cube-tests.puck`](../debug/tic-tac-toe-cube-tests.puck) its rules on the
 classic board and the four-a-side cube.
+[`tic-tac-toe-layers-tests.puck`](../debug/tic-tac-toe-layers-tests.puck) checks both
+vertical runs of three on a four-layer board.
 [`tic-tac-toe-exhaustive-tests.puck`](../debug/tic-tac-toe-exhaustive-tests.puck)
 checks all 16,167 legal moves from the 4,520 playable classic positions with X starting.
 [`board-difficulty-tests.puck`](../debug/board-difficulty-tests.puck) compares

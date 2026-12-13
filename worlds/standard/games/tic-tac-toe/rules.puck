@@ -42,14 +42,13 @@ function ticTacToeInBox(p, size, layers) = (p[0] >= 0) and
   (p[2] >= 0) and
   (p[2] < layers)
 function ticTacToeCellOf(p, size) = p[2] * size * size + p[1] * size + p[0]
-// Every line of the box, each a list of its `size` cells from the end a direction starts at: a line starts at a cell
-// whose step back leaves the box and whose `size - 1` steps on stay in it.
+// Enumerate each run of size cells whose last cell is inside the box. When layers exceeds
+// size, consecutive vertical runs can share cells and start above the bottom layer.
 function ticTacToeLines(size, layers) = flatMap(
   ticTacToeDirections,
   d => flatMap(
     range(0, size * size * layers),
-    s => (ticTacToeInBox(ticTacToeAt(s, size) - d, size, layers) == false and
-      ticTacToeInBox(ticTacToeAt(s, size) + d * (size - 1), size, layers)) ? [
+    s => ticTacToeInBox(ticTacToeAt(s, size) + d * (size - 1), size, layers) ? [
       map(range(0, size), k => ticTacToeCellOf(ticTacToeAt(s, size) + d * k, size))
     ] : []
   )

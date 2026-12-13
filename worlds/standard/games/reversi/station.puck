@@ -282,6 +282,7 @@ let reversiOnStation = {
   rules: "reversi"
   chairs [{ place: "near", seat: 1, cursor: 19 }, { place: "far", seat: 2, cursor: 44 }]
   step: reversiStationStep
+  pressOnly: true
   aim: reversiStationAim
   door: false
   strict: true
@@ -306,17 +307,15 @@ template reversiStationPlay(stations, row, game, options) {
   rule "reversi-show" {
     forEach: reversiMoveOf
     local shown = gameStationGame[$member] == row
-    when reversiTable[$member] != shown
+    // A player may return through the chooser or sit down after the empty table released the discs.
+    local seated = gameStationChairOf[$member].near or gameStationChairOf[$member].far
+    local display = shown and (reversiPositionOf[$member].winner == 0 or seated)
+    when reversiTable[$member] != shown or (display and reversiShown[$member] == 0)
     mode: Level
     reversiTable[$member] = shown
     reversiGlassOf[$member].ready = 0
     reversiGlassOf[$member].due = $tick + reversiSettle
-    holodeckShow(
-      pool: $member,
-      shown: shown and reversiPositionOf[$member].winner == 0,
-      shownRow: reversiShown,
-      since: reversiSince
-    )
+    holodeckShow(pool: $member, shown: display, shownRow: reversiShown, since: reversiSince)
   }
 
   rule "reversi-new" {

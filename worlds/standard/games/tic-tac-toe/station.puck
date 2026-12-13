@@ -255,6 +255,7 @@ let ticTacToeOnStation = {
   rules: "tic-tac-toe"
   chairs [{ place: "near", seat: 1, cursor: 4 }, { place: "far", seat: 2, cursor: 4 }]
   step: ticTacToeStationStep
+  pressOnly: true
   strict: true
   aim: ticTacToeStationAim
 }

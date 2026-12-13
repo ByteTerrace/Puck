@@ -127,3 +127,64 @@ test "Cancel advances from Beginner to Easy and the label follows" {
     ticTacToeMoves[0] == 0
   }
 }
+
+test "a slide within a winning square leaves the result on display" {
+  given {
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[1] = 1
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeBoardOf0[8] = 2
+    ticTacToeMoves[0] = 4
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.3 3 0.34 0 -1 0
+    ticks 2
+    seat1: source.contact 1 move -0.26 3 0.34 0 -1 0
+    ticks 1
+    seat1: source.contact 1 up -0.22 3 0.34 0 -1 0
+    ticks 3
+  }
+  expect {
+    ticTacToeXWins[0] == 1
+    ticTacToeGames[0] == 0
+    ticTacToeWinner[0] == 1
+    ticTacToeBoardOf0[2] == 1
+  }
+}
+
+test "a slide along the score strip advances just one level" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.3 3 -0.8 0 -1 0
+    ticks 2
+    seat1: source.contact 1 move -0.26 3 -0.8 0 -1 0
+    ticks 1
+    seat1: source.contact 1 up -0.22 3 -0.8 0 -1 0
+    ticks 3
+  }
+  expect {
+    ticTacToeDifficulty[0] == 4
+    ticTacToeLevelText[0] == "4/5 ADVANCED"
+  }
+}
+
+test "a slide from the score strip onto the board only changes the level" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.3 3 -0.8 0 -1 0
+    ticks 2
+    seat1: source.contact 1 move -0.3 3 -0.6 0 -1 0
+    ticks 1
+    seat1: source.contact 1 up -0.3 3 -0.35 0 -1 0
+    ticks 3
+  }
+  expect {
+    ticTacToeDifficulty[0] == 4
+    ticTacToeMoves[0] == 0
+    ticTacToeBoardOf0[8] == 0
+  }
+}

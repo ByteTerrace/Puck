@@ -143,3 +143,48 @@ test "New Game restores the four centre discs and keeps the chosen level" {
     reversiGlassOf0.ready == 1
   }
 }
+
+test "reopen a finished board with player seated" {
+  given {
+    reversiBoard0[27] = 1
+    reversiBoard0[36] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 300
+    seat1: world.state.cell.set gameStationMenuAsk 0 1
+    ticks 12
+    seat1: body.press confirm
+    ticks 180
+  }
+  expect {
+    gameStationGame[0] == 0
+    gameStationChairOf0.near == 1
+    reversiShown[0] == 1
+    reversiGlassOf0.ready == 1
+    reversiWins1[0] == 1
+    reversiFitOf0["station0-reversi-disc27"] == 1
+    reversiTable[0] == 1
+    reversiPositionOf0.winner == 1
+    gameStationStatus[0] == "BLACK WINS"
+  }
+}
+
+test "sitting down restores the discs of a finished unattended game" {
+  given {
+    reversiBoard0[27] = 1
+    reversiBoard0[36] = 1
+  }
+  when {
+    ticks 300
+    seat1: body.press interact
+    ticks 180
+  }
+  expect {
+    reversiPositionOf0.winner == 1
+    reversiWins1[0] == 1
+    reversiShown[0] == 1
+    reversiGlassOf0.ready == 1
+    reversiFitOf0["station0-reversi-disc27"] == 1
+  }
+}

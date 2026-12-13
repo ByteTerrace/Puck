@@ -194,3 +194,110 @@ test "Cancel selects Hard without changing the board" {
     checkersMoves[0] == 0
   }
 }
+
+test "the cursor stays visible one step forward on a light square" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press forward 1 1 0
+    ticks 3
+  }
+  expect {
+    checkersCursorOf0.near == 27
+    checkersStationRingCodeOf0["27"] == 1
+    checkersStationRingCodeOf0["19"] == 0
+    gameStationChairOf0.near == 1
+  }
+}
+
+test "drag a selected piece to a valid destination" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.375 3 -0.185 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.375 3 -0.185 0 -1 0
+    ticks 3
+    seat1: source.contact 2 down -0.375 3 -0.185 0 -1 0
+    ticks 2
+    seat1: source.contact 2 move -0.3 3 -0.11 0 -1 0
+    ticks 1
+    seat1: source.contact 2 up -0.225 3 -0.035 0 -1 0
+    ticks 3
+  }
+  expect {
+    checkersMoves[0] == 1
+    checkersPickedOf0.near == -1
+    checkersCellOf0[17] == -1
+    checkersCellOf0[26] == 8
+  }
+}
+
+test "a second tap without a drag still releases the selected man" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.375 3 -0.225 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.375 3 -0.225 0 -1 0
+    ticks 3
+    seat1: source.contact 2 down -0.375 3 -0.225 0 -1 0
+    ticks 2
+    seat1: source.contact 2 up -0.375 3 -0.225 0 -1 0
+    ticks 3
+  }
+  expect {
+    checkersPickedOf0.near == -1
+    checkersStationRingCodeOf0[17] == 1
+    checkersMoves[0] == 0
+  }
+}
+
+test "a drag from the score strip cannot move a selected man" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press confirm
+    ticks 4
+    seat1: source.contact 1 down -0.3 3 -0.8 0 -1 0
+    ticks 3
+    seat1: source.contact 1 up -0.225 3 -0.075 0 -1 0
+    ticks 3
+  }
+  expect {
+    checkersDifficulty[0] == 4
+    checkersPickedOf0.near == 19
+    checkersMoves[0] == 0
+    checkersRequest[0] == 0
+  }
+}
+
+test "chained drags leave both ends of the last jump marked" {
+  given {
+    checkersCellOf0[53] = -1
+    checkersCellOf0[26] = 18
+    checkersPieceCellOf0[18] = 26
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.375 3 -0.225 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.075 3 0.075 0 -1 0
+    ticks 3
+    seat1: source.contact 2 down -0.075 3 0.075 0 -1 0
+    ticks 2
+    seat1: source.contact 2 up 0.225 3 0.375 0 -1 0
+    ticks 3
+    seat1: body.press forward 1 1 0
+    ticks 3
+  }
+  expect {
+    checkersMoves[0] == 2
+    checkersTurn[0] == 2
+    checkersStationRingCodeOf0[17] == 0
+    checkersStationRingCodeOf0[35] == 4
+    checkersStationRingCodeOf0[53] == 4
+    checkersStationRingCodeOf0[61] == 1
+  }
+}

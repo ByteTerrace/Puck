@@ -76,14 +76,14 @@ template boardStationDifficulty(board) {
   rule $"{board.rules}-station-difficulty" {
     forEach: $"{board.rows}CursorOf"
     local edges = gameStationEdgesOf[$member][$each]
-    local point = gameStationPointerOf[$member][$each]
+    local point = gameStationStartOf[$member][$each]
     local strip = (
       point >= 0 and
       absolute(gameStationCellX(point)) <= gameStationLineRect.a1 and
       absolute(gameStationCellZ(point)) >= gameStationLineRect.d0 - 0.05
     )
     when boardStationLive(board, $member) and ((edges & gameStationBits.cancel) != 0 or
-        ((edges & gameStationBits.pick) != 0 and strip))
+        ((edges & gameStationBits.press) != 0 and strip))
     mode: Edge
     $"{board.rows}Difficulty"[$member] = ($"{board.rows}Difficulty"[$member] % boardLevels.hard) + 1
   }
@@ -181,13 +181,17 @@ template boardStationPoint(board) {
 // board door is clear (with `door`) and `may(m, chair, seat)` holds (always, unless the game passes its own). The hook
 // takes the station `m`, the chair `chair` (its place's name), its `seat`, the `cell`, the cell under the pointer `aimed`
 // (-1 for none), the pick cell `pointed` (-1 off the glass) and its point `px`, `pz` in the station's frame, and declares
-// no local of those names.
+// no local of those names. With pressOnly the initial press is the whole pick. A board
+// that moves pieces can handle the drag edge separately with the original square.
 function boardStationAlways(m, chair, seat) = 1 == 1
 template boardStationPick(board, picked, may = boardStationAlways) {
   let aim = board.aim
+  let pressOnly = board.pressOnly ?? false
+  let pick = pressOnly ? gameStationBits.press : gameStationBits.pick
+  let pointer = pressOnly ? "gameStationStartOf" : "gameStationPointerOf"
   rule $"{board.rules}-station-pick" {
     forEach: $"{board.rows}CursorOf"
-    local pointed = gameStationPointerOf[$member][$each]
+    local pointed = pointer[$member][$each]
     local px = gameStationCellX(pointed)
     local pz = gameStationCellZ(pointed)
     local seat = $"{board.rows}SeatAt"[$each]
@@ -196,7 +200,7 @@ template boardStationPick(board, picked, may = boardStationAlways) {
     if (board.searched ?? false) {
       when search(ply) == 0
     }
-    when boardStationLive(board, $member) and (gameStationEdgesOf[$member][$each] & gameStationBits.pick) != 0 and may(
+    when boardStationLive(board, $member) and (gameStationEdgesOf[$member][$each] & pick) != 0 and may(
         $member,
         $each,
         seat
