@@ -23,10 +23,14 @@ namespace Puck.SdfVm;
 /// The copies are one site: the site's material is sampled once, along the normal of the vertex the contour placed, and an
 /// edge between two sites is searched once, whichever copies its triangles name, so the faces either side of a crease cut
 /// a boundary at one point and leave no crack between them.</para>
-/// <para>The mesh's build has a resumable form (<see cref="BeginBuild"/>), work a bake stage on the job pool runs in bounded
-/// units (<see cref="IResumableWork"/>): it keeps its cursor and partial outputs between units and reads its budget between
-/// its phases and every stride of its loops' items, and its mesh is bit for bit that of the one-shot call
-/// (<see cref="Build"/>), which runs the same steps unbounded.</para>
+/// <para>Each operation that runs long on a large contour has a resumable form, work a bake stage on the job pool runs in
+/// bounded units (<see cref="IResumableWork"/>): a round's points (<see cref="BeginPoints"/>), its answer
+/// (<see cref="BeginAnswer"/>) and the mesh's build (<see cref="BeginBuild"/>). Each keeps its cursor and partial outputs
+/// between units and reads its budget between its phases and every stride of its loops' items, and its outputs are bit
+/// for bit those of the one-shot call (<see cref="Points"/>, <see cref="Answer"/>, <see cref="Build"/>), which runs the same
+/// steps unbounded. The weld of the contour's vertices into sites runs in the steps of whichever operation comes first, and
+/// the next resumes it where one dropped it. One operation runs at a time; an answer dropped unfinished leaves the cut fit
+/// only to be disposed, while a writing of points or a build dropped unfinished leaves it whole.</para>
 /// </summary>
 internal sealed class SdfMeshMaterialCut : IDisposable {
     /// <summary>The bisection rounds after the first: each halves the interval a boundary lies in along its edge.</summary>
@@ -43,9 +47,9 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     // How far along an edge from a crease vertex, as a share of the edge, a boundary is taken to lie at the vertex
     // (Boundary): the two rounds next to it.
     private const float CreaseReach = 0.25f;
-    // The items a resumable operation runs between readings of its budget (WorkBudget.Spent): a mesh vertex or a
-    // triangle's split costs tens to hundreds of nanoseconds and a reading tens, so a stride stays a small share of a
-    // unit's bound and its reading a small share of the stride.
+    // The items a resumable operation runs between readings of its budget (WorkBudget.Spent): a vertex's weld, a point,
+    // a material taken, a mesh vertex or a triangle's split costs tens to hundreds of nanoseconds and a reading tens, so a
+    // stride stays a small share of a unit's bound and its reading a small share of the stride.
     private const int ItemsPerCheck = 256;
     // The quads the build meshes between readings of its budget: a cut quad costs microseconds, up to
     // MaxTrianglesPerQuad triangles about the vertices it adds.
@@ -78,8 +82,11 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     private readonly OwnedBuffer<float> m_from;
     private readonly OwnedBuffer<float> m_to;
     private int m_round = -1;
+    // The contour vertices welded into sites so far (Weld), in vertex order.
+    private int m_welded;
 
-    /// <summary>Initializes a new instance of the <see cref="SdfMeshMaterialCut"/> class.</summary>
+    /// <summary>Initializes a new instance of the <see cref="SdfMeshMaterialCut"/> class. It allocates the cut's storage
+    /// only: the weld of the contour's vertices into sites runs in the steps of the first operation.</summary>
     /// <param name="contour">The contour, split at its creases, in the frame its group bakes in.</param>
     /// <param name="uniform">The one material every point of the group's field reads
     /// (<see cref="SdfMeshGeometryBuilder.MaterialsClosed"/> over a single material), whose cut samples no point and meshes
@@ -93,9 +100,6 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         try {
             m_siteAt = new SdfMeshWeld(capacity: contour.VertexCount, allocator: allocator, owner: owner);
             m_site = m_scope.Buffer<int>(length: contour.VertexCount);
-            for (var vertex = 0; (vertex < m_site.Length); vertex++) {
-                m_site[vertex] = m_siteAt.Site(Position(vertex), vertex);
-            }
             m_quarters = m_scope.RentList<int>();
             m_vertices = m_scope.RentList<int>();
             m_edgeOf = m_scope.LongMap<int>();
@@ -130,103 +134,30 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     /// surface, and empty once every round is answered.</param>
     /// <returns>The round's point count, the buffer's length.</returns>
     public int Points(OwnedBuffer<Vector4> into) {
-        if (m_round < 0) {
-            var contour = m_contour;
+        var (next, worked) = (-1, false);
 
-            into.Resize(length: ((4 * contour.QuadCount) + contour.VertexCount), clear: false, preserve: false);
+        _ = Weld(budget: WorkBudget.Unbounded, worked: ref worked);
+        _ = WritePoints(budget: WorkBudget.Unbounded, into: into, next: ref next, worked: ref worked);
 
-            var points = into.GetSpan();
-
-            for (var quad = 0; (quad < contour.QuadCount); quad++) {
-                var corners = contour.Quads.Span.Slice(length: 4, start: (4 * quad));
-
-                for (var quarter = 0; (quarter < 4); quarter++) {
-                    var at = Quarters[quarter];
-                    var position = Bilinear(a: Position(vertex: corners[0]), b: Position(vertex: corners[1]), c: Position(vertex: corners[2]), d: Position(vertex: corners[3]), at: at);
-                    var normal = Bilinear(a: Normal(vertex: corners[0]), b: Normal(vertex: corners[1]), c: Normal(vertex: corners[2]), d: Normal(vertex: corners[3]), at: at);
-
-                    points[((4 * quad) + quarter)] = Lifted(normal: normal, position: position);
-                }
-            }
-            for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
-                points[((4 * contour.QuadCount) + vertex)] = Lifted(normal: Normal(vertex: m_site[vertex]), position: Position(vertex: vertex));
-            }
-
-            return points.Length;
-        }
-        if ((m_round >= Rounds) || (m_edges.Length == 0)) {
-            into.Resize(length: 0, clear: false, preserve: false);
-
-            return 0;
-        }
-
-        into.Resize(length: m_edges.Length, clear: false, preserve: false);
-
-        var middles = into.GetSpan();
-
-        for (var edge = 0; (edge < m_edges.Length); edge++) {
-            var (position, normal) = Along(edge: edge, t: (0.5f * (m_from[edge] + m_to[edge])));
-
-            middles[edge] = Lifted(normal: normal, position: position);
-        }
-
-        return middles.Length;
+        return into.Length;
     }
+    /// <summary>Starts writing the points the next round samples (<see cref="Points"/>) as resumable work.</summary>
+    /// <param name="into">The buffer the round replaces, which the writing alone touches until it ends.</param>
+    /// <returns>The writing, which the caller advances until it ends and then reads the round's point count from
+    /// (<see cref="Writing.Count"/>).</returns>
+    public Writing BeginPoints(OwnedBuffer<Vector4> into) => new(cut: this, into: into);
     /// <summary>Answers the round <see cref="Points"/> last returned.</summary>
     /// <param name="materials">One material per point, in the points' order.</param>
     public void Answer(ReadOnlySpan<int> materials) {
-        if (m_round < 0) {
-            AnswerFirst(materials: materials);
-        } else {
-            for (var edge = 0; (edge < m_edges.Length); edge++) {
-                var middle = (0.5f * (m_from[edge] + m_to[edge]));
+        var (next, worked) = (-1, false);
 
-                if (materials[edge] == m_vertices[m_edges[edge].Low]) {
-                    m_from[edge] = middle;
-                } else {
-                    m_to[edge] = middle;
-                }
-            }
-        }
-        m_round++;
+        _ = Weld(budget: WorkBudget.Unbounded, worked: ref worked);
+        _ = TakeAnswer(budget: WorkBudget.Unbounded, materials: materials, next: ref next, worked: ref worked);
     }
-
-    // The first round's answer: each quarter's and vertex's material, and the edges whose ends disagree.
-    private void AnswerFirst(ReadOnlySpan<int> materials) {
-        var contour = m_contour;
-        var quadCount = contour.QuadCount;
-
-        m_quarters.CopyFrom(source: materials[..(4 * quadCount)]);
-        m_vertices.Resize(length: contour.VertexCount, clear: false, preserve: false);
-        for (var vertex = 0; (vertex < m_vertices.Length); vertex++) {
-            m_vertices[vertex] = materials[((4 * quadCount) + m_site[vertex])];
-        }
-
-        Span<int> triangle = stackalloc int[3];
-
-        for (var quad = 0; (quad < quadCount); quad++) {
-            if (!Mixed(quad: quad)) {
-                continue;
-            }
-
-            for (var half = 0; (half < Halves(quad: quad)); half++) {
-                Half(half: half, quad: quad, triangle: triangle);
-                for (var side = 0; (side < 3); side++) {
-                    var (a, b) = (triangle[side], triangle[((side + 1) % 3)]);
-
-                    if (m_vertices[a] == m_vertices[b]) { continue; }
-
-                    var key = Key(a: m_site[a], b: m_site[b]);
-
-                    if (m_edgeOf.TryAdd(key: EdgeKey(key: key), value: m_edges.Length)) { m_edges.Add(item: key); }
-                }
-            }
-        }
-
-        m_from.Resize(length: m_edges.Length, clear: true, preserve: false);
-        m_to.Resize(length: m_edges.Length, clear: false, preserve: false);
-        m_to.GetSpan().Fill(value: 1f);
-    }
+    /// <summary>Starts answering the round <see cref="Points"/> last returned (<see cref="Answer"/>) as resumable work.</summary>
+    /// <param name="materials">One material per point, in the points' order, which stay unchanged until the answer ends.</param>
+    /// <returns>The answer, which the caller advances until it ends; the cut has moved to the next round once it has.</returns>
+    public Answering BeginAnswer(ReadOnlyMemory<int> materials) => new(cut: this, materials: materials);
 
     /// <summary>Builds the mesh once every round is answered: each quad by the quarter rule, or cut along its boundary
     /// where its vertices disagree.</summary>
@@ -249,6 +180,153 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     /// <returns>The build, which the caller advances until it ends, takes the mesh from (<see cref="Building.Take"/>) and
     /// disposes.</returns>
     public Building BeginBuild(RentedScope? products = null) => new(cut: this, products: products);
+
+    // Welds the contour's vertices into sites (m_site, m_siteAt) from where the weld stands, in vertex order, until every
+    // vertex has its site or the budget is spent at a resume point; returns whether every vertex has its site. Every
+    // operation runs it first, so the sites are whole before anything reads them, whichever operation comes first.
+    private bool Weld(WorkBudget budget, ref bool worked) {
+        var count = m_site.Length;
+        var vertex = m_welded;
+
+        while (vertex < count) {
+            var end = Math.Min(val1: count, val2: (vertex + ItemsPerCheck));
+
+            for (; (vertex < end); vertex++) {
+                m_site[vertex] = m_siteAt.Site(position: Position(vertex: vertex), vertex: vertex);
+            }
+            m_welded = vertex;
+            worked = true;
+            if ((vertex < count) && budget.Spent) { return false; }
+        }
+
+        return true;
+    }
+    // Writes the next round's points into a buffer from where `next` stands (-1 before the round's first step, which sizes
+    // the buffer), a stride of items at a time, until the round is whole or the budget is spent at a resume point; returns
+    // whether the round is whole. The first round's items are the quads, each its four quarters, then the vertices; a
+    // later round's are the searched edges, each its interval's middle, and none once every round is answered.
+    private bool WritePoints(OwnedBuffer<Vector4> into, ref int next, WorkBudget budget, ref bool worked) {
+        var contour = m_contour;
+        var quadCount = contour.QuadCount;
+        var first = (m_round < 0);
+        var count = (first ? (quadCount + contour.VertexCount) : (((m_round >= Rounds) || (m_edges.Length == 0)) ? 0 : m_edges.Length));
+        var item = next;
+
+        if (item < 0) {
+            into.Resize(length: (first ? ((4 * quadCount) + contour.VertexCount) : count), clear: false, preserve: false);
+            item = 0;
+        }
+        while (item < count) {
+            var end = Math.Min(val1: count, val2: (item + ItemsPerCheck));
+            var points = into.GetSpan();
+
+            for (; (item < end); item++) {
+                if (!first) {
+                    var (position, normal) = Along(edge: item, t: (0.5f * (m_from[item] + m_to[item])));
+
+                    points[item] = Lifted(normal: normal, position: position);
+                } else if (item < quadCount) {
+                    WriteQuarters(points: points, quad: item);
+                } else {
+                    var vertex = (item - quadCount);
+
+                    points[((4 * quadCount) + vertex)] = Lifted(normal: Normal(vertex: m_site[vertex]), position: Position(vertex: vertex));
+                }
+            }
+            next = item;
+            worked = true;
+            if ((item < count) && budget.Spent) { return false; }
+        }
+        next = item;
+
+        return true;
+    }
+    // Writes a quad's four quarter centres, lifted along their bilinear normals.
+    private void WriteQuarters(Span<Vector4> points, int quad) {
+        var corners = m_contour.Quads.Span.Slice(length: 4, start: (4 * quad));
+
+        for (var quarter = 0; (quarter < 4); quarter++) {
+            var at = Quarters[quarter];
+            var position = Bilinear(a: Position(vertex: corners[0]), b: Position(vertex: corners[1]), c: Position(vertex: corners[2]), d: Position(vertex: corners[3]), at: at);
+            var normal = Bilinear(a: Normal(vertex: corners[0]), b: Normal(vertex: corners[1]), c: Normal(vertex: corners[2]), d: Normal(vertex: corners[3]), at: at);
+
+            points[((4 * quad) + quarter)] = Lifted(normal: normal, position: position);
+        }
+    }
+    // Takes a round's answer from where `next` stands (-1 before the round's first step), a stride of items at a time,
+    // until the round is answered or the budget is spent at a resume point; returns whether the round is answered, which
+    // moves the cut to the next. The first round's first step keeps the quarters' materials; its items are the vertices,
+    // each taking its site's material, then the quads, each adding the edges it searches, and the edges' intervals start
+    // whole once they are all known. A later round's items are the searched edges, each halving its interval.
+    private bool TakeAnswer(ReadOnlySpan<int> materials, ref int next, WorkBudget budget, ref bool worked) {
+        var contour = m_contour;
+        var (vertexCount, quadCount) = (contour.VertexCount, contour.QuadCount);
+        var first = (m_round < 0);
+        var count = (first ? (vertexCount + quadCount) : m_edges.Length);
+        var item = next;
+
+        Span<int> triangle = stackalloc int[3];
+
+        if (item < 0) {
+            if (first) {
+                m_quarters.CopyFrom(source: materials[..(4 * quadCount)]);
+                m_vertices.Resize(length: vertexCount, clear: false, preserve: false);
+                worked = true;
+            }
+            item = 0;
+        }
+        while (item < count) {
+            var end = Math.Min(val1: count, val2: (item + ItemsPerCheck));
+
+            for (; (item < end); item++) {
+                if (!first) {
+                    var middle = (0.5f * (m_from[item] + m_to[item]));
+
+                    if (materials[item] == m_vertices[m_edges[item].Low]) {
+                        m_from[item] = middle;
+                    } else {
+                        m_to[item] = middle;
+                    }
+                } else if (item < vertexCount) {
+                    m_vertices[item] = materials[((4 * quadCount) + m_site[item])];
+                } else {
+                    Search(quad: (item - vertexCount), triangle: triangle);
+                }
+            }
+            next = item;
+            worked = true;
+            if ((item < count) && budget.Spent) { return false; }
+        }
+        next = item;
+        if (first) {
+            m_from.Resize(length: m_edges.Length, clear: true, preserve: false);
+            m_to.Resize(length: m_edges.Length, clear: false, preserve: false);
+            m_to.GetSpan().Fill(value: 1f);
+        }
+        m_round++;
+
+        return true;
+    }
+    // Adds each edge of a quad whose vertices disagree, whose ends disagree too, to the edges searched, once, in the order
+    // its halves name them.
+    private void Search(int quad, Span<int> triangle) {
+        if (!Mixed(quad: quad)) {
+            return;
+        }
+
+        for (var half = 0; (half < Halves(quad: quad)); half++) {
+            Half(half: half, quad: quad, triangle: triangle);
+            for (var side = 0; (side < 3); side++) {
+                var (a, b) = (triangle[side], triangle[((side + 1) % 3)]);
+
+                if (m_vertices[a] == m_vertices[b]) { continue; }
+
+                var key = Key(a: m_site[a], b: m_site[b]);
+
+                if (m_edgeOf.TryAdd(key: EdgeKey(key: key), value: m_edges.Length)) { m_edges.Add(item: key); }
+            }
+        }
+    }
 
     // Where a searched edge's boundary lies, as a fraction of the way from its lower site: an interval still touching an
     // end after every round lies at that end, and so does one within CreaseReach of an end whose site lies on a crease
@@ -310,15 +388,87 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     }
 
     /// <summary>
-    /// The build of a cut's mesh (<see cref="BeginBuild"/>) as resumable work, in phases: the contour's vertices, each quad
-    /// by the quarter rule or cut along its boundary, the split of every triangle that holds a quartered edge whole, the
-    /// copy of the lists into the mesh's planes, and the mesh, whose constructor checks the planes whole in one step. Each
-    /// phase keeps a cursor over its items and reads its budget every stride of them, and the build reads it between
-    /// phases. The lists and tables are native working storage charged to the cut's owner, released once the mesh is made,
-    /// the build fails, or it is disposed; the mesh's planes are the products' (managed without products), which the build
-    /// never releases, so disposal after <see cref="Take"/> leaves the mesh whole, and a build dropped in its copy leaves
-    /// the planes it made to the products. The build reads the cut's answered rounds and changes nothing of the cut's, so
-    /// the cut must stay undisposed, and run no other operation, until the build ends.
+    /// The writing of a round's points (<see cref="BeginPoints"/>) as resumable work: the weld of the contour's vertices
+    /// into sites while it stands unfinished, then the round's points, with a resume point between the two and every stride
+    /// of each one's items. It changes nothing of the cut's but the weld's progress, which the next operation resumes, so
+    /// one dropped unfinished leaves the cut whole and its buffer holding no round.
+    /// </summary>
+    public sealed class Writing : IResumableWork {
+        private readonly SdfMeshMaterialCut m_cut;
+        private readonly OwnedBuffer<Vector4> m_into;
+        // The round's next item (SdfMeshMaterialCut.WritePoints), -1 before its first step.
+        private int m_next = -1;
+        private bool m_ended;
+
+        internal Writing(SdfMeshMaterialCut cut, OwnedBuffer<Vector4> into) {
+            m_cut = cut;
+            m_into = into;
+        }
+
+        /// <summary>Gets the round's point count, the buffer's length, once the writing has ended: zero once every round is
+        /// answered.</summary>
+        /// <exception cref="InvalidOperationException">The writing has not ended.</exception>
+        public int Count => (m_ended ? m_into.Length : throw new InvalidOperationException(message: "the material cut's round has no count before its points are written"));
+
+        /// <inheritdoc/>
+        public bool Advance(WorkBudget budget) {
+            if (m_ended) { return true; }
+
+            var worked = false;
+
+            // A resume point between the weld and the round, once the call has welded.
+            if (!m_cut.Weld(budget: budget, worked: ref worked) || (worked && budget.Spent)) { return false; }
+
+            m_ended = m_cut.WritePoints(budget: budget, into: m_into, next: ref m_next, worked: ref worked);
+
+            return m_ended;
+        }
+    }
+
+    /// <summary>
+    /// The answer of a round (<see cref="BeginAnswer"/>) as resumable work: the weld of the contour's vertices into sites
+    /// while it stands unfinished, then the round's materials, with a resume point between the two and every stride of each
+    /// one's items. The cut moves to the next round once the answer ends; one dropped unfinished leaves the cut fit only to
+    /// be disposed.
+    /// </summary>
+    public sealed class Answering : IResumableWork {
+        private readonly SdfMeshMaterialCut m_cut;
+        private readonly ReadOnlyMemory<int> m_materials;
+        // The round's next item (SdfMeshMaterialCut.TakeAnswer), -1 before its first step.
+        private int m_next = -1;
+        private bool m_ended;
+
+        internal Answering(SdfMeshMaterialCut cut, ReadOnlyMemory<int> materials) {
+            m_cut = cut;
+            m_materials = materials;
+        }
+
+        /// <inheritdoc/>
+        public bool Advance(WorkBudget budget) {
+            if (m_ended) { return true; }
+
+            var worked = false;
+
+            // A resume point between the weld and the round, once the call has welded.
+            if (!m_cut.Weld(budget: budget, worked: ref worked) || (worked && budget.Spent)) { return false; }
+
+            m_ended = m_cut.TakeAnswer(budget: budget, materials: m_materials.Span, next: ref m_next, worked: ref worked);
+
+            return m_ended;
+        }
+    }
+
+    /// <summary>
+    /// The build of a cut's mesh (<see cref="BeginBuild"/>) as resumable work, in phases: the weld of the contour's
+    /// vertices into sites while it stands unfinished, the contour's vertices, each quad by the quarter rule or cut along
+    /// its boundary, the split of every triangle that holds a quartered edge whole, the copy of the lists into the mesh's
+    /// planes, and the mesh, whose constructor checks the planes whole in one step. Each phase keeps a cursor over its items
+    /// and reads its budget every stride of them, and the build reads it between phases. The lists and tables are native
+    /// working storage charged to the cut's owner, released once the mesh is made, the build fails, or it is disposed; the
+    /// mesh's planes are the products' (managed without products), which the build never releases, so disposal after
+    /// <see cref="Take"/> leaves the mesh whole, and a build dropped in its copy leaves the planes it made to the products.
+    /// The build reads the cut's answered rounds and changes nothing of the cut's but the weld's progress, so the cut must
+    /// stay undisposed, and run no other operation, until the build ends.
     /// </summary>
     public sealed class Building : IResumableWork, IDisposable {
         // The mesh's planes the copy makes, in the order the mesh names them: indices, normals, positions, triangle
@@ -378,6 +528,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         // The phases in order; a build past them has ended, its mesh taken or not, and one failed or disposed unfinished
         // runs no more.
         private enum Phase {
+            Sites,
             Vertices,
             Quads,
             Splits,
@@ -461,6 +612,10 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         // one of its resume points; returns whether the phase ended.
         private bool Step(WorkBudget budget, ref bool worked) {
             switch (m_phase) {
+                case Phase.Sites:
+                    if (!m_cut.Weld(budget: budget, worked: ref worked)) { return false; }
+                    m_phase = Phase.Vertices;
+                    return true;
                 case Phase.Vertices:
                     if (!Vertices(budget: budget, worked: ref worked)) { return false; }
                     (m_phase, m_next) = (Phase.Quads, 0);
