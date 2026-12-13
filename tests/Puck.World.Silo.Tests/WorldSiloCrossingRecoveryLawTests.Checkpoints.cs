@@ -57,7 +57,8 @@ public sealed partial class WorldSiloCrossingRecoveryLawTests {
 
         pump.Start();
         var pumpThread = await capturedOn.Task.WaitAsync(cancellationToken: TestContext.Current.CancellationToken);
-        var uploadThread = await held.Started.Task.WaitAsync(cancellationToken: TestContext.Current.CancellationToken);
+        // Bounded, so a capture that never reaches the destination fails the law rather than hanging the run.
+        var uploadThread = await held.Started.Task.WaitAsync(timeout: TimeSpan.FromMinutes(value: 5), cancellationToken: TestContext.Current.CancellationToken);
 
         // An async store may do synchronous work before yielding. That work must never run on the pump.
         Assert.NotEqual(actual: uploadThread, expected: pumpThread);
