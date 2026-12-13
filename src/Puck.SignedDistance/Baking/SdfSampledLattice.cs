@@ -5293,6 +5293,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
 
     private readonly struct Lattice(SdfSampledLattice owner) : ISdfRefinedContourLattice {
+        public void Phase(string phase) => owner.m_contourPhase = phase;
         public double Crossing(int x, int y, int z, int axis, int length, out int index) => owner.Crossing(index: out index, axis: axis, length: length, x: x, y: y, z: z);
 
         public IAllocationObserver? Workspace => owner.m_observer;

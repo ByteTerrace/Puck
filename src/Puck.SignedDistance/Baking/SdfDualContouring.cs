@@ -52,6 +52,9 @@ internal interface ISdfCornerSigns {
 /// corner's sign and value, and the field's normal at any point inside it. Values need only a consistent scale, since a
 /// crossing is the ratio of two of them.</summary>
 internal interface ISdfContourLattice : ISdfCornerSigns {
+    // Names the step the extraction runs, for a run that reports where its longest stretch fell
+    // (SdfContourExtraction.LongestPhase); a diagnostic nothing extracted reads.
+    void Phase(string phase);
     // The owner the contour's rented scratch is charged to for as long as the contour holds it, or null for unmetered
     // offline work. Every rental of the extraction goes through it, so a bake's account sees the contour's workspace.
     IAllocationObserver? Workspace { get; }
@@ -526,8 +529,10 @@ internal static class SdfDualContouring {
             return ((nextCoarse < crossedCoarse.Length) || (nextCrossed < crossed.Length));
         }
 
+        grid.Phase(phase: "refined-number");
         while (NumberCells(most: ResumeCells)) { yield return false; }
 
+        grid.Phase(phase: "refined-place");
         // The vertices are placed a chunk of cells a fork, each chunk a step.
         using (var placement = new VertexPlacement<TLattice>(anchors: anchors, besides: besides, cells: vertexCells, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, patches: patches, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, solveds: solveds, vertices: vertexCount)) {
             for (var first = 0; (first < vertexCells.Length); first += VertexPlacement<TLattice>.Chunk) {
@@ -656,6 +661,7 @@ internal static class SdfDualContouring {
         // coarse edge meets them (CoarseEdges).
         using var coarseEdges = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
 
+        grid.Phase(phase: "refined-coarse-edges");
         foreach (var _ in CoarseEdges(factor: factor, grid: grid, into: coarseEdges)) { yield return false; }
 
         // Emits the quads of the listed coarse edges from `start` to `end`.
@@ -708,6 +714,7 @@ internal static class SdfDualContouring {
             }
         }
 
+        grid.Phase(phase: "refined-coarse-quads");
         for (var start = 0; (start < coarseEdges.Length); start += ResumeItems) {
             CoarseQuads(end: Math.Min(val1: coarseEdges.Length, val2: (start + ResumeItems)), start: start);
             yield return false;
@@ -815,6 +822,7 @@ internal static class SdfDualContouring {
 
         var keyCount = grid.CrossingKeys.Length;
 
+        grid.Phase(phase: "refined-fine-quads");
         for (var start = 0; (start < keyCount); start += ResumeItems) {
             FineQuads(end: Math.Min(val1: keyCount, val2: (start + ResumeItems)), start: start);
             yield return false;
@@ -824,6 +832,7 @@ internal static class SdfDualContouring {
         // those pieces split at their creases (SplitAtCreases).
         var unsplit = new MergeOutcome();
 
+        grid.Phase(phase: "refined-merge");
         foreach (var _ in Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, outcome: unsplit, unheld: null, helpersIdle: helpersIdle)) { yield return false; }
 
         using var held = unsplit.Returned;
@@ -835,11 +844,15 @@ internal static class SdfDualContouring {
 
         var split = new MergeOutcome();
 
+        grid.Phase(phase: "refined-merge-split");
+
         foreach (var _ in Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, outcome: split, unheld: held, helpersIdle: helpersIdle)) { yield return false; }
         // The split merge's own returned pieces would only matter to a third merge, which none runs.
         split.Returned?.Dispose();
 
         var defects = new StrongBox<(int Open, int NonManifold)>();
+
+        grid.Phase(phase: "refined-defects");
 
         foreach (var _ in SideDefects(allocator: grid.Allocator, defects: defects, observer: grid.Workspace, quads: split.Surface!.Quads)) { yield return false; }
 

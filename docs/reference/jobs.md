@@ -390,8 +390,10 @@ units over the bound. The longest are the actions that run whole: the
 refinement's plan to 3.1 s, the split to 1.8–2.5 s, the surface's choice to
 1.3 s, a stage's `Run` to 0.6 s and the contour's continuation to 0.5 s. Most
 are resumable work overshooting by tens of milliseconds: the refined
-contour's extraction (about 11,000–12,000 units, to 46 ms; not in its vertex
-placement's chunks, which steps sized by time left as they were),
+contour's extraction (about 11,000–12,000 units, to 46 ms), whose vertex
+placement holds about 9,400 of them to 33 ms, about one a refined contour,
+which forks sized by time down to a cell a partition left as they were, so
+the stretch is the placement's setup rather than its forks,
 `SdfLatticeSteps` (about 3,200, to 57 ms), `BoundsDescent` (about 2,500, to
 57 ms), `CompleteFrom`'s continuation (about 1,500, to 185 ms) and the
 diagonals (about 1,400, to 33 ms). The collapse reads its budget before
