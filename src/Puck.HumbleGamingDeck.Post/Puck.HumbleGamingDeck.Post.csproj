@@ -3,6 +3,7 @@
         <PackageId>ByteTerrace.Puck.HumbleGamingDeck.Post</PackageId>
         <PuckKind>Validation</PuckKind>
         <PuckLayer>Validation</PuckLayer>
+        <PuckWaitRule>tool</PuckWaitRule>
         <OutputType>Exe</OutputType>
         <RootNamespace>Puck.HumbleGamingDeck.Post</RootNamespace>
     </PropertyGroup>
