@@ -82,6 +82,7 @@ public sealed partial class SdfMeshBakeClosure {
         "Puck.Hosting.Jobs.JobOwner",
         "Puck.Hosting.Jobs.JobPeers",
         "Puck.Hosting.Jobs.JobPool",
+        "Puck.Hosting.Jobs.JobUrgency",
         "Puck.Hosting.Jobs.JobResult`1",
         "Puck.Hosting.Jobs.JobUnit",
         "Puck.Hosting.Jobs.JobWorkers",

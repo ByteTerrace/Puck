@@ -20,7 +20,7 @@ Before tuning smaller costs, collect on the RTX 4070:
    - **Resumable recovery:** `DeviceLossRecovery.TryRecover` still holds the pump while an absent adapter returns (up to `ReacquireBudget`); make the rebuild a per-iteration attempt the host polls after its control phase.
    - **Clear the remaining projects** for `WAIT001`: `Puck.Abstractions` (`FileLock.Acquire` and `GpuFenceWatch` sit beneath the door), `Puck.Hosting` and `Puck.Assets` (sites in linked `build/` sources, which cannot see the door), `Puck.Confinement` (the file-lock primitive itself), `Puck.Platform*`, `Puck.SdfVm`, `Puck.World`, `Puck.World.Server`, `.Silo`, `.Console`, `.Presentation` and `.Azure`, `Puck.Input`, `Puck.Recording`, `Puck.Azure*`, and the tools (`Puck.Cli*`, `Puck.Mcp`) and Post batteries.
    - *Check:* armed `gpu.faults` device loss recovers across iterations with console responsive; minimized/occluded window keeps control gap within wait budget + pacer period; teardown past deadline prints no device-after-dispose errors.
-5. **J1 pool and channels.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)), and the presentation's CPU work ([the presentation on the pool](#the-presentation-on-the-pool)). Left: cross-family review of that design, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project, the bake's, the host and runtime's and the presentation's remainders (below), and the migration onto it of `WorldDiagnostics`' witness reads. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
+5. **J1 pool and channels.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`) with a weighted fair share among each class's owners by urgency (`JobUrgency`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)), and the presentation's CPU work ([the presentation on the pool](#the-presentation-on-the-pool)). Left: cross-family review of that design, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project, the bake's, the host and runtime's and the presentation's remainders (below), and the migration onto it of `WorldDiagnostics`' witness reads. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
 6. **T3 crossing scan partitions.** The boundary scan's selection, seam sweep and portal observation run in fixed partitions of 32 seats (`WorldBoundaryScan`): a partition records its latch changes (`WorldPortalOccupancy.Changes`) and its arrival-border releases as views over state it only reads, and the join makes them face by face, seat by seat, the serial scan's order; the portal gates, the crossing narration, the winners and the transfers stay serial. Owed: rank it against the serial tick cuts using the tick breakdown. *Check:* 40-seat fixture straddling boundary matches crossing log across worker counts.
 7. **T2 rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch, and the `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`: the bodies a chain of manifolds through dynamic bodies joins, numbered by lowest roster body, each island's manifolds in the one sweep's order filtered), the islands forked as `Tick` jobs (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the solve's opening and close, and the contact store. A pile is one island, so one tall stack still solves on one thread. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
 8. **T4 silo and multi-world rows as jobs.** Fork per-row `WorldInstanceHost.StepInstances` as `Tick` jobs after serial transfer drain (reading neighbours as of the previous collect via outbox), move remaining synchronous gate paths into the row mailbox, and stagger cadence checkpoints off-step (`WorldSiloHost.TryCaptureRow`). *Check:* multi-row silo fixture matches serial per-tick hashes across worker counts and master step tracks longest row.
@@ -68,8 +68,9 @@ rules and the cap. The workers still stand at `HostThreadClass.Forked`, as the
 step thread's lane does through the same constant, until the bake's run on them
 is measured.
 
-**Classes, in strict order**, each ranked within by its owner's comparer (ties
-by submission order): `Frame` (view recording, the residencies' packing and
+**Classes, in strict order**, each shared within among its owners by their
+urgency and ranked within an owner by its comparer (ties by submission order;
+[the concurrency design](#the-concurrency-design)): `Frame` (view recording, the residencies' packing and
 upload recording, the pose pack, a lockstep frame's converging irradiance
 drain, the frame's offloads: the demand measure and the host's pack ahead),
 `Tick` (the parallel tick's partitions), `Bake` (the mesh bake's group
@@ -146,7 +147,7 @@ What the pool does, for cross-family review and for the migration to code
 against.
 
 - **Owners and jobs.** `JobPool.CreateOwner` makes a `JobOwner` for one
-  subsystem: its class and its comparer. Only `Bake` and `Lighting` take
+  subsystem: its class, its urgency (`JobUrgency`) and its comparer. Only `Bake` and `Lighting` take
   owners, so nothing queued is foreground work and no frame or tick fork can
   wait on a queue. A job is a `BackgroundJob` whose `RunUnit` does about
   `JobPool.UnitBound` of work and answers `JobStep.Continue` (queued again at
@@ -155,20 +156,44 @@ against.
   (`Puck.Abstractions.Jobs`), which resumable work (`IResumableWork`) reads at
   its resume points, and `JobUnit.Fork` opens nested work at the job's class.
   `JobPool.Submit` queues a job under its owner with its channel, its run-after
-  predecessors and its `JobAdmission`. Within a class a worker takes the owner whose best
-  runnable job was submitted first, and within an owner the job its comparer
-  ranks first, ties by submission order. Owners that share a `JobPeers` (several
-  instances of one subsystem, one residency's bake beside another's) offer only
-  the first of their best jobs by the peers' order, and compete with the class's
-  other owners as one; a peers' order that reads inconsistently for a moment
-  names no first, and the class then takes by submission. Comparers and peers'
-  orders are read live, under the scheduler's gate; `JobOwner.Rerank` reorders
-  an owner's queue once its inputs move. Disposing an owner cancels its jobs
-  and retires it.
+  predecessors and its `JobAdmission`. Within an owner a worker takes the job its
+  comparer ranks first, ties by submission order. Owners that share a `JobPeers`
+  (several instances of one subsystem, one residency's bake beside another's)
+  offer only the first of their best jobs by the peers' order, and compete with
+  the class's other owners as one, at the peers' urgency; a peers' order that
+  reads inconsistently for a moment names no first, and the class then takes
+  without it. Comparers and peers' orders are read live, under the scheduler's
+  gate; `JobOwner.Rerank` reorders an owner's queue once its inputs move.
+  Disposing an owner cancels its jobs and retires it.
+- **Within a class: weighted fair share by urgency.** Each competitor (an owner,
+  or one set of peers on one pool) keeps an account of the class's time in the
+  class's virtual time (`JobShare`): a unit costs its ticks times the
+  competitor's stride, one for `JobUrgency.Awaited` and `JobPool.AwaitedShare`
+  for `JobUrgency.Backlog`. A worker takes the competitor whose account is
+  least, ties by its next job's submission, charging one unit bound as it takes
+  and settling the unit's own length as it returns (a refused admission or a
+  cancelled take gives the turn back). The class keeps a clock, the account of
+  the competitor taken last, which only rises: a competitor whose work comes
+  back after none was runnable stands at the clock, so the next worker the cap
+  frees takes it ahead of every competitor that ran meanwhile, however long
+  their queues; and no account stands more than `JobPool.ShareLeadUnits`
+  backlog units past the clock, so one long unit (a compile, a driver's
+  pipeline creation) puts its owner's next job behind a bounded run of others'
+  units. While several have runnable work, an awaited owner is given
+  `AwaitedShare` times a backlog owner's time, and a backlog owner never less
+  than its share. Awaited: the shared owners (builds, compiles, disposals,
+  previews, navigation bakes, kernel-tree loads, the source watch), the
+  composition's build, the mesh region's packs, mesh restores and every
+  presentation kind (`WorldClientJobs`: the query field, looks, the minimap's
+  ground, far products, response preparation). Backlog: the bakes' peers and
+  their floor judgements, and the irradiance volume's work. So a composition
+  rebuild, a query field, the minimap's ground or response preparation waits
+  for one unit per worker at most behind a cold bake or a trace run, whatever
+  they have queued.
 - **Gates.** One `System.Threading.Lock` guards the background scheduler: each
   owner's two heaps (runnable jobs that hold or need no admission, and those
-  still to admit), its deferred job, its waiting and running sets, and the
-  edges. Units, admission requests, reservation releases and discard actions
+  still to admit), its deferred job, its waiting and running sets, the
+  competitors' accounts, the classes' clocks and the edges. Units, admission requests, reservation releases and discard actions
   run outside it, and a comparer under it calls nothing. The foreground fork
   path takes no lock: slots and counters move by interlocked operations as
   before.
@@ -235,8 +260,9 @@ against.
   untaken, and joins them, reporting each synchronous budget it waits past.
 
 To calibrate (open question 3): `JobPool.UnitBoundMilliseconds` (2 ms),
-`JobPool.CapRiseIterations` (60), `JobPool.CapRiseMarginMilliseconds` (1 ms)
-and `JobPool.LeastCap` (1). `JobOwner.UnitsOverBound` and
+`JobPool.CapRiseIterations` (60), `JobPool.CapRiseMarginMilliseconds` (1 ms),
+`JobPool.LeastCap` (1), `JobPool.AwaitedShare` (4) and `JobPool.ShareLeadUnits`
+(8). `JobOwner.UnitsOverBound` and
 `JobOwner.LongestUnit` measure each owner's units against the bound, and
 `JobPool.ReadScheduler` reads the cap, the permits and the queues.
 
@@ -247,7 +273,8 @@ the composed pool in a World; a lazily made offline pool for a tool's or a
 law's bake) under one `Bake` owner per bake, ranked by `JobOrder`: readbacks,
 then answers and other urgent work in arrival order, then stages by
 `SdfMeshPathBake.RankOf` and size, reranked after each priority sweep. Every
-bake's owner shares one `JobPeers` (`DisplayOrder`), so the residencies'
+bake's owner shares one `JobPeers` (`DisplayOrder`, at `JobUrgency.Backlog`, as
+the floor judges' owners are), so the residencies'
 bakes are one queue to the player: of their next jobs, readbacks and then
 answers in arrival order (the GPU budget already weighed the residencies'
 takes), then the stage whose group ranks first on the display, a group in
@@ -371,17 +398,14 @@ pool whose worker emits.
 Left for the presentation: a far product's store read, a camera's open and its
 graph's teardown stay on the runtime's pool, as I/O; the `world.map` verb
 draws on a thread of its own, as a verb-driven tool; units still past 2 ms (a
-far product's build, a minimap tile, a query field's emission); within a
-class, an owner's turn follows its best job's submission, so a composition
-rebuild or a query field queued behind a cold bake's backlog waits for it,
-which wants a policy the scheduler takes as a comparer; and a job does not run
+far product's build, a minimap tile, a query field's emission); and a job does not run
 in the execution context it was submitted from, as the tasks it replaces did,
 so an ambient scope (a scoped diagnostics sink) does not reach it.
 
 ### The host and runtime on the pool
 
 One-off work shares its pool's owner of its class (`JobPool.SharedOwner`), in
-submission order. `TaskJob<T>` (`JobPool.Run`) is one-off work whose outcome
+submission order and awaited (`JobUrgency.Awaited`). `TaskJob<T>` (`JobPool.Run`) is one-off work whose outcome
 is a task: one unit, which a thread that would otherwise wait for the outcome
 runs itself where no worker has started it (`TryRunHere`), as a fork's owner
 takes its own partitions; a cancel withdraws it unstarted.

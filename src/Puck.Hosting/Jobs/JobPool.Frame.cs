@@ -44,6 +44,14 @@ public sealed partial class JobPool {
     /// <summary>The least the cap falls to: background work keeps one worker beside a frame that is always over its
     /// budget, while no foreground partition holds one, so it always progresses.</summary>
     public const int LeastCap = 1;
+    /// <summary>The worker time an owner of <see cref="JobUrgency.Awaited"/> work is given within its class for each unit
+    /// of time a <see cref="JobUrgency.Backlog"/> owner is, while both have runnable work; to be calibrated.</summary>
+    public const int AwaitedShare = 4;
+    /// <summary>The most a competitor's account may stand ahead of its class's clock, in a backlog owner's units
+    /// (<see cref="UnitBound"/>): however long one unit of an owner ran (a compile, a driver's pipeline creation), the class
+    /// runs at most this many backlog units, or <see cref="AwaitedShare"/> times as many awaited ones, before that owner's
+    /// next job; to be calibrated.</summary>
+    public const int ShareLeadUnits = 8;
 
     /// <summary>Gets the work one background unit holds (<see cref="UnitBoundMilliseconds"/>).</summary>
     public static TimeSpan UnitBound { get; } = TimeSpan.FromMilliseconds(value: UnitBoundMilliseconds);

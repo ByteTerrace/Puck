@@ -30,7 +30,8 @@ namespace Puck.Hosting.Jobs;
 /// at that work's class, and one a foreground partition opens at a background class runs at the partition's class, so
 /// nested work inherits its parent's class and the frame never waits on background work.</para>
 /// <para>Background work (<see cref="JobClass.Bake"/>, <see cref="JobClass.Lighting"/>) is jobs (<see cref="BackgroundJob"/>)
-/// queued under owners (<see cref="CreateOwner"/>), with run-after edges, admissions from the byte account and result
+/// queued under owners (<see cref="CreateOwner(string, JobClass, JobUrgency, IComparer{BackgroundJob}?)"/>), each sharing
+/// its class by its urgency (<see cref="JobUrgency"/>), with run-after edges, admissions from the byte account and result
 /// channels (<see cref="Submit{TJob}"/>), and the frame loop caps how many workers it takes while the frame thread works
 /// (<see cref="BeginFrameWork"/>). At shutdown the host settles it (<see cref="Settle()"/>) before it disposes what the
 /// jobs' results reach.</para></remarks>
@@ -95,8 +96,8 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
             m_owners[index] = [];
         }
         m_shared = [
-            CreateOwner(jobClass: JobClass.Bake, name: "shared bake"),
-            CreateOwner(jobClass: JobClass.Lighting, name: "shared lighting"),
+            CreateOwner(jobClass: JobClass.Bake, name: "shared bake", urgency: JobUrgency.Awaited),
+            CreateOwner(jobClass: JobClass.Lighting, name: "shared lighting", urgency: JobUrgency.Awaited),
         ];
         m_threads = new Thread[Math.Max(val1: 1, val2: (workers.Count - 1))];
         m_workerHeld = new long[m_threads.Length];

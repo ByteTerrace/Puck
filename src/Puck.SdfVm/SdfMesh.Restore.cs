@@ -841,7 +841,8 @@ public sealed partial record SdfMesh {
 
         // The restores of every library on one job pool (SdfMeshJobs.Of): one owner at JobClass.Bake, since a restore brings
         // back planes the frame shows when they land (a region's landing, a renumbered variant's) and that builds and
-        // judges in the bake wait on, ranked with the bake's work by submission; and one channel, whose discard action ends
+        // judges in the bake wait on, awaited (JobUrgency.Awaited), so a cold bake's backlog never queues it; and one
+        // channel, whose discard action ends
         // what a cancelled job was queued for (RestoreJob.Discard), so a pool that settles, or an owner whose jobs are
         // cancelled, ends every restore it holds lost rather than leave it restoring. Its completed jobs carry nothing, and
         // each unit drains them (Drain). At most `m_bound` restores are in flight at once, from their opening job's
@@ -869,7 +870,7 @@ public sealed partial record SdfMesh {
 
             private RestoreQueue(JobPool pool) {
                 m_pool = pool;
-                m_owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "mesh restores");
+                m_owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "mesh restores", urgency: JobUrgency.Awaited);
                 m_results = pool.CreateChannel<RestoreJob>(capacity: ResultCapacity, discard: static job => job.Discard(), name: "mesh restores");
                 m_bound = Math.Max(val1: 1, val2: (pool.WorkerThreads / 2));
             }

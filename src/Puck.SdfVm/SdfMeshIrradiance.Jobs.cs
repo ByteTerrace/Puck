@@ -53,7 +53,9 @@ public sealed partial class SdfMeshIrradiance {
     private (JobPool Pool, JobOwner Owner) OwnerLocked() {
         if ((m_ownerPool is not { } pool) || (m_owner is not { } owner)) {
             pool = Pool;
-            owner = pool.CreateOwner(comparer: VolumeJobOrder.Instance, jobClass: JobClass.Lighting, name: SourceName);
+            // The volume's traces are a backlog it orders itself; response preparation and the one-off previews and
+            // reads of its class run ahead of it in their share (JobUrgency).
+            owner = pool.CreateOwner(comparer: VolumeJobOrder.Instance, jobClass: JobClass.Lighting, name: SourceName, urgency: JobUrgency.Backlog);
             m_landing = pool.CreateChannel<VolumeJob>(capacity: LandingCapacity, discard: static job => job.Volume.Dropped(job: job), name: SourceName);
             (m_ownerPool, m_owner) = (pool, owner);
         }

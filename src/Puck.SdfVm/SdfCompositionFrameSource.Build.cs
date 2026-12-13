@@ -27,7 +27,8 @@ public sealed partial class SdfCompositionFrameSource {
     private void Submit(ProgramBuild build) {
         if ((m_buildPool is not { } pool) || (m_buildOwner is not { } owner) || (m_builds is not { } builds)) {
             pool = (m_jobs ?? SdfMeshJobs.Offline);
-            owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "sdf-composition");
+            // A frame waits on the build to show the content it emitted: awaited, never behind the bake's backlog.
+            owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "sdf-composition", urgency: JobUrgency.Awaited);
             builds = pool.CreateChannel<ProgramBuild>(capacity: BuildCapacity, discard: static build => build.Drop(), name: "sdf-composition");
             (m_buildPool, m_buildOwner, m_builds) = (pool, owner, builds);
         }
