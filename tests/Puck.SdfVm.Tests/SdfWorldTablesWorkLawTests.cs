@@ -378,6 +378,12 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         public VirtualClock? Clock => (Gpu.Clock as VirtualClock);
         // Lets one display period pass, as the next frame a law drives would.
         public void Step() => Clock?.Advance(by: VirtualClock.Frame);
+        // Serves what a residency's upkeep serves on the frame thread before the next frame reads the tables' readiness
+        // (SdfWorldResidency.Upkeep): among it the mesh store's copy slots, which come back once the upload that carried
+        // their copies completed. A readiness read never checkpoints the queue, so it sees a slot back only after this.
+        public void ServiceTrim() => ServiceMemoryTrim(tables: Engine);
+        [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "ServiceMemoryTrim")]
+        private static extern void ServiceMemoryTrim(SdfWorldTables tables);
         public SdfWorldTables Engine { get; }
         public SdfFrame Frame { get; }
         public FakeGpuDevice Gpu { get; }
