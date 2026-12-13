@@ -186,12 +186,13 @@ against.
 - **Workers.** A worker takes foreground partitions first, then background
   work within a permit: a background fork's partitions before another job's
   unit, `Bake` before `Lighting`. It looks at the foreground after every
-  partition and every unit, and a worker joining a background fork runs untaken
-  foreground partitions between its own, so a `Frame` or `Tick` fork waits at
-  most one unit for any worker. A fork opened inside background work runs at
-  that work's class, and one a foreground partition opens at a background
-  class runs at the partition's class. A serial pool keeps one worker, which
-  runs background work alone.
+  partition and every unit, and a worker joining a fork of its own, or running
+  one inline, runs the untaken partitions of every class above it between its
+  own (a `Tick` join the `Frame`'s, a `Lighting` join the `Bake`'s and the
+  foreground's), never another job's unit, so a fork waits at most one
+  partition or unit for any worker. A fork opened inside work the pool runs, a
+  partition or a unit, runs at that work's class whatever it names. A serial
+  pool keeps one worker, which runs background work alone.
 - **Edges.** A job with unsettled predecessors waits outside every queue; the
   predecessor that settles last queues it. An edge orders and carries nothing:
   a faulted or cancelled predecessor releases its successors as a completed one

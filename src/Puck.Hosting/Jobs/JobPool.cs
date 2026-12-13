@@ -295,16 +295,13 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
     /// <exception cref="InvalidOperationException"><paramref name="fork"/> no longer owns its partitions.</exception>
     public bool HasRun(in ForkOperation fork) => ((fork.Pool is null) || (Volatile.Read(location: ref Owned(fork: in fork).Slot.Remaining) == 0));
 
-    // The class a fork opened on the calling thread runs at: inside background work, that work's class whatever is named,
-    // and inside a foreground partition, the partition's class where a background class is named; as named otherwise.
+    // The class a fork opened on the calling thread runs at: inside work the pool runs, a partition or a unit, that work's
+    // class whatever is named (IForkPool.Fork), so a frame partition's nested fork is frame work its join waits on; as
+    // named on a thread running none.
     private static JobClass Inherited(JobClass jobClass) {
         var running = (RunningRank - 1);
 
-        if (running < 0) { return jobClass; }
-
-        var parent = (JobClass)running;
-
-        return ((parent.IsBackground() || jobClass.IsBackground()) ? parent : jobClass);
+        return ((running < 0) ? jobClass : (JobClass)running);
     }
 
     // The slot an operation holds, refused when the operation no longer owns it.
@@ -333,9 +330,14 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
             // The inline path's fault is local to this call, so a fork on a thread that found its class's slots all
             // held never touches a fork in flight.
             var fault = default(PartitionFault);
+            var preempts = ((rank > 0) && ReferenceEquals(WorkerOf, this));
 
             for (var partition = 0; (partition < partitions); partition++) {
                 fault.Run(body: body, partition: partition, rank: rank);
+                // A worker running a fork inline still serves the classes above it between partitions, as a join does.
+                if (preempts) {
+                    while (RunAbove(rank: rank, workerIndex: WorkerIndex)) { }
+                }
             }
             fault.Rethrow();
             return null;
@@ -387,10 +389,11 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
 
     // The owner takes every partition of its own fork no thread has taken before it waits, so every partition it waits
     // for is running; it drains only its own fork, so its join never waits behind another fork's partition. A worker
-    // joining a background fork runs the foreground's untaken partitions between its own, so a frame or tick fork waits
-    // for that worker no longer than one of its partitions.
+    // joining a fork runs the untaken partitions of every class above it between its own (a tick fork's join the frame's,
+    // a lighting fork's the bake's and the foreground's), so a higher class's fork waits for that worker no longer than
+    // one of its partitions.
     private WaitOutcome JoinSlot(ForkSlot slot, ref ForkOperation fork, WaitDeadline deadline) {
-        var preempts = ((slot.Rank >= FirstBackground) && ReferenceEquals(WorkerOf, this));
+        var preempts = ((slot.Rank > 0) && ReferenceEquals(WorkerOf, this));
 
         while (slot.TryTake(body: out var taken, partition: out var partition)) {
             slot.Run(body: taken, partition: partition);
@@ -398,7 +401,7 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
                 return SettleFork(slot, ref fork);
             }
             if (preempts) {
-                while (RunForeground(workerIndex: WorkerIndex)) { }
+                while (RunAbove(rank: slot.Rank, workerIndex: WorkerIndex)) { }
             }
         }
 
@@ -516,6 +519,24 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
             RunPartition(workerIndex: workerIndex, slot: slot, body: body, partition: partition);
         } finally {
             _ = Interlocked.Decrement(location: ref m_foregroundRunning);
+        }
+        return true;
+    }
+    // Runs one partition of a class above `rank`, the highest first, and answers whether one ran: what a worker joining a
+    // fork of its own, or running one inline, takes between its partitions. Never a background unit, which a join holding
+    // its own unit's stack does not start.
+    private bool RunAbove(int rank, int workerIndex) {
+        if (!TryTake(firstRank: 0, endRank: rank, slot: out var slot, body: out var body, partition: out var partition)) {
+            return false;
+        }
+
+        var foreground = (slot.Rank < FirstBackground);
+
+        if (foreground) { _ = Interlocked.Increment(location: ref m_foregroundRunning); }
+        try {
+            RunPartition(workerIndex: workerIndex, slot: slot, body: body, partition: partition);
+        } finally {
+            if (foreground) { _ = Interlocked.Decrement(location: ref m_foregroundRunning); }
         }
         return true;
     }
