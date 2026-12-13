@@ -3,8 +3,9 @@ using Puck.Maths;
 namespace Puck.Physics.Tests;
 
 /// <summary>Laws for <see cref="FixedRigidWorld"/> fed by <see cref="FixedRigidContacts"/>: a box resting flat holds four
-/// manifold slots whose feature ids stay put from step to step, a stack stands, friction stops a slide, and the solve
-/// is independent of the order the candidates were generated in.</summary>
+/// manifold slots whose feature ids stay put from step to step, a stack stands, friction stops a slide, the solve is
+/// independent of the order the candidates were generated in, and a step solved island by island
+/// (<see cref="FixedRigidIslands"/>) is bit-identical to one sweep.</summary>
 public sealed class FixedRigidWorldLawTests {
     private const int FloorId = -1;
 
@@ -29,6 +30,7 @@ public sealed class FixedRigidWorldLawTests {
         internal readonly List<FixedRigidBody> Bodies = [];
         internal readonly List<FixedRigidManifold> FloorManifolds = [];
         internal readonly Dictionary<(int, int), FixedRigidManifold> PairManifolds = [];
+        internal readonly FixedRigidIslands Islands = new();
         internal FixedQ4816 Friction = FixedQ4816.FromDouble(value: 0.6d);
         internal FixedQ4816 Restitution = FixedQ4816.Zero;
 
@@ -66,8 +68,9 @@ public sealed class FixedRigidWorldLawTests {
             Root: Positions[id],
             Volume: Volume
         );
-        // One step: one floor query and one overlap query a pair, the candidates handed over in the order `order` names.
-        internal void Step(Func<List<FixedTwoBodyContact>, List<FixedTwoBodyContact>>? order = null) {
+        // One step: one floor query and one overlap query a pair, the candidates handed over in the order `order` names;
+        // solved as one sweep, or island by island when `islands` is set.
+        internal void Step(Func<List<FixedTwoBodyContact>, List<FixedTwoBodyContact>>? order = null, bool islands = false) {
             // The manifolds are values: the step solves copies in its own array and the solved ones are copied back.
             var active = new List<(int Floor, (int, int) Pair)>();
             var candidates = new List<FixedTwoBodyContact>();
@@ -134,7 +137,11 @@ public sealed class FixedRigidWorldLawTests {
             for (var at = 0; (at < active.Count); at++) {
                 solved[at] = ((active[at].Floor >= 0) ? FloorManifolds[active[at].Floor] : PairManifolds[active[at].Pair]);
             }
-            m_world.Step(bodies: Bodies.ToArray(), manifolds: solved);
+            if (islands) {
+                SolveByIslands(active: active, solved: solved);
+            } else {
+                m_world.Step(bodies: Bodies.ToArray(), manifolds: solved);
+            }
             for (var at = 0; (at < active.Count); at++) {
                 if (active[at].Floor >= 0) { FloorManifolds[active[at].Floor] = solved[at]; } else { PairManifolds[active[at].Pair] = solved[at]; }
             }
@@ -143,6 +150,38 @@ public sealed class FixedRigidWorldLawTests {
                 Positions[id] += Bodies[id].DeltaPosition;
                 Orientations[id] = (Bodies[id].DeltaRotation * Orientations[id]).Normalize();
             }
+        }
+        // The step's manifolds solved island by island, the last island first: no island reads what another writes, so
+        // the order they run in is free. The solved manifolds go back to the step's order.
+        private void SolveByIslands(List<(int Floor, (int, int) Pair)> active, FixedRigidManifold[] solved) {
+            var sideA = new int[active.Count];
+            var sideB = new int[active.Count];
+
+            for (var at = 0; (at < active.Count); at++) {
+                (sideA[at], sideB[at]) = ((active[at].Floor >= 0) ? (-1, active[at].Floor) : active[at].Pair);
+            }
+            Islands.Build(bodies: Bodies.Count, sideA: sideA, sideB: sideB);
+
+            var bodies = new FixedRigidBody[Bodies.Count];
+            var manifolds = new FixedRigidManifold[solved.Length];
+
+            for (var position = 0; (position < bodies.Length); position++) { bodies[position] = Bodies[Islands.BodyOrder[position]]; }
+            for (var position = 0; (position < manifolds.Length); position++) { manifolds[position] = solved[Islands.ManifoldOrder[position]]; }
+            m_world.BeginStep(bodies: bodies, manifolds: manifolds);
+
+            var tally = default(FixedRigidStepTally);
+
+            for (var island = (Islands.Count - 1); (island >= 0); island--) {
+                var bodyStart = Islands.BodyStart(island: island);
+                var manifoldStart = Islands.ManifoldStart(island: island);
+
+                tally = tally.Add(other: m_world.SolveIsland(
+                    bodies: bodies.AsSpan(start: bodyStart, length: (Islands.BodyEnd(island: island) - bodyStart)),
+                    manifolds: manifolds.AsSpan(start: manifoldStart, length: (Islands.ManifoldEnd(island: island) - manifoldStart))
+                ));
+            }
+            m_world.EndStep(tally: tally);
+            for (var position = 0; (position < manifolds.Length); position++) { solved[Islands.ManifoldOrder[position]] = manifolds[position]; }
         }
     }
 
@@ -215,6 +254,41 @@ public sealed class FixedRigidWorldLawTests {
         Assert.True(condition: (FixedQ4816.Abs(value: (world.Positions[box].Y - Half)) < FixedQ4816.FromDouble(value: 0.005d)),
             userMessage: $"the box rests at y={((double)world.Positions[box].Y)}");
         Assert.True(condition: (world.Bodies[box].LinearVelocity.Length < FixedQ4816.FromDouble(value: 0.01d)));
+    }
+    [Fact]
+    public void AStepSolvedIslandByIslandMatchesOneSweepBitForBit() {
+        // Two stacks a metre apart, the second's top box dropped onto it: two piles on one floor, so two islands once
+        // their pair contacts form, each solved alone, the last first.
+        static BoxWorld Scene() {
+            var world = new BoxWorld();
+
+            for (var level = 0; (level < 3); level++) {
+                _ = world.Add(position: At(x: (0.01d * level), y: (0.1d + (0.2d * level)), z: 0d));
+            }
+            _ = world.Add(position: At(x: 1d, y: 0.1d, z: 0d));
+            _ = world.Add(position: At(x: 1.02d, y: 0.45d, z: 0d));
+            return world;
+        }
+
+        var whole = Scene();
+        var split = Scene();
+        var fewest = int.MaxValue;
+
+        for (var step = 0; (step < 240); step++) {
+            whole.Step();
+            split.Step(islands: true);
+            fewest = Math.Min(val1: fewest, val2: split.Islands.Count);
+
+            for (var id = 0; (id < whole.Bodies.Count); id++) {
+                Assert.Equal(expected: whole.Positions[id], actual: split.Positions[id]);
+                Assert.Equal(expected: whole.Orientations[id], actual: split.Orientations[id]);
+                Assert.Equal(expected: whole.Bodies[id].LinearVelocity, actual: split.Bodies[id].LinearVelocity);
+                Assert.Equal(expected: whole.Bodies[id].AngularVelocity, actual: split.Bodies[id].AngularVelocity);
+            }
+        }
+
+        Assert.Equal(expected: whole.RefusalCount, actual: split.RefusalCount);
+        Assert.True(condition: (fewest < whole.Bodies.Count), userMessage: "no island ever held more than one body");
     }
     [Fact]
     public void ATallPieceDroppedFlatLandsStanding() {

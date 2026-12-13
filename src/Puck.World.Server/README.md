@@ -1476,10 +1476,15 @@ awake rigid body together through `Puck.Physics.FixedRigidWorld`
   entity indices (`WorldPopulation.RigidPartitionSlots`), forked as `Tick` jobs
   across the step's `JobPool`; each partition owns its surfaces, candidates,
   manifolds and step log, and the join opens their contacts and replays their
-  logs in roster order (`WorldPopulation.RigidPartitions.cs`). The body pairs'
-  manifolds, the `FixedRigidWorld` solve and the contact store stay serial: the
-  solve is one Gauss-Seidel sweep over every manifold, in which manifolds sharing
-  a body each read what the other wrote.
+  logs in roster order (`WorldPopulation.RigidPartitions.cs`). The
+  `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`), the
+  islands forked the same way: an island is the bodies a chain of manifolds
+  through dynamic bodies joins (a static side, the floor or a kit body, joins
+  nothing), numbered by its lowest roster body, with its bodies in roster order
+  and its manifolds in the one sweep's order filtered to it, so each body and
+  manifold ends bit-identical to one sweep over all of them. A pile is one
+  island. The body pairs' manifolds, the solve's opening and close and the
+  contact store stay serial.
 
 `WorldBody.ScaleRigid` derives a scale-consistent copy of the compiled facet
 from the body's own live `Scale` (`WorldBody.Scale.cs`) on every read:

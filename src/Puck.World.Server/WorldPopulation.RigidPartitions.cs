@@ -1,26 +1,39 @@
 using System.Diagnostics;
 
 using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Physics;
 
 namespace Puck.World.Server;
 
-// THE RIGID ADVANCE SPLIT. A tick's rigid step (WorldPopulation.Rigid.cs) is a serial spine with two partitioned phases.
-// The bodies the step integrates (the roster, ascending by entity index) fall in fixed partitions of RigidPartitionSlots
-// consecutive entity indices, whichever thread runs one:
+// THE RIGID ADVANCE SPLIT. A tick's rigid step (WorldPopulation.Rigid.cs) is a serial spine with three partitioned
+// phases. The bodies the step integrates (the roster, ascending by entity index) fall in fixed partitions of
+// RigidPartitionSlots consecutive entity indices, whichever thread runs one:
 // - The probe phase: each body's contact generation against the static field (WorldBody.ProbeRigidSurface, one exact
 //   query per surface within reach or one certified sweep of its predicted motion) and its surface manifold, loaded from
 //   the body's own stored slots and associated with the probe's candidates.
+// - The solve, split by island (FixedRigidIslands): one Gauss-Seidel sweep over every manifold, in which two manifolds
+//   sharing a dynamic body each read what the other wrote, is the same sweep run island by island, since manifolds that
+//   share no dynamic body never read each other's writes (a static side, the floor or a kit body, is only read).
 // - The settle phase, after the solve: each body's commit (the solved motion, and the guard sweep that re-certifies one
 //   that left the motion its probe certified) and its finish (support, rest hold and rest latch). A body's finish reads
 //   its own commit and the step's contact table, never another body's commit, so each body settles whole.
 // Serial on the forking thread: the roster and the late PrepareRigidStep of a body the tick's contacts woke (its action
 // state writes the arena's register lanes, which one thread writes), the body pairs' manifolds (each reads two bodies
-// and writes the shared partner index), the one FixedRigidWorld step (one Gauss-Seidel sweep over every manifold in
-// canonical order, in which two manifolds sharing a body each read what the other wrote, and a pile of bodies is one
-// island), and the store and release of every touched contact.
+// and writes the shared partner index), the solve's opening and close (FixedRigidWorld.BeginStep resets every body's
+// step accumulators, which other islands read on a static body; EndStep publishes the counts), and the store and
+// release of every touched contact.
+//
+// The islands' order. The manifolds are staged in the one sweep's order (AddRigidStepManifolds: every body contact, then
+// every surface contact, each run by owner then partner), each with its sides as roster ordinals of dynamic bodies. The
+// islands are a function of those sides alone: numbered by their lowest roster ordinal, each holding its bodies in
+// roster order and its manifolds in the staged order filtered to it (a stable counting sort), so a manifold's place in
+// its island's sweep is its place in the one sweep. A body belongs to one island a step. Each island's solve writes only
+// its dynamic bodies' solver views, its manifolds and its own tally; the tallies add in island order at the join. So
+// every body, manifold and count is bit-identical to the one sweep at any worker count, and a step whose manifold names
+// a dynamic view of a body the roster does not hold (which the split cannot place) solves as one island.
 //
 // The invariant: every body, stored contact, slot note and count after the step is the same at any worker count, and
 // the same as one thread running the partitions in order. What enforces it:
@@ -48,6 +61,19 @@ public sealed partial class WorldPopulation {
     // The partitions holding at least one of the step's bodies, in ascending order.
     private readonly List<RigidPartition> m_activeRigidPartitions = [];
     private RigidPartitionRun? m_rigidRun;
+
+    // The step's islands, and its solver views laid out island by island (its manifolds are m_stepManifolds).
+    private readonly FixedRigidIslands m_rigidIslands = new();
+    private FixedRigidBody[] m_islandBodies = [];
+    private RigidIslandRun? m_rigidIslandRun;
+    // Each entity index's roster ordinal while the step's manifolds are staged, -1 otherwise (MapRigidRoster).
+    private int[] m_rigidRosterOrdinals = [];
+    // Whether a staged manifold named a dynamic solver view outside the roster, which the split cannot place.
+    private bool m_rigidIslandsWhole;
+    // What the latest island fork measured: the Stopwatch ticks its jobs took and the bodies and manifolds they solved,
+    // which the next fork weighs its islands by. A scheduling reading only.
+    private long m_rigidIslandTicks;
+    private long m_rigidIslandUnits;
 
     // One partition's share of a rigid step: its run of the roster, and what each of its bodies' phases produced, by the
     // body's place in the run. Retained from step to step, so a warm step allocates nothing.
@@ -236,5 +262,141 @@ public sealed partial class WorldPopulation {
                 body.BindStepLog(log: null);
             }
         }
+    }
+
+    // The work of one island fork: the solver, the jobs it hands out (each a run of consecutive islands), and each
+    // island's tally and each job's measured ticks. Which job solves an island changes nothing the island writes.
+    private sealed class RigidIslandRun(WorldPopulation owner) : IJobPartitions {
+        public FixedRigidWorld? World;
+        public readonly PartitionJobs Jobs = new();
+        public FixedRigidStepTally[] Tallies = [];
+        public long[] Ticks = [];
+
+        public void Run(int partition) {
+            var islands = owner.m_rigidIslands;
+            var started = Stopwatch.GetTimestamp();
+
+            for (var island = Jobs.Start(job: partition); (island < Jobs.End(job: partition)); island++) {
+                var bodyStart = islands.BodyStart(island: island);
+                var manifoldStart = islands.ManifoldStart(island: island);
+
+                Tallies[island] = World!.SolveIsland(
+                    bodies: owner.m_islandBodies.AsSpan(start: bodyStart, length: (islands.BodyEnd(island: island) - bodyStart)),
+                    manifolds: owner.m_stepManifolds.AsSpan(start: manifoldStart, length: (islands.ManifoldEnd(island: island) - manifoldStart))
+                );
+            }
+            Ticks[partition] = (Stopwatch.GetTimestamp() - started);
+        }
+        // Cuts the islands into jobs by their bodies and manifolds, priced at what the latest fork measured each of them
+        // at; answers how many.
+        public int PlanByCost(int jobs) {
+            var islands = owner.m_rigidIslands;
+            var weights = Jobs.Weights(partitions: islands.Count);
+            var units = owner.m_rigidIslandUnits;
+
+            for (var island = 0; (island < islands.Count); island++) {
+                var held = ((islands.BodyEnd(island: island) - islands.BodyStart(island: island)) +
+                    (islands.ManifoldEnd(island: island) - islands.ManifoldStart(island: island)));
+
+                weights[island] = ((units > 0L) ? ((held * owner.m_rigidIslandTicks) / units) : 0L);
+            }
+            return Jobs.Cut(jobs: jobs, partitions: islands.Count);
+        }
+        // Holds the tally of every island and the ticks of every job of a fork.
+        public void Size(int islands, int jobs) {
+            if (Tallies.Length < islands) { Tallies = new FixedRigidStepTally[islands]; }
+            if (Ticks.Length < jobs) { Ticks = new long[jobs]; }
+        }
+    }
+
+    // Maps each roster body's entity index to its roster ordinal while the step's manifolds are staged, and back to -1
+    // after, so the map never describes another step's roster.
+    private void MapRigidRoster(bool mapped) {
+        if (m_rigidRosterOrdinals.Length != Capacity) {
+            m_rigidRosterOrdinals = new int[Capacity];
+            Array.Fill(array: m_rigidRosterOrdinals, value: -1);
+        }
+        if (mapped) { m_rigidIslandsWhole = false; }
+        for (var ordinal = 0; (ordinal < m_rigidRoster.Count); ordinal++) {
+            m_rigidRosterOrdinals[m_rigidRoster[ordinal]] = (mapped ? ordinal : -1);
+        }
+    }
+    // A staged manifold's side as the island split reads it: the body's roster ordinal when its solver view is dynamic,
+    // -1 when it is static (it is only read). A dynamic view outside the roster cannot be placed, so the step solves
+    // whole.
+    private int RigidIslandSide(FixedRigidBody handle, int index) {
+        if (!handle.IsDynamic) {
+            return -1;
+        }
+
+        var ordinal = m_rigidRosterOrdinals[index];
+
+        if (ordinal < 0) { m_rigidIslandsWhole = true; }
+        return ordinal;
+    }
+    // Splits the staged manifolds into islands and lays the solver views and manifolds out island by island: each
+    // island's bodies in roster order, its manifolds in the staged order, filtered.
+    private void PlanRigidIslands(int solved) {
+        var bodies = m_rigidStepBodies.Count;
+        var islands = m_rigidIslands;
+
+        if (m_rigidIslandsWhole) {
+            islands.Whole(bodies: bodies, manifolds: solved);
+        } else {
+            islands.Build(bodies: bodies, sideA: m_stepManifoldSideA.AsSpan(start: 0, length: solved), sideB: m_stepManifoldSideB.AsSpan(start: 0, length: solved));
+        }
+        ArrayCapacity.EnsureLength(ref m_islandBodies, bodies);
+        ArrayCapacity.EnsureLength(ref m_stepManifolds, solved);
+        ArrayCapacity.EnsureLength(ref m_islandContacts, solved);
+
+        var bodyOrder = islands.BodyOrder;
+
+        for (var position = 0; (position < bodies); position++) {
+            m_islandBodies[position] = m_rigidStepBodies[bodyOrder[position]];
+        }
+
+        var manifoldOrder = islands.ManifoldOrder;
+
+        for (var position = 0; (position < solved); position++) {
+            var at = m_stepManifoldContacts[manifoldOrder[position]];
+
+            m_islandContacts[position] = at;
+            m_stepManifolds[position] = m_stepContacts[at].Manifold;
+        }
+    }
+    // The solve of the staged manifolds: opened on this thread, each island solved once in a job of consecutive islands,
+    // then closed with the islands' tallies added in island order. With no pool, a serial one, one island, or measured
+    // islands that do not pay for a second job, every island runs here in order. Either way each island runs once and
+    // writes only what it owns, so the choice is a scheduling one and reads the wall clock freely.
+    private void SolveRigidIslands(JobPool? jobs, FixedRigidWorld world, int solved) {
+        PlanRigidIslands(solved: solved);
+
+        var islands = m_rigidIslands;
+        var run = (m_rigidIslandRun ??= new RigidIslandRun(owner: this));
+
+        world.BeginStep(bodies: m_islandBodies.AsSpan(start: 0, length: m_rigidStepBodies.Count), manifolds: m_stepManifolds.AsSpan(start: 0, length: solved));
+        run.World = world;
+        m_partitioned = true;
+        try {
+            if ((jobs is null) || jobs.Serial || (islands.Count <= 1) || (run.PlanByCost(jobs: (jobs.Workers.Count * KitJobsPerWorker)) <= 1)) {
+                run.Jobs.Whole(partitions: islands.Count);
+                run.Size(islands: islands.Count, jobs: 1);
+                run.Run(partition: 0);
+            } else {
+                run.Size(islands: islands.Count, jobs: run.Jobs.Count);
+                jobs.Fork(body: run, jobClass: JobClass.Tick, partitions: run.Jobs.Count);
+            }
+        } finally {
+            m_partitioned = false;
+            run.World = null;
+        }
+
+        var tally = default(FixedRigidStepTally);
+
+        for (var island = 0; (island < islands.Count); island++) { tally = tally.Add(other: run.Tallies[island]); }
+        m_rigidIslandTicks = 0L;
+        for (var job = 0; (job < run.Jobs.Count); job++) { m_rigidIslandTicks += run.Ticks[job]; }
+        m_rigidIslandUnits = (m_rigidStepBodies.Count + solved);
+        world.EndStep(tally: tally);
     }
 }

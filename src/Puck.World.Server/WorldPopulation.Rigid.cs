@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
@@ -41,9 +39,15 @@ public sealed partial class WorldPopulation {
     // The step's contacts ordered by owner then partner (the surface first), for an owner's run of them.
     private long[] m_stepContactKeys = [];
     private int[] m_stepContactOrder = [];
-    // The manifolds the step solves, in solve order, and the step contact each was copied from.
-    private FixedRigidManifold[] m_stepManifolds = [];
+    // The step contacts the solve reads, in the order one sweep over every manifold solves them (AddRigidStepManifolds),
+    // and each one's two sides as the island split reads them: the roster ordinal of a dynamic side, -1 for a static one.
     private int[] m_stepManifoldContacts = [];
+    private int[] m_stepManifoldSideA = [];
+    private int[] m_stepManifoldSideB = [];
+    // The manifolds the step solves, island by island (WorldPopulation.RigidPartitions.cs), and the step contact each was
+    // copied from.
+    private FixedRigidManifold[] m_stepManifolds = [];
+    private int[] m_islandContacts = [];
 
     // One contact the step touched: the owning body, its partner and the pair's manifold.
     private struct RigidStepContact {
@@ -246,6 +250,7 @@ public sealed partial class WorldPopulation {
         // The solver views, in roster order, then the touched manifolds in owner then partner order: every body contact
         // first and every surface contact last, so within each pass the static surfaces answer what the body contacts
         // did. A push between bodies is then met by the ground before the bodies integrate, rather than a pass later.
+        // That is the order one sweep over every manifold solves them in; the islands keep it, filtered.
         m_rigidStepBodies.Clear();
         OrderStepContacts();
 
@@ -255,25 +260,28 @@ public sealed partial class WorldPopulation {
 
         var solved = 0;
 
-        for (var surfaces = 0; (surfaces < 2); surfaces++) {
-            foreach (var index in m_rigidRoster) {
-                solved = AddRigidStepManifolds(index: index, solved: solved, surfaces: (surfaces == 1));
-            }
-            if (surfaces == 0) {
-                // A carried lower-index body can own the pair, but is never an integrated member of the roster.
-                for (var carry = 0; (carry < m_activeCarryCount); carry++) {
-                    solved = AddRigidStepManifolds(index: m_activeCarries[carry].TargetIndex, solved: solved, surfaces: false);
+        MapRigidRoster(mapped: true);
+        try {
+            for (var surfaces = 0; (surfaces < 2); surfaces++) {
+                foreach (var index in m_rigidRoster) {
+                    solved = AddRigidStepManifolds(index: index, solved: solved, surfaces: (surfaces == 1));
+                }
+                if (surfaces == 0) {
+                    // A carried lower-index body can own the pair, but is never an integrated member of the roster.
+                    for (var carry = 0; (carry < m_activeCarryCount); carry++) {
+                        solved = AddRigidStepManifolds(index: m_activeCarries[carry].TargetIndex, solved: solved, surfaces: false);
+                    }
                 }
             }
+        } finally {
+            MapRigidRoster(mapped: false);
         }
 
-        world.Step(
-            bodies: CollectionsMarshal.AsSpan(list: m_rigidStepBodies),
-            manifolds: m_stepManifolds.AsSpan(length: solved, start: 0)
-        );
+        // The solve, island by island, forked across jobs (WorldPopulation.RigidPartitions.cs).
+        SolveRigidIslands(jobs: jobs, solved: solved, world: world);
         // The solve's slots go back to the contacts they were copied from, which the support reads and the store take.
         for (var position = 0; (position < solved); position++) {
-            m_stepContacts[m_stepManifoldContacts[position]].Manifold = m_stepManifolds[position];
+            m_stepContacts[m_islandContacts[position]].Manifold = m_stepManifolds[position];
         }
         RigidBodiesThisTick = m_rigidRoster.Count;
         RigidManifoldsThisTick = solved;
@@ -328,7 +336,8 @@ public sealed partial class WorldPopulation {
     // The step contact of a pair, or -1 when the step did not touch it.
     private int StepContact(int owner, int partner) => (m_stepContactIndex.TryGetValue(key: StepContactKey(owner: owner, partner: partner), value: out var at) ? at : -1);
     // Adds one body's touched manifolds of one kind (its surface contact, or its body contacts) to the step, each with
-    // its solver views and the pair's coefficients, copied into the solve's order; answers the solve's new count.
+    // its solver views and the pair's coefficients, in the solve's order with the sides the island split reads; answers
+    // the solve's new count.
     private int AddRigidStepManifolds(int index, int solved, bool surfaces) {
         var body = m_entries[index].Body!;
 
@@ -340,6 +349,8 @@ public sealed partial class WorldPopulation {
             }
 
             ref var manifold = ref contact.Manifold;
+            int sideA;
+            int sideB;
 
             if (contact.Partner == WorldRigidContacts.Surface) {
                 manifold.BodyA = m_rigidSurface;
@@ -347,6 +358,8 @@ public sealed partial class WorldPopulation {
                 manifold.Friction = body.RigidFriction;
                 manifold.Restitution = body.RigidRestitution;
                 manifold.RollingResistance = body.RigidRollingResistance;
+                sideA = -1;
+                sideB = RigidIslandSide(handle: manifold.BodyB, index: index);
             } else if (m_entries[contact.Partner].Body is { IsRigid: true } other) {
                 if (!other.RigidStepPrepared && (other.CarriedBy is null)) {
                     continue;
@@ -357,18 +370,24 @@ public sealed partial class WorldPopulation {
                 manifold.Friction = AverageNonnegative(left: body.RigidFriction, right: other.RigidFriction);
                 manifold.Restitution = AverageNonnegative(left: body.RigidRestitution, right: other.RigidRestitution);
                 manifold.RollingResistance = AverageNonnegative(left: body.RigidRollingResistance, right: other.RigidRollingResistance);
+                sideA = RigidIslandSide(handle: manifold.BodyA, index: index);
+                sideB = RigidIslandSide(handle: manifold.BodyB, index: contact.Partner);
             } else {
                 manifold.BodyA = m_entries[contact.Partner].Body!.RigidSolverHandle();
                 manifold.BodyB = body.RigidSolverHandle();
                 manifold.Friction = body.RigidFriction;
                 manifold.Restitution = body.RigidRestitution;
                 manifold.RollingResistance = body.RigidRollingResistance;
+                sideA = RigidIslandSide(handle: manifold.BodyA, index: contact.Partner);
+                sideB = RigidIslandSide(handle: manifold.BodyB, index: index);
             }
 
-            ArrayCapacity.EnsureLength(ref m_stepManifolds, (solved + 1));
             ArrayCapacity.EnsureLength(ref m_stepManifoldContacts, (solved + 1));
-            m_stepManifolds[solved] = manifold;
+            ArrayCapacity.EnsureLength(ref m_stepManifoldSideA, (solved + 1));
+            ArrayCapacity.EnsureLength(ref m_stepManifoldSideB, (solved + 1));
             m_stepManifoldContacts[solved] = at;
+            m_stepManifoldSideA[solved] = sideA;
+            m_stepManifoldSideB[solved] = sideB;
             solved++;
         }
         return solved;
