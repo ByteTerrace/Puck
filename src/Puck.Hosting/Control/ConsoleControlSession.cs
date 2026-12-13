@@ -110,7 +110,7 @@ public sealed class ConsoleControlSession : IControlSession {
             capture = await m_session.InvokeAsync(
                 () => {
                     // The wait settles on the pump before this runs, so a refused one is seen here.
-                    if (waited?.Task is { IsCompleted: true, Result: { IsError: true } refusal }) {
+                    if ((waited?.Task is { IsCompleted: true } settled) && (settled.Result is { IsError: true } refusal)) {
                         throw new InvalidOperationException(message: $"The capture pinned to tick {pinned} was not armed: {refusal.Output}");
                     }
 
@@ -178,7 +178,7 @@ public sealed class ConsoleControlSession : IControlSession {
                 _ = capture?.TryFail(error: new OperationCanceledException(message: "The control call stopped waiting for the presented capture."));
             }
             // A landed burst's frames are its answer's subject, so they stay for the caller to read.
-            var kept = (burst && (capture is { Completion.IsCompletedSuccessfully: true }) && capture.Completion.Result.Succeeded);
+            var kept = (burst && (capture?.Completion is { IsCompletedSuccessfully: true } landed) && landed.Result.Succeeded);
 
             if (
                 !kept &&

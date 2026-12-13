@@ -23,7 +23,10 @@ internal static class GpuFenceWatch {
     /// of a second.</summary>
     internal static readonly TimeSpan Slice = TimeSpan.FromMilliseconds(value: 100);
 
+    // A withdrawal's round: the slice the watcher is inside, and as long again for it to leave.
+    private static readonly TimeSpan WithdrawRound = (Slice + Slice);
     private static readonly WaitReason IdleReason = new(Subsystem: "gpu", WaitsFor: "a fence to watch");
+    private static readonly WaitReason WithdrawReason = new(Subsystem: "gpu", WaitsFor: "a fence watcher to leave a withdrawn fence's native wait");
     private static readonly object Gate = new();
     // Watches no watcher has taken yet, and those a watcher is inside the native wait for. Under Gate.
     private static readonly Queue<Watch> Pending = new();
@@ -65,10 +68,13 @@ internal static class GpuFenceWatch {
             }
             while (Waited(fence: fence) is { } waited) {
                 waited.Withdrawn = true;
-                // The watcher pulses as it leaves each watch, within one slice of the withdrawal at the latest. A raw
-                // monitor wait, bounded by that slice, rather than the door's: a pump thread whose allowance is spent
-                // would otherwise return from every wait at once and spin until the watcher left.
-                _ = Monitor.Wait(obj: Gate, timeout: Slice);
+                // The watcher pulses as it leaves each watch, within one slice of the withdrawal at the latest. Each
+                // round is synchronous: never clipped to a pump's allowance, since a round clipped to a spent allowance
+                // would return at once and spin until the watcher left, but charged to it. A round the watcher outlasts
+                // is the door's expired wait, and the withdrawal waits on.
+                if (HostWaits.OnCondition(deadline: WaitDeadline.Synchronous(budget: WithdrawRound), monitor: Gate, reason: in WithdrawReason) == WaitOutcome.DeadlinePassed) {
+                    EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[gpu: a fence watcher stayed in its native wait {WithdrawRound.TotalMilliseconds:0} ms after the fence was withdrawn; the withdrawal waits on]");
+                }
             }
         }
     }
@@ -125,11 +131,15 @@ internal static class GpuFenceWatch {
                 Waiting.Add(item: watch);
             }
 
+            // The watcher is the fence's consumer: its wait is its work, so a slice that passes before the fence signals
+            // is no expiry (HostWaits.Idle over the fence's slices); between slices it reads the withdrawal.
+            var native = new NativeSlices(fence: watch.Fence);
+
             while (true) {
                 bool reached;
 
                 try {
-                    reached = watch.Fence.WaitNativeFor(slice: Slice);
+                    reached = HostWaits.Idle(consumer: consumer, slice: Slice, slices: ref native);
                 } catch (Exception failure) {
                     // A failed wait ends the watch: the woken waiter reads the fence and meets a lost device itself. Any
                     // other failure (a wait the operating system refused) would otherwise vanish here, so it is named.
@@ -144,6 +154,10 @@ internal static class GpuFenceWatch {
         }
     }
 
+    // One watched fence's native wait for the door, a slice at a time (GpuBatchedSubmissionFence.WaitNativeFor).
+    private readonly struct NativeSlices(GpuBatchedSubmissionFence fence) : IWaitSlices {
+        public bool WaitSlice(TimeSpan slice) => fence.WaitNativeFor(slice: slice);
+    }
     private sealed class Watch(GpuBatchedSubmissionFence fence, EventWaitHandle signal) {
         public readonly GpuBatchedSubmissionFence Fence = fence;
         public readonly List<EventWaitHandle> Signals = [signal];

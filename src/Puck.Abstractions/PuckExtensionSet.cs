@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Abstractions;
 
@@ -110,7 +111,8 @@ public sealed class PuckExtensionSet : IAsyncDisposable {
             try {
                 switch (extension) {
                     case IAsyncDisposable asynchronous:
-                        asynchronous.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                        // A synchronous dispose of an asynchronous one settles through the door and rethrows its failure.
+                        HostWaits.SettleResult(reason: in DisposeReason, source: "Puck.Abstractions", task: asynchronous.DisposeAsync().AsTask());
                         break;
                     case IDisposable synchronous:
                         synchronous.Dispose();
@@ -122,6 +124,8 @@ public sealed class PuckExtensionSet : IAsyncDisposable {
         }
         return failures;
     }
+
+    private static readonly WaitReason DisposeReason = new(Subsystem: "extensions", WaitsFor: "an extension's asynchronous disposal");
 
     /// <summary>Returns every contribution of one kind, ordered ordinally by key.</summary>
     /// <typeparam name="TContribution">The contribution kind, matched exactly.</typeparam>

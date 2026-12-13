@@ -123,8 +123,12 @@ public static class Retry {
 
                 return;
             } catch (Exception error) when (((attempt < attempts) && ((retryable is null) || retryable(error)))) {
-                Thread.Sleep(timeout: backoff(attempt));
+                // Nothing signals when a refusal clears, so the wait is a backoff through the door; a synchronous one,
+                // since a backoff clipped short would only spend the next attempt early.
+                Waiting.HostWaits.Backoff(deadline: Waiting.WaitDeadline.Synchronous(budget: backoff(attempt)), reason: in RetryReason);
             }
         }
     }
+
+    private static readonly Waiting.WaitReason RetryReason = new(Subsystem: "retry", WaitsFor: "a refused attempt's backoff");
 }

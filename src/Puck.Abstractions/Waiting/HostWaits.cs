@@ -284,6 +284,22 @@ public static class HostWaits {
         Settle(reason: in reason, source: source, wait: ref wait);
     }
     /// <summary>Waits for <paramref name="task"/> to finish however long it takes, as
+    /// <see cref="Settle(Task, in WaitReason, string)"/> does, unless <paramref name="cancellationToken"/> is canceled
+    /// first: a caller that needs work another thread runs for it and may stop needing it.</summary>
+    /// <param name="task">The task.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    /// <param name="cancellationToken">Ends the wait.</param>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the task
+    /// finished.</exception>
+    public static void Settle(Task task, in WaitReason reason, string source, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(argument: task);
+
+        var wait = new CancelableTaskWait(cancellationToken: cancellationToken, task: task);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Waits for <paramref name="task"/> to finish however long it takes, as
     /// <see cref="Settle(Task, in WaitReason, string)"/> does, and answers its result, rethrowing its failure as
     /// <see cref="System.Runtime.CompilerServices.TaskAwaiter{TResult}.GetResult"/> does: a synchronous caller of its own
     /// work on the pool, which nothing can abandon once it runs.</summary>
@@ -296,6 +312,18 @@ public static class HostWaits {
         Settle(reason: in reason, source: source, task: task);
 
         return task.GetAwaiter().GetResult();
+    }
+    /// <summary>Waits for <paramref name="task"/> to finish however long it takes, as
+    /// <see cref="Settle(Task, in WaitReason, string)"/> does, and rethrows its failure as
+    /// <see cref="System.Runtime.CompilerServices.TaskAwaiter.GetResult"/> does: a synchronous caller of its own
+    /// asynchronous work (a synchronous dispose of an asynchronous one, a synchronous seam over an asynchronous call),
+    /// which nothing can abandon once it runs.</summary>
+    /// <param name="task">The task.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void SettleResult(Task task, in WaitReason reason, string source) {
+        Settle(reason: in reason, source: source, task: task);
+        task.GetAwaiter().GetResult();
     }
     /// <summary>Waits for <paramref name="handle"/> to signal however long it takes, as
     /// <see cref="Settle(ManualResetEventSlim, in WaitReason, string)"/> does. A signal taken is consumed, as
@@ -687,6 +715,60 @@ public static class HostWaits {
         ThrowUnlessOwned(consumer: consumer);
         return handle.WaitOne(timeout: timeout);
     }
+    /// <summary>Waits for <paramref name="signal"/> to be set, as <see cref="Idle(WaitHandle, WaitConsumer, TimeSpan)"/>
+    /// does: a consumer idle on its own work, or on its own stop.</summary>
+    /// <param name="signal">The event that signals new work, or the consumer's stop.</param>
+    /// <param name="consumer">The calling thread's consumer role.</param>
+    /// <param name="timeout">The longest this wait lasts, or <see cref="Timeout.InfiniteTimeSpan"/> for none.</param>
+    /// <returns><see langword="true"/> when the event was set; <see langword="false"/> when the timeout passed.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="consumer"/> belongs to another thread.</exception>
+    public static bool Idle(ManualResetEventSlim signal, WaitConsumer consumer, TimeSpan timeout) {
+        ArgumentNullException.ThrowIfNull(argument: signal);
+        ThrowUnlessOwned(consumer: consumer);
+        return signal.Wait(timeout: timeout);
+    }
+    /// <summary>Waits for any of <paramref name="handles"/> to signal: a consumer idle on several sources of its own work
+    /// (its stop, a device's data, a producer's offer). A signal taken is consumed, as
+    /// <see cref="WaitHandle.WaitAny(WaitHandle[])"/> consumes it. The timeout bounds one stretch of idleness, as
+    /// <see cref="Idle(WaitHandle, WaitConsumer, TimeSpan)"/>'s does.</summary>
+    /// <param name="handles">The handles, at most 64.</param>
+    /// <param name="consumer">The calling thread's consumer role.</param>
+    /// <param name="timeout">The longest this wait lasts, or <see cref="Timeout.InfiniteTimeSpan"/> for none.</param>
+    /// <returns>The index of the handle that signaled, or <see cref="WaitHandle.WaitTimeout"/> when the timeout passed.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="consumer"/> belongs to another thread.</exception>
+    public static int IdleAny(WaitHandle[] handles, WaitConsumer consumer, TimeSpan timeout) {
+        ArgumentNullException.ThrowIfNull(argument: handles);
+        ThrowUnlessOwned(consumer: consumer);
+        return WaitHandle.WaitAny(timeout: timeout, waitHandles: handles);
+    }
+    /// <summary>Waits a slice at a time on a native wait (<see cref="IWaitSlices"/>): a consumer whose work is the wait
+    /// itself, a thread that exists to turn a native completion into work of its own (a GPU fence's watcher, an audio
+    /// device's buffer event). The slice is no deadline on the completion, which may never come; it bounds how long the
+    /// consumer goes before it reads its own stop, so one that passes is neither expired nor recorded, and the thread
+    /// stands in no deadline wait.</summary>
+    /// <typeparam name="TSlices">The native wait's slices.</typeparam>
+    /// <param name="slices">The wait; what it keeps (a native result) stays in it.</param>
+    /// <param name="consumer">The calling thread's consumer role.</param>
+    /// <param name="slice">The longest this wait lasts; zero or less polls.</param>
+    /// <returns>Whether the wait ended (<see cref="IWaitSlices.WaitSlice"/>); <see langword="false"/> when the slice
+    /// passed first.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="consumer"/> belongs to another thread.</exception>
+    public static bool Idle<TSlices>(ref TSlices slices, WaitConsumer consumer, TimeSpan slice) where TSlices : struct, IWaitSlices {
+        ThrowUnlessOwned(consumer: consumer);
+        return slices.WaitSlice(slice: ((slice > TimeSpan.Zero) ? slice : TimeSpan.Zero));
+    }
+    /// <summary>Sleeps for <paramref name="period"/>: a consumer whose next work is due after a period and which nothing
+    /// signals, such as a poll of a device that offers no event, or a periodic purge. Like the other idle forms it stands
+    /// in no deadline wait and records no expiry.</summary>
+    /// <param name="consumer">The calling thread's consumer role.</param>
+    /// <param name="period">How long the consumer sleeps; zero or less yields nothing and returns.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="consumer"/> belongs to another thread.</exception>
+    public static void Idle(WaitConsumer consumer, TimeSpan period) {
+        ThrowUnlessOwned(consumer: consumer);
+        if (period > TimeSpan.Zero) {
+            Thread.Sleep(timeout: period);
+        }
+    }
     /// <summary>Parks the calling thread for the rest of the process: a thread started only to own a resource whose
     /// lifetime is the process's.</summary>
     /// <param name="consumer">The calling thread's consumer role, naming what it owns.</param>
@@ -1058,6 +1140,21 @@ public static class HostWaits {
         public bool Block(int milliseconds) {
             try {
                 return task.Wait(millisecondsTimeout: milliseconds);
+            } catch (AggregateException) {
+                return true;
+            }
+        }
+    }
+    // A task wait its caller's token ends: a cancellation throws out of the wait, from its first try on.
+    private readonly struct CancelableTaskWait(Task task, CancellationToken cancellationToken) : IBlockingWait {
+        public bool TryNow() {
+            if (task.IsCompleted) { return true; }
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
+        }
+        public bool Block(int milliseconds) {
+            try {
+                return task.Wait(cancellationToken: cancellationToken, millisecondsTimeout: milliseconds);
             } catch (AggregateException) {
                 return true;
             }

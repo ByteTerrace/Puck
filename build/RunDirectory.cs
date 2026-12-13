@@ -165,7 +165,12 @@ internal sealed partial class RunDirectory : IDisposable {
                 return false;
             }
 
+            // Exempt from WAIT001 (Puck.Assets compiles this source and holds the rule): a best-effort delete's retry,
+            // bounded by DeleteAttempts, for handles still closing under the directory; and the file apps compile this
+            // same source beside Puck.Confinement alone, which cannot see the wait door.
+#pragma warning disable WAIT001
             Thread.Sleep(millisecondsTimeout: DeleteRetryMilliseconds);
+#pragma warning restore WAIT001
         }
 
         return !Directory.Exists(path: path);

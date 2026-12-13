@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Abstractions.Gpu;
 
@@ -93,6 +94,10 @@ public static class GpuMemoryProvisioning {
         Provisioner.Start();
     }
     private static void Run() {
+        // The provisioning thread is its queue's consumer: between sweeps it idles on its signal, bounded only by the next
+        // idle release a pool asked for.
+        var consumer = HostWaits.ClaimConsumer(reason: in IdleReason);
+
         while (true) {
             Action? provide = null;
 
@@ -131,11 +136,17 @@ public static class GpuMemoryProvisioning {
                 }
                 next = Math.Min(val1: next, val2: due);
             }
-            _ = ((next == long.MaxValue)
-                ? Signal.WaitOne()
-                : Signal.WaitOne(timeout: TimeSpan.FromSeconds(value: Math.Max(val1: 0.001d, val2: ((double)(next - now) / Stopwatch.Frequency)))));
+            _ = HostWaits.Idle(
+                consumer: consumer,
+                handle: Signal,
+                timeout: ((next == long.MaxValue)
+                    ? Timeout.InfiniteTimeSpan
+                    : TimeSpan.FromSeconds(value: Math.Max(val1: 0.001d, val2: ((double)(next - now) / Stopwatch.Frequency))))
+            );
         }
     }
+
+    private static readonly WaitReason IdleReason = new(Subsystem: "gpu", WaitsFor: "a block to provision or an idle block to release");
 }
 
 /// <summary>A pool the provisioning thread releases idle blocks of.</summary>

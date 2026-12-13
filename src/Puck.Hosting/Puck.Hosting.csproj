@@ -7,6 +7,7 @@
         <PackageTags>clock;determinism;fixed-step;hosting;rendering;screen-machine</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Shared substrate</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Hosting</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

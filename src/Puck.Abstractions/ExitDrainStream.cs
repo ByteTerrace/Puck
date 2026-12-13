@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Abstractions;
 
@@ -40,8 +41,12 @@ internal sealed partial class ExitDrainStream : Stream {
         base.Dispose(disposing: disposing);
     }
 
+    // A synchronous reader of the child's output waits for its next bytes through the door, for as long as the child
+    // takes to write them or the release to end the read: its own read, which it cannot abandon.
     public override int Read(byte[] buffer, int offset, int count) =>
-        ReadAsync(buffer: buffer.AsMemory(length: count, start: offset)).AsTask().GetAwaiter().GetResult();
+        HostWaits.SettleResult(reason: in ReadReason, source: "Puck.Abstractions", task: ReadAsync(buffer: buffer.AsMemory(length: count, start: offset)).AsTask());
+
+    private static readonly WaitReason ReadReason = new(Subsystem: "process", WaitsFor: "a child process's output");
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
         ReadAsync(buffer: buffer.AsMemory(length: count, start: offset), cancellationToken: cancellationToken).AsTask();
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {

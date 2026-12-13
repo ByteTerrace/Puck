@@ -120,7 +120,7 @@ public sealed class TaskJob<T> : BackgroundJob {
             _ = m_outcome.TrySetCanceled();
         } else if (task.Exception is { } exception) {
             _ = m_outcome.TrySetException(exceptions: exception.InnerExceptions);
-        } else {
+        } else if (task.IsCompletedSuccessfully) {
             _ = m_outcome.TrySetResult(result: task.Result);
         }
     }
