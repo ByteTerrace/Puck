@@ -4,7 +4,7 @@
 //
 //   mirror      a room floored in the gallery's glossy tile, lit through a wide east window, with a dark pier and a
 //               clear glass balustrade: the screen's reflections on a floor seen at a glance, and glass against light
-//   occluders   a roofed room behind a baffle under a pendant lamp: the Moth when she walks in, a standing citizen and
+//   occluders   a roofed room behind a baffle under a pendant lamp: the player's body when it walks in, a standing citizen and
 //               props with the standard's `propOcclusion`, each darkening the floor about it and shadowing the lamp
 //   night       a closed room behind a baffle, dark but for its own light: bare bulbs, a screen showing the test
 //               pattern and a console whose panel is an emitter face

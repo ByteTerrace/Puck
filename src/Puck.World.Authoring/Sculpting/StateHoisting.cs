@@ -15,10 +15,10 @@ namespace Puck.World.Authoring.Sculpting;
 /// </summary>
 public static class StateHoisting {
     /// <summary>The hoisting policy and the row/cell vocabulary it writes into.</summary>
-    /// <param name="RotationsRow">The state row every hoisted rotation lands in (e.g. "mothRot").</param>
-    /// <param name="ScalesRow">The state row every hoisted scale lands in (e.g. "mothScale").</param>
-    /// <param name="JointsRow">The state row swing pivots resolve against (e.g. "mothJoints").</param>
-    /// <param name="TuningRow">The state row swing/slide amplitudes resolve against (e.g. "mothTuning").</param>
+    /// <param name="RotationsRow">The state row every hoisted rotation lands in (e.g. "bodyRot").</param>
+    /// <param name="ScalesRow">The state row every hoisted scale lands in (e.g. "bodyScale").</param>
+    /// <param name="JointsRow">The state row swing pivots resolve against (e.g. "bodyJoints").</param>
+    /// <param name="TuningRow">The state row swing/slide amplitudes resolve against (e.g. "bodyTuning").</param>
     /// <param name="HoistAllRotations">When true, EVERY interned rotation becomes a cell regardless of use count;
     /// when false, only one used by two or more shapes does.</param>
     /// <param name="Joints">The named joint positions a literal swing pivot is matched against.</param>

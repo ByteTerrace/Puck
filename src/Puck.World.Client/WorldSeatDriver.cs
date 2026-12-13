@@ -1735,7 +1735,7 @@ public sealed class WorldSeatDriver {
             case WorldSeatProgramOp.Rise rise: {
                 // The height left to the band's edge and the speed toward it, both along the button's own way; the
                 // button is held while a body let go now would still stop short of the edge. A landing has no band: a
-                // body that hovers where it is let go (a jetpack) would otherwise stand a band over the ground for
+                // body that hovers where it is let go would otherwise stand a band over the ground for
                 // ever, and one held still at the ground presses again until it stands.
                 var sign = ((rise.Toward == WorldSeatRiseDirection.Up) ? FixedQ4816.One : -FixedQ4816.One);
                 var left = ((steer.Rise * sign) - (steer.Lands ? FixedQ4816.Zero : FixedQ4816.FromDouble(value: rise.Band)));

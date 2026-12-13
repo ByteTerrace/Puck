@@ -1,5 +1,5 @@
 {
-  "note": "The Moth lab's form switches, each read as a window over its own timeline: puck bench frames worlds/debug/labs/moth.puck --plan worlds/debug/labs/moth.sweep.json --window. The prelude settles the boot, so a window holds the switch and nothing else.",
+  "note": "The humanoid lab's form switches, each read as a window over its own timeline: puck bench frames worlds/debug/labs/humanoid.puck --plan worlds/debug/labs/humanoid.sweep.json --window. The prelude settles the boot, so a window holds the switch and nothing else.",
   "tour": {
     "prelude": [
       "world.wait bakes 300",
@@ -14,7 +14,7 @@
     "stops": [
       {
         "name": "suit-first",
-        "group": "moth",
+        "group": "humanoid",
         "note": "The first switch of a run to a form of other geometry and back: suit 1 to 3 to 1.",
         "lines": [],
         "steps": [
@@ -25,7 +25,7 @@
       },
       {
         "name": "suit-again",
-        "group": "moth",
+        "group": "humanoid",
         "note": "The same switch made a second time, after the run has held both forms once: the window opens once the first pair has landed.",
         "lines": [],
         "steps": [

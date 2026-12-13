@@ -1,5 +1,5 @@
 // A machine follows attention (docs/decisions/worlds-and-federation.md, "Simulation follows attention"): one brick on
-// a screen at the middle of the moth basis's floor, facing +Z, attended from inside the place `place-room` (a box 4 m
+// a screen at the middle of the basis's floor, facing +Z, attended from inside the place `place-room` (a box 4 m
 // wide round the screen, from 4 m behind it to 8 m before it) within 4 m of the screen by a body before it or no more
 // than 1 m behind its face, and engageable within 8 m. Seat 1 stands far from it, walks into its reach, steps back out
 // to where it can still engage, engages it, leaves, stands 3 m behind it, stands half a metre behind it, and last stands

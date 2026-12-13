@@ -25,7 +25,7 @@
 // frame through `galleryAt`. The building has no sun of its own: the importing world's lights it, and its windows show
 // that world at its own size, whatever the building's scale.
 //
-// The shell is solid, so the Moth walks the floors and climbs the stairs (each riser 0.25 m, under her 0.3 m step
+// The shell is solid, so the default character walks the floors and climbs the stairs (each riser 0.25 m, under its 0.3 m step
 // height) and the chase camera's clearance keeps the eye inside the rooms. ../shapes.md says how to get around and what
 // each level shows.
 //

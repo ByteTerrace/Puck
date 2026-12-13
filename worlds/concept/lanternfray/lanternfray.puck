@@ -1,5 +1,5 @@
-// Lanternfray: four-fighter arena combat in a lantern court, a world of its own. The Moth leads a cast of three fighters of
-// the arena's own, on one screen under one camera. The court is arena.puck, the cast cast.puck and the game
+// Lanternfray: four-fighter arena combat in a lantern court, a world of its own. The standard's default character leads
+// a cast of three fighters of the arena's own, on one screen under one camera. The court is arena.puck, the cast cast.puck and the game
 // rules.puck, composing the standard's combat modules (../../standard/combat/) over the cast it imports. README.md beside
 // this file says how it plays and what each place reads as. Boot it with `--world worlds/concept/lanternfray`.
 
@@ -18,7 +18,7 @@ import "../../standard/route-steps"
 
 metadata {
   title: "Lanternfray"
-  description: "Four-fighter arena combat in a lantern court: the Moth and three fighters of the arena's own, over rounds of knock-outs."
+  description: "Four-fighter arena combat in a lantern court: the standard's default character and three fighters of the arena's own, over rounds of knock-outs."
 }
 
 host {
@@ -37,7 +37,7 @@ bodies {
 
 spawnPoints: lanternSpawns
 
-// The brawl as the Moth plays it, for the frame bar (`world.benchmark run lanternfray-brawl`): the standard walker's hands
+// The brawl as the lead plays it, for the frame bar (`world.benchmark run lanternfray-brawl`): the standard walker's hands
 // on seat 1, and each blow, grab and throw the fight page's own button on its channel (`tap`). The route poses nobody, so it
 // begins where the match's first tick stands each fighter, and its points are the court's own (lantern.puck): the pads of
 // the plaza's three gems, the globe, the pole and the idle southeast fighter. Played on every seat (`--seats 4`) each fighter
@@ -56,14 +56,14 @@ routes [
           runTo(-7, 5)
           runTo(0, 0.5)
           runTo(7, 5)
-          // The third gem changes the Moth into her powered form, plate by plate, for twelve seconds.
+          // The third gem changes the lead into its powered form, plate by plate, for twelve seconds.
           stand(4)
         ]
       }
       {
         name: "the powered form's blows"
         steps [
-          // A heavy swing knocks the paper globe flying along the Moth's facing.
+          // A heavy swing knocks the paper globe flying along the lead's facing.
           runTo(4, 3.2, 0.4)
           stand(0.3)
           tap("strikeHeavy")

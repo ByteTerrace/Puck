@@ -1,41 +1,43 @@
-// How the Moth moves over the lab's terrain station (moth.puck's "Terrain: steps, slopes and stairs"), judged tick by
-// tick as a player feels it rather than by where she ends: every segment drives seat 1's own keys (W walks, Left Shift
-// sprints, Space jumps), and a motion watch (../../standard/motion-watch.puck) latches what each step did inside a box
-// around the piece it crosses. The claims are written against her authored values (avatars/moth/contract.puck: her pace,
-// her step height) and the course's geometry, so a change to either moves the claim with it.
+// How the default character moves over the humanoid lab's terrain station (humanoid.puck's "Terrain: steps, slopes and
+// stairs"), judged tick by tick as a player feels it rather than by where the body ends: every segment drives seat 1's
+// own keys (W walks, Left Shift sprints, Space jumps), and a motion watch (../../standard/motion-watch.puck) latches
+// what each step did inside a box around the piece it crosses. The claims are written against the forms' authored
+// values (../../standard/avatar/default/contract.puck: the pace, the step height) and the course's geometry, so a
+// change to either moves the claim with it.
 //
 //   flat ground   the walk and the sprint hold their speed
-//   ramps         every ramp up to her 60 degree limit is walked up and down at the walk's own speed along the slope,
-//                 never leaving the ground; the steeper two stop her at their foot
-//   steps         she steps onto every block up to her step height without a mantle, and taller ones stop her
+//   ramps         every ramp up to the 60 degree limit is walked up and down at the walk's own speed along the slope,
+//                 never leaving the ground; the steeper two stop the body at their foot
+//   steps         the body steps onto every block up to its step height without a mantle, and taller ones stop it
 //   stairs        a stair is walked like a ramp of its pitch: one step-up a riser and no snap going up, one snap a
 //                 riser going down, never leaving the ground, at the walk's speed along the stair's line, walking,
-//                 sprinting, coming at it on a slant and jumping on it; risers taller than her step stop her
-//   edges         walking off a ledge drops her where the ledge ends; she stands still and level on a tread with her
-//                 foot just inside its nosing, and just past it over the floor a riser below, as she does when she
-//                 stops on a stair; standing with her foot just past a ledge she falls to the ground below
-//   her body      the pilot's smaller capsule climbs and descends the stair as the suit does
+//                 sprinting, coming at it on a slant and jumping on it; risers taller than its step stop it
+//   edges         walking off a ledge drops the body where the ledge ends; it stands still and level on a tread with
+//                 its foot just inside the nosing, and just past it over the floor a riser below, as it does when it
+//                 stops on a stair; standing with its foot just past a ledge it falls to the ground below
+//   unsuited      the unsuited form's smaller capsule climbs and descends the stair as the suit does
 //
-// `puck test worlds/debug/labs/moth-motion-tests.puck`.
+// `puck test worlds/debug/labs/humanoid-motion-tests.puck`.
 schema: "puck.world.definition.v1"
-documentId: "moth-motion-tests"
+documentId: "humanoid-motion-tests"
 
-import "moth" defaults
+import "humanoid" defaults
 import "../../standard/motion-watch"
-import "../../gallery/avatars/moth/contract"
+import "../../standard/avatar/default/contract"
+import "../../standard/avatar/default/character"
 
-// Her pace in the mech suit she is born in and in her own body, metres a second, and the sprint's share of it: the
-// standard's sprintAction default, which every Moth form takes.
-let walk = mothMechSuit.speed
-let pilotWalk = mothBody.speed
+// The pace in the mech suit the body is born in and in the unsuited form, metres a second, and the sprint's share of
+// it: the standard's sprintAction default, which every form takes.
+let walk = defaultMechSuit.speed
+let unsuitedWalk = defaultUnsuitedForm.speed
 let sprint = (2 * walk)
-// The suit presses that take her from the suit she is born in to her own body, and the ticks between two presses: a
-// press holds for 0.1 s, three ticks, and the next needs a fresh edge.
-let suitPresses = (length(filter(mothForms.forms, f => (f.value > mothForms.worn))) + 1)
+// The suit presses that take the body from the suit it is born in to the unsuited form, and the ticks between two
+// presses: a press holds for 0.1 s, three ticks, and the next needs a fresh edge.
+let suitPresses = (length(filter(defaultAvatar.forms, f => (f.value > defaultAvatar.worn))) + 1)
 let pressTicks = 4
 
-// The terrain station's origin, the foot line of every course (moth.puck's mothTerrainAt), and its pieces as moth.puck
-// lays them out: x along the rows, the foot line at the origin's z, each piece climbing toward -z.
+// The terrain station's origin, the foot line of every course (humanoid.puck's humanoidTerrainAt), and its pieces as
+// humanoid.puck lays them out: x along the rows, the foot line at the origin's z, each piece climbing toward -z.
 let terrainX = 36
 let terrainFoot = -14
 let rampAngles = [10, 20, 30, 40, 50, 58]
@@ -56,9 +58,9 @@ let landingTop = (riser * treads)
 let landingBack = (stairTop - 2)
 // Along a stair's line its walk keeps the walk's own speed, so across the ground it covers its pitch's share of it.
 let stairShare = cosine(arcTangent((riser / tread)))
-let stepHeight = mothMechSuit.stepHeight
+let stepHeight = defaultMechSuit.stepHeight
 
-// Where each segment poses her: the posed foot point, a yaw (0 faces -z), and the line `body.pose` takes.
+// Where each segment poses the body: the posed foot point, a yaw (0 faces -z), and the line `body.pose` takes.
 function pose(x, y, z, yaw) = $"{x} {y} {z} {yaw} 0 0 0"
 let approach = (terrainFoot + 1.2)
 let rampUpPoses = map(range(0, length(rampAngles)), k => pose(rampX(k), 0.02, approach, 0))
@@ -75,10 +77,10 @@ let steepPoses = map(range(0, length(steepAngles)), k => pose(rampX((length(ramp
 let stepPoses = map(range(0, length(stepHeights)), k => pose(stepX(k), 0.02, approach, 0))
 
 // Every segment lasts one period: posed on its first tick, `settle` ticks to come to rest, a key held for `hold`, then
-// `stop` ticks for her to stop. A segment's window watches the ticks the key holds her at full pace: from `build`
-// ticks after the press, which her pace takes to build (the walk's `accelerate`, the sprint twice as long on the same
-// drive), to the tick before the release. A settled window watches the whole period after she settles: a standing
-// segment, and the counts of a driven one, so a step she takes while her pace builds or as she stops still counts.
+// `stop` ticks for the body to stop. A segment's window watches the ticks the key holds it at full pace: from `build`
+// ticks after the press, which its pace takes to build (the walk's `accelerate`, the sprint twice as long on the same
+// drive), to the tick before the release. A settled window watches the whole period after it settles: a standing
+// segment, and the counts of a driven one, so a step it takes while its pace builds or as it stops still counts.
 let settle = 8
 let hold = 36
 let stop = 6
@@ -98,26 +100,26 @@ function settled(name, k, box = null) = {
   from: ((firstPose + (period * k)) + settle)
   to: ((firstPose + (period * (k + 1))) - 1)
 }
-// The lab's simulation rate, the engine's unauthored 30 Hz: how far one tick carries her, for a claim about where a
-// tick's step ended.
+// The lab's simulation rate, the engine's unauthored 30 Hz: how far one tick carries the body, for a claim about where
+// a tick's step ended.
 let tickSeconds = (1 / 30)
 function rampBox(k, a) = [
   [(rampX(k) - 1.2), -1, ((terrainFoot - (rampLength * cosine(degrees(a)))) + 0.05)]
   [(rampX(k) + 1.2), 4, terrainFoot]
 ]
-// The flight's run, from its first riser to its top nosing, where her speed is judged: the top tread is level with the
-// landing, so its last riser is the eighth.
+// The flight's run, from its first riser to its top nosing, where the body's speed is judged: the top tread is level
+// with the landing, so its last riser is the eighth.
 let topNosing = (terrainFoot - (tread * (treads - 1)))
 let flightBox = [[(stairX - 1.2), -1, topNosing], [(stairX + 1.2), 3, terrainFoot]]
-// The flight and, before its first riser, the reach over which she steps onto it climbing and off it descending, where
-// her step-ups and snaps are counted: her collider meets the riser a footprint short of it, and she stands level on its
-// nosing until her axis is a footprint past, then the next step carries her up to one sprinting tick further.
+// The flight and, before its first riser, the reach over which the body steps onto it climbing and off it descending,
+// where its step-ups and snaps are counted: its collider meets the riser a footprint short of it, and it stands level
+// on its nosing until its axis is a footprint past, then the next step carries it up to one sprinting tick further.
 let stairBox = [
   [(stairX - 1.2), -1, topNosing]
-  [(stairX + 1.2), 3, ((terrainFoot + mothMechSuit.radius) + (sprint * tickSeconds))]
+  [(stairX + 1.2), 3, ((terrainFoot + defaultMechSuit.radius) + (sprint * tickSeconds))]
 ]
-// The flight and a tread of level ground beyond each end, where the line she is drawn walking meets the floor and the
-// landing: two treads short of the riser, as a sprinting tick carries her over one, and one past the top tread.
+// The flight and a tread of level ground beyond each end, where the line the body is drawn walking meets the floor and
+// the landing: two treads short of the riser, as a sprinting tick carries it over one, and one past the top tread.
 let lineBox = [[(stairX - 1.2), -1, (stairTop - tread)], [(stairX + 1.2), 3, (terrainFoot + (tread + tread))]]
 // Each stair segment's three windows: its whole period over the stair, which its counts read; its run along the flight
 // at full pace, which its speeds read; and the line from floor to landing at full pace, which the drawn body's path
@@ -167,8 +169,8 @@ motionWatch(
     stairSegment("stair-sprint-up", 2, sprintBuild),
     stairSegment("stair-sprint-down", 3, sprintBuild),
     stairSegment("stair-slant", 4),
-    stairSegment("pilot-stair-up", 2),
-    stairSegment("pilot-stair-down", 3),
+    stairSegment("unsuited-stair-up", 2),
+    stairSegment("unsuited-stair-down", 3),
     [
       settled("stair-jump", 5, stairBox)
       segment("stair-tall", 6, [[(tallStairX - 1.2), -1, stairTop], [(tallStairX + 1.2), 4, approach]])
@@ -322,7 +324,7 @@ test "a stair is walked like a ramp of its pitch" {
     seat1: player.signal keyboard.w release
     seat1: player.signal keyboard.shiftLeft release
     ticks stop
-    // On a slant: 20 degrees off the stair's line, from its right-hand edge, so she crosses it toward the left.
+    // On a slant: 20 degrees off the stair's line, from its right-hand edge, so the body crosses it toward the left.
     seat1: body.pose {pose((stairX + 0.9), 0.02, approach, 20)}
     ticks settle
     seat1: player.signal keyboard.w press
@@ -375,7 +377,7 @@ test "a stair is walked like a ramp of its pitch" {
       motionSpeedMean[w] <= (1.04 * sprint * stairShare)
       motionSpeedMin[w] >= (0.85 * sprint * stairShare)
     }
-    // Drawn along the flight's line, she walks at her pace from the floor to the landing, its ends included.
+    // Drawn along the flight's line, the body walks at its pace from the floor to the landing, its ends included.
     for w in ["stair-up-line", "stair-down-line"] {
       motionShownPathMin[w] >= (0.95 * walk)
       motionShownPathMax[w] <= (1.05 * walk)
@@ -402,14 +404,14 @@ test "she falls where a ledge ends, and stands still and level on a nosing" {
     ticks hold
     seat1: player.signal keyboard.w release
     ticks stop
-    // Standing on the first tread a few centimetres in from its nosing, her capsule over the floor below.
+    // Standing on the first tread a few centimetres in from its nosing, the capsule over the floor below.
     seat1: body.pose {pose(stairX, (riser + 0.03), (terrainFoot - 0.05), 0)}
     ticks period
-    // Standing a few centimetres short of the first riser, her foot over the floor and her capsule over the tread, as
-    // she stands when she stops just after a step up.
+    // Standing a few centimetres short of the first riser, the foot over the floor and the capsule over the tread, as
+    // the body stands when it stops just after a step up.
     seat1: body.pose {pose(stairX, (riser + 0.03), (terrainFoot + 0.05), 0)}
     ticks period
-    // Standing a few centimetres past the landing's back edge, her foot over the 2 m drop.
+    // Standing a few centimetres past the landing's back edge, the foot over the 2 m drop.
     seat1: body.pose {pose(stairX, (landingTop + 0.03), (landingBack - 0.05), 0)}
     ticks period
   }
@@ -417,8 +419,8 @@ test "she falls where a ledge ends, and stands still and level on a nosing" {
     motionTicks["ledge"] >= 2
     motionFallMax["ledge"] <= 0.1
     motionLeaves["ledge-all"] == 1
-    // She leaves on the tick her foot point passes the edge, so where that tick's step ended lies within one tick's
-    // walk past it.
+    // The body leaves on the tick its foot point passes the edge, so where that tick's step ended lies within one
+    // tick's walk past it.
     motionLeftZ["ledge-all"] >= ((landingBack - (walk * tickSeconds)) - 0.02)
     motionLeftZ["ledge-all"] <= landingBack
     motionTicks["nosing"] >= 30
@@ -435,8 +437,8 @@ test "she falls where a ledge ends, and stands still and level on a nosing" {
 
 test "in her own body she climbs and descends the stair as the suit does" {
   when {
-    // Out of the suit she is born in and into her own body: each press steps her to the next form she owns, by its
-    // value, and past her last suit back to her body.
+    // Out of the suit the body is born in and into the unsuited form: each press steps it to the next form the
+    // character owns, by its value, and past the last suit back to the unsuited form.
     ticks 5
     for i in range(0, suitPresses) {
       seat1: body.press suit 1 0.1
@@ -457,22 +459,22 @@ test "in her own body she climbs and descends the stair as the suit does" {
     ticks stop
   }
   expect {
-    motionTicks["pilot-stair-up"] >= 5
-    motionTicks["pilot-stair-down"] >= 5
-    motionTopY["pilot-stair-up"] >= landingTop
-    motionStepUps["pilot-stair-up"] == treads
-    motionSnaps["pilot-stair-up"] == 0
-    motionStepUps["pilot-stair-down"] == 0
-    motionSnaps["pilot-stair-down"] == treads
-    for w in ["pilot-stair-up", "pilot-stair-down"] {
+    motionTicks["unsuited-stair-up"] >= 5
+    motionTicks["unsuited-stair-down"] >= 5
+    motionTopY["unsuited-stair-up"] >= landingTop
+    motionStepUps["unsuited-stair-up"] == treads
+    motionSnaps["unsuited-stair-up"] == 0
+    motionStepUps["unsuited-stair-down"] == 0
+    motionSnaps["unsuited-stair-down"] == treads
+    for w in ["unsuited-stair-up", "unsuited-stair-down"] {
       motionLeaves[w] == 0
       motionGrounded[w] == motionTicks[w]
       mantlingTicks[w] == 0
-      motionSpeedMean[$"{w}-run"] >= (0.96 * pilotWalk * stairShare)
-      motionSpeedMean[$"{w}-run"] <= (1.04 * pilotWalk * stairShare)
-      motionSpeedMin[$"{w}-run"] >= (0.85 * pilotWalk * stairShare)
-      motionShownPathMin[$"{w}-line"] >= (0.95 * pilotWalk)
-      motionShownPathMax[$"{w}-run"] <= (1.05 * pilotWalk)
+      motionSpeedMean[$"{w}-run"] >= (0.96 * unsuitedWalk * stairShare)
+      motionSpeedMean[$"{w}-run"] <= (1.04 * unsuitedWalk * stairShare)
+      motionSpeedMin[$"{w}-run"] >= (0.85 * unsuitedWalk * stairShare)
+      motionShownPathMin[$"{w}-line"] >= (0.95 * unsuitedWalk)
+      motionShownPathMax[$"{w}-run"] <= (1.05 * unsuitedWalk)
     }
   }
 }

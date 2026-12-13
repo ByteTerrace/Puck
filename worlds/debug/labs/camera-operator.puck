@@ -4,8 +4,8 @@
 // `ridingCamera` (../../standard/camera.puck), shown in the window with `view.override camera <name>` and back with
 // `view.override camera auto`:
 //
-//   rear-view    rides a camera pod the Moth carries over her shoulder (an attached placement), looking back the way she
-//                came. It walks, turns and jumps with her.
+//   rear-view    rides a camera pod the body carries over its shoulder (an attached placement), looking back the way it
+//                came. It walks, turns and jumps with the body.
 //   operator     rides her companion, a body flying under its own program as it follows her (../../standard/companion.puck),
 //                and frames her, its boom from her easing on `camera-operator`, so the shot trails her turns and settles.
 //   lift-camera  rides the lift platform, a row that shifts up and down by the `labLiftY` cell, and frames her from it.
@@ -218,7 +218,7 @@ prototypes {
 // The worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows the rear view: its
 // glass reads from its outward face, and the look carries it whenever she wears the suit. The cover hides it until the
 // menu raises the arm.
-screens [wornScreenFeed(index: 0, source: view(cameraName: `rear-view`), look: "moth")]
+screens [wornScreenFeed(index: 0, source: view(cameraName: `rear-view`), look: "default-mech")]
 
 // The operator's feed in the window's top-right corner.
 hud {

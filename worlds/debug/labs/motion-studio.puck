@@ -1,8 +1,8 @@
 // The motion studio, the ground `puck motion` judges how a body moves on (docs/reference/cli.md, `puck motion`): a
 // neutral walled room with a raised disc, a metric grid lane and height poles for stride, slide and jump height, and a
 // contact course of steps, ramps and stairs, all seen by four cameras that ride body 0. A module library: it hands its
-// importer lets and templates and emits no document. The Moth lab (moth.puck) adds `motionStudioCameras` to its
-// `cameras` and expands `motionStudio(at:)` once; `puck motion`'s scenarios (moth-motion.scenarios.json) pose her by
+// importer lets and templates and emits no document. The humanoid lab (humanoid.puck) adds `motionStudioCameras` to
+// its `cameras` and expands `motionStudio(at:)` once; `puck motion`'s scenarios (humanoid-motion.scenarios.json) pose it by
 // world position, so each scenario's pose is the studio's centre plus the offset this file names.
 import "../../standard/camera"
 //

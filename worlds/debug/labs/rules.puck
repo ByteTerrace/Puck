@@ -8,7 +8,7 @@
 //
 // plays them one after another in one World, which is why each starts its subject from rest.
 //
-// What it holds, the Moth on the stage's floor and:
+// What it holds, the default character on the stage's floor and:
 //
 //   - a drive hold (../../standard/timers.puck's `lapsingFlag` with `gatesDrive`): `rulesGo.hold` starts a two-second
 //     hold on body 0, whose drive intents are refused until it lapses by itself;

@@ -13,7 +13,7 @@
 //     cards and deal from the station's own seeded stream once shown, and the other token games stand their pieces where
 //     their rules pose them. Switching games releases one game's bodies and stands the other's. ../game-station.md says
 //     how to play and drive it;
-//   - a floor, a sun and the Moth to walk it.
+//   - a floor, a sun and the default character to walk it.
 //
 // The portal hook is the id `board-games`. A world that hangs one painting row named `board-games` connects it, with
 // the reference `board-games` (this document) as its destination, and a crossing arrives at the spawn point

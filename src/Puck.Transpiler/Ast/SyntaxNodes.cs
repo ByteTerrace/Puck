@@ -280,7 +280,7 @@ public sealed partial record TemplateParameterNode(
 }
 /// <summary>A structural block statement: <c>identifier ["name"] { ... }</c>.</summary>
 /// <param name="Identifier">The block section identifier (e.g., 'host', 'views', 'layout', 'seatRig').</param>
-/// <param name="Name">An optional name identifying the instance (e.g. 'overview', 'moth-study').</param>
+/// <param name="Name">An optional name identifying the instance (e.g. 'overview', 'figure-study').</param>
 /// <param name="Target">An optional second identifier (e.g., 'solid Prism').</param>
 /// <param name="Statements">The statements and properties enclosed in the block.</param>
 /// <param name="Offset">The character offset within the source text.</param>

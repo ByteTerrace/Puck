@@ -272,7 +272,7 @@ grants: map(
 
 // Seat 1's worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows what her
 // companion sees while her menu raises the arm and opens its cover.
-screens [wornScreenFeed(index: 0, source: view(cameraName: `companion0-eye`), look: "moth")]
+screens [wornScreenFeed(index: 0, source: view(cameraName: `companion0-eye`), look: "default-mech")]
 
 // What the companion sees, in the window's top-right corner, while `labFeed` is 1: `lab.feed.off` clears the window
 // for judging a capture, and `lab.feed.on` brings it back.

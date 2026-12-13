@@ -9,7 +9,7 @@
 schema: "puck.world.definition.v1"
 documentId: "lab-tree"
 
-// The Moth walks the tree, noclip ahead of her so its kit selector reads before her suits'.
+// The default character walks the tree, noclip ahead of it so noclip's kit selector reads before the suits'.
 import "../../gallery/set" defaults
 import "../../standard/noclip"
 import "../../gallery/player"

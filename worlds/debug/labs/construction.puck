@@ -1,5 +1,5 @@
-// The construction lab (README.md): the Moth builds and digs in play, every edit through the authority. Three stations
-// stand on one floor, each with a sign, facing her as she boots at `hero`:
+// The construction lab (README.md): the default character builds and digs in play, every edit through the authority.
+// Three stations stand on one floor, each with a sign, facing the body as it boots at `hero`:
 //
 //   plate   a build plate 6 by 4 cells of 1 m (../../standard/construction.puck's `buildPlate`) holding the block kit
 //           (`blockKit`): a tile, a post and a panel already stand on it, mounted by their sockets, and she attaches
@@ -33,7 +33,7 @@ import "../../standard/inter"
 
 metadata {
   title: "Construction lab"
-  description: "The Moth attaches modules by their sockets and digs and fills a wall, every edit through the authority."
+  description: "The default character attaches modules by their sockets and digs and fills a wall, every edit through the authority."
 }
 
 bodies {

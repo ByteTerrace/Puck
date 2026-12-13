@@ -1,15 +1,16 @@
-// The debug world's noclip: the standard's (../standard/noclip.puck) woven into the Moth's forms and the launch field's
-// craft, for a world that seats her and flies the ship. It refines the player module's `form` selectors by name
-// (../standard/player/player.puck), so the world's basis seats her (the debug world's stage does); a world that only
-// wants noclip for its player imports the standard's.
+// The debug world's noclip: the standard's (../standard/noclip.puck) woven into the default character's forms and the
+// launch field's craft, for a world that seats it and flies the ship. It refines the player module's `form` selectors by
+// name (../standard/player/player.puck), so the world's basis seats the character (the debug world's stage does); a world
+// that only wants noclip for its player imports the standard's.
 //
-// The kit and look selectors read `form`, the suit register plus two while noclip is on: 0 her body, 1 the mech suit, 2
+// The kit and look selectors read `form`, the suit register plus two while noclip is on: 0 the unsuited form, 1 the mech
+// suit, 2
 // and 3 the same with noclip on, 6 the scout suit and 7 it with noclip on, 8 the bell suit and 9 it with noclip on. A
 // craft (../standard/ship.puck's register, on the launch field's ship) is form 4 whatever the other two hold, and 5 while
 // its `space` register says nothing pulls it, as craft-form.puck has it on the moon, so a ship crossing the sky seam
 // either way keeps the form it flew in. Ship-rows.puck adds the two craft cases where a ship flies. The debug world's
 // input modes (input-modes.puck) read the same register. The garden and the night field import neither: a crossing
-// lands her with her suit's kit there.
+// lands the body with its suit's kit there.
 
 import "../standard/noclip"
 import "../standard/ship"
@@ -37,12 +38,12 @@ looks {
         name: "form"
         bodyState: "form"
         cases [
-          { value: 0, row: "moth-pilot" }
-          { value: 2, row: "moth-pilot" }
-          { value: 6, row: "moth-scout" }
-          { value: 7, row: "moth-scout" }
-          { value: 8, row: "moth-bell" }
-          { value: 9, row: "moth-bell" }
+          { value: 0, row: "default-unsuited" }
+          { value: 2, row: "default-unsuited" }
+          { value: 6, row: "default-scout" }
+          { value: 7, row: "default-scout" }
+          { value: 8, row: "default-bell" }
+          { value: 9, row: "default-bell" }
         ]
       }
     ]
@@ -56,7 +57,7 @@ kits {
         name: "form"
         bodyState: "form"
         cases [
-          { value: 0, row: "pilot" }
+          { value: 0, row: "unsuited" }
           { value: 2, row: "noclip" }
           { value: 3, row: "noclip" }
           { value: 6, row: "scout" }

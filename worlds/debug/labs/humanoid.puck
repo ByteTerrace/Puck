@@ -1,0 +1,1247 @@
+// The humanoid's lab (README.md): where the standard's humanoid avatar is judged, its look, its motion and its camera,
+// worn by the default character on a plain floor under a held midday. Nine stations stand apart on one floor, each
+// course running north (-Z, the way the body faces at yaw 0) from its spawn point, which is also its place name:
+//
+//   look-stage   a closed grey room round the origin lit by its own lamps (a key, a fill, two rim lights behind the
+//                body and a wash on the walls, so no sky tints the card): its own cameras frame the body there,
+//                `humanoid.look` poses it and picks one, and `humanoid.turntable` turns the disc it stands on
+//   locomotion   a 100 m lane with a mark every metre for walk, run, turn in place, stop and start, and a slalom of
+//                posts, wide then tight, for turning
+//   terrain      step-ups below, at and above the form's step height, slopes from 10 degrees to past its 60 degree
+//                limit, and stairs with risers it steps and risers it must jump; each item has a board on posts behind
+//                it, and the station has four overview frames (steps, low slopes, steep slopes, stairs)
+//   jump         a run-up and gaps of 1 to 8 m between raised platforms for the jump, the air jump and the dash, and
+//                plain ledges 0.6 to 2.6 m high, none holdable, for the mantle
+//   climb        a short holdable face over a block to stand on; the climbing lab owns the big wall
+//   flight       four tall pylons with decks at 10, 20 and 30 m for the jetpack: lift, hover, thrust and landing
+//   camera       a tight corridor, a low ceiling and pillars, for the chase camera's clearance, fade and cutaway
+//   suits        four pads, one for each form the character owns (the unsuited form, the mech, scout and bell suits), a
+//                ledge to try each form's mantle on and a board of what each grants; `humanoid.suit` or the suit press
+//                switches the form
+//   motion       a walled studio west of the slalom (motion-studio.puck), where `puck motion` judges how the body
+//                moves: a metric grid lane, height poles and a contact course, seen by four cameras that ride it; its
+//                scenarios are humanoid-motion.scenarios.json, and `debug.go motion` stands the body at the grid lane's
+//                start
+//
+// The player and its abilities are the stage's (../../gallery/player.puck: the standard player module wearing the
+// default character, whose forms, ../../standard/avatar/default/contract.puck, list what each grants): nothing here
+// adds or re-authors one. `humanoid.frame <station>` poses the body at a station and shows it from a fixed overview
+// camera. Boot it with `--world worlds/debug/labs/humanoid.puck`.
+
+schema: "puck.world.definition.v1"
+documentId: "lab-humanoid"
+
+import "stage" defaults
+import "../still-noon"
+import "lab-standard"
+import "../../standard/camera"
+import "../../standard/paths"
+import "../../standard/skies"
+import "lab-kit"
+import "../../standard/inter"
+import "../../standard/pad-kit"
+import "../../standard/contact-course"
+import "motion-studio"
+
+metadata {
+  title: "Humanoid lab"
+  description: "The default character on a grey stage under a held sun, then a run, turns, steps, slopes, jumps, gaps, a climb, flight and a tight corridor for its camera."
+}
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}
+
+// The lanes and the shaft reach past the basis's 80 m draw distance. A measuring ground needs air a mark can be read
+// through at 40 m: the set's studio fog (../set.puck, `render.atmosphere`, 0.012 a metre) leaves under two thirds of a
+// surface's light at that range and washes everything past it into the sky's grey-blue, where a clear day's air (the
+// standard's `clearDayAir`) takes under three parts in a hundred.
+render {
+  farDistance: 220
+  atmosphere {
+    clearDayAir()
+  }
+}
+
+// The motion studio's centre (motion-studio.puck), 30 m clear of the slalom's west posts; the studio's walls stand 24 m
+// either side of it across x and from 32 m north to 24 m south of it.
+let humanoidMotionAt = [-100, 0, 0]
+
+// Where each station starts: the point its course runs north from, and its spawn point. The terrain's four framings
+// each stand the body beside the group they show; the motion studio's start is its grid lane's foot.
+let humanoidStations = [
+  { id: "look-stage", at [0, 0, 0] }
+  { id: "locomotion", at [-30, 0, 48] }
+  { id: "slalom", at [-44, 0, 30] }
+  { id: "terrain", at [36, 0, -8] }
+  { id: "terrain-steps", at [19, 0, -9.5] }
+  { id: "terrain-ramps-low", at [40.6, 0, -10] }
+  { id: "terrain-ramps-steep", at [50.5, 0, -10] }
+  { id: "terrain-stairs", at [67.4, 0, -9] }
+  { id: "jump", at [84, 0, -8] }
+  { id: "climb", at [114, 0, -8] }
+  { id: "flight", at [130, 0, -8] }
+  { id: "camera", at [148, 0, -8] }
+  { id: "camera-pillar", at [148, 0, -49] }
+  { id: "suits", at [20, 0, 40] }
+  { id: "motion", at: (humanoidMotionAt + [-16, 0, 18]) }
+]
+// Where the station `id` starts.
+function humanoidStation(id) = find(humanoidStations, s => (s.id == id)).at
+
+// The fixed overview camera of each station that has one: `eye` looking at `target`, `fov` radians tall. The terrain's
+// four are 14 to 20 m from the boards they read, at a height that looks down on the floor lettering, with its group's
+// banner at the top of the frame and the body in the foreground corner.
+let humanoidFrames = [
+  { id: "locomotion", eye [-26, 4, 56], target [-30, 1.2, 30], fov: 0.9 }
+  { id: "slalom", eye [-38, 5, 38], target [-44, 1, 14], fov: 0.9 }
+  { id: "terrain-steps", eye [25.5, 4.8, 0.5], target [25.5, 1.4, -15], fov: 0.9 }
+  { id: "terrain-ramps-low", eye [44.5, 5.4, 1], target [44.5, 1.8, -15.5], fov: 0.9 }
+  { id: "terrain-ramps-steep", eye [56.5, 6.5, 1], target [56.5, 2.3, -15.5], fov: 0.9 }
+  { id: "terrain-stairs", eye [70, 5.6, 0], target [70, 2.2, -16], fov: 0.75 }
+  { id: "jump", eye [89, 8, 3], target [86, 1.5, -30], fov: 0.85 }
+  { id: "climb", eye [118, 3, 2], target [114, 1.8, -14], fov: 0.9 }
+  { id: "flight", eye [143, 11, 27], target [130, 15, -14], fov: 0.95 }
+  { id: "camera", eye [155, 10, 2], target [148, 1, -22], fov: 0.9 }
+  { id: "suits", eye [27, 4.5, 47], target [20, 1.2, 32], fov: 0.9 }
+]
+
+spawnPoints: map(concat([{ id: "hero", at [0, 0, 0] }], humanoidStations), s => { id: s.id, position: s.at, yawDegrees: 0 })
+
+// The look stage's cameras, each 3.9 m from the body on the turntable's axis, at its chest height and looking at its
+// middle: its 2.06 m fills four fifths of a frame at 0.65 radians tall. The front is -Z (the way it faces), the
+// three-quarter and the side its right (+X), the back +Z; the close one is the basis's own `head` camera.
+let humanoidStageCameras = [
+  { id: "front", eye [0, 1.5, -3.9] }
+  { id: "three-quarter", eye [2, 1.6, -3.35] }
+  { id: "side", eye [3.9, 1.5, 0] }
+  { id: "back", eye [-2, 1.6, 3.35] }
+]
+let humanoidStageTarget = [0, 1.03, 0]
+
+cameras: concat(
+  map(humanoidStageCameras, c => lookCamera($"stage-{c.id}", c.eye, humanoidStageTarget, 0.65)),
+  map(humanoidFrames, f => lookCamera($"frame-{f.id}", f.eye, f.target, f.fov)),
+  motionStudioCameras
+)
+
+views {
+  for c in humanoidStageCameras {
+    cameraLayout($"stage-{c.id}")
+  }
+  cameraLayout("stage-close", "head")
+  for f in humanoidFrames {
+    cameraLayout($"frame-{f.id}")
+  }
+}
+
+// The suit press on the pad for testing the suit changes: right trigger with West steps the body to its next form, as
+// `humanoid.suit` does. It overrides the standard's shared trigger pages by id and keeps the left trigger's page as it
+// is.
+bindingOverlays [
+  {
+    id: "pad-pages"
+    document {
+      version: "puck.input.bindings.v1"
+      modifiers: padModifiers
+      chords [
+        { chord ["lt"], group: "play", page { id: "pad-lt", inherits: "base", label: "View", entries [] } }
+        {
+          chord ["rt"]
+          group: "play"
+          page {
+            id: "pad-rt"
+            inherits: "base"
+            label: "Debug"
+            entries [{ command: "humanoid.suit", sources ["gamepad.buttonWest"] }]
+          }
+        }
+      ]
+    }
+  }
+]
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the humanoid lab's stations (hero and look-stage, locomotion, slalom, terrain and its four framings, jump, climb, flight, camera, camera-pillar, suits, motion, or any spawn point) and returns the view to the play layout's chase camera."
+  )
+  {
+    name: "humanoid.suit"
+    help: "Steps the body to the next form its character owns, as the suit press does: from the mech suit to the scout suit, then the bell suit, then the unsuited form, then the mech suit again. A suit comes apart plate by plate as it is shed and goes together as the next is put on. The body must be standing."
+    lines [
+      "body.press suit 1 0.2"
+    ]
+  }
+  {
+    name: "humanoid.look"
+    help: "Stands the body on the look stage and frames it from a fixed camera, the same every time: front, three-quarter (its right), side (its right), back or close (its head)."
+    parameters [
+      { name: "view", kind: Choice, values ["front", "three-quarter", "side", "back", "close"], default: "front" }
+    ]
+    lines [
+      "body.pose spawn:look-stage 0"
+      "view.override layout stage-{view}"
+    ]
+  }
+  {
+    name: "humanoid.turntable"
+    help: "Turns the look stage's disc, and the body standing on it, at this many turns a second; 0 stops it. The disc is still until asked."
+    parameters [
+      { name: "speed", kind: Number, default: "0.03" }
+    ]
+    lines [
+      "world.state.cell.set lookTurnWant $value {speed}"
+    ]
+  }
+  {
+    name: "humanoid.frame"
+    help: "Stands the body at a station's spawn point and shows the station from its fixed overview camera; debug.go returns the chase camera."
+    parameters [
+      { name: "station", kind: Choice, values: map(humanoidFrames, f => f.id), default: "locomotion" }
+    ]
+    lines [
+      "body.pose spawn:{station} 0"
+      "view.override layout frame-{station}"
+    ]
+  }
+]
+
+// The stage's disc turns by its rate a second from its phase, and the rule below keeps its angle continuous when the
+// rate the command asks for (`lookTurnWant`) differs from the one it keeps, as the gallery's turntables do.
+state {
+  world {
+    slot lookClock = 0.0 advance(perSecond: 1)
+    slot lookTurnRate = 0.0
+    slot lookTurnPhase = 0.0
+    slot lookTurnWant = 0.0
+  }
+}
+
+rule "look-turntable-rate" {
+  when lookTurnRate != lookTurnWant
+  mode: Level
+  lookTurnPhase = lookTurnPhase + ((lookTurnRate - lookTurnWant) * lookClock)
+  lookTurnRate = lookTurnWant
+}
+
+interText()
+// Wide enough that no station's overview frame reaches its edge: the camera station's corridor stands at x 152.
+labFloor(halfX: 185, halfZ: 85, color: "#777777")
+
+// ---- Shared looks and marks ----
+
+// The palette every course shares: stone for what the body stands on and walks into, then two accents that tell a
+// below-limit piece from an at-or-past-limit one, the lane's dark track and the marking ivory.
+let humanoidPalette = [
+  { color: "#B3A593", roughness: 0.8, specular: 0.04 }
+  { color: "#2F8F8A", roughness: 0.7, specular: 0.04 }
+  { color: "#D9822B", roughness: 0.7, specular: 0.04 }
+  { color: "#3B4048", roughness: 0.6, specular: 0.04 }
+  { color: "#EFE9DC", roughness: 0.8, specular: 0.02 }
+]
+let humanoidStone = 0
+let humanoidTeal = 1
+let humanoidOrange = 2
+let humanoidDark = 3
+let humanoidIvory = 4
+
+// A run of lettering laid flat on a floor, reading from the south (the way the body walks), at `at`.
+function floorText(text, at, em = 0.4, width = 3) = {
+  text: text
+  position: at
+  rotation: rotate([1, 0, 0], -90)
+  emHeight: em
+  depth: 0.01
+  mode: "emboss"
+  material: humanoidIvory
+  align: "center"
+  maxWidth: width
+}
+
+// A creation of floor lettering under a start line, a strip `half` wide across a course at `line`.
+template floorLabels(name, line, half, runs) {
+  name: name
+  schema: "puck.creation.v2"
+  palette: humanoidPalette
+  shape Box "start-line" {
+    material: humanoidIvory
+    position: line
+    scale [half, 0.0075, 0.06]
+  }
+  textRuns: runs
+}
+
+// The length, in characters, of the longest of a text's lines (a line to each `\n`).
+function longestLine(text) = let chars = scalars(text) in
+let ends = concat([-1], filter(range(0, length(chars)), i => (chars[i] == 10)), [length(chars)]) in
+maximum(map(range(1, length(ends)), k => ((ends[k] - ends[k - 1]) - 1)))
+// How wide a line of `characters` capitals and figures stands at `em` metres tall, with the board's margin either side:
+// the lab's sans averages about 0.64 em a character, spaces included.
+function boardWidthFor(characters, em) = ((characters * em * 0.64) + 0.6)
+
+// A board, its middle `y` above the floor at `x`, `z` and its face toward +Z, the way each overview camera looks, on
+// two posts to the floor. Its text is `em` metres tall, a line to each `\n`, and it is as wide as its longest line
+// needs (at least 2 m) and as tall as its lines (at least 0.8 m) unless `width` or `height` says otherwise, so no line
+// wraps past its edge or prints below it.
+function humanoidBoard(text, x, z, y, width = null, height = null, em = 0.42) = let lines = (count(
+  scalars(text),
+  c => (c == 10)
+) + 1) in
+{
+  text: text
+  x: x
+  z: z
+  y: y
+  width: (width ?? maximum(2, boardWidthFor(longestLine(text), em)))
+  height: (height ?? maximum(0.8, ((lines * 1.25 * em) + 0.3)))
+  em: em
+  lines: lines
+}
+// A group's banner: its title over a line saying what the group shows, at one size for every banner in the lab.
+let humanoidBannerEm = 0.55
+function humanoidBanner(text, x, z, y) = humanoidBoard(text: text, x: x, z: z, y: y, height: 1.6, em: humanoidBannerEm)
+
+// A creation of boards on posts. The text sits on the face, centred on the board with its first baseline half a line's
+// step above the middle for each further line (1.25 em a line).
+template humanoidBoards(boards) {
+  palette: labBoardPalette
+  for (b, i) in boards {
+    for side in [0, 1] {
+      shape Box $"post-{i}-{side}" {
+        material: 0
+        position [(b.x + (((2 * side) - 1) * ((b.width / 2) - 0.15))), (((b.y - (b.height / 2)) + 0.05) / 2), b.z]
+        scale [0.05, (((b.y - (b.height / 2)) + 0.05) / 2), 0.04]
+      }
+    }
+    shape Box $"board-{i}" {
+      material: 1
+      position [b.x, b.y, b.z]
+      scale [(b.width / 2), (b.height / 2), 0.03]
+    }
+  }
+  textRuns: map(
+    boards,
+    b => {
+      text: b.text
+      position [b.x, ((b.y + (((b.lines - 1) * 0.625) * b.em)) - (0.35 * b.em)), (b.z + 0.03)]
+      rotation [0, 0, 0, 1]
+      emHeight: b.em
+      depth: 0.006
+      mode: "emboss"
+      material: 2
+      align: "center"
+      maxWidth: (b.width - 0.3)
+      lineSpacing: 1.04
+    }
+  )
+}
+
+let humanoidSigns = [
+  {
+    id: "lab", at [-9, 0, -13.5], yaw: 225, title: "HUMANOID LAB"
+    note: "West: the running lane, the slalom and the walled motion studio (debug.go motion). East: steps, slopes, gaps, ledges, a climb, flight and a tight corridor. The grey room is through the gap in its wall."
+  }
+  {
+    id: "look-stage", at [-6.4, 0, -11.5], yaw: 225, title: "LOOK STAGE"
+    note: "A closed grey room: a key, a fill and two back lights. Type humanoid.look front, side or back; humanoid.turntable 0.03 turns her slowly."
+  }
+  {
+    // East of the lane (x -33 to -27), never on the track the body runs.
+    id: "locomotion", at [-24.5, 0, 45.5], yaw: 0, title: "RUNNING LANE"
+    note: "A mark every metre, a long one every 5 and 10 m. Walk, run, turn on the spot, stop and start."
+  }
+  {
+    id: "slalom", at [-41.5, 0, 27.5], yaw: 0, title: "SLALOM"
+    note: "Posts to weave between: wide at first, then tight."
+  }
+  {
+    id: "terrain", at [36, 0, -10.5], yaw: 0, title: "STEPS AND SLOPES"
+    note: "Low steps, then ramps from gentle to too steep, then stairs. She steps up 0.3 m and walks to 60 degrees."
+  }
+  {
+    id: "jump", at [86.5, 0, -10.5], yaw: 0, title: "GAPS AND LEDGES"
+    note: "Climb the stairs and run the platforms: jump, jump again, dash. The ledges beside them are for pulling up."
+  }
+  {
+    // West of the face, clear of the overview camera's line to it from the south-east.
+    id: "climb", at [110.5, 0, -10.5], yaw: 0, title: "CLIMB"
+    note: "A short face to scale and stand on. The big wall is in the climbing lab."
+  }
+  {
+    id: "flight", at [132.5, 0, -10.5], yaw: 0, title: "FLIGHT"
+    note: "Press F to switch her jetpack on, then rise, hover and land on the decks at 10, 20 and 30 m."
+  }
+  {
+    // West of the corridor's mouth, clear of the overview camera's line into it from the south-east.
+    id: "camera", at [144.5, 0, -10.5], yaw: 0, title: "CAMERA"
+    note: "A narrow corridor, a low ceiling and pillars. Walk through and look at how the camera copes."
+  }
+]
+
+// ---- Look stage: a closed grey room, a turntable disc and its lamps ----
+
+// The room's wall stands 11 m out in 16 straight pieces, each 8 m tall, under a flat roof: no sky lights it (a sky
+// shows as a cool cast on every wall), so its lamps below are its only light. The piece at azimuth 225 degrees (toward
+// -X and -Z) is left out as the doorway, and a screen inside it, wider than the gap, keeps every sightline of the
+// stage's cameras (which all stand within 4 m of the turntable) from reaching it; a body walks in round the screen's
+// ends.
+let humanoidRoomRadius = 11
+let humanoidRoomDoor = 10
+let humanoidRoomScreen = { radius: 8.6, halfWidth: 2.9 }
+
+// The lamps, each a spot of 6500 K aimed at `aim` from `at` and sized by the light it lays there, `lux`: a candela is a
+// lux over the square of the distance. The key stands front right and high, the fill low on the other side, and a rim
+// light behind the figure on each side, the left (the key's shadow side) stronger: the tops of the helmet and
+// shoulders, and the figure's left side, catch light the key and the fill do not reach. No lamp is in any of the
+// stage's frames: the key and fill stand behind the front and three-quarter cameras and the rims high behind the
+// figure.
+let humanoidStageLamps = [
+  { id: "key", at [3, 5, -5.6], aim [0, 1, 0], lux: 24000, cone: 20, core: 11 }
+  { id: "fill", at [-3.4, 2.4, -5.4], aim [0, 1, 0], lux: 6000, cone: 24, core: 14 }
+  { id: "rim-left", at [-3.2, 5.6, 5], aim [0.2, 1.5, 0], lux: 30000, cone: 18, core: 9 }
+  { id: "rim-right", at [3.2, 5.6, 5], aim [-0.2, 1.5, 0], lux: 20000, cone: 18, core: 9 }
+]
+
+function stageSpot(lamp) = let toward = vectorUnit(lamp.aim - lamp.at) in
+spot(
+  name: lamp.id,
+  position: (lamp.at + (toward * 0.35)),
+  direction: toward,
+  angle: (lamp.cone * 1deg),
+  innerAngle: (lamp.core * 1deg),
+  temperature: 6500K,
+  intensity: round(lamp.lux * dot(lamp.aim - lamp.at, lamp.aim - lamp.at))
+)
+
+// Six washers hang at the roof's middle, each aimed 22.7 degrees down toward the wall at azimuth `60 k + 30`, in a cone
+// 45 degrees from its axis: a cone's lower edge meets the floor 3 m out, so they light the wall and the floor beyond
+// the turntable and never the figure on it, and two neighbours overlap round each wall's azimuth. Each lays about 7,000
+// lux on the wall.
+function stageWash(k) = spot(
+  name: $"wash-{k}",
+  position: [0, 7.7, 0],
+  direction: polarPoint(0.9225, ((60 * k) + 30), -0.386),
+  angle: 45deg,
+  innerAngle: 20deg,
+  temperature: 6500K,
+  intensity: 1000000
+)
+
+prototypes {
+  prototype "humanoid-room" {
+    document {
+      name: "humanoid-room"
+      schema: "puck.creation.v2"
+      palette [{ color: "#777777", roughness: 0.92, specular: 0.02 }]
+      for i in filter(range(0, 16), k => (k != humanoidRoomDoor)) {
+        shape Box $"wall-{i}" {
+          material: 0
+          position: polarPoint((humanoidRoomRadius + 0.25), (i * 22.5), 4)
+          rotation: rotate([0, 1, 0], (90 - (i * 22.5)))
+          scale [2.3, 4, 0.25]
+        }
+      }
+      shape Box "doorway-screen" {
+        material: 0
+        position: polarPoint(humanoidRoomScreen.radius, (humanoidRoomDoor * 22.5), 4)
+        rotation: rotate([0, 1, 0], (90 - (humanoidRoomDoor * 22.5)))
+        scale [humanoidRoomScreen.halfWidth, 4, 0.15]
+      }
+      shape Cylinder "roof" {
+        material: 0
+        position [0, 8.1, 0]
+        scale [12.2, 0.1, 12.2]
+      }
+    }
+  }
+  // The disc the body stands on; the mark on its north edge shows which way it has turned.
+  prototype "humanoid-turntable" {
+    document {
+      name: "humanoid-turntable"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#6A6A6A", roughness: 0.8, specular: 0.04 }
+        { color: "#EFE9DC", roughness: 0.8, specular: 0.02 }
+      ]
+      shape Cylinder "disc" {
+        material: 0
+        position [0, 0.015, 0]
+        scale [1.5, 0.015, 1.5]
+      }
+      shape Box "north-mark" {
+        material: 1
+        position [0, 0.031, -1.25]
+        scale [0.03, 0.002, 0.2]
+      }
+    }
+  }
+  // The stage's lamps, in the room's own frame (the placement is at the origin). A static light stands where the
+  // document puts it, and a probe sees it only when no surface lies between them, so each lamp's light stands 0.35 m
+  // out along its beam, clear of the head it shines from, and the washers hang below the roof's rose.
+  prototype "humanoid-stage-lamps" {
+    document {
+      name: "humanoid-stage-lamps"
+      schema: "puck.creation.v2"
+      palette [{ color: "#2A2A2E", roughness: 0.5, specular: 0.1 }]
+      for lamp in humanoidStageLamps {
+        shape Box $"head-{lamp.id}" {
+          material: 0
+          position: lamp.at
+          scale [0.14, 0.1, 0.14]
+        }
+      }
+      shape Box "rose" {
+        material: 0
+        position [0, 7.9, 0]
+        scale [0.4, 0.08, 0.4]
+      }
+    }
+    lights: concat(map(humanoidStageLamps, lamp => stageSpot(lamp)), map(range(0, 6), k => stageWash(k)))
+  }
+}
+
+placements {
+  placement "humanoid-room" {
+    prototype: "humanoid-room"
+    position [0, 0, 0]
+    solid
+  }
+  placement "humanoid-turntable" {
+    prototype: "humanoid-turntable"
+    position [0, 0, 0]
+    solid
+    turn {
+      clock: "state.lookClock"
+      rate: "state.lookTurnRate"
+      phase: "state.lookTurnPhase"
+    }
+  }
+  placement "humanoid-stage-lamps" {
+    prototype: "humanoid-stage-lamps"
+    position [0, 0, 0]
+  }
+}
+
+// ---- Signs ----
+
+prototypes {
+  for sign in humanoidSigns {
+    prototype $"humanoid-sign-{sign.id}" {
+      document {
+        name: $"humanoid-sign-{sign.id}"
+        schema: "puck.creation.v2"
+        labSignBoard(title: sign.title, note: sign.note)
+      }
+    }
+  }
+}
+
+placements {
+  for sign in humanoidSigns {
+    placement $"humanoid-sign-{sign.id}" {
+      prototype: $"humanoid-sign-{sign.id}"
+      position: sign.at
+      yawDegrees: sign.yaw
+      solid
+    }
+  }
+}
+
+// ---- Locomotion: the lane and the slalom ----
+
+// The lane runs 100 m north from z 45 to z -55 at x -30, 6 m wide: a dark solid track under ivory marks every metre
+// (each 1.5 cm proud), longer every 5 m and every 10 m, with the distance in metres on the grass-grey floor beside it.
+let humanoidLaneHalf = 3
+let humanoidLaneFrom = 45
+let humanoidLaneLength = 100
+
+prototypes {
+  prototype "humanoid-lane" {
+    document {
+      name: "humanoid-lane"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      shape Box "track" {
+        material: humanoidDark
+        position [0, 0.01, (humanoidLaneFrom - (humanoidLaneLength / 2))]
+        scale [humanoidLaneHalf, 0.01, ((humanoidLaneLength / 2) + 0.5)]
+      }
+    }
+  }
+  prototype "humanoid-lane-marks" {
+    document {
+      name: "humanoid-lane-marks"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      shape Box "metre" {
+        material: humanoidIvory
+        position [0, 0.0275, (humanoidLaneFrom - (humanoidLaneLength / 2))]
+        scale [(humanoidLaneHalf * 0.5), 0.0075, 0.03]
+        domain [
+          repeat(
+            spacing: [1, 1, 1],
+            start: [0, 0, (0 - (humanoidLaneLength / 2))],
+            stop: [0, 0, (humanoidLaneLength / 2)],
+            origin: [0, 0, (humanoidLaneFrom - (humanoidLaneLength / 2))]
+          )
+        ]
+      }
+      shape Box "five-metres" {
+        material: humanoidIvory
+        position [0, 0.0275, (humanoidLaneFrom - (humanoidLaneLength / 2))]
+        scale [(humanoidLaneHalf * 0.8), 0.0075, 0.07]
+        domain [
+          repeat(
+            spacing: [1, 1, 5],
+            start: [0, 0, (0 - (humanoidLaneLength / 10))],
+            stop: [0, 0, (humanoidLaneLength / 10)],
+            origin: [0, 0, (humanoidLaneFrom - (humanoidLaneLength / 2))]
+          )
+        ]
+      }
+      shape Box "ten-metres" {
+        material: humanoidIvory
+        position [0, 0.0275, (humanoidLaneFrom - (humanoidLaneLength / 2))]
+        scale [humanoidLaneHalf, 0.0075, 0.12]
+        domain [
+          repeat(
+            spacing: [1, 1, 10],
+            start: [0, 0, (0 - (humanoidLaneLength / 20))],
+            stop: [0, 0, (humanoidLaneLength / 20)],
+            origin: [0, 0, (humanoidLaneFrom - (humanoidLaneLength / 2))]
+          )
+        ]
+      }
+    }
+  }
+  prototype "humanoid-lane-labels" {
+    document {
+      floorLabels(
+        name: "humanoid-lane-labels",
+        line: [0, 0.0075, humanoidLaneFrom],
+        half: humanoidLaneHalf,
+        runs: map(
+          range(0, 11),
+          k => floorText($"{(k * 10)} m", [(0 - (humanoidLaneHalf + 2.4)), 0.012, (humanoidLaneFrom - (k * 10))], 0.9, 3.2)
+        )
+      )
+    }
+  }
+}
+
+// The slalom's posts, 8 m apart at 2.5 m either side of its line, then 4 m apart at 1.5 m, each side's own colour.
+function slalomSide(k) = (((k % 2) == 0) ? -1 : 1)
+let humanoidSlalomPosts = concat(
+  map(range(0, 6), k => [(slalomSide(k) * 2.5), (22 - (8 * k))]),
+  map(range(0, 8), k => [(slalomSide(k) * 1.5), (-28 - (4 * k))])
+)
+
+prototypes {
+  for post in [{ kind: "a", colour: humanoidTeal }, { kind: "b", colour: humanoidOrange }] {
+    prototype $"humanoid-post-{post.kind}" {
+      document {
+        name: $"humanoid-post-{post.kind}"
+        schema: "puck.creation.v2"
+        palette: humanoidPalette
+        shape Cylinder "post" {
+          material: post.colour
+          position [0, 0.8, 0]
+          scale [0.2, 0.8, 0.2]
+        }
+      }
+    }
+  }
+}
+
+placements {
+  placement "humanoid-lane" {
+    prototype: "humanoid-lane"
+    position [-30, 0, 0]
+    solid
+  }
+  placement "humanoid-lane-marks" {
+    prototype: "humanoid-lane-marks"
+    position [-30, 0, 0]
+  }
+  placement "humanoid-lane-labels" {
+    prototype: "humanoid-lane-labels"
+    position [-30, 0, 0]
+  }
+  for (post, n) in humanoidSlalomPosts {
+    let kind = ((post[0] < 0) ? "a" : "b")
+
+    placement $"humanoid-post-{n}" {
+      prototype: $"humanoid-post-{kind}"
+      position [(-44 + post[0]), 0, post[1]]
+      solid
+    }
+  }
+}
+
+// ---- Terrain: steps, slopes and stairs ----
+
+// The station's origin is the foot of its courses, 6 m north of its spawn point; local x runs along the rows, local z
+// north. The step-ups stand 0.1 to 0.5 m high in a row (the form's step height is 0.3 m), the ramps beside them rise at
+// their angle over 3 m of slope (its limit is 60 degrees: the 62 and 70 degree ones, in orange, are past it), and two
+// stairs of eight treads 0.4 m deep, one with 0.25 m risers it steps up and one with 0.35 m risers it cannot.
+let humanoidTerrainAt = (humanoidStation("terrain") + [0, 0, -6])
+let humanoidStepHeights = [0.1, 0.2, 0.3, 0.4, 0.5]
+let humanoidSlopeAngles = [10, 20, 30, 40, 50, 58, 62, 70]
+let humanoidSlopeLength = 3
+let humanoidSlopeThickness = 0.4
+let humanoidStairs = [{ x: 32, riser: 0.25 }, { x: 36, riser: 0.35 }]
+let humanoidTreadDepth = 0.4
+let humanoidTreads = 8
+
+prototypes {
+  prototype "humanoid-steps" {
+    document {
+      name: "humanoid-steps"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      stepUpRow(material: humanoidStone, heights: humanoidStepHeights, x: -16)
+    }
+  }
+  prototype "humanoid-slopes" {
+    document {
+      name: "humanoid-slopes"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      slopeRow(
+        material: humanoidTeal,
+        steep: humanoidOrange,
+        angles: humanoidSlopeAngles,
+        limit: 60,
+        x: 4,
+        length: humanoidSlopeLength,
+        thickness: humanoidSlopeThickness
+      )
+    }
+  }
+  prototype "humanoid-stairs" {
+    document {
+      name: "humanoid-stairs"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      for (flight, f) in humanoidStairs {
+        stairFlight(
+          name: $"flight-{f}",
+          material: humanoidStone,
+          landing: humanoidOrange,
+          x: flight.x,
+          riser: flight.riser,
+          treads: humanoidTreads,
+          treadDepth: humanoidTreadDepth
+        )
+      }
+    }
+  }
+  prototype "humanoid-terrain-labels" {
+    document {
+      floorLabels(
+        name: "humanoid-terrain-labels",
+        line: [10, 0.0075, 3],
+        half: 28,
+        runs: concat(
+          map(humanoidStepHeights, (h, k) => floorText($"{h} m", [(-16 + (3 * k)), 0.012, 1.8], 0.7, 2.4)),
+          map(humanoidSlopeAngles, (a, k) => floorText($"{a} deg", [(4 + (3 * k)), 0.012, 1.8], 0.7, 2.4)),
+          map(humanoidStairs, (flight, f) => floorText($"{flight.riser} m risers", [flight.x, 0.012, 1.8], 0.55, 2.4))
+        )
+      )
+    }
+  }
+}
+
+// Each item's board stands 0.5 to 0.6 m behind its far end, on two posts, its middle 0.95 m over the item's top, so it
+// reads against the floor beyond and hides nothing from a camera to the south. Each group's banner stands behind its
+// boards, above the tallest.
+function humanoidSlopeBoard(k) = let a = humanoidSlopeAngles[k] in
+humanoidBoard(
+  text: $"{a} deg",
+  x: (4 + (3 * k)),
+  z: (0 - (slopeRun(a, humanoidSlopeLength) + 0.6)),
+  y: (slopeTop(a, humanoidSlopeLength) + 0.95)
+)
+let humanoidTerrainGroups = [
+  {
+    id: "steps"
+    boards: concat(
+      map(humanoidStepHeights, (h, k) => humanoidBoard(text: $"{h} m", x: (-16 + (3 * k)), z: -3.6, y: (h + 0.95))),
+      [humanoidBanner(text: "STEP-UPS\nHER STEP HEIGHT IS 0.3 M", x: -10, z: -4.8, y: 3.9)]
+    )
+  }
+  {
+    id: "ramps-low"
+    boards: concat(
+      map(range(0, 4), k => humanoidSlopeBoard(k)),
+      [humanoidBanner(text: "SLOPES\n10 TO 40 DEG", x: 8.5, z: -4.8, y: 5.2)]
+    )
+  }
+  {
+    id: "ramps-steep"
+    boards: concat(
+      map(range(4, 8), k => humanoidSlopeBoard(k)),
+      [humanoidBanner(text: "SLOPES\n50 TO 70 DEG: WALKABLE TO 60", x: 20.5, z: -4.8, y: 6.5)]
+    )
+  }
+  {
+    id: "stairs"
+    boards: concat(
+      map(
+        humanoidStairs,
+        flight => humanoidBoard(
+          text: $"{flight.riser} m\nrisers",
+          x: flight.x,
+          z: -6,
+          y: ((flight.riser * humanoidTreads) + 1.15),
+          width: 2.2,
+          height: 1.1,
+          em: 0.4
+        )
+      ),
+      [humanoidBanner(text: "STAIRS\nA STEP OF 0.25 M OR 0.35 M", x: 34, z: -6.8, y: 6.3)]
+    )
+  }
+]
+
+prototypes {
+  for group in humanoidTerrainGroups {
+    prototype $"humanoid-terrain-boards-{group.id}" {
+      document {
+        name: $"humanoid-terrain-boards-{group.id}"
+        schema: "puck.creation.v2"
+        humanoidBoards(boards: group.boards)
+      }
+    }
+  }
+}
+
+placements {
+  for name in ["steps", "slopes", "stairs"] {
+    placement $"humanoid-{name}" {
+      prototype: $"humanoid-{name}"
+      position: humanoidTerrainAt
+      solid
+    }
+  }
+  placement "humanoid-terrain-labels" {
+    prototype: "humanoid-terrain-labels"
+    position: humanoidTerrainAt
+  }
+  for group in humanoidTerrainGroups {
+    placement $"humanoid-terrain-boards-{group.id}" {
+      prototype: $"humanoid-terrain-boards-{group.id}"
+      position: humanoidTerrainAt
+    }
+  }
+}
+
+// ---- Jump, dash and gap ----
+
+// The station's origin is 6 m north and 4 m west of its spawn point, which stands the body between the gaps and the
+// ledges. Gaps: eight treads of 0.25 m up to a run-up 6 m long and 2 m high, then raised platforms 4 m long (the last
+// 6) with gaps of 1, 2, 3, 4, 6 and 8 m between, 3 m wide; a body that falls drops back to the floor 2 m below. Ledges:
+// blocks 0.6 to 2.6 m high, 2.4 m wide and 3 m deep, plain and not holdable, 3.2 m apart beside the gaps. In the mech
+// suit the mantle (../../standard/avatar/default/contract.puck) takes a top 1.9 m above the feet: the body runs up the
+// 0.6 to 1.8 m ones with the run held, and jumps for the 2.2 and 2.6 m ones, catching their tops on the way up or down.
+let humanoidJumpAt = (humanoidStation("jump") + [-4, 0, -6])
+let humanoidGapWidths = [1, 2, 3, 4, 6, 8]
+let humanoidPlatformHeight = 2
+let humanoidPlatformLength = 4
+let humanoidRunUp = 6
+let humanoidLedgeHeights = [0.6, 1, 1.4, 1.8, 2.2, 2.6]
+// Where platform `i` (0 the run-up) begins, in metres north of the origin, past the stairs' 3.2 m.
+let humanoidStairsRun = (humanoidTreadDepth * humanoidTreads)
+function humanoidPlatformStart(i) = ((i == 0) ? humanoidStairsRun : (humanoidStairsRun +
+  humanoidRunUp +
+  scan(humanoidGapWidths)[i] +
+  (humanoidPlatformLength * (i - 1))))
+function humanoidPlatformSpan(i) = (((i == 0) or (i == length(humanoidGapWidths))) ? humanoidRunUp : humanoidPlatformLength)
+
+prototypes {
+  prototype "humanoid-gaps" {
+    document {
+      name: "humanoid-gaps"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      for n in range(1, (humanoidTreads + 1)) {
+        shape Box $"tread-{n}" {
+          material: humanoidStone
+          position [0, ((0.25 * n) / 2), (0 - ((humanoidTreadDepth * (n - 1)) + (humanoidTreadDepth / 2)))]
+          scale [1.5, ((0.25 * n) / 2), (humanoidTreadDepth / 2)]
+        }
+      }
+      for i in range(0, (length(humanoidGapWidths) + 1)) {
+        shape Box $"platform-{i}" {
+          material: ((i == 0) ? humanoidStone : (((i % 2) == 0) ? humanoidTeal : humanoidOrange))
+          position [0, (humanoidPlatformHeight / 2), (0 - (humanoidPlatformStart(i) + (humanoidPlatformSpan(i) / 2)))]
+          scale [1.5, (humanoidPlatformHeight / 2), (humanoidPlatformSpan(i) / 2)]
+        }
+      }
+    }
+  }
+  prototype "humanoid-ledges" {
+    document {
+      name: "humanoid-ledges"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      for (h, k) in humanoidLedgeHeights {
+        shape Box $"ledge-{k}" {
+          material: humanoidStone
+          position [(8 + (3.2 * k)), (h / 2), -1.5]
+          scale [1.2, (h / 2), 1.5]
+        }
+      }
+    }
+  }
+  prototype "humanoid-jump-labels" {
+    document {
+      floorLabels(
+        name: "humanoid-jump-labels",
+        line: [0, (humanoidPlatformHeight + 0.0075), (0 - 3.5)],
+        half: 1.5,
+        runs: concat(
+          map(
+            range(1, (length(humanoidGapWidths) + 1)),
+            i => floorText(
+              $"{humanoidGapWidths[(i - 1)]} m gap",
+              [0, (humanoidPlatformHeight + 0.012), (0 - (humanoidPlatformStart(i) - humanoidGapWidths[(i - 1)] - 1))],
+              0.65,
+              2.8
+            )
+          ),
+          // In the run-up's first half, clear of the first gap's lettering a metre short of its far end.
+          [floorText("RUN-UP", [0, (humanoidPlatformHeight + 0.012), (0 - (humanoidStairsRun + (humanoidRunUp / 3)))], 0.8, 2.8)],
+          map(humanoidLedgeHeights, (h, k) => floorText($"{h} m", [(8 + (3.2 * k)), 0.012, 1.8], 0.7, 2.4))
+        )
+      )
+    }
+  }
+  // A board by each gap, level with the platforms' west edge and over their top, and one behind each ledge.
+  prototype "humanoid-jump-boards" {
+    document {
+      name: "humanoid-jump-boards"
+      schema: "puck.creation.v2"
+      humanoidBoards(
+        boards: concat(
+          map(
+            range(1, (length(humanoidGapWidths) + 1)),
+            i => humanoidBoard(
+              text: $"{humanoidGapWidths[(i - 1)]} m\ngap",
+              x: -2.7,
+              z: (0 - (humanoidPlatformStart(i) - (humanoidGapWidths[(i - 1)] / 2))),
+              y: 3.2,
+              width: 2.2,
+              height: 1.1,
+              em: 0.45
+            )
+          ),
+          map(humanoidLedgeHeights, (h, k) => humanoidBoard(text: $"{h} m", x: (8 + (3.2 * k)), z: -3.6, y: (h + 0.95)))
+        )
+      )
+    }
+  }
+}
+
+placements {
+  placement "humanoid-gaps" {
+    prototype: "humanoid-gaps"
+    position: humanoidJumpAt
+    solid
+  }
+  // Plain stone, never holdable: the climb cannot take them, so every top the body reaches is the mantle's.
+  placement "humanoid-ledges" {
+    prototype: "humanoid-ledges"
+    position: humanoidJumpAt
+    solid
+  }
+  placement "humanoid-jump-labels" {
+    prototype: "humanoid-jump-labels"
+    position: humanoidJumpAt
+  }
+  placement "humanoid-jump-boards" {
+    prototype: "humanoid-jump-boards"
+    position: humanoidJumpAt
+  }
+}
+
+// ---- Climb: a short face ----
+
+// A holdable face 3.5 m tall and 4 m wide, its origin 6 m north of the spawn point, on the front of a block whose top
+// the body stands on: the climb's mantle takes a top its hands can reach (2.3 m above its feet), so it climbs this one
+// before it tops out.
+let humanoidClimbAt = (humanoidStation("climb") + [0, 0, -6])
+let humanoidClimbHeight = 3.5
+
+prototypes {
+  prototype "humanoid-climb-face" {
+    document {
+      name: "humanoid-climb-face"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      shape Box "face" {
+        material: humanoidStone
+        position [0, (humanoidClimbHeight / 2), -0.1]
+        scale [2, (humanoidClimbHeight / 2), 0.1]
+      }
+    }
+  }
+  prototype "humanoid-climb-top" {
+    document {
+      name: "humanoid-climb-top"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      shape Box "block" {
+        material: humanoidTeal
+        position [0, (humanoidClimbHeight / 2), -1.7]
+        scale [2, (humanoidClimbHeight / 2), 1.5]
+      }
+    }
+  }
+}
+
+placements {
+  placement "humanoid-climb-face" {
+    prototype: "humanoid-climb-face"
+    position: humanoidClimbAt
+    grip {
+      holdable: true
+    }
+    solid
+  }
+  placement "humanoid-climb-top" {
+    prototype: "humanoid-climb-top"
+    position: humanoidClimbAt
+    solid
+  }
+}
+
+// ---- Flight: four pylons and three decks ----
+
+// The shaft's origin is its middle: pylons 6 m either way, 32 m tall, bands every 5 m, and decks across the north pair
+// at 10, 20 and 30 m. The station's spawn point is inside it, 6 m south of the middle between the south pair.
+let humanoidShaftAt = (humanoidStation("flight") + [0, 0, -6])
+let humanoidPylonHalf = 6
+let humanoidPylonHeight = 32
+let humanoidDeckHeights = [10, 20, 30]
+
+prototypes {
+  prototype "humanoid-shaft" {
+    document {
+      name: "humanoid-shaft"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      for (sx, i) in [-1, 1] {
+        for (sz, j) in [-1, 1] {
+          shape Cylinder $"pylon-{i}-{j}" {
+            material: humanoidDark
+            position [(sx * humanoidPylonHalf), (humanoidPylonHeight / 2), (sz * humanoidPylonHalf)]
+            scale [0.5, (humanoidPylonHeight / 2), 0.5]
+          }
+        }
+      }
+      for (h, k) in humanoidDeckHeights {
+        shape Box $"deck-{k}" {
+          material: humanoidOrange
+          position [0, h, (0 - humanoidPylonHalf)]
+          scale [(humanoidPylonHalf - 0.5), 0.2, 1.5]
+        }
+      }
+    }
+  }
+  // Bands round the pylons every 5 m, a height scale to read while rising.
+  prototype "humanoid-shaft-bands" {
+    document {
+      name: "humanoid-shaft-bands"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      for (sx, i) in [-1, 1] {
+        for (sz, j) in [-1, 1] {
+          shape Box $"band-{i}-{j}" {
+            material: humanoidIvory
+            position [(sx * humanoidPylonHalf), 15, (sz * humanoidPylonHalf)]
+            scale [0.56, 0.05, 0.56]
+            domain [repeat(spacing: [1, 5, 1], start: [0, -3, 0], stop: [0, 3, 0])]
+          }
+        }
+      }
+    }
+  }
+  prototype "humanoid-shaft-labels" {
+    document {
+      floorLabels(
+        name: "humanoid-shaft-labels",
+        line: [0, 0.0075, humanoidPylonHalf],
+        half: 3,
+        runs: concat(
+          map(humanoidDeckHeights, h => floorText($"{h} m", [0, (h + 0.212), (0 - (humanoidPylonHalf + 0.6))], 1.1, 4.5)),
+          // Behind the start line, clear of where the body stands, so the overview camera reads it past the body.
+          [floorText("F: JETPACK\nON AND OFF", [0, 0.012, (humanoidPylonHalf + 2.2)], 0.7, 8)]
+        )
+      )
+    }
+  }
+}
+
+placements {
+  placement "humanoid-shaft" {
+    prototype: "humanoid-shaft"
+    position: humanoidShaftAt
+    solid
+  }
+  placement "humanoid-shaft-bands" {
+    prototype: "humanoid-shaft-bands"
+    position: humanoidShaftAt
+  }
+  placement "humanoid-shaft-labels" {
+    prototype: "humanoid-shaft-labels"
+    position: humanoidShaftAt
+  }
+}
+
+// ---- Camera: a corridor, a low ceiling and pillars ----
+
+// The origin is the corridor's mouth, 6 m north of its spawn point. The tight corridor is 2 m wide between walls 5 m
+// tall and 14 m long; the low-ceiling one is 3 m wide under a ceiling 2.4 m up (a suit stands 2.06 m tall) and 14 m
+// long; then open floor with a pillar 1.8 m across and 6 m tall, which the `camera-pillar` spawn point stands the body
+// in front of, and two slimmer ones to walk round. The chase camera sits 4.2 m behind the body by default.
+let humanoidCorridorAt = (humanoidStation("camera") + [0, 0, -6])
+
+prototypes {
+  prototype "humanoid-corridor" {
+    document {
+      name: "humanoid-corridor"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      for (side, i) in [-1, 1] {
+        shape Box $"tight-wall-{i}" {
+          material: humanoidStone
+          position [(side * 1.3), 2.5, -7]
+          scale [0.3, 2.5, 7]
+        }
+        shape Box $"low-wall-{i}" {
+          material: humanoidStone
+          position [(side * 1.8), 1.4, -21]
+          scale [0.3, 1.4, 7]
+        }
+      }
+      shape Box "ceiling" {
+        material: humanoidDark
+        position [0, 2.6, -21]
+        scale [2.1, 0.2, 7]
+      }
+      shape Cylinder "pillar" {
+        material: humanoidTeal
+        position [0, 3, -33]
+        scale [0.9, 3, 0.9]
+      }
+      shape Cylinder "post-west" {
+        material: humanoidOrange
+        position [-4, 2, -30]
+        scale [0.45, 2, 0.45]
+      }
+      shape Cylinder "post-east" {
+        material: humanoidOrange
+        position [4, 2, -37]
+        scale [0.45, 2, 0.45]
+      }
+    }
+  }
+  prototype "humanoid-corridor-labels" {
+    document {
+      floorLabels(
+        name: "humanoid-corridor-labels",
+        line: [0, 0.0075, 2.6],
+        half: 1,
+        runs: [
+          floorText("TIGHT\n2 m", [0, 0.012, -2], 0.5, 1.9)
+          floorText("LOW CEILING\n2.4 m", [0, 0.012, -16], 0.42, 3)
+          floorText("PILLARS", [0, 0.012, -28], 0.8, 3.5)
+        ]
+      )
+    }
+  }
+}
+
+placements {
+  placement "humanoid-corridor" {
+    prototype: "humanoid-corridor"
+    position: humanoidCorridorAt
+    solid
+  }
+  placement "humanoid-corridor-labels" {
+    prototype: "humanoid-corridor-labels"
+    position: humanoidCorridorAt
+  }
+}
+
+// ---- Suits: the character's four forms side by side ----
+
+// The station's origin is its spawn point. Four pads 4 m north of it, 4 m apart either side of it, one for each form
+// the character owns, each with a board of what it grants; behind them two plain ledges, 1.4 m and 2 m high, none
+// holdable: the unsuited form mantles the lower from a run, the mech and bell suits the lower from a run and the higher
+// from a jump, the scout suit both from a run (../../standard/avatar/default/contract.puck). The suit press (the pad's
+// right trigger with West, or `humanoid.suit`) steps the body through the forms where it stands.
+let humanoidSuitsAt = humanoidStation("suits")
+let humanoidSuitForms = [
+  { label: "HER BODY\nmantle 1.5 m\nclimb, swim", x: -6, material: humanoidStone }
+  { label: "MECH SUIT\nmantle 1.9 m\nair jump, dash\njetpack", x: -2, material: humanoidOrange }
+  { label: "SCOUT SUIT\nmantle 2.2 m\n6 m/s jump, dash\nquick climb", x: 2, material: humanoidTeal }
+  { label: "BELL SUIT\nmantle 1.9 m\nair jump, dash\ncentral jetpack", x: 6, material: humanoidOrange }
+]
+let humanoidSuitLedges = [1.4, 2]
+
+prototypes {
+  prototype "humanoid-suits" {
+    document {
+      name: "humanoid-suits"
+      schema: "puck.creation.v2"
+      palette: humanoidPalette
+      for (form, k) in humanoidSuitForms {
+        shape Box $"pad-{k}" {
+          material: form.material
+          position [form.x, 0.05, -4]
+          scale [0.8, 0.05, 0.8]
+        }
+      }
+      for (h, k) in humanoidSuitLedges {
+        shape Box $"ledge-{k}" {
+          material: humanoidStone
+          position [((k * 6) - 3), (h / 2), -10]
+          scale [2.6, (h / 2), 1.5]
+        }
+      }
+    }
+  }
+  prototype "humanoid-suits-boards" {
+    document {
+      name: "humanoid-suits-boards"
+      schema: "puck.creation.v2"
+      humanoidBoards(
+        boards: concat(
+          map(humanoidSuitForms, form => humanoidBoard(text: form.label, x: form.x, z: -5.2, y: 1.9, em: 0.26)),
+          map(humanoidSuitLedges, (h, k) => humanoidBoard(text: $"{h} m", x: ((k * 6) - 3), z: -12, y: (h + 0.9)))
+        )
+      )
+    }
+  }
+}
+
+placements {
+  placement "humanoid-suits" {
+    prototype: "humanoid-suits"
+    position: humanoidSuitsAt
+    solid
+  }
+  placement "humanoid-suits-boards" {
+    prototype: "humanoid-suits-boards"
+    position: humanoidSuitsAt
+  }
+}
+
+// ---- Motion: the studio `puck motion` judges the body on ----
+
+motionStudio(at: humanoidMotionAt)

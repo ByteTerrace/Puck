@@ -116,7 +116,7 @@ let treeStems = {
 let treeFungusEvery = 5
 let treeBurlCount = 7
 // The guard along every edge a body could fall from: one low rail of living branch `treeGuardHeight` over the walking
-// surface, about the Moth's hip, so the tree's silhouette reads before its rails. The spiral's rim takes one from its
+// surface, about the default character's hip, so the tree's silhouette reads before its rails. The spiral's rim takes one from its
 // third tread, leaving its foot open, to its last, except across each pad's opening.
 let treeGuardHeight = 0.75
 let treeGuardFrom = 2

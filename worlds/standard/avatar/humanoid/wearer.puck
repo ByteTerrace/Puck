@@ -1,0 +1,82 @@
+// The humanoid as a power suit's wearer (../../equipment/power-suit/chassis.puck's header lists a wearer's members):
+// its head as the suit's hood carries it, its blink, and the surfaces of its skin, hair and eyes on the suit's palette,
+// in the colours of its appearance (appearance.puck). It also holds what a form worn in a power suit takes from the
+// humanoid inside it: where the chase camera stands on it and where its worn screen mounts. A library: a world's power
+// suits wear the humanoid through `humanoidWearer`.
+import "../../styles"
+import "../../equipment/power-suit/chassis" { suitStyles, suitScreenSlots, suitWristMount }
+import "../../player/player"
+import "appearance"
+import "head"
+
+// Where the face stands in a power suit, and its scale: the head's pivot lands at `wearerHeadAt`, scaled by
+// `wearerHeadScale` (head.puck's `humanoidHead`; the unsuited form's own scale is unsuited.puck's `unsuitedHeadScale`).
+let wearerHeadScale = 0.74
+let wearerHeadAt = [0, 1.715, -0.172]
+
+// The chase camera's offsets on a form worn in a power suit: a waist pivot, close targets at the wearer's head (fade)
+// and just below it (cutaway, which keeps the suit solid), and a first-person eye in its face.
+let humanoidSuitCamera = {
+  pivot [0, 1, 0]
+  fadeClose [0, 1.72, 0]
+  cutawayClose [0, 1.54, 0]
+  eye [0, 1.72, 0.22]
+}
+
+// Where a power suit's worn screen (../../worn-screen.puck) mounts: the suit's own mount and glass slots (the chassis's
+// `suitWristMount`, on each forearm's gauntlet, and `suitScreenSlots`, palette slots 29 and 30). The screen's shape,
+// cover, glass, raise and camera focus are the worn-screen module's.
+let humanoidSuitWornScreen = wornScreenMount(mount: suitWristMount, screens: suitScreenSlots)
+
+// The head, as the power suit's hood carries it: the hood's bone and the palette slots its wearer's roles stand at.
+template humanoidWearerHead(parentName, slots) {
+  humanoidHead(
+    wearerHeadScale,
+    wearerHeadAt,
+    parentName,
+    slots.skin,
+    slots.lip,
+    slots.eyeWhite,
+    slots.iris,
+    slots.pupil,
+    slots.catchlight,
+    slots.hair
+  )
+}
+
+// The skin inside the hood: a softer cel look than the plates', its wrap and warm fill raised so the face reads lit
+// inside the hood, and the mouth and lash lines painted on it.
+function wearerSkin(styles) = {
+  color: "@skin"
+  styleSelect: styles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
+  roughness: 0.62
+  specular: 0.04
+  emissive: 0
+  coat: 0
+  wrap: 0.22
+  fill: "@skinShade"
+  paints: humanoidSkinPaints(wearerHeadScale)
+}
+
+// The wearer a power suit takes: the head, the blink and the surfaces of the skin, hair and eyes in `appearance`'s
+// colours, shaded plain or with the cel look by the row `styleState` names (`"state.<row>"`), with the kinds its worn
+// screen lists (`screenKinds`, null for a suit with no worn screens) and the moves its rig plays (`moves`:
+// `mantleSeconds`, `turnSeconds`, `footLift`).
+function humanoidWearer(appearance, styleState, screenKinds, moves) = let styles = suitStyles(styleState) in
+{
+  head: humanoidWearerHead
+  colors: humanoidAppearanceColours(appearance)
+  frames [humanoidBlinkFrame(wearerHeadAt, wearerHeadScale)]
+  styleState: styleState
+  screenKinds: screenKinds
+  moves: moves
+  palette {
+    skin: wearerSkin(styles)
+    hair: humanoidHairSurface with { styleSelect: styles }
+    eyeWhite: humanoidEyeWhiteSurface with { paints: humanoidLidPaints(wearerHeadScale) }
+    lip { color: "@lip", styleSelect: styles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
+    iris { color: "@iris", styleSelect: styles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
+    pupil { color: "@pupil", styleSelect: styles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
+    catchlight { color: "@catchlight", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
+  }
+}

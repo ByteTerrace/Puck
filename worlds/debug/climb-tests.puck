@@ -1,4 +1,4 @@
-// The Moth's climbing on two walls of her studio, with her own kit and bindings. The east wall is a thin holdable face
+// The default character's climbing on two walls of its studio, with its own kit and bindings. The east wall is a thin holdable face
 // 6 m tall in front of a plain block whose top is ordinary floor, so the top is a mantle onto ground no hold can take.
 // The west wall is 30 m tall, more than one wheel of stamina climbs. Both face along X, which a camera-framed walker
 // reads as her strafe axis, so each climb also proves the command is laid onto the face. She is posed facing the wall

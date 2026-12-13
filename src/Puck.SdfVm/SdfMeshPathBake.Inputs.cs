@@ -94,7 +94,7 @@ public sealed partial class SdfMeshPathBake {
             if ((group.Successor is { } successor) && Holds(geometry: successor.Geometry, sampled: sampled, transforms: transforms)) { continue; }
             // A moving operand is planned for once it stands still, not at every step it passes through: each step snaps
             // to a geometry no store holds, so following a cutter through a blink or a swap baked a new mesh every few
-            // frames on the GPU, beside the frame. The settled poses repeat (an eye open or closed, a suit at rest), so
+            // frames on the GPU, beside the frame. The settled poses repeat (an eye open or closed, a form at rest), so
             // they are baked once and then answered by the store. The mesh drawn meanwhile shows the cut where the operand
             // last settled.
             if (!resampled && geometry.ReadsOperands && !OperandsSettled(group: group, transforms: transforms)) { continue; }

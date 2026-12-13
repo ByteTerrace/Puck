@@ -1,6 +1,7 @@
 // The debug world set's suit switch. The player module (../standard/player/player.puck) steps a standing player's body to
-// the next form its avatar owns on each `suit` press: for the Moth, her mech suit, the scout suit and her own body in
-// turn (avatars/moth/contract.puck), the kit and look following the body's `suit` register on the same tick, so a saved
-// world keeps them and a crossing carries them. No key is bound to it: `body.press suit` from the console presses it. A
-// press in the air does nothing unless it is still held when she lands.
+// the next form its avatar owns on each `suit` press: for the default character, its mech suit, the scout suit, the bell
+// suit and its unsuited form in turn (../standard/avatar/default/contract.puck), the kit and look following the body's
+// `suit` register on the same tick, so a saved world keeps them and a crossing carries them. No key is bound to it:
+// `body.press suit` from the console presses it. A press in the air does nothing unless it is still held when the body
+// lands.
 import "../standard/inputs"

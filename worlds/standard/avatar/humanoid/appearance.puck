@@ -1,0 +1,37 @@
+// The humanoid's appearance: the colours of its skin, hair and eyes, the part of an avatar a character creator edits
+// that is colour alone. A library: it hands its importers values and emits no document.
+//
+// Every humanoid creation declares its appearance as named colours, one for each role below, and its head, skin and
+// eye surfaces name the roles (`@skin`, `@hair` and so on), never a colour: the unsuited form (unsuited.puck) and every
+// power suit's wearer (wearer.puck) alike, so one appearance colours both and an attachment of colours alone redefines
+// it on any of them at runtime without baking.
+
+// The appearance's colour roles, in the order a creation declares them:
+//
+//   skin         the skin
+//   skinShade    the warm fill the skin's shaded side takes
+//   lip          the mouth and the nostrils
+//   hair         the hair, brows, lids and lashes
+//   eyeWhite     the eyes' whites
+//   iris         the irises
+//   pupil        the pupils
+//   catchlight   the eyes' catchlights, which glow
+let humanoidAppearanceRoles = ["skin", "skinShade", "lip", "hair", "eyeWhite", "iris", "pupil", "catchlight"]
+
+// The standard's appearance: warm brown skin, black hair and brown eyes.
+let defaultAppearance = {
+  skin: "#A45E37"
+  skinShade: "#663621"
+  lip: "#754137"
+  hair: "#171210"
+  eyeWhite: "#EEE3D6"
+  iris: "#89481D"
+  pupil: "#110D13"
+  catchlight: "#FFF8EF"
+}
+
+// An appearance as a creation's named colours, one for each role.
+function humanoidAppearanceColours(appearance) = map(
+  humanoidAppearanceRoles,
+  role => { name: role, color: appearance[role] }
+)

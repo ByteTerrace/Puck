@@ -1,27 +1,28 @@
-// The Moth as a player: the standard player module (../standard/player/player.puck) wearing her (avatars/moth/), born in
-// her mech suit. Every world of the set that seats her imports this document: the labs' stage (labs/stage.puck), and so
-// the labs and the debug world built on it, and the gallery roots and the tree's lab, built on the set itself (set.puck),
-// which seats no one. It authors nothing of its own: the kits, the suit switch, the chase camera, the play layout, the
-// menu and the companion roster are the module's, read from her contract and the kinds passed here; her looks and rig
-// are her avatar document's. The suit switch is suit.puck's.
+// The gallery's player: the standard player module (../standard/player/player.puck) wearing the standard's default
+// character (../standard/avatar/default/character.puck), born in its mech suit. Every world of the set that seats a
+// player imports this document: the labs' stage (labs/stage.puck), and so the labs and the debug world built on it, and
+// the gallery roots and the tree's lab, built on the set itself (set.puck), which seats no one. It authors nothing of its
+// own: the kits, the suit switch, the chase camera, the play layout, the menu and the companion roster are the module's,
+// read from the character's forms and the kinds passed here; its looks and rig are the humanoid kit's
+// (../standard/avatar/humanoid/humanoid.puck). The suit switch is suit.puck's.
 import "../standard/inputs"
 import "../standard/player/player"
 import "../standard/player/actions"
 import "../standard/worn-screen"
 import "../standard/companions/kinds"
-import "avatars/moth/moth"
+import "../standard/avatar/default/character"
 
-// While her menu is open the camera focuses in on her worn screen, fully when she stands and a little as she moves.
-// Her menu, on a screen worn on her forearm, and the companions she keeps in its roster: the standard's kinds, and
-// every character of the set starts with both.
-player(avatar: mothAvatar, rig: "moth-camera", focus: wornScreenFocus(), companions: companionKinds, granted: [1, 2])
+// While the menu is open the camera focuses in on the worn screen, fully when the body stands and a little as it moves.
+// The menu, on a screen worn on the forearm, and the companions kept in its roster: the standard's kinds, and every
+// character of the set starts with both.
+player(avatar: defaultAvatar, focus: wornScreenFocus(), companions: companionKinds, granted: [1, 2])
 companionKindCreations()
 
 // What an importer binds: the worn screen's raise, which the player's camera focus reads (`wornScreenFocus`).
 exports {
   bindings [menuRaiseLeft, menuRaiseRight]
-  reads [pilotHold]
-  actions [pilotHold]
+  reads [holdingHandheld]
+  actions [holdingHandheld]
 }
 
 // The climb's stamina wheel, low on the view while it is not full.

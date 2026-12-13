@@ -75,7 +75,7 @@ bodies {
   seatSpawns [hero]
 }
 
-// What a seat may press: the Moth's movement and forms, the context button that engages the panel and the tap that
+// What a seat may press: the default character's movement and forms, the context button that engages the panel and the tap that
 // presses its glass, and the terminal's own channels while engaged.
 inputModes {
   global: concat(movementChannels, ["interact", "tap", "scroll", "jump", "rise", "flight", "dash", "suit", "noclip"])

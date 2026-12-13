@@ -21,7 +21,7 @@
 //                  booting this world starts; once world-linking opens in the next architecture pass, passing the lab entries below as
 //                  `portalLibrary` / `portalWiring` to `galleryStand` wires the labs into level 3's portal library and
 //                  panels without modifying `worlds/gallery/`:
-//                    labs/moth, labs/shapes, labs/climbing, labs/light, labs/lights, labs/lens, labs/cinematic,
+//                    labs/humanoid, labs/shapes, labs/climbing, labs/light, labs/lights, labs/lens, labs/cinematic,
 //                    labs/camera-operator, labs/companion, labs/menu, labs/rules, labs/surface, labs/physics,
 //                    labs/board-games, labs/portals, labs/avatars, labs/custody, labs/tunnel, labs/tree,
 //                    labs/formation, labs/loadout, labs/seating, labs/odds, labs/chance, labs/scatter

@@ -1,33 +1,35 @@
-// The Moth's own head: face, eyes, brows, nose, scalp and swept fringe, one model for the suited Moth and the pilot
-// inside the suit. A creation imports this library and calls mothHead(...) inside its document, after the shape the
-// head turns with.
+// The humanoid's head: face, eyes, brows, nose, scalp and swept fringe, one model for the unsuited form and for the
+// wearer inside a power suit. A creation imports this library and calls humanoidHead(...) inside its document, after
+// the shape the head turns with.
 //
-// Every coordinate below is in the suit's rest frame, the creation's own (+X her right, -Z the way she faces), about
-// mothHeadPivot (her face's front at eye level), and the template places the head with `at` (where that pivot lands)
-// and scales it uniformly by `s` about it: every position, extent, curve, sweep radius and blend radius scales by `s`;
-// rotations do not. s = 1 is the chibi head the first Moth wore; 0.68 is her real head, about 0.26 m from crown to chin.
+// Every coordinate below is in the power suit's rest frame, the creation's own (+X the avatar's right, -Z the way it
+// faces), about humanoidHeadPivot (the face's front at eye level), and the template places the head with `at` (where
+// that pivot lands) and scales it uniformly by `s` about it: every position, extent, curve, sweep radius and blend
+// radius scales by `s`; rotations do not. s = 1 is a chibi head; 0.68 is a real head, about 0.26 m from crown to chin.
 //
 // The palette differs between creations, so the slots are parameters: skin, the nostrils' darker lip, eye whites, iris,
 // pupil, catchlight and hair. A creation also places the head's paints in its own palette (the mouth on "face" and the
-// closed lids' lash lines, `mothBlinkPaints`, on its skin; the upper lids and lashes on "eye-left" and "eye-right",
-// `mothLidPaints`), scaled by the same `s`, and its blink frame from mothBlinkPose.
-import "../../../standard/mirror"
+// closed lids' lash lines, `humanoidBlinkPaints`, on its skin; the upper lids and lashes on "eye-left" and "eye-right",
+// `humanoidLidPaints`), scaled by the same `s`, and its blink frame from humanoidBlinkPose. The surfaces and paints
+// here name the appearance's colour roles (appearance.puck: `@hair`, `@lip`, `@eyeWhite`), so the creation wearing the
+// head declares its appearance's colours and an appearance attachment recolours them.
+import "../../mirror"
 
-let mothHeadPivot = [0, 1.745, -0.2]
-let mothHeadSoftness = 2.1
-let mothHairSurface = { color: "#171210", roughness: 0.45, specular: 0.065, sheen: 0.16 }
-let mothEyeWhiteSurface = { color: "#EEE3D6", roughness: 0.32, specular: 0.025 }
+let humanoidHeadPivot = [0, 1.745, -0.2]
+let humanoidHeadSoftness = 2.1
+let humanoidHairSurface = { color: "@hair", roughness: 0.45, specular: 0.065, sheen: 0.16 }
+let humanoidEyeWhiteSurface = { color: "@eyeWhite", roughness: 0.32, specular: 0.025 }
 
-// Where the head point `v` stands on a creation whose head stands at `at`, scaled by `s` about mothHeadPivot.
-function mothHeadPoint(at, s, v) = at + (v - mothHeadPivot) * s
+// Where the head point `v` stands on a creation whose head stands at `at`, scaled by `s` about humanoidHeadPivot.
+function humanoidHeadPoint(at, s, v) = at + (v - humanoidHeadPivot) * s
 
 // The blink frame's poses in the head's unscaled frame, [id, x, y, z, yaw]: each closed lid forward over its eye, each
 // open eye's iris, pupil, catchlights, lids and lash back inside the face, each keeping the yaw of its own pose (a half
-// turn, but none for a sweep). A creation places each at its own head (mothHeadPoint). The white and the almond opening
-// it is clipped to stay where they are, under the closed lid, which stands proud of the white across the whole opening:
-// a frame gives every shape it poses a slot of its own, and an opening on another slot from its white is a cutter that
-// re-meshes the eye whenever the two move apart (each blink, and each piece flying off in a suit swap).
-let mothBlinkPose = [
+// turn, but none for a sweep). A creation places each at its own head (humanoidHeadPoint). The white and the almond
+// opening it is clipped to stay where they are, under the closed lid, which stands proud of the white across the whole
+// opening: a frame gives every shape it poses a slot of its own, and an opening on another slot from its white is a
+// cutter that re-meshes the eye whenever the two move apart (each blink, and each piece flying off in a suit swap).
+let humanoidBlinkPose = [
   [284, -0.07656, 1.74842, -0.215, 180]
   [43, -0.07456, 1.74842, -0.11045, 180]
   [44, -0.07456, 1.74842, -0.11545, 180]
@@ -46,15 +48,15 @@ let mothBlinkPose = [
   [65, 0.11656, 1.76542, -0.09945, 0]
 ]
 
-// The blink frame of a creation whose head stands at `at` scaled by `s`: each closed lid seated over its eye and the open
-// eye's pieces parked behind the face.
-function mothBlinkFrame(at, s) = {
+// The blink frame of a creation whose head stands at `at` scaled by `s`: each closed lid seated over its eye and the
+// open eye's pieces parked behind the face.
+function humanoidBlinkFrame(at, s) = {
   name: "blink"
   transforms: map(
-    mothBlinkPose,
+    humanoidBlinkPose,
     row => {
       id: row[0]
-      position: mothHeadPoint(at, s, [row[1], row[2], row[3]])
+      position: humanoidHeadPoint(at, s, [row[1], row[2], row[3]])
       rotation: rotate([0, 1, 0], row[4])
     }
   )
@@ -62,8 +64,8 @@ function mothBlinkFrame(at, s) = {
 
 // The paints on an eye white where each eye's upper lid and lash meet it, in the eye's own frame and scaled by `s`:
 // their curves are half a millimetre wider than the tubes, so the white under a tube's edge reads as the tube rather
-// than two meshes trading pixels. The eyes are `eye-left` and `eye-right` (`mothEye`).
-function mothLidPaints(s) = flatMap(
+// than two meshes trading pixels. The eyes are `eye-left` and `eye-right` (`humanoidEye`).
+function humanoidLidPaints(s) = flatMap(
   [["left", 0], ["right", 1]],
   eye => [
     {
@@ -76,7 +78,7 @@ function mothLidPaints(s) = flatMap(
         radiusStart: 0.0045 * s
         radiusEnd: 0.0045 * s
       }
-      color: "#171210"
+      color: "@hair"
     }
     {
       parent: $"eye-{eye[0]}"
@@ -88,18 +90,18 @@ function mothLidPaints(s) = flatMap(
         radiusStart: 0.0035 * s
         radiusEnd: 0.0035 * s
       }
-      color: "#171210"
+      color: "@hair"
     }
   ]
 )
 
 // One lock of hair: a tapering sweep from its root on the crown or temple, laid over the scalp and face and smoothly
-// joined to the scalp's group, so the hair reads as one swept mass. `a` is the root in the head's unscaled frame, `b` and
-// `c` the sweep's control and end points relative to it.
-template mothHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, parentName, hair) {
+// joined to the scalp's group, so the hair reads as one swept mass. `a` is the root in the head's unscaled frame, `b`
+// and `c` the sweep's control and end points relative to it.
+template humanoidHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, parentName, hair) {
   shape Sweep $"{name}" {
     id: id
-    position: mothHeadPoint(at, s, a)
+    position: humanoidHeadPoint(at, s, a)
     material: hair
     blend: "SmoothUnion"
     smooth: 0.018 * s
@@ -116,11 +118,11 @@ template mothHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, parentNa
 }
 
 // One eye: a carved socket in the face, a white clipped to an almond opening, iris, pupil, two catchlights, the lids,
-// a lash flick and the brow. `side` is 1 for her right (+X) and -1 for her left.
-template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, iris, pupil, glint, hair) {
+// a lash flick and the brow. `side` is 1 for the head's right (+X) and -1 for its left.
+template humanoidEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, iris, pupil, glint, hair) {
   shape Prism $"socket-{name}" {
     id: baseId
-    position: mothHeadPoint(at, s, [side * 0.07656, 1.74842, -0.20745])
+    position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.20745])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.049, 0.034, 0.06] * s
     material: skin
@@ -135,18 +137,18 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
 
   shape Superellipsoid $"eye-{name}" {
     id: baseId + 1
-    position: mothHeadPoint(at, s, [side * 0.07656, 1.74842, -0.18945])
+    position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.18945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.06, 0.058, 0.044] * s
     material: white
     group: eyeGroup
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Prism $"eyeOpening-{name}" {
     id: baseId + 2
-    position: mothHeadPoint(at, s, [side * 0.07656, 1.74842, -0.18945])
+    position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.18945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.048, 0.033, 0.065] * s
     material: white
@@ -160,47 +162,47 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
 
   shape Superellipsoid $"iris-{name}" {
     id: baseId + 3
-    position: mothHeadPoint(at, s, [side * 0.07456, 1.74842, -0.2285])
+    position: humanoidHeadPoint(at, s, [side * 0.07456, 1.74842, -0.2285])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0245, 0.029, 0.009] * s
     material: iris
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid $"pupil-{name}" {
     id: baseId + 4
-    position: mothHeadPoint(at, s, [side * 0.07456, 1.74842, -0.23545])
+    position: humanoidHeadPoint(at, s, [side * 0.07456, 1.74842, -0.23545])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0105, 0.016, 0.004] * s
     material: pupil
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid $"catchlight-{name}" {
     id: baseId + 5
-    position: mothHeadPoint(at, s, [side * 0.06856, 1.76042, -0.23945])
+    position: humanoidHeadPoint(at, s, [side * 0.06856, 1.76042, -0.23945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0044, 0.0052, 0.002] * s
     material: glint
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid $"catchlightSmall-{name}" {
     id: baseId + 6
-    position: mothHeadPoint(at, s, [side * 0.08556, 1.73642, -0.23745])
+    position: humanoidHeadPoint(at, s, [side * 0.08556, 1.73642, -0.23745])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0018, 0.0022, 0.0015] * s
     material: glint
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Sweep $"upperLid-{name}" {
     id: baseId + 7
-    position: mothHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
+    position: humanoidHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
     material: hair
     parent: parentName
     curve {
@@ -214,7 +216,7 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
 
   shape Sweep $"lowerLid-{name}" {
     id: baseId + 8
-    position: mothHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
+    position: humanoidHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
     material: skin
     parent: parentName
     curve {
@@ -228,7 +230,7 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
 
   shape Sweep $"lash-{name}" {
     id: baseId + 9
-    position: mothHeadPoint(at, s, [side * 0.11656, 1.76542, -0.21945])
+    position: humanoidHeadPoint(at, s, [side * 0.11656, 1.76542, -0.21945])
     material: hair
     parent: parentName
     curve {
@@ -243,7 +245,7 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
   // Seat the inner cap into the skin while keeping the brow's arch and outer tip in place.
   shape Sweep $"brow-{name}" {
     id: baseId + 10
-    position: mothHeadPoint(at, s, [side * 0.02992, 1.8241, -0.21205])
+    position: humanoidHeadPoint(at, s, [side * 0.02992, 1.8241, -0.21205])
     material: hair
     group: 6
     parent: parentName
@@ -257,23 +259,23 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
   }
 }
 
-// The closed lid the blink frame seats over each eye: a skin cover parked behind the face at rest, its lash line a paint
-// (`mothBlinkPaints`).
-template mothBlinkLid(name, side, baseId, s, at, parentName, skin) {
+// The closed lid the blink frame seats over each eye: a skin cover parked behind the face at rest, its lash line a
+// paint (`humanoidBlinkPaints`).
+template humanoidBlinkLid(name, side, baseId, s, at, parentName, skin) {
   shape Superellipsoid $"blinkCover-{name}" {
     id: baseId
-    position: mothHeadPoint(at, s, [side * 0.07656, 1.74842, -0.09945])
+    position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.09945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.056, 0.04, 0.021] * s
     material: skin
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 }
 
 // The paints of a creation's skin slot: the mouth, a line where the face crosses a thin quadratic sweep laid on it in
 // the face's frame, and the closed lids' lash lines.
-function mothSkinPaints(s) = concat(
+function humanoidSkinPaints(s) = concat(
   [
     {
       parent: "face"
@@ -285,16 +287,16 @@ function mothSkinPaints(s) = concat(
         radiusStart: 0.0025 * s
         radiusEnd: 0.0025 * s
       }
-      color: "#754137"
+      color: "@lip"
     }
   ],
-  mothBlinkPaints(s)
+  humanoidBlinkPaints(s)
 )
 
 // The closed lids' lash lines, for a creation's skin slot: a dark curve across each blink cover's front, in the cover's
 // own frame and scaled by `s`, lying on its surface (its ends where the cover thins toward its rim, its middle at its
 // crown a little low), so the line rides the cover wherever the blink seats it.
-function mothBlinkPaints(s) = map(
+function humanoidBlinkPaints(s) = map(
   ["left", "right"],
   side => {
     parent: $"blinkCover-{side}"
@@ -306,27 +308,27 @@ function mothBlinkPaints(s) = map(
       radiusStart: 0.002 * s
       radiusEnd: 0.002 * s
     }
-    color: "#171210"
+    color: "@hair"
   }
 )
 
-// The whole head. Shape ids are the suited Moth's: face and features 32..50 and 56..66, scalp 76..78, the nose's wings
-// 79 and 80, the hair locks 81..84 and the blink lids 284 and 286; groups 6..9.
-template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair) {
+// The whole head. Shape ids are the power suit's head ids: face and features 32..50 and 56..66, scalp 76..78, the
+// nose's wings 79 and 80, the hair locks 81..84 and the blink lids 284 and 286; groups 6..9.
+template humanoidHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair) {
   shape Superellipsoid "face" {
     id: 32
-    position: mothHeadPoint(at, s, [0, 1.7405, -0.10575])
+    position: humanoidHeadPoint(at, s, [0, 1.7405, -0.10575])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.176, 0.165, 0.13275] * s
     material: skin
     group: 6
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid "neck" {
     id: 33
-    position: mothHeadPoint(at, s, [0, 1.5579, -0.05625])
+    position: humanoidHeadPoint(at, s, [0, 1.5579, -0.05625])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.07, 0.075, 0.055] * s
     material: skin
@@ -334,12 +336,12 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     smooth: 0.006 * s
     group: 6
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Box "jaw-1" {
     id: 34
-    position: mothHeadPoint(at, s, [0.227, 1.526, -0.1])
+    position: humanoidHeadPoint(at, s, [0.227, 1.526, -0.1])
     rotation [-0.2955202, 0.9553365, 0, 0]
     scale: [0.18, 0.11, 0.3] * s
     material: skin
@@ -351,7 +353,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
 
   shape Box "jaw1" {
     id: 35
-    position: mothHeadPoint(at, s, [-0.227, 1.526, -0.1])
+    position: humanoidHeadPoint(at, s, [-0.227, 1.526, -0.1])
     rotation [0.2955202, 0.9553365, 0, 0]
     scale: [0.18, 0.11, 0.3] * s
     material: skin
@@ -361,12 +363,12 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     parent: parentName
   }
 
-  // A soft bridge, a small rounded tip with its two wings and the nostrils, all in the face's group: each refines only its
-  // own box toward its own detail, where a group of its own would bake a few centimetres on a lattice of its own size,
-  // far finer than any view resolves.
+  // A soft bridge, a small rounded tip with its two wings and the nostrils, all in the face's group: each refines only
+  // its own box toward its own detail, where a group of its own would bake a few centimetres on a lattice of its own
+  // size, far finer than any view resolves.
   shape Sweep "noseBridge" {
     id: 36
-    position: mothHeadPoint(at, s, [0, 1.7295, -0.2275])
+    position: humanoidHeadPoint(at, s, [0, 1.7295, -0.2275])
     material: skin
     blend: "SmoothUnion"
     smooth: 0.02 * s
@@ -383,7 +385,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
 
   shape Superellipsoid "nose" {
     id: 37
-    position: mothHeadPoint(at, s, [0, 1.6915, -0.2415])
+    position: humanoidHeadPoint(at, s, [0, 1.6915, -0.2415])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.015, 0.0115, 0.013] * s
     material: skin
@@ -396,7 +398,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
 
   shape Superellipsoid "noseWing-left" {
     id: 79
-    position: mothHeadPoint(at, s, [-0.0115, 1.6855, -0.2355])
+    position: humanoidHeadPoint(at, s, [-0.0115, 1.6855, -0.2355])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0075, 0.007, 0.0075] * s
     material: skin
@@ -409,7 +411,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
 
   shape Superellipsoid "noseWing-right" {
     id: 80
-    position: mothHeadPoint(at, s, [0.0115, 1.6855, -0.2355])
+    position: humanoidHeadPoint(at, s, [0.0115, 1.6855, -0.2355])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0075, 0.007, 0.0075] * s
     material: skin
@@ -422,42 +424,42 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
 
   shape Superellipsoid "nostril-1" {
     id: 38
-    position: mothHeadPoint(at, s, [0.0085, 1.6805, -0.2425])
+    position: humanoidHeadPoint(at, s, [0.0085, 1.6805, -0.2425])
     scale: [0.0035, 0.0016, 0.0025] * s
     material: lip
     group: 6
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid "nostril1" {
     id: 39
-    position: mothHeadPoint(at, s, [-0.0085, 1.6805, -0.2425])
+    position: humanoidHeadPoint(at, s, [-0.0085, 1.6805, -0.2425])
     scale: [0.0035, 0.0016, 0.0025] * s
     material: lip
     group: 6
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
-  mothEye("left", -1, 40, 7, s, at, parentName, skin, white, iris, pupil, glint, hair)
-  mothEye("right", 1, 56, 8, s, at, parentName, skin, white, iris, pupil, glint, hair)
+  humanoidEye("left", -1, 40, 7, s, at, parentName, skin, white, iris, pupil, glint, hair)
+  humanoidEye("right", 1, 56, 8, s, at, parentName, skin, white, iris, pupil, glint, hair)
 
   shape Superellipsoid "scalp" {
     id: 76
-    position: mothHeadPoint(at, s, [0, 1.7735, -0.0855])
+    position: humanoidHeadPoint(at, s, [0, 1.7735, -0.0855])
     scale: [0.1958, 0.1892, 0.1575] * s
     material: hair
     group: 9
     parent: parentName
-    exponent: mothHeadSoftness
+    exponent: humanoidHeadSoftness
   }
 
-  // The hairline: the scalp cut away under her temples and in front of her crown, with rounded seams so its edge reads
+  // The hairline: the scalp cut away under the temples and in front of the crown, with rounded seams so its edge reads
   // as hair lying on the head rather than a sawn shell.
   shape Box "scalpBottom" {
     id: 77
-    position: mothHeadPoint(at, s, [0, 1.68, -0.25])
+    position: humanoidHeadPoint(at, s, [0, 1.68, -0.25])
     scale: [0.4, 0.141, 0.22] * s
     material: hair
     blend: "SmoothSubtraction"
@@ -468,7 +470,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
 
   shape Box "scalpFront" {
     id: 78
-    position: mothHeadPoint(at, s, [0, 1.88, -0.435])
+    position: humanoidHeadPoint(at, s, [0, 1.88, -0.435])
     scale: [0.4, 0.4, 0.24925] * s
     material: hair
     blend: "SmoothSubtraction"
@@ -477,10 +479,10 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     parent: parentName
   }
 
-  // The swept fringe: a thick lock from the parting on her left across her forehead to her right temple, a shorter one
-  // back to her left temple, and a lock down each side of her face in front of the ear, her left one to the jaw. Each
+  // The swept fringe: a thick lock from the parting on the left across the forehead to the right temple, a shorter one
+  // back to the left temple, and a lock down each side of the face in front of the ear, the left one to the jaw. Each
   // fringe lock roots inside the scalp, so it leaves the crown already lying flat and nothing stands up from it.
-  mothHairLock(
+  humanoidHairLock(
     "fringe-0",
     81,
     [-0.0028, 1.9201, -0.1111],
@@ -493,7 +495,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     parentName,
     hair
   )
-  mothHairLock(
+  humanoidHairLock(
     "fringe-1",
     82,
     [-0.0056, 1.9201, -0.1103],
@@ -506,7 +508,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     parentName,
     hair
   )
-  mothHairLock(
+  humanoidHairLock(
     "sideLock-left",
     83,
     [-0.1329, 1.8546, -0.1487],
@@ -519,7 +521,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     parentName,
     hair
   )
-  mothHairLock(
+  humanoidHairLock(
     "sideLock-right",
     84,
     [0.1205, 1.8474, -0.1486],
@@ -533,6 +535,6 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     hair
   )
 
-  mothBlinkLid("left", -1, 284, s, at, parentName, skin)
-  mothBlinkLid("right", 1, 286, s, at, parentName, skin)
+  humanoidBlinkLid("left", -1, 284, s, at, parentName, skin)
+  humanoidBlinkLid("right", 1, 286, s, at, parentName, skin)
 }

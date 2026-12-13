@@ -1,18 +1,20 @@
-// The fighting kit's lab: the standard's fighting kit (../../standard/fighting/) on two Moths on the labs' stage. Each
-// wears her mech suit as a fighter (`fighterForm`): her own actions, then the kit's light strike, heavy strike, evade,
-// grab, throw and guard, and a carry point to hold a grabbed fighter at. Everything a hit does is the standard's rules
-// (fighting.puck), read from the strike stage's meetings and the guard's press time; the lab authors none of its own.
+// The fighting kit's lab: the standard's fighting kit (../../standard/fighting/) on two bodies on the labs' stage. Each
+// wears the default character's mech suit as a fighter (`fighterForm`): its own actions, then the kit's light strike,
+// heavy strike, evade, grab, throw and guard, and a carry point to hold a grabbed fighter at. Everything a hit does is
+// the standard's rules (fighting.puck), read from the strike stage's meetings and the guard's press time; the lab
+// authors none of its own.
 //
-// Both seats fight on the standard's fight page (../../standard/contexts/fighting.puck's `fightingPlay`): J or the pad's
-// West the light strike, K or North the heavy, L or the right trigger the evade, U or East the grab and throw, I or the
-// left shoulder the guard, beside the on-foot page's movement; every move is also `body.press <channel>`. The tell: every
-// strike's windup runs on her own dash hook (`fightingActions(tell: "dashActive")`), the timer her rules ease into her
-// torso lean and back-pod burn (../../gallery/avatars/moth/moth.puck's `dashPose`, one eased cell per seat's body), over
-// the strike's own startup, so a strike reads on her body before it lands.
+// Both seats fight on the standard's fight page (../../standard/contexts/fighting.puck's `fightingPlay`): J or the
+// pad's West the light strike, K or North the heavy, L or the right trigger the evade, U or East the grab and throw, I
+// or the left shoulder the guard, beside the on-foot page's movement; every move is also `body.press <channel>`. The
+// tell: every strike's windup runs on the suit's own dash hook (`fightingActions(tell: "dashActive")`), the timer the
+// humanoid's rules ease into its torso lean and back-pod burn (../../standard/avatar/humanoid/humanoid.puck's
+// `dashPose`, one eased cell per seat's body), over the strike's own startup, so a strike reads on the body before it
+// lands.
 //
-// What to read: `body.where 0` (`strike=`, its clock and predicted `sweep=` box), `body.state 1` for the struck Moth's
-// `fightHealth`, `fightGrade` (0 hit, 1 block, 2 parry, 3 evaded), `fightGradeLead` (ticks from the guard's press to the
-// contact) and `fightTime` (her clock, held low in hitstop), and `carrying=`/`carriedBy=` in `body.where` (a rule's
+// What to read: `body.where 0` (`strike=`, its clock and predicted `sweep=` box), `body.state 1` for the struck body's
+// `fightHealth`, `fightGrade` (0 hit, 1 block, 2 parry, 3 evaded), `fightGradeLead` (ticks from the guard's press to
+// the contact) and `fightTime` (its clock, held low in hitstop), and `carrying=`/`carriedBy=` in `body.where` (a rule's
 // `carry(each, carrying|carriedBy)`) through a grab and a throw. Its `test` blocks are its proof:
 //
 //   puck test worlds/debug/labs/fighting-kit.puck --reproduce
@@ -28,11 +30,11 @@ import "../../standard/player/actions"
 import "../../standard/fighting/moves"
 import "../../standard/fighting/fighting"
 import "../../standard/contexts/fighting"
-import "../../gallery/avatars/moth/contract"
+import "../../standard/avatar/default/contract"
 
 metadata {
   title: "Fighting kit lab"
-  description: "Two Moths with the standard's fighting kit: strikes, an evade, a grab and throw, and a guard graded by press time."
+  description: "Two bodies in the default character's mech suit with the standard's fighting kit: strikes, an evade, a grab and throw, and a guard graded by press time."
 }
 
 bodies {
@@ -51,9 +53,9 @@ spawnPoints [
 
 fightingPlay()
 
-// Her mech suit as a fighter: the suit's own kit row (`walker`), its actions and the fighting moves, their windups on
-// her dash hook.
-playerKit(fighterForm(mothMechSuit, actions: fightingActions(tell: "dashActive")))
+// The mech suit as a fighter: the suit's own kit row (`walker`), its actions and the fighting moves, their windups on
+// its dash hook.
+playerKit(fighterForm(defaultMechSuit, actions: fightingActions(tell: "dashActive")))
 fighting()
 
 state {
@@ -83,10 +85,10 @@ rule "fighting-kit-record" {
   }
 }
 
-// Moth 0's light strike meets Moth 1 1.5 m ahead: her capsule's face stands 1.15 m out, which the jab's sphere reaches
+// Body 0's light strike meets body 1 1.5 m ahead: its capsule's face stands 1.15 m out, which the jab's sphere reaches
 // three quarters through its swing, 4.21 ticks after its press: a hit, 6 damage, and both clocks held in hitstop for
 // three ticks and then given back.
-test "a light strike meets the Moth ahead and hits" {
+test "a light strike meets the body ahead and hits" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0
@@ -107,9 +109,9 @@ test "a light strike meets the Moth ahead and hits" {
   }
 }
 
-// The heavy strike swings round from Moth 0's right through her front: Moth 1 stands 1.2 m ahead, and the turning
-// sphere meets her after its nine-tick windup, two ticks into its eased swing, 10.96 ticks after the press.
-test "a rotating heavy strike meets the Moth it sweeps through" {
+// The heavy strike swings round from body 0's right through its front: body 1 stands 1.2 m ahead, and the turning
+// sphere meets it after its nine-tick windup, two ticks into its eased swing, 10.96 ticks after the press.
+test "a rotating heavy strike meets the body it sweeps through" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0
@@ -127,9 +129,9 @@ test "a rotating heavy strike meets the Moth it sweeps through" {
   }
 }
 
-// Moth 1 stands 1.5 m ahead facing away: the jab meets her back and pushes her along Moth 0's facing (the push's heading
-// is the striker's), away from Moth 0, never along her own back towards the striker.
-test "a hit from behind pushes the Moth away from the striker" {
+// Body 1 stands 1.5 m ahead facing away: the jab meets its back and pushes it along body 0's facing (the push's heading
+// is the striker's), away from body 0, never along its own back towards the striker.
+test "a hit from behind pushes the body away from the striker" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0
@@ -145,7 +147,7 @@ test "a hit from behind pushes the Moth away from the striker" {
   }
 }
 
-// Moth 1 stands 1.8 m ahead, her face 1.45 m out, beyond the jab's 1.35 m: it passes short and meets nothing.
+// Body 1 stands 1.8 m ahead, its face 1.45 m out, beyond the jab's 1.35 m: it passes short and meets nothing.
 test "a light strike that falls short meets nothing" {
   when {
     ticks 10
@@ -162,7 +164,7 @@ test "a light strike that falls short meets nothing" {
   }
 }
 
-// Both Moths throw a light strike on the same tick: both meetings are taken before any rule writes, so they trade.
+// Both bodies throw a light strike on the same tick: both meetings are taken before any rule writes, so they trade.
 test "two light strikes on one tick trade" {
   when {
     ticks 10
@@ -182,8 +184,8 @@ test "two light strikes on one tick trade" {
   }
 }
 
-// Moth 1 evades on the jab's own tick: she steps back out of its reach, and its strike passes through the first fifth
-// of a second of her evade, so nothing lands.
+// Body 1 evades on the jab's own tick: it steps back out of the jab's reach, and the strike passes through the first
+// fifth of a second of its evade, so nothing lands.
 test "an evade on the strike's tick takes no damage" {
   when {
     ticks 10
@@ -200,9 +202,9 @@ test "an evade on the strike's tick takes no damage" {
   }
 }
 
-// Moth 1 guards on the keyboard (I) as Moth 0's jab comes in. The jab's contact stands 4.2139 ticks after its press's
+// Body 1 guards on the keyboard (I) as body 0's jab comes in. The jab's contact stands 4.2139 ticks after its press's
 // tick began; the guard's press lands in the next tick, so pressed 0.0075 s into it (0.225 of a tick) it leads the
-// contact by 2.989 ticks, inside the three-tick parry window: parried, no damage, and Moth 0 held in hitstop.
+// contact by 2.989 ticks, inside the three-tick parry window: parried, no damage, and body 0 held in hitstop.
 test "a guard pressed just inside the parry window parries" {
   when {
     ticks 10
@@ -223,8 +225,8 @@ test "a guard pressed just inside the parry window parries" {
   }
 }
 
-// The same guard pressed 0.0068 s into its tick (0.204 of a tick), seven ten-thousandths of a second sooner: it leads the
-// contact by 3.010 ticks, just outside the window, so the jab is blocked for a point of chip damage.
+// The same guard pressed 0.0068 s into its tick (0.204 of a tick), seven ten-thousandths of a second sooner: it leads
+// the contact by 3.010 ticks, just outside the window, so the jab is blocked for a point of chip damage.
 test "a guard pressed just outside the parry window blocks" {
   when {
     ticks 10
@@ -245,9 +247,9 @@ test "a guard pressed just outside the parry window blocks" {
   }
 }
 
-// Moth 0 grabs Moth 1, 0.9 m ahead: the grab's reach meets her, the rule picks her up (carryBody) and she rides the
-// carry point 0.7 m up and 0.95 m out, her own step suspended.
-test "a grab picks up the Moth it meets" {
+// Body 0 grabs body 1, 0.9 m ahead: the grab's reach meets it, the rule picks it up (carryBody) and it rides the
+// carry point 0.7 m up and 0.95 m out, its own step suspended.
+test "a grab picks up the body it meets" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0
@@ -267,8 +269,8 @@ test "a grab picks up the Moth it meets" {
 }
 
 // Then the throw: the same button with a fighter held, released and launched in one operation (releaseCarried), 7 m/s
-// forward and 4 m/s up, so she flies north and lands well clear.
-test "a grab then a throw releases and launches the Moth in one operation" {
+// forward and 4 m/s up, so it flies north and lands well clear.
+test "a grab then a throw releases and launches the body in one operation" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0

@@ -197,7 +197,7 @@
                 "default": null
               },
               "switches": {
-                "description": "The effects that replace Arrive and Leave for a switch with one particular look (a suit shed piece by piece when the next form is another suit, dissolved when it is the bare body), or null for none.",
+                "description": "The effects that replace Arrive and Leave for a switch with one particular look (one form shed piece by piece when the next is of its own family, dissolved when it is not), or null for none.",
                 "type": [
                   "array",
                   "null"

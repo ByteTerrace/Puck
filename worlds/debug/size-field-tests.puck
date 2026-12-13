@@ -4,7 +4,7 @@
 //
 //   the shrink zone    x 0, from z 0 (full size) to z -12 (`shrinkEnd`), reaching 3 m either side
 //   the grow zone      x 20, from z 0 to z -6, full size along its length: a body anywhere in it is asked to grow to one
-//   the canopy         a slab over the grow zone's first two metres, its underside 1 m up: half the Moth's height
+//   the canopy         a slab over the grow zone's first two metres, its underside 1 m up: half the mech suit's height
 //   the small box      x -8 .. -4, z -4 .. 0: `shrinkEnd` throughout, unless the body holds the `pass` register
 //   the stand          a terminal at (-6, 0, -2), inside the small box, that needs a size of at least a half
 //
@@ -36,7 +36,7 @@ sizeField(
 )
 
 terminalPlay(
-  terminals: [{ at [-6, 0, -2], camera: "moth-camera", spawn: "stand", needs [{ register: "size", atLeast: 0.5 }] }]
+  terminals: [{ at [-6, 0, -2], camera: "player-camera", spawn: "stand", needs [{ register: "size", atLeast: 0.5 }] }]
 )
 
 spawnPoints [
