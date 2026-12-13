@@ -85,6 +85,9 @@ public sealed partial class WorldPopulation {
     // A broadphase pair within its speculative margin: the correction's direction is the contact normal, and the depth
     // is the signed overlap (negative is a gap the step may close).
     private readonly record struct RigidPairHit(int Left, int Right, FixedVector3 Correction, FixedQ4816 Depth, FixedQ4816 Margin);
+    // The bits one volume's index takes in a compound pair's source id ((left << bits) | right): enough for every index
+    // under the volume cap, so no two volume pairs of one body pair share an id.
+    private static readonly int VolumeIndexBits = (System.Numerics.BitOperations.Log2(value: (uint)(Puck.World.WorldCollider.MaxVolumes - 1)) + 1);
 
     /// <summary>Describes the rigid solver's current census and last-tick work — the <c>world.budget</c> cost-sheet
     /// segment: rigid body count, resting and sleeping counts, the bodies, manifolds and contact points the last step
@@ -265,7 +268,7 @@ public sealed partial class WorldPopulation {
                         }
 
                         var volDepth = (volCorrection.Length - hit.Margin);
-                        var pairSourceId = ((va << 4) | vb);
+                        var pairSourceId = ((va << VolumeIndexBits) | vb);
                         var featureOffset = (pairSourceId << 6);
 
                         if (ownerIsA) {
