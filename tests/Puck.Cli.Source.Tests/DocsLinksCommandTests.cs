@@ -251,4 +251,48 @@ public sealed class DocsLinksCommandTests {
         Assert.Contains(expectedSubstring: "FAIL [plan-done]: docs/plans/active.md:9:", actualString: planOutput, comparisonType: StringComparison.Ordinal);
         Assert.DoesNotContain(expectedSubstring: "docs/plans/active.md:3:", actualString: planOutput, comparisonType: StringComparison.Ordinal);
     }
+    [Fact]
+    public void HtmlImageSourcesAreValidatedAndExternalOrCodeSpanImagesAreIgnored() {
+        using var directory = new TemporaryDirectory();
+
+        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(name: "docs/images/hero.png", text: "png");
+        directory.WriteText(
+            name: "docs/page.md",
+            text: """
+                <p align="center">
+                  <img src="images/hero.png#gh-dark-mode-only" width="100%"
+                       alt="Hero">
+                  <img src="https://example.com/remote.png" alt="Remote">
+                </p>
+
+                Inline code `<img src="images/not-a-citation.png">` is ignored.
+                """
+        );
+
+        var (passExit, passOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+            documents: ["docs/page.md"],
+            namedSubset: true,
+            repositoryRoot: directory.RootPath
+        ));
+
+        Assert.True(condition: (passExit == 0), userMessage: passOutput);
+
+        directory.WriteText(
+            name: "docs/page.md",
+            text: """
+                <img src="images/deleted.jpg" width="100%"
+                     alt="Missing">
+                """
+        );
+
+        var (failExit, failOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+            documents: ["docs/page.md"],
+            namedSubset: true,
+            repositoryRoot: directory.RootPath
+        ));
+
+        Assert.Equal(expected: 1, actual: failExit);
+        Assert.Contains(expectedSubstring: "FAIL [link]: docs/page.md:1: link 'images/deleted.jpg' does not resolve", actualString: failOutput, comparisonType: StringComparison.Ordinal);
+    }
 }
