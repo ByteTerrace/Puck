@@ -83,6 +83,9 @@ public sealed partial class SdfMeshBakeClosure {
         "Puck.Hosting.Jobs.JobPool",
         "Puck.Hosting.Jobs.JobResult`1",
         "Puck.Hosting.Jobs.JobUnit",
+        "Puck.Hosting.Jobs.JobWorkers",
+        // The pool a bake no host composed runs on, which only sizes and starts the workers its stages run on.
+        "Puck.SdfVm.SdfMeshJobs",
         "Puck.Abstractions.Gpu.GpuRegion",
         "Puck.Abstractions.Gpu.GpuUploadRuns",
         // Memory accounting and storage: admission paces when a group holds its final lattice, never what it meshes, and a

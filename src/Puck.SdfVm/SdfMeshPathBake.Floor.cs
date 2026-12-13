@@ -121,7 +121,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // What the trace judge said of a kept floor (Group.FloorVerdict): its state, written by the judgement's job, and
     // whether the floor is declined as the frames see it, which only JudgeFloors sets, under the gate on the frame's
-    // thread, when the bake's channel hands it the judgement (DrainJobs, FloorJudgement.Install) and touches the groups for
+    // thread, when the bake's channel hands it the judgement (DrainJobs) and touches the groups for
     // it in the same step. Group.Trace, which the dresser's looks carry (FrameAccess.TraceOf), reads Declined alone, so a
     // verdict the judge gives mid-frame changes no look until a frame that touches the groups reading it: a look read
     // twice in one frame (a dress and its row checks) reads one trace.
@@ -224,20 +224,17 @@ public sealed partial class SdfMeshPathBake {
         finer.Release();
     }
 
-    // One floor's judgement on the pool (QueueJudgement): its bake's judging callback, run in one unit, and the verdict a
-    // declined floor hands the frame through the bake's channel (Install).
+    // One floor's judgement on the pool (QueueJudgement): its bake's judging callback, run in one unit, and the verdict
+    // whose refusal the bake's channel hands the frame (DrainJobs).
     [CodeIdentityBoundary]
     private sealed class FloorJudgement(Action judge, Action drop, TraceVerdict verdict) : BakeJob(kind: BakeJob.Kind.Judge) {
+        public TraceVerdict Verdict { get; } = verdict;
+
         protected override JobStep Run(JobUnit unit) {
             judge();
             return JobStep.Done;
         }
         protected override void Drop() => drop();
-        internal override bool Install() {
-            if (verdict.State != TraceVerdict.Refused) { return false; }
-            verdict.Declined = true;
-            return true;
-        }
     }
     // Whether a test holds of any piece of a mesh. A static test and its tables as an argument allocate no delegate or
     // closure per call, which a frame makes for every group it holds.

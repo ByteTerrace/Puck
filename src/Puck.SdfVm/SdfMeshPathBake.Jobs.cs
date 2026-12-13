@@ -207,9 +207,9 @@ public sealed partial class SdfMeshPathBake {
         owner?.Rerank();
     }
     // Takes what the bake's jobs settled into its channel since the frame before, at the frame's preparation: a floor
-    // judgement's declined verdict is installed (FloorJudgement.Install), and a job whose unit threw is reported and its
-    // cleanup run (BakeJob.Discard; nothing for a job that ran to its end). Answers whether a verdict declined a floor.
-    // Under the gate, on the frame's thread.
+    // judgement that refused its floor declines it as the frames see it (TraceVerdict.Declined), and a job whose unit
+    // threw is reported and its cleanup run (BakeJob.Discard; nothing for a job that ran to its end). Answers whether a
+    // verdict declined a floor. Under the gate, on the frame's thread.
     private bool DrainJobs() {
         if (Volatile.Read(location: ref m_jobResults) is not { } results) { return false; }
 
@@ -221,8 +221,12 @@ public sealed partial class SdfMeshPathBake {
         var declined = false;
 
         while (results.TryRead(result: out var result)) {
-            if (result.Fault is { } fault) { SdfMeshBakeReport.WorkFailed(exception: fault.SourceException); }
-            declined |= result.Job.Install();
+            if (result.Fault is { } fault) {
+                SdfMeshBakeReport.WorkFailed(exception: fault.SourceException);
+            } else if ((result.Job is FloorJudgement judgement) && (judgement.Verdict.State == TraceVerdict.Refused)) {
+                judgement.Verdict.Declined = true;
+                declined = true;
+            }
             result.Job.Discard();
         }
         return declined;
@@ -291,10 +295,6 @@ public sealed partial class SdfMeshPathBake {
         protected abstract JobStep Run(JobUnit unit);
         /// <summary>Releases what a job discarded before its end holds.</summary>
         protected abstract void Drop();
-        /// <summary>Installs what the job hands the frame, on the frame's thread under its bake's gate, as the channel
-        /// gives it back; answers whether it declined a floor (<see cref="FloorJudgement"/>).</summary>
-        /// <returns><see langword="true"/> when the job declined a floor.</returns>
-        internal virtual bool Install() => false;
         /// <summary>Ends a job that will not run to its end: releases what it holds, once; nothing for a job that ran to its
         /// end.</summary>
         internal void Discard() {
