@@ -583,6 +583,7 @@ public sealed partial class SdfWorldTables : IDisposable {
 
         m_dummyBuffer.Dispose();
         m_neutralLighting.Dispose();
+        m_tablePassBlock.Dispose();
         m_storageFiller.Dispose();
         m_sampledFiller.Dispose();
         m_glyphAtlasUpload?.DisposeCompleted();
