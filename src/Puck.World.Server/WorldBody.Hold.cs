@@ -170,7 +170,7 @@ public sealed partial class WorldBody {
         public int Count;
         public int Next;
         public IContactField? Field;
-        public ContactHoldableStamp Stamp;
+        public ContactStamp Stamp;
         public bool Stamped;
         // Whether a ResolveHold is in progress, the span an unstamped field's answers are kept for.
         public bool Live;
@@ -238,7 +238,8 @@ public sealed partial class WorldBody {
             girth: girth,
             grantedByOverride: out _,
             maxDistance: maxDistance,
-            origin: in origin
+            origin: in origin,
+            scratch: ContactScratch
         );
 
         if (keeps) {

@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.World.Protocol;
@@ -20,11 +21,11 @@ public sealed class GroundSnapLawTests {
             normal: ((crest && (position.Z <= FixedQ4816.Zero)) ? FixedVector3.UnitY
                 : new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.One, Z: FixedQ4816.FromDouble(value: (crest ? 0.25 : -0.25))).Normalize()))]);
         public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity,
-            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
+            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) =>
             Solver.Resolve(colliders: Ground(position: in position), dynamicColliders: FixedStaticColliderSet.Empty, position: ref position,
                 velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up);
         public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-            in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) =>
+            in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) =>
             Solver.TrySupportDistance(colliders: Ground(position: in position), descent: out descent, dynamicColliders: FixedStaticColliderSet.Empty,
                 orientation: in orientation, position: in position, reach: reach, up: in up, volumes: volumes);
     }

@@ -1,5 +1,6 @@
 using System.Numerics;
 
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.SignedDistance;
@@ -223,7 +224,7 @@ public sealed class CertifiedFieldContactLawTests {
         var velocity = FixedVector3.Zero;
 
         Assert.True(condition: provider.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: FixedVector3.Zero,
-            up: FixedVector3.UnitY, velocity: ref velocity, volumes: [body]).Unproved);
+            scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: [body]).Unproved);
 
         var solver = new FixedStaticContactSolver(ContactSkin: FixedQ4816.Zero, GroundedThreshold: Q(value: 0.7d), MaxIterations: 4);
 
@@ -270,7 +271,8 @@ public sealed class CertifiedFieldContactLawTests {
     // One swept move a snap runs, through the static solver over fixed colliders.
     private readonly struct StaticStep(FixedStaticContactSolver solver, FixedStaticCollider[] colliders, FixedBodyColliderVolume[] volumes) : IFixedContactStep {
         public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
-            FixedStepUp.TryAxisGround(field: new FixedStaticContactField(colliders: colliders, solver: solver), ground: out ground, reach: reach, start: in start, up: FixedVector3.UnitY);
+            FixedStepUp.TryAxisGround(field: new FixedStaticContactField(colliders: colliders, solver: solver), ground: out ground, reach: reach, scratch: ScratchContext.OfThread,
+                start: in start, up: FixedVector3.UnitY);
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) =>
             solver.TrySupportDistance(colliders: new(colliders: colliders), descent: out descent, dynamicColliders: FixedStaticColliderSet.Empty,
                 orientation: FixedQuaternion.Identity, position: in start, reach: reach, up: FixedVector3.UnitY, volumes: volumes);

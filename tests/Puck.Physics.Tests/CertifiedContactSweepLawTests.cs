@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics.Fields;
 using Puck.SignedDistance;
@@ -92,7 +93,7 @@ public sealed class CertifiedContactSweepLawTests {
         var up = FixedVector3.UnitY;
 
         if (delta.Length <= step) {
-            _ = solver.Resolve(orientation: FixedQuaternion.Identity, position: ref target, up: in up, velocity: ref velocity, volumes: volumes);
+            _ = solver.Resolve(orientation: FixedQuaternion.Identity, position: ref target, scratch: ScratchContext.OfThread, up: in up, velocity: ref velocity, volumes: volumes);
 
             return target;
         }
@@ -102,21 +103,21 @@ public sealed class CertifiedContactSweepLawTests {
         for (var index = 1; (index <= steps); index++) {
             var proposed = (previous + (delta * (FixedQ4816.FromInteger(value: index) / FixedQ4816.FromInteger(value: steps))));
             var candidate = proposed;
-            var resolution = solver.Resolve(orientation: FixedQuaternion.Identity, position: ref candidate, up: in up, velocity: ref velocity, volumes: volumes);
+            var resolution = solver.Resolve(orientation: FixedQuaternion.Identity, position: ref candidate, scratch: ScratchContext.OfThread, up: in up, velocity: ref velocity, volumes: volumes);
 
             if (resolution.Grounded || (resolution.ObstructionNormal != FixedVector3.Zero) || (candidate != proposed)) {
                 return candidate;
             }
         }
 
-        _ = solver.Resolve(orientation: FixedQuaternion.Identity, position: ref target, up: in up, velocity: ref velocity, volumes: volumes);
+        _ = solver.Resolve(orientation: FixedQuaternion.Identity, position: ref target, scratch: ScratchContext.OfThread, up: in up, velocity: ref velocity, volumes: volumes);
 
         return target;
     }
     private static FixedVector3 Sweep(FixedFieldContactSolver solver, FixedVector3 previous, FixedVector3 target, FixedBodyColliderVolume[]? volumes = null) {
         var velocity = (target - previous);
 
-        _ = solver.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref target, previousPosition: in previous, up: FixedVector3.UnitY, velocity: ref velocity, volumes: (volumes ?? Ball));
+        _ = solver.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref target, previousPosition: in previous, scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: (volumes ?? Ball));
 
         return target;
     }
@@ -250,7 +251,7 @@ public sealed class CertifiedContactSweepLawTests {
         var previous = Z(z: -10.0);
         var position = Z(z: -11.0);
         var velocity = Z(z: -60.0);
-        var resolution = Solver(evaluator: evaluator, work: work).ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: in previous, up: FixedVector3.UnitY, velocity: ref velocity, volumes: capsule);
+        var resolution = Solver(evaluator: evaluator, work: work).ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: in previous, scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: capsule);
 
         Assert.Equal(expected: ContactRefusal.OversizedCapsuleCore, actual: resolution.Refusal);
         Assert.Equal(actual: position, expected: previous);
@@ -334,7 +335,7 @@ public sealed class CertifiedContactSweepLawTests {
         var velocity = Z(z: -3.0);
         var before = StateHash(lattice: lattice, position: previous, velocity: velocity);
         var position = target;
-        var resolution = solver.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: in previous, up: FixedVector3.UnitY, velocity: ref velocity, volumes: body);
+        var resolution = solver.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: in previous, scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: body);
 
         Assert.Equal(expected: ContactRefusal.UnrepresentableSweep, actual: resolution.Refusal);
         Assert.Equal(expected: before, actual: StateHash(lattice: lattice, position: position, velocity: velocity));

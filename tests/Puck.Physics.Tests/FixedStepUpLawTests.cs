@@ -1,4 +1,5 @@
 using static Puck.Testing.FixedTestValues;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics.Tests;
@@ -29,7 +30,7 @@ public sealed class FixedStepUpLawTests {
         private static FixedStaticContactSolver Solver => new(ContactSkin: FixedQ4816.Zero, GroundedThreshold: GroundedThreshold, MaxIterations: 4);
 
         public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
-            FixedStepUp.TryAxisGround(field: m_field, ground: out ground, reach: reach, start: in start, up: FixedVector3.UnitY);
+            FixedStepUp.TryAxisGround(field: m_field, ground: out ground, reach: reach, scratch: ScratchContext.OfThread, start: in start, up: FixedVector3.UnitY);
 
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) =>
             Solver.TrySupportDistance(colliders: new(colliders: m_colliders), descent: out descent, dynamicColliders: FixedStaticColliderSet.Empty,

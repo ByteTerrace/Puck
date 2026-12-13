@@ -1,4 +1,5 @@
 using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Physics;
@@ -111,10 +112,17 @@ public sealed partial class WorldPopulation {
         }
     }
 
+    /// <summary>Gets the scratch context the population's serial work borrows from: the serial steps and the queries the
+    /// stepping thread asks between forks. The one thread that steps the population owns it, as a kit or rigid
+    /// partition owns its own, so no query on the tick's path borrows from a thread's context.</summary>
+    internal ScratchContext SerialScratch => m_serialWork.Scratch;
+
     // The scratch and statistics a producer run writes: a flock's candidates and neighbours, a sensed target's query
-    // results, and the flock and autonomy counts. One serves the serial steps and one each kit partition, so no two
-    // threads share one.
+    // results, the scratch context its contact and navigation queries borrow from, and the flock and autonomy counts.
+    // One serves the serial steps and one each kit partition, so no two threads share one.
     private sealed class ProducerWork(bool partitioned) {
+        // The context every query of the partition's bodies borrows from, retained from tick to tick (WorldBody.BindScratch).
+        public ScratchContext Scratch { get; } = new();
         public FixedSpatialNeighbor[] Neighbors = [];
         public FixedFlockNeighbor[] FlockNeighbors = [];
         public FixedSpatialNeighbor[] Sensed = [];
@@ -442,9 +450,11 @@ public sealed partial class WorldPopulation {
 
             // A sleeper the plan wakes reports to its population through the partition's log.
             player.BindStepLog(log: partition.Log);
+            player.BindScratch(scratch: partition.Work.Scratch);
             try {
                 planned = TryPlanAutonomy(contactFieldVersion: contactFieldVersion, entry: entry, index: index, player: player, step: out step, stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks, work: partition.Work);
             } finally {
+                player.BindScratch(scratch: null);
                 player.BindStepLog(log: null);
             }
             if (!planned) {
@@ -589,10 +599,16 @@ public sealed partial class WorldPopulation {
             var index = partition.Bodies[at];
             var entry = m_entries[index];
             var body = entry.Body!;
+            bool ran;
 
-            var ran = StageProducer(body: body, entry: entry, index: index, stepTicks: partition.Steps[at].SteeringTicks, work: partition.Work);
-
-            SeedSteering(entry: entry, motionPeriod: partition.Steps[at].MotionPeriod, player: body, steeringPeriod: partition.Steps[at].SteeringPeriod, work: partition.Work);
+            // A producer's queries borrow from its partition's context, whichever thread runs the partition.
+            body.BindScratch(scratch: partition.Work.Scratch);
+            try {
+                ran = StageProducer(body: body, entry: entry, index: index, stepTicks: partition.Steps[at].SteeringTicks, work: partition.Work);
+                SeedSteering(entry: entry, motionPeriod: partition.Steps[at].MotionPeriod, player: body, steeringPeriod: partition.Steps[at].SteeringPeriod, work: partition.Work);
+            } finally {
+                body.BindScratch(scratch: null);
+            }
             if (ran) { partition.Steered++; }
         }
     }
@@ -642,6 +658,7 @@ public sealed partial class WorldPopulation {
         var targets = ReadEffectTargets(entry: m_entries[index], selfIndex: index, self: body.FixedPosition);
 
         body.BindStepLog(log: (partition.Forked ? partition.Log : null));
+        body.BindScratch(scratch: partition.Work.Scratch);
         MovingBody = body;
         try {
             using (partition.Forked ? default : HoldPasses(index: index)) {
@@ -650,6 +667,7 @@ public sealed partial class WorldPopulation {
             }
         } finally {
             MovingBody = null;
+            body.BindScratch(scratch: null);
             body.BindStepLog(log: null);
         }
         RecordFlockMotion(body: body, work: partition.Work);

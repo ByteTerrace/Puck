@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics;
@@ -218,12 +219,13 @@ public static class FixedStepUp {
     /// <param name="up">The body's unit up axis.</param>
     /// <param name="reach">The greatest descent searched, in metres, positive.</param>
     /// <param name="ground">The ground found.</param>
+    /// <param name="scratch">The scratch the field's queries borrow from: the caller's.</param>
     /// <returns><see langword="true"/> when a walkable face lies under the axis within the reach, or an edge passes
     /// within the probe's reach of it (its ground is the edge's top, level, whatever the round of the probe met); a
     /// surface the field refuses or proves no support on is none.</returns>
-    public static bool TryAxisGround(IContactField field, in FixedVector3 start, in FixedVector3 up, FixedQ4816 reach, out FixedAxisGround ground) {
+    public static bool TryAxisGround(IContactField field, in FixedVector3 start, in FixedVector3 up, FixedQ4816 reach, out FixedAxisGround ground, ScratchContext scratch) {
         ground = default;
-        if (!TryProbe(field: field, back: in up, depth: out var depth, reach: reach, start: in start, support: out var support, grounded: out var grounded)) {
+        if (!TryProbe(field: field, back: in up, depth: out var depth, reach: reach, scratch: scratch, start: in start, support: out var support, grounded: out var grounded)) {
             return false;
         }
 
@@ -257,10 +259,11 @@ public static class FixedStepUp {
     /// <param name="reach">The greatest planar distance, in metres, from the nosing to the next.</param>
     /// <param name="next">Where a foot point stands level on the next nosing, on the line of travel through
     /// <paramref name="nosing"/>.</param>
+    /// <param name="scratch">The scratch the field's queries borrow from: the caller's.</param>
     /// <returns><see langword="true"/> when the flight goes on to a next nosing within the reach, its riser within half
     /// the expected one of it; <see langword="false"/> at a flight's top or foot, or where no tread lies beyond.</returns>
     public static bool TryNextNosing(IContactField field, in FixedVector3 nosing, in FixedVector3 heading, in FixedVector3 up, FixedQ4816 rise,
-        FixedQ4816 reach, out FixedVector3 next) {
+        FixedQ4816 reach, out FixedVector3 next, ScratchContext scratch) {
         next = default;
         var depth = FixedQ4816.Abs(value: rise);
         var half = (depth / FixedQ4816.FromInteger(value: 2L));
@@ -273,16 +276,16 @@ public static class FixedStepUp {
         FixedVector3 tread;
 
         if (rise > FixedQ4816.Zero) {
-            if (!TryFace(field: field, along: out along, heading: in heading, reach: reach, start: (nosing + (up * half)), toward: in heading)) {
+            if (!TryFace(field: field, along: out along, heading: in heading, reach: reach, scratch: scratch, start: (nosing + (up * half)), toward: in heading)) {
                 return false;
             }
             tread = (nosing + (heading * (along + StepTolerance)));
         } else {
             // The tread below running on to the reach has no next nosing within it.
-            if (TryAxisGround(field: field, ground: out _, reach: depth, start: ((nosing + (heading * reach)) - (up * half)), up: in up)) {
+            if (TryAxisGround(field: field, ground: out _, reach: depth, scratch: scratch, start: ((nosing + (heading * reach)) - (up * half)), up: in up)) {
                 return false;
             }
-            if (!TryFace(field: field, along: out var back, heading: in heading, reach: reach,
+            if (!TryFace(field: field, along: out var back, heading: in heading, reach: reach, scratch: scratch,
                 start: ((nosing + (heading * reach)) - (up * (depth + half))), toward: -heading)) {
                 return false;
             }
@@ -290,7 +293,7 @@ public static class FixedStepUp {
             tread = (nosing + (heading * (along - StepTolerance)));
         }
         if ((along <= StepTolerance) ||
-            !TryAxisGround(field: field, ground: out var top, reach: depth, start: (tread + (up * (rise + half))), up: in up)) {
+            !TryAxisGround(field: field, ground: out var top, reach: depth, scratch: scratch, start: (tread + (up * (rise + half))), up: in up)) {
             return false;
         }
         next = ((nosing + (heading * along)) + (up * FixedVector3.Dot(left: (top.Point - nosing), right: up)));
@@ -300,9 +303,9 @@ public static class FixedStepUp {
     // Casts a probe from start along toward to the first face it meets within reach: the signed distance along heading
     // from start at which the face's plane crosses the line of the cast.
     private static bool TryFace(IContactField field, in FixedVector3 start, in FixedVector3 toward, in FixedVector3 heading, FixedQ4816 reach,
-        out FixedQ4816 along) {
+        out FixedQ4816 along, ScratchContext scratch) {
         along = FixedQ4816.Zero;
-        if (!TryProbe(field: field, back: -toward, depth: out _, reach: reach, start: in start, support: out var face, grounded: out _)) {
+        if (!TryProbe(field: field, back: -toward, depth: out _, reach: reach, scratch: scratch, start: in start, support: out var face, grounded: out _)) {
             return false;
         }
 
@@ -319,20 +322,20 @@ public static class FixedStepUp {
     // distance, and resolves it where it meets a surface: the support it meets, read against back, and whether the
     // resolve grounds the probe on it.
     private static bool TryProbe(IContactField field, in FixedVector3 start, in FixedVector3 back, FixedQ4816 reach, out FixedQ4816 depth,
-        out ContactSupportWitness support, out bool grounded) {
+        out ContactSupportWitness support, out bool grounded, ScratchContext scratch) {
         support = default;
         grounded = false;
         ReadOnlySpan<FixedBodyColliderVolume> probe = [AxisProbe(up: in back)];
 
         if ((reach <= FixedQ4816.Zero) || !field.TrySupportDistance(descent: out depth, orientation: FixedQuaternion.Identity,
-            position: in start, reach: reach, up: in back, volumes: probe)) {
+            position: in start, reach: reach, scratch: scratch, up: in back, volumes: probe)) {
             depth = FixedQ4816.Zero;
             return false;
         }
 
         var touch = (start - (back * depth));
         var still = FixedVector3.Zero;
-        var met = field.Resolve(orientation: FixedQuaternion.Identity, position: ref touch, up: in back, velocity: ref still, volumes: probe);
+        var met = field.Resolve(orientation: FixedQuaternion.Identity, position: ref touch, scratch: scratch, up: in back, velocity: ref still, volumes: probe);
 
         if ((met.Refusal != ContactRefusal.None) || (met.Support is not { } found) ||
             (FixedVector3.Dot(left: found.Push.Normal, right: back) <= FixedQ4816.Zero)) {
@@ -450,10 +453,11 @@ public static class FixedStepUp {
     /// <param name="up">The body's unit up axis.</param>
     /// <param name="groundNormal">The unit normal of the walkable support the body rests on
     /// (<see cref="ContactResolution.GroundNormal"/>).</param>
+    /// <param name="scratch">The scratch the field's queries borrow from: the caller's.</param>
     /// <returns><see langword="true"/> when ground lies under the axis within the depth the support's plane allows;
     /// <see langword="false"/> when it does not, or the normal does not face up.</returns>
     public static bool Stands(IContactField field, in FixedVector3 position, in FixedQuaternion orientation,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, in FixedVector3 groundNormal) {
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, in FixedVector3 groundNormal, ScratchContext scratch) {
         var rise = FixedVector3.Dot(left: groundNormal, right: up);
 
         if (rise <= FixedQ4816.Zero) {
@@ -480,7 +484,7 @@ public static class FixedStepUp {
         ReadOnlySpan<FixedBodyColliderVolume> probe = [AxisProbe(up: in up)];
 
         return field.TrySupportDistance(descent: out _, orientation: FixedQuaternion.Identity, position: in position,
-            reach: depth, up: in up, volumes: probe);
+            reach: depth, scratch: scratch, up: in up, volumes: probe);
     }
 
     /// <summary>Tries the step-up for one blocked step.</summary>

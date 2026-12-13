@@ -1,4 +1,5 @@
 using Puck.World.Authoring;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.SignedDistance;
@@ -107,10 +108,6 @@ public sealed partial class WorldColliderSet : IContactField {
     // Whether each attached row moved at the latest refresh (AttachedRowMoved), read once a row.
     private readonly bool[] m_attachedRowMoved;
 
-    // The candidate list a ride's support search reads, one a thread: kit partitions search in parallel.
-    [ThreadStatic]
-    private static List<int>? RideScratch;
-
     // m_attachedSet less the live rows the sweep in progress leaves out (Excludes), with the holdable subset and its
     // grip overrides, rebuilt from the latest refresh whenever what is left out changes (RefreshExcluded).
     private readonly FixedStaticColliderSet m_excludedSet = new();
@@ -143,7 +140,7 @@ public sealed partial class WorldColliderSet : IContactField {
     private ulong[] m_passedSides;
     private readonly Stack<ulong[]> m_sideMasks = new();
     // Names the mask in m_passedSides among every mask this set has held, zero while it passes no row: equal names mean
-    // equal masks, so a holdable answer cast under one is given again only under the same one (TryHoldableStamp).
+    // equal masks, so an answer kept under one is given again only under the same one (TryHoldableStamp, TrySupportStamp).
     private ulong m_passedSidesName;
     private ulong m_sideMaskNames;
 
@@ -341,9 +338,11 @@ public sealed partial class WorldColliderSet : IContactField {
     private readonly List<int> m_movingHoldableRows = [];
     private readonly FixedStaticColliderSet m_movingHoldableSet = new();
 
-    // Advances wherever m_movingHoldableSet can change content: a refresh whose fold moved, and every restore. The static
-    // holdable set never changes, and what a probe leaves out is the stamp's mask (TryHoldableStamp).
-    private ulong m_holdableRevision;
+    // Advances wherever the attached and moving holdable sets can change content: a publish of new attached content
+    // (PublishAttached publishes both from one content generation, so the attached set changes content only where the
+    // holdable set does), a refresh whose fold moved, a scatter or space change, and every restore. The static sets never
+    // change, and what a query leaves out is the stamp's mask and sides (TryHoldableStamp, TrySupportStamp).
+    private ulong m_contentRevision;
     // The solid scatter placements, composed after the attached colliders by the queries that reach their cells.
     private WorldScatterContact? m_scatter;
     // Advances whenever the attached sets a query starts from may change content: every exclusion refresh, which follows
@@ -1188,7 +1187,7 @@ public sealed partial class WorldColliderSet : IContactField {
             if (changed.Any) {
                 m_attachedMoves.Fold(box: changed.Box);
                 AttachedRevision++;
-                m_holdableRevision++;
+                m_contentRevision++;
             }
         }
         RefreshSpaces(definition: definition);
@@ -1243,7 +1242,7 @@ public sealed partial class WorldColliderSet : IContactField {
             // The holdable set's content may differ even where no collider's geometry did (one row withdrawn and
             // another of the same pose resolved, with another grip), so every publish of it moves the holdable stamp:
             // a hold cached against the set before is never given against the set after.
-            m_holdableRevision++;
+            m_contentRevision++;
         }
     }
 
@@ -1519,7 +1518,7 @@ public sealed partial class WorldColliderSet : IContactField {
         if (m_refreshHash.Value != m_attachedHash) {
             m_attachedHash = m_refreshHash.Value;
             AttachedRevision++;
-            m_holdableRevision++;
+            m_contentRevision++;
         }
     }
 
@@ -1545,10 +1544,13 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <param name="turn">The carrier's rotation over the same refreshes, which a rider's heading turns by; identity
     /// for a carrier that did not turn, a net and a newly born solid.</param>
     /// <param name="stepTicks">The step's length, in engine ticks, over which a net's movement is read.</param>
+    /// <param name="scratch">The scratch the support search's candidate list is borrowed from: the rider's partition's,
+    /// or the stepping thread's.</param>
     /// <returns>Whether a moving support was found.</returns>
     public bool TryRideDisplacement(FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up,
         ReadOnlySpan<FixedBodyColliderVolume> volumes, ulong stepTicks, out FixedVector3 displacement, out int supportRow,
-        out FixedQuaternion turn) {
+        out FixedQuaternion turn, ScratchContext scratch) {
+        ArgumentNullException.ThrowIfNull(argument: scratch);
         displacement = FixedVector3.Zero;
         supportRow = -1;
         turn = FixedQuaternion.Identity;
@@ -1562,7 +1564,8 @@ public sealed partial class WorldColliderSet : IContactField {
         }
         // Only a collider whose bounds come within the skin of the body's can push it, so the rows whose bounds miss
         // are passed over whole.
-        var candidates = m_previousAttachedSet.Candidates(region: bounds, scratch: (RideScratch ??= []), skin: skin);
+        using var held = scratch.List<int>();
+        var candidates = m_previousAttachedSet.Candidates(region: bounds, scratch: held, skin: skin);
         var visits = (candidates.IsActive ? candidates.Indices.Length : m_previousAttachedColliders.Count);
 
         for (var visit = 0; (visit < visits); visit++) {
@@ -1650,16 +1653,17 @@ public sealed partial class WorldColliderSet : IContactField {
     // Every solve runs the static field's own query with the attached solids as its per-tick colliders: RefreshAttached
     // recomputes them once per tick, never here, since a solve runs once per body.
 
-    // The attached set a query starts from, with the scatter cells its bounds can reach composed after it.
-    private FixedStaticColliderSet QuerySetFor(in FixedAabb bounds) =>
-        (m_scatter?.Query(baseSet: QueryAttachedSet, baseVersion: m_dynamicVersion, bounds: in bounds)?.Set ?? QueryAttachedSet);
+    // The attached set a query starts from, with the scatter cells its bounds can reach composed after it: the
+    // composition the caller's scratch context keeps.
+    private FixedStaticColliderSet QuerySetFor(in FixedAabb bounds, ScratchContext scratch) =>
+        (m_scatter?.Query(baseSet: QueryAttachedSet, baseVersion: m_dynamicVersion, bounds: in bounds, scratch: scratch)?.Set ?? QueryAttachedSet);
     // The holdable subset a probe starts from, with the holdable scatter cells its bounds can reach, their grip overrides
     // parallel, and the composition that names each collider's identity (null when no cell was composed).
-    private FixedStaticColliderSet HoldableQuerySetFor(in FixedAabb bounds, out IReadOnlyList<bool> dynamicGripOverrides, out WorldScatterContact.Composed? composed) {
+    private FixedStaticColliderSet HoldableQuerySetFor(in FixedAabb bounds, ScratchContext scratch, out IReadOnlyList<bool> dynamicGripOverrides, out WorldScatterContact.Composed? composed) {
         var baseSet = (m_excluding ? m_excludedHoldableSet : m_movingHoldableSet);
         var baseGrips = (m_excluding ? m_excludedGripOverrides : m_movingGripOverrides);
 
-        composed = m_scatter?.Query(baseGrips: baseGrips, baseSet: baseSet, baseVersion: m_dynamicVersion, bounds: in bounds);
+        composed = m_scatter?.Query(baseGrips: baseGrips, baseSet: baseSet, baseVersion: m_dynamicVersion, bounds: in bounds, scratch: scratch);
         dynamicGripOverrides = ((composed is null) ? baseGrips : composed.Grips);
         return (composed?.Set ?? baseSet);
     }
@@ -1711,34 +1715,37 @@ public sealed partial class WorldColliderSet : IContactField {
     }
 
     /// <inheritdoc/>
-    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        ScratchContext scratch) {
         var dynamic = ((m_scatter is null)
             ? QueryAttachedSet
-            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: (m_solver.ContactSkin + FixedQ4816.One), position: in position, volumes: volumes)));
+            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: (m_solver.ContactSkin + FixedQ4816.One), position: in position, volumes: volumes), scratch: scratch));
 
-        return m_static.Resolve(dynamicColliders: dynamic, orientation: in orientation, position: ref position, up: in up, velocity: ref velocity, volumes: volumes);
+        return m_static.Resolve(dynamicColliders: dynamic, orientation: in orientation, position: ref position, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes);
     }
     /// <inheritdoc/>
     public int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
-        Span<FixedSurfaceContact> destination) {
+        Span<FixedSurfaceContact> destination, ScratchContext scratch) {
         var dynamic = ((m_scatter is null)
             ? QueryAttachedSet
-            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: margin)) + FixedQ4816.One), position: in position, volumes: new ReadOnlySpan<FixedBodyColliderVolume>(reference: in volume))));
+            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: margin)) + FixedQ4816.One), position: in position, volumes: new ReadOnlySpan<FixedBodyColliderVolume>(reference: in volume)),
+                scratch: scratch));
 
-        return m_static.CollectContacts(destination: destination, dynamicColliders: dynamic, margin: margin, orientation: in orientation, position: in position, volume: in volume);
+        return m_static.CollectContacts(destination: destination, dynamicColliders: dynamic, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume);
     }
     /// <inheritdoc/>
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, in FixedVector3 up) {
+        in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) {
         var dynamic = ((m_scatter is null)
             ? QueryAttachedSet
-            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: (m_solver.ContactSkin + FixedQ4816.One), position: in position, volumes: new ReadOnlySpan<FixedBodyColliderVolume>(reference: in volume))));
+            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: (m_solver.ContactSkin + FixedQ4816.One), position: in position, volumes: new ReadOnlySpan<FixedBodyColliderVolume>(reference: in volume)),
+                scratch: scratch));
 
         return m_static.SupportWitness(contacts: contacts, dynamicColliders: dynamic, orientation: in orientation, position: in position, up: in up, volume: in volume);
     }
     /// <inheritdoc/>
     public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity,
-        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
         var dynamic = QueryAttachedSet;
 
         if (m_scatter is not null) {
@@ -1746,21 +1753,22 @@ public sealed partial class WorldColliderSet : IContactField {
             var sweepBox = VolumesAabb(orientation: in orientation, padding: pad, position: in previousPosition, volumes: volumes)
                 .Enclose(other: VolumesAabb(orientation: in orientation, padding: pad, position: in position, volumes: volumes));
 
-            dynamic = QuerySetFor(bounds: in sweepBox);
+            dynamic = QuerySetFor(bounds: in sweepBox, scratch: scratch);
         }
 
         return m_static.ResolveSweep(dynamicColliders: dynamic, orientation: in orientation, position: ref position, previousPosition: in previousPosition,
-            up: in up, velocity: ref velocity, volumes: volumes);
+            scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes);
     }
     /// <inheritdoc/>
     public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
+        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
         var dynamic = ((m_scatter is null)
             ? QueryAttachedSet
-            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: reach)) + FixedQ4816.One), position: in position, volumes: volumes)));
+            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: reach)) + FixedQ4816.One), position: in position, volumes: volumes),
+                scratch: scratch));
 
         return m_static.TrySupportDistance(descent: out descent, dynamicColliders: dynamic, orientation: in orientation, position: in position,
-            reach: reach, up: in up, volumes: volumes);
+            reach: reach, scratch: scratch, up: in up, volumes: volumes);
     }
     /// <summary>Casts a ray to the first solid surface facing it among every static and moving collider, naming the
     /// placement whose solid a static surface is.</summary>
@@ -1770,14 +1778,16 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <param name="candidate">The surface the ray meets, or the default when it meets none.</param>
     /// <param name="placement">The id of the placement or screen whose static solid the surface is, or
     /// <see langword="null"/> for a moving solid's or none.</param>
+    /// <param name="scratch">The scratch the cast borrows from: the caller's.</param>
     /// <returns><see langword="true"/> when the ray meets a surface within <paramref name="maxDistance"/>.</returns>
-    public bool TrySurfaceAlong(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, out FixedSurfaceAttachCandidate candidate, out string? placement) {
+    public bool TrySurfaceAlong(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, out FixedSurfaceAttachCandidate candidate, out string? placement,
+        ScratchContext scratch) {
         var dirNorm = ((direction.LengthSquared > FixedQ4816.Zero) ? direction.Normalize() : FixedVector3.Zero);
         var end = (origin + (dirNorm * FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance)));
         var rayBox = new FixedAabb(Maximum: FixedVector3.Max(left: origin, right: end), Minimum: FixedVector3.Min(left: origin, right: end)).Grow(margin: FixedQ4816.One);
-        var dynamic = ((m_scatter is null) ? QueryAttachedSet : QuerySetFor(bounds: rayBox));
+        var dynamic = ((m_scatter is null) ? QueryAttachedSet : QuerySetFor(bounds: rayBox, scratch: scratch));
 
-        if (!m_static.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: dynamic, maxDistance: maxDistance, origin: in origin)) {
+        if (!m_static.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: dynamic, maxDistance: maxDistance, origin: in origin, scratch: scratch)) {
             placement = null;
             return false;
         }
@@ -1791,12 +1801,13 @@ public sealed partial class WorldColliderSet : IContactField {
     // A ray cast over the static and sampled moving holdable subsets: the first holdable surface the ray meets,
     // whatever angle it meets it at, as the field provider's march answers. A net row whose mesh opens wider than the
     // asking body's girth is passed over (OpeningFilter), so a body small enough to slip through a net never takes it.
-    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride) {
+    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride,
+        ScratchContext scratch) {
         var dirNorm = ((direction.LengthSquared > FixedQ4816.Zero) ? direction.Normalize() : FixedVector3.Zero);
         var end = (origin + (dirNorm * FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance)));
         var rayBox = new FixedAabb(Maximum: FixedVector3.Max(left: origin, right: end), Minimum: FixedVector3.Min(left: origin, right: end))
             .Grow(margin: (FixedQ4816.Max(x: FixedQ4816.Zero, y: girth) + FixedQ4816.One));
-        var dynamicSet = HoldableQuerySetFor(bounds: in rayBox, composed: out var composed, dynamicGripOverrides: out var dynamicGrips);
+        var dynamicSet = HoldableQuerySetFor(bounds: in rayBox, composed: out var composed, dynamicGripOverrides: out var dynamicGrips, scratch: scratch);
 
         if (!m_holdable.TryCast(
             candidate: out candidate,
@@ -1804,7 +1815,8 @@ public sealed partial class WorldColliderSet : IContactField {
             dynamicColliders: dynamicSet,
             filter: new OpeningFilter(Girth: girth, Openings: m_rowOpenings),
             maxDistance: maxDistance,
-            origin: in origin
+            origin: in origin,
+            scratch: scratch
         )) {
             candidate = default;
             grantedByOverride = false;
@@ -1821,15 +1833,27 @@ public sealed partial class WorldColliderSet : IContactField {
     }
     /// <inheritdoc/>
     /// <remarks>Declines during a ride sweep, whose left-out support no stamp names.</remarks>
-    public bool TryHoldableStamp(out ContactHoldableStamp stamp) {
-        stamp = new ContactHoldableStamp(Mask: m_heldPasses, Revision: m_holdableRevision, Sides: m_passedSidesName);
+    public bool TryHoldableStamp(out ContactStamp stamp) {
+        stamp = new ContactStamp(Mask: m_heldPasses, Revision: m_contentRevision, Sides: m_passedSidesName);
 
         return (m_rideExcludedRow < 0);
     }
     /// <inheritdoc/>
-    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate) {
+    /// <remarks>A support distance reads the static field, which never changes, the attached set less the rows the body
+    /// in progress leaves out, and the scatter cells near the query: the content revision moves with every change to
+    /// the attached content, every restore and every scatter override change, and the mask and sides name what is left
+    /// out. A scatter cell's lattice inputs are the population's contact-field version's, which a caller keys on beside
+    /// this stamp. Declines during a ride sweep, whose left-out support no stamp names.</remarks>
+    public bool TrySupportStamp(out ContactStamp stamp) {
+        stamp = new ContactStamp(Mask: m_heldPasses, Revision: m_contentRevision, Sides: m_passedSidesName);
+
+        return (m_rideExcludedRow < 0);
+    }
+    /// <inheritdoc/>
+    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate,
+        ScratchContext scratch) {
         var composed = m_scatter?.Query(baseSet: QueryAttachedSet, baseVersion: m_dynamicVersion,
-            bounds: FixedAabb.Around(center: origin, radius: (FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance) + FixedQ4816.One)));
+            bounds: FixedAabb.Around(center: origin, radius: (FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance) + FixedQ4816.One)), scratch: scratch);
 
         if (!FixedSurfaceQuery.TryNearestDirected(
             assistHalfAngle: assistHalfAngle,

@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics;
@@ -29,11 +30,6 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     // A query's region beyond its body's swept bounds: the pushes a sweep meets on the way stay inside it.
     private static readonly FixedQ4816 RegionMargin = FixedQ4816.One;
 
-    [ThreadStatic]
-    private static List<int>? CandidateScratch;
-    [ThreadStatic]
-    private static List<int>? DynamicCandidateScratch;
-
     private readonly FixedStaticCollider[] m_colliders;
     private readonly FixedColliderGrid m_grid;
     private readonly FixedStaticContactSolver m_solver;
@@ -57,17 +53,20 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     public FixedStaticContactSolver Solver => m_solver;
 
     /// <summary>Lists the colliders a move can reach, of this field and of the per-tick colliders beside it: those near
-    /// the volumes' bounds at both ends of the move, grown by a margin for the pushes met on the way. Each list reads its
-    /// own thread's scratch until the next call on that thread.</summary>
+    /// the volumes' bounds at both ends of the move, grown by a margin for the pushes met on the way. Each list reads the
+    /// caller's borrow while it is open.</summary>
     /// <param name="previousPosition">The foot point the move starts from.</param>
     /// <param name="position">The foot point the move ends at.</param>
     /// <param name="orientation">The body orientation.</param>
     /// <param name="volumes">The body volumes.</param>
     /// <param name="dynamicColliders">The per-tick colliders.</param>
+    /// <param name="scratch">The borrowed list this field's candidates are written into.</param>
+    /// <param name="dynamicScratch">The borrowed list the per-tick candidates are written into.</param>
     /// <param name="dynamicCandidates">The per-tick colliders the move can reach, or the default value (every one).</param>
     /// <returns>The candidates, or the default value (every collider) for no volumes or a region too large to grid.</returns>
     private FixedColliderCandidates Candidates(in FixedVector3 previousPosition, in FixedVector3 position, in FixedQuaternion orientation,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedStaticColliderSet dynamicColliders, out FixedColliderCandidates dynamicCandidates) {
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedStaticColliderSet dynamicColliders, ScratchList<int> scratch, ScratchList<int> dynamicScratch,
+        out FixedColliderCandidates dynamicCandidates) {
         dynamicCandidates = default;
         if (volumes.IsEmpty) { return default; }
         var swept = FixedAabb.Empty;
@@ -78,8 +77,8 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
         }
         var region = swept.Grow(margin: RegionMargin);
 
-        dynamicCandidates = dynamicColliders.Candidates(region: region, scratch: (DynamicCandidateScratch ??= []), skin: m_solver.ContactReach);
-        return m_grid.Candidates(boxes: Set.Boxes, region: region, scratch: Scratch(), skin: m_solver.ContactReach);
+        dynamicCandidates = dynamicColliders.Candidates(region: region, scratch: dynamicScratch, skin: m_solver.ContactReach);
+        return m_grid.Candidates(boxes: Set.Boxes, region: region, scratch: scratch, skin: m_solver.ContactReach);
     }
 
     /// <inheritdoc/>
@@ -96,8 +95,8 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     }
     /// <inheritdoc/>
     public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
-        Resolve(dynamicColliders: FixedStaticColliderSet.Empty, orientation: in orientation, position: ref position, up: in up, velocity: ref velocity, volumes: volumes);
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) =>
+        Resolve(dynamicColliders: FixedStaticColliderSet.Empty, orientation: in orientation, position: ref position, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes);
     /// <summary>Resolves a body's position and velocity out of these colliders and per-tick ones (<see cref="IContactField.Resolve"/>).</summary>
     /// <param name="position">The body's foot point (in/out).</param>
     /// <param name="velocity">The body's velocity (in/out).</param>
@@ -105,20 +104,24 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     /// <param name="volumes">The body's compiled convex volumes.</param>
     /// <param name="up">The body's up axis.</param>
     /// <param name="dynamicColliders">The colliders the caller recomputes per tick, solved beside these.</param>
+    /// <param name="scratch">The scratch the candidate lists are borrowed from: the caller's.</param>
     /// <returns>The grounded verdict, the surface it grounded on, and the last resolved non-walkable contact normal.</returns>
     public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedStaticColliderSet dynamicColliders) {
-        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, orientation: in orientation,
-            position: position, previousPosition: position, volumes: volumes);
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedStaticColliderSet dynamicColliders, ScratchContext scratch) {
+        ArgumentNullException.ThrowIfNull(argument: scratch);
+        using var held = scratch.List<int>();
+        using var dynamicHeld = scratch.List<int>();
+        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, dynamicScratch: dynamicHeld,
+            orientation: in orientation, position: position, previousPosition: position, scratch: held, volumes: volumes);
 
         return m_solver.Resolve(colliders: Set, dynamicColliders: dynamicColliders, orientation: in orientation, position: ref position,
             up: in up, velocity: ref velocity, volumes: volumes, candidates: candidates, dynamicCandidates: dynamicCandidates);
     }
     /// <inheritdoc/>
     public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity,
-        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
+        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) =>
         ResolveSweep(dynamicColliders: FixedStaticColliderSet.Empty, orientation: in orientation, position: ref position, previousPosition: in previousPosition,
-            up: in up, velocity: ref velocity, volumes: volumes);
+            scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes);
     /// <summary>Resolves one integrated step against these colliders and per-tick ones (<see cref="IContactField.ResolveSweep"/>).</summary>
     /// <param name="previousPosition">The body's foot point before the step.</param>
     /// <param name="position">The body's foot point (in/out).</param>
@@ -127,11 +130,16 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     /// <param name="volumes">The body's compiled convex volumes.</param>
     /// <param name="up">The body's up axis.</param>
     /// <param name="dynamicColliders">The colliders the caller recomputes per tick, solved beside these.</param>
+    /// <param name="scratch">The scratch the candidate lists are borrowed from: the caller's.</param>
     /// <returns>The grounded verdict, the surface it grounded on, and the last resolved non-walkable contact normal.</returns>
     public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity,
-        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedStaticColliderSet dynamicColliders) {
-        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, orientation: in orientation,
-            position: position, previousPosition: in previousPosition, volumes: volumes);
+        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedStaticColliderSet dynamicColliders,
+        ScratchContext scratch) {
+        ArgumentNullException.ThrowIfNull(argument: scratch);
+        using var held = scratch.List<int>();
+        using var dynamicHeld = scratch.List<int>();
+        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, dynamicScratch: dynamicHeld,
+            orientation: in orientation, position: position, previousPosition: in previousPosition, scratch: held, volumes: volumes);
 
         return m_solver.ResolveSweep(colliders: Set, dynamicColliders: dynamicColliders, previousPosition: in previousPosition,
             position: ref position, velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up,
@@ -139,8 +147,9 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     }
     /// <inheritdoc/>
     public int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
-        Span<FixedSurfaceContact> destination) =>
-        CollectContacts(destination: destination, dynamicColliders: FixedStaticColliderSet.Empty, margin: margin, orientation: in orientation, position: in position, volume: in volume);
+        Span<FixedSurfaceContact> destination, ScratchContext scratch) =>
+        CollectContacts(destination: destination, dynamicColliders: FixedStaticColliderSet.Empty, margin: margin, orientation: in orientation, position: in position,
+            scratch: scratch, volume: in volume);
     /// <summary>Collects every surface of these colliders and per-tick ones a body volume lies within a margin of
     /// (<see cref="IContactField.CollectContacts"/>).</summary>
     /// <param name="position">The body's world position.</param>
@@ -149,23 +158,27 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     /// <param name="margin">The non-negative distance a surface may lie from the volume and still count.</param>
     /// <param name="destination">The destination for the surfaces.</param>
     /// <param name="dynamicColliders">The colliders the caller recomputes per tick, collected after these.</param>
+    /// <param name="scratch">The scratch the candidate lists are borrowed from: the caller's.</param>
     /// <returns>The number of surfaces written, or -1 when a field collider declines.</returns>
     public int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
-        Span<FixedSurfaceContact> destination, FixedStaticColliderSet dynamicColliders) {
+        Span<FixedSurfaceContact> destination, FixedStaticColliderSet dynamicColliders, ScratchContext scratch) {
+        ArgumentNullException.ThrowIfNull(argument: scratch);
+        using var held = scratch.List<int>();
+        using var dynamicHeld = scratch.List<int>();
         var reach = new FixedVector3(X: margin, Y: margin, Z: margin);
-        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, orientation: in orientation,
-            position: (position + reach), previousPosition: (position - reach), volumes: [volume]);
+        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, dynamicScratch: dynamicHeld,
+            orientation: in orientation, position: (position + reach), previousPosition: (position - reach), scratch: held, volumes: [volume]);
 
         return m_solver.CollectContacts(colliders: Set, dynamicColliders: dynamicColliders, destination: destination, margin: margin,
             orientation: in orientation, position: position, volume: in volume, candidates: in candidates, dynamicCandidates: in dynamicCandidates);
     }
     /// <inheritdoc/>
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, in FixedVector3 up) =>
+        in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) =>
         SupportWitness(contacts: contacts, dynamicColliders: FixedStaticColliderSet.Empty, orientation: in orientation, position: in position, up: in up, volume: in volume);
     /// <summary>Builds the support witness of the deepest walkable surface among those collected from these colliders
     /// and per-tick ones (<see cref="IContactField.SupportWitness"/>).</summary>
-    /// <param name="contacts">The surfaces <see cref="CollectContacts(in FixedVector3, in FixedQuaternion, in FixedBodyColliderVolume, FixedQ4816, Span{FixedSurfaceContact}, FixedStaticColliderSet)"/> wrote.</param>
+    /// <param name="contacts">The surfaces <see cref="CollectContacts(in FixedVector3, in FixedQuaternion, in FixedBodyColliderVolume, FixedQ4816, Span{FixedSurfaceContact}, FixedStaticColliderSet, ScratchContext)"/> wrote.</param>
     /// <param name="position">The body's world position the surfaces were collected at.</param>
     /// <param name="orientation">The body's world orientation.</param>
     /// <param name="volume">The body-local convex volume.</param>
@@ -178,9 +191,9 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
             position: position, up: in up, volume: in volume);
     /// <inheritdoc/>
     public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) =>
+        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) =>
         TrySupportDistance(descent: out descent, dynamicColliders: FixedStaticColliderSet.Empty, orientation: in orientation, position: in position,
-            reach: reach, up: in up, volumes: volumes);
+            reach: reach, scratch: scratch, up: in up, volumes: volumes);
     /// <summary>Finds the support distance below a body over these colliders and per-tick ones
     /// (<see cref="IContactField.TrySupportDistance"/>).</summary>
     /// <param name="position">The body's foot point before the descent.</param>
@@ -190,11 +203,15 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     /// <param name="reach">The greatest descent searched, in metres, positive.</param>
     /// <param name="descent">The least descent, in metres, at which the body first comes within the skin of a surface.</param>
     /// <param name="dynamicColliders">The colliders the caller recomputes per tick, searched beside these.</param>
+    /// <param name="scratch">The scratch the candidate lists are borrowed from: the caller's.</param>
     /// <returns><see langword="true"/> when a surface is met within the reach.</returns>
     public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, FixedStaticColliderSet dynamicColliders) {
-        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, orientation: in orientation,
-            position: (position - (up * reach)), previousPosition: in position, volumes: volumes);
+        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, FixedStaticColliderSet dynamicColliders, ScratchContext scratch) {
+        ArgumentNullException.ThrowIfNull(argument: scratch);
+        using var held = scratch.List<int>();
+        using var dynamicHeld = scratch.List<int>();
+        var candidates = Candidates(dynamicCandidates: out var dynamicCandidates, dynamicColliders: dynamicColliders, dynamicScratch: dynamicHeld,
+            orientation: in orientation, position: (position - (up * reach)), previousPosition: in position, scratch: held, volumes: volumes);
 
         return m_solver.TrySupportDistance(colliders: Set, dynamicColliders: dynamicColliders, position: in position, orientation: in orientation,
             volumes: volumes, up: in up, reach: reach, descent: out descent, candidates: candidates, dynamicCandidates: dynamicCandidates);
@@ -207,13 +224,14 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     /// <param name="dynamicColliders">The colliders the caller recomputes per tick, cast against beside these.</param>
     /// <param name="candidate">The surface the ray meets, indexed into this field's colliders or
     /// <paramref name="dynamicColliders"/>, or <see langword="default"/> when it meets none.</param>
+    /// <param name="scratch">The scratch the candidate lists are borrowed from: the caller's.</param>
     /// <returns><see langword="true"/> when the ray meets a surface facing it within <paramref name="maxDistance"/>.</returns>
     public bool TryCast(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedStaticColliderSet dynamicColliders,
-        out FixedSurfaceAttachCandidate candidate) =>
+        out FixedSurfaceAttachCandidate candidate, ScratchContext scratch) =>
         TryCast(candidate: out candidate, direction: in direction, dynamicColliders: dynamicColliders, filter: default(KeepsEveryGroup),
-            maxDistance: maxDistance, origin: in origin);
+            maxDistance: maxDistance, origin: in origin, scratch: scratch);
     /// <summary>Casts a ray to the first surface of these colliders and of the per-tick groups a filter keeps
-    /// (<see cref="TryCast(in FixedVector3, in FixedVector3, FixedQ4816, FixedStaticColliderSet, out FixedSurfaceAttachCandidate)"/>):
+    /// (<see cref="TryCast(in FixedVector3, in FixedVector3, FixedQ4816, FixedStaticColliderSet, out FixedSurfaceAttachCandidate, ScratchContext)"/>):
     /// a refused group's colliders are not there for this ray, so it meets what stands behind them.</summary>
     /// <typeparam name="TFilter">The filter's type.</typeparam>
     /// <param name="origin">The world-space ray origin, in open space.</param>
@@ -222,20 +240,30 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     /// <param name="dynamicColliders">The colliders the caller recomputes per tick, grouped by its keys.</param>
     /// <param name="filter">The filter choosing the per-tick groups the ray may meet.</param>
     /// <param name="candidate">The surface the ray meets, or <see langword="default"/> when it meets none.</param>
+    /// <param name="scratch">The scratch the candidate lists are borrowed from: the caller's.</param>
     /// <returns><see langword="true"/> when the ray meets a surface facing it within <paramref name="maxDistance"/>.</returns>
     public bool TryCast<TFilter>(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedStaticColliderSet dynamicColliders,
-        TFilter filter, out FixedSurfaceAttachCandidate candidate) where TFilter : struct, IColliderGroupFilter {
+        TFilter filter, out FixedSurfaceAttachCandidate candidate, ScratchContext scratch) where TFilter : struct, IColliderGroupFilter {
         ArgumentNullException.ThrowIfNull(argument: dynamicColliders);
+        ArgumentNullException.ThrowIfNull(argument: scratch);
+        using var held = scratch.List<int>();
+        using var dynamicHeld = scratch.List<int>();
         var region = FixedSurfaceQuery.CastReach(direction: in direction, maxDistance: maxDistance, origin: in origin);
 
         return FixedSurfaceQuery.TryCast(candidate: out candidate, colliders: Set, direction: in direction, dynamicColliders: dynamicColliders,
             maxDistance: maxDistance, origin: in origin,
-            candidates: m_grid.Candidates(boxes: Set.Boxes, region: region, scratch: Scratch(), skin: FixedQ4816.Zero),
-            dynamicCandidates: dynamicColliders.Candidates(filter: filter, region: region, scratch: (DynamicCandidateScratch ??= []), skin: FixedQ4816.Zero));
+            candidates: m_grid.Candidates(boxes: Set.Boxes, region: region, scratch: held, skin: FixedQ4816.Zero),
+            dynamicCandidates: dynamicColliders.Candidates(filter: filter, region: region, scratch: dynamicHeld, skin: FixedQ4816.Zero));
     }
     /// <inheritdoc/>
     public bool TryUp(in FixedVector3 position, out FixedVector3 up) {
         up = FixedVector3.UnitY;
+        return true;
+    }
+    /// <inheritdoc/>
+    /// <remarks>The field never changes once built, so one stamp names every answer it gives.</remarks>
+    public bool TrySupportStamp(out ContactStamp stamp) {
+        stamp = default;
         return true;
     }
     /// <inheritdoc/>
@@ -279,6 +307,4 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     public override bool Equals(object? obj) => Equals(other: (obj as FixedStaticContactField));
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(value1: m_solver, value2: m_colliders.Length);
-
-    private static List<int> Scratch() => (CandidateScratch ??= []);
 }

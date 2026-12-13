@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.Physics;
@@ -235,15 +236,15 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
     private sealed class RefusingField : IContactField {
         public int Refusals { get; private set; }
         public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity,
-            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) => default;
+            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) => default;
         public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity,
-            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
             Refusals++;
             position = previousPosition;
             return new ContactResolution(false, FixedVector3.Zero, Refusal: ContactRefusal.UnrepresentableSweep);
         }
         public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation,
-            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
+            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
             descent = default;
             return false;
         }
@@ -253,14 +254,14 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
     private sealed class DescendingFloor : IContactField {
         public FixedQ4816 Height { get; set; }
         public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity,
-            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
             if (position.Y > Height) { return default; }
             position = position with { Y = Height };
             velocity = velocity with { Y = FixedQ4816.Zero };
             return new ContactResolution(true, FixedVector3.Zero, GroundNormal: FixedVector3.UnitY);
         }
         public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation,
-            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
+            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
             descent = FixedQ4816.Max(FixedQ4816.Zero, position.Y - Height);
             return descent <= reach;
         }

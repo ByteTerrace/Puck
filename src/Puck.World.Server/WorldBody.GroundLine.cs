@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Networking;
 using Puck.Physics;
@@ -156,14 +157,14 @@ public sealed partial class WorldBody {
             if (line.Anchored && (FixedQ4816.Abs(value: (line.Run - past)) <= tolerance)) {
                 line = (line with { Run = past, Height = height });
             } else if ((line.Kind == BodyGroundLineKind.Pitched) && (FixedQ4816.Abs(value: ((line.Run - line.Extent) - past)) <= tolerance)) {
-                line = PassNosing(field: field, heading: in heading, height: height, line: in line, nosing: in edge, past: past, reach: reach, up: in up);
+                line = PassNosing(field: field, heading: in heading, height: height, line: in line, nosing: in edge, past: past, reach: reach, scratch: ContactScratch, up: in up);
             } else if ((held > tolerance) && (run > FixedQ4816.Zero)) {
                 // A nosing over a riser the line has not met: the body comes onto its tread climbing, or walks off it. With
                 // no flight beyond it, it is a lone step.
                 var climbing = (past < FixedQ4816.Zero);
 
                 if (FixedStepUp.TryNextNosing(field: field, heading: in heading, next: out var following, nosing: in edge, reach: reach,
-                    rise: (climbing ? held : -held), up: in up)) {
+                    rise: (climbing ? held : -held), scratch: ContactScratch, up: in up)) {
                     var extent = FixedVector3.Dot(left: heading, right: (following - edge));
 
                     line = new BodyGroundLine(Offset: line.Offset, Grade: (FixedVector3.Dot(left: (following - edge), right: up) / extent), Run: past,
@@ -182,7 +183,7 @@ public sealed partial class WorldBody {
             var anchor = ((next + (up * line.Height)) - (heading * line.Run));
 
             line = PassNosing(field: field, heading: in heading, height: (line.Height + (line.Grade * line.Extent)), line: in line,
-                nosing: ((anchor + (heading * line.Extent)) + (up * (line.Grade * line.Extent))), past: (line.Run - line.Extent), reach: reach, up: in up);
+                nosing: ((anchor + (heading * line.Extent)) + (up * (line.Grade * line.Extent))), past: (line.Run - line.Extent), reach: reach, scratch: ContactScratch, up: in up);
         }
 
         // A rise with no walk under it climbed no step: an arrival settling onto ground above where it was set down, a
@@ -223,10 +224,10 @@ public sealed partial class WorldBody {
     // on it above the body's foot point), and reads the flight ahead of it: its next nosing, or else the flight's last
     // stretch, which ends at a climb's top and runs one more tread down to the ground below a descent's last nosing.
     private static BodyGroundLine PassNosing(IContactField field, in BodyGroundLine line, in FixedVector3 nosing, FixedQ4816 past, FixedQ4816 height,
-        in FixedVector3 heading, in FixedVector3 up, FixedQ4816 reach) {
+        in FixedVector3 heading, in FixedVector3 up, FixedQ4816 reach, ScratchContext scratch) {
         var riser = (line.Grade * line.Extent);
 
-        if (FixedStepUp.TryNextNosing(field: field, heading: in heading, next: out var following, nosing: in nosing, reach: reach, rise: riser, up: in up)) {
+        if (FixedStepUp.TryNextNosing(field: field, heading: in heading, next: out var following, nosing: in nosing, reach: reach, rise: riser, scratch: scratch, up: in up)) {
             var extent = FixedVector3.Dot(left: heading, right: (following - nosing));
 
             return new BodyGroundLine(Offset: line.Offset, Grade: (FixedVector3.Dot(left: (following - nosing), right: up) / extent), Run: past,

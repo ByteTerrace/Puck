@@ -693,6 +693,7 @@ public sealed partial class WorldBody {
                 margin: (travel + reach),
                 orientation: in PoseSection.Orientation,
                 position: in root,
+                scratch: ContactScratch,
                 volume: in volume
             )
             : -1);
@@ -740,7 +741,7 @@ public sealed partial class WorldBody {
             }
 
             DiagnosticSupport = field.SupportWitness(contacts: found[..collected], orientation: in PoseSection.Orientation, position: in root,
-                up: FixedVector3.UnitY, volume: in volume);
+                scratch: ContactScratch, up: FixedVector3.UnitY, volume: in volume);
 
             return new RigidSurfaceProbe(Count: count, Refused: false, ResolvedRoot: resolved);
         }

@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Abstractions.Waiting;
 using Puck.Maths;
 
@@ -453,8 +454,9 @@ public sealed partial class NavigationRuntime {
         public long WorkspaceBytes => checked((((long)CellCount) * ((sizeof(long) + sizeof(uint)) + sizeof(byte))) + Interlocked.Read(location: ref m_searchBytes));
 
         // Actual off-center locomotion needs a continuous proof: a cached grid edge certifies only the line
-        // between its cell centers. Surface locomotion has a different support/clearance contract.
-        public bool AdmitsLocomotion(in FixedVector3 from, in FixedVector3 to) {
+        // between its cell centers. Surface locomotion has a different support/clearance contract. The sweeps borrow from
+        // the caller's scratch: a kit partition asks with its own.
+        public bool AdmitsLocomotion(in FixedVector3 from, in FixedVector3 to, ScratchContext scratch) {
             if (
                 (Tuning.Kind == NavigationKind.Surface) ||
                 !TryCell(
@@ -477,9 +479,9 @@ public sealed partial class NavigationRuntime {
             ))
             ) { return false; }
             return (
-                FixedContactProbe.IsClear(field: m_geometry, start: from, end: from, orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: m_agent) &&
-                FixedContactProbe.IsClear(field: m_geometry, start: to, end: to, orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: m_agent) &&
-                ((from == to) || FixedContactProbe.IsClear(field: m_geometry, start: from, end: to, orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: m_agent))
+                FixedContactProbe.IsClear(field: m_geometry, start: from, end: from, orientation: FixedQuaternion.Identity, scratch: scratch, up: FixedVector3.UnitY, volumes: m_agent) &&
+                FixedContactProbe.IsClear(field: m_geometry, start: to, end: to, orientation: FixedQuaternion.Identity, scratch: scratch, up: FixedVector3.UnitY, volumes: m_agent) &&
+                ((from == to) || FixedContactProbe.IsClear(field: m_geometry, start: from, end: to, orientation: FixedQuaternion.Identity, scratch: scratch, up: FixedVector3.UnitY, volumes: m_agent))
             );
         }
         public FixedVector3 Position(int node) {

@@ -24,7 +24,7 @@ public sealed partial class WorldColliderSet {
         foreach (var space in m_contactSpaces) { moved |= space.Place(frames); }
         if (moved) {
             AttachedRevision++;
-            m_holdableRevision++;
+            m_contentRevision++;
             m_attachedMoves.Fold(FixedAabb.Everywhere);
         }
     }

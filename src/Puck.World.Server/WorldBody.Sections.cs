@@ -195,6 +195,8 @@ public sealed partial class WorldBody {
     /// (<see cref="Puck.State.SlotBinding.Restore"/>) and <paramref name="sections"/> holds only the program's name:
     /// a step's own capture.</param>
     internal void RestoreSections(in WorldBodySections sections, ReadOnlySpan<long> registers, bool contactFieldObservationCurrent, ulong contactFieldVersion, bool heldByRestorePoint = false) {
+        // A restore re-reads every input, so no support answer kept before it is given after it.
+        m_supportMemo.Clear();
         if (!string.IsNullOrEmpty(value: sections.Program.BodyMotionProgramName)) {
             SetBodyMotionProgram(programName: sections.Program.BodyMotionProgramName);
         }

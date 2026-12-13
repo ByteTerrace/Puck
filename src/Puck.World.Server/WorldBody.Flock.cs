@@ -28,6 +28,7 @@ public sealed partial class WorldBody {
         FlockMotionChecked = true;
         if (domain.AdmitsLocomotion(
             from: PoseSection.Position,
+            scratch: ContactScratch,
             to: scratch.NextPosition
         )) { return; }
         FlockMotionRefused = true;

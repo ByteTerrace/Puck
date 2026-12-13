@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.World.Protocol;
@@ -138,7 +139,7 @@ public sealed partial class WorldBody {
             if (!Motion.Grounded && ownsGround && contactResolution.Grounded && (contactResolution.Support is { Push.IsEdge: true } edge) &&
                 ((FixedVector3.Dot(left: scratch.Velocity, right: scratch.Up) > FixedQ4816.Zero) ||
                     !FixedStepUp.Stands(field: field, groundNormal: contactResolution.GroundNormal, orientation: scratch.Orientation,
-                        position: scratch.NextPosition, up: scratch.Up, volumes: ScaledColliderVolumes()))) {
+                        position: scratch.NextPosition, scratch: ContactScratch, up: scratch.Up, volumes: ScaledColliderVolumes()))) {
                 var lift = FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedVector3.Dot(left: (scratch.NextPosition - intended), right: scratch.Up));
                 var falling = (resolvedVelocity.RejectFrom(unitAxis: scratch.Up) + (scratch.Up * FixedVector3.Dot(left: scratch.Velocity, right: scratch.Up)));
                 var held = FixedContactPushMath.ComputeOrdinary(blockClimb: true, groundedThreshold: edge.WalkableThreshold, normal: edge.Push.Normal,
@@ -374,6 +375,7 @@ public sealed partial class WorldBody {
         _ = field.Resolve(
             orientation: in PoseSection.Orientation,
             position: ref resolved,
+            scratch: ContactScratch,
             up: in PoseSection.Up,
             velocity: ref velocity,
             volumes: ScaledColliderVolumes()
@@ -426,7 +428,7 @@ public sealed partial class WorldBody {
 
         if (Motion.Grounded) {
             if (!field.TryRideDisplacement(displacement: out displacement, orientation: in PoseSection.Orientation, position: PoseSection.Position,
-                stepTicks: stepTicks, supportRow: out supportRow, turn: out turn, up: in PoseSection.Up, volumes: ScaledColliderVolumes())) {
+                scratch: ContactScratch, stepTicks: stepTicks, supportRow: out supportRow, turn: out turn, up: in PoseSection.Up, volumes: ScaledColliderVolumes())) {
                 return;
             }
         } else if (Holding && (HeldRow.Kind == Puck.Physics.Motion.BodyHoldKind.Pull) && (Motion.HoldNormal != FixedVector3.Zero) &&
@@ -473,13 +475,21 @@ public sealed partial class WorldBody {
         }
     }
 
-    // One body step's support-distance answer, so the step's two ground snaps (the support search before integration,
-    // when the body does not rest where it stands, and the crest snap after the move) ask their field once where the
-    // body has not moved between them. It is keyed by
-    // everything the query reads: the field, the volumes' derivation (BroadphaseRadiusComputations moves on every write
-    // of the scale or the collider, RescaleColliderVolumes), the start, the orientation, the up axis and the reach, and
-    // it lives in the step's BodyMotionScratch, so no answer outlives the step that asked. BodyContactStep reaches the
-    // field's support query only through Query, the one place the sharing is decided.
+    // The body's support-distance answer, kept from step to step while everything the query reads stands, so a body at
+    // rest on a field that has not changed asks it once, and a step's two ground snaps (the support search before
+    // integration, when the body does not rest where it stands, and the crest snap after the move) ask once where the
+    // body has not moved between them. It is keyed by the query itself (the start, the orientation, the up axis, the
+    // reach and the volumes' derivation: BroadphaseRadiusComputations moves on every write of the scale or the collider,
+    // RescaleColliderVolumes, and never goes back), by the field, and by what the field answers from: its support stamp
+    // (IContactField.TrySupportStamp) and the population's contact-field version the step began under (BeginStep). An
+    // answer is a function of those, so a kept one is given only for the exact query: a body that moved asks again. A
+    // field that cannot stamp its answers keeps them only for the step in progress, as every answer was kept before.
+    // BodyContactStep reaches the field's support query only through Query, the one place the sharing is decided. The
+    // memo never changes an answer, so it is no simulation state: checkpoints and replays ignore it, and a restore
+    // empties it.
+    [NotSection(NotSectionKind.Scratch)]
+    private BodySupportMemo m_supportMemo;
+
     private struct BodySupportMemo {
         private IContactField? m_field;
         private long m_volumes;
@@ -487,16 +497,36 @@ public sealed partial class WorldBody {
         private FixedQuaternion m_orientation;
         private FixedVector3 m_up;
         private FixedQ4816 m_reach;
+        private ContactStamp m_stamp;
+        private ulong m_fieldVersion;
+        private bool m_held;
+        private bool m_stamped;
         private bool m_met;
         private FixedQ4816 m_descent;
+        // The contact-field version of the step in progress.
+        private ulong m_stepVersion;
+
+        // Opens a step under the population's contact-field version: an answer kept from an earlier step stands only
+        // where its field stamped it and the version has not moved since.
+        public void BeginStep(ulong contactFieldVersion) {
+            if (!m_stamped || (m_fieldVersion != contactFieldVersion)) {
+                m_held = false;
+            }
+            m_stepVersion = contactFieldVersion;
+        }
+        public void Clear() => this = default;
 
         public bool Query(IContactField field, long volumesRevision, in FixedVector3 position, in FixedQuaternion orientation,
-            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
-            if (!(ReferenceEquals(objA: m_field, objB: field) && (m_volumes == volumesRevision) && (m_position == position) &&
-                (m_orientation == orientation) && (m_up == up) && (m_reach == reach))) {
+            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, ScratchContext scratch, out FixedQ4816 descent) {
+            var stamped = field.TrySupportStamp(stamp: out var stamp);
+
+            if (!(m_held && ReferenceEquals(objA: m_field, objB: field) && (m_stamped == stamped) &&
+                (!stamped || ((m_stamp == stamp) && (m_fieldVersion == m_stepVersion))) &&
+                (m_volumes == volumesRevision) && (m_position == position) && (m_orientation == orientation) && (m_up == up) && (m_reach == reach))) {
                 m_met = field.TrySupportDistance(descent: out m_descent, orientation: in orientation, position: in position,
-                    reach: reach, up: in up, volumes: volumes);
+                    reach: reach, scratch: scratch, up: in up, volumes: volumes);
                 (m_field, m_volumes, m_position, m_orientation, m_up, m_reach) = (field, volumesRevision, position, orientation, up, reach);
+                (m_stamp, m_stamped, m_fieldVersion, m_held) = (stamp, stamped, m_stepVersion, true);
             }
             descent = m_descent;
             return m_met;
@@ -507,7 +537,7 @@ public sealed partial class WorldBody {
     private BodyContactStep ContactStep(IContactField field, ref BodyMotionScratch scratch) => new(
         body: this,
         field: field,
-        memo: ref scratch.SupportMemo,
+        memo: ref m_supportMemo,
         orientation: scratch.Orientation,
         up: scratch.Up,
         volumes: ScaledColliderVolumes(),
@@ -538,17 +568,17 @@ public sealed partial class WorldBody {
 
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) =>
             m_memo.Query(descent: out descent, field: m_field, orientation: in m_orientation, position: in start, reach: reach,
-                up: in m_axis, volumes: m_volumes, volumesRevision: m_volumesRevision);
+                scratch: m_body.ContactScratch, up: in m_axis, volumes: m_volumes, volumesRevision: m_volumesRevision);
         public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
-            FixedStepUp.TryAxisGround(field: m_field, ground: out ground, reach: reach, start: in start, up: in m_axis);
+            FixedStepUp.TryAxisGround(field: m_field, ground: out ground, reach: reach, scratch: m_body.ContactScratch, start: in start, up: in m_axis);
         public ContactResolution Sweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity) =>
             m_body.SweepContact(field: m_field, orientation: in m_orientation, position: ref position,
                 previousPosition: in previousPosition, up: in m_axis, velocity: ref velocity, volumes: m_volumes);
         public ContactResolution SweepSupport(in FixedVector3 previousPosition, in FixedVector3 responseOrigin, ref FixedVector3 position, ref FixedVector3 velocity) =>
             ((m_field is IEntityContactField entityField)
                 ? entityField.ResolveEntitySupportSweep(body: m_body, orientation: in m_orientation,
-                    position: ref position, previousPosition: in previousPosition, responseOrigin: in responseOrigin, up: in m_axis,
-                    velocity: ref velocity, volumes: m_volumes)
+                    position: ref position, previousPosition: in previousPosition, responseOrigin: in responseOrigin, scratch: m_body.ContactScratch,
+                    up: in m_axis, velocity: ref velocity, volumes: m_volumes)
                 : Sweep(position: ref position, previousPosition: in previousPosition, velocity: ref velocity));
     }
 
@@ -563,11 +593,12 @@ public sealed partial class WorldBody {
 
         plane?.Hold(position: ref position, velocity: ref velocity);
 
+        var scratch = ContactScratch;
         var resolution = ((field is IEntityContactField entityField)
             ? entityField.ResolveEntitySweep(body: this, orientation: in orientation, position: ref position,
-                previousPosition: in previousPosition, up: in up, velocity: ref velocity, volumes: volumes)
+                previousPosition: in previousPosition, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes)
             : field.ResolveSweep(orientation: in orientation, position: ref position, previousPosition: in previousPosition,
-                up: in up, velocity: ref velocity, volumes: volumes));
+                scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes));
 
         plane?.Hold(position: ref position, velocity: ref velocity);
 

@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics.Navigation;
@@ -15,8 +16,9 @@ public sealed partial class NavigationRuntime {
     /// <param name="margin">The clearance, in metres, a straight segment keeps from the edge of the walkable cells, on
     /// top of the agent radius the domain's cells already keep.</param>
     /// <param name="corners">Receives the kept nodes in route order, cleared first.</param>
+    /// <param name="scratch">The scratch the shortcuts' contact sweeps borrow from: the caller's.</param>
     /// <exception cref="ArgumentNullException"><paramref name="route"/> or <paramref name="corners"/> is <see langword="null"/>.</exception>
-    public void Straighten(IReadOnlyList<NavigationRouteNode> route, FixedQ4816 margin, List<NavigationRouteNode> corners) {
+    public void Straighten(IReadOnlyList<NavigationRouteNode> route, FixedQ4816 margin, List<NavigationRouteNode> corners, ScratchContext scratch) {
         ArgumentNullException.ThrowIfNull(argument: route);
         ArgumentNullException.ThrowIfNull(argument: corners);
         corners.Clear();
@@ -37,7 +39,7 @@ public sealed partial class NavigationRuntime {
                 var misses = 0;
 
                 for (var next = (anchor + 1); ((next < route.Count) && ((next - anchor) <= MaxSightNodes) && (route[next].Domain == from.Domain)); next++) {
-                    if (domain.CheckStraight(from: start, margin: margin, to: domain.Foot(node: route[next].Cell), checkContact: false)) {
+                    if (domain.CheckStraight(from: start, margin: margin, scratch: scratch, to: domain.Foot(node: route[next].Cell), checkContact: false)) {
                         best = next;
                         misses = 0;
                     } else if (++misses >= MaxSightMisses) {
@@ -46,7 +48,7 @@ public sealed partial class NavigationRuntime {
                 }
                 // A path through clear cells is only a candidate. Sweep the actual shortcut before keeping it;
                 // the original graph edge to the immediate neighbour already has its own sweep proof.
-                while ((best > (anchor + 1)) && !domain.IsStraightClear(from: start, margin: margin, to: domain.Foot(node: route[best].Cell))) {
+                while ((best > (anchor + 1)) && !domain.IsStraightClear(from: start, margin: margin, scratch: scratch, to: domain.Foot(node: route[best].Cell))) {
                     best--;
                 }
             }
@@ -65,12 +67,13 @@ public sealed partial class NavigationRuntime {
     /// <param name="reach">The most cells, along X or Z, the search looks away from the position's own cell.</param>
     /// <param name="domain">The cell's domain, or -1.</param>
     /// <param name="cell">The cell, or -1.</param>
+    /// <param name="scratch">The scratch the default connector's contact sweeps borrow from: the caller's.</param>
     /// <param name="connects">Optional connector proof for a live body, with its actual collider and contact field.</param>
     /// <returns><see langword="true"/> when a cell was found.</returns>
-    public bool TryLocateNear(in FixedVector3 position, int reach, out int domain, out int cell, Func<Domain, int, bool>? connects = null) {
+    public bool TryLocateNear(in FixedVector3 position, int reach, out int domain, out int cell, ScratchContext scratch, Func<Domain, int, bool>? connects = null) {
         var start = position;
 
-        connects ??= (candidate, node) => candidate.ConnectsTo(position: in start, node: node);
+        connects ??= (candidate, node) => candidate.ConnectsTo(position: in start, node: node, scratch: scratch);
         if (TryLocate(cell: out cell, domain: out domain, position: in position) && connects(m_domains[domain], cell)) {
             return true;
         }
@@ -123,11 +126,12 @@ public sealed partial class NavigationRuntime {
         /// <param name="from">The start, a body's foot or a cell's foot.</param>
         /// <param name="to">The end.</param>
         /// <param name="margin">The clearance, in metres, kept from the edge of the walkable cells.</param>
+        /// <param name="scratch">The scratch the contact sweeps borrow from: the caller's.</param>
         /// <returns><see langword="true"/> when the segment is clear.</returns>
-        public bool IsStraightClear(in FixedVector3 from, in FixedVector3 to, FixedQ4816 margin) =>
-            CheckStraight(from: in from, to: in to, margin: margin, checkContact: true);
+        public bool IsStraightClear(in FixedVector3 from, in FixedVector3 to, FixedQ4816 margin, ScratchContext scratch) =>
+            CheckStraight(from: in from, to: in to, margin: margin, scratch: scratch, checkContact: true);
 
-        internal bool CheckStraight(in FixedVector3 from, in FixedVector3 to, FixedQ4816 margin, bool checkContact) {
+        internal bool CheckStraight(in FixedVector3 from, in FixedVector3 to, FixedQ4816 margin, ScratchContext scratch, bool checkContact) {
             if (Tuning.Kind != NavigationKind.Surface) {
                 return false;
             }
@@ -163,7 +167,7 @@ public sealed partial class NavigationRuntime {
                 if (checkContact) {
                     var foot = ((index == 0) ? from : ((index == samples) ? to : point with { Y = (ground - Tuning.AgentRadius) }));
 
-                    if (!SurfaceSweepClear(startFoot: in previousFoot, endFoot: in foot)) {
+                    if (!SurfaceSweepClear(startFoot: in previousFoot, endFoot: in foot, scratch: scratch)) {
                         return false;
                     }
                     previousFoot = foot;
@@ -176,12 +180,12 @@ public sealed partial class NavigationRuntime {
             return true;
         }
 
-        internal bool ConnectsTo(in FixedVector3 position, int node) => ((Tuning.Kind == NavigationKind.Surface)
-            ? SurfaceSweepClear(startFoot: in position, endFoot: Foot(node: node))
-            : AdmitsLocomotion(from: in position, to: Position(node: node)));
+        internal bool ConnectsTo(in FixedVector3 position, int node, ScratchContext scratch) => ((Tuning.Kind == NavigationKind.Surface)
+            ? SurfaceSweepClear(startFoot: in position, endFoot: Foot(node: node), scratch: scratch)
+            : AdmitsLocomotion(from: in position, scratch: scratch, to: Position(node: node)));
 
         // A connection between actual foot points uses the same raised clearance volume as a baked surface edge.
-        private bool SurfaceSweepClear(in FixedVector3 startFoot, in FixedVector3 endFoot) {
+        private bool SurfaceSweepClear(in FixedVector3 startFoot, in FixedVector3 endFoot, ScratchContext scratch) {
             if (FixedQ4816.Abs(value: (startFoot.Y - endFoot.Y)) > Tuning.MaxStepHeight) {
                 return false;
             }
@@ -190,7 +194,7 @@ public sealed partial class NavigationRuntime {
             var start = startFoot with { Y = height };
             var end = endFoot with { Y = height };
 
-            return FixedContactProbe.IsClear(field: m_geometry, start: start, end: end, orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: m_agent);
+            return FixedContactProbe.IsClear(field: m_geometry, start: start, end: end, orientation: FixedQuaternion.Identity, scratch: scratch, up: FixedVector3.UnitY, volumes: m_agent);
         }
 
         // Whether the four points a margin from a sample along X and Z stand on walkable cells whose ground lies within

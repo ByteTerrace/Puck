@@ -1,5 +1,6 @@
 using System.Numerics;
 
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.World.Authoring;
@@ -44,12 +45,12 @@ public sealed class BoxPlacementColliderLawTests {
         var s = Q(value: scale);
 
         Assert.True(condition: colliders.TryNearestSurfaceAlongDirection(origin: (V(x: 2.2, y: 2.2, z: 2.2) * s), direction: V(x: -1, y: -1, z: -1),
-            maxDistance: Q(value: 2), assistHalfAngle: Q(value: 0.01), candidate: out var corner));
+            maxDistance: Q(value: 2), assistHalfAngle: Q(value: 0.01), scratch: ScratchContext.OfThread, candidate: out var corner));
         Assert.True(condition: field!.Probe(position: corner.Point, distance: out var distance, gradient: out _, material: out _));
         Assert.InRange(actual: ((double)distance), high: 0.0002, low: -0.0002);
         Assert.InRange(((double)(corner.Point.X / s)), cornerLow, cornerHigh);
         Assert.True(condition: colliders.TryNearestSurfaceAlongDirection(origin: (V(x: 0, y: 2.2, z: 0) * s), direction: -FixedVector3.UnitY,
-            maxDistance: Q(value: 2), assistHalfAngle: Q(value: 0.01), candidate: out var face));
+            maxDistance: Q(value: 2), assistHalfAngle: Q(value: 0.01), scratch: ScratchContext.OfThread, candidate: out var face));
         Assert.Equal((Q(value: 2) * s), face.Point.Y);
     }
     [InlineData(0.001f)]
@@ -71,7 +72,7 @@ public sealed class BoxPlacementColliderLawTests {
                     var probe = V(x: (x * 3), y: (y * 3), z: (z * 3));
 
                     Assert.True(condition: colliders.TryNearestSurfaceAlongDirection(origin: probe, direction: -probe,
-                        maxDistance: Q(value: 6), assistHalfAngle: FixedQ4816.Pi, candidate: out var surface));
+                        maxDistance: Q(value: 6), assistHalfAngle: FixedQ4816.Pi, scratch: ScratchContext.OfThread, candidate: out var surface));
                     Assert.True(condition: field!.Probe(position: surface.Point, distance: out var distance, gradient: out _, material: out _));
                     Assert.InRange(actual: ((double)distance), high: 0.0002, low: -0.0002);
                 }
@@ -89,7 +90,7 @@ public sealed class BoxPlacementColliderLawTests {
         var origin = V(x: 0, y: 3, z: 0);
 
         Assert.True(condition: colliders.TryNearestSurfaceAlongDirection(origin: origin, direction: -normal,
-            maxDistance: Q(value: 2), assistHalfAngle: Q(value: 0.01), candidate: out var face));
+            maxDistance: Q(value: 2), assistHalfAngle: Q(value: 0.01), scratch: ScratchContext.OfThread, candidate: out var face));
         Assert.Equal(Q(value: 2), face.Point.Y);
         var position = V(x: 0, y: 1.99, z: 0);
         var velocity = -FixedVector3.UnitY;
@@ -97,7 +98,7 @@ public sealed class BoxPlacementColliderLawTests {
             Center: V(x: 0, y: 0.1, z: 0), Endpoint: FixedVector3.Zero, HalfExtents: FixedVector3.Zero,
             Radius: Q(value: 0.1), Rotation: FixedQuaternion.Identity);
         var result = colliders.Resolve(position: ref position, velocity: ref velocity, orientation: FixedQuaternion.Identity,
-            volumes: [volume], up: normal);
+            volumes: [volume], up: normal, scratch: ScratchContext.OfThread);
 
         Assert.True(condition: result.Grounded);
         Assert.InRange(actual: ((double)position.Y), low: 2, high: 2.021);
@@ -108,7 +109,7 @@ public sealed class BoxPlacementColliderLawTests {
 
         Assert.Equal(1, colliders.CylinderCount);
         Assert.True(condition: colliders.TryNearestSurfaceAlongDirection(origin: V(x: 3, y: 0, z: 3), direction: V(x: -1, y: 0, z: -1),
-            maxDistance: Q(value: 3), assistHalfAngle: Q(value: 0.01), candidate: out var rim));
+            maxDistance: Q(value: 3), assistHalfAngle: Q(value: 0.01), scratch: ScratchContext.OfThread, candidate: out var rim));
         Assert.InRange(((double)rim.Point.Length), 1.9999, 2.0001);
         Assert.InRange(((double)rim.Point.X), 1.4141, 1.4143);
     }
