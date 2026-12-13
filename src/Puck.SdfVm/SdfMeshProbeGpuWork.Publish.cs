@@ -60,7 +60,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
     //   is retired with it.
     // The step is a call of one part on the coordinator's ordered door (m_open, Fill), so it reaches the queue after every
     // part of every call begun before it and before every call begun after it. It answers no rows, so it takes no entry
-    // of the window. Answer waits it out, and throws where it was cancelled.
+    // of the window. TryFinish finishes it once it has run, and Answered throws where it was cancelled.
     internal Call Publish(SdfMeshIrradianceScene scene, SdfMeshProbePublishStep step, Answers answer) {
         var call = new Call(Count: 1, Next: _ => new Job(scene.Acquire(), StepRow) { Step = step, Publication = step.Publication, VolumeWords = step.VolumeWords },
             Parts: answer.Parts, RowWords: 0, Rows: answer.Rows) { Unwindowed = true };
@@ -184,5 +184,6 @@ internal sealed partial class SdfMeshProbeGpuWork {
         query.Scene.Dispose();
         m_volume.NotePublished(step: step);
         query.Answer.SetResult(query.Result);
+        WakeCoordinator(job: query);
     }
 }

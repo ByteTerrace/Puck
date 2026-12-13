@@ -12,8 +12,8 @@ public sealed partial class SdfMeshIrradiance {
     private JobPool? m_jobs;
     private static readonly Lazy<JobPool> OfflinePool = new(valueFactory: static () => new JobPool(workers: new JobWorkers(requested: 0)), mode: LazyThreadSafetyMode.ExecutionAndPublication);
 
-    /// <summary>Gets or sets the job pool the volume's CPU work runs on: its scene builds, its volume's preparation, and
-    /// the parallel parts of its placement, selection and relight (<see cref="JobClass.Lighting"/>, or
+    /// <summary>Gets or sets the job pool the volume's CPU work runs on: its scene builds, its volume's preparation, its
+    /// trace run, and the parallel parts of its placement, selection and relight (<see cref="JobClass.Lighting"/>, or
     /// <see cref="JobClass.Frame"/> for a lighting-converged frame's own work). A residency's staging hands over the pool its
     /// tables were given for the frame; a volume given none runs on a pool the process shares among such volumes.</summary>
     public JobPool? Jobs {
@@ -23,14 +23,15 @@ public sealed partial class SdfMeshIrradiance {
 
     // The pool the volume's work runs on now.
     private JobPool Pool => (Jobs ?? OfflinePool.Value);
-    // The fork of the volume's parallel parts at a class: the background worker's at Lighting, a lighting-converged frame's
-    // drain at Frame.
+    // The fork of the volume's parallel parts at a class: a pool unit's at Lighting, a lighting-converged frame's own work
+    // at Frame.
     private ForkTarget ForkAt(JobClass jobClass) => new(Class: jobClass, Pool: Pool);
 
-    // The volume's background jobs (VolumeJob, and its probe client's scene upload's cut): one owner at Lighting, which
-    // ranks them in the volume's own order (VolumeJobOrder), and one channel the volume's own settle into, which the
-    // staging drains at its install points (LandJobs), so a result ready before a staging installs in that staging. Both
-    // are made with the first job, on the pool the volume runs on then, which they keep. Under the gate.
+    // The volume's background jobs (VolumeJob, its trace run's units, and its probe client's scene upload's cut): one owner
+    // at Lighting, which ranks them in the volume's own order (VolumeJobOrder), and one channel the volume's own settle
+    // into, which the staging drains at its install points (LandJobs), so a result ready before a staging installs in that
+    // staging; the trace run's units settle into none, since the run itself holds what it makes. Both are made with the
+    // first job, on the pool the volume runs on then, which they keep. Under the gate.
     private JobOwner? m_owner;
     private JobChannel<VolumeJob>? m_landing;
     private JobPool? m_ownerPool;
@@ -133,8 +134,9 @@ public sealed partial class SdfMeshIrradiance {
     }
     // The volume's order for its jobs: the scene the probes trace first, then the cut of its upload, which the probe
     // service's queries wait on, then the windows' refill, which a converging frame needs, then the words the volume
-    // publishes into, then the probe caches' upkeep, which no frame waits for, then a diagnostic's scene. It reads only
-    // each job's fixed rank, so it is cheap and never throws.
+    // publishes into, then the probe caches' upkeep, which a trace run that stopped for room waits on, then the trace run's
+    // units, the bulk of the volume's work, which every job before it feeds, then a diagnostic's scene. It reads only each
+    // job's fixed rank, so it is cheap and never throws.
     private sealed class VolumeJobOrder : IComparer<BackgroundJob> {
         public static VolumeJobOrder Instance { get; } = new();
 
@@ -147,7 +149,8 @@ public sealed partial class SdfMeshIrradiance {
     private const int RefillRank = 2;
     private const int VolumeRank = 3;
     private const int UpkeepRank = 4;
-    private const int DiagnosticRank = 5;
+    private const int TraceRank = 5;
+    private const int DiagnosticRank = 6;
 }
 
 /// <summary>A background job of an irradiance volume's owner, ranked in the volume's order (the lower first).</summary>

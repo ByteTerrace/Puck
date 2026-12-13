@@ -50,12 +50,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // Whether the ray-query path stood at the latest take (RaysStandLocked), which the coordinator cuts jobs by: a job is
     // cut before any take knows which path it will run, and the path standing now is the one the next takes run.
     private volatile bool m_raysStand;
-    // The coordinator's window (Begin, Finish): the parts it has submitted and not yet read, of any of its calls, oldest
+    // The coordinator's window (Begin, TryFinish): the parts it has submitted and not yet read, of any of its calls, oldest
     // first, at most SdfGpuWork.SlotCount; and the calls whose parts are not all submitted, oldest first. The arrays the
-    // parts answer into are the caller's (Answers), never this client's: the coordinator reads them on its own thread after
-    // a job's answer, so they live as long as the coordinator does, and a client the tables' retirement disposes (a park, a
-    // device loss) frees nothing the coordinator still reads. The coordinator's alone: one coordinator calls Trace, Select
-    // and Relight at a time, and finishes every call it began.
+    // parts answer into are the caller's (Answers), never this client's: the coordinator reads them on whichever thread
+    // runs it after a job's answer, so they live as long as the coordinator does, and a client the tables' retirement
+    // disposes (a park, a device loss) frees nothing the coordinator still reads; a coordinator that stops with parts in
+    // flight hands them here (Orphan). The coordinator's alone: one coordinator run calls BeginTrace, BeginSelect, Relight
+    // and Publish at a time, one thread at a time, and finishes every call it began unless its volume is disposed.
     private readonly Queue<Job> m_window = new();
     private readonly Queue<Call> m_open = new();
     private long m_parts;
@@ -194,15 +195,19 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         scope.Complete();
     }
 
-    // One coordinator submits a call's jobs and sleeps on their answers; it never holds the device thread. A job owns a
-    // scene claim until completion or abandonment. The service owns every slot's fence and readback token.
+    // One coordinator (the volume's trace run, SdfMeshIrradiance.Trace.cs) submits a call's jobs and never blocks on their
+    // answers: it begins a call, asks whether it has finished (TryFinish) and, while it has not, parks on the part it
+    // waits for (Awaited), which every answer of one of its parts wakes (SdfMeshIrradiance.WakeTrace). It never holds the
+    // device thread. A job owns a scene claim until completion or abandonment. The service owns every slot's fence and
+    // readback token.
     // Each call is cut into jobs whose measured cost fits the live frame allowance, sized as each is submitted
-    // from the kind's rate as it then stands (Run). Its jobs are independent: each answers its own rows and writes only
+    // from the kind's rate as it then stands (Begin). Its jobs are independent: each answers its own rows and writes only
     // its own cache slots or its own rows of its batch's stage.
     // A trace also copies each origin's hits into the device hit cache at its slot, so a relight reads them there and the
-    // host never uploads hits it read back.
-    internal ReadOnlySpan<uint> Trace(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> cacheSlots, uint hitCapacity, Answers answer) =>
-        Run(count: origins.Length, rowWords: SdfMeshProbeDepth.HitWords, answer: answer, next: start => {
+    // host never uploads hits it read back. Its rows, once TryFinish answers it finished, are Answered's: the borrow ends
+    // at the caller's next trace or selection.
+    internal Call BeginTrace(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> cacheSlots, uint hitCapacity, Answers answer) =>
+        Begin(count: origins.Length, parts: answer.Parts, rows: answer.Rows, rowWords: SdfMeshProbeDepth.HitWords, next: start => {
             var count = Math.Min(val1: TraceOriginsPerJob, val2: (origins.Length - start));
 
             return new Job(scene.Acquire(), origins.Slice(start: start, length: count)) { CacheSlots = cacheSlots.Slice(start: start, length: count), HitCapacity = hitCapacity };
@@ -227,12 +232,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // would publish, at the probe's row. `rays` holds each probe's predicted rays, which cut the batch into jobs within
     // RelightRaysWithinShare. Every job of the batch reads the feedback volume with the publish steps submitted before
     // the batch was begun and no other, so a probe's bounce does not depend on how the batch was cut or on when its jobs
-    // ran. A job is cancelled, and the call's Answer throws, when the volume's publication (`publication`,
+    // ran. A job is cancelled, and the call's Answered throws, when the volume's publication (`publication`,
     // SdfMeshIrradiance.KeepsGpuCommit) no longer stands as it is taken. Nothing a relight writes is published: the volume
     // accepts the answered batch row by row (SdfMeshIrradiance.Accept) and publishes what it accepted in a step of its own
     // (Publish).
-    // Begins the batch's call into `rows` (Begin), which Answer waits out: each probe's SdfMeshProbeRelight.ResultWords
-    // words, the probes in order. The arrays the memories view stay the caller's, unchanged, until Answer returns or throws;
+    // Begins the batch's call into `rows` (Begin), which TryFinish finishes: each probe's SdfMeshProbeRelight.ResultWords
+    // words, the probes in order. The arrays the memories view stay the caller's, unchanged, until the call has finished;
     // the coordinator may begin later calls, a later batch's relight among them, before it. The stage is the batch's from
     // this call until its publish step is recorded, and no other batch's relight is begun into it before that step is
     // submitted.
@@ -257,8 +262,6 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             };
         });
     }
-    // Waits out a call Relight began (Finish): its rows, or its first failure thrown.
-    internal ReadOnlySpan<uint> Answer(Call call) => Finish(call: call);
     // The feedback table the publish steps write and the relights and views read, or null while a relayout replaces it.
     internal IGpuBuffer? FeedbackBuffer => m_feedback?.Buffer(0);
 
@@ -267,8 +270,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // selection over a settled scene is one job of a test a probe; one after the scene changed becomes several, never one
     // job a frame waits on. The rate is read again for every job, so a job measured costlier than its estimate shortens
     // the ones submitted after it, and the tests left are shared evenly among the jobs left, since a short last job would
-    // measure its fixed cost as a high rate.
-    internal ReadOnlySpan<uint> Select(SdfMeshIrradianceScene scene, Memory<Vector4> centers, ReadOnlyMemory<uint> metadata, Vector4[] changes, uint hitCapacity, int publication, Answers answer) {
+    // measure its fixed cost as a high rate. Its rows (one word a probe), once TryFinish answers it finished, are
+    // Answered's: the borrow ends at the caller's next trace or selection.
+    internal Call BeginSelect(SdfMeshIrradianceScene scene, Memory<Vector4> centers, ReadOnlyMemory<uint> metadata, Vector4[] changes, uint hitCapacity, int publication, Answers answer) {
         // Each remembered change, oldest first, as SdfMeshIrradiance.SelectionRows packs it: its geometry and the rays'
         // walks of it a probe older than it pays, one a hierarchy level, summed with every later change's.
         var count = (int)changes[1].X;
@@ -284,7 +288,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         for (var probe = 0; (probe < centers.Length); probe++) {
             left += SelectTestsOf(row: metadata.Span.Slice(start: (probe * SdfMeshProbeRelight.SelectionInputWords), length: SdfMeshProbeRelight.SelectionInputWords), changes: changes);
         }
-        return Run(count: centers.Length, rowWords: 1, answer: answer, next: start => {
+        return Begin(count: centers.Length, parts: answer.Parts, rows: answer.Rows, rowWords: 1, next: start => {
             var most = CutRateOf(kind: JobKind.Select).UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
             var share = left.CeilingDivide(divisor: Math.Max(val1: 1L, val2: left.CeilingDivide(divisor: most)));
             var rows = metadata.Span;
@@ -421,19 +425,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
         return (records, job.Generation);
     }
-    // Runs one call to its answer (Begin, then Finish) in the caller's rows (Answers.Rows): the borrow this returns ends at
-    // the caller's next call of this kind.
-    private ReadOnlySpan<uint> Run(int count, int rowWords, Answers answer, Func<int, object> next) =>
-        Finish(call: Begin(count: count, next: next, parts: answer.Parts, rows: answer.Rows, rowWords: rowWords));
     // Begins one call of `count` rows, `rowWords` words each, as the jobs `next` cuts from the row it is handed, and
-    // submits as many of its parts as the window has room for; Finish submits the rest as earlier parts are read and
-    // returns the rows. The window keeps up to SdfGpuWork.SlotCount parts in flight across every call begun and not
-    // finished, so a coordinator that begins its next call before it finishes the last keeps the device fed through the
-    // round trip: a call of many jobs, or several calls of one, wait about one round trip per SlotCount jobs rather than one
-    // a job. Part k answers into the caller's part k mod SlotCount (Answers.Parts), which part k + SlotCount reuses only once
-    // part k was read, and each part read is copied into its own call's rows, resized here to the call, which stay the
-    // caller's until its Finish returns: the caller keeps its answers for its next call and frees them once it stops
-    // calling (SdfMeshIrradiance's batches end), so no answer is an array on the large object heap.
+    // submits as many of its parts as the window has room for; TryFinish submits the rest as earlier parts are read, and
+    // Answered returns the rows. The window keeps up to SdfGpuWork.SlotCount parts in flight across every call begun and
+    // not finished, so a coordinator that begins its next call before it finishes the last keeps the device fed through
+    // the round trip: a call of many jobs, or several calls of one, wait about one round trip per SlotCount jobs rather than
+    // one a job. Part k answers into the caller's part k mod SlotCount (Answers.Parts), which part k + SlotCount reuses only
+    // once part k was read, and each part read is copied into its own call's rows, resized here to the call, which stay the
+    // caller's until it has read them: the caller keeps its answers for its next call and frees them once it stops calling
+    // (SdfMeshIrradiance's batches end), so no answer is an array on the large object heap.
     // Invariant: a call's parts reach the queue after every part of every call begun before it (m_open is drained in
     // order, Fill). A publish step is a call of one part on the same door (Publish), so every part of a relight batch
     // runs after exactly the steps begun before the batch was, however the batch was cut and whenever its parts were
@@ -491,20 +491,27 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             _ = SubmitAsync(job: job);
         }
     }
-    // Waits out a call: reads the window's parts in order, each into its own call's rows, until every part of this call
-    // was submitted and read, then returns its rows or throws its first failure. Every part of the call has been answered
-    // or cancelled when this returns or throws, so the caller may then overwrite the arrays its jobs' memories view;
-    // later calls' parts may still be in flight. One coordinator calls this, for each call it began.
-    private ReadOnlySpan<uint> Finish(Call call) {
+    // Finishes a call as far as the device has answered it, never waiting: reads the window's parts in order, each into
+    // its own call's rows, until every part of this call was submitted and read and, for a publish step, its one part has
+    // run. Answers false at the first part (of this call or of one begun before it) not yet answered, which Awaited then
+    // names and on whose answer the coordinator is woken (SdfMeshIrradiance.WakeTrace); the coordinator asks again once
+    // it has been, and the read goes on from that part, so the parts are read in the order the blocking read read them.
+    // Answers true once nothing of the call is in flight, so the caller may then overwrite the arrays its jobs' memories
+    // view; later calls' parts may still be in flight. One coordinator calls this, for each call it began.
+    internal bool TryFinish(Call call) {
         while (true) {
             Fill();
             if (call.Submitted && (call.Unread == 0)) { break; }
 
-            var done = m_window.Dequeue();
+            var done = m_window.Peek();
+
+            if (!done.Answer.Task.IsCompleted) { return Awaiting(answer: done.Answer.Task); }
+            _ = m_window.Dequeue();
+
             var owner = done.Call!;
 
             try {
-                var answered = Await(answer: done.Answer.Task);
+                var answered = done.Answer.Task.GetAwaiter().GetResult();
 
                 answered.Span.Slice(start: 0, length: (done.Origins.Length * owner.RowWords)).CopyTo(destination: owner.Rows.GetSpan().Slice(start: (done.First * owner.RowWords)));
             } catch (Exception failure) {
@@ -513,11 +520,29 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 owner.Unread--;
             }
         }
+        // A publish step is finished by its own answer: it ran on the device, or was cancelled with its publication.
+        if ((call.Failure is null) && (call.Published is { IsCompleted: false } published)) { return Awaiting(answer: published); }
+        Volatile.Write(location: ref m_awaitsDevice, value: false);
+        return true;
+    }
+    // Returns the rows of a call TryFinish answered finished, or throws its first failure: a part that failed or was
+    // cancelled, or a publish step that did not run.
+    internal ReadOnlySpan<uint> Answered(Call call) {
         call.Failure?.Throw();
-        // A publish step is waited out on its own answer: it ran on the device, or was cancelled with its publication.
-        if (call.Published is { } published) { _ = Await(answer: published); }
+        if (call.Published is { } published) { _ = published.GetAwaiter().GetResult(); }
         return call.Rows.GetSpan();
     }
+    // Records the answer TryFinish stopped at, which the coordinator parks on, and answers false.
+    private bool Awaiting(Task<Memory<uint>> answer) {
+        Volatile.Write(location: ref m_awaited, value: answer);
+        Volatile.Write(location: ref m_awaitsDevice, value: true);
+        return false;
+    }
+    // The answer the coordinator's last TryFinish stopped at; the coordinator's alone to read.
+    private Task<Memory<uint>>? m_awaited;
+    /// <summary>Gets the answer the latest <see cref="TryFinish"/> that answered false stopped at: the part the coordinator
+    /// waits for, whose completion wakes it.</summary>
+    internal Task? Awaited => Volatile.Read(location: ref m_awaited);
     /// <summary>One coordinator call's parts (<see cref="Begin"/>): the rows it answers into and how they are cut, the row
     /// its next part starts at, its parts submitted and not yet read, and the first failure among them.</summary>
     internal sealed class Call(int Count, int RowWords, OwnedBuffer<uint> Rows, OwnedBuffer<uint>[] Parts, Func<int, object> Next) {
@@ -543,7 +568,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     /// batch the coordinator keeps on the device at once (<see cref="BatchRows"/>), and the ring of
     /// <see cref="SdfGpuWork.SlotCount"/> arrays the parts of every call answer into. They belong to the coordinator's owner
     /// (the volume), which disposes them only once its coordinator has stopped, never to the probe client, whose retirement
-    /// can run while the coordinator still reads a part a job answered.</summary>
+    /// can run while the coordinator still reads a part a job answered; a coordinator its volume's disposal stops while
+    /// parts are in flight hands them to the client (<see cref="Orphan"/>), which releases them once none is.</summary>
     internal sealed class Answers : IDisposable {
         private readonly IAllocator? m_allocator;
         private readonly List<OwnedBuffer<uint>> m_batchRows = [];
@@ -581,14 +607,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             foreach (var part in Parts) { part.Dispose(); }
         }
     }
-    // Blocks the coordinator on a part's answer, marked as waiting for the device (AwaitsDevice) while it blocks.
-    private Memory<uint> Await(Task<Memory<uint>> answer) {
-        Volatile.Write(location: ref m_awaitsDevice, value: true);
-        try { return answer.GetAwaiter().GetResult(); } finally { Volatile.Write(location: ref m_awaitsDevice, value: false); }
-    }
+    // Whether the coordinator's latest TryFinish stopped at an answer (Awaiting) and it has not finished a call since.
     private bool m_awaitsDevice;
-    /// <summary>Gets whether the coordinator is blocked on the answer of a job it submitted: the volume's background worker
-    /// waits for the device, not for host work. Safe to read from any thread.</summary>
+    /// <summary>Gets whether the coordinator waits on the answer of a job it submitted: its latest
+    /// <see cref="TryFinish"/> stopped at one and it parked on it, so the volume's trace waits for the device, not for host
+    /// work. Safe to read from any thread.</summary>
     internal bool AwaitsDevice => Volatile.Read(location: ref m_awaitsDevice);
     /// <summary>Describes what the coordinator waits on while it waits for the device (<see cref="AwaitsDevice"/>), for the
     /// volume's settling term: why the latest take refused the head query (the tables binding no background work, a scene
@@ -623,6 +646,31 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         m_volume.Counters.Add(SdfMeshIrradiance.GpuCancelled, 1);
         if (job.Step is { } step) { Lose(step: step); }
         job.Answer.TrySetCanceled();
+        WakeCoordinator(job: job);
+    }
+    // Wakes the coordinator a part of one of its calls answers, which may be parked on it (SdfMeshIrradiance.WakeTrace):
+    // a lock-free hand-off that at most submits the coordinator's next unit to the pool, so any thread that answers a job,
+    // this client's gate held or not, may call it. A query asked alone (a camera sample, a record read) wakes nothing.
+    private void WakeCoordinator(Job job) {
+        if (job.Call is not null) { m_volume.WakeTrace(); }
+    }
+    // The answers of a coordinator that stopped with parts of its calls still in the window (its volume was disposed
+    // mid-call, SdfMeshIrradiance.AbandonTrace): each part writes into them as it completes, so they are released only
+    // as this client is disposed, after its service has abandoned every job it still held. Under the gate.
+    private readonly List<Answers> m_orphans = [];
+
+    /// <summary>Takes the answers of a coordinator that stopped while parts of its calls were still in flight, which they
+    /// write into as they complete: released as this client is disposed, after every job is answered or abandoned, or at
+    /// once where nothing is in flight. Called by the coordinator as it stops, so it reads the window as its own.</summary>
+    /// <param name="answers">The answers.</param>
+    internal void Orphan(Answers answers) {
+        lock (m_gate) {
+            if (!m_disposed && (m_window.Count > 0)) {
+                m_orphans.Add(item: answers);
+                return;
+            }
+        }
+        answers.Dispose();
     }
 
     // Takes a scene that exports the words the published scene holds (SdfMeshIrradianceScene.SameGpuContent) as the
@@ -1288,6 +1336,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         lock (m_gate) { Land(query: query); }
         query.Scene.Dispose();
         query.Answer.SetResult(query.Result);
+        WakeCoordinator(job: query);
     }
     public void Abandon(object job) {
         if (job is StructureJob structures) { lock (m_gate) { AbandonStructures(job: structures); } return; }
@@ -1313,6 +1362,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         query.Scene.Dispose();
         query.Answer.TrySetCanceled();
+        WakeCoordinator(job: query);
     }
     /// <inheritdoc/>
     /// <remarks>A query handed back before it recorded anything is offered again ahead of every other query, its answer
@@ -1341,6 +1391,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         query.Scene.Dispose();
         query.Answer.TrySetCanceled();
+        WakeCoordinator(job: query);
     }
     // Ends a taken query's flight, and the exclusivity it held. Under the gate.
     private void Land(Job query) {
@@ -1563,7 +1614,16 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     public void Dispose() {
         if (m_disposed) { return; }
         Stop();
-        m_disposed = true;
+
+        Answers[] orphans;
+
+        // The service abandoned every job it held before it disposes its clients, so no part writes an orphan any more.
+        lock (m_gate) {
+            m_disposed = true;
+            orphans = [.. m_orphans];
+            m_orphans.Clear();
+        }
+        foreach (var orphan in orphans) { orphan.Dispose(); }
         ReleaseScene();
         m_feedback?.Dispose();
         TrailingLights?.Dispose();

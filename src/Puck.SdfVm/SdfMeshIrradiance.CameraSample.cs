@@ -77,7 +77,7 @@ public sealed partial class SdfMeshIrradiance {
             if (GpuTrace is not { } client || m_disposed || !WindowsStand || !DeviceShows || m_sceneUnplaced || m_withdrawOwed) { return; }
             // A fault is Stage's to report, once, as the worker's is.
             if (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }) { return; }
-            if (frame.ConvergesLighting && (m_owed || m_worker is { IsCompleted: false })) { return; }
+            if (frame.ConvergesLighting && (m_owed || TraceActive)) { return; }
             // The distinct positions and each view's row are composed in scratch, and copied out only for a sample that is
             // scheduled: a frame that asks nothing new allocates nothing.
             var scratchRows = ArrayCapacity.EnsureScratch(ref m_gpuCameraSampleRows, count);

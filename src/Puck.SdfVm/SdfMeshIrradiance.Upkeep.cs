@@ -18,7 +18,7 @@ public sealed partial class SdfMeshIrradiance {
     // The cells one hold of the gate writes at most as a refill commits.
     private const int RefillStepCells = 1024;
     // The refill and the caches' upkeep in flight as jobs of the volume's, until a staging lands them or the channel
-    // drops them, and the caches' upkeep's completion, which a drain that stopped for room waits for (AwaitRoom). Under
+    // drops them, and the caches' upkeep's completion, which a drain that stopped for room parks on (AwaitRoom). Under
     // the gate.
     private UpkeepJob? m_refillJob;
     private UpkeepJob? m_upkeepJob;
@@ -109,7 +109,8 @@ public sealed partial class SdfMeshIrradiance {
 
     // A refill (Refill) or a run of the caches' upkeep (Upkeep), as a job of the volume's. Ended completes as the job ends
     // its work (a fault with it), or as it is dropped unrun, so whoever waits on it (a disposal, a drain that stopped for
-    // room, a converging frame that reports a refill's fault) never waits on a job that will not run.
+    // room, a converging frame that reports a refill's fault) never waits on a job that will not run; a trace run parked
+    // on it is woken as it completes (WakeTrace).
     private sealed class UpkeepJob(SdfMeshIrradiance volume, bool refill) : VolumeJob(rank: (refill ? RefillRank : UpkeepRank), volume: volume) {
         public TaskCompletionSource Ended { get; } = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -118,9 +119,11 @@ public sealed partial class SdfMeshIrradiance {
                 if (!CancellationRequested && (refill ? Volume.Refill(bounded: true, unit: unit) : Volume.Upkeep(unit: unit))) { return JobStep.Continue; }
             } catch (Exception exception) {
                 _ = Ended.TrySetException(exception: exception);
+                Volume.WakeTrace();
                 return JobStep.Done;
             }
             _ = Ended.TrySetResult();
+            Volume.WakeTrace();
             return JobStep.Done;
         }
         public override void Land(ExceptionDispatchInfo? fault) => Drop();
@@ -139,6 +142,7 @@ public sealed partial class SdfMeshIrradiance {
                 volume.m_upkeepRunning = false;
             }
             _ = Ended.TrySetResult();
+            volume.WakeTrace();
         }
     }
     // One refill of the moved windows. It lists, outside the gate, each window's cells whose slots hold another cell's
