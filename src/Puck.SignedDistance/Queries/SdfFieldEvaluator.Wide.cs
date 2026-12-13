@@ -18,9 +18,10 @@ namespace Puck.SignedDistance.Queries;
 //
 // The carriers name every operation as the fixed carriers do (FixedQ4816, FixedVector2, FixedVector3,
 // FixedQuaternion), which is what lets the wide lowering be the fixed lowering's text. What the formulas call that is
-// no formula (a shape with a hand-written reader, the lattice noises, the ellipse's root, a bulging or orbiting sweep's
+// no formula (a shape with a hand-written reader, the cell noise, the ellipse's root, a bulging or orbiting sweep's
 // search) is read a lane at a time through the fixed-point reader, so the wide reader adds no second statement of any of
-// them.
+// them. The lattice noise a relief sums is read at every lane at once by its own home's wide sum
+// (Pcg3dLatticeNoise.Fbm3 over raws), whose every lane is the fixed-point sum's bits.
 public sealed partial class SdfFieldEvaluator {
     /// <summary>Gets the kind counting wide walks, each one tape read at up to a vector's lanes of points.</summary>
     public static WorkKind WideWalks { get; } = new(name: "sdf.wide.walks", unit: "count", workClass: WorkClass.Pacing);
@@ -381,16 +382,42 @@ public sealed partial class SdfFieldEvaluator {
 
         return new Wide(lanes: new Vector<double>(values: lanes));
     }
+    // The lattice noise of every lane at once (Pcg3dLatticeNoise's wide Fbm3), each live lane the bits the fixed-point
+    // noise answers at its point, a lane past them zero, as a lane-at-a-time reader leaves it.
     private static Wide WideFbm3(Wide3 q, uint seed, uint octaves, Wide gain, Wide lacunarity) {
-        Span<double> lanes = stackalloc double[Vector<double>.Count];
+        var live = LiveLanes();
+        var sum = Pcg3dLatticeNoise.Fbm3(
+            gain: LanesToFixed(live: live, value: gain),
+            lacunarity: LanesToFixed(live: live, value: lacunarity),
+            octaves: ((int)octaves),
+            seed: seed,
+            x: LanesToFixed(live: live, value: q.X),
+            y: LanesToFixed(live: live, value: q.Y),
+            z: LanesToFixed(live: live, value: q.Z)
+        );
 
-        lanes.Clear();
+        return new Wide(lanes: System.Numerics.Vector.ConditionalSelect(condition: live, left: (System.Numerics.Vector.ConvertToDouble(sum) * (1.0 / 65536.0)), right: Vector<double>.Zero));
+    }
+    // All ones in each lane of the walk in progress that holds a point.
+    private static Vector<long> LiveLanes() {
+        Span<long> lanes = stackalloc long[Vector<long>.Count];
 
-        for (var lane = 0; (lane < WideLanes); lane++) {
-            lanes[lane] = ((double)Pcg3dLatticeNoise.Fbm3(gain: LaneToFixed(value: gain.Lanes[lane]), lacunarity: LaneToFixed(value: lacunarity.Lanes[lane]), octaves: ((int)octaves), q: LaneToFixed(lane: lane, value: q), seed: seed));
+        for (var lane = 0; (lane < lanes.Length); lane++) {
+            lanes[lane] = ((lane < WideLanes) ? -1L : 0L);
         }
 
-        return new Wide(lanes: new Vector<double>(values: lanes));
+        return new Vector<long>(values: lanes);
+    }
+    // LaneToFixed at every live lane at once, a raw a lane: a finite lane clamped to ±10¹² and scaled to the raw grid,
+    // rounded to nearest with ties to even (FixedQ4816.FromDouble, which saturates nothing inside the clamp), and zero for
+    // a lane that is not finite or not live. A finite x less itself is zero; infinity less itself is not a number.
+    private static Vector<long> LanesToFixed(Wide value, Vector<long> live) {
+        var lanes = value.Lanes;
+        var finite = System.Numerics.Vector.Equals(left: (lanes - lanes), right: Vector<double>.Zero);
+        var clamped = System.Numerics.Vector.Min(left: System.Numerics.Vector.Max(left: lanes, right: new Vector<double>(value: -1.0e12)), right: new Vector<double>(value: 1.0e12));
+        var raws = System.Numerics.Vector.ConvertToInt64(System.Numerics.Vector.Round((clamped * 65536.0)));
+
+        return ((raws & finite) & live);
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Wide SuperellipsoidScaledRatio(Wide magnitude, Wide radius, Wide minRadius) => ((magnitude * minRadius) / radius);

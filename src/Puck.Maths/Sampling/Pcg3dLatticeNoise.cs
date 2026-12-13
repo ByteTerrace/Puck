@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Puck.Maths;
 
@@ -275,11 +276,13 @@ public static class Pcg3dLatticeNoise {
     /// <param name="gain">Each octave's weight over the one before.</param>
     /// <param name="lacunarity">Each octave's frequency over the one before.</param>
     /// <returns>The weighted sum, each term in <c>[-1, 1)</c> times its weight; the caller normalizes and scales it.</returns>
-    public static FixedQ4816 Fbm3(FixedVector3 q, uint seed, int octaves, FixedQ4816 gain, FixedQ4816 lacunarity) {
-        var weight = FixedQ4816.One;
-        var sum = FixedQ4816.Zero;
-
-        for (var octave = 0u; (octave < octaves); octave++) {
+    public static FixedQ4816 Fbm3(FixedVector3 q, uint seed, int octaves, FixedQ4816 gain, FixedQ4816 lacunarity) =>
+        Fbm3From(first: 0u, gain: gain, lacunarity: lacunarity, octaves: octaves, q: q, seed: seed, sum: FixedQ4816.Zero, weight: FixedQ4816.One);
+    // Fbm3's octaves from `first` on, from the point, weight and sum its earlier octaves left: the one statement of an
+    // octave, which the wide sum finishes a lane by when the lane leaves the machine-word steps.
+    [MethodImpl(methodImplOptions: MethodImplOptions.AggressiveInlining)]
+    private static FixedQ4816 Fbm3From(uint first, FixedVector3 q, uint seed, int octaves, FixedQ4816 gain, FixedQ4816 lacunarity, FixedQ4816 weight, FixedQ4816 sum) {
+        for (var octave = first; (octave < octaves); octave++) {
             var octaveSeed = unchecked((seed + octave));
 
             sum += (weight * ValueNoise3(q: q, seedX: octaveSeed, seedY: unchecked((octaveSeed * HashStreamA)), seedZ: unchecked((octaveSeed * HashStreamB))));
@@ -288,6 +291,165 @@ public static class Pcg3dLatticeNoise {
         }
 
         return sum;
+    }
+
+    /// <summary>Sums octaves of value noise at a hardware vector's lanes of points at once, as
+    /// <see cref="Fbm3(FixedVector3, uint, int, FixedQ4816, FixedQ4816)"/> sums them at one: each lane of the answer is the
+    /// raw that method answers at the lane's point, gain and lacunarity, to the bit.</summary>
+    /// <remarks>Every step is the scalar step's own integer arithmetic on machine words. A lattice cell is its point's
+    /// floor and a corner the same <see cref="Pcg3d"/> X lane, each word held modulo 2³²; a fade is the same exact quintic
+    /// rounded once to nearest with ties to even, its exact product (up to 2⁸⁴) formed from 32-bit partial products; each
+    /// blend is <see cref="FixedQ4816.Lerp"/>'s narrow lane and each product <see cref="FixedQ4816"/> multiplication's,
+    /// whose operands' magnitudes keep the exact product inside a signed long and whose rounding is the wide lane's to the
+    /// bit. A lane whose point, weight, gain or lacunarity reaches 2³¹ raws in magnitude would need the wide lane: it leaves
+    /// the vector at that octave and finishes through the scalar octave from the state it holds there, so it answers the
+    /// scalar's bits as well. The scalar's cell cache only saves hashing, so reading no cache changes no answer.</remarks>
+    /// <param name="x">Each lane's first-octave X, in lattice cells, as a raw.</param>
+    /// <param name="y">Each lane's first-octave Y, as a raw.</param>
+    /// <param name="z">Each lane's first-octave Z, as a raw.</param>
+    /// <param name="seed">The first octave's seed, every lane's.</param>
+    /// <param name="octaves">The octave count, every lane's; none sums to zero.</param>
+    /// <param name="gain">Each lane's weight of an octave over the one before, as a raw.</param>
+    /// <param name="lacunarity">Each lane's frequency of an octave over the one before, as a raw.</param>
+    /// <returns>Each lane's weighted sum, as a raw.</returns>
+    public static Vector<long> Fbm3(Vector<long> x, Vector<long> y, Vector<long> z, uint seed, int octaves, Vector<long> gain, Vector<long> lacunarity) {
+        var weight = new Vector<long>(value: FadeOne);
+        var sum = Vector<long>.Zero;
+        // The lanes that left the vector, and the sums the scalar octaves finished them with.
+        var escaped = Vector<long>.Zero;
+        Span<long> finished = stackalloc long[Vector<long>.Count];
+
+        finished.Clear();
+
+        for (var octave = 0u; (octave < octaves); octave++) {
+            var narrow = (((NarrowLanes(value: x) & NarrowLanes(value: y)) & (NarrowLanes(value: z) & NarrowLanes(value: weight))) & (NarrowLanes(value: gain) & NarrowLanes(value: lacunarity)));
+            var leaving = Vector.AndNot(left: ~narrow, right: escaped);
+
+            if (!Vector.EqualsAll(left: leaving, right: Vector<long>.Zero)) {
+                for (var lane = 0; (lane < Vector<long>.Count); lane++) {
+                    if (leaving[lane] == 0L) { continue; }
+
+                    finished[lane] = Fbm3From(
+                        first: octave,
+                        gain: FixedQ4816.FromRawBits(value: gain[lane]),
+                        lacunarity: FixedQ4816.FromRawBits(value: lacunarity[lane]),
+                        octaves: octaves,
+                        q: new FixedVector3(X: FixedQ4816.FromRawBits(value: x[lane]), Y: FixedQ4816.FromRawBits(value: y[lane]), Z: FixedQ4816.FromRawBits(value: z[lane])),
+                        seed: seed,
+                        sum: FixedQ4816.FromRawBits(value: sum[lane]),
+                        weight: FixedQ4816.FromRawBits(value: weight[lane])
+                    ).Value;
+                }
+
+                escaped |= leaving;
+
+                if (Vector.EqualsAll(left: escaped, right: Vector<long>.AllBitsSet)) { break; }
+            }
+
+            // An escaped lane walks on with the rest, its words wrapping where the scalar's would not; its finished sum
+            // replaces whatever it reaches.
+            var octaveSeed = unchecked((seed + octave));
+
+            sum += MultiplyNarrow(left: weight, right: ValueNoise3Lanes(seedX: octaveSeed, seedY: unchecked((octaveSeed * HashStreamA)), seedZ: unchecked((octaveSeed * HashStreamB)), x: x, y: y, z: z));
+            x = MultiplyNarrow(left: x, right: lacunarity);
+            y = MultiplyNarrow(left: y, right: lacunarity);
+            z = MultiplyNarrow(left: z, right: lacunarity);
+            weight = MultiplyNarrow(left: weight, right: gain);
+        }
+
+        return Vector.ConditionalSelect(condition: escaped, left: new Vector<long>(values: finished), right: sum);
+    }
+
+    // The low 32 bits of a 64-bit lane, where the wide hash keeps each uint word.
+    private const ulong WordMask = 0xFFFF_FFFFUL;
+    // A raw magnitude below which two factors' exact product stays inside a signed long: the carriers' narrow lane.
+    private const ulong NarrowRaw = (1UL << 31);
+
+    // All ones in each lane whose magnitude lies below NarrowRaw; the carrier's minimum, whose magnitude wraps, is not.
+    private static Vector<long> NarrowLanes(Vector<long> value) {
+        var sign = Vector.ShiftRightArithmetic(value: value, shiftCount: 63);
+
+        return Vector.AsVectorInt64(value: Vector.LessThan(left: Vector.AsVectorUInt64(value: ((value ^ sign) - sign)), right: new Vector<ulong>(value: NarrowRaw)));
+    }
+    // An exact product inside a signed long rounded to the Q48.16 grid, to nearest with ties to even on its magnitude and
+    // the sign put back: SignedFixedPointArithmetic's narrow rounding, a lane at a time.
+    private static Vector<long> RoundNarrow(Vector<long> product) {
+        var sign = Vector.ShiftRightArithmetic(value: product, shiftCount: 63);
+        var magnitude = Vector.AsVectorUInt64(value: ((product ^ sign) - sign));
+        var truncated = Vector.ShiftRightLogical(value: magnitude, shiftCount: FixedQ4816.FractionBitCount);
+        var remainder = (magnitude & new Vector<ulong>(value: ((ulong)(FadeOne - 1L))));
+        var half = new Vector<ulong>(value: ((ulong)(FadeOne >> 1)));
+        // A raised lane is all ones, so subtracting it adds one.
+        var raise = (Vector.GreaterThan(left: remainder, right: half) | (Vector.Equals(left: remainder, right: half) & Vector.Equals(left: (truncated & Vector<ulong>.One), right: Vector<ulong>.One)));
+        var result = Vector.AsVectorInt64(value: (truncated - raise));
+
+        return ((result ^ sign) - sign);
+    }
+    // FixedQ4816 multiplication's narrow lane: both magnitudes below NarrowRaw.
+    private static Vector<long> MultiplyNarrow(Vector<long> left, Vector<long> right) => RoundNarrow(product: (left * right));
+    // FixedQ4816.Lerp's narrow lane, from·2¹⁶ + to·amount − from·amount rounded once: every magnitude below 2³⁰.
+    private static Vector<long> LerpNarrow(Vector<long> from, Vector<long> to, Vector<long> amount) =>
+        RoundNarrow(product: ((Vector.ShiftLeft(value: from, shiftCount: FixedQ4816.FractionBitCount) + (to * amount)) - (from * amount)));
+    // QuinticFade at fractions in [0, 1): r³·(6r² − 15·2¹⁶·r + 10·2³²), exact, over 2⁶⁴ rounded to nearest with ties to
+    // even. r³ is under 2⁴⁸ and the inner factor in (2³², 10·2³²], so their product is the sum of four 32-bit partial
+    // products, the highest under 2²⁰, and the quotient and the remainder split at 2⁶⁴ without a carry past a word.
+    private static Vector<long> QuinticFadeLanes(Vector<long> t) {
+        var inner = Vector.AsVectorUInt64(value: ((((t * new Vector<long>(value: 6L)) - new Vector<long>(value: (15L * FadeOne))) * t) + new Vector<long>(value: ((10L * FadeOne) * FadeOne))));
+        var r = Vector.AsVectorUInt64(value: t);
+        var cube = ((r * r) * r);
+        var (cubeHigh, cubeLow) = (Vector.ShiftRightLogical(value: cube, shiftCount: 32), (cube & new Vector<ulong>(value: WordMask)));
+        var (innerHigh, innerLow) = (Vector.ShiftRightLogical(value: inner, shiftCount: 32), (inner & new Vector<ulong>(value: WordMask)));
+        var low = (cubeLow * innerLow);
+        var middle = (((cubeHigh * innerLow) + (cubeLow * innerHigh)) + Vector.ShiftRightLogical(value: low, shiftCount: 32));
+        var truncated = ((cubeHigh * innerHigh) + Vector.ShiftRightLogical(value: middle, shiftCount: 32));
+        var remainder = (Vector.ShiftLeft(value: (middle & new Vector<ulong>(value: WordMask)), shiftCount: 32) | (low & new Vector<ulong>(value: WordMask)));
+        var half = new Vector<ulong>(value: (1UL << 63));
+        var raise = (Vector.GreaterThan(left: remainder, right: half) | (Vector.Equals(left: remainder, right: half) & Vector.Equals(left: (truncated & Vector<ulong>.One), right: Vector<ulong>.One)));
+
+        return Vector.AsVectorInt64(value: (truncated - raise));
+    }
+    // Pcg3d's X lane at each lane's three words, every word below 2³² and each step taken modulo 2³².
+    private static Vector<ulong> Pcg3dX(Vector<ulong> x, Vector<ulong> y, Vector<ulong> z) {
+        var mask = new Vector<ulong>(value: WordMask);
+        var multiplier = new Vector<ulong>(value: PcgMultiplier);
+        var increment = new Vector<ulong>(value: PcgIncrement);
+
+        x = (((x * multiplier) + increment) & mask);
+        y = (((y * multiplier) + increment) & mask);
+        z = (((z * multiplier) + increment) & mask);
+        x = ((x + (y * z)) & mask);
+        y = ((y + (z * x)) & mask);
+        z = ((z + (x * y)) & mask);
+        x ^= Vector.ShiftRightLogical(value: x, shiftCount: 16);
+        y ^= Vector.ShiftRightLogical(value: y, shiftCount: 16);
+        z ^= Vector.ShiftRightLogical(value: z, shiftCount: 16);
+
+        // The last round's X takes its sum first, so no later word of that round reaches it.
+        return ((x + (y * z)) & mask);
+    }
+    // One octave of ValueNoise3 at each lane's point: the lane's cell, its eight corners' hashed fractions, and the same
+    // three Lerp levels, remapped to [-1, 1).
+    private static Vector<long> ValueNoise3Lanes(Vector<long> x, Vector<long> y, Vector<long> z, uint seedX, uint seedY, uint seedZ) {
+        var cx = Vector.ShiftRightArithmetic(value: x, shiftCount: FixedQ4816.FractionBitCount);
+        var cy = Vector.ShiftRightArithmetic(value: y, shiftCount: FixedQ4816.FractionBitCount);
+        var cz = Vector.ShiftRightArithmetic(value: z, shiftCount: FixedQ4816.FractionBitCount);
+        var ux = QuinticFadeLanes(t: (x - Vector.ShiftLeft(value: cx, shiftCount: FixedQ4816.FractionBitCount)));
+        var uy = QuinticFadeLanes(t: (y - Vector.ShiftLeft(value: cy, shiftCount: FixedQ4816.FractionBitCount)));
+        var uz = QuinticFadeLanes(t: (z - Vector.ShiftLeft(value: cz, shiftCount: FixedQ4816.FractionBitCount)));
+        // A cell coordinate's uint, as the scalar's unchecked conversion keeps it, keyed with its axis's seed.
+        static Vector<ulong> Word(Vector<long> cell, uint seed) => ((Vector.AsVectorUInt64(value: cell) & new Vector<ulong>(value: WordMask)) ^ new Vector<ulong>(value: seed));
+        var (x0, x1) = (Word(cell: cx, seed: seedX), Word(cell: (cx + Vector<long>.One), seed: seedX));
+        var (y0, y1) = (Word(cell: cy, seed: seedY), Word(cell: (cy + Vector<long>.One), seed: seedY));
+        var (z0, z1) = (Word(cell: cz, seed: seedZ), Word(cell: (cz + Vector<long>.One), seed: seedZ));
+        static Vector<long> Corner(Vector<ulong> x, Vector<ulong> y, Vector<ulong> z) => Vector.AsVectorInt64(value: Vector.ShiftRightLogical(value: Pcg3dX(x: x, y: y, z: z), shiftCount: 16));
+        var x00 = LerpNarrow(amount: ux, from: Corner(x: x0, y: y0, z: z0), to: Corner(x: x1, y: y0, z: z0));
+        var x10 = LerpNarrow(amount: ux, from: Corner(x: x0, y: y1, z: z0), to: Corner(x: x1, y: y1, z: z0));
+        var x01 = LerpNarrow(amount: ux, from: Corner(x: x0, y: y0, z: z1), to: Corner(x: x1, y: y0, z: z1));
+        var x11 = LerpNarrow(amount: ux, from: Corner(x: x0, y: y1, z: z1), to: Corner(x: x1, y: y1, z: z1));
+        var y0Blend = LerpNarrow(amount: uy, from: x00, to: x10);
+        var y1Blend = LerpNarrow(amount: uy, from: x01, to: x11);
+
+        return (MultiplyNarrow(left: LerpNarrow(amount: uz, from: y0Blend, to: y1Blend), right: new Vector<long>(value: (2L * FadeOne))) - new Vector<long>(value: FadeOne));
     }
     /// <summary>Samples one octave of 3D value noise at a point that carries its gradient: the value
     /// <see cref="ValueNoise3(FixedVector3, uint, uint, uint)"/> answers at the point's value, and its gradient by the chain
