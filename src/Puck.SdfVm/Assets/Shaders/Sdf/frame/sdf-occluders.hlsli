@@ -125,19 +125,28 @@ float sdfPolygonEdge(float3 from, float3 to, float3 normal) {
 // so that face's axis comes first, which keeps the frame right-handed), unclipped by the horizon: Lambert's polygon
 // formula, the sum of the edges' terms (sdfPolygonEdge) over 2 pi (Quilez, "box occlusion"). The corners run so a face
 // above the horizon gives a positive sum; a face whose slab holds the point shows only its edge and gives nothing.
-float sdfBoxFaceOcclusion(float3 p, float3 n, float3 extent) {
-    if (abs(p.x) <= extent.x) {
+// `band` is how far the receiver's own position is uncertain across the face's plane, in world units (the pixel's
+// footprint at its hit): the face is taken whole half a band past its plane, half in the plane and not at all half a band
+// inside it, evaluated no nearer the plane than half a band, so coverage is continuous across the plane and a receiver
+// lying in it reads half the face.
+float sdfBoxFaceOcclusion(float3 p, float3 n, float3 extent, float band) {
+    float halfBand = (0.5 * max(band, 1.0e-6));
+    float beyond = (abs(p.x) - extent.x);
+    float taken = saturate(0.5 + (beyond / (2.0 * halfBand)));
+
+    if (taken <= 0.0) {
         return 0.0;
     }
 
     float side = ((p.x > 0.0) ? 1.0 : -1.0);
-    float3 c0 = normalize(float3((side * extent.x), extent.y, extent.z) - p);
-    float3 c1 = normalize(float3((side * extent.x), -extent.y, extent.z) - p);
-    float3 c2 = normalize(float3((side * extent.x), -extent.y, -extent.z) - p);
-    float3 c3 = normalize(float3((side * extent.x), extent.y, -extent.z) - p);
+    float3 q = float3((side * (extent.x + max(beyond, halfBand))), p.y, p.z);
+    float3 c0 = normalize(float3((side * extent.x), extent.y, extent.z) - q);
+    float3 c1 = normalize(float3((side * extent.x), -extent.y, extent.z) - q);
+    float3 c2 = normalize(float3((side * extent.x), -extent.y, -extent.z) - q);
+    float3 c3 = normalize(float3((side * extent.x), extent.y, -extent.z) - q);
     float sum = (((sdfPolygonEdge(c0, c1, n) + sdfPolygonEdge(c1, c2, n)) + sdfPolygonEdge(c2, c3, n)) + sdfPolygonEdge(c3, c0, n));
 
-    return ((-side * sum) / (2.0 * SDF_PI));
+    return ((taken * (-side * sum)) / (2.0 * SDF_PI));
 }
 // A box occluder's half extents along its axes, and a point's and a direction's coordinates along its unit axes about its
 // center, in world units.
@@ -150,14 +159,17 @@ float3 sdfOccluderBoxDirection(SdfOccluder occluder, float3 extent, float3 direc
 float3 sdfOccluderBoxPoint(SdfOccluder occluder, float3 extent, float3 position) {
     return sdfOccluderBoxDirection(occluder, extent, (position - occluder.Center));
 }
-// The share of the hemisphere about `normal` at `position` an occluder covers, before its strength and window.
-float sdfOccluderCoverage(SdfOccluder occluder, float3 position, float3 normal) {
+// The share of the hemisphere about `normal` at `position` an occluder covers, before its strength and window. `band` is
+// the receiver's position uncertainty, over which a box's face planes blend (sdfBoxFaceOcclusion); a sphere's and a
+// capsule's coverage is already continuous across their surface.
+float sdfOccluderCoverage(SdfOccluder occluder, float3 position, float3 normal, float band) {
     if (occluder.Shape == SDF_OCCLUDER_BOX) {
         float3 extent = sdfOccluderBoxExtent(occluder);
         float3 p = sdfOccluderBoxPoint(occluder, extent, position);
         float3 n = sdfOccluderBoxDirection(occluder, extent, normal);
 
-        return saturate((sdfBoxFaceOcclusion(p, n, extent) + sdfBoxFaceOcclusion(p.yzx, n.yzx, extent.yzx)) + sdfBoxFaceOcclusion(p.zxy, n.zxy, extent.zxy));
+        return saturate((sdfBoxFaceOcclusion(p, n, extent, band) + sdfBoxFaceOcclusion(p.yzx, n.yzx, extent.yzx, band))
+            + sdfBoxFaceOcclusion(p.zxy, n.zxy, extent.zxy, band));
     }
 
     float3 center = ((occluder.Shape == SDF_OCCLUDER_CAPSULE) ? sdfOccluderAxisNearest(occluder.Center, occluder.AxisX, position) : occluder.Center);
@@ -166,8 +178,9 @@ float sdfOccluderCoverage(SdfOccluder occluder, float3 position, float3 normal) 
 }
 // What reaches a surface of the ambient and indirect light the occluders of `mask` leave it: the product over them of
 // one less each's strength times its window times the share of the hemisphere it covers (sdfOccluderCoverage). One where
-// the mask holds none.
-float sdfOccludersAmbient(uint4 mask, float3 position, float3 normal, int frameSlot) {
+// the mask holds none. `footprint` is the receiver's pixel footprint at its hit in world units, the band a box's face
+// planes blend over.
+float sdfOccludersAmbient(uint4 mask, float3 position, float3 normal, int frameSlot, float footprint) {
     float ambient = 1.0;
     uint count = worldOccluderCount();
 
@@ -191,7 +204,7 @@ float sdfOccludersAmbient(uint4 mask, float3 position, float3 normal, int frameS
             float window = sdfOccluderWindow(occluder, position);
 
             if ((window > 0.0) && (occluder.Strength > 0.0)) {
-                ambient *= (1.0 - saturate((occluder.Strength * window) * sdfOccluderCoverage(occluder, position, normal)));
+                ambient *= (1.0 - saturate((occluder.Strength * window) * sdfOccluderCoverage(occluder, position, normal, footprint)));
             }
         }
     }

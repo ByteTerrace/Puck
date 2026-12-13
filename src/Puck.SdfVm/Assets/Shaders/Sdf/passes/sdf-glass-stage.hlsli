@@ -210,12 +210,13 @@ float3 sdfGlassWithIndirect(SdfMaterialData material, float3 radiance, float3 se
     return (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
 }
 // Evaluates direct lighting and specular highlights using the tile's precomputed `lights` list and resolved `probes`, and
-// the analytic occluders' ambient occlusion its indirect light takes (sdfGlassWithIndirect).
-void sdfGlassDirect(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes,
+// the analytic occluders' ambient occlusion its indirect light takes (sdfGlassWithIndirect). `footprint` is the pixel's
+// footprint at `position`, in world units (sdfOccludersAmbient).
+void sdfGlassDirect(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, float footprint, SdfMeshProbes probes,
     SdfLightList lights, SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights,
     out float3 radiance, out float analyticOcclusion, out float3 rim, out float attenuation, out float linework) {
     SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, lights.occluders);
-    analyticOcclusion = sdfOccludersAmbient(lights.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
+    analyticOcclusion = sdfOccludersAmbient(lights.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE, footprint);
     bool indirectSky = ((passGroup.indirectSources & SDF_INDIRECT_SOURCES_SKY) != 0u);
 
     radiance = (indirectSky ? float3(0.0, 0.0, 0.0) : (worldSkyIrradiance(normal) * analyticOcclusion));
@@ -683,7 +684,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 }
             }
             if (walks) {
-                sdfGlassDirect(material, surfacePoint, normal, rayDirection, nearProbes, tileLights, shadeBinding, shadeStamp,
+                sdfGlassDirect(material, surfacePoint, normal, rayDirection,
+                    (((2.0 * view.right.w) / max(float(extent.y), 1.0)) * length(surfacePoint - origin)), nearProbes, tileLights, shadeBinding, shadeStamp,
                     highlights, radiance, occlusion, rim, attenuation, linework);
                 readsIndirect = true;
                 readsEnvironment = (readsEnvironment || needsEnv);

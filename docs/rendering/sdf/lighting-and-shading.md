@@ -143,7 +143,7 @@ Any creation authoring an `occlusion` block emits a compact **80-byte analytic o
 
 In both `views` and `glass-shade`, each proxy evaluates two exact closed-form terms:
 
-- **Hemispherical ambient occlusion:** Computes the cosine-weighted solid angle blocked by the sphere (with horizon clipping), capsule, or oriented box, fading smoothly to zero at `reach` and multiplying into ambient, indirect, and reflected environment light.
+- **Hemispherical ambient occlusion:** Computes the cosine-weighted solid angle blocked by the sphere (with horizon clipping), capsule, or oriented box, fading smoothly to zero at `reach` and multiplying into ambient, indirect, and reflected environment light. A box takes each face across its plane over a band of the receiver's pixel footprint, so a floor under a box resting on it reads half that face rather than flipping between all and none per pixel.
 - **Ranged-light soft shadows:** Casts smooth analytical soft shadows toward point, spot, line, screen, and emitter-face lights, widening the penumbra by the wider of the light's angular half-slope and the proxy's `softness`. **Directional lights are never touched**, since shadow cascades handle them.
 
 Moving bodies automatically exclude their own dynamic transform slots so a character never self-occludes. Static creations do not exclude themselves—a box proxy matches exterior faces cleanly while spheres or capsules subtly shade interior recesses.
