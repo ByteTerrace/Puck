@@ -1411,8 +1411,12 @@ public sealed class WorldPeerHost : IDisposable {
                     ).ConfigureAwait(continueOnCapturedContext: false);
                     if (refusal is not null) {
                         // A guest of a closed rewind group whose traveler this authority no longer holds is told so in
-                        // a refusal it can act on, where any other observer is told only that the route is unknown.
-                        var ended = m_server.TravelerEnded(caller: credential.Caller, mobility: observation.Mobility, sourceAuthority: sourceAuthority);
+                        // a refusal it can act on, where any other observer is told only that the route is unknown. The
+                        // ledger is read at the row's tick boundary, through its mailbox, not under the gate from here.
+                        var ended = await m_server.RunOnTickThreadAsync(
+                            ct: ct,
+                            work: () => m_server.TravelerEnded(caller: credential.Caller, mobility: observation.Mobility, sourceAuthority: sourceAuthority)
+                        ).ConfigureAwait(continueOnCapturedContext: false);
 
                         await WriteFederationRefusal(
                             ct: ct,

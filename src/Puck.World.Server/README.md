@@ -2172,19 +2172,25 @@ sign-in credential, and answers `Issued` with its two bindings or
 Two ingress disciplines meet in this class, and which one applies is decided by
 what the frame is:
 
-- An ordinary admitted peer's admission, submissions, and disconnect marshal
-  onto the tick thread (`RunOnTickThreadAsync` → `DrainPending`).
-- An authenticated AUTHORITY operation—reserve, commit, abort, acknowledge,
-  status, route, forwarded submission, published intent—runs on its socket
-  worker inside `WorldServer.ExecuteAuthorityOperation`, which serializes it
-  against `Step` under the server's authority gate. It must NOT wait for this
-  host's next tick: two hosts crossing into one another at the same time would
-  deadlock on each other's tick.
+- An ordinary admitted peer's admission, submissions, and disconnect, and
+  every authenticated AUTHORITY operation—reserve, commit, abort, acknowledge,
+  status, route, hop and custody questions, presence, forwarded submission,
+  a traveler observation's open, close and refusal—run in the row mailbox:
+  the socket worker awaits `RunOnTickThreadAsync`, and the work runs at the
+  row's next tick boundary (`DrainPending`). No tick waits on a peer's answer
+  (a crossing parks its step and resumes at a boundary), so two hosts
+  crossing into one another never wait on each other's tick.
+- Two paths still take the gate on their socket worker, inside
+  `WorldServer.ExecuteAuthorityOperation`, serialized against the tick: a
+  published intent batch, which a stall must not back up behind the tick
+  rate (`StreamFederatedIntentsAsync`), and a prototype or content fetch,
+  whose projection work stays off the tick thread
+  (`WorldProjectionPrototypeFetch.FetchAsync`).
 
 Whatever that gate protects is acquired and released under it.
 `WorldOutputHub`'s subscriber list carries no lock of its own, so
-`StreamProjectionAsync` disposes its projection lease inside
-`ExecuteAuthorityOperation` exactly as it attached. Any check-then-act over
+`StreamProjectionAsync` attaches and disposes its projection lease in the row
+mailbox, under the gate either way. Any check-then-act over
 population state—is this transferred principal still live, then submit or
 describe on its behalf—is ONE gated operation, never two.
 `WorldServer.AuthorityGateContended` is invoked on a thread whose authority

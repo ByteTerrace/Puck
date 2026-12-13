@@ -267,7 +267,8 @@ activation's fence and requires recovery.
   do their own store I/O off the tick thread and post a short mailbox action
   to touch the host's registry; `TryDescribeRow`/`DescribeRows` read the
   registry directly and must only ever be called from the tick thread itself
-  (`SiloCommandModule`'s own handlers run there).
+  (`SiloCommandModule`'s own handlers run there), and a grain's status read
+  crosses the mailbox through `DescribeRowAsync`.
 - `WorldSiloSimulation : IFixedStepSimulation`—`RatePerSecond` is
   `WorldSiloHost.MasterRateHz` (the fastest active, unpaused, nonzero-rate
   row; 0 while nothing is active). `Step` drains the activation mailbox,

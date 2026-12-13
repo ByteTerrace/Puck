@@ -1756,8 +1756,26 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
         ObserveCoverage();
         CaptureRowsArmedByCadence();
     }
-    /// <summary>Builds one row's own read-back — <c>silo.grains</c>' per-row payload and <see cref="IWorldGrain.StatusAsync"/>'s
-    /// answer.</summary>
+    /// <summary>Builds one row's own read-back from a thread that is not the tick thread (<see cref="IWorldGrain.StatusAsync"/>):
+    /// the read is posted to the activation mailbox and runs at the next master boundary, where the registry, the
+    /// row's bookkeeping and its authority stand between ticks.</summary>
+    /// <param name="worldId">The row's world id.</param>
+    /// <param name="ct">Cancels the wait; a read already posted still runs and its answer is dropped.</param>
+    /// <returns>The row's status, or <see langword="null"/> when no such row is admitted.</returns>
+    public Task<WorldGrainStatus?> DescribeRowAsync(string worldId, CancellationToken ct) {
+        var described = new TaskCompletionSource<WorldGrainStatus?>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Post(action: () => {
+            if (ct.IsCancellationRequested) { described.TrySetCanceled(cancellationToken: ct); return; }
+            try {
+                described.TrySetResult(result: TryDescribeRow(worldId: worldId));
+            } catch (Exception error) { described.TrySetException(exception: error); }
+        });
+        return described.Task.WaitAsync(cancellationToken: ct);
+    }
+    /// <summary>Builds one row's own read-back — <c>silo.grains</c>' per-row payload and, through
+    /// <see cref="DescribeRowAsync"/>, <see cref="IWorldGrain.StatusAsync"/>'s answer. Call only from the tick thread:
+    /// it reads the registry and the row's authority directly.</summary>
     /// <param name="worldId">The row's world id.</param>
     /// <returns>The row's status, or <see langword="null"/> when no such row is admitted.</returns>
     public WorldGrainStatus? TryDescribeRow(string worldId) {
