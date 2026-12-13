@@ -97,6 +97,7 @@ public sealed partial class WorldBody {
             groundNormal: landing.Resolution.GroundNormal,
             orientation: scratch.Orientation,
             position: landing.Position,
+            scratch: ContactScratch,
             up: scratch.Up,
             volumes: ScaledColliderVolumes()
         )) {

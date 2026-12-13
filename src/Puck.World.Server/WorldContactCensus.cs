@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 
@@ -8,11 +9,11 @@ namespace Puck.World.Server;
 /// remain unaware of population addressing.</summary>
 internal interface IEntityContactField : IContactField {
     ContactResolution ResolveEntitySweep(WorldBody body, in FixedVector3 previousPosition, ref FixedVector3 position,
-        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up);
+        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch);
     ContactResolution ResolveEntitySupportSweep(WorldBody body, in FixedVector3 previousPosition, in FixedVector3 responseOrigin, ref FixedVector3 position,
-        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up);
+        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch);
     ContactResolution ResolveCarriedSweep(WorldBody body, WorldBody carrier, in FixedVector3 previousPosition, ref FixedVector3 position,
-        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up);
+        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch);
 }
 
 /// <summary>The analytic collider vocabulary's live document census, measured from the definition by

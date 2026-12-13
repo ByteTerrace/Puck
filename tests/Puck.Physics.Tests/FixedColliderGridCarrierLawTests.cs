@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics.Tests;
@@ -13,9 +14,11 @@ public sealed class FixedColliderGridCarrierLawTests {
     public void TheWholeWorldQueriesEveryCollider() {
         var boxes = Enumerable.Range(start: 0, count: 40).Select(selector: index => Box(x: index, y: 0, z: 0, half: 0.25)).ToArray();
         var grid = new FixedColliderGrid(boxes: boxes);
-        var candidates = grid.Candidates(boxes: boxes, region: FixedAabb.Everywhere, scratch: [], skin: FixedQ4816.Zero);
+        using var held = new ScratchContext().List<int>();
+        var candidates = grid.Candidates(boxes: boxes, region: FixedAabb.Everywhere, scratch: held, skin: FixedQ4816.Zero);
 
         Assert.False(condition: candidates.IsActive);
+        Assert.False(condition: grid.TryWalk(boxes: boxes, region: FixedAabb.Everywhere, skin: FixedQ4816.Zero, walk: out _));
     }
     [Fact]
     public void APieceStraddlingAWideCellCoordinateIsKept() {
@@ -23,10 +26,18 @@ public sealed class FixedColliderGridCarrierLawTests {
         var far = Math.Pow(x: 2.0, y: 33.0);
         FixedAabb[] boxes = [Box(x: far, y: 0, z: 0, half: 1.0)];
         var grid = new FixedColliderGrid(boxes: boxes);
-        var candidates = grid.Candidates(boxes: boxes, region: Box(x: far, y: 0, z: 0, half: 0.5), scratch: [], skin: FixedQ4816.Zero);
+        using var held = new ScratchContext().List<int>();
+        var candidates = grid.Candidates(boxes: boxes, region: Box(x: far, y: 0, z: 0, half: 0.5), scratch: held, skin: FixedQ4816.Zero);
 
         Assert.True(condition: candidates.IsActive);
         Assert.Equal(expected: [0], actual: candidates.Indices.ToArray());
+        Assert.True(condition: grid.TryWalk(boxes: boxes, region: Box(x: far, y: 0, z: 0, half: 0.5), skin: FixedQ4816.Zero, walk: out var walk));
+        var walked = new List<int>();
+
+        foreach (var index in walk) {
+            walked.Add(item: index);
+        }
+        Assert.Equal(expected: [0], actual: walked.Distinct());
     }
     [Fact]
     public void AnEverywhereRegionNarrowsAManyPiecedPartitionToTheField() {

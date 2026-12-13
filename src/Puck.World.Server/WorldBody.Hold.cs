@@ -238,7 +238,8 @@ public sealed partial class WorldBody {
             girth: girth,
             grantedByOverride: out _,
             maxDistance: maxDistance,
-            origin: in origin
+            origin: in origin,
+            scratch: ContactScratch
         );
 
         if (keeps) {

@@ -2,6 +2,7 @@ using Puck.Commands;
 using System.Numerics;
 
 using Puck.World.Authoring;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.World.Protocol;
@@ -170,7 +171,8 @@ public sealed class HighSpeedGroundContactLawTests {
                 Y: FixedQ4816.One,
                 Z: FixedQ4816.Zero
             ),
-            volumes: collider.Volumes
+            volumes: collider.Volumes,
+            scratch: ScratchContext.OfThread
         );
 
         Assert.True(
@@ -284,7 +286,8 @@ public sealed class HighSpeedGroundContactLawTests {
                 Y: FixedQ4816.One,
                 Z: FixedQ4816.Zero
             ),
-            volumes: collider.Volumes
+            volumes: collider.Volumes,
+            scratch: ScratchContext.OfThread
         );
 
         Assert.True(

@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 
@@ -195,7 +196,8 @@ public sealed class WorldPortalHoleContactField : IContactField {
     }
 
     /// <inheritdoc/>
-    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        ScratchContext scratch) {
         var steppedPosition = position;
         var steppedVelocity = velocity;
 
@@ -208,6 +210,7 @@ public sealed class WorldPortalHoleContactField : IContactField {
             resolution: m_inner.Resolve(
                 orientation: in orientation,
                 position: ref position,
+                scratch: scratch,
                 up: in up,
                 velocity: ref velocity,
                 volumes: volumes
@@ -218,7 +221,8 @@ public sealed class WorldPortalHoleContactField : IContactField {
         );
     }
     /// <inheritdoc/>
-    public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+    public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        ScratchContext scratch) {
         var steppedPosition = position;
         var steppedVelocity = velocity;
 
@@ -231,6 +235,7 @@ public sealed class WorldPortalHoleContactField : IContactField {
                 orientation: in orientation,
                 position: ref position,
                 previousPosition: in previousPosition,
+                scratch: scratch,
                 up: in up,
                 velocity: ref velocity,
                 volumes: volumes
@@ -244,21 +249,21 @@ public sealed class WorldPortalHoleContactField : IContactField {
     /// <remarks>A body standing in an opening declines, so the caller's sweep takes back what the wall behind the glass
     /// pushed; anywhere else the inner field answers.</remarks>
     public int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
-        Span<FixedSurfaceContact> destination) =>
+        Span<FixedSurfaceContact> destination, ScratchContext scratch) =>
         (TryOpening(opening: out _, orientation: in orientation, position: in position, previous: in position, volumes: [volume])
             ? -1
-            : m_inner.CollectContacts(destination: destination, margin: margin, orientation: in orientation, position: in position, volume: in volume));
+            : m_inner.CollectContacts(destination: destination, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume));
     /// <inheritdoc/>
     /// <remarks>The wrapped field's own: an opening takes back a push only at a landing, so the landing sweep, which runs
     /// through this field, is what lets a body standing in a door drop through it instead of standing on the ground
     /// behind its glass.</remarks>
     public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) =>
-        m_inner.TrySupportDistance(descent: out descent, orientation: in orientation, position: in position, reach: reach, up: in up, volumes: volumes);
+        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) =>
+        m_inner.TrySupportDistance(descent: out descent, orientation: in orientation, position: in position, reach: reach, scratch: scratch, up: in up, volumes: volumes);
     /// <inheritdoc/>
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, in FixedVector3 up) =>
-        m_inner.SupportWitness(contacts: contacts, orientation: in orientation, position: in position, up: in up, volume: in volume);
+        in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) =>
+        m_inner.SupportWitness(contacts: contacts, orientation: in orientation, position: in position, scratch: scratch, up: in up, volume: in volume);
     /// <inheritdoc/>
     public bool TryUp(in FixedVector3 position, out FixedVector3 up) => m_inner.TryUp(
         position: in position,
@@ -280,7 +285,8 @@ public sealed class WorldPortalHoleContactField : IContactField {
     /// <remarks>A surface the ray reaches through an open door's glass is not answered: the wall a door hangs on
     /// stands behind its glass, and a body walking into the door would otherwise take hold of it there and climb it
     /// instead of walking through.</remarks>
-    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride) {
+    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride,
+        ScratchContext scratch) {
         if (
             m_inner.TryHoldableSurfaceAlongDirection(
                 candidate: out candidate,
@@ -288,7 +294,8 @@ public sealed class WorldPortalHoleContactField : IContactField {
                 girth: girth,
                 grantedByOverride: out grantedByOverride,
                 maxDistance: maxDistance,
-                origin: in origin
+                origin: in origin,
+                scratch: scratch
             ) &&
             !BehindOpenGlass(origin: in origin, point: candidate.Point)
         ) {
@@ -317,14 +324,16 @@ public sealed class WorldPortalHoleContactField : IContactField {
     /// <inheritdoc/>
     /// <remarks>An anchor the aim reaches through an open door's glass is not answered, as a holdable surface there is
     /// not (<see cref="TryHoldableSurfaceAlongDirection"/>).</remarks>
-    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate) {
+    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate,
+        ScratchContext scratch) {
         if (
             m_inner.TryNearestSurfaceAlongDirection(
                 assistHalfAngle: assistHalfAngle,
                 candidate: out candidate,
                 direction: in direction,
                 maxDistance: maxDistance,
-                origin: in origin
+                origin: in origin,
+                scratch: scratch
             ) &&
             !BehindOpenGlass(origin: in origin, point: candidate.Point)
         ) {

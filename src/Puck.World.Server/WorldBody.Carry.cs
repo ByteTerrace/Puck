@@ -165,6 +165,7 @@ public sealed partial class WorldBody {
             orientation: in PoseSection.Orientation,
             position: ref probePosition,
             previousPosition: in PoseSection.Position,
+            scratch: ContactScratch,
             up: FixedVector3.UnitY,
             velocity: ref probeVelocity,
             volumes: volumes
@@ -275,7 +276,7 @@ public sealed partial class WorldBody {
             var resolution = ((field is IEntityContactField entityField)
                 ? entityField.ResolveCarriedSweep(body: this, carrier: carrier,
                     previousPosition: in previousPosition, position: ref sweptPosition, velocity: ref sweptVelocity,
-                    orientation: in PoseSection.Orientation, volumes: volumes, up: FixedVector3.UnitY)
+                    orientation: in PoseSection.Orientation, volumes: volumes, up: FixedVector3.UnitY, scratch: ContactScratch)
                 : SweepContact(
                 field: field,
                 orientation: in PoseSection.Orientation,

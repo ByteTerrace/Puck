@@ -1,6 +1,7 @@
 using System.Diagnostics;
 
 using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Physics;
@@ -33,7 +34,8 @@ namespace Puck.World.Server;
 //   the fork.
 // - Partition-owned writes. A partition writes its own bodies (pose, motion, clocks, diagnostics, refusal), their own
 //   adjacency correction budgets (AdmitAdjacencyResponse admits only the body its thread is stepping, MovingBody), and its
-//   own surfaces, candidates, probes, manifolds, guard count and WorldBodyStepLog. Each body's slot notes append to its
+//   own surfaces, candidates, probes, manifolds, guard count and WorldBodyStepLog, and its contact queries borrow only
+//   from the partition's own ScratchContext (bound to each body it steps, WorldBody.BindScratch). Each body's slot notes append to its
 //   own partition's list, assigned on the forking thread first (SlotNotes.Assign). The shared mutators throw while a
 //   fork runs (m_partitioned, ThrowIfPartitioned), so a step that reached one fails at one worker as at many.
 // - A fixed commit order. The partitions are a function of the roster alone; at each join their logs, surface contacts
@@ -63,6 +65,9 @@ public sealed partial class WorldPopulation {
         public readonly bool[] Touched = new bool[RigidPartitionSlots];
         public int GuardSweeps;
         public readonly WorldBodyStepLog Log = new();
+        // The context the partition's bodies' contact queries borrow from (WorldBody.BindScratch): their candidate lists
+        // and the scatter compositions they reach.
+        public readonly ScratchContext Scratch = new();
         // The Stopwatch ticks the partition's latest run of each phase took: what the next fork of that phase cuts its
         // jobs by. A scheduling reading only: a fork and a serial pass run the same partitions alike.
         public long ProbeTicks;
@@ -174,6 +179,7 @@ public sealed partial class WorldPopulation {
 
             partition.Touched[member] = false;
             body.BindStepLog(log: partition.Log);
+            body.BindScratch(scratch: partition.Scratch);
             MovingBody = body;
             try {
                 var probe = body.ProbeRigidSurface(reach: m_contactReach, surfaces: partition.Surfaces);
@@ -205,6 +211,7 @@ public sealed partial class WorldPopulation {
                 partition.Touched[member] = true;
             } finally {
                 MovingBody = null;
+                body.BindScratch(scratch: null);
                 body.BindStepLog(log: null);
             }
         }
@@ -218,6 +225,7 @@ public sealed partial class WorldPopulation {
             var body = m_entries[index].Body!;
 
             body.BindStepLog(log: partition.Log);
+            body.BindScratch(scratch: partition.Scratch);
             MovingBody = body;
             try {
                 if (
@@ -233,6 +241,7 @@ public sealed partial class WorldPopulation {
                 );
             } finally {
                 MovingBody = null;
+                body.BindScratch(scratch: null);
                 body.BindStepLog(log: null);
             }
         }

@@ -106,6 +106,7 @@ public sealed partial class WorldBody {
         _ = field.Resolve(
             orientation: in PoseSection.Orientation,
             position: ref resolved,
+            scratch: ContactScratch,
             up: in PoseSection.Up,
             velocity: ref velocity,
             volumes: candidate

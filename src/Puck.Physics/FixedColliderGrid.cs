@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics;
@@ -59,11 +59,11 @@ public sealed class FixedColliderGrid {
     /// <param name="boxes">The set's bounds the grid was built over.</param>
     /// <param name="region">The region a query's body stays inside.</param>
     /// <param name="skin">The contact skin a collider acts across.</param>
-    /// <param name="scratch">The caller's list the indices are written into; the result reads it until the next call.</param>
+    /// <param name="scratch">The caller's borrowed list the indices are written into, over what it held; the result reads
+    /// it while the borrow is open and until the list is next written.</param>
     /// <returns>The candidates, or the default value (every collider) when the region is empty, the whole world, or
     /// spans more than <see cref="CellLimit"/> cells.</returns>
-    public FixedColliderCandidates Candidates(ReadOnlySpan<FixedAabb> boxes, FixedAabb region, FixedQ4816 skin, List<int> scratch) {
-        ArgumentNullException.ThrowIfNull(argument: scratch);
+    public FixedColliderCandidates Candidates(ReadOnlySpan<FixedAabb> boxes, FixedAabb region, FixedQ4816 skin, ScratchList<int> scratch) {
         if (region.IsEmpty || region.IsEverywhere) { return default; }
         var reach = region.Grow(margin: skin);
 
@@ -84,14 +84,96 @@ public sealed class FixedColliderGrid {
                 }
             }
         }
-        scratch.Sort();
-        var span = CollectionsMarshal.AsSpan(list: scratch);
+        var span = scratch.Span;
         var count = 0;
 
+        span.Sort();
         for (var read = 0; (read < span.Length); read++) {
             if ((count == 0) || (span[(count - 1)] != span[read])) { span[count++] = span[read]; }
         }
-        return new FixedColliderCandidates(indices: span[..count], region: region);
+        scratch.Truncate(count: count);
+        return new FixedColliderCandidates(indices: scratch.Span, region: region);
+    }
+    /// <summary>Walks the colliders <see cref="Candidates"/> lists for a region without writing them anywhere: each
+    /// index comes once for every cell of the region that holds it, in no order a caller may read, so a query that only
+    /// counts or tests what it meets (one exact piece of a partition, or none) needs no list.</summary>
+    /// <param name="boxes">The set's bounds the grid was built over.</param>
+    /// <param name="region">The region a query's body stays inside.</param>
+    /// <param name="skin">The contact skin a collider acts across.</param>
+    /// <param name="walk">The walk, when the method returns <see langword="true"/>.</param>
+    /// <returns><see langword="false"/> where <see cref="Candidates"/> answers every collider: an empty region, the
+    /// whole world, or one wider than <see cref="CellLimit"/> cells.</returns>
+    public bool TryWalk(ReadOnlySpan<FixedAabb> boxes, FixedAabb region, FixedQ4816 skin, out Walk walk) {
+        walk = default;
+        if (region.IsEmpty || region.IsEverywhere) { return false; }
+        var reach = region.Grow(margin: skin);
+
+        if (!TryCellRange(box: in reach, range: out var range)) { return false; }
+        walk = new Walk(boxes: boxes, grid: this, range: range, reach: reach);
+        return true;
+    }
+
+    /// <summary>One <see cref="TryWalk"/>: the unbounded colliders, then each cell of the region in turn, every index
+    /// whose bounds meet the region grown by the skin. Enumerated once, by value.</summary>
+    public ref struct Walk {
+        private readonly FixedColliderGrid m_grid;
+        private readonly ReadOnlySpan<FixedAabb> m_boxes;
+        private readonly FixedAabb m_reach;
+        private readonly (long X0, long X1, long Z0, long Z1) m_range;
+        private int[] m_cell;
+        private int m_at;
+        private long m_x;
+        private long m_z;
+
+        internal Walk(FixedColliderGrid grid, ReadOnlySpan<FixedAabb> boxes, FixedAabb reach, (long X0, long X1, long Z0, long Z1) range) {
+            m_grid = grid;
+            m_boxes = boxes;
+            m_reach = reach;
+            m_range = range;
+            m_cell = grid.m_unbounded;
+            m_at = 0;
+            m_x = range.X0;
+            // The first cell is the one after (X0, Z0 - 1). Z0 is a raw shifted down by CellShift, far above long.MinValue,
+            // so the step back cannot wrap.
+            m_z = (range.Z0 - 1L);
+            Current = 0;
+        }
+
+        /// <summary>Gets the collider index the walk stands on.</summary>
+        public int Current { readonly get; private set; }
+
+        /// <summary>Gets the walk to enumerate.</summary>
+        /// <returns>This walk.</returns>
+        public readonly Walk GetEnumerator() => this;
+        /// <summary>Moves to the next collider whose bounds meet the region.</summary>
+        /// <returns><see langword="false"/> once every cell is walked.</returns>
+        public bool MoveNext() {
+            if (m_grid is null) { return false; }
+            while (true) {
+                while (m_at < m_cell.Length) {
+                    var index = m_cell[m_at++];
+
+                    if (m_boxes[index].Intersects(other: in m_reach)) {
+                        Current = index;
+                        return true;
+                    }
+                }
+                // The range's ends never lie past long.MaxValue >> CellShift (TryCellRange), so neither step wraps.
+                int[]? cell;
+
+                do {
+                    if (m_z < m_range.Z1) {
+                        m_z++;
+                    } else {
+                        m_z = m_range.Z0;
+                        m_x++;
+                    }
+                    if (m_x > m_range.X1) { return false; }
+                } while (!m_grid.m_cells.TryGetValue(key: (m_x, m_z), value: out cell));
+                m_cell = cell;
+                m_at = 0;
+            }
+        }
     }
 
     // The cells a world-axis box covers, inclusive, on the full raw carrier: a cell coordinate is the raw shifted down,

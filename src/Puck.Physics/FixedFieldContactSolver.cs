@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics;
@@ -329,7 +330,8 @@ public sealed class FixedFieldContactSolver(
     /// relaxation pass allows, so the volumes of one body never pull it apart. A volume the solve leaves uncertain in the
     /// last pass (<see cref="FixedFieldContact.Uncertain"/>: unproved, or embedded with no measured way out) marks the
     /// resolution unproved.</remarks>
-    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        ScratchContext scratch) {
         var grounded = false;
         var groundNormal = FixedVector3.Zero;
         var lastNormal = FixedVector3.Zero;
@@ -422,7 +424,7 @@ public sealed class FixedFieldContactSolver(
     }
     /// <inheritdoc/>
     public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity,
-        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
         // Prove how far the body may move before solving at its endpoint: every core sphere of every volume is swept
         // by certified conservative advancement, so no core crosses a surface between two samples however fast the
         // step, and a body that would have tunneled stops at the face it approached, still on its exterior, where the
@@ -461,6 +463,7 @@ public sealed class FixedFieldContactSolver(
                         return (Resolve(
                             orientation: in orientation,
                             position: ref position,
+                            scratch: scratch,
                             up: in up,
                             velocity: ref velocity,
                             volumes: volumes
@@ -473,6 +476,7 @@ public sealed class FixedFieldContactSolver(
         return Resolve(
             orientation: in orientation,
             position: ref position,
+            scratch: scratch,
             up: in up,
             velocity: ref velocity,
             volumes: volumes
@@ -483,7 +487,7 @@ public sealed class FixedFieldContactSolver(
     /// <remarks>The whole field is one field collider, so each volume's support distance is that collider's own
     /// (<see cref="FixedSupportDistance.TryDescend"/>), measured against the given up axis.</remarks>
     public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
+        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
         FixedStaticContactWork.Process.CountSupportDistance();
         var met = false;
         var nearest = reach;

@@ -1475,8 +1475,9 @@ awake rigid body together through `Puck.Physics.FixedRigidWorld`
   commits (with each body's finish) run in fixed partitions of 32 consecutive
   entity indices (`WorldPopulation.RigidPartitionSlots`), forked as `Tick` jobs
   across the step's `JobPool`; each partition owns its surfaces, candidates,
-  manifolds and step log, and the join opens their contacts and replays their
-  logs in roster order (`WorldPopulation.RigidPartitions.cs`). The body pairs'
+  manifolds, step log and the `ScratchContext` its bodies' contact queries
+  borrow from (`WorldBody.BindScratch`), and the join opens their contacts and
+  replays their logs in roster order (`WorldPopulation.RigidPartitions.cs`). The body pairs'
   manifolds, the `FixedRigidWorld` solve and the contact store stay serial: the
   solve is one Gauss-Seidel sweep over every manifold, in which manifolds sharing
   a body each read what the other wrote.

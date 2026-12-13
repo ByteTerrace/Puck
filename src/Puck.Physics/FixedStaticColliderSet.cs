@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics;
@@ -230,25 +230,24 @@ public sealed class FixedStaticColliderSet {
     /// speed, never the result.</summary>
     /// <param name="region">The region a query's body stays inside.</param>
     /// <param name="skin">The contact skin a collider acts across.</param>
-    /// <param name="scratch">The caller's list the indices are written into; the result reads it until the next call.</param>
+    /// <param name="scratch">The caller's borrowed list the indices are written into, over what it held; the result
+    /// reads it while the borrow is open and until the list is next written.</param>
     /// <returns>The candidates, or the default value (every collider) for an empty set.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="scratch"/> is <see langword="null"/>.</exception>
-    public FixedColliderCandidates Candidates(FixedAabb region, FixedQ4816 skin, List<int> scratch) =>
+    public FixedColliderCandidates Candidates(FixedAabb region, FixedQ4816 skin, ScratchList<int> scratch) =>
         Candidates(filter: default(KeepsEveryGroup), region: region, scratch: scratch, skin: skin);
     /// <summary>Lists the colliders whose bounds meet a region grown by the contact skin, as
-    /// <see cref="Candidates(FixedAabb, FixedQ4816, List{int})"/> does, among the groups a filter keeps. A group the
+    /// <see cref="Candidates(FixedAabb, FixedQ4816, ScratchList{int})"/> does, among the groups a filter keeps. A group the
     /// filter refuses is left out even where the query's body leaves the region, so the candidates are always active
     /// for a set that holds colliders.</summary>
     /// <typeparam name="TFilter">The filter's type.</typeparam>
     /// <param name="region">The region a query's body stays inside.</param>
     /// <param name="skin">The contact skin a collider acts across.</param>
-    /// <param name="scratch">The caller's list the indices are written into; the result reads it until the next call.</param>
+    /// <param name="scratch">The caller's borrowed list the indices are written into, over what it held; the result
+    /// reads it while the borrow is open and until the list is next written.</param>
     /// <param name="filter">The filter that chooses the groups visited.</param>
     /// <returns>The candidates, or the default value (every collider) for an empty set.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="scratch"/> is <see langword="null"/>.</exception>
-    public FixedColliderCandidates Candidates<TFilter>(FixedAabb region, FixedQ4816 skin, List<int> scratch, TFilter filter)
+    public FixedColliderCandidates Candidates<TFilter>(FixedAabb region, FixedQ4816 skin, ScratchList<int> scratch, TFilter filter)
         where TFilter : struct, IColliderGroupFilter {
-        ArgumentNullException.ThrowIfNull(argument: scratch);
         if (m_count == 0) { return default; }
 
         var reach = region.Grow(margin: skin);
@@ -260,7 +259,7 @@ public sealed class FixedStaticColliderSet {
                 if (m_boxes[index].Intersects(other: in reach)) { scratch.Add(item: index); }
             }
         }
-        return new FixedColliderCandidates(indices: CollectionsMarshal.AsSpan(list: scratch), region: region);
+        return new FixedColliderCandidates(indices: scratch.Span, region: region);
     }
 
     // Grows storage to hold a count; new collider storage holds no compiled slot.

@@ -104,9 +104,6 @@ public sealed class FixedFieldPartition {
     // its box and not all of them; fewer are read in one pass, which costs less than the grid's lookup.
     private const int IndexedPieces = 32;
 
-    [ThreadStatic]
-    private static List<int>? Scratch;
-
     private readonly FixedFieldPiece[] m_pieces;
     private readonly FixedFieldReach[] m_carves;
     // Each piece's world-axis reach box, at its index, and the grid over them; null for a partition read in one pass.
@@ -150,17 +147,18 @@ public sealed class FixedFieldPartition {
     /// <param name="collider">The piece's exact collider when the answer is <see cref="FixedFieldRegion.Base"/>.</param>
     /// <returns>What the solid within the box is proved to be.</returns>
     /// <remarks>A partition of many pieces reads only those its grid holds near the box: every piece whose reach box
-    /// meets the box is among them (<see cref="FixedColliderGrid.Candidates"/>), and no other piece can meet it, so the
-    /// answer is the one a pass over every piece gives.</remarks>
+    /// meets the box is among them (<see cref="FixedColliderGrid.TryWalk"/>), and no other piece can meet it, so the
+    /// answer is the one a pass over every piece gives. The walk writes no list: it keeps only the one piece met so far,
+    /// passes over that piece where another cell holds it again, and stops at a second, which is all the answer reads,
+    /// so the order the cells give the pieces in changes nothing.</remarks>
     public FixedFieldRegion Narrow(in FixedAabb region, out FixedStaticCollider collider) {
         collider = default;
 
         var met = -1;
-        var candidates = ((m_grid is { } grid) ? grid.Candidates(boxes: m_boxes!, region: region, scratch: (Scratch ??= []), skin: FixedQ4816.Zero) : default);
 
-        if (candidates.IsActive) {
-            foreach (var index in candidates.Indices) {
-                if (m_pieces[index].Reach.Meets(region: in region)) {
+        if ((m_grid is { } grid) && grid.TryWalk(boxes: m_boxes!, region: region, skin: FixedQ4816.Zero, walk: out var walk)) {
+            foreach (var index in walk) {
+                if ((index != met) && m_pieces[index].Reach.Meets(region: in region)) {
                     if (met >= 0) {
                         return FixedFieldRegion.Field;
                     }

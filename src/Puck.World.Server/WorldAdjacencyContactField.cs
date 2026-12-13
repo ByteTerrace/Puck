@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 
@@ -51,13 +52,16 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
         m_population = population;
     }
 
-    private ContactResolution ResolveCore(WorldBody? body, in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedVector3? responseOrigin = null, WorldBody? carrier = null) {
+    // Every query below, this world's and each neighbour's, borrows from the caller's scratch.
+    private ContactResolution ResolveCore(WorldBody? body, in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        ScratchContext scratch, FixedVector3? responseOrigin = null, WorldBody? carrier = null) {
         var entryVelocity = velocity;
         var intended = position;
         var resolution = m_inner.ResolveSweep(
             orientation: in orientation,
             position: ref position,
             previousPosition: previousPosition,
+            scratch: scratch,
             up: in up,
             velocity: ref velocity,
             volumes: volumes
@@ -84,7 +88,7 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
             position = origin;
             velocity = entryVelocity;
             resolution = m_inner.ResolveSweep(previousPosition: in origin, position: ref position,
-                velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up);
+                velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up, scratch: scratch);
             if (resolution.Refusal != ContactRefusal.None) { return resolution; }
         }
 
@@ -197,6 +201,7 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
                     orientation: in neighbourOrientation,
                     position: ref neighbourPosition,
                     previousPosition: neighbourPreviousPosition,
+                    scratch: scratch,
                     up: in neighbourUp,
                     velocity: ref neighbourVelocity,
                     volumes: volumes
@@ -306,12 +311,14 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
     }
 
     /// <inheritdoc/>
-    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+    public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        ScratchContext scratch) {
         return ResolveCore(
             body: null,
             orientation: in orientation,
             position: ref position,
             previousPosition: position,
+            scratch: scratch,
             up: in up,
             velocity: ref velocity,
             volumes: volumes
@@ -319,38 +326,41 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
     }
     /// <inheritdoc/>
     public ContactResolution ResolveEntitySweep(WorldBody body, in FixedVector3 previousPosition, ref FixedVector3 position,
-        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
+        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) =>
         ResolveCore(
             body: body,
             orientation: in orientation,
             position: ref position,
             previousPosition: previousPosition,
+            scratch: scratch,
             up: in up,
             velocity: ref velocity,
             volumes: volumes
         );
     /// <inheritdoc/>
     public ContactResolution ResolveEntitySupportSweep(WorldBody body, in FixedVector3 previousPosition, in FixedVector3 responseOrigin, ref FixedVector3 position,
-        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
+        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) =>
         ResolveCore(body: body, previousPosition: in previousPosition, position: ref position,
-            velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up, responseOrigin: responseOrigin);
+            velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up, scratch: scratch, responseOrigin: responseOrigin);
     /// <summary>Resolves a carried body's sweep and admits each neighbour's propagated block against its carrier.</summary>
     /// <exception cref="InvalidOperationException">A kit partition is running: the sweep writes the carrier, another
     /// body than the one it names.</exception>
     public ContactResolution ResolveCarriedSweep(WorldBody body, WorldBody carrier, in FixedVector3 previousPosition,
         ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
         m_population.ThrowIfPartitioned();
         return ResolveCore(body: body, previousPosition: in previousPosition, position: ref position,
-            velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up, carrier: carrier);
+            velocity: ref velocity, orientation: in orientation, volumes: volumes, up: in up, scratch: scratch, carrier: carrier);
     }
     /// <inheritdoc/>
-    public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
+    public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        ScratchContext scratch) =>
         ResolveCore(
             body: null,
             orientation: in orientation,
             position: ref position,
             previousPosition: previousPosition,
+            scratch: scratch,
             up: in up,
             velocity: ref velocity,
             volumes: volumes
@@ -360,8 +370,8 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
     /// foot point maps into, each asked through the projection's isometry, which keeps lengths. A neighbour's bodies are
     /// not asked: the landing sweep, which runs through this field, meets them.</remarks>
     public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
-        var met = m_inner.TrySupportDistance(descent: out descent, orientation: in orientation, position: in position, reach: reach, up: in up, volumes: volumes);
+        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
+        var met = m_inner.TrySupportDistance(descent: out descent, orientation: in orientation, position: in position, reach: reach, scratch: scratch, up: in up, volumes: volumes);
 
         foreach (var projection in m_population.AdjacencyProjections) {
             if (
@@ -374,6 +384,7 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
                     orientation: WorldAdjacencyPath.MapOrientationIntoNeighbour(path: projection.Path, value: orientation),
                     position: in neighbourPosition,
                     reach: (met ? descent : reach),
+                    scratch: scratch,
                     up: WorldAdjacencyPath.MapVectorIntoNeighbour(path: projection.Path, value: up),
                     volumes: volumes
                 ) ||
@@ -398,29 +409,33 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
     // because the interface's default declines, and a world with a seam would otherwise offer no ground to hold.
     /// <inheritdoc/>
     public int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
-        Span<FixedSurfaceContact> destination) =>
-        m_inner.CollectContacts(destination: destination, margin: margin, orientation: in orientation, position: in position, volume: in volume);
+        Span<FixedSurfaceContact> destination, ScratchContext scratch) =>
+        m_inner.CollectContacts(destination: destination, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume);
     /// <inheritdoc/>
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, in FixedVector3 up) =>
-        m_inner.SupportWitness(contacts: contacts, orientation: in orientation, position: in position, up: in up, volume: in volume);
+        in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) =>
+        m_inner.SupportWitness(contacts: contacts, orientation: in orientation, position: in position, scratch: scratch, up: in up, volume: in volume);
     /// <inheritdoc/>
-    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride) => m_inner.TryHoldableSurfaceAlongDirection(
+    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride,
+        ScratchContext scratch) => m_inner.TryHoldableSurfaceAlongDirection(
         candidate: out candidate,
         direction: in direction,
         girth: girth,
         grantedByOverride: out grantedByOverride,
         maxDistance: maxDistance,
-        origin: in origin
+        origin: in origin,
+        scratch: scratch
     );
     /// <inheritdoc/>
     public bool TryHoldableStamp(out ContactHoldableStamp stamp) => m_inner.TryHoldableStamp(stamp: out stamp);
     /// <inheritdoc/>
-    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate) => m_inner.TryNearestSurfaceAlongDirection(
+    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate,
+        ScratchContext scratch) => m_inner.TryNearestSurfaceAlongDirection(
         assistHalfAngle: assistHalfAngle,
         candidate: out candidate,
         direction: in direction,
         maxDistance: maxDistance,
-        origin: in origin
+        origin: in origin,
+        scratch: scratch
     );
 }

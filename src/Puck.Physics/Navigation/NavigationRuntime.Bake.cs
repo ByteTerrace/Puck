@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics.Navigation;
@@ -102,7 +103,8 @@ public sealed partial class NavigationRuntime {
         }
 
         // The occupancy sweep and the static edges, against one geometry part. Reads only the domain's immutable tuning
-        // and the part, so it runs on any thread; the owner adopts the result.
+        // and the part, so it runs on any thread; the owner adopts the result. It runs to completion on that one thread
+        // and never on the parallel tick, so its probes borrow from the thread's own scratch.
         private NavigationDomainBake Bake(IContactField geometry, CancellationToken cancellation) {
             var allocated = GC.GetAllocatedBytesForCurrentThread();
             var count = CellCount;
@@ -110,10 +112,11 @@ public sealed partial class NavigationRuntime {
             var ground = new FixedQ4816[count];
             var edges = new uint[count];
             var work = new BakeCounts();
+            var scratch = ScratchContext.OfThread;
 
             for (var node = 0; (node < count); node++) {
                 if ((node & 1023) == 0) { cancellation.ThrowIfCancellationRequested(); }
-                if (TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, work: ref work)) {
+                if (TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, scratch: scratch, work: ref work)) {
                     ground[node] = routeY;
                     walkable[node] = true;
                     work.Walkable++;
@@ -126,7 +129,7 @@ public sealed partial class NavigationRuntime {
                 if ((current & 1023) == 0) { cancellation.ThrowIfCancellationRequested(); }
                 foreach (var step in Neighbors(node: current)) {
                     if (step.Node > current) {
-                        ProveEdge(current: current, edges: edges, geometry: geometry, ground: ground, step: in step, walkable: walkable, work: ref work);
+                        ProveEdge(current: current, edges: edges, geometry: geometry, ground: ground, scratch: scratch, step: in step, walkable: walkable, work: ref work);
                     }
                 }
             }
@@ -178,6 +181,8 @@ public sealed partial class NavigationRuntime {
             var ground = (FixedQ4816[])baked.Ground.Clone();
             var edges = (uint[])baked.Edges.Clone();
             var work = new BakeCounts();
+            // One thread runs the rebake to completion, off the parallel tick, as it runs a whole bake.
+            var scratch = ScratchContext.OfThread;
 
             if (!changed.IsEmpty) {
                 // A cell is re-proved where its own sample or an edge sweep from it could meet a changed collider: its
@@ -207,7 +212,7 @@ public sealed partial class NavigationRuntime {
                     sampled[node] = true;
                     walkable[node] = false;
                     ground[node] = FixedQ4816.Zero;
-                    if (TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, work: ref work)) {
+                    if (TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, scratch: scratch, work: ref work)) {
                         ground[node] = routeY;
                         walkable[node] = true;
                     }
@@ -231,12 +236,12 @@ public sealed partial class NavigationRuntime {
                         var next = step.Node;
 
                         if (next > current) {
-                            ProveEdge(current: current, edges: edges, geometry: geometry, ground: ground, step: in step, walkable: walkable, work: ref work);
+                            ProveEdge(current: current, edges: edges, geometry: geometry, ground: ground, scratch: scratch, step: in step, walkable: walkable, work: ref work);
                         } else if (!touched[next]) {
                             var reversed = new Step(Node: current, X: (step.X + step.Dx), Y: (step.Y + step.Dy), Z: (step.Z + step.Dz),
                                 Dx: -step.Dx, Dy: -step.Dy, Dz: -step.Dz, Axes: step.Axes);
 
-                            ProveEdge(current: next, edges: edges, geometry: geometry, ground: ground, step: in reversed, walkable: walkable, work: ref work);
+                            ProveEdge(current: next, edges: edges, geometry: geometry, ground: ground, scratch: scratch, step: in reversed, walkable: walkable, work: ref work);
                         }
                     }
                 }
@@ -268,14 +273,14 @@ public sealed partial class NavigationRuntime {
         }
 
         // Both full and partial bakes record the result at both endpoints of the same canonical sweep.
-        private void ProveEdge(int current, in Step step, IContactField geometry, bool[] walkable, FixedQ4816[] ground, uint[] edges, ref BakeCounts work) {
+        private void ProveEdge(int current, in Step step, IContactField geometry, bool[] walkable, FixedQ4816[] ground, uint[] edges, ScratchContext scratch, ref BakeCounts work) {
             var forward = NeighborBit(dx: step.Dx, dy: step.Dy, dz: step.Dz);
             var backward = NeighborBit(dx: -step.Dx, dy: -step.Dy, dz: -step.Dz);
 
             edges[current] &= ~forward;
             edges[step.Node] &= ~backward;
             if (walkable[current] && CanTraverseStatic(current: current, dx: step.Dx, dy: step.Dy, dz: step.Dz, geometry: geometry, ground: ground,
-                next: step.Node, walkable: walkable, work: ref work, x: step.X, y: step.Y, z: step.Z)) {
+                next: step.Node, scratch: scratch, walkable: walkable, work: ref work, x: step.X, y: step.Y, z: step.Z)) {
                 edges[current] |= forward;
                 edges[step.Node] |= backward;
                 work.Edges++;
@@ -285,14 +290,14 @@ public sealed partial class NavigationRuntime {
         // A surface cell's ground is where the ground probe, lowered from probeUp over the domain's origin height, first
         // comes to rest; the cell is walkable where the agent standing there, its underside raised by the step height,
         // meets nothing. A volume or medium cell is walkable where the agent's sphere at its center meets nothing.
-        private bool TrySampleCell(IContactField geometry, int node, out FixedQ4816 routeY, ref BakeCounts work) {
+        private bool TrySampleCell(IContactField geometry, int node, out FixedQ4816 routeY, ScratchContext scratch, ref BakeCounts work) {
             Coordinates(node: node, x: out var x, y: out var y, z: out var z);
             var center = GridPosition(x: x, y: y, z: z);
 
             routeY = center.Y;
             if (Tuning.Kind != NavigationKind.Surface) {
                 work.Occupancies++;
-                return FixedContactProbe.IsClear(field: geometry, start: center, end: center, orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: m_agent);
+                return FixedContactProbe.IsClear(field: geometry, start: center, end: center, orientation: FixedQuaternion.Identity, scratch: scratch, up: FixedVector3.UnitY, volumes: m_agent);
             }
             var top = center with { Y = (center.Y + Tuning.ProbeUp) };
 
@@ -300,7 +305,7 @@ public sealed partial class NavigationRuntime {
             // A probe that starts touching proves no ground under it: it stands inside or against geometry.
             if (
                 !geometry.TrySupportDistance(descent: out var descent, orientation: FixedQuaternion.Identity, position: in top,
-                    reach: (Tuning.ProbeUp + Tuning.ProbeDown), up: FixedVector3.UnitY, volumes: m_groundProbe) ||
+                    reach: (Tuning.ProbeUp + Tuning.ProbeDown), scratch: scratch, up: FixedVector3.UnitY, volumes: m_groundProbe) ||
                 (descent <= FixedQ4816.Zero)
             ) {
                 return false;
@@ -312,9 +317,10 @@ public sealed partial class NavigationRuntime {
             work.Occupancies++;
             var lifted = center with { Y = (ground + m_lift) };
 
-            return FixedContactProbe.IsClear(field: geometry, start: lifted, end: lifted, orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: m_agent);
+            return FixedContactProbe.IsClear(field: geometry, start: lifted, end: lifted, orientation: FixedQuaternion.Identity, scratch: scratch, up: FixedVector3.UnitY, volumes: m_agent);
         }
-        private bool CanTraverseStatic(IContactField geometry, bool[] walkable, FixedQ4816[] ground, int current, int next, int x, int y, int z, int dx, int dy, int dz, ref BakeCounts work) {
+        private bool CanTraverseStatic(IContactField geometry, bool[] walkable, FixedQ4816[] ground, int current, int next, int x, int y, int z, int dx, int dy, int dz,
+            ScratchContext scratch, ref BakeCounts work) {
             if (!walkable[next]) {
                 return false;
             }
@@ -339,7 +345,7 @@ public sealed partial class NavigationRuntime {
             }
             work.EdgeProofs++;
             return FixedContactProbe.IsClear(field: geometry, start: EdgeFoot(ground: ground, node: current, other: next),
-                end: EdgeFoot(ground: ground, node: next, other: current), orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: m_agent);
+                end: EdgeFoot(ground: ground, node: next, other: current), orientation: FixedQuaternion.Identity, scratch: scratch, up: FixedVector3.UnitY, volumes: m_agent);
         }
         // Where an edge's sweep stands the agent at one end. A surface agent crosses at the higher end's ground, raised
         // by the step height, so the whole edge proves the volume a body standing on either end needs over the step it

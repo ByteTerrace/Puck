@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Assets.Documents;
 using Puck.Maths;
 using Puck.Physics;
@@ -112,7 +113,8 @@ public sealed class SolidJitterLawTests {
             maxDistance: FixedQ4816.FromInteger(value: 6L),
             girth: FixedQ4816.FromDouble(value: 0.1),
             candidate: out var hit,
-            grantedByOverride: out var granted
+            grantedByOverride: out var granted,
+            scratch: ScratchContext.OfThread
         ));
         Assert.True(condition: granted);
         Assert.InRange(actual: ((double)hit.Point.Y), low: (((double)copyCenter.Y) + 0.25), high: (((double)copyCenter.Y) + 0.55));
@@ -124,7 +126,8 @@ public sealed class SolidJitterLawTests {
             maxDistance: FixedQ4816.FromInteger(value: 10L),
             girth: FixedQ4816.FromDouble(value: 0.1),
             candidate: out _,
-            grantedByOverride: out _
+            grantedByOverride: out _,
+            scratch: ScratchContext.OfThread
         ));
 
         using var fixture = Fixtures.FreshServer(definition: definition);
@@ -181,7 +184,8 @@ public sealed class SolidJitterLawTests {
             maxDistance: FixedQ4816.FromInteger(value: 6L),
             girth: FixedQ4816.FromDouble(value: 0.1),
             candidate: out var hit,
-            grantedByOverride: out var granted
+            grantedByOverride: out var granted,
+            scratch: ScratchContext.OfThread
         ));
         Assert.True(condition: granted);
         Assert.InRange(actual: ((double)hit.Point.Y), low: (((double)copyCenter.Y) + 0.25), high: (((double)copyCenter.Y) + 0.55));
@@ -239,7 +243,8 @@ public sealed class SolidJitterLawTests {
             maxDistance: FixedQ4816.FromInteger(value: 8L),
             girth: FixedQ4816.FromDouble(value: 0.1),
             candidate: out var rayHit,
-            grantedByOverride: out var granted
+            grantedByOverride: out var granted,
+            scratch: ScratchContext.OfThread
         ));
         Assert.True(condition: granted);
         Assert.InRange(actual: ((double)rayHit.Point.Y), low: (((double)copyCenter.Y) - 0.1), high: (((double)copyCenter.Y) + 0.9));
@@ -249,7 +254,8 @@ public sealed class SolidJitterLawTests {
             direction: -FixedVector3.UnitY,
             maxDistance: FixedQ4816.FromInteger(value: 8L),
             assistHalfAngle: FixedQ4816.FromDouble(value: 0.8),
-            candidate: out var nearHit
+            candidate: out var nearHit,
+            scratch: ScratchContext.OfThread
         ));
         Assert.InRange(actual: ((double)nearHit.Point.Y), low: (((double)copyCenter.Y) - 0.1), high: (((double)copyCenter.Y) + 1.0));
     }

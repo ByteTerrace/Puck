@@ -146,12 +146,16 @@ The rules every partitioned phase (T2 to T4) is checked against:
    side and ride masks and their excluded sets are set only by `HoldPasses` and
    `ExcludeRideSupport` on the serial path, and a rigid body opens neither.
    `FixedStaticContactSolver` is three values and `FixedFieldContactSolver`
-   holds configuration and its sharded sweep ledger; the contact path's only
-   scratch is thread-static candidate lists (`FixedStaticContactField`,
-   `FixedFieldPartition`, the ride search's) and the scatter composition memo
-   (`WorldScatterContact.Query`), none of whose contents outlives a call. Those
-   still break this rule's letter: moving them onto a partition's
-   `ScratchContext` means passing one through `IContactField`.
+   holds configuration and its sharded sweep ledger. Every `IContactField`
+   query takes the `ScratchContext` its caller owns: a rigid partition's, a kit
+   partition's (its `ProducerWork`'s), or on the serial path the population's
+   (`WorldPopulation.SerialScratch`), which a body reaches through
+   `WorldBody.BindScratch`. The candidate lists (`FixedStaticContactField`, the
+   ride search's) are borrows of it, the scatter composition memo
+   (`WorldScatterContact.Query`) is kept per context, and `FixedFieldPartition`
+   narrows by walking its grid with no list (`FixedColliderGrid.TryWalk`). A
+   pass off the tick that runs to completion on one thread (a navigation bake,
+   `WorldWalkReach`) borrows from `ScratchContext.OfThread`.
 4. **A stable commit order that is today's execution order**: the join merges
    partition logs by (loop, entity index), simulated bodies before local seats,
    as `WorldPopulation.AdvanceSimulated` and `AdvanceSeats` run today.

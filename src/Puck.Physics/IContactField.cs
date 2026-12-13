@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics;
@@ -14,9 +15,13 @@ public readonly record struct ContactHoldableStamp(ulong Revision, ulong Mask, u
 /// The seam a grounded body solves its swept position against. An analytic provider derives convex colliders; a field
 /// provider evaluates a scalar field. Neither changes the integrator.
 /// </summary>
-/// <remarks><see cref="TryUp"/> is the load-bearing member: a body needs an up axis while falling, not only while in
+/// <remarks><para><see cref="TryUp"/> is the load-bearing member: a body needs an up axis while falling, not only while in
 /// contact, so a walker on curved ground reads its up here. A provider over flat ground returns constant <c>+Y</c>,
-/// which for that ground <em>is</em> the up axis, so one grounded integrator covers both with no branch.</remarks>
+/// which for that ground <em>is</em> the up axis, so one grounded integrator covers both with no branch.</para>
+/// <para>Every query takes the scratch it borrows its working lists from (a candidate list, a composition of the
+/// colliders near the query) from its caller: the context of the partition that runs the query, or of the one thread
+/// that steps the world on a serial path. A provider keeps no list of its own and none indexed by the thread, so the
+/// partitions of a parallel tick share none, and a query answers alike from any context.</para></remarks>
 public interface IContactField {
     /// <summary>Resolves a body's swept position and velocity to a legal, depenetrated state and reports whether the
     /// body is now standing (a contact normal whose up-alignment clears the compiled walkable-slope threshold) and the
@@ -34,9 +39,10 @@ public interface IContactField {
     /// <param name="up">The body's up axis — the direction a contact normal's alignment is tested against to decide
     /// whether the body is standing. A world with a constant field passes <c>+Y</c>; one with a solved field passes the
     /// direction its gravity opposes.</param>
+    /// <param name="scratch">The scratch the query borrows from: its caller's (see the remarks).</param>
     /// <returns>The grounded verdict, the surface normal it grounded on, and the last resolved non-walkable contact
     /// normal (zero when nothing obstructed the body).</returns>
-    ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up);
+    ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch);
     /// <summary>Resolves one integrated step from <paramref name="previousPosition"/> to
     /// <paramref name="position"/>. Providers whose endpoint solve is already sufficient inherit that behavior;
     /// fields may use the start point to recover the approached surface when the endpoint lies inside geometry.</summary>
@@ -46,12 +52,14 @@ public interface IContactField {
     /// <param name="orientation">The body's local-to-world orientation.</param>
     /// <param name="volumes">The body's compiled convex volumes.</param>
     /// <param name="up">The body's up axis.</param>
+    /// <param name="scratch">The scratch the query borrows from: its caller's.</param>
     /// <returns>The grounded verdict, the surface normal it grounded on, and the last resolved non-walkable contact normal.</returns>
     ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity,
-        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
+        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) =>
         Resolve(
             orientation: in orientation,
             position: ref position,
+            scratch: scratch,
             up: in up,
             velocity: ref velocity,
             volumes: volumes
@@ -65,9 +73,10 @@ public interface IContactField {
     /// <param name="volume">The body-local convex volume.</param>
     /// <param name="margin">The non-negative distance a surface may lie from the volume and still count.</param>
     /// <param name="destination">The destination for the surfaces.</param>
+    /// <param name="scratch">The scratch the query borrows from: its caller's.</param>
     /// <returns>The number of surfaces written, or -1 when the provider declines.</returns>
     int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
-        Span<FixedSurfaceContact> destination) => -1;
+        Span<FixedSurfaceContact> destination, ScratchContext scratch) => -1;
     /// <summary>Builds the diagnostic support witness of the deepest walkable surface among those
     /// <see cref="CollectContacts"/> reported at the same pose: the read-back a sweep's
     /// <see cref="ContactResolution.Support"/> carries, for a body whose surfaces came from the per-surface query. It
@@ -77,9 +86,10 @@ public interface IContactField {
     /// <param name="orientation">The body's world orientation.</param>
     /// <param name="volume">The body-local convex volume.</param>
     /// <param name="up">The body's unit up axis, which walkability is measured against.</param>
+    /// <param name="scratch">The scratch the query borrows from: its caller's.</param>
     /// <returns>The witness, or <see langword="null"/> when no surface is walkable or the provider publishes none.</returns>
     ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, in FixedVector3 up) => null;
+        in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) => null;
     /// <summary>Finds the support distance below a body: the least descent along the opposite of
     /// <paramref name="up"/>, within <paramref name="reach"/>, at which anything this field resolves against first comes
     /// within its contact skin of the body. A ground snap lowers by it and lands with one sweep
@@ -92,9 +102,10 @@ public interface IContactField {
     /// <param name="reach">The greatest descent searched, in metres, positive.</param>
     /// <param name="descent">The least descent, in metres, at which the body first comes within the skin of a surface:
     /// zero when it already is.</param>
+    /// <param name="scratch">The scratch the query borrows from: its caller's.</param>
     /// <returns><see langword="true"/> when a surface is met within the reach.</returns>
     bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent);
+        in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch);
     /// <summary>Returns this provider's ambient up candidate at a position. The consuming integrator decides whether
     /// that geometric fact may orient a body; contact providers do not own body-frame policy.</summary>
     /// <param name="position">The body's foot point.</param>
@@ -118,8 +129,9 @@ public interface IContactField {
     /// <param name="grantedByOverride">Whether a per-surface override (rather than the provider's own default grip
     /// policy) is what made <paramref name="candidate"/> holdable. Meaningless when this returns
     /// <see langword="false"/>.</param>
+    /// <param name="scratch">The scratch the query borrows from: its caller's.</param>
     /// <returns><see langword="true"/> when a qualifying holdable surface lies along the direction.</returns>
-    bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride) {
+    bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride, ScratchContext scratch) {
         candidate = default;
         grantedByOverride = false;
 
@@ -145,8 +157,9 @@ public interface IContactField {
     /// <paramref name="origin"/> — also the tether's rope length at attach.</param>
     /// <param name="assistHalfAngle">The non-negative aim-assist cone half-angle, radians.</param>
     /// <param name="candidate">The best anchor candidate, or <see langword="default"/> when none qualifies.</param>
+    /// <param name="scratch">The scratch the query borrows from: its caller's.</param>
     /// <returns><see langword="true"/> when a qualifying candidate exists.</returns>
-    bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate) {
+    bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate, ScratchContext scratch) {
         candidate = default;
 
         return false;
@@ -207,12 +220,13 @@ public static class FixedContactProbe {
     /// <param name="orientation">The probe body's orientation.</param>
     /// <param name="up">The probe body's up axis.</param>
     /// <param name="volumes">The probe body's local volumes.</param>
-    public static bool IsClear(IContactField field, in FixedVector3 start, in FixedVector3 end, in FixedQuaternion orientation, in FixedVector3 up, ReadOnlySpan<FixedBodyColliderVolume> volumes) {
+    /// <param name="scratch">The scratch the field's queries borrow from: the caller's.</param>
+    public static bool IsClear(IContactField field, in FixedVector3 start, in FixedVector3 end, in FixedQuaternion orientation, in FixedVector3 up, ReadOnlySpan<FixedBodyColliderVolume> volumes, ScratchContext scratch) {
         var resolved = end;
         var velocity = FixedVector3.Zero;
         var contact = ((start == end)
-            ? field.Resolve(orientation: in orientation, position: ref resolved, up: in up, velocity: ref velocity, volumes: volumes)
-            : field.ResolveSweep(orientation: in orientation, position: ref resolved, previousPosition: in start, up: in up, velocity: ref velocity, volumes: volumes));
+            ? field.Resolve(orientation: in orientation, position: ref resolved, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes)
+            : field.ResolveSweep(orientation: in orientation, position: ref resolved, previousPosition: in start, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes));
 
         return ((resolved == end) && !contact.Unproved && (contact.Refusal == ContactRefusal.None));
     }
@@ -240,18 +254,19 @@ public static class FixedContactProbe {
     /// <param name="landed">Where the body rests once set down: the foot point lowered onto the ground and resolved
     /// clear of it (so at most a contact skin above the ground), when it stands; otherwise
     /// <paramref name="position"/>.</param>
+    /// <param name="scratch">The scratch the field's queries borrow from: the caller's.</param>
     /// <returns><see cref="FixedStanding.Stands"/>, or the check that refused it.</returns>
-    public static FixedStanding Stand(IContactField field, in FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up, ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedQ4816 rise, FixedQ4816 fall, FixedQ4816 reach, out FixedQ4816 drop, out FixedVector3 landed) {
+    public static FixedStanding Stand(IContactField field, in FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up, ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedQ4816 rise, FixedQ4816 fall, FixedQ4816 reach, out FixedQ4816 drop, out FixedVector3 landed, ScratchContext scratch) {
         drop = FixedQ4816.Zero;
         landed = position;
 
         var lifted = (position + (up * rise));
 
-        if (!IsClear(end: in lifted, field: field, orientation: in orientation, start: in lifted, up: in up, volumes: volumes)) {
+        if (!IsClear(end: in lifted, field: field, orientation: in orientation, scratch: scratch, start: in lifted, up: in up, volumes: volumes)) {
             return FixedStanding.Embedded;
         }
         if (!field.TrySupportDistance(descent: out var descent, orientation: in orientation, position: in lifted,
-                reach: (rise + FixedQ4816.Max(x: fall, y: reach)), up: in up, volumes: volumes)) {
+                reach: (rise + FixedQ4816.Max(x: fall, y: reach)), scratch: scratch, up: in up, volumes: volumes)) {
             return FixedStanding.NoGround;
         }
 
@@ -262,7 +277,7 @@ public static class FixedContactProbe {
 
         var rest = (lifted - (up * descent));
         var velocity = FixedVector3.Zero;
-        var contact = field.Resolve(orientation: in orientation, position: ref rest, up: in up, velocity: ref velocity, volumes: volumes);
+        var contact = field.Resolve(orientation: in orientation, position: ref rest, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes);
 
         if (!contact.Grounded || contact.Unproved || (contact.Refusal != ContactRefusal.None)) {
             return FixedStanding.Unwalkable;

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.Testing;
@@ -86,21 +87,21 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
         public List<string> Trace { get; } = [];
         public ContactResolution Sweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity) {
             var result = field.ResolveEntitySweep(body, previousPosition, ref position, ref velocity, FixedQuaternion.Identity,
-                body.ScaledColliderVolumes(), FixedVector3.UnitY);
+                body.ScaledColliderVolumes(), FixedVector3.UnitY, ScratchContext.OfThread);
             Trace.Add($"sweep {previousPosition} -> {position}: {result}");
             return result;
         }
         public ContactResolution SweepSupport(in FixedVector3 previousPosition, in FixedVector3 responseOrigin,
             ref FixedVector3 position, ref FixedVector3 velocity) {
             var result = field.ResolveEntitySupportSweep(body, previousPosition, responseOrigin, ref position, ref velocity,
-                FixedQuaternion.Identity, body.ScaledColliderVolumes(), FixedVector3.UnitY);
+                FixedQuaternion.Identity, body.ScaledColliderVolumes(), FixedVector3.UnitY, ScratchContext.OfThread);
             Trace.Add($"support {responseOrigin} via {previousPosition} -> {position}: {result}");
             return result;
         }
         public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
-            FixedStepUp.TryAxisGround(field, start, FixedVector3.UnitY, reach, out ground);
+            FixedStepUp.TryAxisGround(field, start, FixedVector3.UnitY, reach, out ground, ScratchContext.OfThread);
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) {
-            var met = field.TrySupportDistance(start, FixedQuaternion.Identity, body.ScaledColliderVolumes(), FixedVector3.UnitY, reach, out descent);
+            var met = field.TrySupportDistance(start, FixedQuaternion.Identity, body.ScaledColliderVolumes(), FixedVector3.UnitY, reach, out descent, ScratchContext.OfThread);
             Trace.Add($"distance {start}, reach={reach}, met={met}, descent={descent}");
             return met;
         }
@@ -109,7 +110,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
         public bool Enabled { get; set; }
         private static FixedQ4816 Height => FixedQ4816.FromDouble(0.3);
         public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity,
-            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
             if (!Enabled) { return default; }
             if (position.Y <= FixedQ4816.Zero) {
                 position -= FixedVector3.UnitX * FixedQ4816.Epsilon;
@@ -123,7 +124,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
             return default;
         }
         public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation,
-            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
+            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
             descent = FixedQ4816.Max(FixedQ4816.Zero, position.Y - Height);
             return Enabled && descent <= reach;
         }
@@ -175,7 +176,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
         public FixedVector3? Velocity { get; set; }
         public ContactResolution Answer { get; set; }
         public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity,
-            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+            in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
             if (!Enabled) { return default; }
             Calls++;
             position += Push;
@@ -183,7 +184,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
             return Answer;
         }
         public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation,
-            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
+            ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
             descent = default;
             return false;
         }
@@ -200,7 +201,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
     private static ContactResolution Resolve(WorldAdjacencyContactField field, WorldBody body,
         ref FixedVector3 position, ref FixedVector3 velocity) =>
         field.ResolveEntitySweep(body, position, ref position, ref velocity, FixedQuaternion.Identity,
-            body.ScaledColliderVolumes(), FixedVector3.UnitY);
+            body.ScaledColliderVolumes(), FixedVector3.UnitY, ScratchContext.OfThread);
 
     [Theory]
     [InlineData(false)]
@@ -299,7 +300,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
         var velocity = FixedVector3.Zero;
         var before = WorldBodyWork.Process.Read(WorldBodyWork.AdjacencyCorrectionClamps);
         var result = field.ResolveEntitySupportSweep(body, position, position, ref position, ref velocity,
-            FixedQuaternion.Identity, body.ScaledColliderVolumes(), FixedVector3.UnitY);
+            FixedQuaternion.Identity, body.ScaledColliderVolumes(), FixedVector3.UnitY, ScratchContext.OfThread);
         Assert.True(result.Grounded);
         Assert.True((position - body.FixedPosition).IsWithin(radius));
         Assert.Equal(before, WorldBodyWork.Process.Read(WorldBodyWork.AdjacencyCorrectionClamps));
