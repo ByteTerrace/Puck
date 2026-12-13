@@ -471,55 +471,191 @@ public sealed partial record SdfMesh {
     // A source whose store could not restore its planes (Lost) has none to renumber: the answer is no copy, a miss its
     // caller takes as the library holding no mesh, so the taking group loads its entry again or bakes (SdfMeshLibrary.Lose).
     internal bool TryRenumberNative(SdfMeshMaterials.Remap map, IAllocator allocator, MemoryAccount account, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMesh? renumbered) {
-        // The source's triangle materials and its levels' are read here alone: the hold, whose storage its chunks share,
-        // keeps them resident for the copy.
-        using var held = Hold();
+        using var renumbering = BeginRenumberNative(account: account, allocator: allocator, map: map);
 
-        renumbered = null;
-        if (!held.Readable) { return false; }
+        while (!renumbering.Advance(budget: Puck.Abstractions.Jobs.WorkBudget.Unbounded)) { }
+        return renumbering.TryTake(renumbered: out renumbered);
+    }
+    // The renumbered copy TryRenumberNative makes, as resumable work (Renumbering): a bake's take of a leader's mesh copies
+    // arrays as large as the mesh's triangles, so it runs across a stage's units from resume points in the copy.
+    internal Renumbering BeginRenumberNative(SdfMeshMaterials.Remap map, IAllocator allocator, MemoryAccount account) => new(account: account, allocator: allocator, map: map, source: this);
 
-        var payload = new Payload(owner: account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Elastic, name: "mesh-materials"));
+    /// <summary>
+    /// A renumbered copy of a native mesh's triangle materials, its levels' and its chunks', as resumable work
+    /// (<see cref="Puck.Abstractions.Jobs.IResumableWork"/>): its first step holds the source's planes resident and
+    /// allocates every block of the copy in the order the one-shot copy allocated them; its later steps renumber the
+    /// blocks a stride at a time, each element by the remap alone, so where a budget stops the copy changes no element;
+    /// its last builds the chunks and the mesh. The copy is the one-shot's whatever budgets cut it. Disposing a copy
+    /// before its end lets its blocks and the source's hold go.
+    /// </summary>
+    internal sealed class Renumbering : Puck.Abstractions.Jobs.IResumableWork, IDisposable {
+        // The elements renumbered between two looks at the budget.
+        private const int Stride = 65536;
 
-        ReadOnlyMemory<uint> Remap(Payload owner, ReadOnlyMemory<uint> source) {
-            if (source.IsEmpty) { return default; }
-            var values = owner.Block<uint>(allocator: allocator, length: source.Length);
-            var input = source.Span;
+        private readonly SdfMesh m_source;
+        private readonly SdfMeshMaterials.Remap m_map;
+        private readonly IAllocator m_allocator;
+        private readonly MemoryAccount m_account;
+        // Each block of the copy with the source plane it renumbers, in the order they were allocated.
+        private readonly List<(ReadOnlyMemory<uint> From, OwnedBuffer<uint> To)> m_copies = [];
+        private Payload? m_payload;
+        private ReadOnlyMemory<uint> m_materials;
+        private Payload[] m_parts = [];
+        private ReadOnlyMemory<uint>[][] m_chunkLevels = [];
+        private ReadOnlyMemory<uint>[] m_levels = [];
+        // Where the work stands: not begun, copying, or ended; the block and element the copy goes on from; whether the
+        // source's planes are held; whether they could be read; and the copy, once built.
+        private int m_phase;
+        private int m_copy;
+        private int m_at;
+        private bool m_held;
+        private bool m_readable;
+        private SdfMesh? m_renumbered;
 
-            for (var index = 0; (index < input.Length); index++) {
-                values[index] = map.Renumber(input[index]);
-            }
-            return values.Memory;
+        internal Renumbering(SdfMesh source, SdfMeshMaterials.Remap map, IAllocator allocator, MemoryAccount account) {
+            m_source = source;
+            m_map = map;
+            m_allocator = allocator;
+            m_account = account;
         }
-        try {
-            payload.Borrow(source: m_payload);
 
-            var chunks = new SdfMesh[Chunks.Count];
-            var shared = ((chunks.Length != 0) ? payload.Part(owner: account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Elastic, name: "mesh-materials")) : payload);
-            var materials = Remap(owner: shared, source: m_triangleMaterials);
-            var triangle = 0;
+        /// <inheritdoc/>
+        public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (m_phase == 2) { return true; }
+            try {
+                if (m_phase == 0) {
+                    Begin();
+                    if (!m_readable) {
+                        End();
+                        return true;
+                    }
+                    m_phase = 1;
+                    if (budget.Spent) { return false; }
+                }
+                while (m_copy < m_copies.Count) {
+                    var (from, to) = m_copies[m_copy];
+                    var input = from.Span;
+                    var output = to.GetSpan();
+                    var end = Math.Min(val1: input.Length, val2: (m_at + Stride));
 
-            for (var index = 0; (index < chunks.Length); index++) {
-                var chunk = Chunks[index];
-                var part = payload.Part(owner: account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Elastic, name: "mesh-materials"));
+                    for (var index = m_at; (index < end); index++) {
+                        output[index] = m_map.Renumber(input[index]);
+                    }
+                    if (end < input.Length) {
+                        m_at = end;
+                    } else {
+                        m_copy++;
+                        m_at = 0;
+                    }
+                    if ((m_copy < m_copies.Count) && budget.Spent) { return false; }
+                }
+                Build();
+                End();
+                return true;
+            } catch {
+                Dispose();
+                throw;
+            }
+        }
+        /// <summary>Takes the copy once the work has ended.</summary>
+        /// <param name="renumbered">The renumbered mesh, an owned claim the caller releases.</param>
+        /// <returns><see langword="false"/> for a source whose store could not restore its planes (<see cref="Lost"/>), which
+        /// has nothing to renumber.</returns>
+        /// <exception cref="InvalidOperationException">The work has not ended.</exception>
+        public bool TryTake([System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMesh? renumbered) {
+            if (m_phase != 2) { throw new InvalidOperationException(message: "A renumbered copy is taken once its work has ended."); }
+            renumbered = m_renumbered;
+            m_renumbered = null;
+            return (renumbered is not null);
+        }
+        /// <summary>Lets go of a copy not taken, its blocks with it, and of the source's hold.</summary>
+        public void Dispose() {
+            var payload = m_payload;
+
+            m_payload = null;
+            if (m_renumbered is { } untaken) {
+                m_renumbered = null;
+                untaken.Release();
+            } else if (m_phase != 2) {
+                payload?.Release(cached: false);
+            }
+            m_phase = 2;
+            Unhold();
+        }
+
+        // The first step: the source's planes held resident for the copy, and every block allocated in the one-shot's order.
+        private void Begin() {
+            m_source.m_restorable?.NeedResident();
+            m_held = true;
+            m_readable = !m_source.Lost;
+            if (!m_readable) { return; }
+
+            var payload = new Payload(owner: m_account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Elastic, name: "mesh-materials"));
+
+            m_payload = payload;
+            payload.Borrow(source: m_source.m_payload);
+
+            var chunks = m_source.Chunks;
+            var shared = ((chunks.Count != 0) ? payload.Part(owner: m_account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Elastic, name: "mesh-materials")) : payload);
+
+            m_materials = Allocate(owner: shared, source: m_source.m_triangleMaterials);
+            m_parts = new Payload[chunks.Count];
+            m_chunkLevels = new ReadOnlyMemory<uint>[chunks.Count][];
+            for (var index = 0; (index < chunks.Count); index++) {
+                var chunk = chunks[index];
+                var part = payload.Part(owner: m_account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Elastic, name: "mesh-materials"));
 
                 part.Borrow(source: chunk.m_payload);
                 part.Borrow(source: shared);
+                m_parts[index] = part;
+                m_chunkLevels[index] = [.. chunk.Levels.Select(selector: level => Allocate(owner: part, source: level.UnheldMaterials))];
+            }
+            m_levels = [.. m_source.Levels.Select(selector: level => Allocate(owner: payload, source: level.UnheldMaterials))];
+        }
+        // A block of the copy for a source plane, renumbered in the steps after the first; none for an empty plane.
+        private ReadOnlyMemory<uint> Allocate(Payload owner, ReadOnlyMemory<uint> source) {
+            if (source.IsEmpty) { return default; }
+
+            var values = owner.Block<uint>(allocator: m_allocator, length: source.Length);
+
+            m_copies.Add(item: (source, values));
+            return values.Memory;
+        }
+        // The last step: the chunks, each sealed with its levels, then the mesh, sealed with its own.
+        private void Build() {
+            var source = m_source.Chunks;
+            var chunks = new SdfMesh[source.Count];
+            var triangle = 0;
+
+            for (var index = 0; (index < chunks.Length); index++) {
+                var chunk = source[index];
+                var levels = m_chunkLevels[index];
+
                 chunks[index] = new SdfMesh(
                     chunks: [],
-                    levels: chunk.Levels.Select(selector: level => new SdfMeshLevel(level.UnheldIndices, Remap(owner: part, source: level.UnheldMaterials), level.Error)).ToArray(),
-                    materials: (materials.IsEmpty ? default : materials.Slice(start: triangle, length: chunk.TriangleCount)),
-                    payload: part.Seal(),
+                    levels: [.. chunk.Levels.Select(selector: (level, at) => new SdfMeshLevel(level.UnheldIndices, levels[at], level.Error))],
+                    materials: (m_materials.IsEmpty ? default : m_materials.Slice(start: triangle, length: chunk.TriangleCount)),
+                    payload: m_parts[index].Seal(),
                     source: chunk);
                 triangle += chunk.TriangleCount;
             }
-            renumbered = new SdfMesh(
+            m_renumbered = new SdfMesh(
                 chunks: chunks,
-                levels: Levels.Select(selector: level => new SdfMeshLevel(level.UnheldIndices, Remap(owner: payload, source: level.UnheldMaterials), level.Error)).ToArray(),
-                materials: materials,
-                payload: payload.Seal(),
-                source: this);
-            return true;
-        } catch { payload.Release(cached: false); throw; }
+                levels: [.. m_source.Levels.Select(selector: (level, at) => new SdfMeshLevel(level.UnheldIndices, m_levels[at], level.Error))],
+                materials: m_materials,
+                payload: m_payload!.Seal(),
+                source: m_source);
+            m_payload = null;
+        }
+        private void End() {
+            m_phase = 2;
+            Unhold();
+        }
+        private void Unhold() {
+            if (!m_held) { return; }
+            m_held = false;
+            m_source.Unneed();
+        }
     }
 
     // Claims belong to this resource alone, not a universal reference-count or allocation registry. The payload owns

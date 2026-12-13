@@ -23,14 +23,14 @@ public sealed partial class SdfMeshPathBake {
     // behind it, so it gives its slot back and its admission no longer holds the bake's readback window (Group.Parked): a
     // copy waiting for room never holds a slot the work which would give room back needs.
     private void Park(Group group, long bytes, HostMemoryRefusedException refused, Action work) {
-        using (EnterGate(site: BakeGate.Land)) {
+        Publish(group: group, site: BakeGate.Land, apply: () => {
             m_accounts.CopyWaits++;
             if (group.Retired || !GroupList.Holds(group: group)) { return; }
             m_parked.Add(item: (group, bytes, HostAccount.CreateOwner(memoryClass: MemoryClass.Workspace, name: "mesh-bake-copy"), work));
             group.Memory.ReleaseReservation();
             group.Parked = true;
-        }
-        SdfMeshBakeReport.CopyDeferred(account: HostAccount, bytes: bytes, owner: refused.Owner, residency: Residency, selector: group.Selector);
+            SdfMeshBakeReport.CopyDeferred(account: HostAccount, bytes: bytes, owner: refused.Owner, residency: Residency, selector: group.Selector);
+        });
     }
     // Runs again each parked copy whose bytes can now be reserved in play's allowance: the reservation holds that room
     // until the work, on the pool, gives it back for the copy's own owners to charge (SchedulePark). Under the gate, on

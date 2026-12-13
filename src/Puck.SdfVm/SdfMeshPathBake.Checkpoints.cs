@@ -126,17 +126,16 @@ public sealed partial class SdfMeshPathBake {
         var keys = current.Identity;
 
         if (store.TryReadCheckpoint(keys.Simplification, current.Geometry, out var simplified)) {
-            using (EnterGate(site: BakeGate.Checkpoint)) { m_accounts.SimplifyHits++; }
+            _ = Interlocked.Increment(location: ref m_accounts.SimplifyHits);
             if (simplified is not null) { group.DiagnosticCell = simplified.BakeCell; }
             PublishMesh(group, simplified, merged: 0);
             return true;
         }
         var found = store.TryReadCheckpoint(keys.Contouring, current.Geometry, out var contour);
-        using (EnterGate(site: BakeGate.Checkpoint)) {
-            group.CheckedCheckpoints = true;
-            m_accounts.SimplifyMisses++;
-            if (found) { m_accounts.ContourHits++; } else { m_accounts.ContourMisses++; }
-        }
+
+        _ = Interlocked.Increment(location: ref m_accounts.SimplifyMisses);
+        if (found) { _ = Interlocked.Increment(location: ref m_accounts.ContourHits); } else { _ = Interlocked.Increment(location: ref m_accounts.ContourMisses); }
+        Publish(group: group, site: BakeGate.Checkpoint, apply: () => group.CheckedCheckpoints = true);
         if (!found) { return false; }
 
         if (contour is not null) { group.DiagnosticCell = contour.BakeCell; }
@@ -158,27 +157,74 @@ public sealed partial class SdfMeshPathBake {
     // The simplifier consumes all shape inputs through these calls. The contour closure stops at this type, and the
     // simplifier closure starts at every method of it. Calling another simplification routine upstream makes it part of the
     // contour closure.
+    // Each stage is resumable work (IResumableWork), which a bake's stage runs across its units from its resume points
+    // (SdfMeshPathBake.Advance).
     internal static class SimplificationStage {
-        // The pieces a static mesh is levelled in apart (SdfMeshChunks.Split), each levelled once (Level) and then joined
-        // (Join); null for a mesh Run simplifies whole.
-        internal static SdfMeshChunks.Pieces? Split(SdfMesh mesh, bool dynamic, bool glass, int instances, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
-            ((!surfaceOnly && !dynamic && !glass && ((instances > 1) || (mesh.TriangleCount >= SdfMeshChunks.WholeTriangles))) ? SdfMeshChunks.Split(allocator: allocator, mesh: mesh, owner: owner) : null);
-        internal static void Level(SdfMeshChunks.Pieces pieces, int part, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) =>
-            pieces.Level(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures);
+        // The cut of a static mesh into the pieces it is levelled in apart (SdfMeshChunks.Splitting, its merge first), each
+        // levelled once (BeginLevel) and then joined (Join); null for a mesh simplified whole (BeginMerge, BeginCollapse).
+        internal static SdfMeshChunks.Splitting? BeginSplit(SdfMesh mesh, bool dynamic, bool glass, int instances, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
+            ((!surfaceOnly && !dynamic && !glass && ((instances > 1) || (mesh.TriangleCount >= SdfMeshChunks.WholeTriangles))) ? SdfMeshChunks.BeginSplit(allocator: allocator, mesh: mesh, owner: owner) : null);
+        // A piece's levels, written in its slot.
+        internal static SdfMeshChunks.PieceLevelling BeginLevel(SdfMeshChunks.Pieces pieces, int part, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) =>
+            pieces.BeginLevel(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures);
         internal static SdfMesh Join(SdfMeshChunks.Pieces pieces) => pieces.Join();
-        // Merges a mesh Split leaves whole, the first half of its simplification.
-        internal static SdfMesh Merge(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) {
-            // Glass draws only its base mesh, with no cull or depth test, so every crease vertex's slivers are drawn. It shades
-            // and measures thickness from that mesh: near-coplanar faces are fitted, and straight creases straightened,
-            // within half the smallest contour cell and the silhouette budget, so normal noise cannot keep their grid.
-            var tolerance = ((glass && !preserveFeatures) ? MathF.Min(x: (0.5f * VectorFunctions.MinComponent(value: mesh.BakeCell)), y: SdfSampledLattice.SilhouetteError) : 0f);
+        // The merge of a mesh simplified whole, the first half of its simplification: a glass mesh's flattening, then the
+        // merge (Merging).
+        internal static Merging BeginMerge(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) => new(allocator: allocator, glass: glass, mesh: mesh, owner: owner, preserveFeatures: preserveFeatures);
+        // The levels of a merged mesh simplified whole, the second half; null where the merged mesh is kept as it is:
+        // glass, and a surface-only library.
+        internal static SdfMeshCollapse.Levelling? BeginCollapse(SdfMesh merged, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
+            ((glass || surfaceOnly) ? null : SdfMeshCollapse.BeginLevels(allocator: allocator, mesh: merged, owner: owner, preserveFeatures: preserveFeatures));
 
-            if (tolerance > 0f) { mesh = SdfMeshPlanarMerge.Flatten(mesh, tolerance, SdfMeshCollapse.NormalDegrees[0]); }
-            return SdfMeshPlanarMerge.Merge(mesh, owner, allocator, creaseTolerance: tolerance);
+        // Merge as resumable work: a glass mesh's flattening (SdfMeshPlanarMerge.Flattening), then the merge of what it
+        // left (SdfMeshPlanarMerge.Merging), each from its own resume points.
+        internal sealed class Merging(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) : Puck.Abstractions.Jobs.IResumableWork, IDisposable {
+            private SdfMeshPlanarMerge.Flattening? m_flattening;
+            private SdfMeshPlanarMerge.Merging? m_merging;
+            private float m_tolerance;
+            private bool m_begun;
+            private SdfMesh? m_merged;
+
+            public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+                if (m_merged is not null) { return true; }
+                if (!m_begun) {
+                    m_begun = true;
+                    // Glass draws only its base mesh, with no cull or depth test, so every crease vertex's slivers are
+                    // drawn. It shades and measures thickness from that mesh: near-coplanar faces are fitted, and straight
+                    // creases straightened, within half the smallest contour cell and the silhouette budget, so normal
+                    // noise cannot keep their grid.
+                    m_tolerance = ((glass && !preserveFeatures) ? MathF.Min(x: (0.5f * VectorFunctions.MinComponent(value: mesh.BakeCell)), y: SdfSampledLattice.SilhouetteError) : 0f);
+                    if (m_tolerance > 0f) {
+                        m_flattening = SdfMeshPlanarMerge.BeginFlatten(degrees: SdfMeshCollapse.NormalDegrees[0], distance: m_tolerance, mesh: mesh);
+                    } else {
+                        m_merging = SdfMeshPlanarMerge.BeginMerge(allocator: allocator, creaseTolerance: m_tolerance, mesh: mesh, owner: owner);
+                    }
+                }
+                if (m_flattening is { } flattening) {
+                    if (!flattening.Advance(budget: budget)) { return false; }
+
+                    var flattened = flattening.Take();
+
+                    flattening.Dispose();
+                    m_flattening = null;
+                    m_merging = SdfMeshPlanarMerge.BeginMerge(allocator: allocator, creaseTolerance: m_tolerance, mesh: flattened, owner: owner);
+                    if (budget.Spent) { return false; }
+                }
+                if (!m_merging!.Advance(budget: budget)) { return false; }
+                m_merged = m_merging.Take();
+                m_merging.Dispose();
+                m_merging = null;
+                return true;
+            }
+            // The merged mesh, once the work has ended.
+            public SdfMesh Take() => (m_merged ?? throw new InvalidOperationException(message: "The merge has not ended."));
+            public void Dispose() {
+                m_flattening?.Dispose();
+                m_flattening = null;
+                m_merging?.Dispose();
+                m_merging = null;
+            }
         }
-        // Levels a merged mesh Split leaves whole, the second half; glass and a surface-only library keep the merged mesh.
-        internal static SdfMesh Collapse(SdfMesh merged, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
-            (glass || surfaceOnly) ? merged : SdfMeshCollapse.Levels(merged, preserveFeatures, owner, allocator);
     }
 
     // Whether a take hands a group's next lattice to the store instead of dispatching it; under the gate, from the take,
@@ -242,22 +288,25 @@ public sealed partial class SdfMeshPathBake {
 
             Account(since: started, stage: BakeStage.Load);
             if (read) {
+                // The read samples answer the group as a dispatch's would, the group in flight and holding no lattice
+                // from the moment its probe is published; the answer's own publication follows it.
                 using var answer = Decode(group, in request, samples, offset: 0);
-                using (EnterGate(site: BakeGate.Checkpoint)) {
+
+                Publish(group: group, site: BakeGate.Checkpoint, apply: () => {
                     if (!GroupList.Holds(group: group)) { return; }
                     group.Contouring = false;
                     group.InFlight = true;
                     group.Next = null;
                     m_accounts.SampleHits++;
-                }
+                });
                 AnswerGroup(group, in request, answer);
                 return;
             }
 
-            using (EnterGate(site: BakeGate.Checkpoint)) {
+            Publish(group: group, site: BakeGate.Checkpoint, apply: () => {
                 group.Contouring = false;
                 group.ProbeMissed = true;
-            }
+            });
         } finally {
             samples.Release();
         }

@@ -316,7 +316,7 @@ public sealed partial class SdfMeshPathBake {
                 if (group.Retired || group.Dynamic || group.Glass || (group.Shown is null)) { continue; }
                 if (TraceOf(group: group) is null) { drawn++; } else { traced++; }
             }
-            lock (m_jobsGate) { judging = (m_judgeOwner?.Unsettled ?? 0); }
+            judging = (Volatile.Read(location: ref m_judgeOwner)?.Unsettled ?? 0);
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-floor={traced} trace-drawn={drawn} trace-admitted={Interlocked.Read(location: ref m_admittedFloors)} trace-declined={Interlocked.Read(location: ref m_declinedFloors)} trace-kept={Interlocked.Read(location: ref m_keptVerdicts)} trace-judging={judging}");
             for (var kind = 0; (kind < bytes.Length); kind++) {

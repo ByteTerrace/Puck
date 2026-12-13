@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Collections;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -48,14 +50,113 @@ public static class SdfMeshPlanarMerge {
     /// <param name="creaseTolerance">The farthest, in metres, the merge may move a straight crease between two regions to
     /// drop its vertices; zero or less keeps every crease vertex, as the merge changes no pixel then.</param>
     public static SdfMesh Merge(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null, float creaseTolerance = 0f) {
+        using var merging = BeginMerge(allocator: allocator, creaseTolerance: creaseTolerance, mesh: mesh, owner: owner);
+
+        while (!merging.Advance(budget: WorkBudget.Unbounded)) { }
+
+        return merging.Take();
+    }
+    /// <summary>Begins <see cref="Merge"/> as resumable work, which reads nothing until its first step: each
+    /// <see cref="Merging.Advance"/> runs it on from where the last stopped, and once one answers <see langword="true"/>,
+    /// <see cref="Merging.Take"/> returns <see cref="Merge"/>'s mesh bit for bit, whatever budgets cut it.</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <param name="owner">The workspace owner charged for the merge's tables, or <see langword="null"/> for none.</param>
+    /// <param name="allocator">The native allocator the merge's lists come from, or <see langword="null"/> to rent
+    /// them.</param>
+    /// <param name="creaseTolerance">The farthest, in metres, the merge may move a straight crease (<see cref="Merge"/>).</param>
+    /// <returns>The merge, which its caller disposes.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
+    public static Merging BeginMerge(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null, float creaseTolerance = 0f) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
-        if (!mesh.HasNormals || (mesh.TriangleCount < 2)) { return mesh; }
 
-        using var scope = new RentedScope(allocator: allocator, owner: owner);
-        // The merger reads the mesh's planes throughout its run and builds a new mesh of them.
-        using var held = mesh.Hold();
+        return new Merging(allocator: allocator, creaseTolerance: creaseTolerance, mesh: mesh, owner: owner);
+    }
 
-        return new Merger(held: in held, scope: scope, creaseTolerance: creaseTolerance).Run();
+    /// <summary>
+    /// A merge (<see cref="Merge"/>) run in steps (<see cref="IResumableWork"/>). Its cursor, its tables (native, in its own
+    /// workspace) and its partial mesh are its own between steps, which never overlap and may run on different threads;
+    /// it holds the mesh's planes from its first step to its last. It resumes between its phases and inside each loop over
+    /// the mesh's vertices, half-edges, triangles, regions' fronts, removals and crease drops; its sorts run in steps
+    /// (each a total order, so the order a step leaves is the whole sort's). An exception a step throws is the one
+    /// <see cref="Merge"/> throws, and the merge is then only disposed.
+    /// </summary>
+    public sealed class Merging : IResumableWork, IDisposable {
+        private readonly SdfMesh m_mesh;
+        private readonly IAllocationObserver? m_owner;
+        private readonly IAllocator? m_allocator;
+        private readonly float m_creaseTolerance;
+        private RentedScope? m_scope;
+        // The mesh whose need the merge holds across its steps (SdfMesh.Held lives one call), released with its workspace.
+        private SdfMesh? m_held;
+        private Merger? m_merger;
+        private SdfMesh? m_merged;
+        private bool m_stepping;
+        private bool m_disposed;
+
+        internal Merging(SdfMesh mesh, IAllocationObserver? owner, IAllocator? allocator, float creaseTolerance) {
+            m_mesh = mesh;
+            m_owner = owner;
+            m_allocator = allocator;
+            m_creaseTolerance = creaseTolerance;
+        }
+
+        /// <inheritdoc/>
+        /// <exception cref="ObjectDisposedException">The merge was disposed before it ended.</exception>
+        /// <exception cref="InvalidOperationException">An earlier step threw.</exception>
+        public bool Advance(WorkBudget budget) {
+            if (m_merged is not null) { return true; }
+            ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
+            if (m_stepping) { throw new InvalidOperationException(message: "A step of the merge threw, so it can only be disposed."); }
+            // Stands while the step runs, and so after a step that throws.
+            m_stepping = true;
+
+            var ended = Step(budget: budget);
+
+            m_stepping = false;
+
+            return ended;
+        }
+        /// <summary>Returns the merged mesh, once <see cref="Advance"/> has answered <see langword="true"/>: what
+        /// <see cref="Merge"/> returns, which disposing the merge leaves as it is.</summary>
+        /// <returns>The merged mesh.</returns>
+        /// <exception cref="InvalidOperationException">The merge has not ended.</exception>
+        public SdfMesh Take() => (m_merged ?? throw new InvalidOperationException(message: "The merge has not ended."));
+        /// <summary>Releases the merge's workspace and its hold on the mesh's planes; the merged mesh, once taken, lives on.</summary>
+        public void Dispose() {
+            m_disposed = true;
+            m_merger = null;
+            Release();
+        }
+
+        private bool Step(WorkBudget budget) {
+            if (m_merger is null) {
+                if (!m_mesh.HasNormals || (m_mesh.TriangleCount < 2)) {
+                    m_merged = m_mesh;
+                    return true;
+                }
+                m_scope = new RentedScope(allocator: m_allocator, owner: m_owner);
+                // The merger reads the mesh's planes throughout its run and builds a new mesh of them: the hold's need stands
+                // past this step, until Release.
+                var held = m_mesh.Hold();
+
+                m_held = m_mesh;
+                m_merger = new Merger(held: in held, scope: m_scope, creaseTolerance: m_creaseTolerance);
+            }
+            if (!m_merger.Advance(budget: budget)) { return false; }
+            m_merged = m_merger.Merged;
+            m_merger = null;
+            Release();
+
+            return true;
+        }
+        private void Release() {
+            if (m_held is { } held) {
+                m_held = null;
+                held.Unneed();
+            }
+            m_scope?.Dispose();
+            m_scope = null;
+        }
     }
     /// <summary>
     /// Makes a mesh's near-coplanar regions coplanar so <see cref="Merge"/> merges them: a region is a connected run of
@@ -78,83 +179,334 @@ public static class SdfMeshPlanarMerge {
     /// carries no vertex normals or no region holds two triangles.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
     public static SdfMesh Flatten(SdfMesh mesh, float distance, float degrees) {
+        using var flattening = BeginFlatten(degrees: degrees, distance: distance, mesh: mesh);
+
+        while (!flattening.Advance(budget: WorkBudget.Unbounded)) { }
+
+        return flattening.Take();
+    }
+    /// <summary>Begins <see cref="Flatten"/> as resumable work, which reads nothing until its first step: each
+    /// <see cref="Flattening.Advance"/> runs it on from where the last stopped, and once one answers <see langword="true"/>,
+    /// <see cref="Flattening.Take"/> returns <see cref="Flatten"/>'s mesh bit for bit, whatever budgets cut it.</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <param name="distance">The farthest a vertex moves onto its region's plane, in metres; zero or less moves
+    /// none.</param>
+    /// <param name="degrees">The most a region's face or vertex normal turns from its plane's, in degrees.</param>
+    /// <returns>The flattening, which its caller disposes.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
+    public static Flattening BeginFlatten(SdfMesh mesh, float distance, float degrees) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
 
-        var triangles = mesh.TriangleCount;
+        return new Flattening(degrees: degrees, distance: distance, mesh: mesh);
+    }
 
-        if (!mesh.HasNormals || (triangles < 2) || !(distance > 0f)) { return mesh; }
+    /// <summary>
+    /// A flattening (<see cref="Flatten"/>) run in steps (<see cref="IResumableWork"/>). Its cursor, its tables (native, in
+    /// its own workspace) and its partial mesh are its own between steps, which never overlap and may run on different
+    /// threads; it holds the mesh's planes from its first step to its last. It resumes between its phases and inside each
+    /// loop over the mesh's half-edges, edge runs, triangles, regions' fronts and vertices; its edge pairing's sort runs in
+    /// steps (each half-edge's key and number, a total order, so the order a step leaves is the whole sort's), and a
+    /// grown region's plane is fitted in one step. An exception a step throws is the one <see cref="Flatten"/> throws, and
+    /// the flattening is then only disposed.
+    /// </summary>
+    public sealed class Flattening : IResumableWork, IDisposable {
+        // The flattening's phases, in order: the checks and the workspace; each half-edge's edge key; the keys sorted; the
+        // edges two triangles share paired; each triangle's face normal; the regions grown; the positions and normals
+        // copied; and each vertex moved onto its region's plane and each region's vertices turned to its normal.
+        private enum Phase : byte { Start, Keyed, Sorted, Paired, Faces, Grown, Positions, Normals, Moved, Turned, Ended }
 
-        using var flattening = mesh.Hold();
-        var positions = flattening.Positions;
-        var normals = flattening.Normals;
-        var indices = flattening.Indices;
-        var materials = flattening.TriangleMaterials;
-        var members = mesh.VertexMembers;
-        var cosine = MathF.Cos(x: float.DegreesToRadians(degrees: degrees));
-        // The flattening's tables are native scratch, so a bake's flattening of every level gives the collector nothing.
-        using var scope = new RentedScope();
-        var faces = scope.Buffer<Vector3>(length: triangles);
-        // The triangle across each half-edge (corner k of a triangle names its edge from corner k to the next), or -1
-        // where a number of triangles other than two share that edge: the half-edges sorted by their edge's key pair up
-        // the edges two triangles share.
-        var across = scope.Buffer<int>(length: (3 * triangles));
+        private readonly SdfMesh m_mesh;
+        private readonly float m_distance;
+        private readonly float m_degrees;
+        private Phase m_phase;
+        private int m_cursor;
+        private bool m_stepping;
+        private bool m_disposed;
+        private RentedScope? m_scope;
+        // The mesh whose need the flattening holds across its steps (SdfMesh.Held lives one call), and its planes.
+        private SdfMesh? m_held;
+        private ReadOnlyMemory<Vector3> m_positions;
+        private ReadOnlyMemory<Vector3> m_normals;
+        private ReadOnlyMemory<uint> m_indices;
+        private ReadOnlyMemory<uint> m_materials;
+        private ReadOnlyMemory<byte> m_members;
+        private ReadOnlyMemory<int> m_site;
+        private float m_cosine;
+        // Each triangle's face normal; the triangle across each half-edge (corner k of a triangle names its edge from corner
+        // k to the next), or -1 where a number of triangles other than two share that edge; and the half-edges keyed by
+        // their edge (PackedIntPair.PackUnordered) and number, sorted so the half-edges of one edge run together, with the
+        // sort's scratch and cursor.
+        private OwnedBuffer<Vector3> m_faces = null!;
+        private OwnedBuffer<int> m_across = null!;
+        private OwnedBuffer<(long Key, int Half)> m_keys = null!;
+        private OwnedBuffer<(long Key, int Half)> m_scratch = null!;
+        private SdfMeshSteppedSort<(long Key, int Half), ItemThenIndexOrder<long>> m_sort;
+        // The regions: each triangle's, each vertex's, each position's first and second, the regions' planes, the
+        // positions and vertices claimed in claim order, and the region growing's breadth-first frontier (a triangle joins
+        // a region once, so it is queued once).
+        private OwnedBuffer<int> m_regionOf = null!;
+        private OwnedBuffer<int> m_vertexRegion = null!;
+        private OwnedBuffer<int> m_siteRegion = null!;
+        private OwnedBuffer<int> m_siteOther = null!;
+        private readonly List<(Vector3 Normal, double Offset)> m_planes = [];
+        private OwnedBuffer<int> m_claimedSites = null!;
+        private OwnedBuffer<int> m_claimedVertices = null!;
+        private OwnedBuffer<int> m_queue = null!;
+        // The region growing or tried: whether one grows, its number, seed plane, material and member, its triangles
+        // taken and read, and the claims' lengths before it.
+        private bool m_growing;
+        private int m_region;
+        private Vector3 m_normal;
+        private double m_offset;
+        private uint m_material;
+        private byte m_member;
+        private int m_seed;
+        private int m_taken;
+        private int m_read;
+        private int m_siteMark;
+        private int m_vertexMark;
+        // The flattened mesh's positions and normals, and the mesh.
+        private Memory<Vector3> m_moved;
+        private Memory<Vector3> m_turned;
+        private SdfMesh? m_flattened;
 
-        PairEdges(across: across.GetSpan(), indices: indices.Span, scope: scope);
-        for (var triangle = 0; (triangle < triangles); triangle++) {
-            faces[triangle] = SdfMeshAudit.FaceNormal(a: positions.Span[((int)indices.Span[(3 * triangle)])], b: positions.Span[((int)indices.Span[((3 * triangle) + 1)])], c: positions.Span[((int)indices.Span[((3 * triangle) + 2)])]);
+        internal Flattening(SdfMesh mesh, float distance, float degrees) {
+            m_mesh = mesh;
+            m_distance = distance;
+            m_degrees = degrees;
         }
 
-        // A vertex belongs to one region at most, and a position to two at most: a crease's two copies each join the region
-        // on their side, and every copy at the position moves to the line where the two planes meet, so no edge the
-        // vertices at one position share opens and the crease between two flattened faces runs straight.
-        var site = mesh.Sites();
+        /// <inheritdoc/>
+        /// <exception cref="ObjectDisposedException">The flattening was disposed before it ended.</exception>
+        /// <exception cref="InvalidOperationException">An earlier step threw.</exception>
+        public bool Advance(WorkBudget budget) {
+            if (m_flattened is not null) { return true; }
+            ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
+            if (m_stepping) { throw new InvalidOperationException(message: "A step of the flattening threw, so it can only be disposed."); }
+            // Stands while the step runs, and so after a step that throws.
+            m_stepping = true;
+            while (m_phase != Phase.Ended) {
+                if (!Step(budget: budget)) { break; }
+                if ((m_phase != Phase.Ended) && budget.Spent) { break; }
+            }
+            m_stepping = false;
 
-        var regionOf = scope.Buffer<int>(length: triangles);
-        var vertexRegion = scope.Buffer<int>(length: positions.Length);
-        var siteRegion = scope.Buffer<int>(length: positions.Length);
-        var siteOther = scope.Buffer<int>(length: positions.Length);
-        var planes = new List<(Vector3 Normal, double Offset)>();
-        var claimedSites = scope.RentList<int>();
-        var claimedVertices = scope.RentList<int>();
-        // The region's breadth-first frontier: a triangle joins a region once, so it is queued once.
-        var queue = scope.Buffer<int>(length: triangles);
+            return (m_phase == Phase.Ended);
+        }
+        /// <summary>Returns the flattened mesh, once <see cref="Advance"/> has answered <see langword="true"/>: what
+        /// <see cref="Flatten"/> returns, which disposing the flattening leaves as it is.</summary>
+        /// <returns>The flattened mesh.</returns>
+        /// <exception cref="InvalidOperationException">The flattening has not ended.</exception>
+        public SdfMesh Take() => (m_flattened ?? throw new InvalidOperationException(message: "The flattening has not ended."));
+        /// <summary>Releases the flattening's workspace and its hold on the mesh's planes; the flattened mesh, once taken,
+        /// lives on.</summary>
+        public void Dispose() {
+            m_disposed = true;
+            Release();
+        }
 
-        regionOf.GetSpan().Fill(value: -1);
-        vertexRegion.GetSpan().Fill(value: -1);
-        siteRegion.GetSpan().Fill(value: -1);
-        siteOther.GetSpan().Fill(value: -1);
+        // Runs the phase under way until it ends and the next is entered (true), or stops at one of its resume points.
+        private bool Step(WorkBudget budget) => m_phase switch {
+            Phase.Start => Start(),
+            Phase.Keyed => Keyed(budget: budget),
+            Phase.Sorted => Sorted(budget: budget),
+            Phase.Paired => Paired(budget: budget),
+            Phase.Faces => Faces(budget: budget),
+            Phase.Grown => Grown(budget: budget),
+            Phase.Positions => Positions(budget: budget),
+            Phase.Normals => Normals(budget: budget),
+            Phase.Moved => Moved(budget: budget),
+            Phase.Turned => Turned(budget: budget),
+            _ => true,
+        };
+        // Enters a phase at the start of its loop.
+        private bool Enter(Phase phase) {
+            m_phase = phase;
+            m_cursor = 0;
 
-        // A triangle joins a region when its face and each vertex face along the plane, each vertex lies near it, no vertex
-        // belongs to another region, and each vertex's position belongs to no other region, or to one other whose plane
-        // meets this one on a line within twice the distance of the position.
-        bool Fits(int triangle, int region, Vector3 normal, double offset, uint material, byte member) {
-            if ((regionOf[triangle] >= 0) || (Vector3.Dot(vector1: faces[triangle], vector2: normal) < cosine) || (((materials.Length == 0) ? 0u : materials.Span[triangle]) != material)) { return false; }
+            return true;
+        }
+        // Ends the flattening with its mesh, releasing its workspace.
+        private bool End(SdfMesh flattened) {
+            m_flattened = flattened;
+            Release();
+
+            return Enter(phase: Phase.Ended);
+        }
+        private void Release() {
+            if (m_held is { } held) {
+                m_held = null;
+                held.Unneed();
+            }
+            m_scope?.Dispose();
+            m_scope = null;
+        }
+
+        private bool Start() {
+            var mesh = m_mesh;
+            var triangles = mesh.TriangleCount;
+
+            if (!mesh.HasNormals || (triangles < 2) || !(m_distance > 0f)) { return End(flattened: mesh); }
+
+            // The flattening reads the mesh's planes under a need held past this step, until Release.
+            var held = mesh.Hold();
+
+            m_held = mesh;
+            (m_positions, m_normals, m_indices, m_materials) = (held.Positions, held.Normals, held.Indices, held.TriangleMaterials);
+            m_members = mesh.VertexMembers;
+            m_cosine = MathF.Cos(x: float.DegreesToRadians(degrees: m_degrees));
+            // The flattening's tables are native scratch, so a bake's flattening of every level gives the collector nothing.
+            m_scope = new RentedScope();
+            m_faces = m_scope.Buffer<Vector3>(length: triangles);
+            m_across = m_scope.Buffer<int>(length: (3 * triangles));
+            m_keys = m_scope.Buffer<(long Key, int Half)>(length: (3 * triangles));
+            m_scratch = m_scope.Buffer<(long Key, int Half)>(length: (3 * triangles));
+
+            return Enter(phase: Phase.Keyed);
+        }
+        // Pairs the edges two triangles share: the half-edges sorted by their unordered edge's key run together, and a run
+        // of two pairs. Each half-edge is keyed first.
+        private bool Keyed(WorkBudget budget) {
+            var indices = m_indices.Span;
+            var done = 0;
+
+            while (m_cursor < indices.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var half = m_cursor++;
+                var from = indices[half];
+                var to = indices[(((half % 3) == 2) ? (half - 2) : (half + 1))];
+
+                m_keys[half] = (PackedIntPair.PackUnordered(a: ((int)from), b: ((int)to)), half);
+            }
+            m_across.GetSpan().Fill(value: -1);
+            m_sort = new(count: indices.Length);
+
+            return Enter(phase: Phase.Sorted);
+        }
+        // The half-edges sorted by key, then number: a run's order decides nothing, since a run of two pairs its half-edges
+        // either way round and any other run pairs none, and the numbers make the order total.
+        private bool Sorted(WorkBudget budget) => (m_sort.Advance(budget: budget, items: m_keys.GetSpan(), scratch: m_scratch.GetSpan()) && Enter(phase: Phase.Paired));
+        private bool Paired(WorkBudget budget) {
+            var keys = m_keys.GetSpan();
+            var done = 0;
+
+            while (m_cursor < keys.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var run = m_cursor;
+                var end = (run + 1);
+
+                while ((end < keys.Length) && (keys[end].Key == keys[run].Key)) { end++; }
+                if ((end - run) == 2) {
+                    m_across[keys[run].Half] = (keys[(run + 1)].Half / 3);
+                    m_across[keys[(run + 1)].Half] = (keys[run].Half / 3);
+                }
+                m_cursor = end;
+            }
+
+            return Enter(phase: Phase.Faces);
+        }
+        private bool Faces(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var indices = m_indices.Span;
+            var triangles = m_mesh.TriangleCount;
+            var done = 0;
+
+            while (m_cursor < triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
+
+                m_faces[triangle] = SdfMeshAudit.FaceNormal(a: positions[((int)indices[(3 * triangle)])], b: positions[((int)indices[((3 * triangle) + 1)])], c: positions[((int)indices[((3 * triangle) + 2)])]);
+            }
+
+            // A vertex belongs to one region at most, and a position to two at most: a crease's two copies each join the
+            // region on their side, and every copy at the position moves to the line where the two planes meet, so no edge
+            // the vertices at one position share opens and the crease between two flattened faces runs straight.
+            var scope = m_scope!;
+            var vertices = m_positions.Length;
+
+            m_site = m_mesh.Sites();
+            m_regionOf = scope.Buffer<int>(length: triangles);
+            m_vertexRegion = scope.Buffer<int>(length: vertices);
+            m_siteRegion = scope.Buffer<int>(length: vertices);
+            m_siteOther = scope.Buffer<int>(length: vertices);
+            m_claimedSites = scope.RentList<int>();
+            m_claimedVertices = scope.RentList<int>();
+            m_queue = scope.Buffer<int>(length: triangles);
+            m_regionOf.GetSpan().Fill(value: -1);
+            m_vertexRegion.GetSpan().Fill(value: -1);
+            m_siteRegion.GetSpan().Fill(value: -1);
+            m_siteOther.GetSpan().Fill(value: -1);
+
+            return Enter(phase: Phase.Grown);
+        }
+        // A triangle joins the region tried when its face and each vertex face along the plane, each vertex lies near it,
+        // no vertex belongs to another region, and each vertex's position belongs to no other region, or to one other whose
+        // plane meets this one on a line within twice the distance of the position.
+        private bool Fits(int triangle) {
+            var positions = m_positions.Span;
+            var normals = m_normals.Span;
+            var indices = m_indices.Span;
+            var site = m_site.Span;
+            var (materials, members) = (m_materials, m_members);
+            var (region, normal, offset) = (m_region, m_normal, m_offset);
+
+            if ((m_regionOf[triangle] >= 0) || (Vector3.Dot(vector1: m_faces[triangle], vector2: normal) < m_cosine) || (((materials.Length == 0) ? 0u : materials.Span[triangle]) != m_material)) { return false; }
             for (var corner = 0; (corner < 3); corner++) {
-                var vertex = ((int)indices.Span[((3 * triangle) + corner)]);
-                var point = positions.Span[vertex];
-                var place = site.Span[vertex];
+                var vertex = ((int)indices[((3 * triangle) + corner)]);
+                var point = positions[vertex];
+                var place = site[vertex];
 
-                if (((vertexRegion[vertex] >= 0) && (vertexRegion[vertex] != region)) ||
-                    ((members.Length != 0) && (members.Span[vertex] != member)) ||
-                    (Vector3.Dot(vector1: normals.Span[vertex], vector2: normal) < cosine) ||
-                    !(Math.Abs(value: (VectorFunctions.DotWide(first: normal, second: point) - offset)) <= distance)) { return false; }
-                if ((siteRegion[place] < 0) || (siteRegion[place] == region) || (siteOther[place] == region)) { continue; }
+                if (((m_vertexRegion[vertex] >= 0) && (m_vertexRegion[vertex] != region)) ||
+                    ((members.Length != 0) && (members.Span[vertex] != m_member)) ||
+                    (Vector3.Dot(vector1: normals[vertex], vector2: normal) < m_cosine) ||
+                    !(Math.Abs(value: (VectorFunctions.DotWide(first: normal, second: point) - offset)) <= m_distance)) { return false; }
+                if ((m_siteRegion[place] < 0) || (m_siteRegion[place] == region) || (m_siteOther[place] == region)) { continue; }
                 // A third region at a position, or one vertex on both sides of a crease, keeps the position as it is.
-                if ((siteOther[place] >= 0) || (vertexRegion[vertex] == region)) { return false; }
-                if (Crease(first: (normal, offset), second: planes[siteRegion[place]], point: point, parallel: cosine, reach: (2f * distance)) is null) { return false; }
+                if ((m_siteOther[place] >= 0) || (m_vertexRegion[vertex] == region)) { return false; }
+                if (Crease(first: (normal, offset), second: m_planes[m_siteRegion[place]], point: point, parallel: m_cosine, reach: (2f * m_distance)) is null) { return false; }
             }
 
             return true;
+        }
+        // Takes a triangle into the region growing, claiming its vertices and positions.
+        private void Claim(int triangle) {
+            var indices = m_indices.Span;
+            var site = m_site.Span;
+            var region = m_region;
+
+            m_regionOf[triangle] = region;
+            m_queue[m_taken++] = triangle;
+            for (var corner = 0; (corner < 3); corner++) {
+                var vertex = ((int)indices[((3 * triangle) + corner)]);
+                var place = site[vertex];
+
+                if (m_vertexRegion[vertex] < 0) {
+                    m_vertexRegion[vertex] = region;
+                    m_claimedVertices.Add(item: vertex);
+                }
+                if (m_siteRegion[place] < 0) {
+                    m_siteRegion[place] = region;
+                    m_claimedSites.Add(item: place);
+                } else if ((m_siteRegion[place] != region) && (m_siteOther[place] < 0)) {
+                    m_siteOther[place] = region;
+                    m_claimedSites.Add(item: place);
+                }
+            }
         }
         // A grown region's plane: the least-squares plane of its triangles by area (their summed area vectors, through
         // their area-weighted centroid), where every vertex lies within the distance of it; else the seed's, which the
         // region grew against. The seed is one contour triangle whose facing carries the field's noise, which tilts a long
         // face's plane enough to turn its slivers at a corner past the neighbouring face.
-        (Vector3 Normal, double Offset) Fitted(Vector3 normal, double offset, ReadOnlySpan<int> taken) {
+        private (Vector3 Normal, double Offset) Fitted(Vector3 normal, double offset, ReadOnlySpan<int> taken) {
+            var positions = m_positions.Span;
+            var indices = m_indices.Span;
             var (sum, moment, area) = (Vector3.Zero, 0.0, 0.0);
 
             foreach (var triangle in taken) {
-                var (a, b, c) = (positions.Span[((int)indices.Span[(3 * triangle)])], positions.Span[((int)indices.Span[((3 * triangle) + 1)])], positions.Span[((int)indices.Span[((3 * triangle) + 2)])]);
+                var (a, b, c) = (positions[((int)indices[(3 * triangle)])], positions[((int)indices[((3 * triangle) + 1)])], positions[((int)indices[((3 * triangle) + 2)])]);
                 var cross = Vector3.Cross(vector1: (b - a), vector2: (c - a));
 
                 sum += cross;
@@ -165,7 +517,7 @@ public static class SdfMeshPlanarMerge {
             var fitted = Vector3.Normalize(value: sum);
 
             foreach (var triangle in taken) {
-                var (a, b, c) = (positions.Span[((int)indices.Span[(3 * triangle)])], positions.Span[((int)indices.Span[((3 * triangle) + 1)])], positions.Span[((int)indices.Span[((3 * triangle) + 2)])]);
+                var (a, b, c) = (positions[((int)indices[(3 * triangle)])], positions[((int)indices[((3 * triangle) + 1)])], positions[((int)indices[((3 * triangle) + 2)])]);
 
                 moment += (Vector3.Cross(vector1: (b - a), vector2: (c - a)).Length() * ((VectorFunctions.DotWide(first: fitted, second: a) + VectorFunctions.DotWide(first: fitted, second: b) + VectorFunctions.DotWide(first: fitted, second: c)) / 3.0));
             }
@@ -174,120 +526,159 @@ public static class SdfMeshPlanarMerge {
 
             foreach (var triangle in taken) {
                 for (var corner = 0; (corner < 3); corner++) {
-                    if (!(Math.Abs(value: (VectorFunctions.DotWide(first: fitted, second: positions.Span[((int)indices.Span[((3 * triangle) + corner)])]) - through)) <= distance)) { return (normal, offset); }
+                    if (!(Math.Abs(value: (VectorFunctions.DotWide(first: fitted, second: positions[((int)indices[((3 * triangle) + corner)])]) - through)) <= m_distance)) { return (normal, offset); }
                 }
             }
 
             return (fitted, through);
         }
+        // Grows the regions, one item a step of the loop: the growing region's next front triangle read, a grown region
+        // closed (a lone triangle's claims undone, a larger region's plane fitted), or the next seed tried.
+        private bool Grown(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var indices = m_indices.Span;
+            var materials = m_materials.Span;
+            var members = m_members.Span;
+            var triangles = m_mesh.TriangleCount;
+            var done = 0;
 
-        for (var seed = 0; (seed < triangles); seed++) {
-            if ((regionOf[seed] >= 0) || (faces[seed] == Vector3.Zero)) { continue; }
+            while (true) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+                if (m_growing) {
+                    if (m_read < m_taken) {
+                        var triangle = m_queue[m_read++];
 
-            var region = planes.Count;
-            var normal = faces[seed];
+                        for (var corner = 0; (corner < 3); corner++) {
+                            var other = m_across[((3 * triangle) + corner)];
 
-            var (sa, sb, sc) = (positions.Span[((int)indices.Span[(3 * seed)])], positions.Span[((int)indices.Span[((3 * seed) + 1)])], positions.Span[((int)indices.Span[((3 * seed) + 2)])]);
-            var offset = (((VectorFunctions.DotWide(first: normal, second: sa) + VectorFunctions.DotWide(first: normal, second: sb)) + VectorFunctions.DotWide(first: normal, second: sc)) / 3.0);
-            var material = ((materials.Length == 0) ? 0u : materials.Span[seed]);
-            var member = ((members.Length == 0) ? SdfMesh.NoMember : members.Span[((int)indices.Span[(3 * seed)])]);
-
-            if (!Fits(material: material, member: member, normal: normal, offset: offset, region: region, triangle: seed)) { continue; }
-
-            var (taken, read) = (0, 0);
-            var (siteMark, vertexMark) = (claimedSites.Length, claimedVertices.Length);
-
-            void Take(int triangle) {
-                regionOf[triangle] = region;
-                queue[taken++] = triangle;
-                for (var corner = 0; (corner < 3); corner++) {
-                    var vertex = ((int)indices.Span[((3 * triangle) + corner)]);
-                    var place = site.Span[vertex];
-
-                    if (vertexRegion[vertex] < 0) {
-                        vertexRegion[vertex] = region;
-                        claimedVertices.Add(item: vertex);
+                            if ((other >= 0) && Fits(triangle: other)) { Claim(triangle: other); }
+                        }
+                        continue;
                     }
-                    if (siteRegion[place] < 0) {
-                        siteRegion[place] = region;
-                        claimedSites.Add(item: place);
-                    } else if ((siteRegion[place] != region) && (siteOther[place] < 0)) {
-                        siteOther[place] = region;
-                        claimedSites.Add(item: place);
+                    m_growing = false;
+                    // A lone triangle merges with nothing: it keeps its own vertices and leaves them to another region.
+                    // Every claim since the marks is this region's.
+                    if (m_taken < 2) {
+                        m_regionOf[m_seed] = -2;
+                        for (var at = m_siteMark; (at < m_claimedSites.Length); at++) {
+                            var place = m_claimedSites[at];
+
+                            if (m_siteOther[place] == m_region) { m_siteOther[place] = -1; } else { m_siteRegion[place] = -1; }
+                        }
+                        for (var at = m_vertexMark; (at < m_claimedVertices.Length); at++) { m_vertexRegion[m_claimedVertices[at]] = -1; }
+                        m_claimedSites.Resize(length: m_siteMark, clear: false);
+                        m_claimedVertices.Resize(length: m_vertexMark, clear: false);
+                        continue;
                     }
-                }
-            }
-
-            Take(triangle: seed);
-            while (read < taken) {
-                var triangle = queue[read++];
-
-                for (var corner = 0; (corner < 3); corner++) {
-                    var other = across[((3 * triangle) + corner)];
-
-                    if ((other >= 0) && Fits(material: material, member: member, normal: normal, offset: offset, region: region, triangle: other)) { Take(triangle: other); }
-                }
-            }
-            // A lone triangle merges with nothing: it keeps its own vertices and leaves them to another region. Every claim
-            // since the marks is this region's.
-            if (taken < 2) {
-                regionOf[seed] = -2;
-                for (var at = siteMark; (at < claimedSites.Length); at++) {
-                    var place = claimedSites[at];
-
-                    if (siteOther[place] == region) { siteOther[place] = -1; } else { siteRegion[place] = -1; }
-                }
-                for (var at = vertexMark; (at < claimedVertices.Length); at++) { vertexRegion[claimedVertices[at]] = -1; }
-                claimedSites.Resize(length: siteMark, clear: false);
-                claimedVertices.Resize(length: vertexMark, clear: false);
-                continue;
-            }
-            planes.Add(item: Fitted(normal: normal, offset: offset, taken: queue.GetSpan()[..taken]));
-        }
-        if (planes.Count == 0) { return mesh; }
-
-        var moved = RentedScope.Copy<Vector3>(mesh.Products, positions.Span);
-        var turned = RentedScope.Copy<Vector3>(mesh.Products, normals.Span);
-
-        for (var vertex = 0; (vertex < positions.Length); vertex++) {
-            var place = site.Span[vertex];
-
-            if (siteRegion[place] < 0) { continue; }
-
-            var point = positions.Span[vertex];
-
-            if (siteOther[place] >= 0) {
-                // Fits took the second region where its seed plane met the first within reach. The fitted planes may
-                // meet farther off, and then the position takes the first plane alone; every copy at it moves alike.
-                if (Crease(first: planes[siteRegion[place]], second: planes[siteOther[place]], point: point, parallel: cosine, reach: (2f * distance)) is { } meet) {
-                    moved.Span[vertex] = meet;
+                    m_planes.Add(item: Fitted(normal: m_normal, offset: m_offset, taken: m_queue.GetSpan()[..m_taken]));
                     continue;
                 }
+                if (m_cursor >= triangles) { break; }
+
+                var seed = m_cursor++;
+
+                if ((m_regionOf[seed] >= 0) || (m_faces[seed] == Vector3.Zero)) { continue; }
+
+                var normal = m_faces[seed];
+                var (sa, sb, sc) = (positions[((int)indices[(3 * seed)])], positions[((int)indices[((3 * seed) + 1)])], positions[((int)indices[((3 * seed) + 2)])]);
+
+                m_region = m_planes.Count;
+                m_normal = normal;
+                m_offset = (((VectorFunctions.DotWide(first: normal, second: sa) + VectorFunctions.DotWide(first: normal, second: sb)) + VectorFunctions.DotWide(first: normal, second: sc)) / 3.0);
+                m_material = (materials.IsEmpty ? 0u : materials[seed]);
+                m_member = (members.IsEmpty ? SdfMesh.NoMember : members[((int)indices[(3 * seed)])]);
+                if (!Fits(triangle: seed)) { continue; }
+                m_seed = seed;
+                (m_taken, m_read) = (0, 0);
+                (m_siteMark, m_vertexMark) = (m_claimedSites.Length, m_claimedVertices.Length);
+                Claim(triangle: seed);
+                m_growing = true;
+            }
+            if (m_planes.Count == 0) { return End(flattened: m_mesh); }
+            m_moved = RentedScope.Allocate<Vector3>(m_mesh.Products, m_positions.Length);
+
+            return Enter(phase: Phase.Positions);
+        }
+        private bool Positions(WorkBudget budget) {
+            if (!SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_moved.Span, source: m_positions.Span)) { return false; }
+            m_turned = RentedScope.Allocate<Vector3>(m_mesh.Products, m_normals.Length);
+
+            return Enter(phase: Phase.Normals);
+        }
+        private bool Normals(WorkBudget budget) =>
+            (SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_turned.Span, source: m_normals.Span) && Enter(phase: Phase.Moved));
+        private bool Moved(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var site = m_site.Span;
+            var moved = m_moved.Span;
+            var done = 0;
+
+            while (m_cursor < positions.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+                var place = site[vertex];
+
+                if (m_siteRegion[place] < 0) { continue; }
+
+                var point = positions[vertex];
+
+                if (m_siteOther[place] >= 0) {
+                    // Fits took the second region where its seed plane met the first within reach. The fitted planes may
+                    // meet farther off, and then the position takes the first plane alone; every copy at it moves alike.
+                    if (Crease(first: m_planes[m_siteRegion[place]], second: m_planes[m_siteOther[place]], point: point, parallel: m_cosine, reach: (2f * m_distance)) is { } meet) {
+                        moved[vertex] = meet;
+                        continue;
+                    }
+                }
+
+                var (normal, offset) = m_planes[m_siteRegion[place]];
+                var off = (VectorFunctions.DotWide(first: normal, second: point) - offset);
+
+                moved[vertex] = new Vector3(x: ((float)(point.X - (off * normal.X))), y: ((float)(point.Y - (off * normal.Y))), z: ((float)(point.Z - (off * normal.Z))));
             }
 
-            var (normal, offset) = planes[siteRegion[place]];
-            var off = (VectorFunctions.DotWide(first: normal, second: point) - offset);
-
-            moved.Span[vertex] = new Vector3(x: ((float)(point.X - (off * normal.X))), y: ((float)(point.Y - (off * normal.Y))), z: ((float)(point.Z - (off * normal.Z))));
+            return Enter(phase: Phase.Turned);
         }
-        for (var at = 0; (at < indices.Length); at++) {
-            if (regionOf[(at / 3)] >= 0) { turned.Span[(int)indices.Span[at]] = planes[regionOf[(at / 3)]].Normal; }
-        }
+        private bool Turned(WorkBudget budget) {
+            var indices = m_indices.Span;
+            var turned = m_turned.Span;
+            var done = 0;
 
-        return new SdfMesh(indices: (mesh.LetsGoPlanes ? indices.ToArray() : indices), members: mesh.Members, normals: turned, positions: moved,
-            triangleMaterials: (mesh.LetsGoPlanes ? materials.ToArray() : materials), vertexMembers: mesh.VertexMembers, influences: mesh.Influences) {
-            BakeCell = mesh.BakeCell,
-            Encloses = mesh.Encloses,
-            Products = mesh.Products,
-        };
+            while (m_cursor < indices.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var at = m_cursor++;
+
+                if (m_regionOf[(at / 3)] >= 0) { turned[(int)indices[at]] = m_planes[m_regionOf[(at / 3)]].Normal; }
+            }
+
+            var mesh = m_mesh;
+
+            return End(flattened: new SdfMesh(indices: (mesh.LetsGoPlanes ? m_indices.ToArray() : m_indices), members: mesh.Members, normals: m_turned, positions: m_moved,
+                triangleMaterials: (mesh.LetsGoPlanes ? m_materials.ToArray() : m_materials), vertexMembers: mesh.VertexMembers, influences: mesh.Influences) {
+                BakeCell = mesh.BakeCell,
+                Encloses = mesh.Encloses,
+                Products = mesh.Products,
+            });
+        }
     }
 
     // One merge's state: the triangles as a pool of three half-edges each (half-edge h runs from corner h to the next corner
     // of its triangle), their twins by vertex index, the region of each, and per vertex its alive triangles' count and one
-    // half-edge leaving it.
+    // half-edge leaving it. The merge runs in phases (Phase), each loop's cursor kept between steps (Advance).
     private sealed class Merger {
+        // The merge's phases, in order: each vertex's plane coordinates; the half-edge pool; the twins (each vertex's
+        // outgoing half-edges counted, started, filled, then each half-edge's twin); the triangles a region may take; the
+        // regions grown; the candidates named by place, listed, and ordered; the removals; the crease copies paired,
+        // ordered and dropped; and the merged mesh's triangles kept, its vertices numbered and copied, and its indices
+        // remapped.
+        private enum Phase : byte { Planes, Corners, Counted, Started, Outgoing, Twinned, Eligible, Grown, Named, Listed, Ordered, Removed, Paired, Sorted, Dropped, Kept, Numbered, Copied, Remapped, Ended }
+
         private readonly SdfMesh m_mesh;
-        // The mesh's planes, read while the caller's hold stands (Merge).
+        private Phase m_phase;
+        private int m_cursor;
+        // The mesh's planes, read while the merge's hold stands (Merging).
         private readonly ReadOnlyMemory<Vector3> m_positions;
         private readonly ReadOnlyMemory<Vector3> m_normals;
         private readonly ReadOnlyMemory<uint> m_indices;
@@ -325,8 +716,57 @@ public static class SdfMeshPlanarMerge {
         private int[] m_following = [];
         private int[] m_outside = [];
 
+        // Twins' tables: each vertex's first half-edge in the outgoing list, the outgoing half-edges vertex by vertex, and
+        // how many of each vertex's are filled.
+        private OwnedBuffer<int> m_starts = null!;
+        private OwnedBuffer<int> m_outgoing = null!;
+        private OwnedBuffer<int> m_filled = null!;
+        // Regions' state: the triangles that may join one; the front of the region growing, its plane, material, member,
+        // seed triangle, number and size, and whether one is growing; and the regions grown and whether one holds two
+        // triangles.
+        private OwnedBuffer<bool> m_eligible = null!;
+        private readonly Queue<int> m_front = new();
+        private Plane3 m_plane;
+        private uint m_material;
+        private byte m_member;
+        private int m_seed;
+        private int m_region;
+        private int m_size;
+        private bool m_growing;
+        private int m_regions;
+        private bool m_any;
+        // Candidates' tables: the vertex (or None or Blocked) naming each site and its region, and the candidates; and the
+        // scratch and cursor of the sort under way, the candidates' or the crease sites'.
+        private OwnedBuffer<int> m_named = null!;
+        private OwnedBuffer<int> m_namedRegion = null!;
+        private OwnedBuffer<(uint Order, int Vertex)> m_candidates = null!;
+        private OwnedBuffer<(uint Order, int Vertex)> m_scratch = null!;
+        private SdfMeshSteppedSort<(uint Order, int Vertex), ItemThenIndexOrder<uint>> m_sort;
+        // DropCreases' tables: each crease site's two vertex copies (the second -1 for none or a dropped crease, -2 for a
+        // corner), the crease sites in their scattered order, and whether the pass under way dropped one.
+        private OwnedBuffer<int> m_creaseFirst = null!;
+        private OwnedBuffer<int> m_creaseSecond = null!;
+        private OwnedBuffer<(uint Order, int Site)> m_creaseOrder = null!;
+        private bool m_dropped;
+        // Build's planes and tables: the merged triangles' indices and materials, each vertex's new number (or -1), the
+        // triangles and vertices kept so far, each site's first kept vertex, and the kept vertices' attributes.
+        private Memory<uint> m_builtIndices;
+        private Memory<uint> m_builtMaterials;
+        private OwnedBuffer<int> m_remap = null!;
+        private int m_at;
+        private int m_kept;
+        private Memory<int> m_keptSites;
+        private OwnedBuffer<int> m_firstKept = null!;
+        private Memory<Vector3> m_keptPositions;
+        private Memory<Vector3> m_keptNormals;
+        private Memory<byte> m_keptMembers;
+        private Memory<SdfMeshInfluence> m_keptInfluences;
+
+        private const int None = -1;
+        private const int Blocked = -2;
+
         // The tables are rented through the scope the caller disposes; a rented array can be longer than asked for, so each
-        // read is bounded by the vertex or triangle count.
+        // read is bounded by the vertex or triangle count. The loops that fill them are the merge's first phases.
         public Merger(in SdfMesh.Held held, RentedScope scope, float creaseTolerance) {
             var mesh = held.Mesh;
 
@@ -339,91 +779,180 @@ public static class SdfMeshPlanarMerge {
             m_scope = scope;
             m_triangles = mesh.TriangleCount;
 
-            var positions = m_positions.Span;
-            var normals = m_normals.Span;
-            var indices = m_indices.Span;
-            var vertices = positions.Length;
+            var vertices = m_positions.Length;
 
             m_vertices = vertices;
             m_site = mesh.Sites();
             m_u = scope.Buffer<float>(length: vertices);
             m_w = scope.Buffer<float>(length: vertices);
-            for (var vertex = 0; (vertex < vertices); vertex++) {
-                // Every vertex a region holds carries the region's normal, so its plane coordinates are the region's.
-                (m_u[vertex], m_w[vertex]) = Plane(normal: normals[vertex], position: positions[vertex]);
-            }
-
             m_corners = scope.Buffer<int>(length: (3 * m_triangles));
             m_twins = scope.Buffer<int>(length: (3 * m_triangles));
             m_regionOf = scope.Buffer<int>(length: m_triangles);
             m_alive = scope.Buffer<bool>(length: m_triangles);
             m_degree = scope.Buffer<int>(length: vertices, clear: true);
             m_leave = scope.Buffer<int>(length: vertices, clear: true);
-            for (var half = 0; (half < indices.Length); half++) {
+            m_alive.GetSpan().Fill(value: true);
+        }
+
+        /// <summary>Gets the merged mesh once the merge has ended: the mesh itself when no region holds two triangles or
+        /// nothing was removed.</summary>
+        public SdfMesh? Merged { get; private set; }
+
+        // Runs the merge on from where it stood until it ends (true) or the budget is spent at a resume point: between
+        // phases, and inside a phase's loop.
+        public bool Advance(WorkBudget budget) {
+            while (m_phase != Phase.Ended) {
+                if (!Step(budget: budget)) { return false; }
+                if ((m_phase != Phase.Ended) && budget.Spent) { return false; }
+            }
+
+            return true;
+        }
+        // Runs the phase under way until it ends and the next is entered (true), or stops at one of its resume points.
+        private bool Step(WorkBudget budget) => m_phase switch {
+            Phase.Planes => Planes(budget: budget),
+            Phase.Corners => Corners(budget: budget),
+            Phase.Counted => Counted(budget: budget),
+            Phase.Started => Started(budget: budget),
+            Phase.Outgoing => Outgoing(budget: budget),
+            Phase.Twinned => Twinned(budget: budget),
+            Phase.Eligible => Eligible(budget: budget),
+            Phase.Grown => Grown(budget: budget),
+            Phase.Named => Named(budget: budget),
+            Phase.Listed => Listed(budget: budget),
+            Phase.Ordered => Ordered(budget: budget),
+            Phase.Removed => Removed(budget: budget),
+            Phase.Paired => Paired(budget: budget),
+            Phase.Sorted => Sorted(budget: budget),
+            Phase.Dropped => Dropped(budget: budget),
+            Phase.Kept => Kept(budget: budget),
+            Phase.Numbered => Numbered(budget: budget),
+            Phase.Copied => Copied(budget: budget),
+            Phase.Remapped => Remapped(budget: budget),
+            _ => true,
+        };
+        // Enters a phase at the start of its loop.
+        private bool Enter(Phase phase) {
+            m_phase = phase;
+            m_cursor = 0;
+
+            return true;
+        }
+        // Ends the merge with its mesh.
+        private bool End(SdfMesh merged) {
+            Merged = merged;
+
+            return Enter(phase: Phase.Ended);
+        }
+
+        private bool Planes(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var normals = m_normals.Span;
+            var done = 0;
+
+            while (m_cursor < m_vertices) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+
+                // Every vertex a region holds carries the region's normal, so its plane coordinates are the region's.
+                (m_u[vertex], m_w[vertex]) = Plane(normal: normals[vertex], position: positions[vertex]);
+            }
+
+            return Enter(phase: Phase.Corners);
+        }
+        private bool Corners(WorkBudget budget) {
+            var indices = m_indices.Span;
+            var done = 0;
+
+            while (m_cursor < indices.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var half = m_cursor++;
+
                 m_corners[half] = ((int)indices[half]);
                 m_degree[m_corners[half]]++;
                 m_leave[m_corners[half]] = half;
             }
-            m_alive.GetSpan().Fill(value: true);
-        }
+            m_starts = m_scope.Buffer<int>(length: (m_vertices + 1), clear: true);
 
-        public SdfMesh Run() {
-            Twins();
-            if (!Regions()) { return m_mesh; }
-
-            // The vertices are taken in a scattered order, so the holes removals leave stay a few vertices wide: in lattice
-            // order each removal widens the last one's hole, and its ears and flips grow with it.
-            var candidates = Candidates().GetSpan();
-
-            candidates.Sort();
-            foreach (var (_, vertex) in candidates) {
-                Remove(vertex: vertex);
-            }
-            if (m_creaseTolerance > 0f) { DropCreases(); }
-
-            return ((m_removedTriangles == 0) ? m_mesh : Build());
+            return Enter(phase: Phase.Counted);
         }
 
         // Drops the straight creases' vertices (Merge's creaseTolerance), in passes until one drops none: a drop moves its
         // neighbours' chords, so a vertex refused beside one may be taken after it. Each pass takes the sites in the
-        // scattered order Candidates uses, so a run's drops alternate rather than sweep.
-        private void DropCreases() {
-            var vertices = m_vertices;
-            var first = m_scope.Buffer<int>(length: vertices);
-            var second = m_scope.Buffer<int>(length: vertices);
-            var order = m_scope.RentList<(uint Order, int Site)>(capacity: (vertices / 4));
+        // scattered order Candidates uses, so a run's drops alternate rather than sweep. First each crease site's two copies
+        // are paired.
+        private bool Paired(WorkBudget budget) {
+            var done = 0;
 
-            first.GetSpan().Fill(value: -1);
-            second.GetSpan().Fill(value: -1);
-            for (var vertex = 0; (vertex < vertices); vertex++) {
+            while (m_cursor < m_vertices) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+
                 if (m_degree[vertex] == 0) { continue; }
 
                 var site = m_site.Span[vertex];
 
-                if (first[site] < 0) {
-                    first[site] = vertex;
-                } else if (second[site] == -1) {
-                    second[site] = vertex;
-                    order.Add(item: (Scattered(index: site), site));
+                if (m_creaseFirst[site] < 0) {
+                    m_creaseFirst[site] = vertex;
+                } else if (m_creaseSecond[site] == -1) {
+                    m_creaseSecond[site] = vertex;
+                    m_creaseOrder.Add(item: (Scattered(index: site), site));
                 } else {
                     // A third copy is a corner where more than two regions meet: it stays.
-                    second[site] = -2;
+                    m_creaseSecond[site] = -2;
                 }
             }
+            m_scratch = m_scope.Buffer<(uint Order, int Vertex)>(length: m_creaseOrder.Length);
+            m_sort = new(count: m_creaseOrder.Length);
 
-            var sites = order.GetSpan();
+            return Enter(phase: Phase.Sorted);
+        }
+        // No site is listed twice, so the order is total and the stepped sort leaves the one a whole sort does.
+        private bool Sorted(WorkBudget budget) {
+            if (!m_sort.Advance(budget: budget, items: m_creaseOrder.GetSpan(), scratch: m_scratch.GetSpan())) { return false; }
+            m_dropped = false;
 
-            sites.Sort();
-            for (var dropped = true; dropped;) {
-                dropped = false;
-                foreach (var (_, site) in sites) {
-                    if ((second[site] < 0) || (m_degree[first[site]] == 0) || (m_degree[second[site]] == 0)) { continue; }
-                    if (DropCrease(first: first[site], second: second[site])) {
-                        second[site] = -1;
-                        dropped = true;
+            return Enter(phase: Phase.Dropped);
+        }
+        private bool Dropped(WorkBudget budget) {
+            var sites = m_creaseOrder.GetSpan();
+            var done = 0;
+
+            while (true) {
+                while (m_cursor < sites.Length) {
+                    if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+
+                    var (_, site) = sites[m_cursor++];
+
+                    if ((m_creaseSecond[site] < 0) || (m_degree[m_creaseFirst[site]] == 0) || (m_degree[m_creaseSecond[site]] == 0)) { continue; }
+                    if (DropCrease(first: m_creaseFirst[site], second: m_creaseSecond[site])) {
+                        m_creaseSecond[site] = -1;
+                        m_dropped = true;
                     }
                 }
+                if (!m_dropped) { break; }
+                m_dropped = false;
+                m_cursor = 0;
             }
+
+            return Removals();
+        }
+        // Ends the removals: the mesh itself where none removed a triangle, else the build of the merged mesh.
+        private bool Removals() {
+            if (m_removedTriangles == 0) { return End(merged: m_mesh); }
+
+            var remaining = (m_triangles - m_removedTriangles);
+
+            m_builtIndices = RentedScope.Allocate<uint>(m_mesh.Products, 3 * remaining);
+            m_builtMaterials = RentedScope.Allocate<uint>(m_mesh.Products, m_materials.IsEmpty ? 0 : remaining);
+            m_remap = m_scope.Buffer<int>(length: m_vertices);
+            m_remap.GetSpan().Fill(value: -1);
+            m_at = 0;
+
+            return Enter(phase: Phase.Kept);
         }
         // Drops one crease place held by two vertex copies, each on its own region's outline, when both outlines run on to
         // the same two places and the place lies within the tolerance of their chord (with what earlier drops under the two
@@ -524,62 +1053,93 @@ public static class SdfMeshPlanarMerge {
         private static int Next(int half) => (((half % 3) == 2) ? (half - 2) : (half + 1));
         private static int Previous(int half) => (((half % 3) == 0) ? (half + 2) : (half - 1));
         // Each half-edge's twin: the one half-edge running the other way between its two vertices, where exactly one runs
-        // each way; -1 at an open or non-manifold edge.
-        private void Twins() {
-            var vertices = m_vertices;
+        // each way; -1 at an open or non-manifold edge. Each vertex's outgoing half-edges are counted, started and filled
+        // in turn, then each half-edge's twin is read from them.
+        private bool Counted(WorkBudget budget) {
             var halves = (3 * m_triangles);
-            var starts = m_scope.Buffer<int>(length: (vertices + 1), clear: true);
+            var done = 0;
 
-            for (var half = 0; (half < halves); half++) {
-                starts[(m_corners[half] + 1)]++;
-            }
-            for (var vertex = 0; (vertex < vertices); vertex++) {
-                starts[(vertex + 1)] += starts[vertex];
+            while (m_cursor < halves) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+                m_starts[(m_corners[m_cursor++] + 1)]++;
             }
 
-            var outgoing = m_scope.Buffer<int>(length: halves);
-            var filled = m_scope.Buffer<int>(length: vertices, clear: true);
+            return Enter(phase: Phase.Started);
+        }
+        private bool Started(WorkBudget budget) {
+            var done = 0;
 
-            for (var half = 0; (half < halves); half++) {
+            while (m_cursor < m_vertices) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+
+                m_starts[(vertex + 1)] += m_starts[vertex];
+            }
+            m_outgoing = m_scope.Buffer<int>(length: (3 * m_triangles));
+            m_filled = m_scope.Buffer<int>(length: m_vertices, clear: true);
+
+            return Enter(phase: Phase.Outgoing);
+        }
+        private bool Outgoing(WorkBudget budget) {
+            var halves = (3 * m_triangles);
+            var done = 0;
+
+            while (m_cursor < halves) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var half = m_cursor++;
                 var from = m_corners[half];
 
-                outgoing[(starts[from] + filled[from]++)] = half;
+                m_outgoing[(m_starts[from] + m_filled[from]++)] = half;
             }
-            for (var half = 0; (half < halves); half++) {
+
+            return Enter(phase: Phase.Twinned);
+        }
+        private bool Twinned(WorkBudget budget) {
+            var halves = (3 * m_triangles);
+            var done = 0;
+
+            while (m_cursor < halves) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var half = m_cursor++;
                 var from = m_corners[half];
                 var to = m_corners[Next(half: half)];
                 var twin = -1;
                 var back = 0;
                 var same = 0;
 
-                for (var at = starts[to]; (at < starts[(to + 1)]); at++) {
-                    if (m_corners[Next(half: outgoing[at])] == from) {
+                for (var at = m_starts[to]; (at < m_starts[(to + 1)]); at++) {
+                    if (m_corners[Next(half: m_outgoing[at])] == from) {
                         back++;
-                        twin = outgoing[at];
+                        twin = m_outgoing[at];
                     }
                 }
-                for (var at = starts[from]; (at < starts[(from + 1)]); at++) {
-                    same += ((m_corners[Next(half: outgoing[at])] == to) ? 1 : 0);
+                for (var at = m_starts[from]; (at < m_starts[(from + 1)]); at++) {
+                    same += ((m_corners[Next(half: m_outgoing[at])] == to) ? 1 : 0);
                 }
                 m_twins[half] = (((back == 1) && (same == 1) && (from != to)) ? twin : -1);
             }
+            m_eligible = m_scope.Buffer<bool>(length: m_triangles);
+
+            return Enter(phase: Phase.Eligible);
         }
         // Grows the regions: from each triangle no region holds yet that may seed one, every triangle reachable across twins
-        // that shades as it does and lies on its plane. False when no region holds two triangles.
-        private bool Regions() {
-            var positions = m_positions.Span;
+        // that shades as it does and lies on its plane. The merge ends with the mesh itself when no region holds two
+        // triangles. First each triangle's eligibility is read.
+        private bool Eligible(WorkBudget budget) {
             var normals = m_normals.Span;
-            var materials = m_materials.Span;
             var members = m_mesh.VertexMembers.Span;
-            var eligible = m_scope.Buffer<bool>(length: m_triangles);
-            var queue = new Queue<int>();
-            var regions = 0;
-            var any = false;
+            var done = 0;
 
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
+            while (m_cursor < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
                 var (a, b, c) = (m_corners[(3 * triangle)], m_corners[((3 * triangle) + 1)], m_corners[((3 * triangle) + 2)]);
 
-                eligible[triangle] = (
+                m_eligible[triangle] = (
                     Same(first: normals[a], second: normals[b]) &&
                     Same(first: normals[a], second: normals[c]) &&
                     (normals[a] != Vector3.Zero) &&
@@ -588,26 +1148,22 @@ public static class SdfMeshPlanarMerge {
                     (Orient(a: a, b: b, c: c) > 0)
                 );
             }
-
             m_regionOf.GetSpan().Fill(value: -1);
-            for (var seed = 0; (seed < m_triangles); seed++) {
-                if (!eligible[seed] || (m_regionOf[seed] >= 0)) { continue; }
 
-                var anchor = positions[m_corners[(3 * seed)]];
-                var normal = normals[m_corners[(3 * seed)]];
-                var plane = new Plane3(Normal: normal, Offset: VectorFunctions.DotWide(first: normal, second: anchor), Scale: Math.Max(val1: 1.0, val2: Largest(point: anchor)));
+            return Enter(phase: Phase.Grown);
+        }
+        // Each step takes the growing region's next front triangle, or, with none left, seeds the next region.
+        private bool Grown(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var normals = m_normals.Span;
+            var materials = m_materials.Span;
+            var members = m_mesh.VertexMembers.Span;
+            var done = 0;
 
-                if (!OnPlane(plane: plane, positions: positions, triangle: seed)) { continue; }
-
-                var region = regions++;
-                var material = (materials.IsEmpty ? 0u : materials[seed]);
-                var member = (members.IsEmpty ? SdfMesh.NoMember : members[m_corners[(3 * seed)]]);
-                var size = 0;
-
-                m_regionOf[seed] = region;
-                queue.Enqueue(item: seed);
-                while (queue.TryDequeue(result: out var triangle)) {
-                    size++;
+            while (true) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+                if (m_front.TryDequeue(result: out var triangle)) {
+                    m_size++;
                     for (var corner = 0; (corner < 3); corner++) {
                         var twin = m_twins[((3 * triangle) + corner)];
 
@@ -616,22 +1172,52 @@ public static class SdfMeshPlanarMerge {
                         var other = (twin / 3);
 
                         if (
-                            !eligible[other] ||
+                            !m_eligible[other] ||
                             (m_regionOf[other] >= 0) ||
-                            ((materials.IsEmpty ? 0u : materials[other]) != material) ||
-                            (!members.IsEmpty && (members[m_corners[(3 * other)]] != member)) ||
-                            (!m_mesh.Influences.IsEmpty && (m_mesh.Influences.Span[m_corners[(3 * other)]] != m_mesh.Influences.Span[m_corners[(3 * seed)]])) ||
-                            !Same(first: normals[m_corners[(3 * other)]], second: normal) ||
-                            !OnPlane(plane: plane, positions: positions, triangle: other)
+                            ((materials.IsEmpty ? 0u : materials[other]) != m_material) ||
+                            (!members.IsEmpty && (members[m_corners[(3 * other)]] != m_member)) ||
+                            (!m_mesh.Influences.IsEmpty && (m_mesh.Influences.Span[m_corners[(3 * other)]] != m_mesh.Influences.Span[m_corners[(3 * m_seed)]])) ||
+                            !Same(first: normals[m_corners[(3 * other)]], second: m_plane.Normal) ||
+                            !OnPlane(plane: m_plane, positions: positions, triangle: other)
                         ) { continue; }
-                        m_regionOf[other] = region;
-                        queue.Enqueue(item: other);
+                        m_regionOf[other] = m_region;
+                        m_front.Enqueue(item: other);
                     }
+                    continue;
                 }
-                any |= (size > 1);
-            }
+                if (m_growing) {
+                    m_any |= (m_size > 1);
+                    m_growing = false;
+                }
+                if (m_cursor >= m_triangles) { break; }
 
-            return any;
+                var seed = m_cursor++;
+
+                if (!m_eligible[seed] || (m_regionOf[seed] >= 0)) { continue; }
+
+                var anchor = positions[m_corners[(3 * seed)]];
+                var normal = normals[m_corners[(3 * seed)]];
+                var plane = new Plane3(Normal: normal, Offset: VectorFunctions.DotWide(first: normal, second: anchor), Scale: Math.Max(val1: 1.0, val2: Largest(point: anchor)));
+
+                if (!OnPlane(plane: plane, positions: positions, triangle: seed)) { continue; }
+
+                m_region = m_regions++;
+                m_plane = plane;
+                m_material = (materials.IsEmpty ? 0u : materials[seed]);
+                m_member = (members.IsEmpty ? SdfMesh.NoMember : members[m_corners[(3 * seed)]]);
+                m_seed = seed;
+                m_size = 0;
+                m_growing = true;
+                m_regionOf[seed] = m_region;
+                m_front.Enqueue(item: seed);
+            }
+            if (!m_any) { return End(merged: m_mesh); }
+            m_named = m_scope.Buffer<int>(length: m_vertices);
+            m_namedRegion = m_scope.Buffer<int>(length: m_vertices);
+            m_candidates = m_scope.RentList<(uint Order, int Vertex)>(capacity: (m_vertices / 2));
+            m_named.GetSpan().Fill(value: None);
+
+            return Enter(phase: Phase.Named);
         }
         private bool OnPlane(Plane3 plane, ReadOnlySpan<Vector3> positions, int triangle) {
             for (var corner = 0; (corner < 3); corner++) {
@@ -644,33 +1230,70 @@ public static class SdfMeshPlanarMerge {
             return true;
         }
         // The vertices a removal may take, each the one vertex one region's triangles name at its place, no triangle outside
-        // that region naming the place, keyed by a scattered order.
-        private OwnedBuffer<(uint Order, int Vertex)> Candidates() {
-            const int None = -1;
-            const int Blocked = -2;
-            var vertices = m_vertices;
-            var named = m_scope.Buffer<int>(length: vertices);
-            var region = m_scope.Buffer<int>(length: vertices);
-            var candidates = m_scope.RentList<(uint Order, int Vertex)>(capacity: (vertices / 2));
+        // that region naming the place, keyed by a scattered order: each site's naming vertex is read from the half-edges,
+        // then the candidates are listed site by site.
+        private bool Named(WorkBudget budget) {
+            var site = m_site.Span;
+            var halves = (3 * m_triangles);
+            var done = 0;
 
-            named.GetSpan().Fill(value: None);
-            for (var half = 0; (half < (3 * m_triangles)); half++) {
+            while (m_cursor < halves) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var half = m_cursor++;
                 var vertex = m_corners[half];
-                var site = m_site.Span[vertex];
+                var place = site[vertex];
                 var own = m_regionOf[(half / 3)];
 
-                if ((own < 0) || ((named[site] != None) && ((named[site] != vertex) || (region[site] != own)))) {
-                    named[site] = Blocked;
-                } else if (named[site] == None) {
-                    named[site] = vertex;
-                    region[site] = own;
+                if ((own < 0) || ((m_named[place] != None) && ((m_named[place] != vertex) || (m_namedRegion[place] != own)))) {
+                    m_named[place] = Blocked;
+                } else if (m_named[place] == None) {
+                    m_named[place] = vertex;
+                    m_namedRegion[place] = own;
                 }
             }
-            for (var site = 0; (site < vertices); site++) {
-                if ((named[site] >= 0) && (m_mesh.Influences.IsEmpty || !m_mesh.Influences.Span[named[site]].Blended)) { candidates.Add(item: (Scattered(index: named[site]), named[site])); }
-            }
 
-            return candidates;
+            return Enter(phase: Phase.Listed);
+        }
+        private bool Listed(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_vertices) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var site = m_cursor++;
+
+                if ((m_named[site] >= 0) && (m_mesh.Influences.IsEmpty || !m_mesh.Influences.Span[m_named[site]].Blended)) { m_candidates.Add(item: (Scattered(index: m_named[site]), m_named[site])); }
+            }
+            m_scratch = m_scope.Buffer<(uint Order, int Vertex)>(length: m_candidates.Length);
+            m_sort = new(count: m_candidates.Length);
+
+            return Enter(phase: Phase.Ordered);
+        }
+        // The vertices are taken in a scattered order, so the holes removals leave stay a few vertices wide: in lattice order
+        // each removal widens the last one's hole, and its ears and flips grow with it. No two candidates share a vertex, so
+        // the order is total and the stepped sort leaves the one a whole sort does.
+        private bool Ordered(WorkBudget budget) {
+            if (!m_sort.Advance(budget: budget, items: m_candidates.GetSpan(), scratch: m_scratch.GetSpan())) { return false; }
+
+            return Enter(phase: Phase.Removed);
+        }
+        private bool Removed(WorkBudget budget) {
+            var candidates = m_candidates.GetSpan();
+            var done = 0;
+
+            while (m_cursor < candidates.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+                Remove(vertex: candidates[m_cursor++].Vertex);
+            }
+            if (!(m_creaseTolerance > 0f)) { return Removals(); }
+            m_creaseFirst = m_scope.Buffer<int>(length: m_vertices);
+            m_creaseSecond = m_scope.Buffer<int>(length: m_vertices);
+            m_creaseOrder = m_scope.RentList<(uint Order, int Site)>(capacity: (m_vertices / 4));
+            m_creaseFirst.GetSpan().Fill(value: -1);
+            m_creaseSecond.GetSpan().Fill(value: -1);
+
+            return Enter(phase: Phase.Paired);
         }
         // The half-edges leaving a vertex, counter-clockwise about it, when its triangles close one ring about it.
         private bool Ring(int vertex, List<int> ring) {
@@ -888,58 +1511,93 @@ public static class SdfMeshPlanarMerge {
             if (twin >= 0) { m_twins[twin] = half; }
         }
         // The merged mesh: the triangles alive in the pool, each in the place of a triangle its region held (so with that
-        // triangle's material), in the pool's order, and the vertices they name, in theirs.
-        private SdfMesh Build() {
+        // triangle's material), in the pool's order, and the vertices they name, in theirs. The alive triangles are kept,
+        // the vertices they name numbered, then copied, and the kept indices remapped to the new numbers.
+        private bool Kept(WorkBudget budget) {
             var materials = m_materials.Span;
+            var indices = m_builtIndices.Span;
+            var triangleMaterials = m_builtMaterials.Span;
+            var done = 0;
+
+            while (m_cursor < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
+
+                if (!m_alive[triangle]) { continue; }
+                if (!materials.IsEmpty) { triangleMaterials[m_at] = materials[triangle]; }
+                for (var corner = 0; (corner < 3); corner++) {
+                    indices[((3 * m_at) + corner)] = ((uint)m_corners[((3 * triangle) + corner)]);
+                    m_remap[m_corners[((3 * triangle) + corner)]] = 0;
+                }
+                m_at++;
+            }
+            m_kept = 0;
+
+            return Enter(phase: Phase.Numbered);
+        }
+        private bool Numbered(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_vertices) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+
+                if (m_remap[vertex] == 0) { m_remap[vertex] = m_kept++; }
+            }
+            m_keptSites = RentedScope.Allocate<int>(m_mesh.Products, m_kept);
+            m_firstKept = m_scope.Buffer<int>(length: m_vertices);
+            m_firstKept.GetSpan().Fill(value: -1);
+            m_keptPositions = RentedScope.Allocate<Vector3>(m_mesh.Products, m_kept);
+            m_keptNormals = RentedScope.Allocate<Vector3>(m_mesh.Products, m_kept);
+            m_keptMembers = RentedScope.Allocate<byte>(m_mesh.Products, m_mesh.VertexMembers.IsEmpty ? 0 : m_kept);
+            m_keptInfluences = RentedScope.Allocate<SdfMeshInfluence>(m_mesh.Products, m_mesh.Influences.IsEmpty ? 0 : m_kept);
+
+            return Enter(phase: Phase.Copied);
+        }
+        private bool Copied(WorkBudget budget) {
             var positions = m_positions.Span;
             var normals = m_normals.Span;
             var members = m_mesh.VertexMembers.Span;
-            var remaining = (m_triangles - m_removedTriangles);
-            var indices = RentedScope.Allocate<uint>(m_mesh.Products, 3 * remaining);
-            var triangleMaterials = RentedScope.Allocate<uint>(m_mesh.Products, materials.IsEmpty ? 0 : remaining);
-            var remap = m_scope.Buffer<int>(length: m_vertices);
-            var at = 0;
+            var sites = m_site.Span;
+            var keptSites = m_keptSites.Span;
+            var keptPositions = m_keptPositions.Span;
+            var keptNormals = m_keptNormals.Span;
+            var keptMembers = m_keptMembers.Span;
+            var keptInfluences = m_keptInfluences.Span;
+            var done = 0;
 
-            remap.GetSpan().Fill(value: -1);
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
-                if (!m_alive[triangle]) { continue; }
-                if (!materials.IsEmpty) { triangleMaterials.Span[at] = materials[triangle]; }
-                for (var corner = 0; (corner < 3); corner++) {
-                    indices.Span[((3 * at) + corner)] = ((uint)m_corners[((3 * triangle) + corner)]);
-                    remap[m_corners[((3 * triangle) + corner)]] = 0;
-                }
-                at++;
+            while (m_cursor < m_vertices) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+
+                if (m_remap[vertex] < 0) { continue; }
+                ref var site = ref m_firstKept[sites[vertex]];
+                if (site < 0) { site = m_remap[vertex]; }
+                keptSites[m_remap[vertex]] = site;
+                keptPositions[m_remap[vertex]] = positions[vertex];
+                keptNormals[m_remap[vertex]] = normals[vertex];
+                if (!members.IsEmpty) { keptMembers[m_remap[vertex]] = members[vertex]; }
+                if (keptInfluences.Length > 0) { keptInfluences[m_remap[vertex]] = m_mesh.Influences.Span[vertex]; }
             }
 
-            var kept = 0;
+            return Enter(phase: Phase.Remapped);
+        }
+        private bool Remapped(WorkBudget budget) {
+            var indices = m_builtIndices.Span;
+            var done = 0;
 
-            for (var vertex = 0; (vertex < m_vertices); vertex++) {
-                if (remap[vertex] == 0) { remap[vertex] = kept++; }
+            while (m_cursor < indices.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var index = m_cursor++;
+
+                indices[index] = ((uint)m_remap[((int)indices[index])]);
             }
 
-            var keptSites = RentedScope.Allocate<int>(m_mesh.Products, kept);
-            var firstKept = m_scope.Buffer<int>(length: m_vertices);
-            firstKept.GetSpan().Fill(value: -1);
-            var keptPositions = RentedScope.Allocate<Vector3>(m_mesh.Products, kept);
-            var keptNormals = RentedScope.Allocate<Vector3>(m_mesh.Products, kept);
-            var keptMembers = RentedScope.Allocate<byte>(m_mesh.Products, members.IsEmpty ? 0 : kept);
-            var keptInfluences = RentedScope.Allocate<SdfMeshInfluence>(m_mesh.Products, m_mesh.Influences.IsEmpty ? 0 : kept);
-
-            for (var vertex = 0; (vertex < m_vertices); vertex++) {
-                if (remap[vertex] < 0) { continue; }
-                ref var site = ref firstKept[m_site.Span[vertex]];
-                if (site < 0) { site = remap[vertex]; }
-                keptSites.Span[remap[vertex]] = site;
-                keptPositions.Span[remap[vertex]] = positions[vertex];
-                keptNormals.Span[remap[vertex]] = normals[vertex];
-                if (!members.IsEmpty) { keptMembers.Span[remap[vertex]] = members[vertex]; }
-                if (keptInfluences.Length > 0) { keptInfluences.Span[remap[vertex]] = m_mesh.Influences.Span[vertex]; }
-            }
-            for (var index = 0; (index < indices.Length); index++) {
-                indices.Span[index] = ((uint)remap[((int)indices.Span[index])]);
-            }
-
-            return new SdfMesh(indices: indices, members: m_mesh.Members, normals: keptNormals, positions: keptPositions, triangleMaterials: triangleMaterials, vertexMembers: keptMembers, influences: keptInfluences) { Products = m_mesh.Products, BakeCell = m_mesh.BakeCell, BakedSites = keptSites };
+            return End(merged: new SdfMesh(indices: m_builtIndices, members: m_mesh.Members, normals: m_keptNormals, positions: m_keptPositions, triangleMaterials: m_builtMaterials, vertexMembers: m_keptMembers, influences: m_keptInfluences) { Products = m_mesh.Products, BakeCell = m_mesh.BakeCell, BakedSites = m_keptSites });
         }
         private int Orient(int a, int b, int c) => SdfMeshPlanarMerge.Orient(ax: m_u[a], ay: m_w[a], bx: m_u[b], by: m_w[b], cx: m_u[c], cy: m_w[c]);
         private bool InCircle(int a, int b, int c, int d) => SdfMeshPlanarMerge.InCircle(ax: m_u[a], ay: m_w[a], bx: m_u[b], by: m_w[b], cx: m_u[c], cy: m_w[c], dx: m_u[d], dy: m_w[d]);
@@ -1019,35 +1677,6 @@ public static class SdfMeshPlanarMerge {
         return ExactOrient(ax: ax, ay: ay, bx: bx, by: by, cx: cx, cy: cy);
     }
 
-    // Writes, for each half-edge of an indexed triangle list (corner k of a triangle names its edge from corner k to the
-    // next), the triangle across that edge when exactly two half-edges share it, whichever their directions, and -1
-    // otherwise: the half-edges sorted by their unordered edge's packed key run together, and a run of two pairs. The
-    // sort's scratch is the scope's.
-    private static void PairEdges(ReadOnlySpan<uint> indices, Span<int> across, RentedScope scope) {
-        var halves = indices.Length;
-        var keys = scope.Buffer<long>(length: halves).GetSpan()[..halves];
-        var order = scope.Buffer<int>(length: halves).GetSpan()[..halves];
-
-        for (var half = 0; (half < halves); half++) {
-            var from = indices[half];
-            var to = indices[(((half % 3) == 2) ? (half - 2) : (half + 1))];
-
-            keys[half] = PackedIntPair.PackUnordered(a: ((int)from), b: ((int)to));
-            order[half] = half;
-        }
-        across.Fill(value: -1);
-        keys.Sort(items: order);
-        for (var run = 0; (run < halves);) {
-            var end = (run + 1);
-
-            while ((end < halves) && (keys[end] == keys[run])) { end++; }
-            if ((end - run) == 2) {
-                across[order[run]] = (order[(run + 1)] / 3);
-                across[order[(run + 1)]] = (order[run] / 3);
-            }
-            run = end;
-        }
-    }
     // Whether d lies certainly inside the circle through a, b and c, which wind counter-clockwise; false where rounding
     // leaves it in doubt, cocircular points included.
     private static bool InCircle(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy) {

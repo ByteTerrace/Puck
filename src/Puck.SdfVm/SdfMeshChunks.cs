@@ -48,136 +48,408 @@ public static class SdfMeshChunks {
     /// else one a filled bin, in the order the bins were met.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
     public static Pieces Split(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null) {
+        using var splitting = BeginSplit(allocator: allocator, mesh: mesh, owner: owner);
+
+        while (!splitting.Advance(budget: WorkBudget.Unbounded)) { }
+
+        return splitting.Take();
+    }
+    /// <summary>Begins <see cref="Split"/> as resumable work, which reads nothing until its first step: each
+    /// <see cref="Splitting.Advance"/> runs it on from where the last stopped, and once one answers <see langword="true"/>,
+    /// <see cref="Splitting.Take"/> returns <see cref="Split"/>'s pieces bit for bit, whatever budgets cut it.</summary>
+    /// <param name="mesh">The contour, with its actual bake cell.</param>
+    /// <param name="owner">The workspace owner charged for the merge's and the binning's tables, or <see langword="null"/>
+    /// for none.</param>
+    /// <param name="allocator">The native allocator the merge's and the binning's lists come from, or
+    /// <see langword="null"/> to rent them.</param>
+    /// <returns>The split, which its caller disposes.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
+    public static Splitting BeginSplit(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null) {
         ArgumentNullException.ThrowIfNull(mesh);
-        // A split introduces open edges that must remain fixed for independent levels. Merge the original planar
-        // surface first, so a flat face does not retain an artificial row of contour vertices at every spatial seam.
-        mesh = SdfMeshPlanarMerge.Merge(allocator: allocator, mesh: mesh, owner: owner);
-        if (mesh.TriangleCount == 0) { return new Pieces(whole: mesh); }
-        using var held = mesh.Hold();
-        var positions = held.Positions.Span;
-        var low = mesh.PositionLow;
-        var size = (mesh.PositionHigh - low);
 
-        if (VectorFunctions.MaxComponent(value: size) <= Side) { return new Pieces(whole: mesh); }
+        return new Splitting(allocator: allocator, mesh: mesh, owner: owner);
+    }
 
-        using var scope = new RentedScope(allocator: allocator, owner: owner);
-        var triangleCount = mesh.TriangleCount;
-        var bins = scope.LongMap<int>(capacity: MostChunks);
-        var binOf = scope.Buffer<int>(length: triangleCount);
-        var indices = held.Indices.Span;
-        var normals = held.Normals.Span;
-        var materials = held.TriangleMaterials.Span;
+    // A bin's key: its three cell coordinates, each biased into 21 bits.
+    private static long BinKey(int x, int y, int z) {
+        const int Bias = (1 << 20);
+        const long Mask = 0x1F_FFFFL;
 
-        static long BinKey(int x, int y, int z) {
-            const int Bias = (1 << 20);
-            const long Mask = 0x1F_FFFFL;
+        return (((((long)(x + Bias)) & Mask) << 42) | ((((long)(y + Bias)) & Mask) << 21) | (((long)(z + Bias)) & Mask));
+    }
 
-            return (((((long)(x + Bias)) & Mask) << 42) | ((((long)(y + Bias)) & Mask) << 21) | (((long)(z + Bias)) & Mask));
+    /// <summary>
+    /// A split (<see cref="Split"/>) run in steps (<see cref="IResumableWork"/>): first its merge
+    /// (<see cref="SdfMeshPlanarMerge.Merging"/>), then its binning. Its cursor, its tables (native, in its own workspace)
+    /// and its partial pieces are its own between steps, which never overlap and may run on different threads; it holds the
+    /// merged mesh's planes from the merge's end to its own. It resumes where its merge does, between its phases, and
+    /// inside each loop over the merged mesh's triangles and each piece's. An exception a step throws is the one
+    /// <see cref="Split"/> throws, and the split is then only disposed.
+    /// </summary>
+    public sealed class Splitting : IResumableWork, IDisposable {
+        // The split's phases, in order: the merge; each triangle binned; each bin's triangles counted and ordered; each
+        // bin's vertices counted; and each piece filled in.
+        private enum Phase : byte { Merge, Bins, Counted, Ordered, Vertices, Filled, Ended }
+
+        private readonly SdfMesh m_input;
+        private readonly IAllocationObserver? m_owner;
+        private readonly IAllocator? m_allocator;
+        private Phase m_phase;
+        private int m_cursor;
+        private bool m_stepping;
+        private bool m_disposed;
+        private SdfMeshPlanarMerge.Merging? m_merging;
+        private RentedScope? m_scope;
+        // The merged mesh, whose need the split holds across its steps (SdfMesh.Held lives one call), and its planes.
+        private SdfMesh m_mesh;
+        private SdfMesh? m_held;
+        private ReadOnlyMemory<Vector3> m_positions;
+        private ReadOnlyMemory<Vector3> m_normals;
+        private ReadOnlyMemory<uint> m_indices;
+        private ReadOnlyMemory<uint> m_materials;
+        // The binning: the mesh's low corner and the bins' side, each bin by key and each triangle's bin.
+        private Vector3 m_low;
+        private float m_side;
+        private OwnedLongMap<int> m_bins = null!;
+        private OwnedBuffer<int> m_binOf = null!;
+        // Each bin's triangles, in triangle order: its first triangle's place in `m_order` is m_starts[bin]; and how many
+        // of each it has filled.
+        private int m_parts;
+        private OwnedBuffer<int> m_starts = null!;
+        private OwnedBuffer<int> m_order = null!;
+        private OwnedBuffer<int> m_filledTo = null!;
+        // Each bin's vertices and their sum, the piece each vertex was last met in, and the piece under way.
+        private OwnedBuffer<int> m_vertexCounts = null!;
+        private OwnedBuffer<int> m_seen = null!;
+        private int m_vertexCount;
+        private int m_part;
+        // The joined planes, the pieces, each vertex's number in its piece, the mesh's sites and each site's first joined
+        // vertex, the vertices and triangles of the pieces filled, and the piece being filled: its indices, its sites, its
+        // vertices so far and whether its planes are rented.
+        private Memory<Vector3> m_joinedPositions;
+        private Memory<Vector3> m_joinedNormals;
+        private Memory<uint> m_joinedIndices;
+        private Memory<uint> m_joinedMaterials;
+        private SdfMesh[] m_chunks = [];
+        private OwnedBuffer<int> m_localOf = null!;
+        private ReadOnlyMemory<int> m_sourceSites;
+        private OwnedBuffer<int> m_siteOf = null!;
+        private int m_vertexBase;
+        private int m_triangleBase;
+        private Memory<uint> m_localIndices;
+        private Memory<int> m_localSites;
+        private int m_count;
+        private bool m_open;
+        private Pieces? m_pieces;
+
+        internal Splitting(SdfMesh mesh, IAllocationObserver? owner, IAllocator? allocator) {
+            m_input = mesh;
+            m_mesh = mesh;
+            m_owner = owner;
+            m_allocator = allocator;
         }
 
-        // A mesh spread wider than MostChunks bins (the world group's far ground) takes bins of twice the side until it
-        // fills no more: at 8 m it split into 160,000 draws, and every pass culls and levels each. A bin is numbered as
-        // its first triangle is met, and binOf names each triangle's bin.
-        for (var side = Side; ; side *= 2f) {
-            bins.Clear();
+        /// <inheritdoc/>
+        /// <exception cref="ObjectDisposedException">The split was disposed before it ended.</exception>
+        /// <exception cref="InvalidOperationException">An earlier step threw.</exception>
+        public bool Advance(WorkBudget budget) {
+            if (m_pieces is not null) { return true; }
+            ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
+            if (m_stepping) { throw new InvalidOperationException(message: "A step of the split threw, so it can only be disposed."); }
+            // Stands while the step runs, and so after a step that throws.
+            m_stepping = true;
+            while (m_phase != Phase.Ended) {
+                if (!Step(budget: budget)) { break; }
+                if ((m_phase != Phase.Ended) && budget.Spent) { break; }
+            }
+            m_stepping = false;
 
-            var filled = true;
+            return (m_phase == Phase.Ended);
+        }
+        /// <summary>Returns the pieces, once <see cref="Advance"/> has answered <see langword="true"/>: what
+        /// <see cref="Split"/> returns, which disposing the split leaves as they are.</summary>
+        /// <returns>The pieces.</returns>
+        /// <exception cref="InvalidOperationException">The split has not ended.</exception>
+        public Pieces Take() => (m_pieces ?? throw new InvalidOperationException(message: "The split has not ended."));
+        /// <summary>Releases the split's workspace, its merge's and its hold on the merged mesh's planes; the pieces, once
+        /// taken, live on.</summary>
+        public void Dispose() {
+            m_disposed = true;
+            Release();
+        }
 
-            for (var triangle = 0; (triangle < triangleCount); triangle++) {
-                var centre = (((((positions[((int)indices[(3 * triangle)])] + positions[((int)indices[((3 * triangle) + 1)])]) + positions[((int)indices[((3 * triangle) + 2)])]) / 3f) - low) / side);
+        // Runs the phase under way until it ends and the next is entered (true), or stops at one of its resume points.
+        private bool Step(WorkBudget budget) => m_phase switch {
+            Phase.Merge => Merge(budget: budget),
+            Phase.Bins => Bins(budget: budget),
+            Phase.Counted => Counted(budget: budget),
+            Phase.Ordered => Ordered(budget: budget),
+            Phase.Vertices => Vertices(budget: budget),
+            Phase.Filled => Filled(budget: budget),
+            _ => true,
+        };
+        // Enters a phase at the start of its loop.
+        private bool Enter(Phase phase) {
+            m_phase = phase;
+            m_cursor = 0;
+
+            return true;
+        }
+        // Ends the split with its pieces, releasing its workspace.
+        private bool End(Pieces pieces) {
+            m_pieces = pieces;
+            Release();
+
+            return Enter(phase: Phase.Ended);
+        }
+        private void Release() {
+            m_merging?.Dispose();
+            m_merging = null;
+            if (m_held is { } held) {
+                m_held = null;
+                held.Unneed();
+            }
+            m_scope?.Dispose();
+            m_scope = null;
+        }
+
+        // A split introduces open edges that must remain fixed for independent levels. Merge the original planar surface
+        // first, so a flat face does not retain an artificial row of contour vertices at every spatial seam.
+        private bool Merge(WorkBudget budget) {
+            m_merging ??= SdfMeshPlanarMerge.BeginMerge(allocator: m_allocator, mesh: m_input, owner: m_owner);
+            if (!m_merging.Advance(budget: budget)) { return false; }
+
+            var mesh = m_merging.Take();
+
+            m_merging.Dispose();
+            m_merging = null;
+            m_mesh = mesh;
+            if (mesh.TriangleCount == 0) { return End(pieces: new Pieces(whole: mesh)); }
+
+            // The binning reads the merged mesh's planes under a need held past this step, until Release.
+            var held = mesh.Hold();
+
+            m_held = mesh;
+            (m_positions, m_normals, m_indices, m_materials) = (held.Positions, held.Normals, held.Indices, held.TriangleMaterials);
+            m_low = mesh.PositionLow;
+
+            var size = (mesh.PositionHigh - m_low);
+
+            if (VectorFunctions.MaxComponent(value: size) <= Side) { return End(pieces: new Pieces(whole: mesh)); }
+            m_scope = new RentedScope(allocator: m_allocator, owner: m_owner);
+            m_bins = m_scope.LongMap<int>(capacity: MostChunks);
+            m_binOf = m_scope.Buffer<int>(length: mesh.TriangleCount);
+            m_side = Side;
+            m_bins.Clear();
+
+            return Enter(phase: Phase.Bins);
+        }
+        // A mesh spread wider than MostChunks bins (the world group's far ground) takes bins of twice the side until it fills
+        // no more: at 8 m it split into 160,000 draws, and every pass culls and levels each. A bin is numbered as its first
+        // triangle is met, and m_binOf names each triangle's bin; a side that overfills starts the triangles again.
+        private bool Bins(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var indices = m_indices.Span;
+            var triangleCount = m_mesh.TriangleCount;
+            var done = 0;
+
+            while (m_cursor < triangleCount) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var triangle = m_cursor++;
+                var centre = (((((positions[((int)indices[(3 * triangle)])] + positions[((int)indices[((3 * triangle) + 1)])]) + positions[((int)indices[((3 * triangle) + 2)])]) / 3f) - m_low) / m_side);
                 var key = BinKey(x: ((int)MathF.Floor(x: centre.X)), y: ((int)MathF.Floor(x: centre.Y)), z: ((int)MathF.Floor(x: centre.Z)));
 
-                if (!bins.TryGetValue(key: key, value: out var bin)) {
-                    if (bins.Count >= MostChunks) {
-                        filled = false;
-                        break;
+                if (!m_bins.TryGetValue(key: key, value: out var bin)) {
+                    if (m_bins.Count >= MostChunks) {
+                        m_side *= 2f;
+                        m_bins.Clear();
+                        m_cursor = 0;
+                        continue;
                     }
-                    bin = bins.Count;
-                    bins.Add(key: key, value: bin);
+                    bin = m_bins.Count;
+                    m_bins.Add(key: key, value: bin);
                 }
-                binOf[triangle] = bin;
+                m_binOf[triangle] = bin;
             }
-            if (filled) { break; }
+            if (m_bins.Count == 1) { return End(pieces: new Pieces(whole: m_mesh)); }
+            m_parts = m_bins.Count;
+            m_starts = m_scope!.Buffer<int>(length: (m_parts + 1), clear: true);
+            m_order = m_scope.Buffer<int>(length: triangleCount);
+
+            return Enter(phase: Phase.Counted);
         }
-        if (bins.Count == 1) { return new Pieces(whole: mesh); }
+        private bool Counted(WorkBudget budget) {
+            var triangleCount = m_mesh.TriangleCount;
+            var done = 0;
 
-        // Each bin's triangles, in triangle order: its first triangle's place in `order` is starts[bin].
-        var parts = bins.Count;
-        var starts = scope.Buffer<int>(length: (parts + 1), clear: true);
-        var order = scope.Buffer<int>(length: triangleCount);
+            while (m_cursor < triangleCount) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+                m_starts[(m_binOf[m_cursor++] + 1)]++;
+            }
+            for (var part = 0; (part < m_parts); part++) { m_starts[(part + 1)] += m_starts[part]; }
+            m_filledTo = m_scope!.Buffer<int>(length: m_parts, clear: true);
 
-        for (var triangle = 0; (triangle < triangleCount); triangle++) { starts[(binOf[triangle] + 1)]++; }
-        for (var part = 0; (part < parts); part++) { starts[(part + 1)] += starts[part]; }
-
-        var filledTo = scope.Buffer<int>(length: parts, clear: true);
-
-        for (var triangle = 0; (triangle < triangleCount); triangle++) {
-            var part = binOf[triangle];
-
-            order[(starts[part] + filledTo[part]++)] = triangle;
+            return Enter(phase: Phase.Ordered);
         }
+        private bool Ordered(WorkBudget budget) {
+            var triangleCount = m_mesh.TriangleCount;
+            var done = 0;
 
-        var vertexCounts = scope.Buffer<int>(length: parts, clear: true);
-        var seen = scope.Buffer<int>(length: positions.Length, clear: true);
-        var vertexCount = 0;
-        for (var part = 0; part < parts; part++) {
-            for (var at = starts[part]; (at < starts[(part + 1)]); at++) {
-                foreach (var index in indices.Slice(3 * order[at], 3)) {
+            while (m_cursor < triangleCount) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
+                var part = m_binOf[triangle];
+
+                m_order[(m_starts[part] + m_filledTo[part]++)] = triangle;
+            }
+            m_vertexCounts = m_scope!.Buffer<int>(length: m_parts, clear: true);
+            m_seen = m_scope.Buffer<int>(length: m_positions.Length, clear: true);
+            m_vertexCount = 0;
+            m_part = 0;
+
+            return Enter(phase: Phase.Vertices);
+        }
+        // Counts each bin's vertices, bin by bin, the cursor running over the order (each bin's triangles in turn).
+        private bool Vertices(WorkBudget budget) {
+            var indices = m_indices.Span;
+            var done = 0;
+
+            while (m_part < m_parts) {
+                if (m_cursor >= m_starts[(m_part + 1)]) {
+                    m_vertexCount += m_vertexCounts[m_part];
+                    m_part++;
+                    continue;
+                }
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+                foreach (var index in indices.Slice(3 * m_order[m_cursor++], 3)) {
                     var source = (int)index;
-                    if (seen[source] == part + 1) { continue; }
-                    seen[source] = part + 1;
-                    vertexCounts[part]++;
+                    if (m_seen[source] == m_part + 1) { continue; }
+                    m_seen[source] = m_part + 1;
+                    m_vertexCounts[m_part]++;
                 }
             }
-            vertexCount += vertexCounts[part];
+
+            var mesh = m_mesh;
+
+            m_joinedPositions = RentedScope.Allocate<Vector3>(mesh.Products, m_vertexCount);
+            m_joinedNormals = RentedScope.Allocate<Vector3>(mesh.Products, m_normals.IsEmpty ? 0 : m_vertexCount);
+            m_joinedIndices = RentedScope.Allocate<uint>(mesh.Products, m_indices.Length);
+            m_joinedMaterials = RentedScope.Allocate<uint>(mesh.Products, m_materials.Length);
+            m_chunks = new SdfMesh[m_parts];
+            m_localOf = m_scope!.Buffer<int>(length: m_positions.Length);
+            m_sourceSites = mesh.Sites();
+            m_siteOf = m_scope.Buffer<int>(length: m_positions.Length);
+            m_siteOf.GetSpan().Fill(value: -1);
+            m_seen.GetSpan().Clear();
+            m_vertexBase = 0;
+            m_triangleBase = 0;
+            m_part = 0;
+            m_open = false;
+
+            return Enter(phase: Phase.Filled);
+        }
+        // Fills each piece in, piece by piece: its planes are rented as it opens, and it is made once its triangles are in.
+        private bool Filled(WorkBudget budget) {
+            var mesh = m_mesh;
+            var positions = m_positions.Span;
+            var normals = m_normals.Span;
+            var indices = m_indices.Span;
+            var materials = m_materials.Span;
+            var sourceSites = m_sourceSites.Span;
+            var joinedPositions = m_joinedPositions.Span;
+            var joinedNormals = m_joinedNormals.Span;
+            var joinedIndices = m_joinedIndices.Span;
+            var joinedMaterials = m_joinedMaterials.Span;
+            var done = 0;
+
+            while (m_part < m_parts) {
+                var part = m_part;
+                var binTriangles = (m_starts[(part + 1)] - m_starts[part]);
+
+                if (!m_open) {
+                    m_localIndices = RentedScope.Allocate<uint>(mesh.Products, 3 * binTriangles);
+                    m_localSites = RentedScope.Allocate<int>(mesh.Products, m_vertexCounts[part]);
+                    m_count = 0;
+                    m_cursor = 0;
+                    m_open = true;
+                }
+
+                var localIndices = m_localIndices.Span;
+                var localSites = m_localSites.Span;
+
+                while (m_cursor < binTriangles) {
+                    if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                    var at = m_cursor++;
+                    var triangle = m_order[(m_starts[part] + at)];
+                    if (joinedMaterials.Length > 0) { joinedMaterials[m_triangleBase + at] = materials[triangle]; }
+                    for (var corner = 0; corner < 3; corner++) {
+                        var source = (int)indices[3 * triangle + corner];
+                        if (m_seen[source] != part + 1) {
+                            m_seen[source] = part + 1;
+                            m_localOf[source] = m_count;
+                            var vertex = m_vertexBase + m_count;
+                            ref var site = ref m_siteOf[sourceSites[source]];
+                            if (site < m_vertexBase) { site = vertex; }
+                            localSites[m_count++] = site - m_vertexBase;
+                            joinedPositions[vertex] = positions[source];
+                            if (joinedNormals.Length > 0) { joinedNormals[vertex] = normals[source]; }
+                        }
+                        localIndices[3 * at + corner] = (uint)m_localOf[source];
+                        joinedIndices[3 * (m_triangleBase + at) + corner] = (uint)(m_vertexBase + m_localOf[source]);
+                    }
+                }
+                m_chunks[part] = new SdfMesh(
+                    m_joinedPositions.Slice(m_vertexBase, m_count), m_localIndices,
+                    m_joinedNormals.Length == 0 ? default : m_joinedNormals.Slice(m_vertexBase, m_count),
+                    m_joinedMaterials.Length == 0 ? default : m_joinedMaterials.Slice(m_triangleBase, binTriangles)) {
+                    Products = mesh.Products?.Child(), BakeCell = mesh.BakeCell, BakedSites = m_localSites,
+                };
+                m_vertexBase += m_count;
+                m_triangleBase += binTriangles;
+                m_part++;
+                m_open = false;
+            }
+
+            return End(pieces: new Pieces(chunks: m_chunks, joined: new SdfMesh(m_joinedPositions, m_joinedIndices, m_joinedNormals, m_joinedMaterials) { Products = mesh.Products, BakeCell = mesh.BakeCell }));
+        }
+    }
+
+    /// <summary>
+    /// One piece's levelling (<see cref="Pieces.Level"/>) run in steps (<see cref="IResumableWork"/>): the piece's
+    /// <see cref="SdfMeshCollapse.Levelling"/>, whose resume points, exceptions and disposal are its own, and which writes
+    /// the levelled piece into its slot in the step it ends. Made by <see cref="Pieces.BeginLevel"/>; distinct pieces'
+    /// levellings may step on different threads at once.
+    /// </summary>
+    public sealed class PieceLevelling : IResumableWork, IDisposable {
+        private readonly Pieces m_pieces;
+        private readonly int m_part;
+        private readonly SdfMeshCollapse.Levelling m_levelling;
+        private bool m_placed;
+
+        internal PieceLevelling(Pieces pieces, int part, SdfMeshCollapse.Levelling levelling) {
+            m_pieces = pieces;
+            m_part = part;
+            m_levelling = levelling;
         }
 
-        var joinedPositions = RentedScope.Allocate<Vector3>(mesh.Products, vertexCount);
-        var joinedNormals = RentedScope.Allocate<Vector3>(mesh.Products, normals.IsEmpty ? 0 : vertexCount);
-        var joinedIndices = RentedScope.Allocate<uint>(mesh.Products, indices.Length);
-        var joinedMaterials = RentedScope.Allocate<uint>(mesh.Products, materials.Length);
-        var chunks = new SdfMesh[parts];
-        var localOf = scope.Buffer<int>(length: positions.Length);
-        var sourceSites = mesh.Sites();
-        var siteOf = scope.Buffer<int>(length: positions.Length);
-        siteOf.GetSpan().Fill(value: -1);
-        seen.GetSpan().Clear();
-        var vertexBase = 0;
-        var triangleBase = 0;
-        for (var part = 0; part < parts; part++) {
-            var binTriangles = (starts[(part + 1)] - starts[part]);
-            var localIndices = RentedScope.Allocate<uint>(mesh.Products, 3 * binTriangles);
-            var localSites = RentedScope.Allocate<int>(mesh.Products, vertexCounts[part]);
-            var count = 0;
-            for (var at = 0; at < binTriangles; at++) {
-                var triangle = order[(starts[part] + at)];
-                if (joinedMaterials.Length > 0) { joinedMaterials.Span[triangleBase + at] = materials[triangle]; }
-                for (var corner = 0; corner < 3; corner++) {
-                    var source = (int)indices[3 * triangle + corner];
-                    if (seen[source] != part + 1) {
-                        seen[source] = part + 1;
-                        localOf[source] = count;
-                        var vertex = vertexBase + count;
-                        ref var site = ref siteOf[sourceSites.Span[source]];
-                        if (site < vertexBase) { site = vertex; }
-                        localSites.Span[count++] = site - vertexBase;
-                        joinedPositions.Span[vertex] = positions[(int)source];
-                        if (joinedNormals.Length > 0) { joinedNormals.Span[vertex] = normals[(int)source]; }
-                    }
-                    localIndices.Span[3 * at + corner] = (uint)localOf[source];
-                    joinedIndices.Span[3 * (triangleBase + at) + corner] = (uint)(vertexBase + localOf[source]);
-                }
-            }
-            chunks[part] = new SdfMesh(
-                joinedPositions.Slice(vertexBase, count), localIndices,
-                joinedNormals.Length == 0 ? default : joinedNormals.Slice(vertexBase, count),
-                joinedMaterials.Length == 0 ? default : joinedMaterials.Slice(triangleBase, binTriangles)) {
-                Products = mesh.Products?.Child(), BakeCell = mesh.BakeCell, BakedSites = localSites,
-            };
-            vertexBase += count;
-            triangleBase += binTriangles;
+        /// <inheritdoc/>
+        /// <remarks>Once it answers <see langword="true"/> the piece is levelled in its slot, as <see cref="Pieces.Level"/>
+        /// leaves it.</remarks>
+        /// <exception cref="ObjectDisposedException">The levelling was disposed before it ended.</exception>
+        /// <exception cref="InvalidOperationException">An earlier step threw.</exception>
+        public bool Advance(WorkBudget budget) {
+            if (m_placed) { return true; }
+            if (!m_levelling.Advance(budget: budget)) { return false; }
+            m_pieces.Place(levelled: m_levelling.Take(), part: m_part);
+            m_placed = true;
+
+            return true;
         }
-        return new Pieces(chunks: chunks, joined: new SdfMesh(joinedPositions, joinedIndices, joinedNormals, joinedMaterials) { Products = mesh.Products, BakeCell = mesh.BakeCell });
+        /// <summary>Releases the piece's levelling; a piece already placed stays levelled.</summary>
+        public void Dispose() => m_levelling.Dispose();
     }
 
     /// <summary>A merged surface cut into pieces that are levelled independently (<see cref="Split"/>): each piece's open
@@ -217,10 +489,24 @@ public static class SdfMeshChunks {
         /// <param name="allocator">The native allocator the collapse's lists come from, or <see langword="null"/> to rent
         /// them.</param>
         public void Level(int part, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
-            var levelled = SdfMeshCollapse.Levels(allocator: allocator, mesh: m_pieces[part], owner: owner, preserveFeatures: preserveFeatures);
+            using var levelling = BeginLevel(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures);
 
-            m_pieces[part] = ((m_joined is null) ? levelled : (levelled with { BakedSites = null }));
+            while (!levelling.Advance(budget: WorkBudget.Unbounded)) { }
         }
+        /// <summary>Begins levelling one piece (<see cref="Level"/>) as resumable work, which reads nothing until its first
+        /// step and writes the levelled piece into its slot in the step it ends.</summary>
+        /// <param name="part">The piece, from zero below <see cref="Count"/>; each is levelled once.</param>
+        /// <param name="preserveFeatures">Whether coarser levels limit crease and material-edge error to the largest bake-cell
+        /// dimension divided by 8.</param>
+        /// <param name="owner">The workspace owner charged for the collapse's tables, or <see langword="null"/> for none.</param>
+        /// <param name="allocator">The native allocator the collapse's lists come from, or <see langword="null"/> to rent
+        /// them.</param>
+        /// <returns>The piece's levelling, which its caller disposes.</returns>
+        public PieceLevelling BeginLevel(int part, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) =>
+            new(levelling: SdfMeshCollapse.BeginLevels(allocator: allocator, mesh: m_pieces[part], owner: owner, preserveFeatures: preserveFeatures), part: part, pieces: this);
+        // Writes a levelled piece into its slot: a chunk's sites are its split's, which no later reader of a joined piece
+        // needs.
+        internal void Place(int part, SdfMesh levelled) => m_pieces[part] = ((m_joined is null) ? levelled : (levelled with { BakedSites = null }));
 
         /// <summary>Returns the levelled surface: the whole piece itself, or the chunks as one mesh whose
         /// <see cref="SdfMesh.Chunks"/> are the pieces in order. Called once every piece is levelled.</summary>

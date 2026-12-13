@@ -80,10 +80,14 @@ public sealed partial class SdfMeshBakeClosure {
         "Puck.Hosting.Jobs.JobChannel",
         "Puck.Hosting.Jobs.JobChannel`1",
         "Puck.Hosting.Jobs.JobOwner",
+        "Puck.Hosting.Jobs.JobPeers",
         "Puck.Hosting.Jobs.JobPool",
         "Puck.Hosting.Jobs.JobResult`1",
         "Puck.Hosting.Jobs.JobUnit",
         "Puck.Hosting.Jobs.JobWorkers",
+        // A unit's budget says only where resumable work stops (IResumableWork), whose output is the same wherever it
+        // stops; the work itself the walk reaches where the bake constructs it.
+        "Puck.Abstractions.Jobs.WorkBudget",
         // The pool a bake no host composed runs on, which only sizes and starts the workers its stages run on.
         "Puck.SdfVm.SdfMeshJobs",
         "Puck.Abstractions.Gpu.GpuRegion",
@@ -104,7 +108,7 @@ public sealed partial class SdfMeshBakeClosure {
         "Puck.Abstractions.Waiting.WaitRecord",
         "Puck.Hosting.HostMemory",
         "Puck.Hosting.Jobs.MemoryAccount",
-        // A counted work ratio prices whether a lattice's bounds go on walking (SdfMeshPathBake.Classify); a bound skips
+        // A counted work ratio prices whether a lattice's bounds go on walking (SdfMeshPathBake.BoundsDescent); a bound skips
         // only blocks the surface cannot reach and sampling a block is always correct, so the price moves only the work,
         // never the mesh.
         "Puck.SdfVm.SdfGpuWorkRate",

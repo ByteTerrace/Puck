@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
@@ -168,10 +169,19 @@ internal static class SdfDualContouring {
     // The passes Settle makes over a contour's quads: a vertex returned for one quad can leave a neighbouring quad, which
     // faced out about the vertex's placed point, to settle in the next.
     private const int SettleRounds = 4;
-    // The fewest quads one partition of Settle's facing tests holds, and the fewest pieces one partition of Merge places,
-    // so a small contour runs as one partition.
-    private const int LeastFacingRun = 4096;
-    private const int LeastPieceRun = 1024;
+    // The quads one fork of Settle's facing tests holds, and the pieces one fork of Merge places, so the steps that fork
+    // them (SdfContourExtraction) stop between forks: a chunk run on its caller alone, where no helper stands idle, takes
+    // about a millisecond or two. Their fewest a partition holds, so a chunk forks about sixteen partitions and a small
+    // contour runs as one.
+    private const int FacingChunk = 16384;
+    private const int LeastFacingRun = 1024;
+    private const int PieceChunk = 256;
+    private const int LeastPieceRun = 16;
+    // The cells a step places a vertex in (Place, a costly placement each) before it reaches a resume point, and the
+    // items (vertices, edges, pieces, quads, each a few lookups) a step of a cheap serial pass takes before one, so a
+    // resume point lies at most a few hundred microseconds into a phase's outer loop.
+    private const int ResumeCells = 64;
+    private const int ResumeItems = 4096;
     // How far, in cells, a vertex no feature pins keeps from a face of its cell its patch crosses (Clear): past the
     // rounding of a placed vertex, short of what a crease a cell's face cuts would show as a bevel.
     private const double CrossedClear = 0.05;
@@ -217,14 +227,25 @@ internal static class SdfDualContouring {
         }
     }
 
-    public static SdfSurface Extract<TLattice>(TLattice grid, RentedScope? products = null, Func<bool>? helpersIdle = null) where TLattice : ISdfContourLattice {
+    /// <summary>Extracts the surface of a lattice contoured at one resolution, as steps (<see cref="SdfContourExtraction"/>):
+    /// it yields at each resume point, every few dozen cells as it places their vertices and every few thousand edges or
+    /// quads as it joins and settles them, and leaves the surface in <paramref name="extracted"/> once it ends.</summary>
+    /// <typeparam name="TLattice">The lattice's type.</typeparam>
+    /// <param name="grid">The lattice to contour.</param>
+    /// <param name="extracted">Takes the surface once the steps end.</param>
+    /// <param name="products">The owner of the surface's planes, or <see langword="null"/> for managed planes.</param>
+    /// <param name="helpersIdle">Whether other threads would test quads' facing beside the caller now, asked before each
+    /// fork, or <see langword="null"/> to ask whether the runtime's thread pool has work queued. The surface is the same
+    /// whatever it answers.</param>
+    /// <returns>The steps, each run by one MoveNext; what each yields means nothing.</returns>
+    public static IEnumerable<bool> Extract<TLattice>(TLattice grid, StrongBox<SdfSurface?> extracted, RentedScope? products = null, Func<bool>? helpersIdle = null) where TLattice : ISdfContourLattice {
         var cellsX = grid.CellsX;
         var cellsY = grid.CellsY;
         var cellsZ = grid.CellsZ;
-        var crossedCells = grid.CrossedCoarseCells;
+        var cellCount = grid.CrossedCoarseCells.Length;
         // Per crossed cell, by its index, its topology (TopologyAt) and its first vertex: its patches' vertices follow
         // one another in patch order.
-        using var cellVertices = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossedCells.Length, observer: grid.Workspace);
+        using var cellVertices = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: cellCount, observer: grid.Workspace);
         using var positions = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var normals = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var features = new OwnedBuffer<bool>(allocator: grid.Allocator, observer: grid.Workspace);
@@ -237,53 +258,64 @@ internal static class SdfDualContouring {
         // Per vertex whose crease lies past its cell, the crease's point in lattice coordinates (HandOff).
         using var handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace);
 
-        // The cells the surface crosses, in index order, from the crossing preparation that found them.
-        foreach (var cell in crossedCells) {
-            var (x, y, z) = (cell % cellsX, (cell / cellsX) % cellsY, cell / (cellsX * cellsY));
-            var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: SdfLatticeAxes.One);
+        // Places the vertices of the crossed cells from `start` to `end`: the cells the surface crosses, in index order,
+        // from the crossing preparation that found them.
+        void PlaceCells(int start, int end) {
+            var crossedCells = grid.CrossedCoarseCells;
 
-            if ((mask == 0) || (mask == 0xFF)) { continue; }
+            for (var at = start; (at < end); at++) {
+                var cell = crossedCells[at];
+                var (x, y, z) = (cell % cellsX, (cell / cellsX) % cellsY, cell / (cellsX * cellsY));
+                var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: SdfLatticeAxes.One);
 
-            var topology = TopologyAt(grid: grid, mask: mask, neighbours: Inward(cellsX: cellsX, cellsY: cellsY, cellsZ: cellsZ, x: x, y: y, z: z), stride: SdfLatticeAxes.One, x: x, y: y, z: z);
-            var patchOfEdge = PatchOfEdge[topology];
+                if ((mask == 0) || (mask == 0xFF)) { continue; }
 
-            cellVertices.Add(key: cell, value: (((ushort)topology), (positions.Length / 3)));
+                var topology = TopologyAt(grid: grid, mask: mask, neighbours: Inward(cellsX: cellsX, cellsY: cellsY, cellsZ: cellsZ, x: x, y: y, z: z), stride: SdfLatticeAxes.One, x: x, y: y, z: z);
+                var patchOfEdge = PatchOfEdge[topology];
 
-            for (var patch = 0; (patch < PatchCount[topology]); patch++) {
-                var edges = 0;
+                cellVertices.Add(key: cell, value: (((ushort)topology), (positions.Length / 3)));
 
-                for (var edge = 0; (edge < CellEdges.Length); edge++) {
-                    if (patchOfEdge[edge] == patch) {
-                        edges |= (1 << edge);
+                for (var patch = 0; (patch < PatchCount[topology]); patch++) {
+                    var edges = 0;
+
+                    for (var edge = 0; (edge < CellEdges.Length); edge++) {
+                        if (patchOfEdge[edge] == patch) {
+                            edges |= (1 << edge);
+                        }
                     }
+
+                    var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: SdfLatticeAxes.One, x: x, y: y, z: z);
+                    var (wx, wy, wz) = grid.World(x: (x + px), y: (y + py), z: (z + pz));
+                    var (ax, ay, az) = grid.World(x: (x + anchor.X), y: (y + anchor.Y), z: (z + anchor.Z));
+                    var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
+
+                    anchors.Add(item: ax);
+                    anchors.Add(item: ay);
+                    anchors.Add(item: az);
+                    patches.Add(item: tx);
+                    patches.Add(item: ty);
+                    patches.Add(item: tz);
+                    var (nx, ny, nz) = VertexNormal(crossingNormal: crossingNormal, crossings: (feature || flat), grid: grid, x: wx, y: wy, z: wz);
+
+                    if (beyond is var (bx, by, bz)) {
+                        handoffs.Add(item: ((positions.Length / 3), (x + bx), (y + by), (z + bz)));
+                    }
+                    positions.Add(item: wx);
+                    positions.Add(item: wy);
+                    positions.Add(item: wz);
+                    normals.Add(item: nx);
+                    normals.Add(item: ny);
+                    normals.Add(item: nz);
+                    features.Add(item: feature);
+                    solveds.Add(item: solved);
+                    besides.Add(item: beside);
                 }
-
-                var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: SdfLatticeAxes.One, x: x, y: y, z: z);
-                var (wx, wy, wz) = grid.World(x: (x + px), y: (y + py), z: (z + pz));
-                var (ax, ay, az) = grid.World(x: (x + anchor.X), y: (y + anchor.Y), z: (z + anchor.Z));
-                var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
-
-                anchors.Add(item: ax);
-                anchors.Add(item: ay);
-                anchors.Add(item: az);
-                patches.Add(item: tx);
-                patches.Add(item: ty);
-                patches.Add(item: tz);
-                var (nx, ny, nz) = VertexNormal(crossingNormal: crossingNormal, crossings: (feature || flat), grid: grid, x: wx, y: wy, z: wz);
-
-                if (beyond is var (bx, by, bz)) {
-                    handoffs.Add(item: ((positions.Length / 3), (x + bx), (y + by), (z + bz)));
-                }
-                positions.Add(item: wx);
-                positions.Add(item: wy);
-                positions.Add(item: wz);
-                normals.Add(item: nx);
-                normals.Add(item: ny);
-                normals.Add(item: nz);
-                features.Add(item: feature);
-                solveds.Add(item: solved);
-                besides.Add(item: beside);
             }
+        }
+
+        for (var start = 0; (start < cellCount); start += ResumeCells) {
+            PlaceCells(end: Math.Min(val1: cellCount, val2: (start + ResumeCells)), start: start);
+            yield return false;
         }
 
         HandOff(besides: besides.GetSpan(), features: features.GetSpan(), grid: grid, handoffs: handoffs.GetSpan(), positions: positions.GetSpan(), solveds: solveds.GetSpan(), target: (x, y, z) => {
@@ -296,16 +328,31 @@ internal static class SdfDualContouring {
             return ((cellVertices.TryGetValue(key: (tx + (cellsX * (ty + (cellsY * tz)))), value: out var crossed) && (PatchCount[crossed.Topology] == 1)) ? crossed.Vertex : -1);
         });
 
-        var (quads, quadCorners, quadAxes) = Connect(products: products, grid: grid, cellVertices: cellVertices);
+        var connected = new StrongBox<(Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes)>();
 
-        Settle(allocator: grid.Allocator, anchors: anchors.GetSpan(), axes: quadAxes, besides: besides.GetSpan(), features: features.GetSpan(), helpersIdle: helpersIdle, normals: (grid.CrossingNormals ? normals : null), patches: patches, positions: positions, quads: quads, solveds: solveds.GetSpan(), workspace: grid.Workspace);
+        foreach (var _ in Connect(cellVertices: cellVertices, connected: connected, grid: grid, products: products)) { yield return false; }
 
-        return new SdfSurface {
-            Beside = RentedScope.Copy<sbyte>(products, besides.GetSpan()),
-            Features = RentedScope.Copy<bool>(products, features.GetSpan()),
-            Solved = RentedScope.Copy<bool>(products, solveds.GetSpan()),
-            Normals = Narrowed(products: products, values: normals.GetSpan()),
-            Patches = Narrowed(products: products, values: patches.GetSpan()),
+        var (quads, quadCorners, quadAxes) = connected.Value;
+
+        foreach (var _ in Settle(allocator: grid.Allocator, anchors: anchors.Memory, axes: quadAxes, besides: besides.Memory, features: features.Memory, helpersIdle: helpersIdle, normals: (grid.CrossingNormals ? normals : null), patches: patches, positions: positions, quads: quads, solveds: solveds.Memory, workspace: grid.Workspace)) { yield return false; }
+
+        var besideCopy = RentedScope.Copy<sbyte>(products, besides.GetSpan());
+        var featureCopy = RentedScope.Copy<bool>(products, features.GetSpan());
+        var solvedCopy = RentedScope.Copy<bool>(products, solveds.GetSpan());
+        var narrowedNormals = Narrowed(products: products, values: normals.GetSpan());
+
+        yield return false;
+
+        var narrowedPatches = Narrowed(products: products, values: patches.GetSpan());
+
+        yield return false;
+
+        extracted.Value = new SdfSurface {
+            Beside = besideCopy,
+            Features = featureCopy,
+            Solved = solvedCopy,
+            Normals = narrowedNormals,
+            Patches = narrowedPatches,
             Positions = Narrowed(products: products, values: positions.GetSpan()),
             QuadAxes = quadAxes,
             QuadCorners = quadCorners,
@@ -322,35 +369,37 @@ internal static class SdfDualContouring {
     /// of the patch whose crossing on that face lies nearest. Where two of the four cells are one coarse cell, the quad
     /// is a triangle, listed with its last vertex twice. The mesh has no crack where the resolution changes, since every
     /// fine edge on a whole cell's face reads the samples that cell's corners interpolate.
+    /// <para>It runs as steps (<see cref="SdfContourExtraction"/>), yielding at each resume point: every few dozen cells as
+    /// it numbers them, between the forks that place a thousand cells' vertices or merge a few hundred pieces, and every
+    /// few thousand edges, vertices or quads of each serial pass, and leaves the surface in <paramref name="extracted"/>
+    /// once it ends.</para>
     /// </summary>
     /// <typeparam name="TLattice">The lattice's type.</typeparam>
     /// <param name="grid">The lattice to contour.</param>
+    /// <param name="extracted">Takes the surface once the steps end.</param>
     /// <param name="products">The owner of the surface's planes, or <see langword="null"/> for managed planes.</param>
-    /// <returns>The surface.</returns>
+    /// <returns>The steps, each run by one MoveNext; what each yields means nothing.</returns>
     /// <param name="helpersIdle">Whether other threads would place vertices, merge pieces or test quads' facing beside the
-    /// caller now, asked before each such step, or <see langword="null"/> to ask whether the runtime's thread pool has work
+    /// caller now, asked before each such fork, or <see langword="null"/> to ask whether the runtime's thread pool has work
     /// queued. The surface is the same whatever it answers.</param>
-    public static SdfSurface ExtractRefined<TLattice>(TLattice grid, RentedScope? products = null, Func<bool>? helpersIdle = null) where TLattice : ISdfRefinedContourLattice {
+    public static IEnumerable<bool> ExtractRefined<TLattice>(TLattice grid, StrongBox<SdfSurface?> extracted, RentedScope? products = null, Func<bool>? helpersIdle = null) where TLattice : ISdfRefinedContourLattice {
         var factor = grid.Refinement;
         var (cellsX, cellsY, cellsZ) = (grid.CellsX, grid.CellsY, grid.CellsZ);
         var (coarseX, coarseY, coarseZ) = ((cellsX / factor.X), (cellsY / factor.Y), (cellsZ / factor.Z));
-        var cells = (stackalloc int[3]);
-        var coarse = (stackalloc int[3]);
-
-        (cells[0], cells[1], cells[2]) = (cellsX, cellsY, cellsZ);
-        (coarse[0], coarse[1], coarse[2]) = (coarseX, coarseY, coarseZ);
+        var cells = new SdfLatticeAxes(X: cellsX, Y: cellsY, Z: cellsZ);
+        var coarse = new SdfLatticeAxes(X: coarseX, Y: coarseY, Z: coarseZ);
         var coarseCount = ((coarseX * coarseY) * coarseZ);
         // The workspace is the scope's, released once the merged surface, which the result owns, is built.
         using var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace);
-        var crossed = grid.CrossedFineCells;
-        var crossedCoarse = grid.CrossedCoarseCells;
+        var crossedCount = grid.CrossedFineCells.Length;
+        var crossedCoarseCount = grid.CrossedCoarseCells.Length;
         // Per crossed coarse cell that contours whole, by its coarse index, its topology (TopologyAt) and its first vertex.
-        using var coarseCells = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossedCoarse.Length, observer: grid.Workspace);
+        using var coarseCells = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossedCoarseCount, observer: grid.Workspace);
         // Per crossed fine cell, by its fine key, its topology (Topology) and its first vertex.
-        using var fineCells = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossed.Length, observer: grid.Workspace);
+        using var fineCells = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossedCount, observer: grid.Workspace);
         // Every crossed fine cell places at least one vertex, and few place more, so the lists start near their final size
         // rather than growing by doubling from empty, which rents and returns an array at each step.
-        var vertexEstimate = (crossed.Length + (crossed.Length / 4) + 64);
+        var vertexEstimate = (crossedCount + (crossedCount / 4) + 64);
         using var positions = new OwnedBuffer<double>(allocator: grid.Allocator, capacity: (3 * vertexEstimate), observer: grid.Workspace);
         using var normals = new OwnedBuffer<double>(allocator: grid.Allocator, capacity: (3 * vertexEstimate), observer: grid.Workspace);
         // Per vertex, the block whose fine vertices it merges with (OwnerOf, Block), or -1.
@@ -415,7 +464,7 @@ internal static class SdfDualContouring {
         // cell's crossed fine cells in their order), with its topology (TopologyAt) and first vertex: the numbering is cheap
         // and serial (OwnerOf numbers blocks as they are first met), and the placing, the costly part, follows it apart
         // (VertexPlacement).
-        using var vertexCells = new OwnedBuffer<VertexCell>(allocator: grid.Allocator, capacity: (crossed.Length + 64), observer: grid.Workspace);
+        using var vertexCells = new OwnedBuffer<VertexCell>(allocator: grid.Allocator, capacity: (crossedCount + 64), observer: grid.Workspace);
         var vertexCount = 0;
 
         void AddVertices(int topology, int owner, int x, int y, int z, SdfLatticeAxes stride) {
@@ -426,46 +475,63 @@ internal static class SdfDualContouring {
         // The crossing stage found every cell a vertex is placed in: the crossed coarse cells that contour whole and the
         // crossed fine cells of refined ones, each list in coarse index order and no coarse cell in both. Merged, they
         // number the vertices in coarse index order, a refined cell's crossed fine cells in their own order, as a walk
-        // over every coarse cell would.
+        // over every coarse cell would. Each step numbers up to `most` coarse cells (a whole cell, or a refined one's
+        // crossed fine cells), from where the last stopped, and answers whether any are left.
         var (nextCoarse, nextCrossed) = (0, 0);
 
-        while ((nextCoarse < crossedCoarse.Length) || (nextCrossed < crossed.Length)) {
-            var refinedAt = int.MaxValue;
+        bool NumberCells(int most) {
+            var crossed = grid.CrossedFineCells;
+            var crossedCoarse = grid.CrossedCoarseCells;
 
-            if (nextCrossed < crossed.Length) {
-                var (fx, fy, fz) = grid.Coordinates(crossed[nextCrossed].Corner);
+            for (var numbered = 0; ((numbered < most) && ((nextCoarse < crossedCoarse.Length) || (nextCrossed < crossed.Length))); numbered++) {
+                var refinedAt = int.MaxValue;
 
-                refinedAt = CoarseIndex(x: (fx / factor.X), y: (fy / factor.Y), z: (fz / factor.Z));
+                if (nextCrossed < crossed.Length) {
+                    var (fx, fy, fz) = grid.Coordinates(crossed[nextCrossed].Corner);
+
+                    refinedAt = CoarseIndex(x: (fx / factor.X), y: (fy / factor.Y), z: (fz / factor.Z));
+                }
+                if ((nextCoarse < crossedCoarse.Length) && (crossedCoarse[nextCoarse] < refinedAt)) {
+                    var index = crossedCoarse[nextCoarse++];
+                    var (cx, cy, cz) = ((index % coarseX), ((index / coarseX) % coarseY), (index / (coarseX * coarseY)));
+                    var mask = CoarseMask(x: cx, y: cy, z: cz);
+
+                    if ((mask == 0) || (mask == 0xFF)) { continue; }
+
+                    var topology = TopologyAt(grid: grid, mask: mask, neighbours: SameResolution(stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z)), stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
+
+                    coarseCells.Add(key: index, value: (((ushort)topology), vertexCount));
+                    AddVertices(owner: -1, stride: factor, topology: topology, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
+                    continue;
+                }
+
+                var (hx, hy, hz) = ((refinedAt % coarseX), ((refinedAt / coarseX) % coarseY), (refinedAt / (coarseX * coarseY)));
+
+                for (; (nextCrossed < crossed.Length); nextCrossed++) {
+                    var crossedCell = crossed[nextCrossed];
+                    var (fx, fy, fz) = grid.Coordinates(crossedCell.Corner);
+
+                    if (((fx / factor.X) != hx) || ((fy / factor.Y) != hy) || ((fz / factor.Z) != hz)) { break; }
+                    var key = FineKey(x: fx, y: fy, z: fz);
+                    var topology = TopologyAt(grid: grid, mask: crossedCell.Mask, neighbours: SameResolution(stride: SdfLatticeAxes.One, x: fx, y: fy, z: fz), stride: SdfLatticeAxes.One, x: fx, y: fy, z: fz);
+
+                    fineCells.Add(key: key, value: (((ushort)topology), vertexCount));
+                    AddVertices(owner: OwnerOf(cx: hx, cy: hy, cz: hz, fx: fx, fy: fy, fz: fz, index: refinedAt), stride: SdfLatticeAxes.One, topology: topology, x: fx, y: fy, z: fz);
+                }
             }
-            if ((nextCoarse < crossedCoarse.Length) && (crossedCoarse[nextCoarse] < refinedAt)) {
-                var index = crossedCoarse[nextCoarse++];
-                var (cx, cy, cz) = ((index % coarseX), ((index / coarseX) % coarseY), (index / (coarseX * coarseY)));
-                var mask = CoarseMask(x: cx, y: cy, z: cz);
 
-                if ((mask == 0) || (mask == 0xFF)) { continue; }
+            return ((nextCoarse < crossedCoarse.Length) || (nextCrossed < crossed.Length));
+        }
 
-                var topology = TopologyAt(grid: grid, mask: mask, neighbours: SameResolution(stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z)), stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
+        while (NumberCells(most: ResumeCells)) { yield return false; }
 
-                coarseCells.Add(key: index, value: (((ushort)topology), vertexCount));
-                AddVertices(owner: -1, stride: factor, topology: topology, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
-                continue;
-            }
-
-            var (hx, hy, hz) = ((refinedAt % coarseX), ((refinedAt / coarseX) % coarseY), (refinedAt / (coarseX * coarseY)));
-
-            for (; (nextCrossed < crossed.Length); nextCrossed++) {
-                var crossedCell = crossed[nextCrossed];
-                var (fx, fy, fz) = grid.Coordinates(crossedCell.Corner);
-
-                if (((fx / factor.X) != hx) || ((fy / factor.Y) != hy) || ((fz / factor.Z) != hz)) { break; }
-                var key = FineKey(x: fx, y: fy, z: fz);
-                var topology = TopologyAt(grid: grid, mask: crossedCell.Mask, neighbours: SameResolution(stride: SdfLatticeAxes.One, x: fx, y: fy, z: fz), stride: SdfLatticeAxes.One, x: fx, y: fy, z: fz);
-
-                fineCells.Add(key: key, value: (((ushort)topology), vertexCount));
-                AddVertices(owner: OwnerOf(cx: hx, cy: hy, cz: hz, fx: fx, fy: fy, fz: fz, index: refinedAt), stride: SdfLatticeAxes.One, topology: topology, x: fx, y: fy, z: fz);
+        // The vertices are placed a chunk of cells a fork, each chunk a step.
+        using (var placement = new VertexPlacement<TLattice>(anchors: anchors, besides: besides, cells: vertexCells, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, patches: patches, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, solveds: solveds, vertices: vertexCount)) {
+            for (var first = 0; (first < vertexCells.Length); first += VertexPlacement<TLattice>.Chunk) {
+                placement.Place(end: Math.Min(val1: vertexCells.Length, val2: (first + VertexPlacement<TLattice>.Chunk)), first: first, helpersIdle: helpersIdle);
+                yield return false;
             }
         }
-        VertexPlacement<TLattice>.Place(anchors: anchors, besides: besides, cells: vertexCells, features: features, grid: grid, handoffs: handoffs, helpersIdle: helpersIdle, normals: normals, owners: owners, patches: patches, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, solveds: solveds, vertices: vertexCount);
 
         // The block a fine vertex of refined coarse cell (cx, cy, cz) at fine cell (fx, fy, fz) merges into: none in a
         // measured cell of stride one, its stride cell in a measured cell of a larger stride, the whole coarse cell in an
@@ -524,10 +590,6 @@ internal static class SdfDualContouring {
         using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, capacity: (4 * quadEstimate), observer: grid.Workspace);
         using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, capacity: quadEstimate, observer: grid.Workspace);
         using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, capacity: quadEstimate, observer: grid.Workspace);
-        Span<int> ring = stackalloc int[4];
-        Span<int> at = stackalloc int[3];
-        Span<int> cell = stackalloc int[3];
-        Span<int> home = stackalloc int[3];
 
         void Emit(Span<int> around, int axis, bool firstInside, long firstCorner, long secondCorner) {
             // The ring with its repeated neighbours dropped, in order around the edge.
@@ -591,272 +653,357 @@ internal static class SdfDualContouring {
         // coarse edge meets them (CoarseEdges).
         using var coarseEdges = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
 
-        CoarseEdges(factor: factor, grid: grid, into: coarseEdges);
-        foreach (var place in coarseEdges) {
-            var (axis, i, j, k) = CoarseEdge(cells: coarse, place: place);
-            var u = ((axis + 1) % 3);
-            var v = ((axis + 2) % 3);
+        foreach (var _ in CoarseEdges(factor: factor, grid: grid, into: coarseEdges)) { yield return false; }
 
-            at[axis] = (i * factor[axis]);
-            at[u] = (j * factor[u]);
-            at[v] = (k * factor[v]);
+        // Emits the quads of the listed coarse edges from `start` to `end`.
+        void CoarseQuads(int start, int end) {
+            Span<int> ring = stackalloc int[4];
+            Span<int> at = stackalloc int[3];
+            Span<int> cell = stackalloc int[3];
 
-            var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
-            var first = grid.CoarseInside(x: (at[0] / factor.X), y: (at[1] / factor.Y), z: (at[2] / factor.Z));
+            for (var listed = start; (listed < end); listed++) {
+                var (axis, i, j, k) = CoarseEdge(cells: coarse, place: coarseEdges[listed]);
+                var u = ((axis + 1) % 3);
+                var v = ((axis + 2) % 3);
 
-            at[axis] = ((i + 1) * factor[axis]);
+                at[axis] = (i * factor[axis]);
+                at[u] = (j * factor[u]);
+                at[v] = (k * factor[v]);
 
-            var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
+                var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
+                var first = grid.CoarseInside(x: (at[0] / factor.X), y: (at[1] / factor.Y), z: (at[2] / factor.Z));
 
-            if (first == grid.CoarseInside(x: (at[0] / factor.X), y: (at[1] / factor.Y), z: (at[2] / factor.Z))) {
-                continue;
-            }
+                at[axis] = ((i + 1) * factor[axis]);
 
-            var complete = true;
+                var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
 
-            for (var corner = 0; (corner < 4); corner++) {
-                cell[axis] = i;
-                cell[u] = (j - (((corner == 0) || (corner == 3)) ? 1 : 0));
-                cell[v] = (k - ((corner < 2) ? 1 : 0));
-
-                if (grid.Refined(x: cell[0], y: cell[1], z: cell[2]) || !coarseCells.TryGetValue(key: CoarseIndex(x: cell[0], y: cell[1], z: cell[2]), value: out var whole)) {
-                    complete = false;
-                    break;
+                if (first == grid.CoarseInside(x: (at[0] / factor.X), y: (at[1] / factor.Y), z: (at[2] / factor.Z))) {
+                    continue;
                 }
 
-                var patch = PatchOfEdge[whole.Topology][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))];
+                var complete = true;
 
-                ring[corner] = ((patch < 0) ? -1 : (whole.Vertex + patch));
-                complete &= (ring[corner] >= 0);
-            }
+                for (var corner = 0; (corner < 4); corner++) {
+                    cell[axis] = i;
+                    cell[u] = (j - (((corner == 0) || (corner == 3)) ? 1 : 0));
+                    cell[v] = (k - ((corner < 2) ? 1 : 0));
 
-            if (complete) {
-                Emit(around: ring, axis: axis, firstCorner: firstCorner, firstInside: first, secondCorner: secondCorner);
+                    if (grid.Refined(x: cell[0], y: cell[1], z: cell[2]) || !coarseCells.TryGetValue(key: CoarseIndex(x: cell[0], y: cell[1], z: cell[2]), value: out var whole)) {
+                        complete = false;
+                        break;
+                    }
+
+                    var patch = PatchOfEdge[whole.Topology][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))];
+
+                    ring[corner] = ((patch < 0) ? -1 : (whole.Vertex + patch));
+                    complete &= (ring[corner] >= 0);
+                }
+
+                if (complete) {
+                    Emit(around: ring, axis: axis, firstCorner: firstCorner, firstInside: first, secondCorner: secondCorner);
+                }
             }
         }
 
-        // The fine edges a refined cell touches: every sign-changing edge of a crossed fine cell, once, in ascending key
-        // order.
-        foreach (var crossingKey in grid.CrossingKeys) {
-            if ((crossingKey & 1L) != 0) { continue; }
-            var axis = (int)((crossingKey >> 1) % 3);
-            var u = (axis + 1) % 3;
-            var v = (axis + 2) % 3;
-            (at[0], at[1], at[2]) = grid.Coordinates(crossingKey / 6);
+        for (var start = 0; (start < coarseEdges.Length); start += ResumeItems) {
+            CoarseQuads(end: Math.Min(val1: coarseEdges.Length, val2: (start + ResumeItems)), start: start);
+            yield return false;
+        }
 
-            if ((at[u] < 1) || (at[u] >= cells[u]) || (at[v] < 1) || (at[v] >= cells[v])) {
-                continue;
-            }
+        // Emits the quads of the crossing edges from `start` to `end` that a refined cell touches: every sign-changing edge
+        // of a crossed fine cell, once, in ascending key order.
+        void FineQuads(int start, int end) {
+            var crossingKeys = grid.CrossingKeys;
+            Span<int> ring = stackalloc int[4];
+            Span<int> at = stackalloc int[3];
+            Span<int> cell = stackalloc int[3];
+            Span<int> home = stackalloc int[3];
 
-            var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
-            var first = grid.Inside(corner: firstCorner);
-            var firstValue = grid.Value(x: at[0], y: at[1], z: at[2]);
+            for (var listed = start; (listed < end); listed++) {
+                var crossingKey = crossingKeys[listed];
 
-            at[axis]++;
+                if ((crossingKey & 1L) != 0) { continue; }
+                var axis = (int)((crossingKey >> 1) % 3);
+                var u = (axis + 1) % 3;
+                var v = (axis + 2) % 3;
+                (at[0], at[1], at[2]) = grid.Coordinates(crossingKey / 6);
 
-            var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
-            var secondValue = grid.Value(x: at[0], y: at[1], z: at[2]);
-
-            at[axis]--;
-
-            if (first == grid.Inside(corner: secondCorner)) {
-                continue;
-            }
-
-            var complete = true;
-            // On an unsplit axis a coarse crossing also has a unit edge key. Only a refined ring member gives
-            // this pass ownership of that crossing. The coarse pass owns rings made entirely of whole cells.
-            var touchesRefined = false;
-
-            for (var corner = 0; (corner < 4); corner++) {
-                cell[axis] = at[axis];
-                cell[u] = (at[u] - (((corner == 0) || (corner == 3)) ? 1 : 0));
-                cell[v] = (at[v] - ((corner < 2) ? 1 : 0));
-                home[0] = (cell[0] / factor.X);
-                home[1] = (cell[1] / factor.Y);
-                home[2] = (cell[2] / factor.Z);
-
-                var vertex = -1;
-
-                if (grid.Refined(x: home[0], y: home[1], z: home[2])) {
-                    touchesRefined = true;
-                    var key = FineKey(x: cell[0], y: cell[1], z: cell[2]);
-
-                    if (fineCells.TryGetValue(key: key, value: out var fine)) {
-                        var patch = PatchOfEdge[fine.Topology][EdgeIndex(axis: axis, u: (at[u] - cell[u]), v: (at[v] - cell[v]))];
-
-                        vertex = ((patch < 0) ? -1 : (fine.Vertex + patch));
-                    }
-                } else if (coarseCells.TryGetValue(key: CoarseIndex(x: home[0], y: home[1], z: home[2]), value: out var whole)) {
-                    var lu = (at[u] - (home[u] * factor[u]));
-                    var lv = (at[v] - (home[v] * factor[v]));
-                    var onU = ((lu == 0) || (lu == factor[u]));
-                    var onV = ((lv == 0) || (lv == factor[v]));
-                    var patch = -1;
-
-                    if (onU && onV) {
-                        patch = PatchOfEdge[whole.Topology][EdgeIndex(axis: axis, u: (lu / factor[u]), v: (lv / factor[v]))];
-                    }
-                    if (patch < 0) {
-                        var t = ((firstValue == secondValue) ? 0.5 : Math.Clamp(max: 1.0, min: 0.0, value: (firstValue / (firstValue - secondValue))));
-
-                        patch = NearestPatch(
-                            cx: home[0],
-                            cy: home[1],
-                            cz: home[2],
-                            faceAxis: (onU ? u : (onV ? v : -1)),
-                            faceSide: (onU ? (lu / factor[u]) : (onV ? (lv / factor[v]) : 0)),
-                            topology: whole.Topology,
-                            px: (at[0] + ((axis == 0) ? t : 0.0)),
-                            py: (at[1] + ((axis == 1) ? t : 0.0)),
-                            pz: (at[2] + ((axis == 2) ? t : 0.0))
-                        );
-                    }
-
-                    vertex = ((patch < 0) ? -1 : (whole.Vertex + patch));
+                if ((at[u] < 1) || (at[u] >= cells[u]) || (at[v] < 1) || (at[v] >= cells[v])) {
+                    continue;
                 }
 
-                ring[corner] = vertex;
-                complete &= (vertex >= 0);
-            }
+                var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
+                var first = grid.Inside(corner: firstCorner);
+                var firstValue = grid.Value(x: at[0], y: at[1], z: at[2]);
 
-            if (complete && touchesRefined) {
-                Emit(around: ring, axis: axis, firstCorner: firstCorner, firstInside: first, secondCorner: secondCorner);
+                at[axis]++;
+
+                var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
+                var secondValue = grid.Value(x: at[0], y: at[1], z: at[2]);
+
+                at[axis]--;
+
+                if (first == grid.Inside(corner: secondCorner)) {
+                    continue;
+                }
+
+                var complete = true;
+                // On an unsplit axis a coarse crossing also has a unit edge key. Only a refined ring member gives
+                // this pass ownership of that crossing. The coarse pass owns rings made entirely of whole cells.
+                var touchesRefined = false;
+
+                for (var corner = 0; (corner < 4); corner++) {
+                    cell[axis] = at[axis];
+                    cell[u] = (at[u] - (((corner == 0) || (corner == 3)) ? 1 : 0));
+                    cell[v] = (at[v] - ((corner < 2) ? 1 : 0));
+                    home[0] = (cell[0] / factor.X);
+                    home[1] = (cell[1] / factor.Y);
+                    home[2] = (cell[2] / factor.Z);
+
+                    var vertex = -1;
+
+                    if (grid.Refined(x: home[0], y: home[1], z: home[2])) {
+                        touchesRefined = true;
+                        var key = FineKey(x: cell[0], y: cell[1], z: cell[2]);
+
+                        if (fineCells.TryGetValue(key: key, value: out var fine)) {
+                            var patch = PatchOfEdge[fine.Topology][EdgeIndex(axis: axis, u: (at[u] - cell[u]), v: (at[v] - cell[v]))];
+
+                            vertex = ((patch < 0) ? -1 : (fine.Vertex + patch));
+                        }
+                    } else if (coarseCells.TryGetValue(key: CoarseIndex(x: home[0], y: home[1], z: home[2]), value: out var whole)) {
+                        var lu = (at[u] - (home[u] * factor[u]));
+                        var lv = (at[v] - (home[v] * factor[v]));
+                        var onU = ((lu == 0) || (lu == factor[u]));
+                        var onV = ((lv == 0) || (lv == factor[v]));
+                        var patch = -1;
+
+                        if (onU && onV) {
+                            patch = PatchOfEdge[whole.Topology][EdgeIndex(axis: axis, u: (lu / factor[u]), v: (lv / factor[v]))];
+                        }
+                        if (patch < 0) {
+                            var t = ((firstValue == secondValue) ? 0.5 : Math.Clamp(max: 1.0, min: 0.0, value: (firstValue / (firstValue - secondValue))));
+
+                            patch = NearestPatch(
+                                cx: home[0],
+                                cy: home[1],
+                                cz: home[2],
+                                faceAxis: (onU ? u : (onV ? v : -1)),
+                                faceSide: (onU ? (lu / factor[u]) : (onV ? (lv / factor[v]) : 0)),
+                                topology: whole.Topology,
+                                px: (at[0] + ((axis == 0) ? t : 0.0)),
+                                py: (at[1] + ((axis == 1) ? t : 0.0)),
+                                pz: (at[2] + ((axis == 2) ? t : 0.0))
+                            );
+                        }
+
+                        vertex = ((patch < 0) ? -1 : (whole.Vertex + patch));
+                    }
+
+                    ring[corner] = vertex;
+                    complete &= (vertex >= 0);
+                }
+
+                if (complete && touchesRefined) {
+                    Emit(around: ring, axis: axis, firstCorner: firstCorner, firstInside: first, secondCorner: secondCorner);
+                }
             }
+        }
+
+        var keyCount = grid.CrossingKeys.Length;
+
+        for (var start = 0; (start < keyCount); start += ResumeItems) {
+            FineQuads(end: Math.Min(val1: keyCount, val2: (start + ResumeItems)), start: start);
+            yield return false;
         }
 
         // A piece whose merged vertex the settle had to return holds what one vertex cannot: the merge runs again with
         // those pieces split at their creases (SplitAtCreases).
-        var surface = Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, returned: out var returned, unheld: null, helpersIdle: helpersIdle);
-        using var held = returned;
+        var unsplit = new MergeOutcome();
 
-        if (returned is null) { return surface; }
+        foreach (var _ in Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, outcome: unsplit, unheld: null, helpersIdle: helpersIdle)) { yield return false; }
 
-        var split = Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, returned: out _, unheld: returned, helpersIdle: helpersIdle);
-        var (open, nonManifold) = SideDefects(split.Quads.Span, grid.Allocator, grid.Workspace);
+        using var held = unsplit.Returned;
 
-        if ((open == 0) && (nonManifold == 0)) { return split; }
+        if (held is null) {
+            extracted.Value = unsplit.Surface;
+            yield break;
+        }
+
+        var split = new MergeOutcome();
+
+        foreach (var _ in Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, outcome: split, unheld: held, helpersIdle: helpersIdle)) { yield return false; }
+        // The split merge's own returned pieces would only matter to a third merge, which none runs.
+        split.Returned?.Dispose();
+
+        var defects = new StrongBox<(int Open, int NonManifold)>();
+
+        foreach (var _ in SideDefects(allocator: grid.Allocator, defects: defects, observer: grid.Workspace, quads: split.Surface!.Quads)) { yield return false; }
+
+        var (open, nonManifold) = defects.Value;
+
+        if ((open == 0) && (nonManifold == 0)) {
+            extracted.Value = split.Surface;
+            yield break;
+        }
 
         // Splitting the ring's merged pieces along creases changes which fine quads survive. Two boundary runs can now
         // map onto the same pair of piece vertices. Keep the settled unsplit contour if the
         // crease retry worsens either kind of incidence. The same-resolution topology is decided before either merge.
-        var (oldOpen, oldNonManifold) = SideDefects(surface.Quads.Span, grid.Allocator, grid.Workspace);
+        foreach (var _ in SideDefects(allocator: grid.Allocator, defects: defects, observer: grid.Workspace, quads: unsplit.Surface!.Quads)) { yield return false; }
 
-        return ((open <= oldOpen) && (nonManifold <= oldNonManifold)) ? split : surface;
+        var (oldOpen, oldNonManifold) = defects.Value;
+
+        extracted.Value = (((open <= oldOpen) && (nonManifold <= oldNonManifold)) ? split.Surface : unsplit.Surface);
     }
 
-    // Count only the polygon sides. Triangulation chooses its diagonals after the merge.
-    private static (int Open, int NonManifold) SideDefects(ReadOnlySpan<int> quads, IAllocator? allocator, IAllocationObserver? observer) {
+    // What a merge leaves once its steps end (Merge): the merged surface, and the pieces whose merged vertex its settle
+    // returned, flagged by their roots, or null where it returned none, which the caller disposes.
+    private sealed class MergeOutcome {
+        public SdfSurface? Surface { get; set; }
+        public OwnedBuffer<bool>? Returned { get; set; }
+    }
+
+    // Counts a surface's open and non-manifold polygon sides into `defects`, a few thousand quads a step. Count only the
+    // polygon sides. Triangulation chooses its diagonals after the merge.
+    private static IEnumerable<bool> SideDefects(Memory<int> quads, IAllocator? allocator, IAllocationObserver? observer, StrongBox<(int Open, int NonManifold)> defects) {
         using var sides = new OwnedLongMap<byte>(allocator, observer, capacity: (quads.Length / 2));
         var (open, nonManifold) = (0, 0);
 
-        for (var at = 0; (at < quads.Length); at += 4) {
-            for (var corner = 0; (corner < 4); corner++) {
-                var a = quads[at + corner];
-                var b = quads[at + ((corner + 1) & 3)];
+        void Count(int start, int end) {
+            var span = quads.Span;
 
-                if (a == b) { continue; }
-                var side = PackedIntPair.PackUnordered(a: a, b: b);
+            for (var at = start; (at < end); at += 4) {
+                for (var corner = 0; (corner < 4); corner++) {
+                    var a = span[at + corner];
+                    var b = span[at + ((corner + 1) & 3)];
 
-                if (!sides.TryGetValue(key: side, value: out var incidence)) {
-                    sides.Add(key: side, value: 1);
-                    open++;
-                } else if (incidence == 1) {
-                    sides.Set(key: side, value: 2);
-                    open--;
-                } else if (incidence == 2) {
-                    sides.Set(key: side, value: 3);
-                    nonManifold++;
+                    if (a == b) { continue; }
+                    var side = PackedIntPair.PackUnordered(a: a, b: b);
+
+                    if (!sides.TryGetValue(key: side, value: out var incidence)) {
+                        sides.Add(key: side, value: 1);
+                        open++;
+                    } else if (incidence == 1) {
+                        sides.Set(key: side, value: 2);
+                        open--;
+                    } else if (incidence == 2) {
+                        sides.Set(key: side, value: 3);
+                        nonManifold++;
+                    }
                 }
             }
         }
 
-        return (open, nonManifold);
+        for (var start = 0; (start < quads.Length); start += (4 * ResumeItems)) {
+            Count(end: Math.Min(val1: quads.Length, val2: (start + (4 * ResumeItems))), start: start);
+            yield return false;
+        }
+        defects.Value = (open, nonManifold);
     }
 
     // A cell ExtractRefined's numbering pass met: its topology (TopologyAt), the block its vertices merge into (OwnerOf) or
     // -1, its low corner in fine lattice coordinates, its fine cells a side, and its first vertex; it holds one vertex a
     // patch of its topology.
     private readonly record struct VertexCell(ushort Topology, int Owner, int X, int Y, int Z, SdfLatticeAxes Stride, int First);
-    // Places the vertices ExtractRefined numbered, a run of cells a partition, on as many threads as the caller's
-    // helpersIdle allows.
+    // Places the vertices ExtractRefined numbered, a chunk of cells a fork (Place), a run of the chunk's cells a partition,
+    // on as many threads as the caller's helpersIdle allows; the steps place one chunk each.
     //
     // Invariant: the lists are those placing every vertex one after another in vertex order makes, whichever thread places
-    // which run. Each vertex's place reads only the lattice, which no partition writes, and its own cell. A partition writes
-    // only its own vertices' slots of the per-vertex lists, sized before the fork, and keeps the tangent planes its merged
-    // vertices record and the creases its vertices hand off in lists of its own; the runs are contiguous in vertex order,
-    // so joining those lists in partition order, each vertex's plane offsets moved by the planes of the runs before it,
-    // gives the serial order. Place itself is the one door, so no caller writes the shared lists from a partition.
-    private sealed class VertexPlacement<TLattice> : IJobPartitions where TLattice : ISdfContourLattice {
-        // The fewest cells a partition places, so a small lattice runs as one.
-        private const int LeastRun = 256;
+    // which run and wherever the chunks are cut. Each vertex's place reads only the lattice, which no partition writes,
+    // and its own cell. A partition writes only its own vertices' slots of the per-vertex lists, sized before the first
+    // fork, and keeps the tangent planes its merged vertices record and the creases its vertices hand off in lists of its
+    // own; the runs are contiguous in vertex order, and the chunks follow one another in it, so joining those lists after
+    // each fork in partition order, each vertex's plane offsets moved by the planes of the runs before it, gives the serial
+    // order. Place itself is the one door, so no caller writes the shared lists from a partition.
+    private sealed class VertexPlacement<TLattice> : IJobPartitions, IDisposable where TLattice : ISdfContourLattice {
+        // The cells one fork places, so the steps placing them stop between forks: about a millisecond or two of placing
+        // on the caller alone. The fewest cells a partition places, so a chunk forks about sixteen partitions and a small
+        // lattice runs as one.
+        public const int Chunk = 1024;
+        private const int LeastRun = 64;
 
         private readonly TLattice m_grid;
         private readonly OwnedBuffer<VertexCell> m_cells;
-        private readonly int m_run;
+        private readonly int m_vertices;
         private readonly OwnedBuffer<double> m_positions, m_normals, m_anchors, m_patches;
         private readonly OwnedBuffer<int> m_owners, m_planeStarts, m_planeEnds;
         private readonly OwnedBuffer<bool> m_features, m_solveds;
         private readonly OwnedBuffer<sbyte> m_besides;
+        private readonly OwnedBuffer<double> m_planeData;
+        private readonly OwnedBuffer<(int Vertex, double X, double Y, double Z)> m_handoffList;
+        // Per partition of a fork, its planes and hand-offs, emptied as each fork's are joined and kept for the next.
         private readonly OwnedBuffer<double>?[] m_planes;
         private readonly OwnedBuffer<(int Vertex, double X, double Y, double Z)>?[] m_handoffs;
+        // The fork running: its first cell, one past its last, and the cells a partition places.
+        private int m_first;
+        private int m_end;
+        private int m_run;
 
-        private VertexPlacement(TLattice grid, OwnedBuffer<VertexCell> cells, int run, int partitions, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<int> owners, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<sbyte> besides) {
-            (m_grid, m_cells, m_run) = (grid, cells, run);
-            (m_positions, m_normals, m_anchors, m_patches) = (positions, normals, anchors, patches);
-            (m_owners, m_planeStarts, m_planeEnds, m_features, m_solveds, m_besides) = (owners, planeStarts, planeEnds, features, solveds, besides);
-            m_planes = new OwnedBuffer<double>?[partitions];
-            m_handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>?[partitions];
-        }
-
-        // Places `vertices` vertices of `cells` into the per-vertex lists, which it sizes, and appends their tangent planes
-        // to planeData and their handoffs to handoffs, both empty before.
-        public static void Place(TLattice grid, OwnedBuffer<VertexCell> cells, int vertices, Func<bool>? helpersIdle, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<int> owners, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<sbyte> besides, OwnedBuffer<double> planeData, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs) {
+        // Places `vertices` vertices of `cells`, a fork a chunk (Place), into the per-vertex lists, which it sizes here, and
+        // appends their tangent planes to planeData and their handoffs to handoffs, both empty before.
+        public VertexPlacement(TLattice grid, OwnedBuffer<VertexCell> cells, int vertices, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<int> owners, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<sbyte> besides, OwnedBuffer<double> planeData, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs) {
             foreach (var list in (ReadOnlySpan<OwnedBuffer<double>>)[positions, normals, anchors, patches]) { list.Resize(clear: false, length: (3 * vertices), preserve: false); }
             foreach (var list in (ReadOnlySpan<OwnedBuffer<int>>)[owners, planeStarts, planeEnds]) { list.Resize(clear: false, length: vertices, preserve: false); }
             features.Resize(clear: false, length: vertices, preserve: false);
             solveds.Resize(clear: false, length: vertices, preserve: false);
             besides.Resize(clear: false, length: vertices, preserve: false);
 
-            var (partitions, run) = PoolFork.Runs(count: cells.Length, least: LeastRun);
-            var placement = new VertexPlacement<TLattice>(anchors: anchors, besides: besides, cells: cells, features: features, grid: grid, normals: normals, owners: owners, partitions: partitions, patches: patches, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, run: run, solveds: solveds);
+            (m_grid, m_cells, m_vertices) = (grid, cells, vertices);
+            (m_positions, m_normals, m_anchors, m_patches) = (positions, normals, anchors, patches);
+            (m_owners, m_planeStarts, m_planeEnds, m_features, m_solveds, m_besides) = (owners, planeStarts, planeEnds, features, solveds, besides);
+            (m_planeData, m_handoffList) = (planeData, handoffs);
 
-            try {
-                PoolFork.Run(body: placement, helpers: PoolFork.Helpers(idle: helpersIdle, partitions: partitions), partitions: partitions);
-                for (var partition = 0; (partition < partitions); partition++) {
-                    var shift = planeData.Length;
-                    var (start, end) = placement.Vertices(partition: partition, vertices: vertices);
+            // A fork's partitions each hold at least LeastRun cells of at most Chunk.
+            var partitions = Chunk.CeilingDivide(divisor: LeastRun);
 
-                    for (var vertex = start; ((shift > 0) && (vertex < end)); vertex++) {
-                        if (planeStarts[vertex] >= 0) { planeStarts[vertex] += shift; }
-                        planeEnds[vertex] += shift;
-                    }
-                    planeData.AddRange(items: placement.m_planes[partition]!.GetSpan());
-                    handoffs.AddRange(items: placement.m_handoffs[partition]!.GetSpan());
+            m_planes = new OwnedBuffer<double>?[partitions];
+            m_handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>?[partitions];
+        }
+
+        // Places the cells from `first` to `end`, at most Chunk of them, as one fork, and joins their planes and hand-offs
+        // to the lists, in vertex order.
+        public void Place(int first, int end, Func<bool>? helpersIdle) {
+            var (partitions, run) = PoolFork.Runs(count: (end - first), least: LeastRun);
+
+            (m_first, m_end, m_run) = (first, end, run);
+            PoolFork.Run(body: this, helpers: PoolFork.Helpers(idle: helpersIdle, partitions: partitions), partitions: partitions);
+            for (var partition = 0; (partition < partitions); partition++) {
+                var shift = m_planeData.Length;
+                var (start, stop) = Vertices(partition: partition);
+                var (planes, handoffs) = (m_planes[partition]!, m_handoffs[partition]!);
+
+                for (var vertex = start; ((shift > 0) && (vertex < stop)); vertex++) {
+                    if (m_planeStarts[vertex] >= 0) { m_planeStarts[vertex] += shift; }
+                    m_planeEnds[vertex] += shift;
                 }
-            } finally {
-                foreach (var list in placement.m_planes) { list?.Dispose(); }
-                foreach (var list in placement.m_handoffs) { list?.Dispose(); }
+                m_planeData.AddRange(items: planes.GetSpan());
+                m_handoffList.AddRange(items: handoffs.GetSpan());
+                planes.Clear();
+                handoffs.Clear();
             }
         }
 
-        // The vertices a partition places, from its first cell's first vertex to the next partition's.
-        private (int Start, int End) Vertices(int partition, int vertices) {
-            var first = (partition * m_run);
-            var next = (first + m_run);
+        public void Dispose() {
+            foreach (var list in m_planes) { list?.Dispose(); }
+            foreach (var list in m_handoffs) { list?.Dispose(); }
+        }
 
-            return (m_cells[first].First, ((next < m_cells.Length) ? m_cells[next].First : vertices));
+        // The vertices a partition of the running fork places, from its first cell's first vertex to the next partition's.
+        private (int Start, int End) Vertices(int partition) {
+            var first = (m_first + (partition * m_run));
+            var next = Math.Min(val1: m_end, val2: (first + m_run));
+
+            return (m_cells[first].First, ((next < m_cells.Length) ? m_cells[next].First : m_vertices));
         }
 
         public void Run(int partition) {
             var grid = m_grid;
-            var planes = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
-            var handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace);
-            var end = Math.Min(val1: m_cells.Length, val2: ((partition + 1) * m_run));
+            var planes = (m_planes[partition] ??= new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace));
+            var handoffs = (m_handoffs[partition] ??= new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace));
+            var end = Math.Min(val1: m_end, val2: (m_first + ((partition + 1) * m_run)));
 
-            m_planes[partition] = planes;
-            m_handoffs[partition] = handoffs;
-            for (var at = (partition * m_run); (at < end); at++) {
+            for (var at = (m_first + (partition * m_run)); (at < end); at++) {
                 var (topology, owner, x, y, z, stride, first) = m_cells[at];
                 var mask = (topology & 0xFF);
                 var patchOfEdge = PatchOfEdge[topology];
@@ -1026,14 +1173,15 @@ internal static class SdfDualContouring {
     // piece when a quad joins them.
     // A vertex's planes are planeData[planeStarts[v]..planeEnds[v]], or none where planeStarts[v] is negative. The pieces
     // `unheld` flags by their roots (fine vertex indices) split at their creases first (SplitAtCreases), which gives
-    // their fine vertices new owners in `owners`; `returned` flags, the same way, every piece whose merged vertex the
-    // settle returned, or is null where it returned none. Both are native flags a fine vertex each, and the caller
-    // disposes `returned`.
-    private static SdfSurface Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<long> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, OwnedBuffer<bool>? unheld, out OwnedBuffer<bool>? returned, Func<bool>? helpersIdle) where TLattice : ISdfRefinedContourLattice {
+    // their fine vertices new owners in `owners`; the outcome's Returned flags, the same way, every piece whose merged
+    // vertex the settle returned, or is null where it returned none. Both are native flags a fine vertex each, and the
+    // caller disposes Returned. The merge runs as steps, yielding every few thousand vertices or quads of each serial
+    // pass and between the forks that place a few hundred pieces each, and leaves its surface in `outcome` once it ends.
+    private static IEnumerable<bool> Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<long> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, OwnedBuffer<bool>? unheld, MergeOutcome outcome, Func<bool>? helpersIdle) where TLattice : ISdfRefinedContourLattice {
         var vertexCount = owners.Length;
         using var faces = new CreaseFaces(allocator: grid.Allocator, owners: owners, workspace: grid.Workspace);
 
-        SplitAtCreases(block: block, faces: faces, grid: grid, owners: owners, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, quads: quads, unheld: unheld);
+        foreach (var _ in SplitAtCreases(block: block, faces: faces, grid: grid, owners: owners, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, quads: quads, unheld: unheld)) { yield return false; }
 
         if (faces.Count > 0) {
             var whole = block;
@@ -1041,7 +1189,9 @@ internal static class SdfDualContouring {
             block = owner => whole(faces.BlockOf(owner: owner));
         }
 
-        using var pieceSets = Pieces(owners: owners, quads: quads, workspace: grid.Workspace);
+        using var pieceSets = new DisjointSet(count: vertexCount, owner: grid.Workspace);
+
+        foreach (var _ in Pieces(owners: owners, quads: quads, sets: pieceSets)) { yield return false; }
 
         int Root(int vertex) => pieceSets.Find(element: vertex);
 
@@ -1049,8 +1199,13 @@ internal static class SdfDualContouring {
         // filled in place, rather than grown as lists and copied.
         var mergedCount = 0;
 
-        for (var vertex = 0; (vertex < vertexCount); vertex++) {
-            if ((owners[vertex] < 0) || (Root(vertex: vertex) == vertex)) { mergedCount++; }
+        for (var start = 0; (start < vertexCount); start += ResumeItems) {
+            var end = Math.Min(val1: vertexCount, val2: (start + ResumeItems));
+
+            for (var vertex = start; (vertex < end); vertex++) {
+                if ((owners[vertex] < 0) || (Root(vertex: vertex) == vertex)) { mergedCount++; }
+            }
+            yield return false;
         }
 
         using var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace);
@@ -1072,69 +1227,98 @@ internal static class SdfDualContouring {
 
         remap.GetSpan().Fill(value: -1);
         pieces.GetSpan().Clear();
-        for (var vertex = 0; (vertex < vertexCount); vertex++) {
-            var root = ((owners[vertex] >= 0) ? Root(vertex: vertex) : vertex);
 
-            if (remap[root] < 0) {
-                remap[root] = merged;
-                for (var axis = 0; (axis < 3); axis++) {
-                    mergedPositions[((3 * merged) + axis)] = positions[((3 * root) + axis)];
-                    mergedNormals[((3 * merged) + axis)] = normals[((3 * root) + axis)];
-                    mergedAnchors[((3 * merged) + axis)] = anchors[((3 * root) + axis)];
-                    mergedPatches[((3 * merged) + axis)] = patches[((3 * root) + axis)];
+        // Gathers the fine vertices from `start` to `end` into their pieces, numbering each piece's merged vertex as it is
+        // first met.
+        void Gather(int start, int end) {
+            for (var vertex = start; (vertex < end); vertex++) {
+                var root = ((owners[vertex] >= 0) ? Root(vertex: vertex) : vertex);
+
+                if (remap[root] < 0) {
+                    remap[root] = merged;
+                    for (var axis = 0; (axis < 3); axis++) {
+                        mergedPositions[((3 * merged) + axis)] = positions[((3 * root) + axis)];
+                        mergedNormals[((3 * merged) + axis)] = normals[((3 * root) + axis)];
+                        mergedAnchors[((3 * merged) + axis)] = anchors[((3 * root) + axis)];
+                        mergedPatches[((3 * merged) + axis)] = patches[((3 * root) + axis)];
+                    }
+                    mergedFeatures.Span[merged] = ((owners[root] < 0) && features[root]);
+                    mergedSolved.Span[merged] = ((owners[root] < 0) && solveds[root]);
+                    mergedBesides.Span[merged] = ((owners[root] < 0) ? besides[root] : ((sbyte)0));
+                    merged++;
                 }
-                mergedFeatures.Span[merged] = ((owners[root] < 0) && features[root]);
-                mergedSolved.Span[merged] = ((owners[root] < 0) && solveds[root]);
-                mergedBesides.Span[merged] = ((owners[root] < 0) ? besides[root] : ((sbyte)0));
-                merged++;
-            }
-            remap[vertex] = remap[root];
-            if (owners[vertex] < 0) { continue; }
+                remap[vertex] = remap[root];
+                if (owners[vertex] < 0) { continue; }
 
-            ref var piece = ref pieces[remap[root]];
+                ref var piece = ref pieces[remap[root]];
 
-            piece.Root = root;
-            piece.Count++;
-            (piece.X, piece.Y, piece.Z) = ((piece.X + positions[(3 * vertex)]), (piece.Y + positions[((3 * vertex) + 1)]), (piece.Z + positions[((3 * vertex) + 2)]));
-            (piece.AnchorX, piece.AnchorY, piece.AnchorZ) = ((piece.AnchorX + anchors[(3 * vertex)]), (piece.AnchorY + anchors[((3 * vertex) + 1)]), (piece.AnchorZ + anchors[((3 * vertex) + 2)]));
-            (piece.PatchX, piece.PatchY, piece.PatchZ) = ((piece.PatchX + patches[(3 * vertex)]), (piece.PatchY + patches[((3 * vertex) + 1)]), (piece.PatchZ + patches[((3 * vertex) + 2)]));
-            (piece.NormalX, piece.NormalY, piece.NormalZ) = ((piece.NormalX + normals[(3 * vertex)]), (piece.NormalY + normals[((3 * vertex) + 1)]), (piece.NormalZ + normals[((3 * vertex) + 2)]));
-            piece.Feature |= features[vertex];
-            // The piece's fine crossings' tangent planes, for its feature point, gathered below in vertex order: a face
-            // a crease split off its piece keeps only that face's.
-            if (planeStarts[vertex] >= 0) {
-                piece.HasPlanes = true;
-                piece.PlaneEnd += faces.Keep(destination: [], owner: owners[vertex], planes: planeData.GetSpan()[planeStarts[vertex]..planeEnds[vertex]]);
+                piece.Root = root;
+                piece.Count++;
+                (piece.X, piece.Y, piece.Z) = ((piece.X + positions[(3 * vertex)]), (piece.Y + positions[((3 * vertex) + 1)]), (piece.Z + positions[((3 * vertex) + 2)]));
+                (piece.AnchorX, piece.AnchorY, piece.AnchorZ) = ((piece.AnchorX + anchors[(3 * vertex)]), (piece.AnchorY + anchors[((3 * vertex) + 1)]), (piece.AnchorZ + anchors[((3 * vertex) + 2)]));
+                (piece.PatchX, piece.PatchY, piece.PatchZ) = ((piece.PatchX + patches[(3 * vertex)]), (piece.PatchY + patches[((3 * vertex) + 1)]), (piece.PatchZ + patches[((3 * vertex) + 2)]));
+                (piece.NormalX, piece.NormalY, piece.NormalZ) = ((piece.NormalX + normals[(3 * vertex)]), (piece.NormalY + normals[((3 * vertex) + 1)]), (piece.NormalZ + normals[((3 * vertex) + 2)]));
+                piece.Feature |= features[vertex];
+                // The piece's fine crossings' tangent planes, for its feature point, gathered below in vertex order: a face
+                // a crease split off its piece keeps only that face's.
+                if (planeStarts[vertex] >= 0) {
+                    piece.HasPlanes = true;
+                    piece.PlaneEnd += faces.Keep(destination: [], owner: owners[vertex], planes: planeData.GetSpan()[planeStarts[vertex]..planeEnds[vertex]]);
+                }
             }
+        }
+
+        for (var start = 0; (start < vertexCount); start += ResumeItems) {
+            Gather(end: Math.Min(val1: vertexCount, val2: (start + ResumeItems)), start: start);
+            yield return false;
         }
 
         // Each piece's planes back to back, in its fine vertices' order: PlaneStart is where its run begins, and PlaneEnd
         // its end once the gather has filled it.
         var planeTotal = 0;
 
-        for (var index = 0; (index < merged); index++) {
-            ref var piece = ref pieces[index];
-            var count = piece.PlaneEnd;
+        void Lay(int start, int end) {
+            for (var index = start; (index < end); index++) {
+                ref var piece = ref pieces[index];
+                var count = piece.PlaneEnd;
 
-            piece.PlaneStart = piece.PlaneEnd = planeTotal;
-            planeTotal += count;
+                piece.PlaneStart = piece.PlaneEnd = planeTotal;
+                planeTotal += count;
+            }
+        }
+
+        for (var start = 0; (start < merged); start += ResumeItems) {
+            Lay(end: Math.Min(val1: merged, val2: (start + ResumeItems)), start: start);
+            yield return false;
         }
 
         var piecePlanes = scope.Buffer<double>(length: planeTotal);
 
-        for (var vertex = 0; (vertex < vertexCount); vertex++) {
-            if ((owners[vertex] < 0) || (planeStarts[vertex] < 0)) { continue; }
+        void GatherPlanes(int start, int end) {
+            for (var vertex = start; (vertex < end); vertex++) {
+                if ((owners[vertex] < 0) || (planeStarts[vertex] < 0)) { continue; }
 
-            ref var piece = ref pieces[remap[vertex]];
+                ref var piece = ref pieces[remap[vertex]];
 
-            piece.PlaneEnd += faces.Keep(destination: piecePlanes.GetSpan()[piece.PlaneEnd..], owner: owners[vertex], planes: planeData.GetSpan()[planeStarts[vertex]..planeEnds[vertex]]);
+                piece.PlaneEnd += faces.Keep(destination: piecePlanes.GetSpan()[piece.PlaneEnd..], owner: owners[vertex], planes: planeData.GetSpan()[planeStarts[vertex]..planeEnds[vertex]]);
+            }
+        }
+
+        for (var start = 0; (start < vertexCount); start += ResumeItems) {
+            GatherPlanes(end: Math.Min(val1: vertexCount, val2: (start + ResumeItems)), start: start);
+            yield return false;
         }
 
         // A scratch for a piece's planes in its block's unit coordinates (MergedFeature), 4 values per crossing, sized for
         // the longest piece.
         var longestRun = 0;
 
-        for (var index = 0; (index < merged); index++) { longestRun = Math.Max(val1: longestRun, val2: (pieces[index].PlaneEnd - pieces[index].PlaneStart)); }
+        for (var start = 0; (start < merged); start += ResumeItems) {
+            var end = Math.Min(val1: merged, val2: (start + ResumeItems));
+
+            for (var index = start; (index < end); index++) { longestRun = Math.Max(val1: longestRun, val2: (pieces[index].PlaneEnd - pieces[index].PlaneStart)); }
+            yield return false;
+        }
 
         var localLength = (4 * (longestRun / PlaneStride));
         using var mergedHandoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, capacity: handoffs.Length, observer: grid.Workspace);
@@ -1142,30 +1326,45 @@ internal static class SdfDualContouring {
         var (unitX, unitY, unitZ) = grid.World(x: 1.0, y: 1.0, z: 1.0);
         var unit = (X: (unitX - origin.X), Y: (unitY - origin.Y), Z: (unitZ - origin.Z));
 
-        foreach (var (vertex, x, y, z) in handoffs.GetSpan()) {
+        for (var at = 0; (at < handoffs.Length); at++) {
+            var (vertex, x, y, z) = handoffs[at];
+
             mergedHandoffs.Add(item: (remap[vertex], x, y, z));
         }
 
         // Invariant: the merged lists are those placing every piece one after another in merged order makes, whichever
-        // thread places which run. A piece's place reads only the lattice, the pieces and the fine lists, none of which a
-        // partition writes, and writes only its own merged slots; the creases pieces hand off are kept per partition and
-        // joined in partition order, which is merged order since each partition holds a contiguous run.
-        var (partitions, _) = PoolFork.Runs(count: merged, least: LeastPieceRun);
-        var pieceHandoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>?[partitions];
+        // thread places which run and wherever the chunks are cut. A piece's place reads only the lattice, the pieces and
+        // the fine lists, none of which a partition writes, and writes only its own merged slots; the creases pieces hand
+        // off are kept per partition and joined after each chunk in partition order, which is merged order since each
+        // partition holds a contiguous run of a chunk and the chunks follow one another. Each partition's lists stay its
+        // own from chunk to chunk: emptied once joined, and its scratch overwritten before a piece reads it.
+        var pieceHandoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>?[PieceChunk.CeilingDivide(divisor: LeastPieceRun)];
+        var pieceScratch = new OwnedBuffer<double>?[pieceHandoffs.Length];
 
         try {
-            _ = PoolFork.RunRanges(count: merged, least: LeastPieceRun, idle: helpersIdle, body: (partition, start, end) => {
-                var kept = pieceHandoffs[partition] = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace);
-                using var localPlanes = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
+            var placing = new SdfChunkedFork(body: (partition, start, end) => {
+                var kept = (pieceHandoffs[partition] ??= new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace));
+                var localPlanes = (pieceScratch[partition] ??= OwnedBuffer<double>.OfLength(allocator: grid.Allocator, clear: false, length: localLength, observer: grid.Workspace));
 
-                localPlanes.Resize(clear: false, length: localLength, preserve: false);
                 for (var index = start; (index < end); index++) {
                     MergePiece(index: index, kept: kept, localPlanes: localPlanes.GetSpan());
                 }
             });
-            foreach (var kept in pieceHandoffs) { mergedHandoffs.AddRange(items: kept!.GetSpan()); }
+
+            for (var start = 0; (start < merged); start += PieceChunk) {
+                var partitions = placing.Run(end: Math.Min(val1: merged, val2: (start + PieceChunk)), helpersIdle: helpersIdle, least: LeastPieceRun, start: start);
+
+                for (var partition = 0; (partition < partitions); partition++) {
+                    var kept = pieceHandoffs[partition]!;
+
+                    mergedHandoffs.AddRange(items: kept.GetSpan());
+                    kept.Clear();
+                }
+                yield return false;
+            }
         } finally {
             foreach (var kept in pieceHandoffs) { kept?.Dispose(); }
+            foreach (var scratch in pieceScratch) { scratch?.Dispose(); }
         }
 
         // Places one merged piece's vertex, and keeps the crease it hands off.
@@ -1257,11 +1456,20 @@ internal static class SdfDualContouring {
             return (((count < 3) || ((count == 4) && ((distinct[0] == distinct[2]) || (distinct[1] == distinct[3])))) ? 0 : count);
         }
 
-        Span<int> distinct = stackalloc int[4];
         var keptQuads = 0;
 
-        for (var quad = 0; (quad < quadCorners.Length); quad++) {
-            if (Collapse(quad: quad, distinct: distinct) > 0) { keptQuads++; }
+        // Counts the quads from `start` to `end` that keep three vertices or more.
+        void CountKept(int start, int end) {
+            Span<int> distinct = stackalloc int[4];
+
+            for (var quad = start; (quad < end); quad++) {
+                if (Collapse(quad: quad, distinct: distinct) > 0) { keptQuads++; }
+            }
+        }
+
+        for (var start = 0; (start < quadCorners.Length); start += ResumeItems) {
+            CountKept(end: Math.Min(val1: quadCorners.Length, val2: (start + ResumeItems)), start: start);
+            yield return false;
         }
 
         var mergedQuads = RentedScope.Allocate<int>(products, 4 * keptQuads);
@@ -1269,56 +1477,86 @@ internal static class SdfDualContouring {
         var mergedAxes = RentedScope.Allocate<sbyte>(products, keptQuads);
 
         keptQuads = 0;
-        for (var quad = 0; (quad < quadCorners.Length); quad++) {
-            var count = Collapse(quad: quad, distinct: distinct);
 
-            if (count == 0) { continue; }
-            mergedQuads.Span[(4 * keptQuads)] = distinct[0];
-            mergedQuads.Span[((4 * keptQuads) + 1)] = distinct[1];
-            mergedQuads.Span[((4 * keptQuads) + 2)] = distinct[2];
-            mergedQuads.Span[((4 * keptQuads) + 3)] = distinct[((count == 4) ? 3 : 2)];
-            mergedCorners.Span[keptQuads] = quadCorners[quad];
-            mergedAxes.Span[keptQuads] = quadAxes[quad];
-            keptQuads++;
+        // Lists the merged quads of the quads from `start` to `end` that keep three vertices or more.
+        void ListKept(int start, int end) {
+            Span<int> distinct = stackalloc int[4];
+
+            for (var quad = start; (quad < end); quad++) {
+                var count = Collapse(quad: quad, distinct: distinct);
+
+                if (count == 0) { continue; }
+                mergedQuads.Span[(4 * keptQuads)] = distinct[0];
+                mergedQuads.Span[((4 * keptQuads) + 1)] = distinct[1];
+                mergedQuads.Span[((4 * keptQuads) + 2)] = distinct[2];
+                mergedQuads.Span[((4 * keptQuads) + 3)] = distinct[((count == 4) ? 3 : 2)];
+                mergedCorners.Span[keptQuads] = quadCorners[quad];
+                mergedAxes.Span[keptQuads] = quadAxes[quad];
+                keptQuads++;
+            }
+        }
+
+        for (var start = 0; (start < quadCorners.Length); start += ResumeItems) {
+            ListKept(end: Math.Min(val1: quadCorners.Length, val2: (start + ResumeItems)), start: start);
+            yield return false;
         }
 
         using var settled = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
 
         // A merged vertex can average several surface normals. Its patch's lattice directions still apply.
-        Settle(allocator: grid.Allocator, anchors: mergedAnchors.GetSpan(), axes: mergedAxes, besides: mergedBesides.Span, features: mergedFeatures.Span, helpersIdle: helpersIdle, normals: null, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved.Span, workspace: grid.Workspace);
-        returned = null;
-        foreach (var vertex in settled.GetSpan()) {
+        foreach (var _ in Settle(allocator: grid.Allocator, anchors: mergedAnchors.Memory, axes: mergedAxes, besides: mergedBesides, features: mergedFeatures, helpersIdle: helpersIdle, normals: null, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved, workspace: grid.Workspace)) { yield return false; }
+
+        var narrowedNormals = Narrowed(products: products, values: mergedNormals.GetSpan());
+
+        yield return false;
+
+        var narrowedPatches = Narrowed(products: products, values: mergedPatches.GetSpan());
+
+        yield return false;
+
+        var narrowedPositions = Narrowed(products: products, values: mergedPositions.GetSpan());
+        // The returned pieces are flagged last, past every resume point, so the flags reach the outcome, whose caller
+        // disposes them, in the step that makes them.
+        OwnedBuffer<bool>? returned = null;
+
+        for (var at = 0; (at < settled.Length); at++) {
+            var vertex = settled[at];
+
             if (pieces[vertex].Count > 1) { (returned ??= OwnedBuffer<bool>.OfLength(allocator: grid.Allocator, clear: true, length: vertexCount, observer: grid.Workspace))[pieces[vertex].Root] = true; }
         }
 
-        return new SdfSurface {
+        outcome.Returned = returned;
+        outcome.Surface = new SdfSurface {
             Features = mergedFeatures,
             Beside = mergedBesides,
             Solved = mergedSolved,
-            Normals = Narrowed(products: products, values: mergedNormals.GetSpan()),
-            Patches = Narrowed(products: products, values: mergedPatches.GetSpan()),
-            Positions = Narrowed(products: products, values: mergedPositions.GetSpan()),
+            Normals = narrowedNormals,
+            Patches = narrowedPatches,
+            Positions = narrowedPositions,
             QuadAxes = mergedAxes,
             QuadCorners = mergedCorners,
             Quads = mergedQuads,
         };
     }
-    // The pieces of the blocks' surfaces: two fine vertices of one owner are one piece where a quad edge joins them.
-    private static DisjointSet Pieces(OwnedBuffer<int> owners, OwnedBuffer<int> quads, IAllocationObserver? workspace) {
-        var sets = new DisjointSet(count: owners.Length, owner: workspace);
+    // Joins, in `sets`, the fine vertices of each piece of the blocks' surfaces, a few thousand quads a step: two fine
+    // vertices of one owner are one piece where a quad edge joins them. A set's root is its least vertex whatever order
+    // the joins run in.
+    private static IEnumerable<bool> Pieces(DisjointSet sets, OwnedBuffer<int> owners, OwnedBuffer<int> quads) {
+        for (var start = 0; (start < quads.Length); start += (4 * ResumeItems)) {
+            var end = Math.Min(val1: quads.Length, val2: (start + (4 * ResumeItems)));
 
-        for (var quad = 0; (quad < quads.Length); quad += 4) {
-            for (var corner = 0; (corner < 4); corner++) {
-                var a = quads[(quad + corner)];
-                var b = quads[(quad + ((corner + 1) & 3))];
+            for (var quad = start; (quad < end); quad += 4) {
+                for (var corner = 0; (corner < 4); corner++) {
+                    var a = quads[(quad + corner)];
+                    var b = quads[(quad + ((corner + 1) & 3))];
 
-                if ((owners[a] >= 0) && (owners[a] == owners[b])) {
-                    sets.Union(first: a, second: b);
+                    if ((owners[a] >= 0) && (owners[a] == owners[b])) {
+                        sets.Union(first: a, second: b);
+                    }
                 }
             }
+            yield return false;
         }
-
-        return sets;
     }
     // Splits each piece `unheld` names (by its root) whose fine crossings' planes meet along a crease past its block
     // into one piece per face, giving each face's fine vertices an owner of its own (CreaseFaces), and returns those
@@ -1333,36 +1571,65 @@ internal static class SdfDualContouring {
     // piece keeps its vertex on that face; the quads that joined the two faces' fine vertices join the two faces'
     // vertices across the block, short of the crease the cells holding it place their vertices on. A fine vertex belongs
     // to the face most of its crossings' planes face nearer, or, crossing neither, to the face whose plane passes nearer.
-    private static void SplitAtCreases<TLattice>(CreaseFaces faces, TLattice grid, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<double> positions, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, OwnedBuffer<bool>? unheld) where TLattice : ISdfRefinedContourLattice {
+    // It runs as steps, yielding every few thousand quads or vertices of each pass, and after each piece whose planes it
+    // measures (MergedFeature).
+    private static IEnumerable<bool> SplitAtCreases<TLattice>(CreaseFaces faces, TLattice grid, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<double> positions, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, OwnedBuffer<bool>? unheld) where TLattice : ISdfRefinedContourLattice {
         var vertexCount = owners.Length;
 
-        if ((unheld is null) || !grid.CrossingNormals) { return; }
+        if ((unheld is null) || !grid.CrossingNormals) { yield break; }
 
-        using var sets = Pieces(owners: owners, quads: quads, workspace: grid.Workspace);
+        using var sets = new DisjointSet(count: vertexCount, owner: grid.Workspace);
+
+        foreach (var _ in Pieces(owners: owners, quads: quads, sets: sets)) { yield return false; }
+
         // Each piece's fine vertices back to back, pieces by their roots' order, each in vertex order.
         using var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace);
         var starts = scope.Buffer<int>(length: (vertexCount + 1));
         var members = scope.Buffer<int>(length: vertexCount);
 
         starts.GetSpan().Clear();
-        for (var vertex = 0; (vertex < vertexCount); vertex++) {
-            if (owners[vertex] >= 0) { starts[(sets.Find(element: vertex) + 1)]++; }
+        for (var start = 0; (start < vertexCount); start += ResumeItems) {
+            var end = Math.Min(val1: vertexCount, val2: (start + ResumeItems));
+
+            for (var vertex = start; (vertex < end); vertex++) {
+                if (owners[vertex] >= 0) { starts[(sets.Find(element: vertex) + 1)]++; }
+            }
+            yield return false;
         }
-        for (var root = 0; (root < vertexCount); root++) { starts[(root + 1)] += starts[root]; }
+        for (var start = 0; (start < vertexCount); start += ResumeItems) {
+            var end = Math.Min(val1: vertexCount, val2: (start + ResumeItems));
+
+            for (var root = start; (root < end); root++) { starts[(root + 1)] += starts[root]; }
+            yield return false;
+        }
         var fill = scope.Buffer<int>(length: vertexCount);
 
         starts.GetSpan().Slice(start: 0, length: vertexCount).CopyTo(destination: fill.GetSpan());
-        for (var vertex = 0; (vertex < vertexCount); vertex++) {
-            if (owners[vertex] >= 0) { members[fill[sets.Find(element: vertex)]++] = vertex; }
+        yield return false;
+        for (var start = 0; (start < vertexCount); start += ResumeItems) {
+            var end = Math.Min(val1: vertexCount, val2: (start + ResumeItems));
+
+            for (var vertex = start; (vertex < end); vertex++) {
+                if (owners[vertex] >= 0) { members[fill[sets.Find(element: vertex)]++] = vertex; }
+            }
+            yield return false;
         }
 
         using var planes = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var local = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
 
         for (var root = 0; (root < vertexCount); root++) {
+            // A piece whose planes it measures costs a feature's solve, so a step stops after it; the rest are skipped a
+            // few thousand a step.
+            if (SplitPiece(root: root) || ((root % ResumeItems) == (ResumeItems - 1))) { yield return false; }
+        }
+
+        // Splits the piece whose root is `root` where it holds both faces of a crease past its block, and answers whether
+        // it measured the piece's planes.
+        bool SplitPiece(int root) {
             var piece = members.GetSpan().Slice(start: starts[root], length: (starts[(root + 1)] - starts[root]));
 
-            if ((piece.Length < 2) || !unheld[root]) { continue; }
+            if ((piece.Length < 2) || !unheld[root]) { return false; }
 
             var (mx, my, mz) = (0.0, 0.0, 0.0);
 
@@ -1373,18 +1640,18 @@ internal static class SdfDualContouring {
             }
             var planeCount = (planes.Length / PlaneStride);
 
-            if (planeCount == 0) { continue; }
+            if (planeCount == 0) { return false; }
             local.Clear();
             for (var at = 0; (at < (4 * planeCount)); at++) { local.Add(item: 0.0); }
 
             var owner = owners[root];
             var meeting = MergedFeature(block: block(owner), grid: grid, local: local.GetSpan(), mean: ((mx / piece.Length), (my / piece.Length), (mz / piece.Length)), planes: planes.GetSpan());
 
-            if (meeting is not { Past: > 0.0 } and not { IsFeature: true }) { continue; }
+            if (meeting is not { Past: > 0.0 } and not { IsFeature: true }) { return true; }
 
             var (faceA, faceB) = Faces(planes: local.GetSpan());
 
-            if (faceA < 0) { continue; }
+            if (faceA < 0) { return true; }
 
             var all = planes.GetSpan();
             var aAt = (PlaneStride * faceA);
@@ -1410,12 +1677,14 @@ internal static class SdfDualContouring {
                 fill[vertex] = votes;
                 (onA, onB) = ((votes > 0) ? ((onA + 1), onB) : (onA, (onB + 1)));
             }
-            if ((onA == 0) || (onB == 0)) { continue; }
+            if ((onA == 0) || (onB == 0)) { return true; }
 
             var ownerA = faces.Add(block: owner, face: (a.X, a.Y, a.Z), other: (b.X, b.Y, b.Z));
             var ownerB = faces.Add(block: owner, face: (b.X, b.Y, b.Z), other: (a.X, a.Y, a.Z));
 
             foreach (var vertex in piece) { owners[vertex] = ((fill[vertex] > 0) ? ownerA : ownerB); }
+
+            return true;
         }
     }
     // The owners SplitAtCreases gives the faces it splits off their pieces, numbered from the first number past every
@@ -1553,10 +1822,10 @@ internal static class SdfDualContouring {
     // helpersIdle allows; the walk takes a quad's tested facing unless one of its vertices was returned earlier in the
     // round (`returnedAt`), and tests that quad again. A test reads only its quad's four vertices' positions and their
     // patches, and only a return moves a vertex for good (the search for the one vertex puts back what it tries), so the
-    // facing the walk takes is the one testing it then gives.
-    private static void Settle(OwnedBuffer<double> positions, ReadOnlySpan<double> anchors, OwnedBuffer<double>? normals, OwnedBuffer<double> patches, ReadOnlyMemory<int> quads, ReadOnlyMemory<sbyte> axes, Span<bool> features, Span<bool> solveds, Span<sbyte> besides, IAllocator? allocator, IAllocationObserver? workspace, Func<bool>? helpersIdle, OwnedBuffer<int>? returned = null) {
-        Span<int> moved = stackalloc int[4];
-        Span<double> held = stackalloc double[3];
+    // facing the walk takes is the one testing it then gives. The tests run a chunk of quads a fork, and the walk a few
+    // thousand quads, a step each: no test reads what another writes, and the walk takes the quads in order whatever its
+    // steps are, so the steps change nothing it returns.
+    private static IEnumerable<bool> Settle(OwnedBuffer<double> positions, ReadOnlyMemory<double> anchors, OwnedBuffer<double>? normals, OwnedBuffer<double> patches, ReadOnlyMemory<int> quads, ReadOnlyMemory<sbyte> axes, Memory<bool> features, Memory<bool> solveds, Memory<sbyte> besides, IAllocator? allocator, IAllocationObserver? workspace, Func<bool>? helpersIdle, OwnedBuffer<int>? returned = null) {
         using var facing = new OwnedBuffer<bool>(allocator: allocator, observer: workspace);
         using var returnedAt = new OwnedBuffer<int>(allocator: allocator, observer: workspace);
 
@@ -1573,22 +1842,28 @@ internal static class SdfDualContouring {
             returnedAt[vertex] = (round + 1);
         }
 
-        for (var round = 0; (round < SettleRounds); round++) {
-            var any = false;
+        var testing = new SdfChunkedFork(body: (_, start, end) => {
+            var positionSpan = positions.GetSpan();
+            var normalSpan = (normals is null) ? Span<double>.Empty : normals.GetSpan();
+            var patchSpan = patches.GetSpan();
+            var quadSpan = quads.Span;
+            var axisSpan = axes.Span;
+            var facingSpan = facing.GetSpan();
 
-            _ = PoolFork.RunRanges(count: axes.Length, least: LeastFacingRun, idle: helpersIdle, body: (_, start, end) => {
-                var positionSpan = positions.GetSpan();
-                var normalSpan = (normals is null) ? Span<double>.Empty : normals.GetSpan();
-                var patchSpan = patches.GetSpan();
-                var quadSpan = quads.Span;
-                var axisSpan = axes.Span;
-                var facingSpan = facing.GetSpan();
+            for (var quad = start; (quad < end); quad++) {
+                facingSpan[quad] = (SdfContourFacing.Splits(axis: axisSpan[quad], normals: normalSpan, patches: patchSpan, positions: positionSpan, quad: quadSpan.Slice(start: (4 * quad), length: 4)) is not (false, false));
+            }
+        });
 
-                for (var quad = start; (quad < end); quad++) {
-                    facingSpan[quad] = (SdfContourFacing.Splits(axis: axisSpan[quad], normals: normalSpan, patches: patchSpan, positions: positionSpan, quad: quadSpan.Slice(start: (4 * quad), length: 4)) is not (false, false));
-                }
-            });
-
+        // Walks round `round`'s quads from `start` to `end` in order, returning the moved vertices of each that faces out
+        // along neither split, and answers whether any such quad held a moved vertex.
+        bool Walk(int round, int start, int end) {
+            Span<int> moved = stackalloc int[4];
+            Span<double> held = stackalloc double[3];
+            var anchorsNow = anchors.Span;
+            var featuresNow = features.Span;
+            var solvedsNow = solveds.Span;
+            var besidesNow = besides.Span;
             var positionsNow = positions.GetSpan();
             var normalsNow = (normals is null) ? Span<double>.Empty : normals.GetSpan();
             var patchesNow = patches.GetSpan();
@@ -1596,8 +1871,9 @@ internal static class SdfDualContouring {
             var axesNow = axes.Span;
             var facingNow = facing.GetSpan();
             var returnedNow = returnedAt.GetSpan();
+            var moving = false;
 
-            for (var quad = 0; (quad < axesNow.Length); quad++) {
+            for (var quad = start; (quad < end); quad++) {
                 var corners = quadsNow.Slice(start: (4 * quad), length: 4);
                 var stale = ((returnedNow[corners[0]] > round) || (returnedNow[corners[1]] > round) || (returnedNow[corners[2]] > round) || (returnedNow[corners[3]] > round));
 
@@ -1606,10 +1882,10 @@ internal static class SdfDualContouring {
                 var count = 0;
 
                 for (var corner = 0; (corner < ((corners[2] == corners[3]) ? 3 : 4)); corner++) {
-                    if (Moved(positions: positionsNow, anchors: anchors, vertex: corners[corner])) { moved[count++] = corners[corner]; }
+                    if (Moved(positions: positionsNow, anchors: anchorsNow, vertex: corners[corner])) { moved[count++] = corners[corner]; }
                 }
                 if (count == 0) { continue; }
-                any = true;
+                moving = true;
 
                 // The one vertex whose return lets the quad face out, the farthest from its crossings' mean first.
                 var alone = -1;
@@ -1618,12 +1894,12 @@ internal static class SdfDualContouring {
                 for (var index = 0; (index < count); index++) {
                     var vertex = moved[index];
                     var slot = positionsNow.Slice(start: (3 * vertex), length: 3);
-                    var (dx, dy, dz) = ((slot[0] - anchors[(3 * vertex)]), (slot[1] - anchors[((3 * vertex) + 1)]), (slot[2] - anchors[((3 * vertex) + 2)]));
+                    var (dx, dy, dz) = ((slot[0] - anchorsNow[(3 * vertex)]), (slot[1] - anchorsNow[((3 * vertex) + 1)]), (slot[2] - anchorsNow[((3 * vertex) + 2)]));
                     var distance = (((dx * dx) + (dy * dy)) + (dz * dz));
 
                     if (distance <= farthest) { continue; }
                     slot.CopyTo(destination: held);
-                    anchors.Slice(start: (3 * vertex), length: 3).CopyTo(destination: slot);
+                    anchorsNow.Slice(start: (3 * vertex), length: 3).CopyTo(destination: slot);
                     if (SdfContourFacing.Splits(axis: axesNow[quad], normals: normalsNow, patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) {
                         alone = vertex;
                         farthest = distance;
@@ -1631,14 +1907,30 @@ internal static class SdfDualContouring {
                     held.CopyTo(destination: slot);
                 }
                 if (alone >= 0) {
-                    Return(anchors: anchors, besides: besides, features: features, positions: positionsNow, returnedAt: returnedNow, round: round, solveds: solveds, vertex: alone);
+                    Return(anchors: anchorsNow, besides: besidesNow, features: featuresNow, positions: positionsNow, returnedAt: returnedNow, round: round, solveds: solvedsNow, vertex: alone);
                     returned?.Add(item: alone);
                     continue;
                 }
                 for (var index = 0; (index < count); index++) {
-                    Return(anchors: anchors, besides: besides, features: features, positions: positionsNow, returnedAt: returnedNow, round: round, solveds: solveds, vertex: moved[index]);
+                    Return(anchors: anchorsNow, besides: besidesNow, features: featuresNow, positions: positionsNow, returnedAt: returnedNow, round: round, solveds: solvedsNow, vertex: moved[index]);
                     returned?.Add(item: moved[index]);
                 }
+            }
+
+            return moving;
+        }
+
+        for (var round = 0; (round < SettleRounds); round++) {
+            for (var start = 0; (start < axes.Length); start += FacingChunk) {
+                _ = testing.Run(end: Math.Min(val1: axes.Length, val2: (start + FacingChunk)), helpersIdle: helpersIdle, least: LeastFacingRun, start: start);
+                yield return false;
+            }
+
+            var any = false;
+
+            for (var start = 0; (start < axes.Length); start += ResumeItems) {
+                any |= Walk(end: Math.Min(val1: axes.Length, val2: (start + ResumeItems)), round: round, start: start);
+                yield return false;
             }
             if (!any) { break; }
         }
@@ -3375,68 +3667,78 @@ internal static class SdfDualContouring {
     // edge along axis a are visited counter-clockwise about +a, which faces +a; the quad is reversed when the edge runs
     // from outside to inside, so every quad faces out of the surface. Each cell lends the vertex of the patch the edge
     // belongs to (`cellVertices`, its crossed cells' topologies and first vertices). The edges are the lattice's crossing
-    // edges in the order a walk over every edge meets them (CoarseEdges).
-    private static (Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes) Connect<TLattice>(TLattice grid, RentedScope? products, OwnedLongMap<(ushort Topology, int Vertex)> cellVertices) where TLattice : ISdfContourLattice {
-        Span<int> cells = [grid.CellsX, grid.CellsY, grid.CellsZ];
+    // edges in the order a walk over every edge meets them (CoarseEdges). It runs as steps, a few thousand edges a step,
+    // and leaves the quads, copied to `products`, in `connected` once it ends.
+    private static IEnumerable<bool> Connect<TLattice>(TLattice grid, RentedScope? products, OwnedLongMap<(ushort Topology, int Vertex)> cellVertices, StrongBox<(Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes)> connected) where TLattice : ISdfContourLattice {
+        var cells = new SdfLatticeAxes(X: grid.CellsX, Y: grid.CellsY, Z: grid.CellsZ);
         using var edges = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
 
-        CoarseEdges(factor: SdfLatticeAxes.One, grid: grid, into: edges);
+        foreach (var _ in CoarseEdges(factor: SdfLatticeAxes.One, grid: grid, into: edges)) { yield return false; }
 
         using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, capacity: (4 * edges.Length), observer: grid.Workspace);
         using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, capacity: edges.Length, observer: grid.Workspace);
         using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, capacity: edges.Length, observer: grid.Workspace);
-        Span<int> ring = stackalloc int[4];
-        Span<int> at = stackalloc int[3];
-        Span<int> cell = stackalloc int[3];
 
-        foreach (var place in edges) {
-            var (axis, i, j, k) = CoarseEdge(cells: cells, place: place);
-            var u = ((axis + 1) % 3);
-            var v = ((axis + 2) % 3);
+        // Joins the cells around the listed edges from `start` to `end`.
+        void Join(int start, int end) {
+            Span<int> ring = stackalloc int[4];
+            Span<int> at = stackalloc int[3];
+            Span<int> cell = stackalloc int[3];
 
-            at[axis] = i;
-            at[u] = j;
-            at[v] = k;
+            for (var listed = start; (listed < end); listed++) {
+                var (axis, i, j, k) = CoarseEdge(cells: cells, place: edges[listed]);
+                var u = ((axis + 1) % 3);
+                var v = ((axis + 2) % 3);
 
-            var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
-            var first = grid.Inside(corner: firstCorner);
+                at[axis] = i;
+                at[u] = j;
+                at[v] = k;
 
-            at[axis] = (i + 1);
+                var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
+                var first = grid.Inside(corner: firstCorner);
 
-            var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
-            var second = grid.Inside(corner: secondCorner);
+                at[axis] = (i + 1);
 
-            if (first == second) {
-                continue;
+                var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
+                var second = grid.Inside(corner: secondCorner);
+
+                if (first == second) {
+                    continue;
+                }
+
+                var complete = true;
+
+                for (var corner = 0; (corner < 4); corner++) {
+                    cell[axis] = i;
+                    cell[u] = (j - (((corner == 0) || (corner == 3)) ? 1 : 0));
+                    cell[v] = (k - ((corner < 2) ? 1 : 0));
+
+                    var index = (cell[0] + (cells[0] * (cell[1] + (cells[1] * cell[2]))));
+                    var patch = (cellVertices.TryGetValue(key: index, value: out var crossed) ? PatchOfEdge[crossed.Topology][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))] : -1);
+
+                    ring[corner] = ((patch < 0) ? -1 : (crossed.Vertex + patch));
+                    complete &= (ring[corner] >= 0);
+                }
+
+                if (!complete) {
+                    continue;
+                }
+
+                for (var corner = 0; (corner < 4); corner++) {
+                    quads.Add(item: ring[(first ? corner : (3 - corner))]);
+                }
+
+                quadCorners.Add(item: (first ? secondCorner : firstCorner));
+                quadAxes.Add(item: SdfContourFacing.Axis(axis: axis, rising: first));
             }
-
-            var complete = true;
-
-            for (var corner = 0; (corner < 4); corner++) {
-                cell[axis] = i;
-                cell[u] = (j - (((corner == 0) || (corner == 3)) ? 1 : 0));
-                cell[v] = (k - ((corner < 2) ? 1 : 0));
-
-                var index = (cell[0] + (cells[0] * (cell[1] + (cells[1] * cell[2]))));
-                var patch = (cellVertices.TryGetValue(key: index, value: out var crossed) ? PatchOfEdge[crossed.Topology][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))] : -1);
-
-                ring[corner] = ((patch < 0) ? -1 : (crossed.Vertex + patch));
-                complete &= (ring[corner] >= 0);
-            }
-
-            if (!complete) {
-                continue;
-            }
-
-            for (var corner = 0; (corner < 4); corner++) {
-                quads.Add(item: ring[(first ? corner : (3 - corner))]);
-            }
-
-            quadCorners.Add(item: (first ? secondCorner : firstCorner));
-            quadAxes.Add(item: SdfContourFacing.Axis(axis: axis, rising: first));
         }
 
-        return (RentedScope.Copy<int>(products, quads.GetSpan()), RentedScope.Copy<long>(products, quadCorners.GetSpan()), RentedScope.Copy<sbyte>(products, quadAxes.GetSpan()));
+        for (var start = 0; (start < edges.Length); start += ResumeItems) {
+            Join(end: Math.Min(val1: edges.Length, val2: (start + ResumeItems)), start: start);
+            yield return false;
+        }
+
+        connected.Value = (RentedScope.Copy<int>(products, quads.GetSpan()), RentedScope.Copy<long>(products, quadCorners.GetSpan()), RentedScope.Copy<sbyte>(products, quadAxes.GetSpan()));
     }
 
     // Lists the coarse edges a pass over whole cells' rings reads (Connect, ExtractRefined's coarse edges), as their places
@@ -3446,32 +3748,89 @@ internal static class SdfDualContouring {
     // refinement leaves unsplit a unit key on the coarse lines. A sign-changing coarse edge whose four cells contour
     // whole is a crossing edge of each of them, since the lattice lists every sign-changing edge of every whole cell it
     // crosses, so no edge such a pass would emit a quad for is missed; a listed edge the pass would not emit is passed by
-    // there as the walk passed it.
-    private static void CoarseEdges<TLattice>(TLattice grid, SdfLatticeAxes factor, OwnedBuffer<long> into) where TLattice : ISdfContourLattice {
-        Span<int> coarse = [(grid.CellsX / factor.X), (grid.CellsY / factor.Y), (grid.CellsZ / factor.Z)];
-        Span<int> at = stackalloc int[3];
+    // there as the walk passed it. It runs as steps, a few thousand crossing keys a step and then the sort's (Sort).
+    private static IEnumerable<bool> CoarseEdges<TLattice>(TLattice grid, SdfLatticeAxes factor, OwnedBuffer<long> into) where TLattice : ISdfContourLattice {
+        var coarse = new SdfLatticeAxes(X: (grid.CellsX / factor.X), Y: (grid.CellsY / factor.Y), Z: (grid.CellsZ / factor.Z));
+        var keyCount = grid.CrossingKeys.Length;
+
+        // Lists the coarse edges among the crossing keys from `start` to `end`.
+        void List(int start, int end) {
+            var keys = grid.CrossingKeys;
+            Span<int> at = stackalloc int[3];
+
+            for (var listed = start; (listed < end); listed++) {
+                var key = keys[listed];
+                var axis = ((int)((key >> 1) % 3L));
+
+                if (((key & 1L) == 0L) && (factor[axis] != 1)) { continue; }
+
+                var (u, v) = (((axis + 1) % 3), ((axis + 2) % 3));
+
+                (at[0], at[1], at[2]) = grid.Coordinates(corner: (key / 6L));
+                if (((at[axis] % factor[axis]) != 0) || ((at[u] % factor[u]) != 0) || ((at[v] % factor[v]) != 0)) { continue; }
+
+                var (i, j, k) = ((at[axis] / factor[axis]), (at[u] / factor[u]), (at[v] / factor[v]));
+
+                if ((j < 1) || (j >= coarse[u]) || (k < 1) || (k >= coarse[v]) || (i >= coarse[axis])) { continue; }
+                into.Add(item: ((((((long)axis * coarse[v]) + k) * coarse[u]) + j) * coarse[axis]) + i);
+            }
+        }
 
         into.Resize(length: 0, clear: false, preserve: false);
-        foreach (var key in grid.CrossingKeys) {
-            var axis = ((int)((key >> 1) % 3L));
-
-            if (((key & 1L) == 0L) && (factor[axis] != 1)) { continue; }
-
-            var (u, v) = (((axis + 1) % 3), ((axis + 2) % 3));
-
-            (at[0], at[1], at[2]) = grid.Coordinates(corner: (key / 6L));
-            if (((at[axis] % factor[axis]) != 0) || ((at[u] % factor[u]) != 0) || ((at[v] % factor[v]) != 0)) { continue; }
-
-            var (i, j, k) = ((at[axis] / factor[axis]), (at[u] / factor[u]), (at[v] / factor[v]));
-
-            if ((j < 1) || (j >= coarse[u]) || (k < 1) || (k >= coarse[v]) || (i >= coarse[axis])) { continue; }
-            into.Add(item: ((((((long)axis * coarse[v]) + k) * coarse[u]) + j) * coarse[axis]) + i);
+        for (var start = 0; (start < keyCount); start += ResumeItems) {
+            List(end: Math.Min(val1: keyCount, val2: (start + ResumeItems)), start: start);
+            yield return false;
         }
-        into.GetSpan().Sort();
+        foreach (var _ in Sort(allocator: grid.Allocator, observer: grid.Workspace, values: into)) { yield return false; }
+    }
+
+    // The values one step of Sort sorts whole before it merges them.
+    private const int SortRun = 4096;
+
+    // Sorts `values` ascending as steps: runs of SortRun values a step, each sorted whole, then merged pairwise, a pass a
+    // run width, through a scratch list of their length, a few thousand values a step, until one run holds them all. A
+    // sorted list of numbers is the one order of them whatever sorts it, so the list is the one sorting it at once makes.
+    private static IEnumerable<bool> Sort(OwnedBuffer<long> values, IAllocator? allocator, IAllocationObserver? observer) {
+        var count = values.Length;
+
+        for (var start = 0; (start < count); start += SortRun) {
+            values.AsSpan(length: Math.Min(val1: SortRun, val2: (count - start)), start: start).Sort();
+            yield return false;
+        }
+        if (count <= SortRun) { yield break; }
+
+        using var scratch = OwnedBuffer<long>.OfLength(allocator: allocator, clear: false, length: count, observer: observer);
+        var (from, to) = (values, scratch);
+
+        for (var width = ((long)SortRun); (width < count); width *= 2L) {
+            for (var low = 0L; (low < count); low += (2L * width)) {
+                var middle = ((int)Math.Min(val1: count, val2: (low + width)));
+                var high = ((int)Math.Min(val1: count, val2: (low + (2L * width))));
+                var (left, right, next) = (((int)low), middle, ((int)low));
+
+                while (next < high) {
+                    (left, right, next) = MergeRuns(from: from.GetSpan(), high: high, left: left, middle: middle, most: ResumeItems, next: next, right: right, to: to.GetSpan());
+                    yield return false;
+                }
+            }
+            (from, to) = (to, from);
+        }
+        if (!ReferenceEquals(objA: from, objB: values)) { from.GetSpan().CopyTo(destination: values.GetSpan()); }
+    }
+    // Merges up to `most` more values of the sorted runs from[left..middle) and from[right..high) into to[next..), and
+    // returns where each run and the output then stand.
+    private static (int Left, int Right, int Next) MergeRuns(ReadOnlySpan<long> from, Span<long> to, int left, int middle, int right, int high, int next, int most) {
+        var stop = Math.Min(val1: high, val2: (next + most));
+
+        for (; (next < stop); next++) {
+            to[next] = (((right >= high) || ((left < middle) && (from[left] <= from[right]))) ? from[left++] : from[right++]);
+        }
+
+        return (left, right, next);
     }
     // The coarse edge at a place CoarseEdges lists, in a lattice of `cells` coarse cells along each axis: its axis, its
     // coarse cell along that axis, and its coarse corner along the two axes after it.
-    private static (int Axis, int I, int J, int K) CoarseEdge(ReadOnlySpan<int> cells, long place) {
+    private static (int Axis, int I, int J, int K) CoarseEdge(SdfLatticeAxes cells, long place) {
         var span = (((long)cells[0] * cells[1]) * cells[2]);
         var axis = ((int)(place / span));
         var (u, v) = (((axis + 1) % 3), ((axis + 2) % 3));

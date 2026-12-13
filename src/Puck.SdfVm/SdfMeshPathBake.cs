@@ -314,17 +314,14 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
         }
     }
 
-    // Each lattice's ticket, written only under its bake's gate by its one transition (SdfMeshPathBake.MoveTicket).
+    // Each lattice's ticket, moved only by its one transition, a compare-and-exchange (SdfMeshPathBake.TryMoveTicket).
     internal SdfMeshBakeTicket[] States { get; } = new SdfMeshBakeTicket[Tickets.Length];
 
     /// <summary>Returns where a lattice's ticket stands: taken until its samples reach its group or slice, or it is handed
     /// back unanswered.</summary>
     /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
     /// <returns>The ticket's state.</returns>
-    public SdfMeshBakeTicket StateOf(int lattice) {
-        if (Bake is not { } bake) { return States[lattice]; }
-        return bake.TicketOf(batch: this, lattice: lattice);
-    }
+    public SdfMeshBakeTicket StateOf(int lattice) => SdfMeshPathBake.TicketOf(batch: this, lattice: lattice);
     /// <summary>Returns the runs of the batch's point table, in table rows of one <see cref="Vector4"/>, in this order:
     /// each points lattice's points or block slab's corners at its first sample's place in the dispatch; then each
     /// lattice's poses from <see cref="PoseBase"/>; then each surface lattice's edge rows from <see cref="EdgeBase"/>; then
@@ -587,10 +584,8 @@ public sealed partial class SdfMeshPathBake {
 
     private readonly Lock m_gate = new();
 
-    // Reads a taken batch's ticket under the gate it is written under (SdfMeshBakeBatch.StateOf).
-    internal SdfMeshBakeTicket TicketOf(SdfMeshBakeBatch batch, int lattice) {
-        using (EnterGate(site: BakeGate.Ticket)) { return batch.States[lattice]; }
-    }
+    // Reads a taken batch's ticket, which moves by one compare-and-exchange (TryMoveTicket) (SdfMeshBakeBatch.StateOf).
+    internal static SdfMeshBakeTicket TicketOf(SdfMeshBakeBatch batch, int lattice) => (SdfMeshBakeTicket)Volatile.Read(location: ref System.Runtime.CompilerServices.Unsafe.As<SdfMeshBakeTicket, int>(source: ref batch.States[lattice]));
 
     private readonly GroupList m_groups = new();
     private readonly List<Group> m_retiredGroups = [];
@@ -642,13 +637,21 @@ public sealed partial class SdfMeshPathBake {
     public bool Awaited => (((Volatile.Read(location: ref m_awaiting) != 0) || !Volatile.Read(location: ref m_finishedOnce)) && ((OwedGroups > 0) || (Volatile.Read(location: ref m_firstDetailsOwed) > 0)));
     // A claim on the program the bake meshes, for pool work of a group that reads it outside the gate, while the group's
     // instructions still stand where they stood when the work was queued (Group.Stands); null once a program moved them,
-    // the group was retired or the bake was retired. A restart adopts a program and retires the groups it replaces under
-    // this gate, so no claim reads the new program for a group the restart retired. The caller releases it.
+    // the group was retired or the bake was retired. Taken without the gate, which no worker takes, as a reader of a
+    // sequence lock: a restart holds the claim epoch odd from its adoption of a program until it has retired the groups
+    // that program does not keep (PrepareUnderGate), and a claim taken across no such span, of the program the bake still
+    // holds, for a group that still stands, is one a claim under the gate would have answered. A null answer is the one
+    // a moved program gets, which every caller already takes as the group's field having moved. The caller releases it.
     private SdfProgram? ClaimProgram(Group group, long field) {
-        using (EnterGate(site: BakeGate.Read)) {
-            return (((m_program is { } program) && group.Stands(field: field) && program.TryAcquire()) ? program : null);
-        }
+        var epoch = Volatile.Read(location: ref m_claimEpoch);
+
+        if (((epoch & 1L) != 0L) || (Volatile.Read(location: ref m_program) is not { } program) || !group.Stands(field: field) || !program.TryAcquire()) { return null; }
+        if ((Volatile.Read(location: ref m_claimEpoch) == epoch) && ReferenceEquals(objA: Volatile.Read(location: ref m_program), objB: program) && group.Stands(field: field)) { return program; }
+        program.Release();
+        return null;
     }
+    // Odd while a restart moves the program and the groups it keeps (ClaimProgram); moved by the frame's thread alone.
+    private long m_claimEpoch;
     // The local modulus a group's lattices admit cells by (SdfLatticeAdmission): the field's own over each cell, from the
     // instances whose bounds reach it and the reliefs whose masks do, which the coarse search's narrowing (Refine) and the
     // final lattice's region cells (SdfSampledLattice.Plan) both read, so the two admit by one rule. Only a static group of
@@ -939,7 +942,7 @@ public sealed partial class SdfMeshPathBake {
     }
 
     /// <summary>Queues a field slice, whose lattices the frame's bake dispatch takes before any group's, one reference
-    /// frame's share at a time; its completion action runs on the thread that answers its last lattice, and a new program
+    /// frame's share at a time; its completion action runs as a job of the bake's pool once its last lattice is answered, and a new program
     /// restarts it. One slice samples at a time.</summary>
     /// <param name="slice">The slice to sample.</param>
     /// <returns><see langword="false"/> when another slice still samples, which leaves the queue unchanged.</returns>
@@ -1110,7 +1113,14 @@ public sealed partial class SdfMeshPathBake {
                 var whole = ((Library.LostRevision != m_lostRevision) || replanned || KernelIdentityPending);
 
                 m_lostRevision = Library.LostRevision;
-                Restart(changes: (whole ? null : ChangesFrom(delta: frame.ProgramDelta, program: frame.Program)), frame: frame);
+                // From the program's adoption to the retirement of the groups it does not keep, no worker claims the
+                // program (ClaimProgram): a group the restart is about to retire still stands under its old count.
+                _ = Interlocked.Increment(location: ref m_claimEpoch);
+                try {
+                    Restart(changes: (whole ? null : ChangesFrom(delta: frame.ProgramDelta, program: frame.Program)), frame: frame);
+                } finally {
+                    _ = Interlocked.Increment(location: ref m_claimEpoch);
+                }
             } else {
                 Revisit(frame: frame, resampled: Resample(sampled: frame.Sampled.Baked));
             }
@@ -1810,9 +1820,7 @@ public sealed partial class SdfMeshPathBake {
 
         var returned = false;
 
-        using (EnterGate(site: BakeGate.Ticket)) {
-            for (var index = 0; (index < batch.Tickets.Length); index++) { returned |= MoveTicket(batch: batch, index: index, to: SdfMeshBakeTicket.Returned, sampled: sampled); }
-        }
+        for (var index = 0; (index < batch.Tickets.Length); index++) { returned |= MoveTicket(batch: batch, index: index, to: SdfMeshBakeTicket.Returned, sampled: sampled); }
         // A returned lattice is offered again, which a background service resting since it was taken learns only here.
         if (returned) { Offer(); }
     }
@@ -1856,7 +1864,6 @@ public sealed partial class SdfMeshPathBake {
 
             var lattice = batch.Lattices[index];
             var bytes = lattice.OutputBytes;
-            var slice = samples.Span.Slice(length: bytes, start: offset);
             var at = offset;
 
             offset += bytes;
@@ -1871,69 +1878,93 @@ public sealed partial class SdfMeshPathBake {
             // reader reads the request and the group only inside Receive, before the ticket moves on; what the reader
             // needs of the group beyond that the take fixed in the batch (Poses, Keeps).
             if (batch.Tickets[index] is Group group) {
-                using (EnterGate(site: BakeGate.Ticket)) {
-                    if (batch.States[index] != SdfMeshBakeTicket.Taken) { continue; }
-                    if (!group.QueueWork()) {
-                        _ = MoveTicket(batch, index, SdfMeshBakeTicket.Returned, sampled: true);
-                        continue;
-                    }
-                    _ = MoveTicket(batch, index, SdfMeshBakeTicket.Decoding);
+                // The reader claims the ticket (Taken to Decoding) before it holds the group's work, and hands a retired
+                // group's lattice back as returned, its samples discarded.
+                if (!TryMoveTicket(batch: batch, from: SdfMeshBakeTicket.Taken, index: index, to: SdfMeshBakeTicket.Decoding)) { continue; }
+                if (!group.QueueWork()) {
+                    _ = MoveTicket(batch, index, SdfMeshBakeTicket.Returned, from: SdfMeshBakeTicket.Decoding, sampled: true);
+                    continue;
                 }
                 Answer answer;
                 try {
                     answer = Receive(group, batch.Keeps[index], in lattice, samples, at);
                 } catch {
                     // No next lattice is published until AnswerGroup. Return the claimed request for retry.
-                    using (EnterGate(site: BakeGate.Ticket)) {
-                        _ = MoveTicket(batch, index, SdfMeshBakeTicket.Returned, from: SdfMeshBakeTicket.Decoding, sampled: true);
-                    }
+                    _ = MoveTicket(batch, index, SdfMeshBakeTicket.Returned, from: SdfMeshBakeTicket.Decoding, sampled: true);
                     group.EndWork();
                     throw;
                 }
-                using (EnterGate(site: BakeGate.Ticket)) { _ = MoveTicket(batch, index, SdfMeshBakeTicket.Answered, from: SdfMeshBakeTicket.Decoding); }
+                _ = TryMoveTicket(batch: batch, from: SdfMeshBakeTicket.Decoding, index: index, to: SdfMeshBakeTicket.Answered);
                 EnqueueStage(dropped: answer.Dispose, group: group, urgent: true, work: () => {
                     using (answer) { AnswerGroup(answer: answer, group: group, request: in lattice); }
                 });
                 continue;
             }
-            Complete(batch: batch, index: index, request: in lattice, samples: slice);
+            Complete(at: at, batch: batch, index: index, request: in lattice, samples: samples);
         }
         // A slice's answer readies its next lattice with no stage queued for it.
         Offer();
         return batch.Lattices.Length;
     }
 
-    // The one transition of a batch's ticket out of Taken, which answering and abandoning both take: Answered once its
-    // samples reach its group or slice (the group stays in flight until its answer job runs), Returned when they never will,
-    // which hands the lattice back to be taken again: its samples are discarded when the GPU took them (`sampled`), GPU
-    // work spent for nothing, and returned when it never did. Under the gate; false when the ticket had left Taken already.
+    // The one transition of a batch's ticket out of a state, which the reader (Decoding, Answered), the take and its
+    // abandonment (Returned) each pass: one compare-and-exchange, so exactly one of them moves a ticket out of a state,
+    // whichever thread makes it and with no lock. False when the ticket had left `from` already.
+    private static bool TryMoveTicket(SdfMeshBakeBatch batch, int index, SdfMeshBakeTicket from, SdfMeshBakeTicket to) =>
+        (Interlocked.CompareExchange(comparand: from, location1: ref batch.States[index], value: to) == from);
+    // A ticket's transition (TryMoveTicket) and, for Returned, the lattice handed back to be taken again: the group out of
+    // flight or the slice's lattice offered again, and its samples counted discarded when the GPU took them (`sampled`),
+    // GPU work spent for nothing, or returned when it never did. That hand-back is the bake's state: under the gate at once,
+    // and off it (a reader on a worker, a job the pool discards) through the gate's holder (Publish). False when the
+    // ticket had left `from` already.
     private bool MoveTicket(SdfMeshBakeBatch batch, int index, SdfMeshBakeTicket to, SdfMeshBakeTicket from = SdfMeshBakeTicket.Taken, bool sampled = false) {
-        if (batch.States[index] != from) { return false; }
-        batch.States[index] = to;
+        if (!TryMoveTicket(batch: batch, from: from, index: index, to: to)) { return false; }
         if (to != SdfMeshBakeTicket.Returned) { return true; }
+        if (m_gate.IsHeldByCurrentThread) {
+            HandBack(batch: batch, index: index, sampled: sampled);
+        } else {
+            Publish(apply: () => HandBack(batch: batch, index: index, sampled: sampled), site: BakeGate.Ticket);
+        }
+        return true;
+    }
+    // Under the gate: hands a returned lattice back to its group or slice (MoveTicket).
+    private void HandBack(SdfMeshBakeBatch batch, int index, bool sampled) {
         if (batch.Tickets[index] is Group group) { group.InFlight = false; }
         if ((batch.Tickets[index] is SliceTicket ticket) && ReferenceEquals(objA: ticket.Slice, objB: m_slice) && (ticket.Generation == ticket.Slice.Generation)) {
             ticket.Slice.Return(ticket: ticket.Lattice);
         }
         if (sampled) { m_accounts.Discarded += batch.Lattices[index].Samples; } else { m_accounts.Returned += batch.Lattices[index].Samples; }
-        return true;
     }
-    // Answers a field slice's lattice.
-    private void Complete(SdfMeshBakeBatch batch, int index, in SdfMeshBakeRequest request, ReadOnlySpan<byte> samples) {
-        if (batch.Tickets[index] is SliceTicket sliced) {
-            bool done;
+    // Answers a field slice's lattice from its slice of the answered samples (at `at`): the ticket moves on the reader, and
+    // the slice, the bake's state, takes the answer under the gate (Publish), holding a reference to the samples until it
+    // does. A slice whose last lattice that answers completes on the pool, off the gate (SliceCompletion).
+    private void Complete(SdfMeshBakeBatch batch, int index, in SdfMeshBakeRequest request, AnsweredSamples samples, int at) {
+        if ((batch.Tickets[index] is not SliceTicket sliced) || !TryMoveTicket(batch: batch, from: SdfMeshBakeTicket.Taken, index: index, to: SdfMeshBakeTicket.Answered)) { return; }
 
-            using (EnterGate(site: BakeGate.Slice)) {
-                if (!MoveTicket(batch: batch, index: index, to: SdfMeshBakeTicket.Answered)) { return; }
+        var held = samples.Share();
+        var bytes = request.OutputBytes;
+
+        Publish(site: BakeGate.Slice, apply: () => {
+            try {
                 // A slice a new program restarted, or one already finished, takes no answer from an earlier dispatch.
                 if (!ReferenceEquals(objA: sliced.Slice, objB: m_slice) || (sliced.Slice.Generation != sliced.Generation)) { return; }
-                done = sliced.Slice.Answer(samples: samples, ticket: sliced.Lattice);
+                if (!sliced.Slice.Answer(samples: held.Span.Slice(length: bytes, start: at), ticket: sliced.Lattice)) { return; }
+                m_slice = null;
+                SubmitJob(job: new SliceCompletion(slice: sliced.Slice));
+            } finally {
+                held.Release();
             }
-            if (done) {
-                sliced.Slice.Complete();
-                using (EnterGate(site: BakeGate.Slice)) { m_slice = null; }
-            }
+        });
+    }
+    // A field slice whose last lattice answered, completing on the pool (SdfFieldSlice.Complete: its action writes what it
+    // sampled), off the gate whose holder took the answer. One unit; a slice the pool discards completes nothing.
+    [Puck.Abstractions.CodeIdentityBoundary]
+    private sealed class SliceCompletion(SdfFieldSlice slice) : BakeJob(kind: BakeJob.Kind.Answer) {
+        protected override JobStep Run(JobUnit unit) {
+            slice.Complete();
+            return JobStep.Done;
         }
+        protected override void Drop() { }
     }
 
     // One lattice's answer, read in place from its slice of the answered samples (AnsweredSamples), whose reference it
@@ -3049,49 +3080,59 @@ public sealed partial class SdfMeshPathBake {
 
         // An empty result is a fact about the geometry, stored whether or not the group is still planned.
         if (empty) { StoreEmpty(group); }
-        using (EnterGate(site: BakeGate.Refine)) {
-            if (!GroupList.Holds(group: group)) {
-                group.InFlight = false;
-                return;
-            }
-            m_accounts.KindSamples[(int)BakeKind.Refine] += dispatched;
-            if (empty) {
-                group.InFlight = false;
-                group.FoundNoSurface(how: $" after {group.Refinements} refinements");
-                CompleteDraw(group, SdfProductOutcome.Empty);
-                return;
-            }
-
-            var before = (group.High - group.Low);
-            var after = (high - low);
-
-            group.Low = low;
-            group.High = high;
-            group.Refinements++;
-
-            var converged = ((after.X >= (Converged * before.X)) && (after.Y >= (Converged * before.Y)) && (after.Z >= (Converged * before.Z)));
-
-            if (!converged && (group.Refinements < MaxRefinements)) {
-                group.Next = Lattice(gradients: false, group: group, longest: CoarseSamples, minimum: RefineMinimum);
-                group.InFlight = false;
-                return;
-            }
+        Publish(group: group, site: BakeGate.Refine, apply: () => Refined(dispatched: dispatched, empty: empty, group: group, high: high, low: low));
+    }
+    // Under the gate: narrows the group's box to a refinement's, and gives it its next coarse lattice, or ends it as empty,
+    // or, once the box has converged, sizes its final lattice on the pool (SizeFinal), the group still in flight.
+    private void Refined(Group group, Vector3 low, Vector3 high, bool empty, int dispatched) {
+        if (!GroupList.Holds(group: group)) {
+            group.InFlight = false;
+            return;
         }
-        // The answer keeps this group in flight. Size the final lattice and its member regions before the frame can
-        // contend for the bake gate. Publication is the only part that needs the gate.
+        m_accounts.KindSamples[(int)BakeKind.Refine] += dispatched;
+        if (empty) {
+            group.InFlight = false;
+            group.FoundNoSurface(how: $" after {group.Refinements} refinements");
+            CompleteDraw(group, SdfProductOutcome.Empty);
+            return;
+        }
+
+        var before = (group.High - group.Low);
+        var after = (high - low);
+
+        group.Low = low;
+        group.High = high;
+        group.Refinements++;
+
+        var converged = ((after.X >= (Converged * before.X)) && (after.Y >= (Converged * before.Y)) && (after.Z >= (Converged * before.Z)));
+
+        if (!converged && (group.Refinements < MaxRefinements)) {
+            group.Next = Lattice(gradients: false, group: group, longest: CoarseSamples, minimum: RefineMinimum);
+            group.InFlight = false;
+            return;
+        }
+        if (!group.QueueWork()) {
+            group.InFlight = false;
+            return;
+        }
+        EnqueueStage(group: group, urgent: true, work: () => SizeFinal(group: group));
+    }
+    // Sizes a converged group's final lattice and its member regions on the pool, the answer keeping the group in flight,
+    // and publishes it (StartFinal) or the equal rung its ladder holds (TakesEqualRung).
+    private void SizeFinal(Group group) {
         var final = FinalFor(group, tier: group.Tier);
         // The box is settled, so which tiers of the group's ladder change its mesh is known now (TierRungs).
         var rungs = (RungsKnowable(group: group) ? (KnownRungs(group: group) ?? TierRungs(group: group)) : 0u);
 
-        using (EnterGate(site: BakeGate.Refine)) {
+        Publish(group: group, site: BakeGate.Refine, apply: () => {
             group.InFlight = false;
             if (GroupList.Holds(group: group) && group.Generation == m_generation) {
                 if ((rungs != 0u) && TakesEqualRung(final: final, group: group, rungs: rungs)) { return; }
                 StartFinal(group, final);
                 return;
             }
-        }
-        final.Dispose();
+            final.Dispose();
+        });
     }
     // Gives a group its final lattice over its box as it stands, a union's for several members, and makes that lattice's
     // first slab its next request. The lattice holds its description alone until that slab is answered (FinalLattice).
@@ -3318,39 +3359,38 @@ public sealed partial class SdfMeshPathBake {
             if (empty) { StoreEmpty(group); }
         }
 
-        FinalLattice? emptied = null;
-        var refines = false;
+        var samples = request.Samples;
 
-        using (EnterGate(site: BakeGate.Slab)) {
+        Publish(group: group, site: BakeGate.Slab, apply: () => {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[(int)BakeKind.Slab] += request.Samples;
+            m_accounts.KindSamples[(int)BakeKind.Slab] += samples;
             if (!complete) {
                 group.Next = SlabOf(group: group);
                 return;
             }
             if (empty) {
-                emptied = EndEmptyFinal(group: group);
-            } else {
-                group.Next = null;
-                group.Contouring = true;
-                EndLead(group: group);
-                refines = true;
+                EndEmptyFinal(group: group)?.Dispose();
+                return;
             }
-        }
-        emptied?.Dispose();
-        if (!refines) { return; }
-        ResumeRefinement(final: final, group: group, planned: planned);
+            group.Next = null;
+            group.Contouring = true;
+            EndLead(group: group);
+            ScheduleRefinement(final: final, group: group, planned: planned);
+        });
     }
-    // A resume point after a final lattice's last slab is answered: its refinement's plan, a sampled lattice over the
-    // whole band and the cells it refines, runs in a unit of its own once the answer's unit has held its worker for the
-    // pool's bound. The fine samples are counted inside the first reservation before their storage is asked for. What it
-    // carries is the group's own final lattice, which the group's release lets go of.
-    private void ResumeRefinement(Group group, FinalLattice final, bool planned) => Resume(next: () => {
-        if (!planned) { PlanRefinement(group: group, final: final); }
-        Refinement.Enqueue(this, group, final, PeakOf(final),
-            static (bake, group, final) => bake.Prepare(group, final));
-    });
+    // Queues a final lattice's refinement once its last slab is answered, as urgent work of the group's answer: its plan, a
+    // sampled lattice over the whole band and the cells it refines, then the door that grows the group's reservation for
+    // the fine samples (Refinement), which are counted inside the first reservation before their storage is asked for.
+    // What it carries is the group's own final lattice, which the group's release lets go of. Under the gate.
+    private void ScheduleRefinement(Group group, FinalLattice final, bool planned) {
+        if (!group.QueueWork()) { return; }
+        EnqueueStage(group: group, urgent: true, work: () => {
+            if (!planned) { PlanRefinement(group: group, final: final); }
+            Refinement.Enqueue(this, group, final, PeakOf(final),
+                static (bake, group, final) => bake.Prepare(group, final));
+        });
+    }
     // Builds a group's sampled lattice from its final lattice and chooses the cells it refines (SdfSampledLattice.Plan),
     // recording how many fine samples the choice measures at most (FinalLattice.PlannedFine) or why the lattice was
     // refused, and narrows the group's reservation to what it now holds: the trials of the choice are gone, and the
@@ -3417,22 +3457,21 @@ public sealed partial class SdfMeshPathBake {
             final.Points = points;
         }
 
-        FinalLattice? emptied = null;
-        using (EnterGate(site: BakeGate.Prepare)) {
+        Publish(group: group, site: BakeGate.Prepare, apply: () => {
             if (!RefinementIsCurrent(group: group, final: final) || !GroupList.Holds(group: group)) { return; }
+            group.Contouring = false;
             if (empty) {
-                group.Contouring = false;
-                emptied = group.Final;
+                var emptied = group.Final;
+
                 group.Final = null;
                 CompleteDraw(group, refusal is null ? SdfProductOutcome.Empty : SdfProductOutcome.ShapeRefused,
                     reason: refusal is null ? "no crossed cell in the final lattice" : "lattice refused");
-            } else {
-                group.Contouring = false;
-                final.Answered = 0;
-                group.Next = FinalChunk(final: final, group: group);
+                emptied?.Dispose();
+                return;
             }
-        }
-        emptied?.Dispose();
+            final.Answered = 0;
+            group.Next = FinalChunk(final: final, group: group);
+        });
     }
     // The fine cells along each axis a final lattice's coarse cell refines into at most: a union's own factor, or as many
     // as reach FineCell (in the group's units) floored by the group's tier, from two to the lattice's most refinement. A
@@ -3520,10 +3559,12 @@ public sealed partial class SdfMeshPathBake {
         }
         final.Answered += request.Samples;
 
-        using (EnterGate(site: BakeGate.Final)) {
+        var samples = request.Samples;
+
+        Publish(group: group, site: BakeGate.Final, apply: () => {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[(int)((final.Stage == FinalStage.Refinement) ? BakeKind.Fine : BakeKind.Surface)] += request.Samples;
+            m_accounts.KindSamples[(int)((final.Stage == FinalStage.Refinement) ? BakeKind.Fine : BakeKind.Surface)] += samples;
             if (final.Answered < final.Points.Length) {
                 group.Next = FinalChunk(final: final, group: group);
                 return;
@@ -3537,7 +3578,7 @@ public sealed partial class SdfMeshPathBake {
             }
 
             ScheduleContour(group: group, lattice: sampled);
-        }
+        });
     }
     private void ChooseSurface(Group group, FinalLattice final) {
         var sampled = final.Sampled!;
@@ -3568,7 +3609,7 @@ public sealed partial class SdfMeshPathBake {
         var ticks = Account(detail: new(Count: final.Points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
             group: group, since: started, stage: BakeStage.Crossings);
         m_accounts.SurfaceWork(column: 0, total: final.CrossingTicks + ticks, counts: group.Surface?.Crossings(final.Points.Span, final.Lattice.Cell.Length()) ?? default);
-        using (EnterGate(site: BakeGate.Crossings)) {
+        Publish(group: group, site: BakeGate.Crossings, apply: () => {
             group.Contouring = false;
             if (!RefinementIsCurrent(group: group, final: final) || !GroupList.Holds(group: group)) { return; }
             final.Answered = 0;
@@ -3581,7 +3622,7 @@ public sealed partial class SdfMeshPathBake {
                 return;
             }
             group.Next = FinalChunk(final: final, group: group);
-        }
+        });
     }
     // Chooses the second round of a lattice whose region cells measure in two (SdfSampledLattice.RefineNear), on the
     // worker that answered the first round's last chunk, and narrows the group's reservation from the plan's bound to both
@@ -3604,13 +3645,13 @@ public sealed partial class SdfMeshPathBake {
             return;
         }
 
-        using (EnterGate(site: BakeGate.Prepare)) {
+        Publish(group: group, site: BakeGate.Prepare, apply: () => {
             group.Contouring = false;
             if (!GroupList.Holds(group: group)) { return; }
             final.Points = points;
             final.Answered = 0;
             group.Next = FinalChunk(final: final, group: group);
-        }
+        });
     }
     // Adds the fine samples a refinement's round named to the bake's accounts, by why their cells were measured: the
     // lattice's causes after the round less those before it (SdfSampledLattice.FineCauses counts every round's).
@@ -3621,31 +3662,43 @@ public sealed partial class SdfMeshPathBake {
         _ = Interlocked.Add(location1: ref m_accounts.FineGap, value: (after.Gap - before.Gap));
     }
     // Contours a group's final lattice, then queues the first round of points its materials are sampled at
-    // (SdfMeshMaterialCut).
+    // (SdfMeshMaterialCut). The extraction is resumable work (SdfContourExtraction), run from resume points across the
+    // stage's units (Advance), the lattice unchanged meanwhile. The running stage owns the final lattice, which the group
+    // gives up under the gate with the next stage published, so the answer dispatcher selects that stage, and which that
+    // publication frees; a stage that throws or that the pool drops leaves it to the group's release.
     private void Contour(Group group, SdfSampledLattice lattice) {
-        // The running stage owns the final lattice and frees it once it returns; the group gives it up under the gate,
-        // with the next stage published, so the answer dispatcher selects that stage.
-        using var final = group.Final;
+        var final = group.Final;
 
         group.DiagnosticCell = lattice.ContourCell;
         group.RefinedCells = lattice.MeasuredCells;
         var diagnostic = (RefinementObserver is null) ? null : lattice.RefinementMap();
-        SdfContour? contour = null;
         var started = SdfMeshBakeReport.StageStart.Now();
         // What the contour holds past what the group held before it, against its estimate (ContourWorkspaceBytes), so the
-        // done line shows how well the contour's door sized it.
+        // done line shows how well the contour's door sized it: its peak across every unit it ran in.
         var crossings = lattice.CrossingEdgeCount;
         var estimate = lattice.ContourWorkspaceBytes;
 
         _ = group.Memory.TakeSpanPeaks();
         var before = group.Memory.Bytes;
+        var run = lattice.BeginContour(diagnostic: diagnostic, helpersIdle: PoolFork.Idle, products: group.ContourProducts);
+        var extraction = new Refusable(work: run);
 
-        try {
-            contour = lattice.Contour(helpersIdle: PoolFork.Idle, products: group.ContourProducts, diagnostic: diagnostic);
-            if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
-            SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
-        }
+        Advance(dropped: run.Dispose, work: extraction, then: () => {
+            SdfContour? contour = null;
+
+            if (extraction.Refusal is { } refusal) {
+                SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector);
+            } else {
+                contour = run.Take();
+                if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
+            }
+            run.Dispose();
+            Contoured(before: before, contour: contour, crossings: crossings, estimate: estimate, final: final, group: group, lattice: lattice, started: started);
+        });
+    }
+    // Ends a group's contour once its extraction has ended: accounts it, finds the vertices its field check measures and
+    // publishes the group's next step.
+    private void Contoured(Group group, FinalLattice? final, SdfSampledLattice lattice, SdfContour? contour, long before, int crossings, long estimate, SdfMeshBakeReport.StageStart started) {
         var span = group.Memory.TakeSpanPeaks();
 
         m_accounts.Contoured(crossings: crossings, estimate: estimate, held: (span.Held - before));
@@ -3675,9 +3728,10 @@ public sealed partial class SdfMeshPathBake {
             }
         }
 
-        using (EnterGate(site: BakeGate.Contour)) {
+        Publish(group: group, site: BakeGate.Contour, apply: () => {
             group.Contouring = false;
             group.Final = null;
+            final?.Dispose();
             if (empty) {
                 if (contour is null) {
                     CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: "contour refused");
@@ -3695,7 +3749,7 @@ public sealed partial class SdfMeshPathBake {
             group.Creases = creases;
             group.PointsAnswered = 0;
             group.Next = PointsChunk(gradients: true, group: group);
-        }
+        });
     }
     // The vertices a contour's field check measures (AnswerCreases): every vertex no crossing pins to the surface.
     private static ReadOnlyMemory<int> CreaseVertices(SdfContour contour, IAllocationObserver? workspace, IAllocator? allocator, RentedScope? products = null) {
@@ -3759,10 +3813,12 @@ public sealed partial class SdfMeshPathBake {
             group.Points.Resize(0);
             group.CreaseTolerances.Resize(0);
         }
-        using (EnterGate(site: BakeGate.Creases)) {
+        var samples = request.Samples;
+
+        Publish(group: group, site: BakeGate.Creases, apply: () => {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[(int)BakeKind.Crease] += request.Samples;
+            m_accounts.KindSamples[(int)BakeKind.Crease] += samples;
             m_accounts.Softened += softened;
             if (more) {
                 group.Next = PointsChunk(gradients: true, group: group);
@@ -3771,7 +3827,7 @@ public sealed partial class SdfMeshPathBake {
             group.Next = null;
             group.Contouring = true;
             ScheduleSplit(group: group);
-        }
+        });
     }
     // A stage's scheduling is a method of its own: a lambda that captures a parameter makes its method allocate the
     // closure on entry, before any early return, and the answer methods return early on every chunk but a round's last.
@@ -3840,10 +3896,8 @@ public sealed partial class SdfMeshPathBake {
             }
 
             Account(group: group, since: started, stage: BakeStage.Split);
-            using (EnterGate(site: BakeGate.Split)) {
-                m_accounts.MaterialsDecided += decided;
-                m_accounts.MaterialWalks += walks;
-            }
+            _ = Interlocked.Add(location1: ref m_accounts.MaterialsDecided, value: decided);
+            _ = Interlocked.Add(location1: ref m_accounts.MaterialWalks, value: walks);
             group.Contour = contour;
             group.Cut = cut;
             StartRound(gate: BakeGate.Split, group: group, points: points);
@@ -3863,21 +3917,24 @@ public sealed partial class SdfMeshPathBake {
         }
         group.PointMaterials.Resize(points, clear: false, preserve: false);
         group.PointsAnswered = 0;
-        using (EnterGate(site: gate)) {
+        Publish(group: group, site: gate, apply: () => {
             group.Contouring = false;
             if (!GroupList.Holds(group: group)) { return; }
             group.Next = PointsChunk(gradients: false, group: group);
-        }
+        });
     }
     // Answers a chunk of a group's material points; once a round's every point is answered, its material cut takes them
     // on the thread pool (Advance).
     private void AnswerPoints(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<int> materials) {
         materials[..request.Samples].CopyTo(destination: group.PointMaterials.GetSpan()[group.PointsAnswered..]);
         group.PointsAnswered += request.Samples;
-        using (EnterGate(site: BakeGate.Points)) {
+
+        var samples = request.Samples;
+
+        Publish(group: group, site: BakeGate.Points, apply: () => {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
-            m_accounts.KindSamples[(int)BakeKind.Material] += request.Samples;
+            m_accounts.KindSamples[(int)BakeKind.Material] += samples;
             if (group.PointsAnswered < group.Points!.Length) {
                 group.Next = PointsChunk(gradients: false, group: group);
                 return;
@@ -3886,7 +3943,7 @@ public sealed partial class SdfMeshPathBake {
             group.Next = null;
             group.Contouring = true;
             ScheduleAdvance(group: group);
-        }
+        });
     }
     // The edge, in contour cells, of the boxes the material cut's first round is decided in: each box the round's points
     // fall in costs one walk of the group's CPU field.
@@ -3955,8 +4012,8 @@ public sealed partial class SdfMeshPathBake {
         return (count, walks);
     }
     // A round's materials as the cut takes them: the decided points' with the sampled points' answers in their places.
-    private static ReadOnlySpan<int> RoundMaterials(Group group) {
-        if (group.PointDecided.Length == 0) { return group.PointMaterials.GetSpan(); }
+    private static ReadOnlyMemory<int> RoundMaterials(Group group) {
+        if (group.PointDecided.Length == 0) { return group.PointMaterials.Memory; }
 
         var decided = group.PointDecided.GetSpan();
         var sampled = group.PointMaterials.GetSpan();
@@ -3966,31 +4023,57 @@ public sealed partial class SdfMeshPathBake {
             if (decided[index] < 0) { decided[index] = sampled[next++]; }
         }
 
-        return decided;
+        return group.PointDecided.Memory;
     }
-    // Hands a round's materials to the group's cut, then queues its next round, or meshes the group once none is left.
+    // Hands a round's materials to the group's cut, then queues its next round, or meshes the group once none is left. The
+    // answer and the next round's points are resumable work (SdfMeshMaterialCut.Answering, Writing), run from resume
+    // points across the stage's units (Advance), the round's materials and points unchanged meanwhile.
     private void Advance(Group group) {
         var cut = group.Cut!;
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        cut.Answer(materials: RoundMaterials(group: group));
-        group.PointDecided.Resize(length: 0, clear: false, preserve: false);
+        Advance(work: cut.BeginAnswer(materials: RoundMaterials(group: group)), then: () => {
+            group.PointDecided.Resize(length: 0, clear: false, preserve: false);
 
-        var points = cut.Points(into: group.Points);
+            var writing = cut.BeginPoints(into: group.Points);
 
-        Account(group: group, since: started, stage: BakeStage.Cut);
-        StartRound(gate: BakeGate.Advance, group: group, points: points);
+            Advance(work: writing, then: () => {
+                Account(group: group, since: started, stage: BakeStage.Cut);
+                StartRound(gate: BakeGate.Advance, group: group, points: writing.Count);
+            });
+        });
     }
-    // Builds a group's mesh from its contour, cut along its material boundaries.
+    // Builds a group's mesh from its contour, cut along its material boundaries: resumable work
+    // (SdfMeshMaterialCut.Building) run from resume points across the stage's units (Advance), the cut kept until it ends.
     private void Build(Group group) {
-        SdfMesh? mesh = null;
         var started = SdfMeshBakeReport.StageStart.Now();
+        SdfMeshMaterialCut.Building building;
 
         try {
-            mesh = group.Cut!.Build(products: group.MeshProducts);
+            building = group.Cut!.BeginBuild(products: group.MeshProducts);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
+            Built(group: group, mesh: null, started: started);
+            return;
         }
+
+        var cut = new Refusable(work: building);
+
+        Advance(dropped: building.Dispose, work: cut, then: () => {
+            SdfMesh? mesh = null;
+
+            if (cut.Refusal is { } refusal) {
+                SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector);
+            } else {
+                mesh = building.Take();
+            }
+            building.Dispose();
+            Built(group: group, mesh: mesh, started: started);
+        });
+    }
+    // Ends a group's material cut once its build has ended: lets the contour and the cut go, skins the mesh, keeps its
+    // checkpoint and lands it from a resume point.
+    private void Built(Group group, SdfMesh? mesh, SdfMeshBakeReport.StageStart started) {
         Account(group: group, since: started, stage: BakeStage.Cut);
 
         var edges = group.Cut!.Edges;
@@ -4009,7 +4092,7 @@ public sealed partial class SdfMeshPathBake {
                 mesh = SdfMeshSkin.Split(skin: skin);
             }
         }
-        using (EnterGate(site: BakeGate.Land)) { m_accounts.CutEdges += edges; }
+        _ = Interlocked.Add(location1: ref m_accounts.CutEdges, value: edges);
         if (mesh is not null) {
             mesh = mesh with { BakeCell = group.DiagnosticCell };
             KeepCheckpoint(group, mesh, simplified: false);
@@ -4021,27 +4104,42 @@ public sealed partial class SdfMeshPathBake {
     // only there: a split stage that meshes the group at once, or an advance past its last round, runs the material cut's
     // build, the merge of the cut mesh, its levels and its publication into the library one after another, each tens of
     // milliseconds on a large mesh, so each starts a unit of its own once the stage's unit has held its worker for the
-    // pool's bound. What each carries is the group's state or a mesh no claim holds yet, which the group's release lets go
-    // of as it does a stage's, so none releases anything should the pool drop it.
+    // pool's bound, and the build, the merge (or the split) and the levels are resumable work besides, which runs from
+    // their own resume points across the stage's units (Advance). What each carries is the group's state or a mesh no
+    // claim holds yet, which the group's release lets go of as it does a stage's; a run the pool drops lets its workspace
+    // go.
     private void ResumeBuild(Group group) => Resume(next: () => Build(group: group));
     private void ResumeLand(Group group, SdfMesh? mesh) => Resume(next: () => Land(group: group, mesh: mesh));
     private void ResumeCollapse(Group group, SdfMesh whole, int contoured) => Resume(next: () => {
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        Landed(contoured: contoured, group: group, mesh: SimplificationStage.Collapse(whole, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
+        if (SimplificationStage.BeginCollapse(whole, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } levelling) {
+            Landed(contoured: contoured, group: group, mesh: whole, started: started);
+            return;
+        }
+        Advance(dropped: levelling.Dispose, work: levelling, then: () => {
+            var levelled = levelling.Take();
+
+            levelling.Dispose();
+            Landed(contoured: contoured, group: group, mesh: levelled, started: started);
+        });
     });
     private void ResumeLevel(Group group, SdfMeshChunks.Pieces pieces, int contoured) => Resume(next: () => {
         var started = SdfMeshBakeReport.StageStart.Now();
+        var levelling = SimplificationStage.BeginLevel(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
 
-        SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
-        Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+        Advance(dropped: levelling.Dispose, work: levelling, then: () => {
+            levelling.Dispose();
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+        });
     });
     private void ResumePublish(Group group, SdfMesh mesh, int merged) => Resume(next: () => PublishMesh(group: group, mesh: mesh, merged: merged));
     // Lands a group's finished mesh, its coplanar triangles merged into the polygons they tile (SdfMeshPlanarMerge) and its
     // coarser levels collapsed from those (SdfMeshCollapse): in the library, which keeps it for another program or
     // residency and its store, and as the group's drawn mesh. A mesh cut into several pieces (SdfMeshChunks.Split) levels
     // each piece as a pool stage of its own (LandPieces); any other is simplified here, on this worker, its levels from a
-    // resume point after the merge (ResumeCollapse, ResumeLevel).
+    // resume point after the merge (ResumeCollapse, ResumeLevel). The merge, or the split with its merge, runs as resumable
+    // work across the stage's units (Advance).
     private void Land(Group group, SdfMesh? mesh) {
         if (mesh is null) {
             PublishMesh(group: group, mesh: null, merged: 0);
@@ -4053,13 +4151,29 @@ public sealed partial class SdfMeshPathBake {
 
         // The merge (and a large static mesh's cut into pieces) and the level chain are accounted as two stages, since
         // one is linear in the contour's triangles and the other runs up to every level's passes.
-        if (SimplificationStage.Split(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } pieces) {
-            var whole = SimplificationStage.Merge(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+        if (SimplificationStage.BeginSplit(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is { } splitting) {
+            Advance(dropped: splitting.Dispose, work: splitting, then: () => {
+                var pieces = splitting.Take();
 
-            Account(detail: new(Count: contoured, Kept: whole.TriangleCount), group: group, since: started, stage: BakeStage.Merge);
-            ResumeCollapse(contoured: contoured, group: group, whole: whole);
+                splitting.Dispose();
+                LandSplit(contoured: contoured, group: group, pieces: pieces, started: started);
+            });
             return;
         }
+
+        var merging = SimplificationStage.BeginMerge(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+
+        Advance(dropped: merging.Dispose, work: merging, then: () => {
+            var whole = merging.Take();
+
+            merging.Dispose();
+            Account(detail: new(Count: contoured, Kept: whole.TriangleCount), group: group, since: started, stage: BakeStage.Merge);
+            ResumeCollapse(contoured: contoured, group: group, whole: whole);
+        });
+    }
+    // Lands a mesh cut into pieces once its split has ended: one piece levels from a resume point, several as stages of
+    // their own (LandPieces).
+    private void LandSplit(Group group, SdfMeshChunks.Pieces pieces, int contoured, SdfMeshBakeReport.StageStart started) {
         var merged = 0;
 
         for (var part = 0; (part < pieces.Count); part++) { merged += pieces.TriangleCount(part: part); }
@@ -4100,16 +4214,43 @@ public sealed partial class SdfMeshPathBake {
     }
     // Its own method, so each piece's closure captures its own part.
     private bool SchedulePiece(Group group, PieceLanding landing, int part) => ScheduleStage(group: group, size: landing.Pieces.TriangleCount(part: part), work: () => LandPiece(group: group, landing: landing, part: part));
-    // Levels one piece of a group's mesh, on the pool; the last piece's worker joins them and lands the mesh.
+    // Levels one piece of a group's mesh, on the pool, as resumable work across the stage's units (Advance); the last
+    // piece's worker joins them and lands the mesh.
     private void LandPiece(Group group, PieceLanding landing, int part) {
         var started = SdfMeshBakeReport.StageStart.Now();
+        var levelling = new PieceLevel(landing: landing, part: part, start: () => SimplificationStage.BeginLevel(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator));
+
+        Advance(dropped: levelling.Dispose, work: levelling, then: () => {
+            levelling.Dispose();
+            LevelledPiece(group: group, landing: landing, part: part, started: started);
+        });
+    }
+    // A piece's levelling as resumable work whose failure is the landing's (PieceLanding.Fail): it ends at an exception,
+    // which the last piece's worker rethrows as the lowest-numbered failure.
+    private sealed class PieceLevel(PieceLanding landing, int part, Func<SdfMeshChunks.PieceLevelling> start) : Puck.Abstractions.Jobs.IResumableWork, IDisposable {
+        private SdfMeshChunks.PieceLevelling? m_levelling;
+        private bool m_ended;
+
+        public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (m_ended) { return true; }
+            try {
+                m_levelling ??= start();
+                if (!m_levelling.Advance(budget: budget)) { return false; }
+            } catch (Exception exception) {
+                landing.Fail(exception: exception, part: part);
+            }
+            m_ended = true;
+            return true;
+        }
+        public void Dispose() {
+            m_levelling?.Dispose();
+            m_levelling = null;
+        }
+    }
+    // Ends one piece's levelling: the last piece's worker joins the pieces and lands the mesh.
+    private void LevelledPiece(Group group, PieceLanding landing, int part, SdfMeshBakeReport.StageStart started) {
         var triangles = landing.Pieces.TriangleCount(part: part);
 
-        try {
-            SimplificationStage.Level(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
-        } catch (Exception exception) {
-            landing.Fail(exception: exception, part: part);
-        }
         Account(detail: new(Count: triangles, Kept: triangles), group: group, since: started, stage: BakeStage.Collapse);
         if (!landing.Finish()) { return; }
         landing.Rethrow();
@@ -4161,27 +4302,42 @@ public sealed partial class SdfMeshPathBake {
         }
 
         group.ReleaseMeshProducts();
-        using (EnterGate(site: BakeGate.Land)) {
+
+        var published = mesh;
+
+        Publish(group: group, site: BakeGate.Land, apply: () => {
             m_accounts.Merged += merged;
             m_accounts.RefinedCells += group.RefinedCells;
             group.RefinedCells = 0;
             group.Contouring = false;
-            CompleteDraw(group, mesh is not null ? SdfProductOutcome.Ready :
+            CompleteDraw(group, published is not null ? SdfProductOutcome.Ready :
                 group.Outcome is not null ? SdfProductOutcome.Empty : SdfProductOutcome.ShapeRefused,
-                mesh, reason: mesh is null ? group.Outcome ?? "mesh refused" : null);
+                published, reason: published is null ? group.Outcome ?? "mesh refused" : null);
 
             group.Points.Resize(0);
             group.PointMaterials.Resize(0);
-        }
+        });
     }
     // Takes a group's mesh from the library's store; a group whose entry the store refuses or no longer holds bakes from
     // its coarse lattice.
     // A group whose final lattice found an equal rung stored (TakesEqualRung) loads that rung's entry instead, and bakes
     // its own final lattice when the read misses.
+    // The load is resumable work (SdfMeshLibrary.Load: the entry's read and decode), run from resume points across the
+    // stage's units (Advance); a load another group's shares the read of waits for its turn in later units.
     private void Load(Group group) {
         var equal = group.LoadsRung;
-        var loaded = Library.TryLoad(declined: out var declined, form: (group.Dynamic ? group.Form : null), geometry: (equal ?? (group.LoadsForm ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed)), identity: group.Identity, materials: group.MaterialOrder, mesh: out var mesh, refusal: out var refusal);
+        var load = Library.BeginLoad(form: (group.Dynamic ? group.Form : null), geometry: (equal ?? (group.LoadsForm ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed)), identity: group.Identity, materials: group.MaterialOrder);
 
+        Advance(dropped: load.Dispose, work: load, then: () => {
+            var (loaded, declined, mesh, refusal) = (load.Found, load.Declined, load.Mesh, load.Refusal);
+
+            load.Dispose();
+            Loaded(declined: declined, equal: equal, group: group, loaded: loaded, mesh: mesh, refusal: refusal);
+        });
+    }
+    // Ends a group's load once its read has ended: retries a declined read, falls back to the form, a checkpoint or the
+    // bake, or publishes the loaded mesh.
+    private void Loaded(Group group, SdfMeshGeometry? equal, bool loaded, bool declined, SdfMesh? mesh, string? refusal) {
         // A bake never bakes what the store holds because the account had no room to read it at once (a worker never
         // waits for room, MemoryAccount.NeverWaitOnThisThread), since the bake would need more room than the read.
         // Retry the load with backoff while the group remains wanted.
@@ -4198,17 +4354,22 @@ public sealed partial class SdfMeshPathBake {
             return;
         }
         if (!loaded && (equal is null) && ResumeCheckpoint(group)) {
-            using (EnterGate(site: BakeGate.Load)) { m_loadsDone++; m_loadLast = Stopwatch.GetTimestamp(); }
+            var ended = Stopwatch.GetTimestamp();
+
+            Publish(group: group, site: BakeGate.Load, apply: () => {
+                m_loadsDone++;
+                m_loadLast = ended;
+            });
             return;
         }
 
-        FinalLattice? unsampled = null;
+        var read = Stopwatch.GetTimestamp();
 
-        using (EnterGate(site: BakeGate.Load)) {
+        Publish(group: group, site: BakeGate.Load, apply: () => {
             group.Contouring = false;
             group.LoadsRung = null;
             m_loadsDone++;
-            m_loadLast = Stopwatch.GetTimestamp();
+            m_loadLast = read;
             if (refusal is not null) {
                 SdfMeshBakeReport.StoreRefused(refusal: refusal, selector: group.Selector);
             }
@@ -4221,6 +4382,9 @@ public sealed partial class SdfMeshPathBake {
             }
             m_accounts.Loaded++;
             group.Stored = true;
+
+            FinalLattice? unsampled = null;
+
             if (equal is not null) {
                 Library.Cache.Count(kind: SdfMeshCache.RungsEqual);
                 unsampled = group.Final;
@@ -4229,8 +4393,8 @@ public sealed partial class SdfMeshPathBake {
             }
             if (mesh is null) { group.FoundNoSurface(how: ", as stored before"); }
             CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
-        }
-        unsampled?.Dispose();
+            unsampled?.Dispose();
+        });
     }
     private void CompleteDraw(Group group, SdfProductOutcome outcome, SdfMesh? mesh = null, string? reason = null, SdfWorldTables? tables = null, SdfMeshNumbering? numbering = null) {
         var retry = outcome == SdfProductOutcome.Failed && LandsAhead && !group.Fill && !group.Retired && !group.FailureRetried;
@@ -4543,7 +4707,16 @@ public sealed partial class SdfMeshPathBake {
             return GroupTally.Of(admitted: Admitted, awaiting: AwaitsStage, contouring: m_contouring, done: m_done, firstSlab: (next is { Slab: 0 }), hasNext: (next is not null), inFlight: m_inFlight, listed: m_listed, parked: m_parked, retired: Retired);
         }
         // Moves the group's contribution to its bake's counts to what its state now is; a group no bake owns yet adds none.
-        private void Settle() => Owner?.m_tally.Settle(group: this);
+        // The counts' lock is taken under the bake's gate alone: a change made off it (a stage's end on a worker) is
+        // settled by the gate's holder (Publish), so no worker takes a lock the frame holds.
+        private void Settle() {
+            if (Owner is not { } owner) { return; }
+            if (owner.m_gate.IsHeldByCurrentThread) {
+                owner.m_tally.Settle(group: this);
+                return;
+            }
+            owner.Publish(apply: () => owner.m_tally.Settle(group: this), site: BakeGate.Read);
+        }
         // Hands a landed group whose mesh has not stood in the mesh region to its bake's observer (ObserveResidency): the
         // one door by which a group joins the set it walks, from every change that can make a listed group owe it (done,
         // listed, or drawn again). The observer drops it once it stands.
@@ -4814,39 +4987,27 @@ public sealed partial class SdfMeshPathBake {
         // Stage-scoped evaluator compiled from the group's admitted-subtree projection (ProjectFieldEvaluator): reused
         // across Bound lattices and DecideMaterials for one field version, then released immediately after
         // DecideMaterials (and on empty bounds, readmission, completion or retirement).
-        private long m_projectedFieldVersion;
-        private SdfFieldEvaluator? m_projectedEvaluator;
-        private bool m_hasProjectedField;
+        // Replaced whole (an evaluator and the field version it was compiled for), so a worker and the gate's holder read
+        // and write it without a lock.
+        private ProjectedField? m_projected;
+
+        private sealed record ProjectedField(long Version, SdfFieldEvaluator? Evaluator);
 
         public bool TryGetProjectedEvaluator(long field, out SdfFieldEvaluator? evaluator) {
-            lock (m_lifecycle) {
-                if (m_hasProjectedField && (m_projectedFieldVersion == field)) {
-                    evaluator = m_projectedEvaluator;
-                    return true;
-                }
+            if ((Volatile.Read(location: ref m_projected) is { } projected) && (projected.Version == field)) {
+                evaluator = projected.Evaluator;
+                return true;
             }
 
             evaluator = null;
             return false;
         }
-        public void SetProjectedEvaluator(long field, SdfFieldEvaluator? evaluator) {
-            lock (m_lifecycle) {
-                m_projectedFieldVersion = field;
-                m_projectedEvaluator = evaluator;
-                m_hasProjectedField = true;
-            }
-        }
-        public void ReleaseProjectedField() {
-            lock (m_lifecycle) {
-                m_projectedFieldVersion = 0L;
-                m_projectedEvaluator = null;
-                m_hasProjectedField = false;
-            }
-        }
+        public void SetProjectedEvaluator(long field, SdfFieldEvaluator? evaluator) => Volatile.Write(location: ref m_projected, value: new ProjectedField(Evaluator: evaluator, Version: field));
+        public void ReleaseProjectedField() => Volatile.Write(location: ref m_projected, value: null);
         // The affine walks the group's bounds took across its lattices and the boxes they settled past the interval
-        // reading (Classify), which decide whether its next lattice asks the affine reading at all.
+        // reading (BoundsDescent), which decide whether its next lattice asks the affine reading at all.
         public (long Walks, long Settled) AffineTrial { get; set; }
-        // Whether a lattice of the group stopped its bounds' walks for not paying (Classify), after which its later
+        // Whether a lattice of the group stopped its bounds' walks for not paying (BoundsDescent), after which its later
         // lattices are sampled whole (QueueBounds). Under the gate.
         public bool BoundsPricedOut { get; set; }
         // The final lattice's contour, its material cut, the points the cut's round samples, and their answers so far.
@@ -4943,8 +5104,7 @@ public sealed partial class SdfMeshPathBake {
             Settle();
         }
         public void EndAwaiting() {
-            _ = Interlocked.Exchange(location1: ref m_awaitsStage, value: 0);
-            Settle();
+            if (Interlocked.Exchange(location1: ref m_awaitsStage, value: 0) != 0) { Settle(); }
         }
         public bool DeferredReported { get; set; }
         public SdfBakeBoxSign? BoxSign { get; set; }
@@ -5032,17 +5192,27 @@ public sealed partial class SdfMeshPathBake {
             }
         }
 
-        private readonly Lock m_lifecycle = new();
-
+        // The group's work held (its queued and running stages and its publications), and the one claim of each release
+        // (TryRelease). No lock: the pool's workers and the gate's holder move them by interlocked operations, and each
+        // side reads the other's state after a full fence of its own, so the last of them to let the group go releases it.
         private int m_jobs;
-        private bool m_workspaceReleased;
-        private bool m_released;
+        private int m_workspaceReleased;
+        private int m_released;
 
-        public bool Released => Volatile.Read(location: ref m_released);
+        public bool Released => (Volatile.Read(location: ref m_released) != 0);
 
+        // Holds the group's work for a stage about to be queued; false, holding nothing, for a retired group.
         public bool QueueWork() {
-            lock (m_lifecycle) { if (Retired) { return false; } m_jobs++; return true; }
+            if (Retired) { return false; }
+            _ = Interlocked.Increment(location: ref m_jobs);
+            if (!Retired) { return true; }
+            // Retired meanwhile: the hold is given back, and the release it held off runs now.
+            EndWork();
+            return false;
         }
+        // Holds the group's work once more for a section a stage or an answer of it publishes (Publish), whose own hold
+        // keeps the group from releasing meanwhile, so it holds whether or not the group has retired since.
+        public void HoldWork() => _ = Interlocked.Increment(location: ref m_jobs);
         // Where the group stands in its bake, for a wait that releases unsettled (SdfMeshPathBake.DescribeUnsettled): its
         // place and tier, then each state that keeps it from done. Under the bake's gate.
         public string State() {
@@ -5074,34 +5244,45 @@ public sealed partial class SdfMeshPathBake {
             return line.ToString();
         }
         public void EndWork() {
-            lock (m_lifecycle) { m_jobs--; TryRelease(); }
+            if (Interlocked.Decrement(location: ref m_jobs) == 0) { TryRelease(); }
         }
 
+        // Lets go of the group's workspace once it is done or retired and none of its work runs, flies or waits to be
+        // published, and of what it draws once it is retired: each once, by whichever thread meets the conditions last (a
+        // stage's end on a worker, or a setter under the gate), each reading them after a full fence, so two threads
+        // changing them at once never both miss the release. What a retired group draws is the frame's, so off the gate
+        // its release is published to the gate's holder (ReleaseDraws).
         private void TryRelease() {
-            lock (m_lifecycle) {
-                if ((m_jobs != 0) || InFlight) { return; }
-                if ((Done || Retired) && !m_workspaceReleased) {
-                    m_workspaceReleased = true;
-                    EndShare();
-                    Final?.Dispose(); Final = null;
-                    m_points?.Dispose();
-                    m_creaseTolerances?.Dispose();
-                    m_pointMaterials?.Dispose();
-                    m_pointDecided?.Dispose();
-                    Contour = null; Cut = null; Creases = null; Projection?.Dispose(); Projection = null;
-                    m_projectedFieldVersion = 0L; m_projectedEvaluator = null; m_hasProjectedField = false;
-                    Next = null; Deferred = null;
-                    ReleaseContourProducts(); ReleaseMeshProducts();
-                    Memory.Dispose();
-                }
-                if (Retired && !m_released) {
-                    m_released = true;
-                    m_mesh?.Release(); m_mesh = null;
-                    m_shown?.Release(); m_shown = null;
-                    m_floor?.Release(); m_floor = null;
-                    Replaces?.RetireReplaced();
+            Interlocked.MemoryBarrier();
+            if ((Volatile.Read(location: ref m_jobs) != 0) || Volatile.Read(location: ref m_inFlight)) { return; }
+            if ((Volatile.Read(location: ref m_done) || Retired) && (Interlocked.Exchange(location1: ref m_workspaceReleased, value: 1) == 0)) {
+                EndShare();
+                Final?.Dispose(); Final = null;
+                m_points?.Dispose();
+                m_creaseTolerances?.Dispose();
+                m_pointMaterials?.Dispose();
+                m_pointDecided?.Dispose();
+                Contour = null; Cut = null; Creases = null; Projection?.Dispose(); Projection = null;
+                ReleaseProjectedField();
+                Next = null; Deferred = null;
+                ReleaseContourProducts(); ReleaseMeshProducts();
+                Memory.Dispose();
+            }
+            if (Retired && (Interlocked.Exchange(location1: ref m_released, value: 1) == 0)) {
+                if ((Owner is { } owner) && !owner.m_gate.IsHeldByCurrentThread) {
+                    owner.Publish(apply: ReleaseDraws, site: BakeGate.Read);
+                } else {
+                    ReleaseDraws();
                 }
             }
+        }
+        // Lets go of what a retired group draws and retires the group it replaced. Under the gate, or where no bake holds
+        // the group.
+        private void ReleaseDraws() {
+            m_mesh?.Release(); m_mesh = null;
+            m_shown?.Release(); m_shown = null;
+            m_floor?.Release(); m_floor = null;
+            Replaces?.RetireReplaced();
         }
         private void RetireReplaced() { Retired = true; }
 

@@ -105,10 +105,16 @@ public sealed partial class SdfMeshPathBake {
         _ = Interlocked.Add(location1: ref m_accounts.SurfaceUnpulledWalks, value: unpulled);
         _ = InterlockedPeak.Raise(location: ref m_accounts.SurfaceLongest, value: longest);
     }
-    // Gives back the output bytes a batch or probe was granted, once their storage is freed or was never made.
+    // Gives back the output bytes a batch or probe was granted, once their storage is freed or was never made: under the
+    // bake's gate at once, and off it (a worker freeing an answer's copy, a job the pool discards) through the gate's
+    // holder (Publish), since the window's counts are kept under the tally's lock, which only the gate's holder takes.
     internal void ReleaseReadback(long bytes) {
         if (bytes == 0L) { return; }
-        m_tally.Release(bytes: bytes);
+        if (m_gate.IsHeldByCurrentThread) {
+            m_tally.Release(bytes: bytes);
+            return;
+        }
+        Publish(apply: () => m_tally.Release(bytes: bytes), site: SdfMeshBakeReport.Gate.Ticket);
     }
 
     /// <summary>Copies a dispatched batch's samples into storage the bake's readback reservation covers, which the batch's

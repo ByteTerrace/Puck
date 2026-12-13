@@ -88,7 +88,7 @@ list what looked like a duplicate and is not worth merging.
   - **Plan.** Bake groups (`SdfMeshBakeGroup.Plan`).
   - **Bounds.** Blocks of a lattice that an enclosure proves far from the
     surface, walked by a group's admitted-subtree projection
-    (`SdfMeshPathBake.Classify` over `ProjectFieldEvaluator`, reused through
+    (`SdfMeshPathBake.BoundsDescent` over `ProjectFieldEvaluator`, reused through
     `DecideMaterials` and released right after).
   - **Price.** Each lattice's price in GPU work (`TakeLimit.PerSample`).
   - **Admission.** `MemoryAccount.TakeSlotLocked` admits the group once
