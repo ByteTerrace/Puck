@@ -2285,10 +2285,10 @@ public sealed class WorldPeerHost : IDisposable {
         var lifetime = cts.Token;
 
         try {
-            ListenEndpoint = m_network.Peer.ListenAsync(
+            ListenEndpoint = Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "peer", WaitsFor: "the peer endpoint to bind"), source: "Puck.World.Server", task: m_network.Peer.ListenAsync(
                 ct: lifetime,
                 endpoint: endpoint
-            ).GetAwaiter().GetResult().ToString();
+            )).ToString();
         } catch (Exception failure) when ((ListenEndpointUnavailableException.Classify(
             endpoint: listen,
             failure: failure,

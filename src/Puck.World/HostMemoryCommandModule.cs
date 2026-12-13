@@ -356,9 +356,10 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         if (!session.SettlesResults) {
             session.HoldWhile(
                 hold: () => !walk.IsCompleted,
-                released: deadlinePassed => (deadlinePassed
-                    ? CommandResult.Error(output: "[host.memory: the process walk was still running when this call's answer was due; ask again]")
-                    : new CommandResult(Output: Describe(taken: walk.GetAwaiter().GetResult()))),
+                // The hold releases early only once the walk has completed, so a release before the deadline reads it.
+                released: deadlinePassed => ((!deadlinePassed && (walk is { IsCompleted: true } walked))
+                    ? new CommandResult(Output: Describe(taken: walked.GetAwaiter().GetResult()))
+                    : CommandResult.Error(output: "[host.memory: the process walk was still running when this call's answer was due; ask again]")),
                 publishResult: true
             );
 

@@ -40,11 +40,11 @@ public sealed class WorldStorageDocumentSource(IObjectBlobStore store, ObjectSto
         ObjectBlobContent? found;
 
         try {
-            found = store.ReadAsync(
+            found = Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "storage", WaitsFor: "a stored world document's read"), source: "Puck.World.Server", task: store.ReadAsync(
                 address: address,
                 cancellationToken: cancellationToken,
                 target: target
-            ).AsTask().GetAwaiter().GetResult();
+            ).AsTask());
         } catch (OperationCanceledException) {
             reason = $"timed out reading '{address.Key}'";
 

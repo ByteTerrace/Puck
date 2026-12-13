@@ -223,7 +223,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     /// <summary>Stops every World this adapter started: each is asked to quit, then its process tree is killed.</summary>
     public void Dispose() {
         m_shutdown.Cancel();
-        Task.WhenAll(tasks: m_starts.Values.Select(selector: start => start.Work)).GetAwaiter().GetResult();
+        // The canceled starts are this adapter's own work: they settle through the door, and a start's failure is rethrown.
+        Abstractions.Waiting.HostWaits.SettleResult(reason: new Abstractions.Waiting.WaitReason(Subsystem: "mcp", WaitsFor: "an operator's canceled World starts"), source: "Puck.Mcp", task: Task.WhenAll(tasks: m_starts.Values.Select(selector: start => start.Work)));
         foreach (var started in m_started.Values) {
             try {
                 _ = Stop(grace: DisposeGrace, started: started);
@@ -690,7 +691,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             }
         }
 
-        started.Exited.GetAwaiter().GetResult();
+        // The exited process's own bookkeeping settles through the door.
+        Abstractions.Waiting.HostWaits.SettleResult(reason: new Abstractions.Waiting.WaitReason(Subsystem: "mcp", WaitsFor: "a stopped World's exit to be recorded"), source: "Puck.Mcp", task: started.Exited);
         _ = m_started.TryRemove(key: started.Process.Id, value: out _);
 
         try {

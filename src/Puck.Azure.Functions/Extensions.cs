@@ -133,6 +133,12 @@ public static class Extensions {
 
         return isConfigured;
     }
+    // Configures the cache's options for the credential and connects with them.
+    private static async Task<IConnectionMultiplexer> ConnectRedisAsync(string configuration, TokenCredential tokenCredential) =>
+        await ConnectionMultiplexer.ConnectAsync(configuration: await ConfigurationOptions
+            .Parse(configuration: configuration)
+            .ConfigureForAzureWithTokenCredentialAsync(tokenCredential: tokenCredential)
+            .ConfigureAwait(continueOnCapturedContext: false)).ConfigureAwait(continueOnCapturedContext: false);
     public static bool TryAddRedisCache(
         this IServiceCollection services,
         IConfigurationSection configurationSection,
@@ -147,15 +153,14 @@ public static class Extensions {
             services
                 .AddAzureClients(configureClients: clientFactoryBuilder => {
                     clientFactoryBuilder
+                        // The client factory is synchronous: the connection, its credential's configuration included, is
+                        // the factory's own work, which settles through the wait door and rethrows its failure.
                         .AddClient<IConnectionMultiplexer, RedisCacheOptions>(factory: static (redisCacheOptions, tokenCredential, serviceProvider) =>
-                            ConnectionMultiplexer
-                                .ConnectAsync(configuration: ConfigurationOptions
-                                    .Parse(configuration: redisCacheOptions.Configuration!)
-                                    .ConfigureForAzureWithTokenCredentialAsync(tokenCredential: tokenCredential)
-                                    .GetAwaiter()
-                                    .GetResult())
-                                .GetAwaiter()
-                                .GetResult())
+                            Abstractions.Waiting.HostWaits.SettleResult(
+                                reason: new Abstractions.Waiting.WaitReason(Subsystem: "redis", WaitsFor: "the cache's connection"),
+                                source: "Puck.Azure.Functions",
+                                task: ConnectRedisAsync(configuration: redisCacheOptions.Configuration!, tokenCredential: tokenCredential)
+                            ))
                         .ConfigureOptions(configureOptions: (redisCacheOptions, serviceProvider) => {
                             redisCacheOptions.Configuration = configuration;
                             redisCacheOptions.ConnectionMultiplexerFactory = () =>

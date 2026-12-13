@@ -2,6 +2,7 @@
     <PropertyGroup>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <!-- WorldExtensionLoader uses AssemblyLoadContext and reflection for dynamic extension discovery at runtime. -->
         <IsAotCompatible>false</IsAotCompatible>
     </PropertyGroup>

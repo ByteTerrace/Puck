@@ -60,10 +60,11 @@ internal sealed class WorldStorageCommandModule(WorldOwnedWorlds profiles, IPlay
             return CommandResult.Error(output: "[storage.credential: no store configured — nothing authenticates]");
         }
 
-        var status = m_store.ProbeAccessAsync(
+        // The probe is this verb's own call, bounded by its CredentialProbeTimeout: it settles through the door.
+        var status = Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "storage", WaitsFor: "a store's credential probe"), source: "Puck.World", task: m_store.ProbeAccessAsync(
             target: target,
             timeout: CredentialProbeTimeout
-        ).AsTask().GetAwaiter().GetResult();
+        ).AsTask());
 
         m_credential = (status.Available
             ? $"available{((status.ExpiresOn is { } expires) ? $" (expires {expires:u})" : "")}"

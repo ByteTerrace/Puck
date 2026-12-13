@@ -23,7 +23,12 @@ public sealed class McpControlExtension : IPuckExtension {
 
         registry.AddHostedControl(control: new(Create: static (services, host, configurationPath) => {
             var fullPath = Path.GetFullPath(path: configurationPath);
-            var options = RemoteMcpServer.ReadOptionsAsync(configurationPath: fullPath).GetAwaiter().GetResult();
+            // The control's factory is synchronous and runs in the host: the document's read settles through the door.
+            var options = Abstractions.Waiting.HostWaits.SettleResult(
+                reason: new Abstractions.Waiting.WaitReason(Subsystem: "mcp", WaitsFor: "the remote MCP document's read"),
+                source: "Puck.Mcp",
+                task: RemoteMcpServer.ReadOptionsAsync(configurationPath: fullPath)
+            );
 
             return new McpHostedService(
                 configurationPath: fullPath,

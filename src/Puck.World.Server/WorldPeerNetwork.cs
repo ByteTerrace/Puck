@@ -116,6 +116,8 @@ public sealed class WorldPeerNetwork : IDisposable {
                 : null
             );
         }
-        peer?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        if (peer is not null) {
+            Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "peer", WaitsFor: "the peer network's asynchronous disposal"), source: "Puck.World.Server", task: peer.DisposeAsync().AsTask());
+        }
     }
 }

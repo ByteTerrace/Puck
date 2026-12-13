@@ -801,6 +801,12 @@ public sealed class WorldCaptureScheduler {
     // A served request lands only when the frame that served it showed the armed tick. Frames are composed between
     // steps, so the frame that completed the request showed the last tick published before completion was observed.
     private void Finalize(Pending pending, ulong? shownTick) {
+        // Finalized only once the request has completed (a settle saw it, or a withdrawal found it already served), so its
+        // result is read and never waited for.
+        if (!pending.Request.Completion.IsCompleted) {
+            throw new InvalidOperationException(message: "A capture was finalized before its request completed.");
+        }
+
         var result = pending.Request.Completion.GetAwaiter().GetResult();
 
         if (result.Error is DeviceLostException deviceLost) {

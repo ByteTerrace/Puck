@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Hosting;
+using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Audio.Mixing;
 using Puck.Platform.Audio;
 using Puck.World.Client;
@@ -82,6 +84,12 @@ internal sealed class WorldAudioRenderService : IHostedService {
     // The governor: open → attach → watch → (fault) detach → rebind, until stop. Runs on its own thread so a slow
     // endpoint open (or a wedged driver's bounded join) never touches the window pump.
     private void Govern() {
+        // The governor is the device's consumer: between an open and the next, and between fault checks, it idles on its
+        // stop for a period.
+        var consumer = HostWaits.ClaimConsumer(reason: in GovernReason);
+        var rebindPeriod = TimeSpan.FromMilliseconds(value: m_rebindPeriodMilliseconds);
+        var faultPoll = TimeSpan.FromMilliseconds(value: FaultPollMilliseconds);
+
         while (!m_stop.IsSet) {
             var device = m_factory!.TryOpen(
                 fill: Fill,
@@ -101,7 +109,7 @@ internal sealed class WorldAudioRenderService : IHostedService {
                 );
                 _ = Interlocked.Increment(location: ref m_rebindAttempts);
 
-                if (m_stop.Wait(millisecondsTimeout: m_rebindPeriodMilliseconds)) {
+                if (HostWaits.Idle(consumer: consumer, signal: m_stop, timeout: rebindPeriod)) {
                     break;
                 }
 
@@ -122,7 +130,7 @@ internal sealed class WorldAudioRenderService : IHostedService {
             );
             m_director.AttachMixer(mixer: m_mixer);
 
-            while (!m_stop.Wait(millisecondsTimeout: FaultPollMilliseconds)) {
+            while (!HostWaits.Idle(consumer: consumer, signal: m_stop, timeout: faultPoll)) {
                 if (device.Fault is not null) {
                     break;
                 }
@@ -159,11 +167,15 @@ internal sealed class WorldAudioRenderService : IHostedService {
             );
             _ = Interlocked.Increment(location: ref m_rebindAttempts);
 
-            if (m_stop.Wait(millisecondsTimeout: m_rebindPeriodMilliseconds)) {
+            if (HostWaits.Idle(consumer: consumer, signal: m_stop, timeout: rebindPeriod)) {
                 break;
             }
         }
     }
+
+    private static readonly TimeSpan StopJoinBudget = TimeSpan.FromSeconds(value: 5);
+    private static readonly WaitReason GovernReason = new(Subsystem: "audio", WaitsFor: "the world speaker's stop or its next device check");
+    private static readonly WaitReason StopReason = new(Subsystem: "audio", WaitsFor: "the world speaker's governor to stop");
 
     /// <inheritdoc/>
     public Task StartAsync(CancellationToken cancellationToken) {
@@ -187,7 +199,10 @@ internal sealed class WorldAudioRenderService : IHostedService {
     /// <inheritdoc/>
     public Task StopAsync(CancellationToken cancellationToken) {
         m_stop.Set();
-        m_thread?.Join(millisecondsTimeout: 5000);
+        // A bounded join through the door: a governor stalled in a device's disposal is named and left.
+        if ((m_thread is { } thread) && (HostWaits.Join(deadline: WaitDeadline.Synchronous(budget: StopJoinBudget), reason: in StopReason, thread: thread) == WaitOutcome.DeadlinePassed)) {
+            EngineDiagnostics.For(source: "Puck.World")?.WriteLine(value: $"[audio: the world speaker's governor did not stop within {StopJoinBudget.TotalSeconds:0} s; it is left to its device's disposal]");
+        }
         m_stop.Dispose();
         Volatile.Write(
             location: ref m_state,
