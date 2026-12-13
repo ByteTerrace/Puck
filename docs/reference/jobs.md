@@ -381,10 +381,13 @@ seconds.
 The done line names the steps whose units held their worker past the bound
 and its grace (`over-bound-steps`, each with its count and longest unit, the
 five longest): on the 4070 a cold bake of the official world holds 8–9% of its
-units over the bound, most of them resumable work that reads its budget too
-rarely (`Advance`, 21,585 units, the longest 375 ms) and the longest the
-actions that run whole (the refinement's plan to 3.2 s, the split to 1.8 s,
-the surface's choice to 1.3 s). The collapse reads its budget before every
+units over the bound, most of them the contour's extraction, resumable work
+whose resume points lie too far apart (`SdfContourExtraction`, about 14,000
+units, the longest 430 ms; its vertex placement's chunks are not where, since
+steps sized by time left it as it was), and the longest the actions that run
+whole (the refinement's plan to 3.2 s, the split to 1.8 s, the surface's
+choice to 1.3 s). A unit that advanced resumable work is named by the work's
+type. The collapse reads its budget before every
 place it tries, since sixteen of its places could hold a unit for seconds.
 Its known limits: the actions still one unit each, measured above or below
 a second (the refinement plan, `RefineNear` to 2.8 s, `RefinePlanned` to

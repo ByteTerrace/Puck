@@ -148,6 +148,7 @@ public sealed partial class SdfMeshPathBake {
     // work holds should the pool discard the job before it ends. A thread that runs no stage runs the work to its end at
     // once.
     private static void Advance(IResumableWork work, Action then, Action? dropped = null) {
+        StageJob.Advancing(work: ((work is Refusable refusable) ? refusable.Work : work));
         if (StageJob.Cancelled || !work.Advance(budget: StageJob.Budget)) {
             if (StageJob.Carry(dropped: dropped, next: () => Advance(dropped: dropped, then: then, work: work))) { return; }
             while (!work.Advance(budget: WorkBudget.Unbounded)) { }
@@ -161,6 +162,8 @@ public sealed partial class SdfMeshPathBake {
     private sealed class Refusable(IResumableWork work) : IResumableWork {
         // Why the work was refused, or null.
         public string? Refusal { get; private set; }
+        // The work it runs, which an over-bound unit is named by.
+        public IResumableWork Work => work;
 
         public bool Advance(WorkBudget budget) {
             try {
@@ -360,6 +363,15 @@ public sealed partial class SdfMeshPathBake {
         private static string StepName(Action step) =>
             StepNames.GetValue(key: step.Method, derive: static method => $"{method.DeclaringType?.DeclaringType?.Name ?? method.DeclaringType?.Name}.{method.Name}");
         private static readonly CodeDerivedTable<System.Reflection.MethodInfo, string> StepNames = new();
+        // The resumable work the running unit advanced last (Advance), which names an over-bound unit in place of the
+        // resume closure that ran it.
+        [ThreadStatic] private static string? AdvancedWork;
+        // Notes the resumable work the calling worker's stage advances, by its type.
+        public static void Advancing(IResumableWork work) {
+            if (Running is null) { return; }
+            AdvancedWork = WorkNames.GetValue(key: work.GetType(), derive: static type => ((type.DeclaringType is { } outer) ? $"{outer.Name}.{type.Name}" : type.Name));
+        }
+        private static readonly CodeDerivedTable<Type, string> WorkNames = new();
 
         private readonly SdfMeshPathBake m_bake;
         private readonly Group m_group;
@@ -417,15 +429,17 @@ public sealed partial class SdfMeshPathBake {
             m_stepDropped = null;
             m_budget = unit.Budget;
             Running = this;
+            AdvancedWork = null;
             try {
                 ended = m_run(arg: step);
             } finally {
                 Running = outer;
-                // A unit past the bound and its grace is counted under the step it ran (the bake report's
-                // over-bound-steps), so the work that holds a worker too long is named, not only counted.
+                // A unit past the bound and its grace is counted under the step it ran, or the resumable work it
+                // advanced (the bake report's over-bound-steps), so the work that holds a worker too long is named.
                 var ticks = (System.Diagnostics.Stopwatch.GetTimestamp() - unit.Started);
 
-                if (ticks > OverBoundTicks) { m_bake.m_accounts.UnitOverBound(step: StepName(step: step), ticks: ticks); }
+                if (ticks > OverBoundTicks) { m_bake.m_accounts.UnitOverBound(step: (AdvancedWork ?? StepName(step: step)), ticks: ticks); }
+                AdvancedWork = null;
             }
 
             var (resumed, resumedDropped) = (m_resumed, m_resumedDropped);
