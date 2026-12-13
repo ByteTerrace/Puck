@@ -1,6 +1,5 @@
 using System.Numerics;
 
-using Puck.Abstractions.Waiting;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.World.Authoring;
@@ -264,7 +263,7 @@ public sealed class InPlaceCarryPresentationLawTests {
             var field = new WorldPresentationField();
 
             field.Rebuild(definition: definition, faces: WorldPrototypeFacets.Seated(definition: definition));
-            field.Adopt(wait: WaitDeadline.Synchronous(budget: TimeSpan.FromSeconds(30)));
+            field.Adopt(finish: true);
             Assert.NotNull(@object: field.Field);
 
             return new WorldCameraClearance().AvailableRoom(

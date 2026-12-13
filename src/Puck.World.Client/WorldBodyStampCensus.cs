@@ -40,9 +40,9 @@ public sealed class WorldBodyStampCensus {
     private string? m_scaleRow;
 
     // The creations the bodies wear, prepared off the frame thread; the source's delivered-cases revision the last
-    // refresh or move read; the bodies whose resolve waits for a worker; the bodies a move found since the last refresh;
+    // refresh or move read; the bodies whose resolve waits for a job; the bodies a move found since the last refresh;
     // the compositions the stamps hold, each with the bodies holding it; and the appearance journal's cursor.
-    private readonly WorldLookCompositions m_compositions = new();
+    private readonly WorldLookCompositions m_compositions;
     private int m_wearsSeen;
     private readonly HashSet<int> m_awaiting = [];
     private readonly HashSet<int> m_moved = [];
@@ -52,7 +52,10 @@ public sealed class WorldBodyStampCensus {
     private readonly Predicate<WorldPrototype> m_holds;
 
     /// <summary>Initializes a new instance of the <see cref="WorldBodyStampCensus"/> class, holding no stamps.</summary>
-    public WorldBodyStampCensus() {
+    /// <param name="jobs">The pool what the bodies wear is prepared on (<see cref="WorldLookCompositions"/>), or
+    /// <see langword="null"/> for the process's offline pool.</param>
+    public WorldBodyStampCensus(Puck.Hosting.Jobs.JobPool? jobs = null) {
+        m_compositions = new WorldLookCompositions(jobs: jobs);
         m_holds = m_held.ContainsKey;
     }
 

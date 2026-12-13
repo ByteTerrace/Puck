@@ -94,7 +94,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private WorldBakedColors? m_bakedColors;
     private WorldStateMirror? m_bakedColorsMirror;
     private int m_bakedColorRevision;
-    private readonly WorldBodyStampCensus m_census = new();
+    private readonly WorldBodyStampCensus m_census;
 
     private readonly WorldSceneMeshDraws m_meshDraws;
 
@@ -131,8 +131,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private int m_queryFieldDefinition = -1;
     private IReadOnlyList<WorldScreen>? m_queryFieldFaces;
     private readonly Lock m_queryFieldGate = new();
-    // How long a pick waits for the destination's first query field before it answers nothing.
-    private static readonly TimeSpan FirstFieldWait = TimeSpan.FromSeconds(value: 5);
 
     // The mirrored world's environment, resolved each dressed frame. The track double-buffers its output, so the frame
     // the residency holds keeps its environment through the next dress, as the boot presentation's does.
@@ -161,10 +159,11 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <param name="onlyPrototypes">The prototypes the scene holds, or <see langword="null"/> for the whole world: far
     /// geometry (<c>Puck.SdfVm.Views.InfinityViewKind.Far</c>) emits the placements of these prototypes alone, with no
     /// screen, no avatar and no body stamp, so its cost scales with what it shows.</param>
-    /// <param name="jobs">The pool the scene's stamp pool forks its poses across, or <see langword="null"/> to pose them on
-    /// the calling thread.</param>
+    /// <param name="jobs">The pool the scene's stamp pool forks its poses across and its query field builds on, or
+    /// <see langword="null"/> to pose them on the calling thread and build on the process's offline pool.</param>
     public WorldSessionSceneEmitter(WorldSessionMirror mirror, string? effectiveCameraName, WorldValueDomainGuard domains, float fieldOfViewRadians = (MathF.PI / 3f), Func<WorldShadowSettings>? shadowSettings = null, IReadOnlySet<string>? onlyPrototypes = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_pool = new WorldCreationInstances(jobs: jobs);
+        m_census = new WorldBodyStampCensus(jobs: jobs);
         m_screenSlots = new WorldScreenSlots(seats: m_pool.Seats);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: domains);
@@ -178,7 +177,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_effectiveCameraName = effectiveCameraName;
         m_fieldOfViewRadians = fieldOfViewRadians;
         m_meshDraws = new WorldSceneMeshDraws(pool: m_pool);
-        m_queryField = new WorldPresentationField(world: mirror.Definition.DocumentId);
+        m_queryField = new WorldPresentationField(jobs: jobs, world: mirror.Definition.DocumentId);
         m_source = new WorldSessionStampSource(mirror: mirror) { Field = () => m_queryField.Field };
         var initial = Scoped(mirror.Definition);
         m_faces = WorldPrototypeFacets.Seated(initial);
@@ -549,7 +548,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             palettes: m_palettes,
             meshDraws: meshDraws,
             picks: m_picks,
-            sharedAssets: m_pool.Rigid
+            sharedAssets: m_pool.Rigid,
+            jobs: m_pool.Jobs
         );
         m_meshDraws.Static = meshDraws;
 
@@ -682,11 +682,11 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <summary>Returns the destination's presentation query field (<see cref="WorldPresentationField"/>): its solid
     /// placements and screens, the field a seat presented in this world clears its chase camera against and walks its
     /// cut through, as a seat at home does against its own world's (<see cref="WorldClient.StaticField"/>). Asking follows
-    /// the mirror's latest delivered definition: a delivery that moved what the field read starts a rebuild on the thread
-    /// pool, and the field it replaces answers until a later ask adopts it. The stamp pool's limb probes read the field the
-    /// last ask adopted (<see cref="WorldSessionStampSource.StaticField"/>).</summary>
-    /// <param name="wait">Whether to wait for a running build while no field has been published yet, as a pick that must
-    /// answer from the first field does.</param>
+    /// the mirror's latest delivered definition: a delivery that moved what the field read starts a rebuild as a
+    /// background job on the scene's pool, and the field it replaces answers until a later ask adopts it. The stamp pool's
+    /// limb probes read the field the last ask adopted (<see cref="WorldSessionStampSource.StaticField"/>).</summary>
+    /// <param name="wait">Whether to finish a running build on the calling thread while no field has been published yet,
+    /// as a pick that must answer from the first field does.</param>
     /// <returns>The field, or <see langword="null"/> before the scene has dressed a frame, while the first build runs, or
     /// after a build that left none.</returns>
     public WorldQueryField? QueryField(bool wait = false) {
@@ -712,8 +712,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 m_queryFieldFaces = faces;
             }
 
+            // A pick that must answer from the first field finishes its build here rather than wait for a worker.
             if (wait && (m_queryField.Field is null)) {
-                m_queryField.Adopt(wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: FirstFieldWait));
+                m_queryField.Adopt(finish: true);
             }
 
             return m_queryField.Field;

@@ -2,6 +2,7 @@ using System.Numerics;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Overlays;
 using Puck.SdfVm;
@@ -2658,7 +2659,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         binder.MachinesChanged += audio.InvalidateMachineBindings;
         m_frameRate = frameRate;
         m_client = client;
-        m_presentationField = new WorldPresentationField(publish: client.PublishStaticField);
+        m_presentationField = new WorldPresentationField(jobs: animator.Jobs, publish: client.PublishStaticField);
         m_decals = new WorldScreenDecals(
             catalog: () => m_text.Catalog,
             colors: new WorldBakedColors(mirror: client.StateMirror),
@@ -2703,6 +2704,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // One composition lays one table: the borders take their rows from the seat space the scene's pool takes its from.
         m_adjacencies = new WorldAdjacencySceneEmitter(
             client: client,
+            jobs: animator.Jobs,
             source: adjacencies,
             seats: animator.Seats
         );
@@ -2715,6 +2717,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             m_composed = new SdfCompositionFrameSource(
                 dresser: this,
                 emitters: [m_emitter, m_sdfDocuments, m_adjacencies, m_fields],
+                jobs: animator.Jobs,
                 storage: SdfCompositionFrameSource.ProcessStorage
             );
             m_stamper = new WorldFrameStamper(read: () => (client.Span, client.Tick, client.Revision), source: m_composed);
@@ -2756,15 +2759,28 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // ReconcileDelivery call always reconciles once, exactly like every later delivery.
         m_builtDefinitionRevision = int.MinValue;
         ObserveShadows();
-        // What a response can show compiles now, off the frame thread, rather than on the frame that first shows it.
-        _ = Task.Run(action: () => PrepareResponses(definition: definition));
+        // What a response can show compiles now, as background work behind every bake on the presentation's pool, rather
+        // than on the frame that first shows it. What it makes is the shared compiled-product caches, so nothing lands.
+        var responses = (animator.Jobs ?? JobPool.Offline);
+
+        responses.Submit(channel: null, job: new ResponsePreparationJob(definition: definition), owner: WorldClientJobs.OwnerOf(jobClass: JobClass.Lighting, kind: "world-responses", pool: responses));
     }
 
-    private static void PrepareResponses(WorldDefinition definition) {
-        try {
-            _ = WorldPlacementStamper.PrepareResponses(definition: definition);
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
-            WorldClientDiagnostics.Report(channel: "world.presentation", text: $"the creations responses show were not prepared ahead; each compiles when first shown: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
+    // Prepares a definition's static responding rows (WorldPlacementStamper.ResponsePreparation), a few row-and-creation
+    // pairs a unit. A refusal is reported once, and each creation left then compiles when first shown.
+    private sealed class ResponsePreparationJob(WorldDefinition definition) : BackgroundJob {
+        private WorldPlacementStamper.ResponsePreparation? m_preparation;
+
+        protected override JobStep RunUnit(JobUnit unit) {
+            try {
+                m_preparation ??= new WorldPlacementStamper.ResponsePreparation(definition: definition);
+                while (!unit.CancellationRequested && m_preparation.EmitNext()) {
+                    if (unit.Spent) { return JobStep.Continue; }
+                }
+            } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
+                WorldClientDiagnostics.Report(channel: "world.presentation", text: $"the creations responses show were not prepared ahead; each compiles when first shown: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
+            }
+            return JobStep.Done;
         }
     }
 

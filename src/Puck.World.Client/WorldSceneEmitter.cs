@@ -64,7 +64,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// <inheritdoc/>
     public ISdfPickMap? PickMap => m_picks.Snapshot(pool: m_animator.PickMeshTargets);
 
-    private readonly WorldBodyStampCensus m_census = new();
+    private readonly WorldBodyStampCensus m_census;
     private readonly List<WorldCreationInstances.BodyStamp> m_presentedStamps = [];
 
     // The palette colors the live build baked, and a counter moved when a bound one moves in the state mirror.
@@ -126,7 +126,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         WorldPlacementStamper.EmitStatic(builder: builder, definition: client.PresentationDefinition, creations: creations,
             placements: placements, textCatalog: m_text.Catalog, tintFor: null, volumes: m_staticVolumes,
             meshDraws: meshDraws, colors: m_bakedColors, palettes: m_palettes, picks: m_picks, isolation: m_animator.Isolation, sharedAssets: m_animator.Rigid,
-            displacementFor: m_netDisplacement, volumeOwners: m_staticVolumeOwners);
+            displacementFor: m_netDisplacement, volumeOwners: m_staticVolumeOwners, jobs: m_animator.Jobs);
         m_staticVolumesRevision++;
         m_meshDraws.Static = meshDraws;
     }
@@ -674,6 +674,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_bakedColors = new WorldBakedColors(mirror: client.StateMirror);
         m_continuum = continuum;
         m_animator = animator;
+        m_census = new WorldBodyStampCensus(jobs: animator.Jobs);
         m_screenSlots = new WorldScreenSlots(seats: animator.Seats);
         m_meshDraws = new WorldSceneMeshDraws(pool: animator);
         m_text = text;

@@ -85,7 +85,7 @@ public static class PlayerDerivedProducts {
         foreach (var definition in maps) {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
 
-            if (WorldPresentationField.Of(definition: definition, wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10))) is not { } field) {
+            if (WorldPresentationField.Of(definition: definition) is not { } field) {
                 Console.Error.WriteLine(value: $"Skipped the map ground of '{definition.DocumentId}': it builds no presentation field, so a player derives it.");
                 continue;
             }

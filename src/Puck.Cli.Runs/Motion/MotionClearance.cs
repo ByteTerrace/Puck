@@ -84,7 +84,7 @@ public sealed class MotionClearance : IMotionClearance {
 
         var usable = WorldPlacementStamper.Queryable(definition: definition, placements: definition.Placements);
 
-        if (WorldPresentationField.Of(definition: definition, wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10))) is not { } field) {
+        if (WorldPresentationField.Of(definition: definition) is not { } field) {
             error = $"'{fullPath}': the world built no presentation query field";
 
             return false;
