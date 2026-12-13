@@ -397,20 +397,20 @@ public sealed partial class WorldPopulation {
 
             if (
                 (autonomy.MotionPeriodTicks != 0UL) ||
-                (autonomy.MotionElapsedTicks != 0UL) ||
-                (autonomy.MotionRemainingTicks != 0UL) ||
                 (autonomy.SteeringPeriodTicks != 0UL) ||
-                (autonomy.SteeringElapsedTicks != 0UL) ||
-                (autonomy.SteeringRemainingTicks != 0UL) ||
                 autonomy.SteeringSeeded
             ) {
                 hash.Add(value: 0x4155544FUL); // "AUTO" — absent full-rate cadence contributes no legacy-hash bytes.
                 hash.Add(value: autonomy.MotionPeriodTicks);
-                hash.Add(value: autonomy.MotionElapsedTicks);
-                hash.Add(value: autonomy.MotionRemainingTicks);
+                hash.Add(value: autonomy.MotionBatchStartEngineTick);
+                hash.Add(value: autonomy.MotionDueEngineTick);
+                hash.Add(value: autonomy.MotionBatchBaseTicks);
                 hash.Add(value: autonomy.SteeringPeriodTicks);
-                hash.Add(value: autonomy.SteeringElapsedTicks);
-                hash.Add(value: autonomy.SteeringRemainingTicks);
+                hash.Add(value: autonomy.SteeringBatchStartEngineTick);
+                hash.Add(value: autonomy.SteeringDueEngineTick);
+                hash.Add(value: autonomy.SteeringBatchBaseTicks);
+                hash.Add(value: autonomy.CadenceRate.Value);
+                hash.Add(value: ((byte)(autonomy.CadenceFrozen ? 1 : 0)));
                 hash.Add(value: ((byte)(autonomy.SteeringSeeded
                     ? 1
                     : 0)));

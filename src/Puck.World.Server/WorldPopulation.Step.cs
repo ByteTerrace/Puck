@@ -1033,41 +1033,100 @@ public sealed partial class WorldPopulation {
         }
         return woke;
     }
-    private static void BindCadence(ulong period, int ordinal, int count, ref ulong boundPeriod, ref ulong elapsed, ref ulong remaining) {
+    // The local ticks a span of world engine ticks holds at a rate, from a whole tick.
+    private static ulong CadenceLocalSpan(ulong worldTicks, FixedQ4816 rate) {
+        var fraction = (ushort)0;
+
+        return FixedTickConversion.LocalTicks(worldTicks, rate, ref fraction);
+    }
+    // The fewest world engine ticks that hold a span of local ticks at a rate: the inverse CadenceLocalSpan rounds up to.
+    private static ulong CadenceWorldSpan(ulong localTicks, FixedQ4816 rate) => ((rate == FixedQ4816.One)
+        ? localTicks
+        : checked((ulong)(((((UInt128)localTicks) << FixedQ4816.FractionBitCount) + ((ulong)rate.Value - 1UL)) / ((ulong)rate.Value))));
+    // Freezes a body's running cadences at an engine tick: each due becomes the local ticks left and each batch its local
+    // ticks so far (none, when the batch is dropped), so the time the body is not planned is no part of either.
+    private static void FreezeCadence(ref BodyAutonomyState cadence, ulong atEngineTick, bool dropBatch) {
+        if (!cadence.CadenceFrozen) {
+            if ((cadence.MotionPeriodTicks == 0UL) && (cadence.SteeringPeriodTicks == 0UL)) { return; }
+            FreezeOne(period: cadence.MotionPeriodTicks, at: atEngineTick, rate: cadence.CadenceRate, batchStart: ref cadence.MotionBatchStartEngineTick, due: ref cadence.MotionDueEngineTick, batchBase: ref cadence.MotionBatchBaseTicks);
+            FreezeOne(period: cadence.SteeringPeriodTicks, at: atEngineTick, rate: cadence.CadenceRate, batchStart: ref cadence.SteeringBatchStartEngineTick, due: ref cadence.SteeringDueEngineTick, batchBase: ref cadence.SteeringBatchBaseTicks);
+            cadence.CadenceFrozen = true;
+        }
+        if (dropBatch) {
+            cadence.MotionBatchBaseTicks = 0UL;
+            cadence.SteeringBatchBaseTicks = 0UL;
+        }
+
+        static void FreezeOne(ulong period, ulong at, FixedQ4816 rate, ref ulong batchStart, ref ulong due, ref ulong batchBase) {
+            if (period == 0UL) { return; }
+
+            var left = ((due > at) ? CadenceLocalSpan(worldTicks: (due - at), rate: rate) : 0UL);
+
+            batchBase = Math.Min(val1: (period - 1UL), val2: (batchBase + CadenceLocalSpan(worldTicks: at.SubtractSaturating(right: batchStart), rate: rate)));
+            due = Math.Clamp(value: left, min: 1UL, max: period);
+            batchStart = 0UL;
+        }
+    }
+    // Runs a body's cadences from an engine tick at a rate: a frozen cadence thaws, its local ticks left becoming a due
+    // under the rate, and a running one under another rate is frozen and thawed again at the tick, so its deadlines are
+    // always under the rate the body runs at.
+    private static void ThawCadence(ref BodyAutonomyState cadence, ulong atEngineTick, FixedQ4816 rate) {
+        if ((cadence.MotionPeriodTicks == 0UL) && (cadence.SteeringPeriodTicks == 0UL)) { return; }
+        if (!cadence.CadenceFrozen) {
+            if (cadence.CadenceRate == rate) { return; }
+            FreezeCadence(atEngineTick: atEngineTick, cadence: ref cadence, dropBatch: false);
+        }
+        ThawOne(period: cadence.MotionPeriodTicks, at: atEngineTick, rate: rate, batchStart: ref cadence.MotionBatchStartEngineTick, due: ref cadence.MotionDueEngineTick);
+        ThawOne(period: cadence.SteeringPeriodTicks, at: atEngineTick, rate: rate, batchStart: ref cadence.SteeringBatchStartEngineTick, due: ref cadence.SteeringDueEngineTick);
+        cadence.CadenceFrozen = false;
+        cadence.CadenceRate = rate;
+
+        static void ThawOne(ulong period, ulong at, FixedQ4816 rate, ref ulong batchStart, ref ulong due) {
+            if (period == 0UL) { return; }
+            due = (at + CadenceWorldSpan(localTicks: due, rate: rate));
+            batchStart = at;
+        }
+    }
+    // Binds a running cadence to a period. The first slot of a cadence is phased by the body's ordinal over the peer
+    // capacity, as before, in the body's local ticks.
+    private static void BindCadence(ulong period, int ordinal, int count, ulong atEngineTick, FixedQ4816 rate, ref ulong boundPeriod, ref ulong batchStart, ref ulong due, ref ulong batchBase) {
         if (boundPeriod == period) {
             return;
         }
 
         boundPeriod = period;
-        elapsed = 0UL;
-        remaining = ((period == 0UL)
-            ? 0UL
-            : Math.Max(
-                val1: 1UL,
-                val2: (((checked((ulong)(ordinal + 1)) * period) + checked((((ulong)count) - 1UL))) / checked((ulong)count))
-            )
-        );
+        batchBase = 0UL;
+        if (period == 0UL) {
+            batchStart = 0UL;
+            due = 0UL;
+            return;
+        }
+        batchStart = atEngineTick;
+        due = (atEngineTick + CadenceWorldSpan(rate: rate, localTicks: Math.Max(
+            val1: 1UL,
+            val2: (((checked((ulong)(ordinal + 1)) * period) + checked((((ulong)count) - 1UL))) / checked((ulong)count))
+        )));
     }
-    // Whether a bound cadence refreshes on a tick of stepTicks: CadenceDue's own test, read without advancing it.
-    private static bool CadenceComesDue(ulong period, ulong remaining, ulong stepTicks) => ((period == 0UL) || (remaining <= stepTicks));
+    // Whether a bound cadence refreshes on a step that ends at an engine tick: CadenceDue's own test, read without
+    // advancing it.
+    private static bool CadenceComesDue(ulong period, ulong due, ulong stepEndEngineTick) => ((period == 0UL) || (due <= stepEndEngineTick));
     // Moves a bound cadence to the other tier's period at a refresh. The time it has batched is kept and comes due on
-    // this tick, so a body that changes tier loses none of the motion it was owed. A cadence that is or becomes every
+    // this step, so a body that changes tier loses none of the motion it was owed. A cadence that is or becomes every
     // tick is left to BindCadence, which holds no batch across that change.
-    private static void Retier(ulong period, ref ulong boundPeriod, ref ulong remaining) {
+    private static void Retier(ulong period, ulong atEngineTick, ref ulong boundPeriod, ref ulong due) {
         if ((boundPeriod != 0UL) && (period != 0UL) && (boundPeriod != period)) {
             boundPeriod = period;
-            remaining = 1UL;
+            due = atEngineTick;
         }
     }
-    private static bool CadenceDue(ulong period, ulong stepTicks, ref ulong elapsed, ref ulong remaining, out ulong elapsedTicks) {
+    // Whether a running cadence comes due on a step, and the local ticks its batch holds when it does. A step before the
+    // due writes nothing.
+    private static bool CadenceDue(ulong period, ulong stepTicks, ulong stepEndEngineTick, FixedQ4816 rate, ref ulong batchStart, ref ulong due, ref ulong batchBase, out ulong elapsedTicks) {
         if (period == 0UL) {
             elapsedTicks = stepTicks;
             return true;
         }
-
-        elapsed = checked((elapsed + stepTicks));
-        if (remaining > stepTicks) {
-            remaining -= stepTicks;
+        if (due > stepEndEngineTick) {
             elapsedTicks = 0UL;
             return false;
         }
@@ -1075,11 +1134,12 @@ public sealed partial class WorldPopulation {
         // Due on the first authority tick at or past this slot of the body's cadence grid. The next slot stays on that
         // grid rather than restarting from this tick, so a cadence that is no whole number of authority ticks refreshes
         // at its authored rate on average, each refresh covering the whole ticks it actually batched.
-        var overshoot = (stepTicks - remaining);
+        var overshoot = CadenceLocalSpan(rate: rate, worldTicks: (stepEndEngineTick - due));
 
-        elapsedTicks = elapsed;
-        elapsed = 0UL;
-        remaining = (period - (overshoot % period));
+        elapsedTicks = (batchBase + CadenceLocalSpan(rate: rate, worldTicks: (stepEndEngineTick - batchStart)));
+        batchBase = 0UL;
+        batchStart = stepEndEngineTick;
+        due = (stepEndEngineTick + CadenceWorldSpan(rate: rate, localTicks: (period - (overshoot % period))));
         return true;
     }
 
@@ -1189,19 +1249,26 @@ public sealed partial class WorldPopulation {
     // plan calls it for every body of its run, network peers and inhabitants alike.
     private bool TryPlanAutonomy(Entry entry, WorldBody player, int index, ulong stepTicks, ulong stepStartEngineTick, ulong contactFieldVersion, ProducerWork work, out AutonomyStep step) {
         step = default;
+        var stepEndEngineTick = (stepStartEngineTick + stepTicks);
+
         // An asleep body that wakes for nothing this tick costs nothing beyond this check — no staging, no cadence
-        // bookkeeping, no Advance. See WorldBody.Sleep.cs.
+        // bookkeeping, no Advance (its cadences freeze once, so the time it sleeps is no part of them). See
+        // WorldBody.Sleep.cs.
         if (player.TryDeferSleepingAdvance(contactFieldVersion: contactFieldVersion)) {
+            StoreCadenceFrozen(atEngineTick: stepStartEngineTick, dropBatch: false, entry: entry);
             return false;
         }
         if (!player.TryBeginOrdinaryAdvance(stepEngineTicks: stepTicks, stepStartEngineTick: stepStartEngineTick)) {
             // Deferred local time from the previous authority interval cannot enter the next motion batch.
-            entry.AutonomyEdit.MotionElapsedTicks = 0;
-            entry.AutonomyEdit.SteeringElapsedTicks = 0;
+            StoreCadenceFrozen(atEngineTick: stepStartEngineTick, dropBatch: true, entry: entry);
             return false;
         }
         stepTicks = player.MotionStepTicks(elapsed: stepTicks);
-        if (stepTicks == 0) { return false; }
+        if (stepTicks == 0) {
+            // A paused body's cadences freeze, as a sleeping body's do.
+            StoreCadenceFrozen(atEngineTick: stepStartEngineTick, dropBatch: false, entry: entry);
+            return false;
+        }
         EnsureFieldInputs(body: player, index: index);
 
         var kit = m_kits[KitIndex(index: index)];
@@ -1233,9 +1300,13 @@ public sealed partial class WorldPopulation {
             return true;
         }
 
-        ref var autonomy = ref entry.AutonomyEdit;
+        // The cadences are worked on a copy and written back through the noting door only when one moved: a batched
+        // body between its refreshes writes nothing.
+        var autonomy = entry.Autonomy;
         var ordinal = (index - LocalSeatCount);
+        var rate = player.LocalTimeRate;
 
+        ThawCadence(atEngineTick: stepStartEngineTick, cadence: ref autonomy, rate: rate);
         if (kit.AutonomousFar is { } far) {
             var farMotion = (locallyAutonomous ? far.MotionTicks : 0UL);
             var farSteering = (producing ? far.SteeringTicks : 0UL);
@@ -1249,8 +1320,8 @@ public sealed partial class WorldPopulation {
 
                 if (
                     !bound ||
-                    CadenceComesDue(period: autonomy.MotionPeriodTicks, remaining: autonomy.MotionRemainingTicks, stepTicks: stepTicks) ||
-                    CadenceComesDue(period: autonomy.SteeringPeriodTicks, remaining: autonomy.SteeringRemainingTicks, stepTicks: stepTicks)
+                    CadenceComesDue(period: autonomy.MotionPeriodTicks, due: autonomy.MotionDueEngineTick, stepEndEngineTick: stepEndEngineTick) ||
+                    CadenceComesDue(period: autonomy.SteeringPeriodTicks, due: autonomy.SteeringDueEngineTick, stepEndEngineTick: stepEndEngineTick)
                 ) {
                     // With nobody in the world, every body is far.
                     isFar = (NearestOccupiedWith(candidates: (work.Partitioned ? work.Occupied : m_occupiedCandidates), front: null, point: player.FixedPosition, reach: far.Beyond) is null);
@@ -1260,43 +1331,63 @@ public sealed partial class WorldPopulation {
                     steeringPeriod = farSteering;
                 }
                 if (bound && (isFar != boundFar)) {
-                    Retier(boundPeriod: ref autonomy.MotionPeriodTicks, period: motionPeriod, remaining: ref autonomy.MotionRemainingTicks);
-                    Retier(boundPeriod: ref autonomy.SteeringPeriodTicks, period: steeringPeriod, remaining: ref autonomy.SteeringRemainingTicks);
+                    Retier(atEngineTick: stepStartEngineTick, boundPeriod: ref autonomy.MotionPeriodTicks, due: ref autonomy.MotionDueEngineTick, period: motionPeriod);
+                    Retier(atEngineTick: stepStartEngineTick, boundPeriod: ref autonomy.SteeringPeriodTicks, due: ref autonomy.SteeringDueEngineTick, period: steeringPeriod);
                 }
             }
         }
 
         BindCadence(
-            motionPeriod,
-            ordinal,
-            PeerCapacity,
-            ref autonomy.MotionPeriodTicks,
-            ref autonomy.MotionElapsedTicks,
-            ref autonomy.MotionRemainingTicks
+            atEngineTick: stepStartEngineTick,
+            batchBase: ref autonomy.MotionBatchBaseTicks,
+            batchStart: ref autonomy.MotionBatchStartEngineTick,
+            boundPeriod: ref autonomy.MotionPeriodTicks,
+            count: PeerCapacity,
+            due: ref autonomy.MotionDueEngineTick,
+            ordinal: ordinal,
+            period: motionPeriod,
+            rate: rate
         );
         BindCadence(
-            steeringPeriod,
-            ordinal,
-            PeerCapacity,
-            ref autonomy.SteeringPeriodTicks,
-            ref autonomy.SteeringElapsedTicks,
-            ref autonomy.SteeringRemainingTicks
+            atEngineTick: stepStartEngineTick,
+            batchBase: ref autonomy.SteeringBatchBaseTicks,
+            batchStart: ref autonomy.SteeringBatchStartEngineTick,
+            boundPeriod: ref autonomy.SteeringPeriodTicks,
+            count: PeerCapacity,
+            due: ref autonomy.SteeringDueEngineTick,
+            ordinal: ordinal,
+            period: steeringPeriod,
+            rate: rate
         );
+        if ((autonomy.MotionPeriodTicks != 0UL) || (autonomy.SteeringPeriodTicks != 0UL)) {
+            autonomy.CadenceRate = rate;
+        } else {
+            autonomy.CadenceRate = FixedQ4816.Zero;
+            autonomy.CadenceFrozen = false;
+        }
 
         var steeringDue = CadenceDue(
-            elapsed: ref autonomy.SteeringElapsedTicks,
+            batchBase: ref autonomy.SteeringBatchBaseTicks,
+            batchStart: ref autonomy.SteeringBatchStartEngineTick,
+            due: ref autonomy.SteeringDueEngineTick,
             elapsedTicks: out var steeringTicks,
             period: steeringPeriod,
-            remaining: ref autonomy.SteeringRemainingTicks,
+            rate: rate,
+            stepEndEngineTick: stepEndEngineTick,
             stepTicks: stepTicks
         );
         var moves = CadenceDue(
-            elapsed: ref autonomy.MotionElapsedTicks,
+            batchBase: ref autonomy.MotionBatchBaseTicks,
+            batchStart: ref autonomy.MotionBatchStartEngineTick,
+            due: ref autonomy.MotionDueEngineTick,
             elapsedTicks: out var motionTicks,
             period: motionPeriod,
-            remaining: ref autonomy.MotionRemainingTicks,
+            rate: rate,
+            stepEndEngineTick: stepEndEngineTick,
             stepTicks: stepTicks
         );
+
+        StoreCadence(cadence: in autonomy, entry: entry);
 
         if (!moves) {
             player.DeferOrdinaryAdvance();
@@ -1308,6 +1399,40 @@ public sealed partial class WorldPopulation {
         }
         step = new AutonomyStep(MotionPeriod: motionPeriod, MotionTicks: motionTicks, Moves: moves, SteeringDue: steeringDue, SteeringPeriod: steeringPeriod, SteeringTicks: steeringTicks);
         return true;
+    }
+    // Freezes an entry's cadences at an engine tick, writing them only when the freeze moves one.
+    private static void StoreCadenceFrozen(Entry entry, ulong atEngineTick, bool dropBatch) {
+        var cadence = entry.Autonomy;
+
+        FreezeCadence(atEngineTick: atEngineTick, cadence: ref cadence, dropBatch: dropBatch);
+        StoreCadence(cadence: in cadence, entry: entry);
+    }
+    // Writes an entry's cadences back through its noting door when they differ from what it holds.
+    private static void StoreCadence(Entry entry, in BodyAutonomyState cadence) {
+        ref readonly var held = ref entry.Autonomy;
+
+        if (
+            (held.MotionPeriodTicks == cadence.MotionPeriodTicks) && (held.MotionBatchStartEngineTick == cadence.MotionBatchStartEngineTick) &&
+            (held.MotionDueEngineTick == cadence.MotionDueEngineTick) && (held.MotionBatchBaseTicks == cadence.MotionBatchBaseTicks) &&
+            (held.SteeringPeriodTicks == cadence.SteeringPeriodTicks) && (held.SteeringBatchStartEngineTick == cadence.SteeringBatchStartEngineTick) &&
+            (held.SteeringDueEngineTick == cadence.SteeringDueEngineTick) && (held.SteeringBatchBaseTicks == cadence.SteeringBatchBaseTicks) &&
+            (held.CadenceRate == cadence.CadenceRate) && (held.CadenceFrozen == cadence.CadenceFrozen)
+        ) {
+            return;
+        }
+
+        ref var edit = ref entry.AutonomyEdit;
+
+        edit.MotionPeriodTicks = cadence.MotionPeriodTicks;
+        edit.MotionBatchStartEngineTick = cadence.MotionBatchStartEngineTick;
+        edit.MotionDueEngineTick = cadence.MotionDueEngineTick;
+        edit.MotionBatchBaseTicks = cadence.MotionBatchBaseTicks;
+        edit.SteeringPeriodTicks = cadence.SteeringPeriodTicks;
+        edit.SteeringBatchStartEngineTick = cadence.SteeringBatchStartEngineTick;
+        edit.SteeringDueEngineTick = cadence.SteeringDueEngineTick;
+        edit.SteeringBatchBaseTicks = cadence.SteeringBatchBaseTicks;
+        edit.CadenceRate = cadence.CadenceRate;
+        edit.CadenceFrozen = cadence.CadenceFrozen;
     }
     // Keeps a batched body's staged steering for the motion steps between its steering refreshes.
     // Whether the body's producer runs: its source names one and nothing stands it down.

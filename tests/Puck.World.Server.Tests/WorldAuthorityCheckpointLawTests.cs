@@ -419,12 +419,16 @@ public sealed class WorldAuthorityCheckpointLawTests {
         );
         entries[peer] = entries[peer] with {
             Cadence = new EntryCadenceSection(
-                MotionElapsedTicks: 1UL,
+                Frozen: true,
+                MotionBatchBaseTicks: 1UL,
+                MotionBatchStartEngineTick: 0UL,
+                MotionDueEngineTick: 1UL,
                 MotionPeriodTicks: 1UL,
-                MotionRemainingTicks: 1UL,
-                SteeringElapsedTicks: 0UL,
-                SteeringPeriodTicks: 0UL,
-                SteeringRemainingTicks: 0UL
+                Rate: Puck.Maths.FixedQ4816.One,
+                SteeringBatchBaseTicks: 0UL,
+                SteeringBatchStartEngineTick: 0UL,
+                SteeringDueEngineTick: 0UL,
+                SteeringPeriodTicks: 0UL
             ),
             Steering = default,
         };
@@ -451,8 +455,8 @@ public sealed class WorldAuthorityCheckpointLawTests {
         entries[peer] = entries[peer] with {
             Cadence = entries[peer].Cadence with {
                 MotionPeriodTicks = 2UL,
-                MotionElapsedTicks = 0UL,
-                MotionRemainingTicks = 1UL,
+                MotionBatchBaseTicks = 0UL,
+                MotionDueEngineTick = 1UL,
             },
         };
         malformed = captured with { Population = captured.Population with { Entries = entries } };

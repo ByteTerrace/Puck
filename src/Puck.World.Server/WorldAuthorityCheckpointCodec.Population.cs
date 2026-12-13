@@ -103,16 +103,29 @@ public static partial class WorldAuthorityCheckpointCodec {
                 m_asleep.Add(value: (observationCurrent ? ((byte)1) : ((byte)0)));
             }
             if (profile is { } projection) {
-                writer.Reset();
-                WorldIdentityProjectionWire.Write(projection: projection, writer: writer);
-                m_profileCount++;
-                m_profiles.Add(value: ((uint)index));
-                m_profiles.Add(value: WireRecordSupport.Digest(writer: writer));
-                if (work is not null) {
-                    work.Profiles++;
-                    work.ProfileBytes += writer.WrittenSpan.Length;
-                }
+                AddProfileDigest(digest: ProfileDigest(projection: in projection, work: work, writer: writer), index: index);
             }
+        }
+        // The same fold with a profile's digest already taken: a population that keeps each profiled slot's digest
+        // until its identity's projection moves (WorldIdentity.ProjectionRevision) encodes no profile that stands.
+        internal void Add(int index, in BodyClocksSection clocks, bool observationCurrent, ulong? profileDigest) {
+            Add(clocks: in clocks, index: index, observationCurrent: observationCurrent, profile: null, work: null, writer: null!);
+            if (profileDigest is { } digest) { AddProfileDigest(digest: digest, index: index); }
+        }
+        private void AddProfileDigest(int index, ulong digest) {
+            m_profileCount++;
+            m_profiles.Add(value: ((uint)index));
+            m_profiles.Add(value: digest);
+        }
+        // A projection's digest: its wire form's.
+        internal static ulong ProfileDigest(in WorldIdentityProjection projection, WireWriter writer, WorldContinuationFoldWork? work) {
+            writer.Reset();
+            WorldIdentityProjectionWire.Write(projection: projection, writer: writer);
+            if (work is not null) {
+                work.Profiles++;
+                work.ProfileBytes += writer.WrittenSpan.Length;
+            }
+            return WireRecordSupport.Digest(writer: writer);
         }
         internal readonly void Fold(ref ProbeHash hash) {
             hash.Add(value: (m_parkedObservationCurrent ? ((byte)1) : ((byte)0)));

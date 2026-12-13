@@ -105,6 +105,11 @@ public sealed partial class WorldIdentity {
     /// <summary>Gets a counter that moves on every change to <see cref="Facts"/> — the one reference a server holds
     /// to know whether a body's lane still mirrors this identity's row.</summary>
     public int FactsRevision => m_factsRevision;
+    /// <summary>Gets a counter that moves on every change to what <see cref="Project"/> reads: the facts and records
+    /// (<see cref="FactsRevision"/>), and the name, color, avatar and claimed speeds. A reader that keeps a digest of
+    /// the projection holds it while this, and the identity, stand.</summary>
+    public long ProjectionRevision => ((((long)m_factsRevision) << 32) | ((uint)m_displayRevision));
+    private int m_displayRevision;
     /// <summary>Gets the claimed deterministic locomotion speed, or <see langword="null"/> when this identity
     /// claims none — the seat then moves at the kit's own authored rate.</summary>
     public FixedQ4816? FixedMoveSpeed => m_moveSpeed;
@@ -325,6 +330,7 @@ public sealed partial class WorldIdentity {
         m_travelRecords = projection.Records;
         m_travelFacts = projection.Facts;
         Avatar = projection.Avatar;
+        m_displayRevision++;
     }
     /// <summary>Parses a hex color with a fallback.</summary>
     /// <param name="hex">The <c>#RRGGBB</c> hex color to parse.</param>
@@ -418,6 +424,7 @@ public sealed partial class WorldIdentity {
     private void Load(WorldDefinition document) {
         var identity = document.Identity!;
 
+        m_displayRevision++;
         Document = document;
         Name = identity.Name;
         ColorHex = identity.Color;
@@ -451,6 +458,7 @@ public sealed partial class WorldIdentity {
         }
 
         Avatar = key;
+        m_displayRevision++;
         if (Document?.Identity is { } identity) {
             Document = Document with { Identity = identity with { Avatar = key } };
         }
@@ -459,6 +467,7 @@ public sealed partial class WorldIdentity {
     /// <param name="name">The new display name.</param>
     /// <param name="colorHex">The new authored color, as <c>#RRGGBB</c>.</param>
     public void SetIdentity(string name, string colorHex) {
+        m_displayRevision++;
         Name = name;
         ColorHex = colorHex;
         Color = ParseColor(
@@ -480,6 +489,7 @@ public sealed partial class WorldIdentity {
         );
 
         m_moveSpeed = rate;
+        m_displayRevision++;
         WriteFixed(
             slot: Document?.Identity?.MoveSpeedState,
             value: rate
@@ -495,6 +505,7 @@ public sealed partial class WorldIdentity {
         );
 
         m_turnSpeed = rate;
+        m_displayRevision++;
         WriteFixed(
             slot: Document?.Identity?.TurnSpeedState,
             value: rate

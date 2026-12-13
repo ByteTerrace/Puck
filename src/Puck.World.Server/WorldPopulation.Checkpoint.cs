@@ -78,9 +78,7 @@ public sealed partial class WorldPopulation {
                     clocks: in body.ClocksImage,
                     index: index,
                     observationCurrent: ContactFieldObservationCurrent(body: body),
-                    profile: body.Profile?.Project(),
-                    work: work,
-                    writer: writer
+                    profileDigest: ProfileDigest(body: body, index: index, recompute: recompute, work: work, writer: writer)
                 );
             }
         }
@@ -117,6 +115,41 @@ public sealed partial class WorldPopulation {
             }
         }
     }
+    // A profiled slot's projection digest, kept until the identity behind the slot changes or its projection moves
+    // (WorldIdentity.ProjectionRevision): a parked or idle profiled body encodes no profile that stands. A recompute, and
+    // the checked fold's sample of one slot a fold, take it afresh.
+    private ulong? ProfileDigest(WorldBody body, int index, bool recompute, WorldContinuationFoldWork work, WireWriter writer) {
+        if (body.Profile is not { } identity) { return null; }
+        if (m_profileDigests.Length != Capacity) {
+            m_profileDigests = new ulong[Capacity];
+            m_profileDigestRevisions = new long[Capacity];
+            m_profileDigestIdentities = new WorldIdentity?[Capacity];
+        }
+        if (!recompute && ReferenceEquals(objA: m_profileDigestIdentities[index], objB: identity) && (m_profileDigestRevisions[index] == identity.ProjectionRevision)) {
+            if (!m_slotNotes.Checked || ((m_profileSampleCursor++ % (ulong)Capacity) != (ulong)index)) { return m_profileDigests[index]; }
+
+            var fresh = WorldAuthorityCheckpointCodec.ContinuationBeside.ProfileDigest(projection: identity.Project(), work: work, writer: writer);
+
+            if (fresh != m_profileDigests[index]) {
+                m_slotNotes.ReportStale(fault: $"slot {index}: the cached profile digest {m_profileDigests[index]:X16} differs from its fresh projection's {fresh:X16}, so a projected identity field changed without moving its revision");
+                m_profileDigests[index] = fresh;
+            }
+            return fresh;
+        }
+
+        var digest = WorldAuthorityCheckpointCodec.ContinuationBeside.ProfileDigest(projection: identity.Project(), work: work, writer: writer);
+
+        if (!recompute) {
+            m_profileDigests[index] = digest;
+            m_profileDigestRevisions[index] = identity.ProjectionRevision;
+            m_profileDigestIdentities[index] = identity;
+        }
+        return digest;
+    }
+    private ulong[] m_profileDigests = [];
+    private long[] m_profileDigestRevisions = [];
+    private WorldIdentity?[] m_profileDigestIdentities = [];
+    private ulong m_profileSampleCursor;
     // Whether a slot's body observed the contact field as it stands: the image's tail, read without building the image.
     private bool ContactFieldObservationCurrent(WorldBody body) => ((body.RigidSleepRootPlusOne != 0)
         ? (m_sleepFieldVersion == ContactFieldVersion)
@@ -402,12 +435,16 @@ public sealed partial class WorldPopulation {
             Seeded: entry.Autonomy.SteeringSeeded
         );
         image.Cadence = new(
-            MotionElapsedTicks: entry.Autonomy.MotionElapsedTicks,
+            Frozen: entry.Autonomy.CadenceFrozen,
+            MotionBatchBaseTicks: entry.Autonomy.MotionBatchBaseTicks,
+            MotionBatchStartEngineTick: entry.Autonomy.MotionBatchStartEngineTick,
+            MotionDueEngineTick: entry.Autonomy.MotionDueEngineTick,
             MotionPeriodTicks: entry.Autonomy.MotionPeriodTicks,
-            MotionRemainingTicks: entry.Autonomy.MotionRemainingTicks,
-            SteeringElapsedTicks: entry.Autonomy.SteeringElapsedTicks,
-            SteeringPeriodTicks: entry.Autonomy.SteeringPeriodTicks,
-            SteeringRemainingTicks: entry.Autonomy.SteeringRemainingTicks
+            Rate: entry.Autonomy.CadenceRate,
+            SteeringBatchBaseTicks: entry.Autonomy.SteeringBatchBaseTicks,
+            SteeringBatchStartEngineTick: entry.Autonomy.SteeringBatchStartEngineTick,
+            SteeringDueEngineTick: entry.Autonomy.SteeringDueEngineTick,
+            SteeringPeriodTicks: entry.Autonomy.SteeringPeriodTicks
         );
         image.Navigation = new(
             DomainIndex: entry.NavigationState.DomainIndex,
@@ -570,13 +607,17 @@ public sealed partial class WorldPopulation {
             WeaveFrequency = producer.WeaveFrequency,
         };
         entry.AutonomyEdit = new BodyAutonomyState {
-            MotionElapsedTicks = captured.Cadence.MotionElapsedTicks,
+            CadenceFrozen = captured.Cadence.Frozen,
+            CadenceRate = captured.Cadence.Rate,
+            MotionBatchBaseTicks = captured.Cadence.MotionBatchBaseTicks,
+            MotionBatchStartEngineTick = captured.Cadence.MotionBatchStartEngineTick,
+            MotionDueEngineTick = captured.Cadence.MotionDueEngineTick,
             MotionPeriodTicks = captured.Cadence.MotionPeriodTicks,
-            MotionRemainingTicks = captured.Cadence.MotionRemainingTicks,
-            SteeringElapsedTicks = captured.Cadence.SteeringElapsedTicks,
+            SteeringBatchBaseTicks = captured.Cadence.SteeringBatchBaseTicks,
+            SteeringBatchStartEngineTick = captured.Cadence.SteeringBatchStartEngineTick,
+            SteeringDueEngineTick = captured.Cadence.SteeringDueEngineTick,
             SteeringIntent = captured.Steering.Intent,
             SteeringPeriodTicks = captured.Cadence.SteeringPeriodTicks,
-            SteeringRemainingTicks = captured.Cadence.SteeringRemainingTicks,
             SteeringSeeded = captured.Steering.Seeded,
         };
         if (
@@ -1001,22 +1042,31 @@ public sealed partial class WorldPopulation {
     private static void ValidateAutonomyCheckpoint(in EntryCadenceSection state, in EntrySteeringSection steering, in FixedWorldKit kit) {
         var maximum = FixedTickConversion.TicksPerSecond;
 
-        static bool ValidCadence(ulong period, ulong elapsed, ulong remaining, ulong maximum) => ((period == 0UL)
-            ? ((elapsed == 0UL) && (remaining == 0UL))
-            : ((period <= maximum) && (elapsed < period) && (remaining >= 1UL) && (remaining <= period))
+        // A cadence with no period holds nothing. A frozen one holds the local ticks left (1 to its period) and a batch
+        // shorter than its period; a running one a due at or after its batch's start and a batch base shorter than its
+        // period.
+        static bool ValidCadence(ulong period, ulong batchStart, ulong due, ulong batchBase, bool frozen, ulong maximum) => ((period == 0UL)
+            ? ((batchStart == 0UL) && (due == 0UL) && (batchBase == 0UL))
+            : ((period <= maximum) && (batchBase < period) && (frozen
+                ? ((batchStart == 0UL) && (due >= 1UL) && (due <= period))
+                : (due >= batchStart)))
         );
 
         if (
             !ValidCadence(
             state.MotionPeriodTicks,
-            state.MotionElapsedTicks,
-            state.MotionRemainingTicks,
+            state.MotionBatchStartEngineTick,
+            state.MotionDueEngineTick,
+            state.MotionBatchBaseTicks,
+            state.Frozen,
             maximum
         ) ||
             !ValidCadence(
             state.SteeringPeriodTicks,
-            state.SteeringElapsedTicks,
-            state.SteeringRemainingTicks,
+            state.SteeringBatchStartEngineTick,
+            state.SteeringDueEngineTick,
+            state.SteeringBatchBaseTicks,
+            state.Frozen,
             maximum
         )
         ) {

@@ -91,13 +91,23 @@ internal struct BodyProducerState {
         (FlockRemainingTicks == before.FlockRemainingTicks) && (FlockSampleOrdinal == before.FlockSampleOrdinal) && (FlockTarget == before.FlockTarget)
     );
 }
+// A body's motion and steering cadences, each in the body's local engine ticks, kept as deadlines rather than counted
+// down: running, a cadence holds the world engine tick its batch began and the one it comes due at, under the local
+// time rate both were taken at (CadenceRate), plus the local ticks a rate change or a freeze carried into the batch
+// (its base). Frozen, while the body is not planned (asleep, paused, held by a continuum), the due field holds the
+// local ticks left until the cadence comes due and the base the batch so far. A planned body writes its cadences only
+// when one comes due, its rate changes, or it freezes or thaws.
 internal struct BodyAutonomyState {
     public ulong MotionPeriodTicks;
-    public ulong MotionElapsedTicks;
-    public ulong MotionRemainingTicks;
+    public ulong MotionBatchStartEngineTick;
+    public ulong MotionDueEngineTick;
+    public ulong MotionBatchBaseTicks;
     public ulong SteeringPeriodTicks;
-    public ulong SteeringElapsedTicks;
-    public ulong SteeringRemainingTicks;
+    public ulong SteeringBatchStartEngineTick;
+    public ulong SteeringDueEngineTick;
+    public ulong SteeringBatchBaseTicks;
+    public FixedQ4816 CadenceRate;
+    public bool CadenceFrozen;
     public PlayerIntent SteeringIntent;
     public bool SteeringSeeded;
 

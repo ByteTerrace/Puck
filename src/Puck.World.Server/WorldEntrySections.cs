@@ -113,21 +113,31 @@ public readonly partial record struct EntrySteeringSection([WireSent] PlayerInte
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Steering;
 }
-/// <summary>A non-human body's phased motion and steering cadence, in engine ticks.</summary>
+/// <summary>A non-human body's phased motion and steering cadence, as deadlines (BodyAutonomyState): periods in the
+/// body's local engine ticks; running, a batch's start and due in world engine ticks under <paramref name="Rate"/>;
+/// frozen, the due field the local ticks left and the base the batch so far.</summary>
 /// <param name="MotionPeriodTicks">The motion cadence's period, or 0 when the kit authors none.</param>
-/// <param name="MotionElapsedTicks">The ticks elapsed within the motion period.</param>
-/// <param name="MotionRemainingTicks">The ticks until the next motion update.</param>
+/// <param name="MotionBatchStartEngineTick">The world engine tick the running motion batch began at.</param>
+/// <param name="MotionDueEngineTick">The world engine tick the motion cadence comes due at; frozen, the local ticks left.</param>
+/// <param name="MotionBatchBaseTicks">The local ticks the motion batch carried in before its start.</param>
 /// <param name="SteeringPeriodTicks">The steering cadence's period, or 0 when the kit authors none.</param>
-/// <param name="SteeringElapsedTicks">The ticks elapsed within the steering period.</param>
-/// <param name="SteeringRemainingTicks">The ticks until the next steering update.</param>
+/// <param name="SteeringBatchStartEngineTick">The world engine tick the running steering batch began at.</param>
+/// <param name="SteeringDueEngineTick">The world engine tick the steering cadence comes due at; frozen, the local ticks left.</param>
+/// <param name="SteeringBatchBaseTicks">The local ticks the steering batch carried in before its start.</param>
+/// <param name="Rate">The local time rate the running deadlines were taken at.</param>
+/// <param name="Frozen">Whether the cadences are frozen.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryCadenceSection(
     [WireSent] ulong MotionPeriodTicks,
-    [WireSent] ulong MotionElapsedTicks,
-    [WireSent] ulong MotionRemainingTicks,
+    [WireSent] ulong MotionBatchStartEngineTick,
+    [WireSent] ulong MotionDueEngineTick,
+    [WireSent] ulong MotionBatchBaseTicks,
     [WireSent] ulong SteeringPeriodTicks,
-    [WireSent] ulong SteeringElapsedTicks,
-    [WireSent] ulong SteeringRemainingTicks
+    [WireSent] ulong SteeringBatchStartEngineTick,
+    [WireSent] ulong SteeringDueEngineTick,
+    [WireSent] ulong SteeringBatchBaseTicks,
+    [WireSent] FixedQ4816 Rate,
+    [WireSent] bool Frozen
 ) : IContinuationSection<EntryCadenceSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Cadence;
