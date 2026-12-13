@@ -209,9 +209,13 @@ internal sealed class WorldHostStep(WorldServer server, WorldReplayTape replayTa
     /// offscreen shell then publishes logical wheel state.</param>
     /// <param name="collectBy">How long the caller waits for a tick the step thread executes before it answers
     /// <see langword="false"/> and leaves the tick in flight; <see langword="null"/> waits for each tick.</param>
+    /// <param name="slice">How long each tick's own waits may block in this call, or <see langword="null"/> for the
+    /// pump's slice: what the iteration's allowance has left, thirty seconds off the pump, resumed by the next call. A
+    /// synchronous deadline (<see cref="WaitDeadline.Synchronous()"/>) is a caller that cannot resume a held tick, so a
+    /// tick still held when it passes freezes its authority (<see cref="WorldTick.ExecutionInterrupted"/>).</param>
     /// <returns><see langword="false"/> while the step is pending.</returns>
-    public bool TryStep(in FixedStepContext context, Action? afterInstances, WaitDeadline? collectBy) {
-        var deadline = WaitDeadline.In(HostWaits.PumpAllowance ?? TimeSpan.FromSeconds(30));
+    public bool TryStep(in FixedStepContext context, Action? afterInstances, WaitDeadline? collectBy, WaitDeadline? slice = null) {
+        var deadline = (slice ?? WaitDeadline.In(HostWaits.PumpAllowance ?? TimeSpan.FromSeconds(30)));
         WorldTickWork.Process.Add(kind: WorldTickWork.PumpVisits, amount: 1L);
         if (m_phase == StepPhase.Prepare) {
             PrepareStep(in context);

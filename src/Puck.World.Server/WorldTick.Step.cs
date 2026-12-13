@@ -105,8 +105,9 @@ public sealed partial class WorldTick {
 
     private readonly List<WorldPendingOp.Mutate> m_cellBurst = [];
 
-    /// <summary>Gets whether this authority froze mid-tick (a guest timed out, or a held tick passed its stall) and steps
-    /// no further; it recovers only from its last durable checkpoint.</summary>
+    /// <summary>Gets whether this authority froze mid-tick (a guest timed out, a held tick passed its stall, or a
+    /// synchronous step, whose caller cannot resume a held tick, ended with its tick held) and steps no further; it
+    /// recovers only from its last durable checkpoint.</summary>
     public bool ExecutionInterrupted { get; private set; }
 
     private bool ApplyPendingOp(WorldPendingOp op, ulong tick) {
@@ -1193,7 +1194,13 @@ public sealed partial class WorldTick {
                     var detail = string.IsNullOrEmpty(partitions) ? reason.ToString() : $"{reason} (held partitions {partitions})";
                     m_tickBlock = new TickBlock(reason, m_pendingTick.PreviousEngineTicks, detail, SliceOwner);
                 }
-                if (m_pendingTick.Stall.HasPassed) { FreezeStalledTick(reason); }
+                // A tick held past its stall freezes the authority, and so does one a synchronous door held: its caller
+                // cannot resume it (WaitDeadline.IsSynchronous), so no later slice would ever settle it, and a tick left
+                // pending with no one to resume it would hold every other caller of the authority at its boundary. Wall
+                // time is a host failure, never a simulation result: the half-stepped tick is neither finished nor
+                // rolled back, and the authority recovers only from its last durable checkpoint, which keeps the last
+                // boundary it reached intact (a checkpoint of a frozen authority is refused).
+                if (m_pendingTick.Stall.HasPassed || slice.IsSynchronous) { FreezeStalledTick(reason, door: slice.IsSynchronous); }
                 return pending;
             }
             using (HostFrameWork.Measure(HostFrameWorkPart.TickReplay)) {
@@ -1214,9 +1221,10 @@ public sealed partial class WorldTick {
         }
     }
 
-    private void FreezeStalledTick(WaitReason reason) {
+    // Freezes the authority at a held tick no slice will settle: one past its stall, or one a synchronous door held.
+    private void FreezeStalledTick(WaitReason reason, bool door = false) {
         ExecutionInterrupted = true;
-        Host.Output.Narrate("world.tick", $"[world.tick {m_pendingTick.Context.Tick + 1}: authority stalled waiting for {m_tickBlock?.Detail ?? reason.ToString()}]");
+        Host.Output.Narrate("world.tick", $"[world.tick {m_pendingTick.Context.Tick + 1}: authority stalled waiting for {m_tickBlock?.Detail ?? reason.ToString()}{(door ? " past a synchronous step's deadline" : string.Empty)}]");
         SignalBoundary();
     }
 

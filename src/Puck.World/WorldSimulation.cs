@@ -53,8 +53,16 @@ internal sealed class WorldSimulation(WorldHostStep step, Action afterInstances,
     public bool StepExecuting => step.StepExecuting;
 
     /// <inheritdoc/>
+    /// <remarks>A synchronous door: its caller cannot resume a held tick, so the step's ticks wait under a synchronous
+    /// deadline, and a tick still held when it passes freezes its authority rather than stay pending with no one to
+    /// resume it. A frozen row is passed over and the step goes on; a frozen boot authority, or a tick the step thread
+    /// is still computing past the deadline, ends the step here.</remarks>
     public void Step(in FixedStepContext context, in CommandSnapshot commands) {
-        if (!TryStep(in context, in commands)) { throw new InvalidOperationException("The host must resume the pending step."); }
+        if (!step.TryStep(in context, afterInstances, collectBy: null, slice: Puck.Abstractions.Waiting.WaitDeadline.Synchronous())) {
+            throw new InvalidOperationException(step.StepInterrupted
+                ? "The step's boot authority froze with its tick held; it recovers only from its last durable checkpoint."
+                : "The host must resume the pending step.");
+        }
     }
 
     /// <inheritdoc/>

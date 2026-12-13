@@ -581,11 +581,11 @@ ordinary work.
 - [low] `WorldViewPaneMappingLawTests.APortalFaceNoConsumerSeesSchedulesNothingUnlessItsWorldArrives`
   fails its arriving case: a session whose world's meshes still arrive behind
   the camera is not scheduled. Owner: rendering.
-- [medium] A synchronous door whose caller's deadline passes with the tick
-  still open leaves it pending (`WaitDeadline.Synchronous`): freeze the row or
-  abandon the tick, designed with C0's incomplete-tick rules, auditing the
-  pump's caller-supplied deadlines. `WorldTestBatch.CompleteLeg` replays a
-  whole leg as one pump operation and holds a frame for it.
+- [low] `WorldTestBatch.CompleteLeg` replays a whole leg as one pump operation
+  and holds the worker's pump for it. Each replayed tick passes its own
+  synchronous door (`WorldServer.Advance`), which the pump allowance never
+  clips, so the replay freezes no tick early, but the leg's exit timer
+  (`ExitAfterSeconds`) still runs during it.
 - [high] Managed allocation churn: gen-1 collections dominate the slow frames
   (gen-1 pauses of 20 ms and more), and zero steady gen0 is not reached.
   Attribute allocation by thread (`dotnet-trace --profile gc-verbose` on a

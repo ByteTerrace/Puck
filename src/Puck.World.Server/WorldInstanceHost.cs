@@ -829,6 +829,9 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     /// fixed-step pump already produced (<see cref="FixedStepContext.StepTicks"/> from the call that invoked this),
     /// never a second clock this type samples on its own.</param>
     public void StepInstances(ulong masterDeltaTicks) {
+        // A synchronous door: a row whose tick the synchronous slice leaves held freezes (WorldTick.ExecutionInterrupted)
+        // and the step goes on past it, so no row is left pending with no one to resume it; only a wave the step thread
+        // is still computing past the deadline throws here.
         HostWaits.ThrowIfPending(TryStepInstances(masterDeltaTicks, WaitDeadline.Synchronous()));
     }
 
