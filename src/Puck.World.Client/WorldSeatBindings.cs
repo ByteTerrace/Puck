@@ -57,9 +57,13 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
     // The exact seatModes list reference each seat's m_contextStates defaults were last seeded from — SyncSeat
     // reseeds only on a reference change, mirroring m_stateSource's own change test.
     private readonly IReadOnlyList<WorldSeatModeFamily>[] m_modeSource;
-    // The last-observed OverlayGateSignature per seat, so a routed state row's own version move (never a per-tick
-    // poll) is what notices a gated overlay's activation flip.
-    private readonly ulong[] m_overlayGateSignature;
+    // Per seat, the one record of its overlay gates (RefreshGates): each overlay's own When as last evaluated at the seat's
+    // routed state (absent composes), and a revision that moves whenever one flips or the list changes length. The seat's
+    // compiled bindings and its held composition each remember the revision they were composed at, so a routed state
+    // row's own version move (never a per-tick poll) is what notices a gated overlay's activation flip.
+    private readonly bool[][] m_overlayGates;
+    private readonly int[] m_gateRevisions;
+    private readonly int[] m_compiledGateRevisions;
     // Per-seat: a seat's binding vocabulary composes from whichever document currently frames it
     // (WorldSeatAuthorityRouter.DefinitionOf's own routed lookup — the same per-seat source
     // WorldSeatViewInput already reads for the pitch clamp), never one world shared by every seat. Every seat
@@ -82,7 +86,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
     private sealed record FilteredComposition(BindingProfileDocument Source, WorldChannelTable Channels,
         (CommandRegistry? Registry, AuthoredCommandSet? Commands) Vocabulary, BindingProfileDocument Document);
 
-    private sealed record ComposedLayers(IReadOnlyList<WorldBindingOverlay> Overlays, BindingProfileDocument? Profile, BindingProfileDocument? Session, bool[] Gates, int Code, BindingProfileDocument Document);
+    private sealed record ComposedLayers(IReadOnlyList<WorldBindingOverlay> Overlays, BindingProfileDocument? Profile, BindingProfileDocument? Session, int GateRevision, int Code, BindingProfileDocument Document);
 
     private readonly IReadOnlyList<BindingContextDefinition>[] m_seatContexts;
     // Per seat: the reads its composition makes (WorldPresentationManifest.SeatBindings), the mirror they are registered
@@ -116,27 +120,16 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
 
     // An overlay's own When (WorldPlacementResponseCondition.StateCondition) gates whether it composes this call —
     // the reveal's carrier: a gated overlay's chords/pages appear only once the fact it names is set. Absence always
-    // composes (today's behavior). Unfilled trailing slots stay null, which WorldBindingComposer.Compose already
-    // skips (profile/session are routinely null too), so no second pass to re-size the array is needed.
-    // The entries every resting page carries (WorldBindingEveryGroup.Lift) compose beneath all of them, from the world's
-    // layers as they compose this call, so they follow the same gates.
-    private BindingProfileDocument?[] BaseLayers(IReadOnlyList<WorldBindingOverlay> overlays, WorldDefinition definition, ulong tick, ulong engineTick, BindingProfileDocument? profile, BindingProfileDocument? session) {
+    // composes (today's behavior). `gates` is the seat's gate record (RefreshGates), one per overlay. Unfilled trailing
+    // slots stay null, which WorldBindingComposer.Compose already skips (profile/session are routinely null too), so no
+    // second pass to re-size the array is needed. The entries every resting page carries (WorldBindingEveryGroup.Lift)
+    // compose beneath all of them, from the world's layers as they compose this call, so they follow the same gates.
+    private static BindingProfileDocument?[] BaseLayers(IReadOnlyList<WorldBindingOverlay> overlays, ReadOnlySpan<bool> gates, BindingProfileDocument? profile, BindingProfileDocument? session) {
         var layers = new BindingProfileDocument?[(overlays.Count + 3)];
         var index = 1;
 
-        foreach (var overlay in overlays) {
-            if (
-                (overlay.When is { } when) &&
-                !when.Holds(
-                definition: definition,
-                engineTick: engineTick,
-                tick: tick
-            )
-            ) {
-                continue;
-            }
-
-            layers[index++] = overlay.Document;
+        for (var overlay = 0; (overlay < overlays.Count); overlay++) {
+            if (gates[overlay]) { layers[index++] = overlays[overlay].Document; }
         }
 
         layers[index++] = profile;
@@ -162,13 +155,13 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
     // The out-of-range-slot defensive fallback (ComposedDocument's own guard) — slot 0's own routed overlays stand
     // in since there is no "the" world overlay list any more (each seat carries its own, per SyncSeat).
     private BindingProfileDocument ComposeBase() {
+        _ = RefreshGates(overlays: m_overlays[0], slot: 0);
+
         return WorldBindingComposer.Compose(BaseLayers(
-            definition: m_definitions[0],
+            gates: m_overlayGates[0],
             overlays: m_overlays[0],
             profile: null,
-            session: null,
-            engineTick: m_stateEngineTicks[0],
-            tick: m_stateTicks[0]
+            session: null
         ));
     }
     private BindingProfileDocument ComposeSeat(int slot) {
@@ -177,30 +170,40 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         var session = m_sessionRebinds[slot];
         var code = Puck.Abstractions.CodeRevision.Current;
 
-        if ((m_composedLayers[slot] is { } held) && ReferenceEquals(objA: held.Overlays, objB: overlays) && ReferenceEquals(objA: held.Profile, objB: profile) && ReferenceEquals(objA: held.Session, objB: session) && (held.Code == code)) {
-            var same = true;
+        _ = RefreshGates(overlays: overlays, slot: slot);
 
-            for (var index = 0; (index < overlays.Count); index++) {
-                same &= (held.Gates[index] == OverlayActive(slot, overlays[index]));
-            }
-            if (same) { return held.Document; }
+        var revision = m_gateRevisions[slot];
+
+        if ((m_composedLayers[slot] is { } held) && ReferenceEquals(objA: held.Overlays, objB: overlays) && ReferenceEquals(objA: held.Profile, objB: profile) && ReferenceEquals(objA: held.Session, objB: session) && (held.Code == code) && (held.GateRevision == revision)) {
+            return held.Document;
         }
-        var gates = new bool[overlays.Count];
-
-        for (var index = 0; (index < overlays.Count); index++) { gates[index] = OverlayActive(slot, overlays[index]); }
         var document = WorldBindingComposer.Compose(BaseLayers(
-            definition: m_definitions[slot],
+            gates: m_overlayGates[slot],
             overlays: overlays,
             profile: profile,
-            session: session,
-            engineTick: m_stateEngineTicks[slot],
-            tick: m_stateTicks[slot]
+            session: session
         ));
 
-        m_composedLayers[slot] = new(Code: code, Document: document, Gates: gates, Overlays: overlays, Profile: profile, Session: session);
+        m_composedLayers[slot] = new(Code: code, Document: document, GateRevision: revision, Overlays: overlays, Profile: profile, Session: session);
         return document;
     }
-    private bool OverlayActive(int slot, WorldBindingOverlay overlay) => (overlay.When?.Holds(definition: m_definitions[slot], tick: m_stateTicks[slot], engineTick: m_stateEngineTicks[slot]) ?? true);
+    // The one place a seat's overlay gates are judged: each overlay's own When at the seat's routed definition and its
+    // delivered tick (absent composes), written into the seat's gate record, whose revision moves when any gate flips or
+    // the list changes length. Answers whether it moved.
+    private bool RefreshGates(int slot, IReadOnlyList<WorldBindingOverlay> overlays) {
+        var gates = m_overlayGates[slot];
+        var moved = (gates.Length != overlays.Count);
+
+        if (moved) { gates = m_overlayGates[slot] = new bool[overlays.Count]; }
+        for (var index = 0; (index < overlays.Count); index++) {
+            var active = (overlays[index].When?.Holds(definition: m_definitions[slot], engineTick: m_stateEngineTicks[slot], tick: m_stateTicks[slot]) ?? true);
+
+            moved |= (gates[index] != active);
+            gates[index] = active;
+        }
+        if (moved) { m_gateRevisions[slot]++; }
+        return moved;
+    }
     // The derivation, applied: first matching context row's group (document order) ?? null (the profile default).
     // PagedInputBindings.SetActiveGroup is the single door for an active-group change: it re-resolves the active page,
     // prunes unbound latches and armed rows, and raises ContextChanged so InputRouter keeps every held action the new
@@ -288,28 +291,6 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         }
 
         return (Family: null, State: null, Group: null);
-    }
-    // The bit-per-overlay signature SyncSeat compares tick to tick: bit i is overlay i's own When (absent counts as
-    // never set). Two documents whose gates disagree past bit 63 alias to the same signature, so a false-negative
-    // recompose skip is possible only past a 64-overlay document — a scale WorldResponseCapacity-shaped documents
-    // never reach.
-    private static ulong OverlayGateSignature(IReadOnlyList<WorldBindingOverlay> overlays, WorldDefinition definition, ulong tick, ulong engineTick) {
-        var signature = 0UL;
-
-        for (var index = 0; (index < overlays.Count); index++) {
-            if (
-                (overlays[index].When is { } when) &&
-                when.Holds(
-                definition: definition,
-                engineTick: engineTick,
-                tick: tick
-            )
-            ) {
-                signature |= (1UL << (index & 63));
-            }
-        }
-
-        return signature;
     }
     // Registers the reads the seat's own composition makes on the mirror its route reads through, under the seat's
     // context lease, so its contexts, wheels, bar and player-scope HUD panel read slots registered and read at a tick
@@ -461,6 +442,10 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
             channels: m_channels[slot],
             label: label
         );
+
+        // The seat's compiled bindings stand for the gates this composition read, whether or not the compile below takes
+        // it: a refused recompose keeps the prior mapping until another input moves.
+        m_compiledGateRevisions[slot] = m_gateRevisions[slot];
 
         // Compile the seat's composed document and hot-swap it. Whatever vocabulary trouble survives the skip above
         // (a bindability or value-kind mismatch — a genuine authoring error, never a crossing gap) still rejects the
@@ -1421,26 +1406,22 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         contextsMoved |= (reads.Changed != m_contextChanged[slot]);
 
         // A gated overlay's own When is state, not a document swap — its holds() value can flip on any tick that
-        // moves the routed state section, never only on an overlay-list mutation. This is the cheap check (a bit
-        // per When-bearing overlay) that turns that flip into exactly one recompose on the tick it crosses.
-        var gateChanged = false;
-
+        // moves the routed state section, never only on an overlay-list mutation. The seat's gate record is judged again
+        // then (RefreshGates), and a revision the seat's compiled bindings were not composed at turns the flip into
+        // exactly one recompose on the tick it crosses.
         if (
             stateChanged ||
             bindingsChanged
         ) {
-            var signature = OverlayGateSignature(
-                definition: m_definitions[slot],
+            _ = RefreshGates(
                 overlays: (bindingsChanged
                 ? (overlays ?? [])
                 : m_overlays[slot]),
-                engineTick: m_stateEngineTicks[slot],
-                tick: m_stateTicks[slot]
+                slot: slot
             );
-
-            gateChanged = (signature != m_overlayGateSignature[slot]);
-            m_overlayGateSignature[slot] = signature;
         }
+
+        var gateChanged = (m_gateRevisions[slot] != m_compiledGateRevisions[slot]);
 
         if (
             modesChanged &&
@@ -1623,13 +1604,14 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
 
         try {
             var channels = m_channels[slot];
+
+            _ = RefreshGates(overlays: m_overlays[slot], slot: slot);
+
             var document = WorldBindingComposer.Compose(BaseLayers(
-                definition: m_definitions[slot],
+                gates: m_overlayGates[slot],
                 overlays: m_overlays[slot],
                 profile: m_profileBindings[slot],
-                session: rebinds,
-                engineTick: m_stateEngineTicks[slot],
-                tick: m_stateTicks[slot]
+                session: rebinds
             ));
 
             document = SkipUnregisteredPages(
@@ -1755,7 +1737,9 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         m_contextReads = new WorldStateLease[SeatCount];
         m_seatContexts = new IReadOnlyList<BindingContextDefinition>[SeatCount];
         m_overlays = new IReadOnlyList<WorldBindingOverlay>[SeatCount];
-        m_overlayGateSignature = new ulong[SeatCount];
+        m_overlayGates = new bool[SeatCount][];
+        m_gateRevisions = new int[SeatCount];
+        m_compiledGateRevisions = new int[SeatCount];
         m_channelSource = new IReadOnlyList<WorldChannel>[SeatCount];
         m_channels = new WorldChannelTable[SeatCount];
         m_effectiveDocuments = new byte[SeatCount][];
@@ -1774,21 +1758,17 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         var bootChannels = definition.Channels;
         var bootTable = WorldChannelTable.For(definition: definition);
 
-        var bootGateSignature = OverlayGateSignature(
-            definition: definition,
-            engineTick: 0UL,
-            overlays: bootOverlays,
-            tick: 0UL
-        );
-
         for (var slot = 0; (slot < SeatCount); slot++) {
             m_overlays[slot] = bootOverlays;
-            m_overlayGateSignature[slot] = bootGateSignature;
             m_channelSource[slot] = bootChannels;
             m_channels[slot] = bootTable;
             m_definitions[slot] = definition;
             m_stateEntityIndices[slot] = slot;
             m_stateSource[slot] = definition.State;
+            // Every seat's compiled bindings start from the boot composition below, at the boot gates.
+            m_overlayGates[slot] = [];
+            _ = RefreshGates(overlays: bootOverlays, slot: slot);
+            m_compiledGateRevisions[slot] = m_gateRevisions[slot];
         }
 
         var seedDocument = ComposeSeat(slot: 0);
