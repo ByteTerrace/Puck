@@ -26,10 +26,15 @@ internal sealed class CompositionWorkspace : IDisposable {
     // Serialize pin acquisition and last-reader cleanup across processes. Only staging and retirement take this lock.
     private string LockPath => Path.Combine(m_root, "staging.lock");
     private FileStream LockDirectory() {
-        var deadline = WaitDeadline.In(TimeSpan.FromSeconds(5));
-        return FileLock.Acquire(LockPath, expired: () => deadline.HasPassed)
+        // Another process's staging is waited out through the door's lock poll, under a synchronous deadline: the staging
+        // cannot resume a wait it gave up on.
+        var path = LockPath;
+
+        return HostWaits.Lock(deadline: WaitDeadline.Synchronous(TimeSpan.FromSeconds(5)), open: () => FileLock.TryAcquire(path: path), reason: in StagingLockReason)
             ?? throw new IOException($"CompositionStagingBusy: timed out waiting for '{PuckPaths.Normalize(LockPath)}'.");
     }
+
+    private static readonly WaitReason StagingLockReason = new(Subsystem: "world", WaitsFor: "another process's composition staging lock");
     private static IDisposable Hold(string directory) =>
         CacheRetention.HoldSet(directory) ?? throw new IOException($"Could not hold composition directory '{directory}'.");
 

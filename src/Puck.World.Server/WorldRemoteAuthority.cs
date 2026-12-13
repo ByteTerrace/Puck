@@ -2003,7 +2003,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
 
         public void Dispose() {
             m_lifetime.Cancel();
-            try { m_worker.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
+            try { Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "authority", WaitsFor: "a remote authority's canceled worker to end"), source: "Puck.World.Server", task: m_worker); } catch (OperationCanceledException) { }
             m_lifetime.Dispose();
             m_signal.Dispose();
         }

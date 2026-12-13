@@ -89,9 +89,8 @@ public sealed class CameraDeviceScanner : IDisposable {
     public bool TryPoll(long timestamp, out CameraDeviceScanResult result) {
         result = default;
         if (m_disposed) { return false; }
-        if (m_pending is { } pending) {
-            if (!pending.IsCompleted) { return false; }
-            result = pending.GetAwaiter().GetResult();
+        if (m_pending is { IsCompleted: true } landed) {
+            result = landed.GetAwaiter().GetResult();
             m_pending = null;
             m_nextTimestamp = ((timestamp > (long.MaxValue - m_intervalTicks))
                 ? long.MaxValue
@@ -99,7 +98,7 @@ public sealed class CameraDeviceScanner : IDisposable {
             );
             return true;
         }
-        if (timestamp < m_nextTimestamp) { return false; }
+        if ((m_pending is not null) || (timestamp < m_nextTimestamp)) { return false; }
         m_pending = StartScan(service: m_service);
         return false;
     }

@@ -12,6 +12,7 @@
         <NoWarn>$(NoWarn);CS1591</NoWarn>
         <OutputType>Exe</OutputType>
         <PuckKind>Tool</PuckKind>
+        <PuckWaitRule>tool</PuckWaitRule>
         <RootNamespace>Puck.Cli</RootNamespace>
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
         <ServerGarbageCollection>true</ServerGarbageCollection>

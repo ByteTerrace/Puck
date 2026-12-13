@@ -765,8 +765,11 @@ internal static class SdfMeshBakeReport {
         System.Threading.Tasks.Task posted;
 
         lock (PostGate) { posted = Posted; }
-        posted.Wait();
+        // The reports are the reader's to read, written on the pool: the reader settles for them through the door.
+        Puck.Abstractions.Waiting.HostWaits.Settle(reason: in FlushReason, source: "Puck.SdfVm", task: posted);
     }
+
+    private static readonly Puck.Abstractions.Waiting.WaitReason FlushReason = new(Subsystem: "sdf", WaitsFor: "the mesh bake's posted reports to be written");
     /// <summary>Writes the line for one answered GPU job of a bake: the GPU time the background work charged it before it
     /// ran (its estimate, <see cref="SdfGpuWorkReadback"/>), the time its timestamps measured, whether the estimate came
     /// from the rate's prior because no job of the kind had been measured yet, and the operations its lattices' fields

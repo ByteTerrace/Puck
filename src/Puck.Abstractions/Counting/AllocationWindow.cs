@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Maths;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -147,9 +148,14 @@ public static class AllocationWindow {
 
             for (var wait = 0; ((wait < 10) && (Volatile.Read(location: ref m_delivered) != seen)); wait++) {
                 seen = Volatile.Read(location: ref m_delivered);
-                Thread.Sleep(millisecondsTimeout: 100);
+                // Nothing signals the listener's last delivery, so the quiet interval is a backoff through the door, and
+                // a synchronous one: an interval clipped short would read as quiet.
+                HostWaits.Backoff(deadline: WaitDeadline.Synchronous(budget: QuietInterval), reason: in QuietReason);
             }
         }
+
+        private static readonly TimeSpan QuietInterval = TimeSpan.FromMilliseconds(value: 100);
+        private static readonly WaitReason QuietReason = new(Subsystem: "allocation", WaitsFor: "a quiet interval in the runtime's allocation samples");
         public IReadOnlyList<AllocationSample> Sampled(long thread) {
             lock (m_gate) {
                 return [.. m_samples

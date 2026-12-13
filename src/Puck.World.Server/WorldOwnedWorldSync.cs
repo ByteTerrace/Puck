@@ -69,6 +69,11 @@ public sealed class WorldOwnedWorldSync {
     // Bounds a discovery transport exception's message to one flat console line — see DiscoverCloudIds' catch.
     private const int DiscoveryDetailLengthLimit = 200;
 
+    // A synchronous seam over a store call its own OperationTimeout bounds: it settles through the wait door and
+    // rethrows the call's failure (a timeout's cancellation included).
+    private static T Settled<T>(ValueTask<T> call) =>
+        Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "storage", WaitsFor: "an owned world's store call"), source: "Puck.World.Server", task: call.AsTask());
+
     /// <summary>Account-relative namespace for hosted authority state and release bookkeeping. Access requires
     /// the owning identity's storage authorization; credential values themselves belong in the secret store.</summary>
     public const string HostedPrivateNamespace = ("private/" + HostedNamespace);
@@ -158,12 +163,12 @@ public sealed class WorldOwnedWorldSync {
                 timeProvider: m_clock
             );
 
-            keys = m_store.ListAsync(
+            keys = Settled(m_store.ListAsync(
                 cancellationToken: timeout.Token,
                 keyPrefix: $"{WorldsNamespace}/",
                 objectId: m_containerId,
                 target: m_target
-            ).AsTask().GetAwaiter().GetResult();
+            ));
         } catch (OperationCanceledException) {
             refusals.Add(item: new WorldSyncOutcome(
                 Id: "*",
@@ -365,14 +370,14 @@ public sealed class WorldOwnedWorldSync {
                 delay: OperationTimeout,
                 timeProvider: m_clock
             );
-            var read = m_store.ReadAsync(
+            var read = Settled(m_store.ReadAsync(
                 address: AddressFor(
                     containerId: m_containerId,
                     id: safe
                 ),
                 cancellationToken: timeout.Token,
                 target: m_target
-            ).AsTask().GetAwaiter().GetResult();
+            ));
 
             if (read is not { } found) {
                 return new WorldSyncOutcome(
@@ -584,7 +589,7 @@ public sealed class WorldOwnedWorldSync {
                 delay: OperationTimeout,
                 timeProvider: m_clock
             );
-            var result = m_store.WriteAsync(
+            var result = Settled(m_store.WriteAsync(
                 address: address,
                 cancellationToken: timeout.Token,
                 content: bytes,
@@ -595,7 +600,7 @@ public sealed class WorldOwnedWorldSync {
                 ? ObjectBlobWriteMode.Overwrite
                 : ObjectBlobWriteMode.CreateOnly),
                 target: m_target
-            ).AsTask().GetAwaiter().GetResult();
+            ));
 
             if (result.Succeeded) {
                 write = WorldAuthorityStoreOutcomeKind.Ok;
@@ -707,7 +712,7 @@ public sealed class WorldOwnedWorldSync {
                 delay: OperationTimeout,
                 timeProvider: m_clock
             );
-            var result = m_store.WriteAsync(
+            var result = Settled(m_store.WriteAsync(
                 address: AddressFor(
                     containerId: m_containerId,
                     id: safe
@@ -721,7 +726,7 @@ public sealed class WorldOwnedWorldSync {
                 ? ObjectBlobWriteMode.Overwrite
                 : ObjectBlobWriteMode.CreateOnly),
                 target: m_target
-            ).AsTask().GetAwaiter().GetResult();
+            ));
 
             if (result.Succeeded) {
                 write = WorldAuthorityStoreOutcomeKind.Ok;
@@ -797,11 +802,11 @@ public sealed class WorldOwnedWorldSync {
                 timeProvider: m_clock
             );
 
-            existing = m_store.ReadAsync(
+            existing = Settled(m_store.ReadAsync(
                 address: address,
                 cancellationToken: readTimeout.Token,
                 target: m_target
-            ).AsTask().GetAwaiter().GetResult();
+            ));
         } catch (Exception exception) {
             return new WorldSyncOutcome(
                 Id: label,

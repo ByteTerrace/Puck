@@ -1,3 +1,5 @@
+using Puck.Abstractions.Waiting;
+
 namespace Puck.Abstractions.Jobs;
 
 /// <summary>
@@ -216,8 +218,11 @@ public static class PoolFork {
         // the thread that finished the last partition may still be inside its Set, and an event never asked for its wait
         // handle holds no kernel object.
         public void Join() {
-            if (Volatile.Read(location: ref m_done) < count) { m_finished.Wait(); }
+            // The caller's own partitions, which nothing can abandon once a thread runs them: they settle through the door.
+            if (Volatile.Read(location: ref m_done) < count) { HostWaits.Settle(reason: in JoinReason, signal: m_finished, source: "Puck.Abstractions"); }
             m_failure.Rethrow();
         }
+
+        private static readonly WaitReason JoinReason = new(Subsystem: "jobs", WaitsFor: "a fork's partitions other threads hold");
     }
 }

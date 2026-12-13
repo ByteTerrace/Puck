@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Lighting;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Input.Lighting;
 
@@ -126,12 +127,20 @@ public sealed class LampLegendDriver : IDisposable {
         }
 
         _ = m_wake.Set();
-        m_thread.Join();
+        // The loop, told to stop, only leaves once its last frame and its release are done: its join settles through the
+        // door.
+        HostWaits.Settle(reason: in JoinReason, source: "Puck.Input", thread: m_thread);
         m_wake.Dispose();
         m_source?.Dispose();
     }
 
+    private static readonly WaitReason IdleReason = new(Subsystem: "lighting", WaitsFor: "a published legend or the next lamp frame");
+    private static readonly WaitReason JoinReason = new(Subsystem: "lighting", WaitsFor: "the lamp legend loop to stop");
+
     private void Run() {
+        // The loop is the legend's consumer: it idles on its wake, without a bound while nothing is published and for a
+        // frame's interval while something is.
+        var consumer = HostWaits.ClaimConsumer(reason: in IdleReason);
         var lastFrame = Stopwatch.GetTimestamp();
         var nextRescan = 0L;
 
@@ -157,7 +166,7 @@ public sealed class LampLegendDriver : IDisposable {
 
             if (!published || (palette is null)) {
                 ReleaseAll();
-                _ = m_wake.WaitOne();
+                _ = HostWaits.Idle(consumer: consumer, handle: m_wake, timeout: Timeout.InfiniteTimeSpan);
                 lastFrame = Stopwatch.GetTimestamp();
                 nextRescan = 0L;
 
@@ -182,7 +191,7 @@ public sealed class LampLegendDriver : IDisposable {
                 palette: palette,
                 paletteRevision: paletteRevision
             );
-            _ = m_wake.WaitOne(timeout: FrameInterval);
+            _ = HostWaits.Idle(consumer: consumer, handle: m_wake, timeout: FrameInterval);
         }
 
         ReleaseAll();

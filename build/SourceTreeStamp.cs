@@ -343,8 +343,13 @@ internal static class SourceTreeStamp {
                 return false;
             }
 
+            // Exempt from WAIT001 (Puck.Hosting compiles this source and holds the rule): git has exited within
+            // GitMilliseconds, which closes its ends of both pipes, so the reads end at once; and the classic-framework
+            // build task compiles this same source, which cannot see the wait door.
+#pragma warning disable WAIT001
             stdout = output.GetAwaiter().GetResult();
             var stderr = error.GetAwaiter().GetResult();
+#pragma warning restore WAIT001
 
             if (process.ExitCode != 0) {
                 reason = ("git " + arguments[0] + " exited " + process.ExitCode + ": " + stderr.Trim());

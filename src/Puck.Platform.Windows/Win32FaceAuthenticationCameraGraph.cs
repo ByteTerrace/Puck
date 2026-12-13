@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using Windows.Graphics.Imaging;
 using Windows.Media.Capture;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Platform.Probes;
 using Windows.Media.Capture.Frames;
 using WinRT;
@@ -21,6 +22,9 @@ namespace Puck.Platform.Windows;
 [SupportedOSPlatform("windows10.0.19041")]
 internal abstract class Win32FaceAuthenticationCameraGraph<TStream> : Win32CameraGraph<TStream> where TStream : class, ICameraStream {
     private const int FirstFrameTimeoutMilliseconds = 5000;
+
+    private static readonly TimeSpan IdlePoll = TimeSpan.FromMilliseconds(value: 2);
+    private static readonly WaitReason PollReason = new(Subsystem: "camera", WaitsFor: "a face-authentication pin's next frame");
 
     private readonly Win32FaceAuthenticationCapture m_capture;
     private readonly TStream[] m_streams;
@@ -86,6 +90,10 @@ internal abstract class Win32FaceAuthenticationCameraGraph<TStream> : Win32Camer
         throw new InvalidOperationException(message: $"the graph carries no {sensor} stream");
     }
     protected sealed override void Work() {
+        // The worker is its readers' consumer: neither reader signals a frame in this hosting shape, so a poll that took
+        // nothing idles for a moment before the next.
+        var consumer = HostWaits.ClaimConsumer(reason: in PollReason);
+
         try {
             while (!Stopping) {
                 var progressed = false;
@@ -112,7 +120,7 @@ internal abstract class Win32FaceAuthenticationCameraGraph<TStream> : Win32Camer
                 }
 
                 if (!progressed) {
-                    Thread.Sleep(millisecondsTimeout: 2);
+                    HostWaits.Idle(consumer: consumer, period: IdlePoll);
                 }
             }
         } finally {
@@ -164,12 +172,17 @@ internal sealed class Win32FaceAuthenticationPixelGraph : Win32FaceAuthenticatio
             Start(threadName: "camera-dual-poll");
         } catch {
             // Some USB camera drivers finish switching modes after their WinRT objects have been released; an immediate
-            // reopen of the single-sensor graph can fail on a healthy device without this settle.
-            Thread.Sleep(millisecondsTimeout: 2000);
+            // reopen of the single-sensor graph can fail on a healthy device without this settle. Nothing signals the
+            // driver's settling, so it is a backoff through the door, under a synchronous deadline: a settle clipped
+            // short would let the reopen fail as it would without one.
+            HostWaits.Backoff(deadline: WaitDeadline.Synchronous(budget: ReopenSettle), reason: in SettleReason);
 
             throw;
         }
     }
+
+    private static readonly TimeSpan ReopenSettle = TimeSpan.FromSeconds(value: 2);
+    private static readonly WaitReason SettleReason = new(Subsystem: "camera", WaitsFor: "a USB camera driver to finish switching modes");
 
     protected override bool IsLive => ((Streams.Count > 0) && Streams.All(predicate: stream => (stream.Version > 0L)));
 
@@ -404,14 +417,16 @@ internal sealed class Win32FaceAuthenticationSharedGraph : Win32FaceAuthenticati
         var color = StreamFor(sensor: CameraSensor.Color);
         var infrared = StreamFor(sensor: CameraSensor.Infrared);
 
-        color.FenceOrder = m_colorConverter.AttachTargets(
-            sharedFenceHandle: color.SharedFenceHandle,
-            sharedTargetHandles: color.Targets.Result
-        );
-        infrared.FenceOrder = m_infraredConverter!.AttachTargets(
-            sharedFenceHandle: infrared.SharedFenceHandle,
-            sharedTargetHandles: infrared.Targets.Result
-        );
+        if ((color.Targets is { IsCompletedSuccessfully: true } colorTargets) && (infrared.Targets is { IsCompletedSuccessfully: true } infraredTargets)) {
+            color.FenceOrder = m_colorConverter.AttachTargets(
+                sharedFenceHandle: color.SharedFenceHandle,
+                sharedTargetHandles: colorTargets.Result
+            );
+            infrared.FenceOrder = m_infraredConverter!.AttachTargets(
+                sharedFenceHandle: infrared.SharedFenceHandle,
+                sharedTargetHandles: infraredTargets.Result
+            );
+        }
     }
     protected override void OnStopping() {
         foreach (var stream in Streams) {

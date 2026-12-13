@@ -294,11 +294,11 @@ public sealed class WorldHostedOrigin : WorldDocumentOrigin {
     }
     /// <inheritdoc/>
     public override bool TryLoad(string instanceIdentity, out WorldDefinition? definition, out string reason, WorldPrivateDrawKeys? keys = null) {
-        (definition, reason) = LoadAsync(
+        (definition, reason) = Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "world", WaitsFor: "a world document's load"), source: "Puck.World.Server", task: LoadAsync(
             instanceIdentity,
             CancellationToken.None,
             keys
-        ).AsTask().GetAwaiter().GetResult();
+        ).AsTask());
         return (definition is not null);
     }
     /// <inheritdoc/>

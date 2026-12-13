@@ -4,6 +4,7 @@ using Windows.Media.Capture;
 using Windows.Media.Capture.Frames;
 
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Platform.Windows;
 
@@ -22,6 +23,9 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
     private const ulong FaceAuthenticationBackgroundSubtraction = 0x4;
 
     private static readonly Guid ExtendedCameraControlPropertySet = new(g: "1CB79112-C0D2-4213-9CA6-CD4FDB927972");
+    // The capture's WinRT calls are asynchronous operations its synchronous open, scan and close cannot abandon once
+    // asked: each settles through the door, and its failure is rethrown.
+    private static readonly WaitReason NativeCallReason = new(Subsystem: "camera", WaitsFor: "a face-authentication capture's WinRT call");
 
     private readonly MediaCapture m_capture;
 
@@ -58,13 +62,13 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
             var selection = FindPair(deviceId: deviceId);
 
             capture = new MediaCapture();
-            capture.InitializeAsync(mediaCaptureInitializationSettings: new MediaCaptureInitializationSettings {
+            HostWaits.SettleResult(reason: in NativeCallReason, source: "Puck.Platform.Windows", task: capture.InitializeAsync(mediaCaptureInitializationSettings: new MediaCaptureInitializationSettings {
                 MemoryPreference = memoryPreference,
                 SharingMode = MediaCaptureSharingMode.ExclusiveControl,
                 SourceGroup = selection.Group,
                 StreamingCaptureMode = StreamingCaptureMode.Video,
                 VideoProfile = selection.Profile,
-            }).AsTask().GetAwaiter().GetResult();
+            }).AsTask());
 
             var colorSource = capture.FrameSources[selection.Color.Id];
             var infraredSource = capture.FrameSources[selection.Infrared.Id];
@@ -85,10 +89,10 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
                 source: infraredSource
             );
 
-            var starts = Task.WhenAll(
+            var starts = HostWaits.SettleResult(reason: in NativeCallReason, source: "Puck.Platform.Windows", task: Task.WhenAll(
                 colorReader.StartAsync().AsTask(),
                 infraredReader.StartAsync().AsTask()
-            ).GetAwaiter().GetResult();
+            ));
 
             if (
                 (MediaFrameReaderStartStatus.Success != starts[0]) ||
@@ -143,7 +147,7 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
             throw new InvalidOperationException(message: $"the {source.Info.SourceKind} stream reported an invalid frame size ({width}x{height})");
         }
 
-        reader = capture.CreateFrameReaderAsync(inputSource: source).AsTask().GetAwaiter().GetResult();
+        reader = HostWaits.SettleResult(reason: in NativeCallReason, source: "Puck.Platform.Windows", task: capture.CreateFrameReaderAsync(inputSource: source).AsTask());
         reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
 
         return new Win32FaceAuthenticationStream(
@@ -259,10 +263,10 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
             value: 1u
         ); // KSPROPERTY_TYPE_GET
 
-        var get = controller.GetPropertyByExtendedIdAsync(
+        var get = HostWaits.SettleResult(reason: in NativeCallReason, source: "Puck.Platform.Windows", task: controller.GetPropertyByExtendedIdAsync(
             extendedPropertyId: property,
             maxPropertyValueSize: 128u
-        ).AsTask().GetAwaiter().GetResult();
+        ).AsTask());
 
         if (
             (MediaFrameSourceGetPropertyStatus.Success != get.Status) ||
@@ -297,10 +301,10 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
             value: 2u
         ); // KSPROPERTY_TYPE_SET
 
-        var status = controller.SetPropertyByExtendedIdAsync(
+        var status = HostWaits.SettleResult(reason: in NativeCallReason, source: "Puck.Platform.Windows", task: controller.SetPropertyByExtendedIdAsync(
             extendedPropertyId: property,
             propertyValue: payload
-        ).AsTask().GetAwaiter().GetResult();
+        ).AsTask());
         var modeName = ((FaceAuthenticationAlternativeFrameIllumination == mode)
             ? "alternating-frame illumination"
             : "background subtraction"
@@ -319,7 +323,7 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
         }
 
         try {
-            reader.StopAsync().AsTask().GetAwaiter().GetResult();
+            HostWaits.SettleResult(reason: in NativeCallReason, source: "Puck.Platform.Windows", task: reader.StopAsync().AsTask());
         } catch {
             // Device removal means the reader is already stopped.
         }
@@ -371,6 +375,8 @@ internal readonly record struct Win32FaceAuthenticationStream(
 /// </summary>
 [SupportedOSPlatform("windows10.0.14393")]
 internal static class Win32CameraDeviceGroups {
+    // The scan's WinRT enumeration is an asynchronous operation its synchronous caller cannot abandon once asked.
+    private static readonly WaitReason ScanReason = new(Subsystem: "camera", WaitsFor: "the camera device groups' WinRT enumeration");
     private static Win32CameraDeviceGroup[] Groups = [];
 
     /// <summary>Enumerates every attached physical camera.</summary>
@@ -422,7 +428,7 @@ internal static class Win32CameraDeviceGroups {
     private static Win32CameraDeviceGroup[] Scan() {
         var groups = new List<Win32CameraDeviceGroup>();
 
-        foreach (var group in MediaFrameSourceGroup.FindAllAsync().AsTask().GetAwaiter().GetResult()) {
+        foreach (var group in HostWaits.SettleResult(reason: in ScanReason, source: "Puck.Platform.Windows", task: MediaFrameSourceGroup.FindAllAsync().AsTask())) {
             var (color, infrared) = Sources(group: group);
 
             if (

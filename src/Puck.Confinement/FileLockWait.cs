@@ -1,6 +1,8 @@
 namespace Puck.Confinement;
 
-/// <summary>The shared wait policy for a lock opener: only a null result is contention; exceptions escape at once.</summary>
+/// <summary>The shared wait policy for a lock opener: only a null result is contention; exceptions escape at once. The
+/// lock-file poll beneath the wait door: this BCL-only leaf cannot see <c>HostWaits</c>, so <c>WAIT001</c> lets the poll
+/// wait inside <see cref="Acquire"/> and holds every call to it, as it holds <c>ConfinedDirectory.AcquireLock</c>.</summary>
 public static class FileLockWait {
     /// <summary>Tries an opener until it returns a held lock, the deadline expires, or cancellation fires.</summary>
     /// <param name="open">Attempts the lock without waiting; null means another holder owns it.</param>

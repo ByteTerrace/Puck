@@ -11,6 +11,9 @@ public interface IPrecisionWaiter {
     /// <summary>Blocks until <paramref name="duration"/> elapses, using the platform's high-resolution wait.</summary>
     /// <param name="duration">The relative duration to wait; non-positive returns immediately.</param>
     /// <returns><see langword="true"/> if the high-resolution wait was used; <see langword="false"/> if unsupported (the caller should fall back to a coarse sleep).</returns>
+    /// <remarks>A binding of the platform's timer wait beneath the wait door: only the door's pacer forms
+    /// (<c>HostWaits.Until</c>, <c>HostWaits.Pace</c>) call it.</remarks>
+    [WaitBinding]
     bool TryWait(TimeSpan duration);
     /// <summary>Blocks until <paramref name="duration"/> elapses or <paramref name="wake"/> is set, whichever comes
     /// first: one operating-system wait on the platform's high-resolution timer and the event together, so a serviced
@@ -22,5 +25,8 @@ public interface IPrecisionWaiter {
     /// <param name="woken">Whether <paramref name="wake"/> ended the wait rather than the duration.</param>
     /// <returns><see langword="true"/> if the high-resolution wait was used; <see langword="false"/> if unsupported (the
     /// caller falls back to a coarse wait on the event).</returns>
+    /// <remarks>A binding of the platform's timer wait beneath the wait door: only the door's serviced pacer wait
+    /// (<c>HostWaits.Pace</c>) calls it.</remarks>
+    [WaitBinding]
     bool TryWait(TimeSpan duration, WaitHandle wake, out bool woken);
 }

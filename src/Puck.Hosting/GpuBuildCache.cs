@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Waiting;
 using Puck.Hosting.Jobs;
 
 namespace Puck.Hosting;
@@ -182,12 +183,13 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
             // A build no worker has started runs here, outside the gate; a failed build is taken, and rethrown, under the
             // gate on the next pass.
             _ = job?.TryRunHere();
-            try {
-                completion.Wait(cancellationToken: cancellationToken);
-            } catch (AggregateException) {
-            }
+            // The holder needs the build, which another thread runs for it: it settles through the door until the build
+            // finishes, however it ends, or the holder's token ends the wait.
+            HostWaits.Settle(cancellationToken: cancellationToken, reason: in BuildWait, source: "Puck.Hosting", task: completion);
         }
     }
+
+    private static readonly WaitReason BuildWait = new(Subsystem: "gpu", WaitsFor: "a shared GPU object's build another thread runs");
     internal async Task<T> WaitAsync(GpuBuildLease<TKey, T>.Entry entry, CancellationToken cancellationToken) {
         while (true) {
             Task completion;

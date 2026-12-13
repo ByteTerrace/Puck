@@ -1,4 +1,5 @@
 using Puck.Abstractions.Recording;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Recording.Audio;
 
@@ -312,23 +313,26 @@ public sealed class OpusAudioLane : IDisposable {
         }
     }
     /// <summary>Sleeps until a bound source has written samples or a cancel handle is set; the audio thread's wait
-    /// between pumps (<see cref="IAudioCaptureSource.DataAvailable"/>). Call on the audio thread.</summary>
+    /// between pumps (<see cref="IAudioCaptureSource.DataAvailable"/>), as the lane's consumer through the wait door
+    /// (<see cref="HostWaits.IdleAny"/>). Call on the audio thread.</summary>
     /// <param name="cancel">The handle whose signal ends the wait.</param>
+    /// <param name="consumer">The audio thread's consumer role.</param>
     /// <returns><see langword="true"/> when a source has data; <see langword="false"/> when <paramref name="cancel"/> is
     /// set.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="cancel"/> is <see langword="null"/>.</exception>
-    public bool WaitForSamples(WaitHandle cancel) {
+    /// <exception cref="InvalidOperationException"><paramref name="consumer"/> belongs to another thread.</exception>
+    public bool WaitForSamples(WaitHandle cancel, WaitConsumer consumer) {
         ArgumentNullException.ThrowIfNull(argument: cancel);
 
         if (m_waitHandles.Length == 1) {
-            _ = cancel.WaitOne();
+            _ = HostWaits.Idle(consumer: consumer, handle: cancel, timeout: Timeout.InfiniteTimeSpan);
 
             return false;
         }
 
         m_waitHandles[0] = cancel;
 
-        return (WaitHandle.WaitAny(waitHandles: m_waitHandles) != 0);
+        return (HostWaits.IdleAny(consumer: consumer, handles: m_waitHandles, timeout: Timeout.InfiniteTimeSpan) != 0);
     }
     /// <summary>Starts device capture on every bound source.</summary>
     public void Start() => SetCaptureRunning(running: true);

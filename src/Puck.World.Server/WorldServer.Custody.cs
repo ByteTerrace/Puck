@@ -254,6 +254,8 @@ public sealed partial class WorldServer : IWorldCustodyPeer {
         T Apply() {
             Dictionary<(WorldTransferKey, WorldEntityAddress), ulong>? confirmed = null;
             foreach (var (members, answer) in questions) {
+                // Every answer has landed when Apply runs (the questions' WhenAll); one that did not succeed confirms nothing.
+                if (!answer.IsCompletedSuccessfully) { continue; }
                 if (answer.Result is not { } epochs || epochs.Count != members.Length) { continue; }
                 for (var i = 0; i < members.Length; ++i) {
                     if (epochs[i] is { } next) { (confirmed ??= new())[(key, members[i])] = next; }

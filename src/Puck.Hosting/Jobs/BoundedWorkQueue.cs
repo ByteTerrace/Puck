@@ -69,19 +69,20 @@ public sealed class BoundedWorkQueue<T> {
     /// <param name="timeout">The longest wait.</param>
     /// <returns><see langword="true"/> when nothing is left unfinished.</returns>
     public bool WaitIdle(TimeSpan timeout) {
-        var deadline = (Environment.TickCount64 + ((long)timeout.TotalMilliseconds));
+        // The wait through the door, under one synchronous deadline: its caller (the process's exit) cannot resume it.
+        var deadline = Abstractions.Waiting.WaitDeadline.Synchronous(budget: timeout);
 
         lock (m_idleGate) {
             while (Volatile.Read(location: ref m_unfinished) > 0) {
-                var left = (deadline - Environment.TickCount64);
-
-                if ((left <= 0L) || !Monitor.Wait(obj: m_idleGate, millisecondsTimeout: ((int)Math.Min(val1: left, val2: int.MaxValue)))) {
+                if (Abstractions.Waiting.HostWaits.OnCondition(deadline: deadline, monitor: m_idleGate, reason: in IdleWait) == Abstractions.Waiting.WaitOutcome.DeadlinePassed) {
                     return (Volatile.Read(location: ref m_unfinished) == 0);
                 }
             }
             return true;
         }
     }
+
+    private static readonly Abstractions.Waiting.WaitReason IdleWait = new(Subsystem: "jobs", WaitsFor: "a bounded work queue's unfinished items");
 
     private void TryStartRunner() {
         while (!m_waiting.IsEmpty) {

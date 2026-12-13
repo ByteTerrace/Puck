@@ -5,6 +5,7 @@
         <OutputType>Exe</OutputType>
         <PuckKind>Validation</PuckKind>
         <PuckLayer>Validation</PuckLayer>
+        <PuckWaitRule>tool</PuckWaitRule>
         <RootNamespace>Puck.AdvancedGamingBrick.Post</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

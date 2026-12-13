@@ -1,3 +1,5 @@
+using Puck.Abstractions.Waiting;
+
 namespace Puck.Hosting;
 
 /// <summary>
@@ -72,10 +74,10 @@ public sealed class RetiredBuilds : IDisposable {
                 running = [.. m_running];
             }
 
-            try {
-                Task.WaitAll(tasks: running);
-            } catch (AggregateException) {
-                // Forget records each failure; the drain rethrows the first once nothing runs.
+            // Each discard settles through the door, however it ends: Forget records each failure, and the drain rethrows
+            // the first once nothing runs.
+            foreach (var discarded in running) {
+                HostWaits.Settle(reason: in DiscardWait, source: "Puck.Hosting", task: discarded);
             }
 
             // A finished discard is forgotten here too, so the drain never waits on its continuation to do it.
@@ -86,6 +88,8 @@ public sealed class RetiredBuilds : IDisposable {
     }
     /// <summary>Waits out every retired build (<see cref="Drain"/>).</summary>
     public void Dispose() => Drain();
+
+    private static readonly WaitReason DiscardWait = new(Subsystem: "gpu", WaitsFor: "a retired build to finish and be discarded");
 
     // Forgets a finished discard once, from its continuation or a drain, whichever comes first, and keeps the first
     // failure for the next drain.

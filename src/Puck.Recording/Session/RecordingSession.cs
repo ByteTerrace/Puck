@@ -1,5 +1,6 @@
 using Puck.Abstractions.Capture;
 using Puck.Abstractions.Recording;
+using Puck.Abstractions.Waiting;
 using Puck.Recording.Audio;
 using Puck.Recording.Document;
 using Puck.Recording.Matroska;
@@ -27,6 +28,10 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
     private const int AudioBitrateBitsPerSecond = 160_000;
     private const long EngineTicksPerSecond = 50_400L;
     private const long NanosecondsPerSecond = 1_000_000_000L;
+
+    private static readonly WaitReason AudioReason = new(Subsystem: "recording", WaitsFor: "the muxer to start or a source's samples");
+    private static readonly WaitReason EncodeReason = new(Subsystem: "recording", WaitsFor: "a captured frame to encode");
+    private static readonly WaitReason StopReason = new(Subsystem: "recording", WaitsFor: "a recording session's thread to finish");
 
     private readonly OpusAudioLane? m_audioLane;
     private readonly Thread? m_audioThread;
@@ -199,7 +204,11 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
     }
     // Sleeps until the muxer has started (or the session stops), then pumps whenever a source has written samples.
     private void RunAudio() {
-        _ = WaitHandle.WaitAny(waitHandles: [m_stopSignal, m_muxerReady]);
+        // The audio thread is the lane's consumer: it idles until the muxer starts or the session stops, then on its
+        // sources' samples.
+        var consumer = HostWaits.ClaimConsumer(reason: in AudioReason);
+
+        _ = HostWaits.IdleAny(consumer: consumer, handles: [m_stopSignal, m_muxerReady], timeout: Timeout.InfiniteTimeSpan);
 
         if (!m_muxerStarted) {
             return;
@@ -208,7 +217,7 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
         while (m_running) {
             m_audioLane!.Pump(sink: this);
 
-            if (!m_audioLane.WaitForSamples(cancel: m_stopSignal)) {
+            if (!m_audioLane.WaitForSamples(cancel: m_stopSignal, consumer: consumer)) {
                 break;
             }
         }
@@ -220,6 +229,9 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
         _ = m_muxerReady.Set();
     }
     private void RunEncode() {
+        // The encode thread is the frame queue's consumer.
+        var consumer = HostWaits.ClaimConsumer(reason: in EncodeReason);
+
         while (true) {
             var slot = m_frameQueue!.TryTake();
 
@@ -236,7 +248,7 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
 
             // Consume sets the event after publishing a slot and Stop sets it after clearing m_running, so a wake is
             // never lost between the take above and this wait.
-            _ = m_frameAvailable.WaitOne();
+            _ = HostWaits.Idle(consumer: consumer, handle: m_frameAvailable, timeout: Timeout.InfiniteTimeSpan);
         }
 
         lock (m_muxSync) {
@@ -412,8 +424,10 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
         m_running = false;
         _ = m_frameAvailable.Set();
         _ = m_stopSignal.Set();
-        m_encodeThread?.Join();
-        m_audioThread?.Join();
+        // Both threads, told to stop, leave once their last frame and samples are muxed: their joins settle through the
+        // door.
+        if (m_encodeThread is { } encode) { HostWaits.Settle(reason: in StopReason, source: "Puck.Recording", thread: encode); }
+        if (m_audioThread is { } audio) { HostWaits.Settle(reason: in StopReason, source: "Puck.Recording", thread: audio); }
         m_audioLane?.Stop();
 
         lock (m_muxSync) {

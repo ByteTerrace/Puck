@@ -15,7 +15,8 @@ namespace Puck.Launcher.Tests;
 /// Both GPU hosts follow one device-loss policy (<see cref="DeviceLossRecovery"/>): a loss writes a
 /// <c>[device-lost]</c> console line naming its reason, drains what it can, has the render root release its device
 /// resources (which refuses an armed capture as <see cref="CaptureRequestSlot.DeviceLostReason"/>), and then rebuilds
-/// the device, retrying while it is absent within the reacquire budget. The windowed host rebuilds through its presenter
+/// the device; while it is absent the rebuild is owed, and each poll backs off towards the next attempt and tries it once
+/// due, within the reacquire budget. The windowed host rebuilds through its presenter
 /// (<see cref="PresenterDeviceRebuild"/>), the offscreen host through the <see cref="IDeviceRebuild"/> its activation
 /// registers, and a real offscreen host is run over a root whose first frame loses the device. A run that gives up releases
 /// the tree and refuses the armed capture first, the same as one that recovers. No GPU is involved; the
@@ -24,12 +25,24 @@ namespace Puck.Launcher.Tests;
 public sealed class DeviceLossRecoveryLawTests {
     private const long HungReason = unchecked((int)0x887A0006);
 
+    // Polls an owed rebuild to its end, as a host does once an iteration, and answers the last step and the polls taken.
+    private static (DeviceRecoveryStep Step, int Polls) PollToEnd(DeviceLossRecovery recovery, DeviceRecoveryStep step) {
+        var polls = 0;
+
+        while (step == DeviceRecoveryStep.Pending) {
+            step = recovery.Poll();
+            polls++;
+        }
+
+        return (step, polls);
+    }
+
     [Fact]
     public async Task ALossDrainsReleasesTheTreeThenRebuildsAndRefusesTheArmedCapture() {
         var rig = new Rig();
         var request = rig.Root.Arm();
 
-        var recovered = rig.Recovery.TryRecover(
+        var recovered = rig.Recovery.Begin(
             deviceLost: new DeviceLostException(
                 message: "hung",
                 reasonCode: HungReason
@@ -37,7 +50,8 @@ public sealed class DeviceLossRecoveryLawTests {
             rebuild: rig.Rebuild
         );
 
-        Assert.True(condition: recovered);
+        Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: recovered);
+        Assert.False(condition: rig.Recovery.Pending);
         Assert.Equal(
             actual: rig.Log,
             expected: ["drain", "release", "rebuild"]
@@ -55,15 +69,18 @@ public sealed class DeviceLossRecoveryLawTests {
         );
     }
     [Fact]
-    public void AnAbsentDeviceIsRebuiltOnceItReturnsWithinTheBudget() {
+    public void AnAbsentDeviceIsOwedAndRebuiltByAPollOnceItReturnsWithinTheBudget() {
         var rig = new Rig(absentRebuilds: 3);
 
-        var recovered = rig.Recovery.TryRecover(
+        var begun = rig.Recovery.Begin(
             deviceLost: new DeviceLostException(message: "removed"),
             rebuild: rig.Rebuild
         );
 
-        Assert.True(condition: recovered);
+        Assert.Equal(expected: DeviceRecoveryStep.Pending, actual: begun);
+        Assert.True(condition: rig.Recovery.Pending);
+        Assert.Equal(expected: (DeviceRecoveryStep.Rebuilt, 3), actual: PollToEnd(recovery: rig.Recovery, step: begun));
+        Assert.False(condition: rig.Recovery.Pending);
         Assert.Equal(
             actual: rig.Rebuild.Calls,
             expected: 4
@@ -73,16 +90,34 @@ public sealed class DeviceLossRecoveryLawTests {
             expected: (3 * DeviceLossRecovery.ReacquireBackoff)
         );
     }
+    /// <summary>A poll holds its thread for no more than the backoff it is granted (on the pump, what the iteration's
+    /// allowance leaves): one granted less than the time to the next attempt tries nothing and answers the rebuild still
+    /// owed, so the host's control phase runs again before the attempt.</summary>
+    [Fact]
+    public void APollBeforeTheAttemptIsDueTriesNothing() {
+        var granted = TimeSpan.FromMilliseconds(value: 50);
+        var rig = new Rig(absentRebuilds: 1, grant: granted);
+
+        Assert.Equal(expected: DeviceRecoveryStep.Pending, actual: rig.Recovery.Begin(deviceLost: new DeviceLostException(message: "removed"), rebuild: rig.Rebuild));
+        for (var poll = 1; (poll < (DeviceLossRecovery.ReacquireBackoff / granted)); poll++) {
+            Assert.Equal(expected: DeviceRecoveryStep.Pending, actual: rig.Recovery.Poll());
+            Assert.Equal(expected: 1, actual: rig.Rebuild.Calls);
+        }
+        Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: rig.Recovery.Poll());
+        Assert.Equal(expected: 2, actual: rig.Rebuild.Calls);
+        Assert.Equal(expected: DeviceLossRecovery.ReacquireBackoff, actual: rig.Time.Slept);
+    }
     [Fact]
     public void ADeviceThatDoesNotReturnWithinTheBudgetEndsTheRun() {
         var rig = new Rig(absentRebuilds: int.MaxValue);
 
-        var recovered = rig.Recovery.TryRecover(
+        var (recovered, _) = PollToEnd(recovery: rig.Recovery, step: rig.Recovery.Begin(
             deviceLost: new DeviceLostException(message: "removed"),
             rebuild: rig.Rebuild
-        );
+        ));
 
-        Assert.False(condition: recovered);
+        Assert.Equal(expected: DeviceRecoveryStep.GaveUp, actual: recovered);
+        Assert.False(condition: rig.Recovery.Pending);
         Assert.True(condition: (rig.Time.Slept >= DeviceLossRecovery.ReacquireBudget));
         Assert.True(condition: (rig.Time.Slept < (DeviceLossRecovery.ReacquireBudget + DeviceLossRecovery.ReacquireBackoff)));
     }
@@ -91,7 +126,7 @@ public sealed class DeviceLossRecoveryLawTests {
         var rig = new Rig();
 
         for (var loss = 0; (loss < DeviceLossRecovery.MaxConsecutiveRecoveries); loss++) {
-            Assert.True(condition: rig.Recovery.TryRecover(
+            Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: rig.Recovery.Begin(
                 deviceLost: new DeviceLostException(message: "removed"),
                 rebuild: rig.Rebuild
             ));
@@ -103,7 +138,7 @@ public sealed class DeviceLossRecoveryLawTests {
             actual: rig.Lines[1],
             expected: "[device-lost] reason 0x00000000; recovering (attempt 2/8, 1 frame(s) after the previous rebuild): removed"
         );
-        Assert.False(condition: rig.Recovery.TryRecover(
+        Assert.Equal(expected: DeviceRecoveryStep.GaveUp, actual: rig.Recovery.Begin(
             deviceLost: new DeviceLostException(message: "removed"),
             rebuild: rig.Rebuild
         ));
@@ -116,7 +151,7 @@ public sealed class DeviceLossRecoveryLawTests {
             actual: rig.Recovery.Streak,
             expected: 0
         );
-        Assert.True(condition: rig.Recovery.TryRecover(
+        Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: rig.Recovery.Begin(
             deviceLost: new DeviceLostException(message: "removed"),
             rebuild: rig.Rebuild
         ));
@@ -129,12 +164,12 @@ public sealed class DeviceLossRecoveryLawTests {
         var rig = new Rig();
         var request = rig.Root.Arm();
 
-        var recovered = rig.Recovery.TryRecover(
+        var recovered = rig.Recovery.Begin(
             deviceLost: new DeviceLostException(message: "removed"),
             rebuild: null
         );
 
-        Assert.False(condition: recovered);
+        Assert.Equal(expected: DeviceRecoveryStep.GaveUp, actual: recovered);
         Assert.Equal(
             actual: rig.Log,
             expected: ["drain", "release"]
@@ -152,7 +187,7 @@ public sealed class DeviceLossRecoveryLawTests {
         var rig = new Rig();
 
         for (var loss = 0; (loss < DeviceLossRecovery.MaxConsecutiveRecoveries); loss++) {
-            Assert.True(condition: rig.Recovery.TryRecover(
+            Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: rig.Recovery.Begin(
                 deviceLost: new DeviceLostException(message: "removed"),
                 rebuild: rig.Rebuild
             ));
@@ -163,7 +198,7 @@ public sealed class DeviceLossRecoveryLawTests {
 
         rig.Log.Clear();
 
-        Assert.False(condition: rig.Recovery.TryRecover(
+        Assert.Equal(expected: DeviceRecoveryStep.GaveUp, actual: rig.Recovery.Begin(
             deviceLost: new DeviceLostException(message: "removed"),
             rebuild: rig.Rebuild
         ));
@@ -185,7 +220,7 @@ public sealed class DeviceLossRecoveryLawTests {
         var rig = new Rig();
         var presenter = new RecoverablePresenter(log: rig.Log);
 
-        var recovered = rig.Recovery.TryRecover(
+        var recovered = rig.Recovery.Begin(
             deviceLost: new DeviceLostException(message: "removed"),
             rebuild: new PresenterDeviceRebuild(
                 Binding: default,
@@ -195,7 +230,7 @@ public sealed class DeviceLossRecoveryLawTests {
             )
         );
 
-        Assert.True(condition: recovered);
+        Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: recovered);
         Assert.Equal(
             actual: rig.Log,
             expected: ["drain", "release", "recover 800x600"]
@@ -327,9 +362,10 @@ public sealed class DeviceLossRecoveryLawTests {
     }
 
     // A policy over recording fakes: a published device whose drain is logged, a render root holding a capture slot,
-    // a rebuild that reports the device absent a set number of times, and a manual clock that each backoff advances.
+    // a rebuild that reports the device absent a set number of times, and a manual clock that each backoff advances by
+    // what it asks, or by at most `grant`, as the pump's allowance clips a backoff.
     private sealed class Rig {
-        public Rig(int absentRebuilds = 0) {
+        public Rig(int absentRebuilds = 0, TimeSpan? grant = null) {
             Log = [];
             Lines = [];
             Root = new ArmedRoot(log: Log);
@@ -338,11 +374,14 @@ public sealed class DeviceLossRecoveryLawTests {
                 log: Log
             );
             Time = new ManualTime();
+
+            var time = Time;
+
             Recovery = new DeviceLossRecovery(
+                backoff: ((grant is { } most) ? left => time.Sleep(duration: ((left < most) ? left : most)) : time.Sleep),
                 logger: NullLogger.Instance,
                 root: Root,
                 rootHostContext: new DeviceHostContext(device: new DrainLoggingDevice(log: Log)),
-                sleep: Time.Sleep,
                 time: Time,
                 writeLine: Lines.Add
             );

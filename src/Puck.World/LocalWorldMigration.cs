@@ -13,8 +13,10 @@ internal static class LocalWorldMigration {
         var compositions = state.PathOf("compositions");
         if (!Directory.Exists(seeds) && !Directory.Exists(compositions)) { return; }
 
-        var deadline = WaitDeadline.In(TimeSpan.FromSeconds(5));
-        using var gate = FileLock.Acquire(state.PathOf("private-draw-migration.lock"), expired: () => deadline.HasPassed)
+        // Another process's migration is waited out through the door's lock poll, under a synchronous deadline: the
+        // activation cannot resume a wait it gave up on.
+        var path = state.PathOf("private-draw-migration.lock");
+        using var gate = HostWaits.Lock(deadline: WaitDeadline.Synchronous(TimeSpan.FromSeconds(5)), open: () => FileLock.TryAcquire(path: path), reason: new WaitReason(Subsystem: "world", WaitsFor: "another process's private-draw migration lock"))
             ?? throw new IOException("Timed out waiting for the local private-draw migration lock.");
         using var root = ConfinedDirectory.OpenAnchor(state.FullPath, create: false);
         if (root is null) { return; }

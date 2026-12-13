@@ -130,10 +130,10 @@ public sealed class WorldStorageNeighbourResolver : IWorldNeighbourResolver {
     /// <inheritdoc/>
     public WorldNeighbourResolution Resolve(string document) {
         if (m_namespace == WorldStorageNamespace.Hosted) {
-            return ResolveHostedAsync(
+            return Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "storage", WaitsFor: "a hosted neighbour's resolution"), source: "Puck.World.Server", task: ResolveHostedAsync(
             document,
             CancellationToken.None
-        ).AsTask().GetAwaiter().GetResult();
+        ).AsTask());
         }
         if (!TryWorldId(
             document: document,
@@ -153,11 +153,11 @@ public sealed class WorldStorageNeighbourResolver : IWorldNeighbourResolver {
                 timeProvider: m_clock
             );
 
-            content = m_store.ReadAsync(
+            content = Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "storage", WaitsFor: "a neighbour document's read"), source: "Puck.World.Server", task: m_store.ReadAsync(
                 target: m_target,
                 address: address,
                 cancellationToken: timeout.Token
-            ).AsTask().GetAwaiter().GetResult();
+            ).AsTask());
         } catch (OperationCanceledException) {
             return WorldNeighbourResolution.Unavailable(reason: $"timed out after {OperationTimeout.TotalSeconds:0}s reading '{address.Key}'");
         } catch (Exception exception) {

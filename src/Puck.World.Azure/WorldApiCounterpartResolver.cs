@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using Azure.Core;
+using Puck.Abstractions.Waiting;
 using Puck.Attestation;
 using Puck.World.Protocol;
 
@@ -36,6 +37,8 @@ public sealed class WorldApiCounterpartResolver : IWorldNeighbourResolver {
     /// <summary>The HTTP envelope ceiling: one claim and at most two bindings, each within the attestation byte
     /// limit, plus the maximum nine-byte CBOR header for each byte string and both definite-length arrays.</summary>
     public const int MaximumEnvelopeBytes = ((1 + AttestationChainEnvelope.MaxChainEntries) * (AttestationResourceLimits.AttestationBytes + 9)) + 18;
+
+    private static readonly WaitReason BodyReadReason = new(Subsystem: "federation", WaitsFor: "a counterpart claim response's body");
 
     private static readonly IAttestationCodec Codec = new CborAttestationCodec();
 
@@ -170,13 +173,15 @@ public sealed class WorldApiCounterpartResolver : IWorldNeighbourResolver {
                 if (response.Content.Headers.ContentLength > MaximumEnvelopeBytes) {
                     return WorldNeighbourResolution.Unavailable(reason: $"'{document}' counterpart claim response exceeds the {MaximumEnvelopeBytes}-byte limit");
                 }
-                using var body = response.Content.ReadAsStreamAsync(cancellationToken: timeout.Token).GetAwaiter().GetResult();
+                // The body's reads are this resolution's own, bounded by the operation's timeout: each settles through
+                // the door, and a timeout's cancellation is rethrown.
+                using var body = HostWaits.SettleResult(reason: in BodyReadReason, source: "Puck.World.Azure", task: response.Content.ReadAsStreamAsync(cancellationToken: timeout.Token));
                 // Do not trust Content-Length, including when it is missing. One extra byte distinguishes an
                 // exact-limit response from a prefix of an oversized body before envelope decoding allocates.
                 var buffer = new byte[MaximumEnvelopeBytes + 1];
                 var total = 0;
                 while (total < buffer.Length) {
-                    var read = body.ReadAsync(buffer: buffer.AsMemory(start: total), cancellationToken: timeout.Token).GetAwaiter().GetResult();
+                    var read = HostWaits.SettleResult(reason: in BodyReadReason, source: "Puck.World.Azure", task: body.ReadAsync(buffer: buffer.AsMemory(start: total), cancellationToken: timeout.Token).AsTask());
                     if (read == 0) { break; }
                     total += read;
                 }

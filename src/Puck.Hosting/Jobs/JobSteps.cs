@@ -107,8 +107,14 @@ public readonly struct JobStepAwaitable {
 
         /// <summary>Ends the await: rethrows what the task ended with, unless the await suppresses it.</summary>
         public void GetResult() {
+            var task = m_awaitable.m_task;
+
+            // An await ends only once its task has: at once when it was complete, or from its continuation.
+            if (!task.IsCompleted) {
+                throw new InvalidOperationException(message: "A job step's await ended before its task completed.");
+            }
             if (!m_awaitable.m_suppressThrowing) {
-                m_awaitable.m_task.GetAwaiter().GetResult();
+                task.GetAwaiter().GetResult();
             }
         }
         /// <inheritdoc/>
@@ -148,7 +154,16 @@ public readonly struct JobStepAwaitable<T> {
 
         /// <summary>Ends the await: the task's result, or what it ended with, rethrown.</summary>
         /// <returns>The result.</returns>
-        public T GetResult() => m_awaitable.m_task.GetAwaiter().GetResult();
+        public T GetResult() {
+            var task = m_awaitable.m_task;
+
+            // An await ends only once its task has: at once when it was complete, or from its continuation.
+            if (!task.IsCompleted) {
+                throw new InvalidOperationException(message: "A job step's await ended before its task completed.");
+            }
+
+            return task.GetAwaiter().GetResult();
+        }
         /// <inheritdoc/>
         public void OnCompleted(Action continuation) => UnsafeOnCompleted(continuation: continuation);
         /// <inheritdoc/>

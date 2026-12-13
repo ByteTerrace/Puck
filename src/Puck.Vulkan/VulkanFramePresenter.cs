@@ -151,13 +151,28 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
             Device: logicalDevice.Commands,
             ImageAvailableSemaphoreHandle: frameSynchronization.ImageAvailableSemaphoreHandle,
             InFlightFenceHandle: 0,
-            SwapchainHandle: swapchain.Handle,
-            TimeoutNanoseconds: (waits ? ReplacementWaitNanoseconds : FrameAcquireTimeoutNanoseconds)
+            SwapchainHandle: swapchain.Handle
         );
-        var acquireResult = m_framePresentationApi.AcquireNextImage(
-            imageIndex: out var imageIndex,
-            request: acquireRequest
-        );
+        // A frame that must replace what the display shows waits for an image as it waits for its fence: through the door,
+        // a slice at a time, at most ReplacementWait and on the pump no more than the iteration's allowance leaves; any
+        // other frame only polls.
+        VkResult acquireResult;
+        uint imageIndex;
+
+        if (waits) {
+            var acquire = new AcquireSlices(api: m_framePresentationApi, request: acquireRequest);
+
+            // A deadline that passes first acquired nothing: the frame skips, as a timed-out acquire's does.
+            (acquireResult, imageIndex) = ((HostWaits.Wait(deadline: WaitDeadline.In(budget: ReplacementWait), reason: in AcquireReason, slices: ref acquire) == WaitOutcome.Completed)
+                ? (acquire.Result, acquire.ImageIndex)
+                : (VkResult.Timeout, 0U));
+        } else {
+            acquireResult = m_framePresentationApi.AcquireNextImage(
+                imageIndex: out imageIndex,
+                request: acquireRequest,
+                timeoutNanoseconds: FrameAcquireTimeoutNanoseconds
+            );
+        }
 
         if (IsFrameUnavailable(result: acquireResult)) {
             return VulkanFramePresentationOutcome.FromResult(result: VulkanFramePresentationResult.Skipped);
@@ -361,6 +376,25 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         m_framePresentationApi = framePresentationApi;
     }
 
+    private static readonly WaitReason AcquireReason = new(Subsystem: "vulkan", WaitsFor: "the presentation engine to release a swapchain image");
+
+    // One image acquisition's slices for the wait door: vkAcquireNextImageKHR bounded by the slice. A slice that times
+    // out acquires nothing (VK_TIMEOUT, or VK_NOT_READY for a zero slice), so the next may try again; every other answer
+    // ends the wait and is kept for the caller with the image it acquired.
+    private struct AcquireSlices(IVulkanFramePresentationApi api, VulkanFrameAcquireRequest request) : IWaitSlices {
+        public uint ImageIndex;
+        public VkResult Result = VkResult.Timeout;
+
+        public bool WaitSlice(TimeSpan slice) {
+            Result = api.AcquireNextImage(
+                imageIndex: out ImageIndex,
+                request: request,
+                timeoutNanoseconds: ((ulong)Math.Max(val1: 0L, val2: (slice.Ticks * 100L)))
+            );
+
+            return !IsFrameUnavailable(result: Result);
+        }
+    }
     // One present wait's slices for the wait door: vkWaitForPresentKHR bounded by the slice. Every answer but VK_TIMEOUT
     // ends the wait and is kept for the caller.
     private struct PresentSlices(IVulkanFramePresentationApi api, VulkanDeviceCommands device, nint swapchainHandle, ulong presentId) : IWaitSlices {

@@ -78,7 +78,10 @@ public static class FileLock {
             path: path,
             share: FileShare.ReadWrite
         );
-    /// <summary>Waits for the exclusive lock on <paramref name="path"/>, polling while another process holds it.</summary>
+    /// <summary>Waits for the exclusive lock on <paramref name="path"/>, polling while another process holds it. A
+    /// lock-file poll beneath the wait door, which <c>WAIT001</c> holds for its callers: a project held to the rule takes
+    /// a lock through <c>HostWaits.Lock</c> over <see cref="TryAcquire"/> instead, and a tool, whose waits are its own,
+    /// calls this.</summary>
     /// <param name="path">The lock file.</param>
     /// <param name="expired">Whether the wait has run out, asked before each wait; <see langword="null"/> waits until
     /// the lock is taken or the wait is canceled. The lock is tried once before it is first asked.</param>

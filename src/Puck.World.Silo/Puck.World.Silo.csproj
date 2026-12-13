@@ -8,6 +8,7 @@
         <ServerGarbageCollection>true</ServerGarbageCollection>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Composition roots</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <!-- The health listener and release control endpoint are ASP.NET Core minimal hosts. -->

@@ -5,7 +5,7 @@ namespace Puck.World;
 public sealed partial class WorldRemoteAuthority {
     // The projection codec hydrates synchronously on its network reader. Tick-side forwarding uses the async door.
     private byte[]? FetchPrototype(Puck.Assets.ContentPin pin, WorldTravelerObservation? traveler) =>
-        FetchPrototypeAsync(pin, traveler).AsTask().GetAwaiter().GetResult();
+        Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "authority", WaitsFor: "a remote authority's prototype fetch"), source: "Puck.World.Server", task: FetchPrototypeAsync(pin, traveler).AsTask());
 
     internal async ValueTask<byte[]?> FetchPrototypeAsync(Puck.Assets.ContentPin pin, WorldTravelerObservation? traveler) {
         // A fetch with no traveller is asked as this authority itself, the name its lanes are opened under.

@@ -333,11 +333,6 @@ public sealed class WindowHostPresentation {
                     logger: m_logger,
                     root: m_root,
                     rootHostContext: m_rootHostContext,
-                    sleep: duration => HostWaits.Until(
-                        deadlineTimestamp: (m_time.GetTimestamp() + ((long)(duration.TotalSeconds * frequency))),
-                        precisionWaiter: loop.PrecisionWaiter,
-                        time: m_time
-                    ),
                     time: m_time,
                     writeLine: m_bufferedOutput.WriteErrorLine
                 );
@@ -533,6 +528,17 @@ public sealed class WindowHostPresentation {
                         var width = renderWidth;
                         var height = renderHeight;
 
+                        // A lost device whose adapter is absent owes its rebuild: each iteration polls it after the
+                        // control phase and renders nothing until it lands, so the window, the console and the control
+                        // phase run on meanwhile. The tick a locked host lost its frame on stays held.
+                        if (deviceLoss.Pending) {
+                            if (deviceLoss.Poll() == DeviceRecoveryStep.GaveUp) {
+                                return ShutDownAfterLoss();
+                            }
+
+                            return (tickLocked && iteration.HasSimulation);
+                        }
+
                         // The frame body (present-side GPU work) can surface a device-lost error (DXGI_ERROR_DEVICE_REMOVED /
                         // VK_ERROR_DEVICE_LOST) at BeginFrame's wait-for-idle, the render root's own submit, or Present, all
                         // translated to a neutral DeviceLostException at the backend boundary. Catch it here, recover the
@@ -610,7 +616,9 @@ public sealed class WindowHostPresentation {
                             deviceLoss.NoteFrameProduced();
                         } catch (DeviceLostException deviceLost) {
                             holdingTick = (tickLocked && iteration.HasSimulation);
-                            if (!deviceLoss.TryRecover(
+                            // The rebuild re-binds the swap chain at the extent the window had at the loss; a resize while
+                            // the adapter is absent reaches the first frame after it, whose BeginFrame resizes.
+                            if (deviceLoss.Begin(
                                 deviceLost: deviceLost,
                                 rebuild: ((m_presenter is IDeviceLostRecoverable recoverable)
                                     ? new PresenterDeviceRebuild(
@@ -621,22 +629,27 @@ public sealed class WindowHostPresentation {
                                     )
                                     : null
                                 )
-                            )) {
-                                // Unrecoverable (device never returned, presenter can't recover, or too many losses in a
-                                // row). Shut DOWN cleanly rather than crashing: close the window and break to the normal
-                                // teardown. The teardown drains tolerate the already-lost device, so no exception escapes.
-                                m_logger.LogWarning(message: "Shutting down after an unrecoverable graphics device loss.");
-                                window.Close();
-                                window.PollEvents();
-
-                                return false;
+                            ) == DeviceRecoveryStep.GaveUp) {
+                                return ShutDownAfterLoss();
                             }
 
-                            // Skip this frame's present-timing/pacing work; the next iteration renders on the fresh device.
+                            // Skip this frame's present-timing/pacing work; an iteration renders again once the device is
+                            // rebuilt, now or after a later poll.
                             return holdingTick;
                         }
 
                         return holdingTick;
+
+                        // Unrecoverable (no device within the budget, a presenter that cannot recover, or too many losses
+                        // in a row). Shut down cleanly rather than crashing: close the window and break to the normal
+                        // teardown. The teardown drains tolerate the already-lost device, so no exception escapes.
+                        bool ShutDownAfterLoss() {
+                            m_logger.LogWarning(message: "Shutting down after an unrecoverable graphics device loss.");
+                            window.Close();
+                            window.PollEvents();
+
+                            return false;
+                        }
                     },
                     wait: () => {
                         // The closed loop stays observed, not authoritative: when the presenter confirms a new present, the

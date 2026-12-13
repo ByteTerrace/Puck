@@ -54,7 +54,7 @@ public sealed partial class WorldConfiguredExtensions {
                 refusal: out var reason
             )
         ) {
-            runtime.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "extensions", WaitsFor: "a refused composition's asynchronous disposal"), source: "Puck.World.Server", task: runtime.DisposeAsync().AsTask());
             throw new InvalidOperationException(message: $"Extension recovery recording refused: {reason}");
         }
         row.Extensions = runtime;

@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Maths;
 using Puck.Platform.Probes;
 using static Puck.Platform.Windows.MfInterop;
@@ -715,6 +716,8 @@ internal sealed class Win32SourceReaderSharedGraph : Win32SourceReaderCameraGrap
 
     protected override bool IsLive => m_sourceLive;
 
+    private static readonly WaitReason TargetsReason = new(Subsystem: "camera", WaitsFor: "the consumer's shared targets for a camera stream");
+
     protected override void Prepare() {
         m_device = new Win32D3D11VideoDevice(adapterLuid: m_adapterLuid);
         Check(hr: MFCreateDXGIDeviceManager(
@@ -774,7 +777,9 @@ internal sealed class Win32SourceReaderSharedGraph : Win32SourceReaderCameraGrap
         nint[] handles;
 
         try {
-            handles = m_stream!.Targets.GetAwaiter().GetResult();
+            // The consumer provisions the shared targets; the worker cannot stream without them and settles for them
+            // through the door, and a stop cancels them.
+            handles = HostWaits.SettleResult(reason: in TargetsReason, source: "Puck.Platform.Windows", task: m_stream!.Targets);
         } catch (OperationCanceledException) {
             return false;
         }

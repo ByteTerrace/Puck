@@ -1797,11 +1797,19 @@ public sealed class SdfGpuWork : IDisposable {
             owner.Wake();
         }
 
+        // The service's disposal waits for its client to release the readback, which the client owes and cannot
+        // abandon: synchronous rounds through the door, each one the client outlasts named.
         public void WaitReleased() {
             lock (m_gate) {
-                while (!m_released) { Monitor.Wait(obj: m_gate); }
+                while (!m_released) {
+                    if (HostWaits.OnCondition(deadline: WaitDeadline.Synchronous(), monitor: m_gate, reason: in ReleaseReason) == WaitOutcome.DeadlinePassed) {
+                        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.gpu-work: a readback stood unreleased {WaitDeadline.SynchronousBudget.TotalSeconds:0} s into the service's disposal; the disposal waits on]");
+                    }
+                }
             }
         }
+
+        private static readonly WaitReason ReleaseReason = new(Subsystem: "sdf", WaitsFor: "a background GPU job's client to release its readback");
     }
 
     // One slot: its command buffer, fence and first timestamp of the service's pool, the job in it and its client, the

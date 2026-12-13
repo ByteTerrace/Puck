@@ -5,6 +5,7 @@
         <!-- Installed beside a host and discovered, never referenced by one: the top row keeps every ranked host off it. -->
         <PuckLayer>Optional extensions</PuckLayer>
         <PuckProvider>Azure</PuckProvider>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="Azure.Identity" Version="[1.*, )" />

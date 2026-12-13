@@ -109,7 +109,12 @@ public sealed class InstallRegistration : IDisposable {
         using var root = ConfinedDirectory.OpenAnchor(create: false, path: installRoot);
 
         if ((root is null) || (imageParent is null)) { return None; }
+        // Exempt from WAIT001: a process's start waits for the update lease every removal holds, without a deadline by
+        // design (a version being removed must not start) and under its caller's token, before any host loop runs; and
+        // this BCL-only leaf, which file apps compile as source, cannot see the wait door.
+#pragma warning disable WAIT001
         using var lease = root.AcquireLock(cancellationToken: cancellationToken, name: InstallLayout.UpdateLockFileName, timeout: Timeout.InfiniteTimeSpan);
+#pragma warning restore WAIT001
         using var versions = root.Child(name: InstallLayout.VersionsDirectoryName);
         using var trash = root.Child(name: InstallLayout.TrashDirectoryName);
         using var parent = ConfinedDirectory.OpenAnchor(create: false, path: imageParent);

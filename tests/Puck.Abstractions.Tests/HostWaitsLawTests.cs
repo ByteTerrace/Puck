@@ -183,6 +183,46 @@ public sealed class HostWaitsLawTests {
         });
     }
     [Fact]
+    public void AConsumersIdleThatPassesIsNoExpiryAndACanceledSettleThrows() {
+        OnOwnThread(body: () => {
+            using var signal = new ManualResetEvent(initialState: false);
+            using var slim = new ManualResetEventSlim(initialState: false);
+            var consumer = HostWaits.ClaimConsumer(reason: Reason);
+            var slices = new UnendingSlices();
+
+            Assert.False(condition: HostWaits.Idle(consumer: consumer, slice: TimeSpan.FromMilliseconds(value: 5), slices: ref slices));
+            Assert.Equal(expected: WaitHandle.WaitTimeout, actual: HostWaits.IdleAny(consumer: consumer, handles: [signal], timeout: TimeSpan.FromMilliseconds(value: 5)));
+            Assert.False(condition: HostWaits.Idle(consumer: consumer, signal: slim, timeout: TimeSpan.FromMilliseconds(value: 5)));
+            HostWaits.Idle(consumer: consumer, period: TimeSpan.FromMilliseconds(value: 5));
+
+            var expired = new WaitRecord[16];
+
+            Assert.DoesNotContain(collection: expired[..HostWaits.Expired(destination: expired)].ToArray(), filter: record => (record.ThreadId == Environment.CurrentManagedThreadId));
+
+            using var canceled = new CancellationTokenSource();
+
+            canceled.Cancel();
+            _ = Assert.Throws<OperationCanceledException>(testCode: () => HostWaits.Settle(cancellationToken: canceled.Token, reason: Reason, source: "laws", task: new TaskCompletionSource().Task));
+        });
+
+        WaitConsumer? stranger = null;
+
+        OnOwnThread(body: () => stranger = HostWaits.ClaimConsumer(reason: Reason));
+        OnOwnThread(body: () => {
+            var slices = new UnendingSlices();
+
+            _ = Assert.Throws<InvalidOperationException>(testCode: () => HostWaits.Idle(consumer: stranger!, slice: TimeSpan.Zero, slices: ref slices));
+        });
+    }
+    // A native wait that never ends: each slice passes.
+    private struct UnendingSlices : IWaitSlices {
+        public readonly bool WaitSlice(TimeSpan slice) {
+            Thread.Sleep(timeout: slice);
+
+            return false;
+        }
+    }
+    [Fact]
     public void AWaitWhoseObjectIsAlreadyCompleteAllocatesNothing() {
         using var signal = new ManualResetEventSlim(initialState: true);
         using var semaphore = new SemaphoreSlim(initialCount: 1, maxCount: 1);

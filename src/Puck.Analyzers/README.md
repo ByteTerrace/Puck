@@ -139,24 +139,31 @@ and fails that project's build under `TreatWarningsAsErrors`. It reads symbols:
 a call, a method group or delegate conversion, or a property read of any
 managed wait family (task waits and results, wait handles, slim events and
 semaphores, `Monitor.Wait`, thread joins, sleeps and spins, blocking
-collections) and of `ConfinedDirectory.AcquireLock`, `FileLock.Acquire` and
-`FileLockWait.Acquire`. It reads the native wait entry points too: Win32's
-`WaitForSingleObject(Ex)` and `WaitForMultipleObjects(Ex)` (a P/Invoke
-declaration or a CsWin32 `Windows.Win32` member) and Vulkan's
-`vkWaitForFences`, `vkWaitForPresentKHR`, `vkQueueWaitIdle`, `vkDeviceWaitIdle`
-and `vkWaitSemaphores(KHR)`, declared or called through a command table's
-function pointer. A member marked `[WaitBinding]` (`build/WaitBindingAttribute.cs`,
-linked into every project like the GPU mark) binds one for managed callers:
-the entry point passes inside it, and a call to it is held as the entry point
-is. A call to `IWaitSlices.WaitSlice` is held the same way. These pass inside
-the door, inside a type implementing `IWaitSlices`, whose slices the door
-drives, and inside a binding. A call with a constant
+collections) and of the lock-file polls beneath the door,
+`ConfinedDirectory.AcquireLock`, `FileLock.Acquire` and `FileLockWait.Acquire`,
+whose own bodies are the poll and pass. It reads the native wait entry points
+too: Win32's `WaitForSingleObject(Ex)` and `WaitForMultipleObjects(Ex)` (a
+P/Invoke declaration or a CsWin32 `Windows.Win32` member) and Vulkan's
+`vkWaitForFences`, `vkWaitForPresentKHR`, `vkQueueWaitIdle`, `vkDeviceWaitIdle`,
+`vkWaitSemaphores(KHR)` and `vkAcquireNextImageKHR`, declared or called through
+a command table's function pointer. A member marked `[WaitBinding]`
+(`build/WaitBindingAttribute.cs`, linked into every project like the GPU mark)
+binds one for managed callers: the entry point passes inside it, and a call to
+it is held as the entry point is. A call to `IWaitSlices.WaitSlice` is held the
+same way. These pass inside the door, inside a type implementing `IWaitSlices`,
+whose slices the door drives, and inside a binding. A call with a constant
 zero timeout (a parameter named for a timeout, its milliseconds or its slice;
-a Vulkan entry point's last argument) polls and passes; a task's `Result` or
-`GetResult` passes inside a
-branch whose condition tests the same expression's completion. To list a
-project's sites without failing it, build it with `-p:PuckWaitRule=true
--p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false`.
+a Vulkan entry point's timeout argument) polls and passes; a task's `Result` or
+`GetResult` passes inside a branch whose condition tests the same expression's
+completion, after an earlier statement of an enclosing block that leaves
+(returns, throws, continues, breaks) unless it is complete, and inside a
+continuation passed to `ContinueWith` when it reads the continuation's
+antecedent. A tool sets `<PuckWaitRule>tool</PuckWaitRule>`
+instead (every `puck` verb assembly, `Puck.Mcp` and the Post batteries): it runs
+no host loop, so its managed waits are a command line's own and pass, and only
+its native waits are held. To list a project's sites without failing it, build
+it with `-p:PuckWaitRule=true -p:TreatWarningsAsErrors=false
+-p:CodeAnalysisTreatWarningsAsErrors=false`.
 
 SCHED001 reports CPU work started or sized beside the engine's one job pool,
 `JobPool` in `Puck.Hosting.Jobs`

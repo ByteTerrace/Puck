@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Commands;
 using Puck.Input.Devices;
 using Puck.Input.Hid;
@@ -43,6 +44,7 @@ public sealed class GamepadManager : IDisposable {
     private const ushort VendorValve = 10462;          // 0x28DE
 
     private static readonly TimeSpan RescanInterval = TimeSpan.FromSeconds(value: 1.5);
+    private static readonly WaitReason RescanStopReason = new(Subsystem: "input", WaitsFor: "the gamepad rescan loop to stop");
 
     private readonly IGamepadAcquisitionSource? m_acquisitionSource;
     private readonly IInputClock m_clock;
@@ -585,13 +587,10 @@ public sealed class GamepadManager : IDisposable {
         // teardown, so dispose outside the lock to avoid stalling a concurrent frame-thread Drain.
         cancellation?.Cancel();
 
-        try {
-            // Bounded: a wedged rescan (e.g. an enumeration stuck in the OS) must not hang shutdown. Wait wraps
-            // a loop fault in AggregateException; nothing is actionable at teardown.
-            if (loop?.Wait(timeout: TimeSpan.FromMilliseconds(value: 500)) == false) {
-                m_diagnostics?.Invoke("[gamepad] rescan loop did not stop within its teardown bound; continuing shutdown");
-            }
-        } catch (AggregateException) {
+        // Bounded: a wedged rescan (e.g. an enumeration stuck in the OS) must not hang shutdown. A deadline wait through
+        // the door, under which a loop fault counts as stopped; nothing is actionable at teardown.
+        if ((loop is not null) && (HostWaits.Wait(deadline: WaitDeadline.Synchronous(budget: TimeSpan.FromMilliseconds(value: 500)), reason: in RescanStopReason, task: loop) == WaitOutcome.DeadlinePassed)) {
+            m_diagnostics?.Invoke("[gamepad] rescan loop did not stop within its teardown bound; continuing shutdown");
         }
 
         acquisitionSource?.Dispose();

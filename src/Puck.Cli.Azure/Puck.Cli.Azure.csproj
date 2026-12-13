@@ -6,6 +6,7 @@
         <NoWarn>$(NoWarn);CS1591</NoWarn>
         <PuckKind>Tool</PuckKind>
         <PuckProvider>Azure</PuckProvider>
+        <PuckWaitRule>tool</PuckWaitRule>
         <RootNamespace>Puck.Cli.Azure</RootNamespace>
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     </PropertyGroup>

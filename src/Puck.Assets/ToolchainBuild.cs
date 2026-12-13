@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Reflection;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Assets;
 
@@ -8,6 +9,8 @@ namespace Puck.Assets;
 public static class ToolchainBuild {
     /// <summary>The machine setup linked by every missing compiler diagnostic.</summary>
     public const string Setup = "docs/development/contributing.md#setting-up-a-machine";
+
+    private static readonly WaitReason CompilerWait = new(Subsystem: "assets", WaitsFor: "an external compiler's run");
 
     /// <summary>Reads an embedded source tree, or its live files when a source directory is supplied.</summary>
     /// <param name="assembly">The assembly carrying the sources.</param>
@@ -52,8 +55,9 @@ public static class ToolchainBuild {
             if (environment is not null) {
                 foreach (var (name, value) in environment) { compilerEnvironment[name] = value; }
             }
-            var run = ChildProcess.RunAsync(ChildProcess.FindExecutable(executable), arguments, workingDirectory: directory,
-                input: string.Empty, timeout: TimeSpan.FromMinutes(2), environment: compilerEnvironment).GetAwaiter().GetResult();
+            // The compiler is this caller's own work, bounded by the run's two-minute timeout: it settles through the door.
+            var run = HostWaits.SettleResult(reason: in CompilerWait, source: "Puck.Assets", task: ChildProcess.RunAsync(ChildProcess.FindExecutable(executable), arguments, workingDirectory: directory,
+                input: string.Empty, timeout: TimeSpan.FromMinutes(2), environment: compilerEnvironment));
             if (run.TimedOut || run.ExitCode != 0) {
                 throw new InvalidOperationException($"{executable} {(run.TimedOut ? "timed out" : $"exited {run.ExitCode}")}: {run.Stderr.Trim()} See {Setup}.");
             }

@@ -99,7 +99,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         public List<ulong> Presented { get; } = [];
         public List<string> Waits { get; } = [];
 
-        public VkResult AcquireNextImage(VulkanFrameAcquireRequest request, out uint imageIndex) {
+        public VkResult AcquireNextImage(VulkanFrameAcquireRequest request, ulong timeoutNanoseconds, out uint imageIndex) {
             imageIndex = 0U;
 
             return VkResult.Success;

@@ -2,6 +2,7 @@ using Azure.Core;
 using Azure.Monitor.OpenTelemetry.Exporter;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry.Logs;
 
 namespace Puck.Azure;
 
@@ -47,7 +48,9 @@ public sealed class AzureMonitorLogging : IDisposable {
     /// <summary>Sends what the exporter still holds, waiting up to
     /// <see cref="AzureMonitorTelemetryExtensions.ShutdownBudget"/>, then releases the factory.</summary>
     public void Dispose() {
-        _ = AzureMonitorTelemetryExtensions.ShutdownAsync(cancellationToken: CancellationToken.None, services: m_services).GetAwaiter().GetResult();
+        // The factory's one provider is the logger provider, whose own shutdown exports the batch in flight on this thread
+        // within the budget; no task stands between the dispose and it.
+        _ = m_services.GetService<LoggerProvider>()?.Shutdown(timeoutMilliseconds: ((int)AzureMonitorTelemetryExtensions.ShutdownBudget.TotalMilliseconds));
         m_services.Dispose();
     }
 }

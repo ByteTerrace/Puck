@@ -31,11 +31,11 @@ public sealed class SiloCommandModule(WorldSiloHost host, IGrainFactory grainFac
                 } else if (task.IsCanceled) {
                     Console.Error.WriteLine(value: $"[{verb}: '{key}' canceled]");
                 } else if (
-                    (task is Task<bool> boolTask) &&
+                    (task is Task<bool> { IsCompleted: true } boolTask) &&
                     !boolTask.Result
                 ) {
                     Console.Error.WriteLine(value: $"[{verb}: '{key}' did not complete]");
-                } else if ((task is Task<WorldAuthorityStoreOutcome> publication) && !publication.Result.Ok) {
+                } else if ((task is Task<WorldAuthorityStoreOutcome> { IsCompleted: true } publication) && !publication.Result.Ok) {
                     Console.Error.WriteLine(value: $"[{verb}: '{key}' failed — {publication.Result.Detail}]");
                 } else {
                     Console.Error.WriteLine(value: $"[{verb}: '{key}' {completed}]");

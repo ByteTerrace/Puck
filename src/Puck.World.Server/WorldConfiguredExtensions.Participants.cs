@@ -50,7 +50,7 @@ public sealed partial class WorldConfiguredExtensions {
     private void DisposeParticipantsDuringRefusal() {
         foreach (var (_, participant) in m_participants.AsEnumerable().Reverse()) {
             // A refused composition never started a participant, so disposal has no worker to wait for.
-            participant.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "extensions", WaitsFor: "a refused participant's asynchronous disposal"), source: "Puck.World.Server", task: participant.DisposeAsync().AsTask());
         }
         m_participants.Clear();
     }

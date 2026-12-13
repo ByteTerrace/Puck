@@ -8,11 +8,18 @@ namespace Puck.Vulkan.Interfaces;
 /// Wraps the native entry points that drive a frame's acquire → submit → present cycle.
 /// </summary>
 public interface IVulkanFramePresentationApi {
-    /// <summary>Acquires the index of the next presentable image from a swapchain.</summary>
+    /// <summary>Acquires the index of the next presentable image from a swapchain, blocking until the presentation engine
+    /// releases one or <paramref name="timeoutNanoseconds"/> passes.</summary>
     /// <param name="request">The acquire parameters, including the swapchain and the semaphore/fence signaled when the image is ready.</param>
+    /// <param name="timeoutNanoseconds">The longest the call blocks; zero polls.</param>
     /// <param name="imageIndex">When this method returns, the index of the acquired swapchain image.</param>
-    /// <returns>A <see cref="VkResult"/>; success or a swapchain status code such as <see cref="VkResult.SuboptimalKhr"/> or <see cref="VkResult.ErrorOutOfDateKhr"/>.</returns>
-    VkResult AcquireNextImage(VulkanFrameAcquireRequest request, out uint imageIndex);
+    /// <returns>A <see cref="VkResult"/>; success or a swapchain status code such as <see cref="VkResult.SuboptimalKhr"/>
+    /// or <see cref="VkResult.ErrorOutOfDateKhr"/>; <see cref="VkResult.Timeout"/> (or <see cref="VkResult.NotReady"/>
+    /// for a poll) when no image was released in time.</returns>
+    /// <remarks>The binding of <c>vkAcquireNextImageKHR</c>: only the wait door's slices call it with a timeout other than
+    /// zero.</remarks>
+    [WaitBinding]
+    VkResult AcquireNextImage(VulkanFrameAcquireRequest request, ulong timeoutNanoseconds, out uint imageIndex);
     /// <summary>Queues an acquired image for presentation.</summary>
     /// <param name="request">The present parameters, including the swapchain, image index, and wait semaphores.</param>
     /// <returns>A <see cref="VkResult"/>; success or a swapchain status code such as <see cref="VkResult.SuboptimalKhr"/> or <see cref="VkResult.ErrorOutOfDateKhr"/>.</returns>

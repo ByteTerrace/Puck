@@ -311,14 +311,14 @@ public static class WorldIssuanceClient {
         try {
             // Called from a synchronous signing seam (the federation proof) on a pool thread; the exchange runs on its
             // own tasks and this thread only waits, under the exchange's deadline.
-            return Task.Run(function: () => IssueAsync(
+            return Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "federation", WaitsFor: "an identity issuer's exchange"), source: "Puck.World.Server", task: Task.Run(function: () => IssueAsync(
                 cancellationToken: cancellationToken,
                 clock: clock,
                 credential: credential,
                 endpoint: endpoint,
                 key: key,
                 remoteKeyHash: remoteKeyHash
-            ), cancellationToken: cancellationToken).GetAwaiter().GetResult();
+            ), cancellationToken: cancellationToken));
         } catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Net.Quic.QuicException or System.Net.Sockets.SocketException or PlatformNotSupportedException) {
             if (PeerWireProtocol.IsIdentityMismatch(exception: exception, failure: out var refused)) {
                 throw new InvalidOperationException(message: $"the issuer at {PeerEndpoint.Format(endpoint: endpoint)} runs another build: {refused.Detail}", innerException: exception);

@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.Abstractions.Recording;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Platform.Windows.Recording;
 
@@ -13,7 +15,14 @@ namespace Puck.Platform.Windows.Recording;
 // distort the timeline. Overflow drops OLDEST and is counted; the device thread never blocks on the consumer.
 [SupportedOSPlatform("windows")]
 internal sealed class WasapiAudioCaptureSource : IAudioCaptureSource {
-    private const int PollIntervalMilliseconds = 5;
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(value: 5);
+    // The packet event's watchdog: the capture thread reads its stop at least this often on a silent stream.
+    private static readonly TimeSpan EventTimeout = TimeSpan.FromMilliseconds(value: 100);
+    // The longest a dispose, or a failed initialization, waits for the capture thread to leave.
+    private static readonly TimeSpan JoinBudget = TimeSpan.FromSeconds(value: 2);
+    private static readonly WaitReason PacketReason = new(Subsystem: "recording", WaitsFor: "the capture endpoint's next packet");
+    private static readonly WaitReason InitReason = new(Subsystem: "recording", WaitsFor: "the capture thread to initialize its endpoint");
+    private static readonly WaitReason JoinReason = new(Subsystem: "recording", WaitsFor: "the capture thread to stop");
 
     private readonly RecordingSessionClock m_clock;
     private readonly string? m_deviceId;
@@ -54,12 +63,14 @@ internal sealed class WasapiAudioCaptureSource : IAudioCaptureSource {
         };
         m_thread.SetApartmentState(state: ApartmentState.MTA);
         m_thread.Start();
-        m_initDone.Wait();
+        // The endpoint's initialization is this open's own work on the capture thread, which sets the handshake however
+        // it ends: it settles through the door.
+        HostWaits.Settle(reason: in InitReason, signal: m_initDone, source: "Puck.Platform.Windows");
 
         if (!m_initOk) {
             m_stop = true;
             m_startSignal.Set();
-            m_thread.Join(millisecondsTimeout: 2000);
+            Join();
 
             throw new COMException(
                 errorCode: m_initHResult,
@@ -126,13 +137,21 @@ internal sealed class WasapiAudioCaptureSource : IAudioCaptureSource {
         m_disposed = true;
         m_stop = true;
         m_startSignal.Set();
-        m_thread.Join(millisecondsTimeout: 2000);
+        Join();
         m_initDone.Dispose();
         m_startSignal.Dispose();
         m_dataAvailable.Dispose();
 
         if (m_eventHandle != 0) {
             _ = Wasapi.CloseHandle(hObject: m_eventHandle);
+        }
+    }
+
+    // Joins the capture thread, already told to stop, under the join budget; one that outlasts it is left to finish the
+    // native call it is in, and named.
+    private void Join() {
+        if (HostWaits.Join(deadline: WaitDeadline.Synchronous(budget: JoinBudget), reason: in JoinReason, thread: m_thread) == WaitOutcome.DeadlinePassed) {
+            EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[recording: the capture thread did not stop within {JoinBudget.TotalSeconds:0} s; it is left to finish its native call]");
         }
     }
 
@@ -170,7 +189,8 @@ internal sealed class WasapiAudioCaptureSource : IAudioCaptureSource {
             return;
         }
 
-        m_startSignal.Wait();
+        // The thread idles until the session starts capture, or stops it before it does.
+        _ = HostWaits.Idle(consumer: HostWaits.ClaimConsumer(reason: in PacketReason), signal: m_startSignal, timeout: Timeout.InfiniteTimeSpan);
 
         if (!m_stop) {
             RunCaptureLoop(
@@ -318,16 +338,18 @@ internal sealed class WasapiAudioCaptureSource : IAudioCaptureSource {
 
         var scratch = new float[(m_sampleRate * m_channels)];
 
+        // The capture thread is its endpoint's consumer: it idles on the packet event a watchdog slice at a time, or for
+        // the poll interval where the endpoint signals nothing.
+        var consumer = HostWaits.ClaimConsumer(reason: in PacketReason);
+        var packetEvent = new Wasapi.EventSlices(handle: m_eventHandle);
+
         try {
             while (!m_stop) {
                 if (m_eventDriven) {
-                    // The device sets the event per packet; the timeout bounds a stop request and a silent stream.
-                    _ = Wasapi.WaitForSingleObject(
-                        dwMilliseconds: 100,
-                        hHandle: m_eventHandle
-                    );
+                    // The device sets the event per packet; the slice bounds a stop request and a silent stream.
+                    _ = HostWaits.Idle(consumer: consumer, slice: EventTimeout, slices: ref packetEvent);
                 } else {
-                    Thread.Sleep(millisecondsTimeout: PollIntervalMilliseconds);
+                    HostWaits.Idle(consumer: consumer, period: PollInterval);
                 }
 
                 DrainPackets(

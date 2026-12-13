@@ -179,7 +179,9 @@
             OutputItemType="Analyzer"
             ReferenceOutputAssembly="false"
         />
-        <!-- WaitAnalyzer (WAIT001) holds a project to the one wait door when the project sets PuckWaitRule to true. -->
+        <!-- WaitAnalyzer (WAIT001) holds a project to the one wait door when the project sets PuckWaitRule to true. A tool
+             (a puck verb assembly, Puck.Mcp, a Post battery) sets it to tool: it runs no host loop, so no control plane
+             waits behind its threads, and the rule holds only its native waits. -->
         <CompilerVisibleProperty Include="PuckWaitRule" />
         <!-- SchedulerAnalyzer (SCHED001) holds a project to the one job pool when the project sets PuckSchedulerRule to true. -->
         <CompilerVisibleProperty Include="PuckSchedulerRule" />

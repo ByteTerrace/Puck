@@ -56,8 +56,11 @@ public sealed partial class Win32HighResolutionWaitableTimer : IDisposable {
     /// <remarks>Returns true when the timer fired and false when
     /// <paramref name="cancellationWaitHandle"/> signaled first. Degenerate due times
     /// clamp to fire immediately (a non-negative value would schedule an absolute
-    /// date instead).</remarks>
+    /// date instead). The binding of the high-resolution timer's wait beneath the wait door: it blocks for at most
+    /// <paramref name="dueTime"/>, and only the door's pacer forms (through
+    /// <see cref="Abstractions.Pacing.IPrecisionWaiter"/>) and a consumer's idle slices call it.</remarks>
     /// <exception cref="InvalidOperationException">The kernel rejected arming the timer.</exception>
+    [WaitBinding]
     public bool WaitOne(TimeSpan dueTime, WaitHandle? cancellationWaitHandle) {
         // Negative due time = relative, in 100 ns units.
         var dueTimeIn100NanosecondUnits = -Math.Max(

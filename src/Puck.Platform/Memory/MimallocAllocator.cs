@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Memory;
 
@@ -53,15 +54,25 @@ public sealed partial class MimallocAllocator : IAllocator, IAllocatorStatistics
                 return;
             }
             _ = loaded.TrySetResult();
+
+            // The owner is the purge's consumer: nothing signals that a freed range's delay has passed, so it idles for
+            // the period between collections.
+            var consumer = HostWaits.ClaimConsumer(reason: in PurgeReason);
+
             while (true) {
-                Thread.Sleep(timeout: PurgePeriod);
+                HostWaits.Idle(consumer: consumer, period: PurgePeriod);
                 Loader.mi_collect(force: false);
             }
         }) { IsBackground = true, Name = OwnerThreadName };
 
         owner.Start();
-        loaded.Task.GetAwaiter().GetResult();
+        // The library's load is this initializer's own work on the owner thread, which nothing can abandon: it settles
+        // through the door and rethrows the load's failure.
+        HostWaits.SettleResult(reason: in LoadReason, source: "Puck.Platform", task: loaded.Task);
     }
+
+    private static readonly WaitReason LoadReason = new(Subsystem: "memory", WaitsFor: "mimalloc's owner thread to load the library");
+    private static readonly WaitReason PurgeReason = new(Subsystem: "memory", WaitsFor: "mimalloc's next purge period");
 
     private static partial class Loader {
         // mi_option_t values of mimalloc 3.3 (its include/mimalloc.h). The enum is no part of the library's stable ABI,

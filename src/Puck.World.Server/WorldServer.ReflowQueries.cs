@@ -156,7 +156,8 @@ public sealed partial class WorldServer {
                 key: principal,
                 value: out var entry
             ) ||
-                !entry.Reviewed
+                !entry.Reviewed ||
+                !entry.Pending.IsCompletedSuccessfully
             ) {
                 reason = "read world.reflow.status before committing";
                 return false;

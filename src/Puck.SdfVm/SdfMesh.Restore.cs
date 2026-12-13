@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
+using Puck.Abstractions.Waiting;
 using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
@@ -315,9 +316,12 @@ public sealed partial record SdfMesh {
                     Help(attempt: helps);
                     return;
                 }
-                waits!.Wait();
+                // The fetch or the turn another holds ends without the pool: the caller settles for it through the door.
+                HostWaits.Settle(reason: in RestoreTurnReason, signal: waits!, source: "Puck.SdfVm");
             }
         }
+
+        private static readonly WaitReason RestoreTurnReason = new(Subsystem: "sdf", WaitsFor: "a mesh restore's fetch or another holder's turn");
 
         // Drops a payload's entries, answering the elements they held.
         private static long Detach<T>(List<Entry<T>> entries, Payload owner) where T : unmanaged {

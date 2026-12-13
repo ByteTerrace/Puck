@@ -84,8 +84,13 @@ public sealed class InstallTransaction : IDisposable {
         var root = ConfinedDirectory.OpenAnchor(create: true, path: installRoot)!;
 
         try {
+            // Exempt from WAIT001: the lease wait is bounded by the caller's timeout and token (the stub's and the
+            // updater's lease waits, off any host loop), and this BCL-only leaf, which file apps compile as source,
+            // cannot see the wait door.
+#pragma warning disable WAIT001
             return new InstallTransaction(lease: root.AcquireLock(cancellationToken: cancellationToken, name: InstallLayout.UpdateLockFileName, timeout: timeout),
                 ownsRoot: true, root: root, rootPath: root.Path);
+#pragma warning restore WAIT001
         } catch {
             root.Dispose();
             throw;

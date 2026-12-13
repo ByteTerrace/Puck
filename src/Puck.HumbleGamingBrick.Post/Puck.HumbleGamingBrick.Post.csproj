@@ -3,6 +3,7 @@
         <PuckLicenseKind>GamingBricks</PuckLicenseKind>
         <PuckKind>Validation</PuckKind>
         <PuckLayer>Validation</PuckLayer>
+        <PuckWaitRule>tool</PuckWaitRule>
     </PropertyGroup>
     <PropertyGroup>
         <OutputType>Exe</OutputType>
