@@ -25,7 +25,7 @@ Before tuning smaller costs, collect on the RTX 4070:
 7. **T2 rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch, and the `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`: the bodies a chain of manifolds through dynamic bodies joins, numbered by lowest roster body, each island's manifolds in the one sweep's order filtered), the islands forked as `Tick` jobs (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the solve's opening and close, and the contact store. A pile is one island, so one tall stack still solves on one thread. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
 8. **T4 silo and multi-world rows as jobs.** Fork per-row `WorldInstanceHost.StepInstances` as `Tick` jobs after serial transfer drain (reading neighbours as of the previous collect via outbox), move remaining synchronous gate paths into the row mailbox, and stagger cadence checkpoints off-step (`WorldSiloHost.TryCaptureRow`). *Check:* multi-row silo fixture matches serial per-tick hashes across worker counts and master step tracks longest row.
 9. **Serial tick and produce cuts.** Fix top tick bottlenecks (`BodySupportMemo.Query` / `SdfBoundsCache` misses for moving boxes; `WorldRuleHost.DeriveFacts` full scan, which [body-state-door](body-state-door.md) D9 closes) and produce bottlenecks (4-sample gradient in `SdfFieldEvaluator.TryFieldGradient`, redundant draw-record uploads in visibility, compiled motion over interpreted motion).
-10. **B1 GI CPU work as jobs.** Move irradiance scene build, placement and selection onto `Lighting` jobs under J1, deleting remaining `Parallel.For` sites; verify windowed wall-removal and draw-move stills against full retrace.
+10. **B1 GI CPU work as jobs.** Move irradiance scene build, placement and selection onto `Lighting` jobs under J1, deleting remaining `Parallel.For` sites; verify windowed wall-removal and draw-move stills against full retrace. Done: the volume's scene build, its words' preparation, a diagnostic's scene, its windows' refill, its probe caches' upkeep and its probe scene upload's cut are jobs of one `Lighting` owner in the volume's order (`SdfMeshIrradiance.Jobs.cs`), settling into one channel a staging drains as it begins and at `Publish`; a lighting-converged frame does its own scene, words and refill on its own thread instead of waiting on them; the placement's, relight's and scene build's parallel parts fork on the pool (`SdfFork`), at `Frame` for a drain. Left: the trace coordinator (`SdfMeshIrradiance.StartWorker`) still runs on a thread-pool task, since it blocks on device answers the frame thread pumps; as a job it must resume at each of those waits (the probe service's `Finish` and every coordinator step above it made resumable), and a lighting-converged frame's drain then runs as `Frame` work rather than a task the frame waits on. Unchecked: the stills.
 11. **M3 native movers 4 and 5.** Unmanaged scratch leases, split journal, numeric columns, and tick deliveries. *Check:* `puck bench world` unregressed; rule text-cell overwrite + `world.undo` restores exact text.
 12. **Ordinary follow-ups (independent of J1):**
     - **Replay-burst hook barrier:** bound `WorldServerStepShell` / `WorldReplayTape.Drive` fast-forward bursts by `min(FastForwardBurst, nextBarrier - completedTick)` over `world.at`, wait gates, schedules and capture rows so hooks fire on their exact tick.
@@ -40,8 +40,8 @@ behind the frame thread. It runs foreground forks by `JobClass` (`Frame`, then
 error policy (every partition runs, then the lowest-numbered failing
 partition's exception is rethrown) and wake signals topped up rather than added
 (`PendingWakes`), and background jobs (`Bake`, then `Lighting`) under the rules
-below. What J1 has left is moving the work below onto it; nothing has moved
-yet.
+below. What J1 has left is moving the work below onto it; of it, the
+irradiance volume's CPU work has moved but for its trace coordinator (step 10).
 
 **One pool, sized from the machine.** `max(2, Environment.ProcessorCount - 3)`
 workers (`JobWorkers.MachineWorkers`): every logical processor less the frame
@@ -201,7 +201,10 @@ against.
   channel, the fault in `JobResult.Fault`; a cancelled one goes to the discard
   action on the thread that settles it. A job settling into a full channel
   parks with it and enters in settlement order as `JobChannel.TryRead` makes
-  room. A job may be submitted again once its consumer has taken it.
+  room. A job may be submitted again once its consumer has taken it. A consumer
+  whose install point runs on one thread at a time but not always the same one
+  (a residency's preparation, on the frame thread or on its pack lane) hands
+  the reading on as each drain ends (`JobChannel.ReleaseReader`).
 - **Settlement.** `JobPool.Settle` cancels every job, settles at once the ones
   no worker holds, opens every worker to the units still running and waits
   for them, then hands what every channel holds to its discard action on the
@@ -334,10 +337,7 @@ ordinary work.
   irradiance code; C0 and J1 move it. Beside them: make thread ownership of
   the state arena, the frame thread and each GPU queue a checked type, prefer
   publish-once hand-off to shared state under locks, and research a schedule
-  explorer (Microsoft Coyote) beside the `--workers` harness. A background
-  `Parallel.For` waits on pool helpers not yet started, so
-  `SdfMeshIrradiance.Placement` and `BatchTraced` move to `PoolFork` once its
-  helper count carries their degree.
+  explorer (Microsoft Coyote) beside the `--workers` harness.
 - [medium · unconfirmed] A tick-cadence screen source asked for at the tick's
   own rate has a new image only on a step's frame, so it would upload beside
   every tick (`RenderGraphScheduler`'s `SourceDue`). Read it with the
@@ -356,9 +356,7 @@ ordinary work.
   Attribute allocation by thread (`dotnet-trace --profile gc-verbose` on a
   windowed World in motion, beside `host.frames`' `frameThreadAllocatedBytes`)
   and cut it at its sources, in measured order:
-  - steady frame: a probe cache replacement of another size still allocates
-    native arrays (`SdfMeshIrradiance.ProbeCache`);
-    `CacheRetention.EnforceSetsCore` enumerates the store on every write;
+  - steady frame: `CacheRetention.EnforceSetsCore` enumerates the store on every write;
     smaller, `BindingBarSeatComposer.PlacedSlots` and
     `WorldMachineHost.State`'s strings;
   - cold bake: stage outputs not backed by native `Products`
@@ -411,10 +409,10 @@ ordinary work.
   (`WorldSessionSceneEmitter`) can compose a frame from two ticks: use the
   coherent copy (`WorldSessionMirror.CaptureBodyImage`). Owner: federation.
 - [medium] Publication readers retry in a loop where one atomic step would do
-  (`LatestSlotPublication.TryAcquireLatest`, `SingleSlotPublication`,
-  `SdfMeshIrradianceScene.Acquire`): move the rings' acquire onto
-  `PublishBuffer<T>`'s index mechanism, keeping slot counts and GPU lifetime
-  checks. Needs a camera or probe-kernel run.
+  (`LatestSlotPublication.TryAcquireLatest`, `SingleSlotPublication`): move the
+  rings' acquire onto `PublishBuffer<T>`'s index mechanism, keeping slot counts
+  and GPU lifetime checks, as `SdfMeshIrradianceScene.Acquire`'s claim word
+  already is. Needs a camera or probe-kernel run.
 
 ## Memory ownership
 

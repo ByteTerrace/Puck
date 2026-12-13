@@ -561,11 +561,12 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 return JobStep.Done;
             }
         }
-        // Parks the cut behind a full channel: no job owns it until a take makes room and wakes it (Woken), unless the
-        // channel made room as it parked, when this job keeps it. Answers the unit's step.
+        // Parks the cut behind a full channel: no job owns it until a take makes room and wakes it (Woken) or a cancellation
+        // ends it (Cancel), unless either came as it parked, when this job keeps it and its next unit goes on or ends.
+        // Answers the unit's step.
         private JobStep Park() {
-            Volatile.Write(location: ref m_cut, value: Parked);
-            if ((m_chunks.Reader.Count < ChunkCapacity) && (Interlocked.CompareExchange(location1: ref m_cut, value: Owned, comparand: Parked) == Parked)) {
+            _ = Interlocked.Exchange(location1: ref m_cut, value: Parked);
+            if (((m_chunks.Reader.Count < ChunkCapacity) || m_cancel.IsCancellationRequested) && (Interlocked.CompareExchange(location1: ref m_cut, value: Owned, comparand: Parked) == Parked)) {
                 return JobStep.Continue;
             }
             return JobStep.Done;

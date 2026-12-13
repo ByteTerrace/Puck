@@ -72,14 +72,17 @@ public sealed partial class SdfMeshIrradiance {
     // one at a time. Under the gate.
     private void LandJobs() {
         if (m_landing is not { } landing) { return; }
-        while (landing.TryRead(result: out var result)) {
-            try {
-                result.Job.Land(fault: result.Fault);
-            } finally {
-                JobGone();
+        try {
+            while (landing.TryRead(result: out var result)) {
+                try {
+                    result.Job.Land(fault: result.Fault);
+                } finally {
+                    JobGone();
+                }
             }
+        } finally {
+            landing.ReleaseReader();
         }
-        landing.ReleaseReader();
     }
     // The discard action: a job whose result no staging will read (cancelled, or left in the channel as the volume is
     // disposed) gives back what it holds, on the thread that settles it.
