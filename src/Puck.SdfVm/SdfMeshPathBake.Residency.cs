@@ -407,20 +407,26 @@ public sealed partial class SdfMeshPathBake {
     // again (Start), waiting on another group that started it meanwhile or leading it itself. With `form` it takes the
     // latest mesh of the group's form, as the frame's own take found the library to hold it (TakeFor). On the pool.
     private void TakeLanded(Group group, SdfMeshBakeShare? share, bool form = false) {
-        SdfMesh? mesh;
-        Puck.Abstractions.Memory.HostMemoryRefusedException? refused;
-        var taken = (form
-            ? Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused)
-            : Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused));
+        // A take that renumbers the leader's mesh copies arrays as large as its triangles: resumable work
+        // (SdfMeshLibrary.Taking) run from resume points across the stage's units (Advance).
+        var taking = (form
+            ? Library.BeginTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder)
+            : Library.BeginTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder));
 
-        // A take that renumbers the leader's mesh copies its materials into the library under the account; one it has no
-        // room for waits parked rather than baking the geometry again (Park).
-        if (refused is not null) {
-            Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(form: form, group: group, share: share));
-            return;
-        }
+        Advance(dropped: taking.Dispose, work: taking, then: () => {
+            var taken = taking.TryTake(mesh: out var mesh);
+            var refused = taking.Refused;
 
-        Publish(group: group, site: BakeGate.Taken, apply: () => Took(group: group, mesh: mesh, share: share, taken: taken));
+            taking.Dispose();
+            // A take that renumbers the leader's mesh copies its materials into the library under the account; one it has
+            // no room for waits parked rather than baking the geometry again (Park).
+            if (refused is not null) {
+                Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(form: form, group: group, share: share));
+                return;
+            }
+
+            Publish(group: group, site: BakeGate.Taken, apply: () => Took(group: group, mesh: mesh, share: share, taken: taken));
+        });
     }
     // Under the gate: the group takes what TakeLanded found, or starts its geometry again.
     private void Took(Group group, SdfMeshBakeShare? share, SdfMesh? mesh, bool taken) {

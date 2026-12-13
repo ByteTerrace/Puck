@@ -467,44 +467,152 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     // whichever thread holds the mesh first and its Lose reaches the gate only after the mesh reads lost: so the held
     // meshes are judged under the gate, and a renumbering whose source turned lost since is a miss too.
     internal bool TryTake(SdfMeshGeometry geometry, int[] materials, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMesh? mesh, out HostMemoryRefusedException? refused, UInt128 identity = default) {
+        using var taking = BeginTake(geometry: geometry, identity: identity, materials: materials);
+
+        while (!taking.Advance(budget: Puck.Abstractions.Jobs.WorkBudget.Unbounded)) { }
+        refused = taking.Refused;
+        return taking.TryTake(mesh: out mesh);
+    }
+    // The take TryTake makes, as resumable work (Taking): a bake's stage runs the renumbered copy across its units.
+    internal Taking BeginTake(SdfMeshGeometry geometry, int[] materials, UInt128 identity = default) {
         ArgumentNullException.ThrowIfNull(argument: materials);
 
-        var key = (identity, geometry);
+        return new Taking(geometry: geometry, identity: identity, library: this, materials: materials);
+    }
+    // As BeginTake, for the latest mesh of a dynamic group's form (TryTakeForm); a form the library holds no mesh of takes
+    // nothing.
+    internal Taking BeginTakeForm(UInt128 form, int[] materials, UInt128 identity = default) {
+        ArgumentNullException.ThrowIfNull(argument: materials);
 
-        refused = null;
-        if (TakeHeld(carried: out _, claimSource: true, key: key, mesh: out mesh, shifts: false, source: out var source, wanted: new SdfMeshNumbering(Order: materials, Closed: false)) || (source is null)) { return (mesh is not null); }
+        SdfMeshGeometry? geometry = null;
 
-        // The renumbered copy is made outside the gate the frame thread takes; the first variant held for these ids wins.
-        SdfMesh? renumbered;
-
-        try {
-            if (!TryRenumber(mesh: source.Mesh, from: source.Materials, to: materials, renumbered: out renumbered)) {
-                Cache.Count(kind: SdfMeshCache.TakesLost);
-                mesh = null;
-                return false;
-            }
-        } catch (HostMemoryRefusedException refusal) {
-            refused = refusal;
-            mesh = null;
-            return false;
-        } finally {
-            source.Mesh.Release();
-        }
         lock (m_gate) {
-            if (m_held.TryPeek(hash: key, value: out var held) && (held.Variants.Count > 0)) {
-                foreach (var variant in held.Variants) {
-                    if (variant.Materials.AsSpan().SequenceEqual(other: materials)) {
-                        mesh = variant.Mesh.Acquire();
-                        renumbered.Release();
+            if (m_forms.TryGetValue(key: (identity, form), value: out var held)) { geometry = held; }
+        }
+        return new Taking(geometry: geometry, identity: identity, library: this, materials: materials);
+    }
+
+    /// <summary>
+    /// A take of a geometry's mesh for a group's material ids as resumable work (<see cref="Puck.Abstractions.Jobs.IResumableWork"/>):
+    /// its first step takes the variant held for those ids, or claims the source a renumbered copy is made from; a native
+    /// library's copy then runs from its own resume points (<see cref="SdfMesh.Renumbering"/>), outside the library's
+    /// gate; its last step holds the copy as a variant, or takes the one another take held first for the same ids. The
+    /// take is <see cref="SdfMeshLibrary.TryTake(SdfMeshGeometry, int[], out SdfMesh?, UInt128)"/>'s whatever budgets cut it. Disposing
+    /// a take before its end lets go of its copy and its claim on the source.
+    /// </summary>
+    internal sealed class Taking : Puck.Abstractions.Jobs.IResumableWork, IDisposable {
+        private readonly SdfMeshLibrary m_library;
+        private readonly SdfMeshGeometry? m_geometry;
+        private readonly UInt128 m_identity;
+        private readonly int[] m_materials;
+        private Variant? m_source;
+        private SdfMesh.Renumbering? m_renumbering;
+        private SdfMesh? m_mesh;
+        private bool m_begun;
+        private bool m_ended;
+
+        internal Taking(SdfMeshLibrary library, SdfMeshGeometry? geometry, UInt128 identity, int[] materials) {
+            m_library = library;
+            m_geometry = geometry;
+            m_identity = identity;
+            m_materials = materials;
+        }
+
+        /// <summary>Gets the refusal of the renumbered copy the account had no room for, which a caller that would rather
+        /// wait than bake the geometry again parks on; <see langword="null"/> otherwise.</summary>
+        public HostMemoryRefusedException? Refused { get; private set; }
+
+        /// <inheritdoc/>
+        public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (m_ended) { return true; }
+            try {
+                if (!m_begun) {
+                    m_begun = true;
+                    if (!Begin()) {
+                        m_ended = true;
                         return true;
                     }
+                    if (budget.Spent) { return false; }
                 }
-                held.Variants.Add(item: new Variant(Materials: materials, Mesh: renumbered.Acquire(cached: true)));
-                Grow(held: held, bytes: renumbered.StorageBytes);
+                if ((m_renumbering is { } renumbering) && !renumbering.Advance(budget: budget)) { return false; }
+                End();
+                m_ended = true;
+                return true;
+            } catch (HostMemoryRefusedException refusal) {
+                Refused = refusal;
+                Dispose();
+                m_ended = true;
+                return true;
+            } catch {
+                Dispose();
+                throw;
             }
         }
-        mesh = renumbered;
-        return true;
+        /// <summary>Takes the mesh once the take has ended.</summary>
+        /// <param name="mesh">The mesh, an owned claim the caller releases.</param>
+        /// <returns><see langword="true"/> when the library held a mesh of the geometry for the ids or made one.</returns>
+        public bool TryTake([System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMesh? mesh) {
+            mesh = m_mesh;
+            m_mesh = null;
+            return (mesh is not null);
+        }
+        /// <summary>Lets go of a mesh not taken, a copy not finished and the claim on its source.</summary>
+        public void Dispose() {
+            m_renumbering?.Dispose();
+            m_renumbering = null;
+            if (!m_ended) {
+                m_mesh?.Release();
+                m_mesh = null;
+            }
+            ReleaseSource();
+        }
+
+        // The take's first step: the variant held for the ids, done, or the source a copy is made from, whose copy begins;
+        // false once the take has ended.
+        private bool Begin() {
+            if (m_geometry is not { } geometry) { return false; }
+            if (m_library.TakeHeld(carried: out _, claimSource: true, key: (m_identity, geometry), mesh: out m_mesh, shifts: false, source: out m_source, wanted: new SdfMeshNumbering(Order: m_materials, Closed: false)) || (m_source is null)) { return false; }
+            if (m_library.Allocator is { } native) {
+                m_renumbering = m_source.Mesh.BeginRenumberNative(account: m_library.Account, allocator: native, map: new SdfMeshMaterials.Remap(m_source.Materials, m_materials));
+                return true;
+            }
+            m_mesh = RenumberManaged(mesh: m_source.Mesh, map: new SdfMeshMaterials.Remap(m_source.Materials, m_materials));
+            return true;
+        }
+        // The take's last step: the copy held as a variant for the ids, or the variant another take held first.
+        private void End() {
+            if (m_renumbering is { } renumbering) {
+                m_renumbering = null;
+                if (!renumbering.TryTake(renumbered: out m_mesh)) {
+                    m_library.Cache.Count(kind: SdfMeshCache.TakesLost);
+                    renumbering.Dispose();
+                    ReleaseSource();
+                    return;
+                }
+                renumbering.Dispose();
+            }
+            ReleaseSource();
+            if (m_mesh is not { } renumbered) { return; }
+            lock (m_library.m_gate) {
+                if (m_library.m_held.TryPeek(hash: (m_identity, m_geometry!.Value), value: out var held) && (held.Variants.Count > 0)) {
+                    foreach (var variant in held.Variants) {
+                        if (variant.Materials.AsSpan().SequenceEqual(other: m_materials)) {
+                            m_mesh = variant.Mesh.Acquire();
+                            renumbered.Release();
+                            return;
+                        }
+                    }
+                    held.Variants.Add(item: new Variant(Materials: m_materials, Mesh: renumbered.Acquire(cached: true)));
+                    m_library.Grow(held: held, bytes: renumbered.StorageBytes);
+                }
+            }
+        }
+        private void ReleaseSource() {
+            var source = m_source;
+
+            m_source = null;
+            source?.Mesh.Release();
+        }
     }
 
     /// <summary>Takes the mesh of a geometry as the library holds it, the take that copies nothing: the variant held for
