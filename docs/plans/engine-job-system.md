@@ -20,7 +20,7 @@ Before tuning smaller costs, collect on the RTX 4070:
    - **C0.7:** Audit the attach callbacks' lock order, now that `WorldServer.AttachSink` (and `LoopbackTransport`'s attach through it) runs inside `WorldServer.ExecuteAuthorityOperation`.
    - **C0.8:** Classify live requests (`QueuedWorkerLifecycle.EnqueueAndWait`, `WasmModuleLoader.Load`, `BackgroundBuild`, `FrameCaptureRequest`), startup rendezvous, probe/compile/storage callers; enable `WAIT001` on all cleared projects.
    - *Check:* armed `gpu.faults` device loss recovers across iterations with console responsive; minimized/occluded window keeps control gap within wait budget + pacer period; teardown past deadline prints no device-after-dispose errors.
-5. **J1 pool and channels.** Write a short concurrency design for cross-family review first, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project. Extend `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) with strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (~2 ms), run-after dependency edges, pump-owned pollable fork operations, hysteresis background cap while the frame thread works, per-owner bounded `System.Threading.Channels` completion channels, and clean shutdown settlement. Migrate `SdfMeshPathBake` (deleting its dedicated pool and fixing its GPU readback slot handoffs first), `SdfMeshIrradiance`, `SdfKernelTreeLoad`, `SdfCompositionFrameSource`, `BackgroundBuild`, `GpuImageLeases`, `WorldFramePresenter`, `WorldServer.Reflow`, `ShaderCompiler` (deleting `ShaderCompileTurns`), `NavigationRuntime`, and runtime `Parallel.For` sites. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
+5. **J1 pool and channels.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). Left: cross-family review of that design, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project, and the migration onto it of `SdfMeshPathBake` (deleting its dedicated pool and fixing its GPU readback slot handoffs first), `SdfMeshIrradiance`, `SdfKernelTreeLoad`, `SdfCompositionFrameSource`, `BackgroundBuild`, `GpuImageLeases`, `WorldFramePresenter`, `WorldServer.Reflow`, `ShaderCompiler` (deleting `ShaderCompileTurns`), `NavigationRuntime`, and runtime `Parallel.For` sites. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
 6. **T3 crossing scan partitions.** The boundary scan's selection, seam sweep and portal observation run in fixed partitions of 32 seats (`WorldBoundaryScan`): a partition records its latch changes (`WorldPortalOccupancy.Changes`) and its arrival-border releases as views over state it only reads, and the join makes them face by face, seat by seat, the serial scan's order; the portal gates, the crossing narration, the winners and the transfers stay serial. Owed: rank it against the serial tick cuts using the tick breakdown. *Check:* 40-seat fixture straddling boundary matches crossing log across worker counts.
 7. **T2 rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the `FixedRigidWorld` solve (one Gauss-Seidel sweep in which manifolds sharing a body read each other's writes; splitting it by contact island is the follow-up if the tick breakdown shows it dominating) and the contact store. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
 8. **T4 silo and multi-world rows as jobs.** Fork per-row `WorldInstanceHost.StepInstances` as `Tick` jobs after serial transfer drain (reading neighbours as of the previous collect via outbox), move remaining synchronous gate paths into the row mailbox, and stagger cadence checkpoints off-step (`WorldSiloHost.TryCaptureRow`). *Check:* multi-row silo fixture matches serial per-tick hashes across worker counts and master step tracks longest row.
@@ -33,14 +33,15 @@ Before tuning smaller costs, collect on the RTX 4070:
 
 ## The scheduler
 
-The design J1 builds. `JobPool` (`Puck.Hosting.Jobs`) is its foreground part
-today: `JobWorkers.Count - 1` threads in `JobPool.WorkerClass`, ahead of
-background work and behind the frame thread, forks by `JobClass` (`Frame`,
-then `Tick`) with partition indices from each fork's own counter, one
-completion and error policy (every partition runs, then the lowest-numbered
-failing partition's exception is rethrown), and wake signals topped up rather
-than added (`PendingWakes`). J1 grows this object into the rest; it adds no
-second pool.
+The design J1 builds. `JobPool` (`Puck.Hosting.Jobs`) is the one pool:
+`JobWorkers.Count - 1` threads, and at least one, in `JobPool.WorkerClass`,
+behind the frame thread. It runs foreground forks by `JobClass` (`Frame`, then
+`Tick`) with partition indices from each fork's own counter, one completion and
+error policy (every partition runs, then the lowest-numbered failing
+partition's exception is rethrown) and wake signals topped up rather than added
+(`PendingWakes`), and background jobs (`Bake`, then `Lighting`) under the rules
+below. What J1 has left is moving the work below onto it; nothing has moved
+yet.
 
 **One pool, sized from the machine.** `max(2, Environment.ProcessorCount - 3)`
 workers (`JobWorkers.MachineWorkers`): every logical processor less the frame
@@ -53,9 +54,11 @@ the other runtime `Parallel.For` sites (`SdfMeshChunks`, `SdfMeshCpuField`,
 `SdfSampledLattice.PrimeSigns`), the thread-pool `Task.Run` sites below, and
 every site that sizes work from `Environment.ProcessorCount` on its own
 (`SdfMesh.Restore`, `GpuPassPipelineCache`'s `BuildConcurrency`,
-`ShaderCompileTurns`, `ManagedFontAtlasGenerator`). Threads run at normal OS
-priority; what protects the frame is the class order, the bounded unit, the
-dependency rules and the cap.
+`ShaderCompileTurns`, `ManagedFontAtlasGenerator`). Threads are to run at normal
+OS priority; what protects the frame is the class order, the bounded unit, the
+dependency rules and the cap. The workers still stand at
+`HostThreadClass.Forked`, as the step thread's lane does through the same
+constant, until the bake runs on them and the change can be measured.
 
 **Classes, in strict order**, each ranked within by its owner's comparer (ties
 by submission order): `Frame` (view recording, the residencies' packing and
@@ -124,6 +127,96 @@ rather than allocate one per synchronous step).
 `PresentationPhases`) says whether an iteration carries a tick, which rated
 tier is due and which bodies pose; the `Frame` forks take their work from it,
 and the scheduler re-decides no rate.
+
+### The concurrency design
+
+What the pool does, for cross-family review and for the migration to code
+against.
+
+- **Owners and jobs.** `JobPool.CreateOwner` makes a `JobOwner` for one
+  subsystem: its class and its comparer. Only `Bake` and `Lighting` take
+  owners, so nothing queued is foreground work and no frame or tick fork can
+  wait on a queue. A job is a `BackgroundJob` whose `RunUnit` does about
+  `JobPool.UnitBound` of work and answers `JobStep.Continue` (queued again at
+  its rank) or `JobStep.Done`; `JobUnit.Spent` says when the bound has passed,
+  and `JobUnit.Fork` opens nested work at the job's class. `JobPool.Submit`
+  queues a job under its owner with its channel, its run-after predecessors and
+  its `JobAdmission`. Within a class a worker takes the owner whose best
+  runnable job was submitted first, and within an owner the job its comparer
+  ranks first, ties by submission order. The comparer is read live, under the
+  scheduler's gate; `JobOwner.Rerank` reorders the queue once its inputs move.
+  Disposing an owner cancels its jobs and retires it.
+- **Gates.** One `System.Threading.Lock` guards the background scheduler: each
+  owner's two heaps (runnable jobs that hold or need no admission, and those
+  still to admit), its deferred job, its waiting and running sets, and the
+  edges. Units, admission requests, reservation releases and discard actions
+  run outside it, and a comparer under it calls nothing. The foreground fork
+  path takes no lock: slots and counters move by interlocked operations as
+  before.
+- **Workers.** A worker takes foreground partitions first, then background
+  work within a permit: a background fork's partitions before another job's
+  unit, `Bake` before `Lighting`. It looks at the foreground after every
+  partition and every unit, and a worker joining a background fork runs untaken
+  foreground partitions between its own, so a `Frame` or `Tick` fork waits at
+  most one unit for any worker. A fork opened inside background work runs at
+  that work's class, and one a foreground partition opens at a background
+  class runs at the partition's class. A serial pool keeps one worker, which
+  runs background work alone.
+- **Edges.** A job with unsettled predecessors waits outside every queue; the
+  predecessor that settles last queues it. An edge orders and carries nothing:
+  a faulted or cancelled predecessor releases its successors as a completed one
+  does. An edge points only at a job already submitted, so the graph has no
+  cycle.
+- **Admission.** A job's `JobAdmission` (a `MemoryAccount.Owner` and a peak) is
+  asked for once, outside the gate, when the job is next to run, through
+  `MemoryAccount.Owner.TryReserve`, one request at a time per owner. A refused
+  job is deferred and holds its place: no later job of its owner that needs an
+  admission is asked for before it. It is asked again once
+  `MemoryAccount.RoomEpoch` moves (one idle worker polls every
+  `MemoryAccount.RoomSlice`, since the account wakes no worker), or once nothing
+  else of its owner is admitted, when it is admitted whatever the room says and
+  counted as an alone admission (`MemoryAdmissionReading.Alone`). Its promise
+  is released as it settles unless `JobAdmission.KeepsReservation`; what its
+  result still holds stays charged to its owner. A channel holds the jobs
+  themselves, so the result storage the admission covered is the channel's
+  bytes, and the channel reserves nothing of its own.
+- **The cap.** `HostLoop` drives it: `JobPool.BeginFrameWork` at the control
+  phase, with whether the iteration is expected to carry a tick;
+  `JobPool.EndFrameWork` at the end of produce; `JobPool.BeginPacerWait` with
+  the pacer's deadline, which the presentation adapters open through
+  `HostLoop.OpenPacerWait` before each wait; and `JobPool.RecordIteration` as
+  each iteration closes, with its work (`HostFrameTimeline`'s, the paced wait
+  excluded) and the period it was paced to. While the frame works a permit is
+  granted while fewer workers hold one than the cap less the workers running
+  foreground partitions. During the pacer's wait every worker may hold one
+  until one unit bound before the deadline, and none after it until the next
+  frame's work begins. Tick and non-tick iterations each keep a cap, from every
+  worker down to `JobPool.LeastCap`: an iteration over budget drops its kind's
+  by one at once, and `JobPool.CapRiseIterations` in a row at least
+  `JobPool.CapRiseMarginMilliseconds` under it raise it by one. A unit already
+  running when the cap falls finishes; the cap applies from the next.
+- **Channels.** `JobPool.CreateChannel` makes a `JobChannel` (a bounded
+  `System.Threading.Channels` channel whose one reader is fixed by its first
+  read) with a discard action. A completed or faulted job is written to its
+  channel, the fault in `JobResult.Fault`; a cancelled one goes to the discard
+  action on the thread that settles it. A job settling into a full channel
+  parks with it and enters in settlement order as `JobChannel.TryRead` makes
+  room. A job may be submitted again once its consumer has taken it.
+- **Settlement.** `JobPool.Settle` cancels every job, settles at once the ones
+  no worker holds, opens every worker to the units still running and waits
+  for them, then hands what every channel holds to its discard action on the
+  calling thread; a job submitted afterwards is cancelled at once.
+  `HostLoop.SettleJobs` runs it on the frame thread in each presentation
+  adapter's teardown, after owed frames settle and before the device drains and
+  the render root is disposed, and as a headless loop ends. `JobPool.Dispose`
+  settles what is left, lets the workers take every fork partition still
+  untaken, and joins them, reporting each synchronous budget it waits past.
+
+To calibrate (open question 3): `JobPool.UnitBoundMilliseconds` (2 ms),
+`JobPool.CapRiseIterations` (60), `JobPool.CapRiseMarginMilliseconds` (1 ms)
+and `JobPool.LeastCap` (1). `JobOwner.UnitsOverBound` and
+`JobOwner.LongestUnit` measure each owner's units against the bound, and
+`JobPool.ReadScheduler` reads the cap, the permits and the queues.
 
 ## The parallel tick's contract
 

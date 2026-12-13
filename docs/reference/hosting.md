@@ -598,7 +598,7 @@ crashed, rather than the work the queue was stuck at, is a different tool; none
 is built.
 
 The synchronous job doors that wait on CPU work
-(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`, `StackLane.Run`) follow the same rule: they
+(`JobPool.Fork`, `JobPool.Join`, `JobPool.Settle`, `JobPool.Dispose`, `JobLane.Collect`, `StackLane.Run`) follow the same rule: they
 return only once the work has finished, writing a `[jobs: …; waiting on]` line
 each 30 seconds they wait. A device's release waits the same way for the
 creations holding the device (`ReleaseGate.Close`, under
