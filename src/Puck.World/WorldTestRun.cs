@@ -444,6 +444,15 @@ internal sealed class WorldTestRun {
             Rejected: rejected
         ));
     }
+    /// <summary>Returns the authored export tick while the armed run has not exported and it lies after
+    /// <paramref name="completedTick"/>: the tick a fast-forwarding drive's burst ends on, so the run stops stepping at
+    /// its export. The schedule's seat steps are armed on <see cref="WorldTickScript"/> and answer there.</summary>
+    /// <param name="completedTick">The boot authority's last completed tick, the coordinate <see cref="PublishTick"/>
+    /// takes.</param>
+    /// <returns>The export tick, or <see langword="null"/>.</returns>
+    public ulong? NextBarrier(ulong completedTick) => ((IsArmed && !m_exported && (m_exportTick > completedTick))
+        ? m_exportTick
+        : null);
     /// <summary>Writes the test result when the completed tick reaches the authored export tick.</summary>
     /// <param name="tick">The completed tick.</param>
     public void PublishTick(ulong tick) {

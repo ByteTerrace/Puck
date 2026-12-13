@@ -459,8 +459,15 @@ Each launcher host registers its pacing (`HostPacing`): `OneTickPerFrame`
 for the offscreen host, `WallClock` for the windowed and headless hosts.
 Whatever steps on a host's behalf reads it, so a fast-forwarding replay fork
 advances one authority tick per host step under `OneTickPerFrame` and its
-whole burst under `WallClock`. A non-boot world instance steps on its own
-accumulator at its own rate, so it keeps its bursts. The tape retains its cursor between steps, so the offscreen limit
+whole burst under `WallClock`. A burst ends early on the next tick a hook
+must fire on: the host asks its one barrier query before the burst's first
+tick (an armed `world.at` or schedule line, a `world.wait` release, a capture
+row or a capture still owed its frame, the test run's export) and steps
+`min(burst, barrier - completed tick)` ticks
+(`WorldReplayTape.FastForwardBurstBefore`), so the console drain and the
+frame that hook needs come before the tick after it. A non-boot world instance
+steps on its own accumulator at its own rate, so it keeps its bursts, cut at
+its own row's `world.wait` releases (`WorldInstance.NextBarrier`). The tape retains its cursor between steps, so the offscreen limit
 changes pacing without dropping recorded input.
 
 ## Render lifecycle and publication

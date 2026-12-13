@@ -851,15 +851,18 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     /// <returns>The completed tick count.</returns>
     /// <param name="collectBy">How long the calling thread waits for the step thread before it leaves the tick in
     /// flight and answers <see cref="WorldStepThread.ExecuteWait"/>; <see langword="null"/> waits for the tick.</param>
+    /// <param name="nextBarrier">The caller's query for the next tick a hook it publishes to must fire on, which cuts a
+    /// fast-forwarding drive's burst (<see cref="WorldServerStepShell.TryStep"/>); <see langword="null"/> asks
+    /// nothing.</param>
     public ulong TryStepAuthority(WorldServer server, WorldReplayTape? tape, Action<ulong> publishTick, in FixedStepContext context, HostPacing pacing,
-        WaitDeadline deadline, out WaitReason? pending, WaitDeadline? collectBy = null) {
+        WaitDeadline deadline, out WaitReason? pending, WaitDeadline? collectBy = null, Func<ulong, ulong?>? nextBarrier = null) {
         // No authority holds a tick here, this one included, so it may read its neighbours. A non-listening client
         // launchpad withholds resolving boot neighbours while its local seats are crossing to or already on the remote
         // authority, so the temporary boot step never spawns unused local adjacency worlds.
         if (NoTickPending() && (!ReferenceEquals(objA: server, objB: Boot?.Server) || !SuppressesClientBootScreens(boot: Boot!))) {
             server.ResolveAdjacencyNeighbours();
         }
-        var completed = WorldServerStepShell.TryStep(server, tape, publishTick, in context, pacing, deadline, out pending, m_stepThread, collectBy);
+        var completed = WorldServerStepShell.TryStep(server, tape, publishTick, in context, pacing, deadline, out pending, m_stepThread, collectBy, nextBarrier);
 
         // The tick's poses are delivered: a seat routed to this world presents the look step the tick carried.
         if ((completed != context.Tick) && m_authorityEndpoints.TryGetValue(key: server.InstanceIdentity, value: out var endpoint)) {

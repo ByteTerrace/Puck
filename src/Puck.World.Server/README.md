@@ -2890,7 +2890,10 @@ tick through `WorldReplaySnapshot.ApplyRecordedTick` ahead of each live step
 drops local seat intents and commands for the drive's span, and the first
 live-vs-recorded hash divergence is narrated on stderr without stopping.
 `replay.fork <name> <tick> <new>` fast-forwards the same drive to `<tick>`
-(a burst of recorded ticks per shell call) and hands over to a recording
+(a burst of recorded ticks per shell call, ending early on the host's next
+barrier: a `world.at` or schedule line, a `world.wait` release, a capture row
+or the test run's export, so each hook fires on its own tick;
+`WorldReplayTape.FastForwardBurstBefore`) and hands over to a recording
 whose leading tick groups are the parent's, with `ForkedFrom` in the header;
 the child is standalone. When a drive ends, cancelled or at its target, every
 local seat whose id and mobility `WorldServer.HomeSeatIdentity` resolves to an

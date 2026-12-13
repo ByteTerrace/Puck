@@ -80,6 +80,13 @@ public sealed class WorldTickScript(Func<ulong> completedTick, Func<TextCommandS
     public ulong PublishedTick => unchecked((ulong)Volatile.Read(location: ref m_publishedTick));
     /// <summary>Gets the number of lines armed and not yet run.</summary>
     public int PendingCount => m_pending.PendingCount;
+    /// <summary>Returns the earliest tick after <paramref name="completedTick"/> that holds an armed line (an operator
+    /// line or a schedule's seat step): the tick a fast-forwarding drive's burst must end on, so the line runs in the
+    /// drain that follows its own tick.</summary>
+    /// <param name="completedTick">The boot world's last completed tick (<see cref="CompletedTick"/>).</param>
+    /// <returns>The earliest such tick, or <see langword="null"/> when no line is armed past
+    /// <paramref name="completedTick"/>.</returns>
+    public ulong? NextArmedTick(ulong completedTick) => m_pending.NextAfter(tick: completedTick);
 
     /// <summary>Raised on the host pump as each armed line answers, with the handler's result exactly as it returned
     /// it (its output's line breaks intact), after <see cref="Line.Outcome"/> records how it answered and before

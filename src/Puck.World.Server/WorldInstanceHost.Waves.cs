@@ -36,6 +36,9 @@ public sealed partial class WorldInstanceHost {
         public bool Done;
         // How many ticks a fast-forwarding replay drive has taken in this host step beyond the scheduled one.
         public int Burst;
+        // The most ticks the drive may take in this host step: its burst cut at the row's next barrier, asked as the
+        // host step opens, before any of its ticks has fired a hook (WorldReplayTape.FastForwardBurstBefore).
+        public int BurstLimit;
         // Whether the row's tick in the current wave is a drive's fast-forward tick, which the schedule does not pay for.
         public bool FastForward;
         public FixedStepContext Context;
@@ -141,6 +144,9 @@ public sealed partial class WorldInstanceHost {
             row.Lapsing = (!row.Administrative && Lapses(instance: instance));
             row.Done = (row.Administrative || row.Lapsing);
             row.Burst = 0;
+            row.BurstLimit = ((!row.Done && !m_pacing.StepsOneTickPerFrame && (instance.Tape is { WantsFastForwardStep: true } fastForward))
+                ? fastForward.FastForwardBurstBefore(completedTick: instance.CompletedTicks, nextBarrier: instance.NextBarrier(arg: instance.CompletedTicks))
+                : 1);
             row.FastForward = false;
             row.Slot = -1;
             row.Executed = default;
@@ -371,9 +377,9 @@ public sealed partial class WorldInstanceHost {
                 instance.ElapsedEngineTicks = row.Context.ElapsedTicks;
                 instance.StepOwed = false;
                 row.FastForward = (
-                    (instance.Tape is { WantsFastForwardStep: true } tape) &&
+                    (instance.Tape is { WantsFastForwardStep: true }) &&
                     !m_pacing.StepsOneTickPerFrame &&
-                    (++row.Burst < tape.FastForwardBurst)
+                    (++row.Burst < row.BurstLimit)
                 );
                 ScanInstanceBoundaries(instance: instance);
                 SettleScreenSessions(instance: instance, stepped: true);

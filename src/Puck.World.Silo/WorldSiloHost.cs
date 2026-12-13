@@ -1419,6 +1419,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                     var gate = new WorldConsoleWaitGate();
 
                     row.PublishTick = gate.PublishTick;
+                    // A row's world.wait release is a barrier its replay drive's burst ends on.
+                    row.NextBarrier = gate.NextRelease;
                     Instances.Admit(row: row);
                     TapDeferredVerbs(row: row);
 

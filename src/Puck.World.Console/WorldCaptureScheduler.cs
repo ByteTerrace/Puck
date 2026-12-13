@@ -248,6 +248,15 @@ public sealed class WorldCaptureScheduler {
     /// <param name="tick">The tick about to be stepped.</param>
     /// <returns><see langword="true"/> when the schedule holds a row at <paramref name="tick"/>.</returns>
     public bool ArmsAt(ulong tick) => m_schedule.Holds(tick: tick);
+    /// <summary>Returns the earliest tick after <paramref name="completedTick"/> a capture must be served on: the next
+    /// tick that holds a capture row, or the tick right after it while a capture armed at the last published tick
+    /// still waits for its frame, so a fast-forwarding drive's burst steps no tick past one that owes a frame.</summary>
+    /// <param name="completedTick">The last completed tick, in the coordinate <see cref="PublishTick"/> takes.</param>
+    /// <returns>The earliest such tick, or <see langword="null"/> when no capture is owed past
+    /// <paramref name="completedTick"/>.</returns>
+    public ulong? NextBarrier(ulong completedTick) => (AwaitsFrame
+        ? (completedTick + 1UL)
+        : m_schedule.NextAfter(tick: completedTick));
 
     /// <summary>Gets every capture outcome recorded so far, in the order each was decided.</summary>
     public IReadOnlyList<WorldCaptureManifestEntry> Entries => m_landed;

@@ -79,8 +79,10 @@ public readonly struct WorldExecutedTick {
 /// <para><see cref="TryStep"/> runs the three in order: all on the calling thread for a caller with no host (a law, a
 /// replay's shadow server), or with the execute handed to a host's <see cref="WorldStepThread"/> while the caller
 /// waits for it. A tape in <see cref="WorldReplayMode.Replaying"/> that fast-forwards steps again inside the same call,
-/// up to its burst, unless the host steps one tick per produced frame (<see cref="HostPacing.StepsOneTickPerFrame"/>),
-/// whose every driven tick gets its own step and frame.</para>
+/// up to its burst cut at the caller's next barrier (<see cref="WorldReplayTape.FastForwardBurstBefore"/>), so a hook
+/// pinned to a tick fires on that tick and the host's control phase follows it, unless the host steps one tick per
+/// produced frame (<see cref="HostPacing.StepsOneTickPerFrame"/>), whose every driven tick gets its own step and
+/// frame.</para>
 /// </summary>
 public static class WorldServerStepShell {
     /// <summary>Steps the server for one fixed tick — or, while a fast-forwarding replay drive wants more, for a
@@ -125,10 +127,15 @@ public static class WorldServerStepShell {
     /// <param name="collectBy">How long the calling thread waits for a tick the step thread executes before it answers
     /// <see cref="WorldStepThread.ExecuteWait"/> and leaves the tick in flight for its next call: a deadline already
     /// passed polls, and <see langword="null"/> waits for the tick, up to the stall budget.</param>
+    /// <param name="nextBarrier">The caller's one query for the next barrier: given the completed tick, the earliest
+    /// later tick, in <paramref name="publishTick"/>'s coordinate, at which a hook it publishes to must fire on its
+    /// exact tick, or <see langword="null"/> when none is armed. Asked once, before a fast-forwarding drive's first
+    /// tick, and the burst ends on that tick (<see cref="WorldReplayTape.FastForwardBurstBefore"/>);
+    /// <see langword="null"/> asks nothing and bursts to <see cref="WorldReplayTape.FastForwardBurst"/>.</param>
     /// <returns>The completed tick count: <paramref name="context"/>'s tick when the first tick is pending or a
     /// replay drive was cancelled, otherwise further along by each tick completed.</returns>
     public static ulong TryStep(WorldServer server, WorldReplayTape? tape, Action<ulong> publishTick, in FixedStepContext context, HostPacing pacing,
-        WaitDeadline deadline, out WaitReason? pending, WorldStepThread? thread = null, WaitDeadline? collectBy = null) {
+        WaitDeadline deadline, out WaitReason? pending, WorldStepThread? thread = null, WaitDeadline? collectBy = null, Func<ulong, ulong?>? nextBarrier = null) {
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(publishTick);
 
@@ -139,6 +146,13 @@ public static class WorldServerStepShell {
         // ends the call as a resumed tick does.
         var collecting = (thread is { InFlight: true });
         var wait = (collectBy ?? WaitDeadline.Synchronous());
+        // The ticks a fast-forwarding drive may step in this call, its burst cut at the next barrier. The barrier is
+        // asked here, before the first tick, while no hook past the completed tick has fired: a hook that fires inside
+        // the burst no longer reads as pending once it has. A call that collects a slice in flight or resumes a held tick
+        // ends with that tick, so it asks nothing.
+        var burstLimit = ((!collecting && !pacing.StepsOneTickPerFrame && (server.Tick.PendingReason is null) && (tape is { WantsFastForwardStep: true } fastForward))
+            ? fastForward.FastForwardBurstBefore(completedTick: context.Tick, nextBarrier: nextBarrier?.Invoke(arg: context.Tick))
+            : 1);
 
         while (true) {
             WorldExecutedTick executed;
@@ -180,7 +194,7 @@ public static class WorldServerStepShell {
             if (
                 collecting || prepared.Resuming || pacing.StepsOneTickPerFrame ||
                 (tape is not { WantsFastForwardStep: true }) ||
-                (++burst >= tape.FastForwardBurst)
+                (++burst >= burstLimit)
             ) {
                 return tick;
             }
