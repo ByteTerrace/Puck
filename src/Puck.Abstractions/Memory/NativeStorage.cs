@@ -13,7 +13,9 @@ namespace Puck.Abstractions.Memory;
 /// or the finalizer to reach it, and only once nothing can reach this storage, its owner or the block through either.
 /// The owner holds this storage for as long as it holds any of its blocks, so the finalizer runs only once the owner and
 /// every block it named are unreachable too; a block handed to another storage (<see cref="Move"/>) leaves this one's
-/// care.</para>
+/// care. Where it stops: a span or pointer taken from a block roots nothing, so the finalizer cannot see a read through
+/// one. An owner whose holder may drop it while one of its own calls still reads a span is disposed by that holder
+/// instead (a temporary in a <see langword="using"/>), which keeps it reachable until the read has ended.</para>
 /// <para>Thread-safe: registration, release and transfer take one short lock, so storage a pooled owner returns from
 /// another thread may be registered and freed there. Reading and writing a block is the block's own business.</para>
 /// </remarks>
