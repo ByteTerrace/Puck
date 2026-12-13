@@ -310,12 +310,19 @@ template ticTacToeStationRules(game) {
   ticTacToeGame()
   ticTacToeComputer()
 
-  // Each cell's fill, written when what it shows changes: a won line, then a seated chair's cursor, then the rest.
+  // Each cell's fill, written when what it shows changes: a won line, then a seated chair's cursor, then the rest. A won
+  // game lights every line the winning mark completed, since a last mark can complete two at once; the game still
+  // counts one win (rules.puck).
+  let most = ticTacToeMostThrough(ticTacToeLines(3, 1), 9)
   rule "tic-tac-toe-station-fill" {
     forEach: ticTacToeFillCodeOf
     local at = ticTacToeCellNo[$each]
-    local line = ticTacToeWonLine[$member]
-    local onLine = line >= 0 and sum(range(0, 3), j -> ($"ticTacToeLineCell{j}"[line] ?? -1) == at) > 0
+    local winner = ticTacToeWinner[$member]
+    local complete = (winner == 1) ? 3 : -3
+    local onLine = (
+      (winner == 1 or winner == 2) and
+      sum(range(0, most), j -> (ticTacToeLineOf[$member][$"ticTacToeThrough{j}"[at]] ?? 0) == complete) > 0
+    )
     local fill = (
       onLine ? ticTacToeStationFills.won :
       (
