@@ -458,7 +458,7 @@ staging and capture to demand in this order:
    viewer was delivered, is in
    the disclosure plan.
 10. **Optional: let a shown view stand without capturing.** Only if the
-    [produce breakdown](engine-job-system.md#frame-thread-measurements-owed)
+    [produce breakdown](engine-job-system.md#frame-thread-measurements)
     shows capturing unchanged visible residencies remains a real cost, let a
     view stand on client change records
     (the presentation view).

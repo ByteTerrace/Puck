@@ -1,5 +1,6 @@
 using Puck.Commands;
 using Puck.Maths;
+using Puck.Testing;
 using Puck.World.Server;
 using Xunit;
 
@@ -18,7 +19,9 @@ public sealed class FederationOnwardRouteLawTests {
         hosts.DrainCrossing(0);
         Assert.NotNull(@object: traveler);
         Assert.True(condition: traveler.TryRouteCredential(bodyIndex: -1, credential: out var credential));
-        var before = (await traveler.DescribeRouteAsync(credential.BodyIndex)).Route!.Value;
+        // The destination's door answers a live traveler's route from its own mailbox, which its pump drains; the bound is
+        // liveness.
+        var before = (await traveler.DescribeRouteAsync(credential.BodyIndex).AsTask().WaitAsync(cancellationToken: TestContext.Current.CancellationToken, timeout: TestLiveness.Bound)).Route!.Value;
         var valid = File.ReadAllBytes(path: hosts.DestinationPath);
         var definition = WorldDefinitionSerialization.Deserialize(utf8Json: valid);
         File.WriteAllBytes(path: hosts.DestinationPath, bytes: WorldDefinitionSerialization.Serialize(definition: definition with {
@@ -29,7 +32,7 @@ public sealed class FederationOnwardRouteLawTests {
             scope: WorldInstanceHost.TransferScope.Body, sourceInstance: WorldInstanceHost.BootInstanceName, sourceSlot: 1);
         hosts.Source.DrainPendingTransfers();
         Assert.True(condition: hosts.SourceRow.Server.Population.IsActive(index: 1));
-        var after = (await traveler.DescribeRouteAsync(credential.BodyIndex)).Route!.Value;
+        var after = (await traveler.DescribeRouteAsync(credential.BodyIndex).AsTask().WaitAsync(cancellationToken: TestContext.Current.CancellationToken, timeout: TestLiveness.Bound)).Route!.Value;
         Assert.Equal(expected: before.Entity, actual: after.Entity);
         File.WriteAllBytes(path: hosts.DestinationPath, bytes: valid);
         hosts.Source.EnqueueTransfer(actingPrincipal: Principal.Console, destination: hosts.RemoteDestination,
@@ -110,7 +113,10 @@ public sealed class FederationOnwardRouteLawTests {
             sourceSlot: 0
         );
         hosts.DrainCrossing(0);
-        concurrent?.Join();
+        Assert.True(
+            condition: (concurrent?.Join(timeout: TestLiveness.Bound) ?? true),
+            userMessage: "the onward route's observation never passed the route gate"
+        );
 
         Assert.Equal(
             actual: started,

@@ -330,7 +330,9 @@ public sealed partial class JobPool {
             if (!ReferenceEquals(job.Pool, this) || (job.StatusLocked is JobStatus.Idle or JobStatus.Completed or JobStatus.Faulted or JobStatus.Cancelled)) {
                 return;
             }
-            _ = job.RequestCancel();
+            if (job.RequestCancel() && (job.StatusLocked == JobStatus.Running)) {
+                deliveries.Stop(job: job);
+            }
             CancelLocked(deliveries: ref deliveries, job: job, owner: job.OwnedBy!);
         }
         deliveries.Deliver(pool: this);
@@ -610,11 +612,15 @@ public sealed partial class JobPool {
         }
         SettleLocked(deliveries: ref deliveries, fault: null, job: job, owner: owner, status: JobStatus.Cancelled);
     }
-    // Under the gate: cancels every job of an owner, settling at once every one no worker holds. Every job is marked
-    // before any settles, so a waiting job a settling one releases stays waiting for its own settlement here.
+    // Under the gate: cancels every job of an owner, settling at once every one no worker holds; one a worker holds is
+    // told outside the gate (BackgroundJob.OnCancelRequested), so a unit running a call it cannot split stops the call.
+    // Every job is marked before any settles, so a waiting job a settling one releases stays waiting for its own
+    // settlement here.
     private void CancelOwnerLocked(JobOwner owner, ref Deliveries deliveries) {
         foreach (var running in owner.Running) {
-            _ = running.RequestCancel();
+            if (running.RequestCancel()) {
+                deliveries.Stop(job: running);
+            }
         }
 
         var settling = new List<BackgroundJob>(collection: owner.Waiting);
@@ -718,11 +724,13 @@ public sealed partial class JobPool {
     // (completed or faulted) or to the channel's discard action (cancelled).
     private readonly record struct Delivery(BackgroundJob Job, JobOwner Owner, JobStatus Status, ExceptionDispatchInfo? Fault, JobChannel? Channel, MemoryAccount.Owner? Release);
 
-    // The handoffs one pass under the gate made, delivered once it is left, and the jobs it made runnable, whose workers
-    // are woken then. The first handoff is held in place, so a unit's own settlement allocates nothing.
+    // The handoffs one pass under the gate made, delivered once it is left, the jobs a worker holds that it cancelled,
+    // told then (BackgroundJob.OnCancelRequested), and the jobs it made runnable, whose workers are woken then. The first
+    // handoff is held in place, so a unit's own settlement allocates nothing.
     private struct Deliveries {
         private Delivery m_first;
         private List<Delivery>? m_rest;
+        private List<BackgroundJob>? m_stopped;
 
         public int Count { readonly get; private set; }
         public int Runnable;
@@ -735,7 +743,19 @@ public sealed partial class JobPool {
             }
             Count++;
         }
+        // Notes a job a worker holds that the pass cancelled.
+        public void Stop(BackgroundJob job) => (m_stopped ??= []).Add(item: job);
         public readonly void Deliver(JobPool pool) {
+            // The units running first: each stops its call as soon as it is told, beside the handoffs below.
+            if (m_stopped is { } stopped) {
+                foreach (var job in stopped) {
+                    try {
+                        job.OnCancelRequested();
+                    } catch (Exception exception) {
+                        EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: $"[jobs: a job of '{job.Owner?.Name}' threw as it was told of its cancellation: {exception.GetType().Name}: {exception.Message}]");
+                    }
+                }
+            }
             if (Count != 0) {
                 Hand(delivery: in m_first);
                 if (m_rest is { } rest) {

@@ -1130,10 +1130,14 @@ public static partial class WorldPlacementStamper {
     }
     /// <summary>One preparation of a definition's static responding rows (<see cref="PrepareResponses"/>), emitted one
     /// row-and-creation pair at a time into the preparation's own builder, so a background job emits a few a unit and
-    /// returns to its pool between them.</summary>
+    /// returns to its pool between them. Every pair reads its bound colors through the preparation's one set of colors,
+    /// so the mirror over the document they read (<see cref="WorldBakedColors.Of"/>), a whole arena of its state, is
+    /// built once a preparation rather than once a pair.</summary>
     public sealed class ResponsePreparation {
         private readonly WorldDefinition m_definition;
+        private readonly WorldBakedColors m_colors;
         private readonly List<WorldPlacement> m_shows = [];
+        private readonly WorldPlacement[] m_show = new WorldPlacement[1];
         private readonly SdfProgramBuilder m_builder = new();
         private readonly List<SdfMeshDraw> m_meshDraws = [];
         private readonly List<SdfVolume> m_volumes = [];
@@ -1147,6 +1151,7 @@ public static partial class WorldPlacementStamper {
             ArgumentNullException.ThrowIfNull(argument: definition);
 
             m_definition = definition;
+            m_colors = WorldBakedColors.Of(definition: definition);
             foreach (var placement in definition.Placements) {
                 if (placement.Respond is not { Count: > 0 } responses) {
                     continue;
@@ -1169,12 +1174,14 @@ public static partial class WorldPlacementStamper {
         /// <exception cref="InvalidOperationException">The emission met a state it cannot emit.</exception>
         public bool EmitNext() {
             if (m_next >= m_shows.Count) { return false; }
+            m_show[0] = m_shows[m_next++];
             EmitStatic(
                 builder: m_builder,
+                colors: m_colors,
                 creations: m_definition.Creations,
                 definition: m_definition,
                 meshDraws: m_meshDraws,
-                placements: [m_shows[m_next++]],
+                placements: m_show,
                 volumes: m_volumes
             );
             return (m_next < m_shows.Count);

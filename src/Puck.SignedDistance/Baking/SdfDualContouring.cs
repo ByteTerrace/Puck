@@ -89,23 +89,26 @@ internal interface ISdfContourLattice : ISdfCornerSigns {
     ReadOnlySpan<int> CrossedCoarseCells { get; }
     // The lattice coordinates of a corner (Corner).
     (int X, int Y, int Z) Coordinates(long corner);
+    // Fine cells along each axis of a coarse cell: one along every axis for a lattice contoured at one resolution, at
+    // least two for a refined one (ISdfRefinedContourLattice), whose cells along each axis are a multiple of it. Read
+    // here rather than through the refined interface, so a struct lattice a generic contour reads is never boxed.
+    SdfLatticeAxes Refinement { get; }
+    // Whether a refined coarse cell's fine samples were measured; every cell of a lattice contoured at one resolution
+    // is. A refined cell that was not merges the fine vertices of each connected piece of its surface into one, so it
+    // adds no detail its coarse corners lack.
+    bool Measured(int x, int y, int z);
 }
 /// <summary>A lattice contoured at two resolutions (<see cref="SdfDualContouring.ExtractRefined"/>): its cells are fine
-/// cells, <see cref="Refinement"/> to a coarse cell along each axis, and a coarse cell that is not
+/// cells, <see cref="ISdfContourLattice.Refinement"/> to a coarse cell along each axis, and a coarse cell that is not
 /// <see cref="Refined"/> contours whole, from its eight coarse corners.</summary>
 internal interface ISdfRefinedContourLattice : ISdfContourLattice {
     // Crossed fine cells, ordered by coarse z/y/x then fine z/y/x. Corner is the low sample's linear index,
     // with CellsX + 1 and CellsY + 1 sample strides; Mask holds the eight signs after sheet closure.
     ReadOnlySpan<SdfCrossedCell> CrossedFineCells { get; }
-    // Fine cells along each axis of a coarse cell, at least two; the lattice's cells along each axis are a multiple of it.
-    SdfLatticeAxes Refinement { get; }
     // Whether the coarse cell at coarse coordinates (x, y, z) contours its fine cells. Every fine sample on the faces of
     // a cell that is not refined must be the multilinear interpolation of that cell's coarse corners, so a measured fine
     // sample lies only on refined cells.
     bool Refined(int x, int y, int z);
-    // Whether a refined coarse cell's fine samples were measured. A refined cell that was not merges the fine vertices
-    // of each connected piece of its surface into one, so it adds no detail its coarse corners lack.
-    bool Measured(int x, int y, int z);
     // A measured coarse cell's stride: the fine cells along each axis each of its own cells spans, a power of two dividing
     // Refinement. A cell of stride one keeps its fine vertices; one of a larger stride merges the fine vertices of each
     // connected piece of its surface inside each of its own cells into one, as an unmeasured refined cell merges its whole
@@ -3505,8 +3508,9 @@ internal static class SdfDualContouring {
         Span<int> baseCoord = [x, y, z];
         var a = (stackalloc int[3]);
         var b = (stackalloc int[3]);
-        var refinedGrid = ((stride == SdfLatticeAxes.One) ? (grid as ISdfRefinedContourLattice) : null);
-        var factor = (refinedGrid?.Refinement ?? SdfLatticeAxes.One);
+        // A fine cell's neighbours (stride one) on a refined lattice read their crossings only where their coarse cell was
+        // measured.
+        var factor = ((stride == SdfLatticeAxes.One) ? grid.Refinement : SdfLatticeAxes.One);
         var written = 0;
 
         for (var axis = 0; (axis < 3); axis++) {
@@ -3530,7 +3534,7 @@ internal static class SdfDualContouring {
                         a[axis] = along;
                         a[u] = uAt;
                         a[v] = vAt;
-                        if ((factor != SdfLatticeAxes.One) && ((a[0] >= cells[0]) || (a[1] >= cells[1]) || (a[2] >= cells[2]) || !refinedGrid!.Measured(x: (a[0] / factor.X), y: (a[1] / factor.Y), z: (a[2] / factor.Z)))) {
+                        if ((factor != SdfLatticeAxes.One) && ((a[0] >= cells[0]) || (a[1] >= cells[1]) || (a[2] >= cells[2]) || !grid.Measured(x: (a[0] / factor.X), y: (a[1] / factor.Y), z: (a[2] / factor.Z)))) {
                             continue;
                         }
                         b[0] = a[0];

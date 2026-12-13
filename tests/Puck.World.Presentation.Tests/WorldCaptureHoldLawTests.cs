@@ -99,10 +99,14 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
             m_holdsClock = holdsClock;
             m_encodeGate = new ManualResetEventSlim(initialState: !holdsEncode);
 
+            // A gate the law never opens fails the build it holds within the liveness bound rather than holding a pool
+            // worker for good.
             var gpu = new FakeGpuDevice() {
                 BeforeComputePipeline = _ => {
                     m_entered.Set();
-                    m_gate.Wait();
+                    if (!m_gate.Wait(timeout: TestLiveness.Bound)) {
+                        throw new TimeoutException(message: $"The law never opened the engine's build gate within {TestLiveness.Bound}.");
+                    }
                 },
                 BeforeGraphicsPipeline = description => {
                     if (string.Equals(
@@ -111,7 +115,9 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
                         comparisonType: StringComparison.Ordinal
                     )) {
                         m_encodeEntered.Set();
-                        m_encodeGate.Wait();
+                        if (!m_encodeGate.Wait(timeout: TestLiveness.Bound)) {
+                            throw new TimeoutException(message: $"The law never opened the display encode's build gate within {TestLiveness.Bound}.");
+                        }
                     }
                 },
             };

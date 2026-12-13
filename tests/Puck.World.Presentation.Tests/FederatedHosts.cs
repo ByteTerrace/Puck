@@ -224,7 +224,12 @@ internal sealed class FederatedHosts : IDisposable {
     /// <summary>Hands a traveler the destination row holds on to the onward row, then asks the destination for the
     /// traveler's route through <paramref name="traveler"/>. The destination's occupant takes
     /// <paramref name="travelTurn"/> before it leaves, and a spawned arrival carries it, so the onward route describes
-    /// it. Runs on the caller's thread, while nothing else steps or drains the destination.</summary>
+    /// it. Runs on the caller's thread, while nothing else steps or drains the destination host's rows but the
+    /// destination door's mailbox pump. The destination answers the route question by following its committed onward
+    /// route, a question the colocated onward row answers at its next tick boundary, through its mailbox
+    /// (<see cref="WorldLocalForwardedAuthority.DescribeRouteAsync"/>), so the wait gives that row the boundary its host
+    /// gives a row that is not stepping (<see cref="WorldServer.DrainAdministrative"/>) until the answer arrives, without
+    /// stepping it; the bound is liveness.</summary>
     /// <param name="traveler">The source host's route wrapper for the traveler.</param>
     /// <param name="travelTurn">The occupant's accumulated arrival turn as it leaves the destination row.</param>
     /// <returns>The onward route.</returns>
@@ -259,7 +264,18 @@ internal sealed class FederatedHosts : IDisposable {
             throw new InvalidOperationException(message: $"'{DestinationName}' did not hand body:{credential.BodyIndex} on to '{OnwardName}'");
         }
 
-        var (route, reason) = traveler.DescribeRouteAsync(credential.BodyIndex).AsTask().GetAwaiter().GetResult();
+        var question = traveler.DescribeRouteAsync(credential.BodyIndex).AsTask();
+
+        TestLiveness.Until(
+            reason: () => $"'{OnwardName}' never answered the route question for body:{credential.BodyIndex} the destination handed on to it",
+            step: () => {
+                _ = OnwardRow.Server.DrainAdministrative();
+
+                return question.IsCompleted;
+            }
+        );
+
+        var (route, reason) = question.GetAwaiter().GetResult();
         return route ?? throw new InvalidOperationException($"the destination described no onward route ({reason})");
     }
     public void DrainCrossing(int slot) {
