@@ -229,8 +229,11 @@ against.
   `JobPool.EndFrameWork` at the end of produce; `JobPool.BeginPacerWait` with
   the pacer's deadline, which the presentation adapters open through
   `HostLoop.OpenPacerWait` before each wait; and `JobPool.RecordIteration` as
-  each iteration closes, with its work (`HostFrameTimeline`'s, the paced wait
-  excluded) and the period it was paced to. While the frame works a permit is
+  each iteration closes, with its work (the paced wait excluded) and the period
+  it was paced to, both `HostFrameTimeline`'s: `OpenPacerWait` notes the
+  iteration's period on the timeline (`HostFrameTimeline.NotePacedPeriod`), the
+  one door every paced iteration passes, headless or windowed, and `host.frames`
+  judges intervals against the same period. While the frame works a permit is
   granted while fewer workers hold one than the cap less the workers running
   foreground partitions. During the pacer's wait every worker may hold one
   until one unit bound before the deadline, and none after it until the next

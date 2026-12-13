@@ -49,6 +49,8 @@ public sealed class HostFrameTimeline {
     private readonly long[] m_pauses = new long[Capacity];
     private readonly int[] m_steps = new int[Capacity];
     private readonly long[] m_late = new long[Capacity];
+    // The period each iteration's pacer paced it to (NotePacedPeriod), in TimeSpan ticks; zero for one nothing paced.
+    private readonly long[] m_periods = new long[Capacity];
     // The Stopwatch ticks each iteration's thread spent running its registered services inside its serviced waits
     // (HostWaits.ServicedTicks), and the reading the open iteration started from.
     private readonly long[] m_serviced = new long[Capacity];
@@ -114,8 +116,8 @@ public sealed class HostFrameTimeline {
     // settled, until one), the tick window at TryOpenTickWindow.
     private ReadingWindow m_window = ReadingWindow.AtStart();
     private ReadingWindow? m_tickReading;
-    // The period the host paces presented iterations to (NotePeriod), in milliseconds; zero while none is known.
-    private double m_periodMilliseconds;
+    // The period the open iteration's pacer paces it to (NotePacedPeriod), in TimeSpan ticks; zero until one does.
+    private long m_openPeriod;
 
     /// <summary>The share of the period past it an interval may run before it counts as over (<see cref="Describe"/>): a
     /// tenth, above a vsync-paced interval's jitter around the display's measured period and well under the half period
@@ -241,6 +243,7 @@ public sealed class HostFrameTimeline {
             m_prepares[slot] = FrameWork.Prepares;
             m_steps[slot] = m_openSteps;
             m_late[slot] = m_openLate;
+            m_periods[slot] = m_openPeriod;
             m_serviced[slot] = (HostWaits.ServicedTicks - m_servicedStart);
             m_controlGaps[slot] = m_openControlGap;
             m_besideStep[slot] = m_openBesideStep;
@@ -290,6 +293,7 @@ public sealed class HostFrameTimeline {
         FrameWork.Clear();
         m_openSteps = 0;
         m_openLate = 0L;
+        m_openPeriod = 0L;
         m_openControlGap = 0L;
         m_openBesideStep = false;
         m_openProduceBlocked = 0L;
@@ -487,13 +491,14 @@ public sealed class HostFrameTimeline {
     // any backend.
     private double WorkOf(int slot) => Milliseconds(ticks: WorkTicksOf(slot: slot));
     private long WorkTicksOf(int slot) => (m_intervals[slot] - m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))] - m_blocked[slot]);
-    // The work of the iteration that closed last (WorkOf) and the steps it collected: what the job pool's cap judges
-    // against the period the iteration was paced to (JobPool.RecordIteration). False before an iteration has closed since
-    // the last reset.
-    internal bool TryReadLastWork(out TimeSpan work, out int steps) {
+    // The work of the iteration that closed last (WorkOf), the steps it collected and the period its pacer paced it to
+    // (zero for one nothing paced): what the job pool's cap judges, the work against the period, in the record of the
+    // iteration's kind (JobPool.RecordIteration). False before an iteration has closed since the last reset.
+    internal bool TryReadLastWork(out TimeSpan work, out int steps, out TimeSpan period) {
         if (m_count == 0L) {
             work = TimeSpan.Zero;
             steps = 0;
+            period = TimeSpan.Zero;
             return false;
         }
 
@@ -501,19 +506,29 @@ public sealed class HostFrameTimeline {
 
         work = TimeSpan.FromSeconds(value: (Math.Max(val1: 0L, val2: WorkTicksOf(slot: slot)) / ((double)m_frequency)));
         steps = m_steps[slot];
+        period = TimeSpan.FromTicks(value: m_periods[slot]);
         return true;
     }
     // The milliseconds an iteration's pacer wait spent running the thread's registered services (HostWaits.ServicedTicks),
     // which the wait's phase includes: background GPU work answered and taken inside the wait.
     private double ServicedMilliseconds(int slot) => ((m_serviced[slot] * 1000.0) / Stopwatch.Frequency);
-    /// <summary>Notes the period the host paces presented iterations to: the display's measured refresh period times the
-    /// refreshes each present waits for, or the timer's target period, which <see cref="Describe"/> judges intervals
-    /// against when no budget is given.</summary>
-    /// <param name="milliseconds">The period, in milliseconds; zero or less when none is known.</param>
-    public void NotePeriod(double milliseconds) => Volatile.Write(location: ref m_periodMilliseconds, value: ((double.IsFinite(d: milliseconds) && (milliseconds > 0.0)) ? milliseconds : 0.0));
-    /// <summary>Gets the period the host paces presented iterations to (<see cref="NotePeriod"/>), in milliseconds; zero
-    /// while none is known.</summary>
-    public double PeriodMilliseconds => Volatile.Read(location: ref m_periodMilliseconds);
+    /// <summary>Notes the period the open iteration's pacer paces it to: the timer's period, or the display's refresh
+    /// period times the refreshes each present waits for, or a headless loop's step period. The host loop notes it as it
+    /// opens each pacer wait (<see cref="HostLoop.OpenPacerWait"/>), the one door every paced iteration passes, so the
+    /// job pool's cap judges each iteration's work against it and <see cref="Describe"/> judges intervals against the
+    /// newest one when no budget is given. An iteration nothing paces (a throughput run's) notes none.</summary>
+    /// <param name="period">The period; zero or less for none.</param>
+    public void NotePacedPeriod(TimeSpan period) => m_openPeriod = Math.Max(val1: 0L, val2: period.Ticks);
+    // The period, in milliseconds, the newest of the last `count` iterations a pacer paced was paced to; null where none
+    // was.
+    private double? NewestPeriodMilliseconds(int count) {
+        for (var back = 1L; (back <= Math.Min(val1: count, val2: m_count)); back++) {
+            var ticks = m_periods[((int)((m_count - back) % Capacity))];
+
+            if (ticks > 0L) { return TimeSpan.FromTicks(value: ticks).TotalMilliseconds; }
+        }
+        return null;
+    }
     /// <summary>Forgets every recorded iteration.</summary>
     public void Reset() {
         m_window = ReadingWindow.Open(state: m_measurement?.Invoke());
@@ -530,12 +545,12 @@ public sealed class HostFrameTimeline {
     /// <see cref="Scan"/> judges it.</summary>
     /// <param name="frames">The iterations to read, at most <see cref="Capacity"/>.</param>
     /// <param name="budgetMilliseconds">The period, in milliseconds, intervals and work are judged against; or
-    /// <see langword="null"/> for the period the host paces to (<see cref="NotePeriod"/>), and one 60 Hz period while none
-    /// is known.</param>
+    /// <see langword="null"/> for the period the newest of the iterations read was paced to
+    /// (<see cref="NotePacedPeriod"/>), and one 60 Hz period where a pacer paced none of them.</param>
     /// <param name="worst">The slowest iterations to list.</param>
     /// <returns>The description, one line per listed iteration after the summary.</returns>
     public string Describe(int frames, double? budgetMilliseconds, int worst) {
-        var period = (budgetMilliseconds ?? ((PeriodMilliseconds > 0.0) ? PeriodMilliseconds : (1000.0 / 60.0)));
+        var period = (budgetMilliseconds ?? NewestPeriodMilliseconds(count: Math.Clamp(max: Capacity, min: 0, value: frames)) ?? (1000.0 / 60.0));
         var tolerance = (IntervalTolerance * period);
 
         var available = ((int)Math.Min(

@@ -115,20 +115,19 @@ public sealed class HostLoop(
     // pacer period, and the next control phases' wait allowance. A rate a console drain or a step changes is read by
     // the next iteration; the pump ends a burst on the change itself (FixedStepPump.Advance).
     private uint m_ratePerSecond = LauncherHostLoop.DefaultUpdateRate;
-    // The period the open iteration's pacer paced it to (OpenPacerWait), in the loop clock's ticks: the budget the job
-    // pool judges the iteration's work against once it closes; zero for an iteration nothing paced.
-    private long m_pacedPeriod;
 
     /// <summary>Opens the job pool's pacer window for the wait the frame thread is about to take: every worker is open to
     /// background work, and no background unit starts within one unit bound of the deadline (<see cref="JobPool.BeginPacerWait"/>).
-    /// The period is the iteration's budget, against which its work is judged once it closes
-    /// (<see cref="JobPool.RecordIteration"/>). A presentation adapter's wait calls it before it waits; the loop's own
-    /// pacer calls it too. Does nothing where the host composes no pool, beyond noting the budget.</summary>
+    /// The period is the iteration's budget, which the timeline keeps with the iteration
+    /// (<see cref="HostFrameTimeline.NotePacedPeriod"/>): the job pool's cap judges the iteration's work against it once
+    /// it closes (<see cref="JobPool.RecordIteration"/>), and <c>host.frames</c> judges intervals against it. A
+    /// presentation adapter's wait calls it before it waits; the loop's own pacer calls it too. Does nothing where the
+    /// host composes no pool, beyond noting the period.</summary>
     /// <param name="deadlineTimestamp">When the wait is expected to end, as a timestamp of the loop's clock: the timer's
     /// deadline, or the refresh the swap chain is expected to accept the next frame on.</param>
     /// <param name="periodTicks">The period the iteration is paced to, in the loop clock's ticks.</param>
     public void OpenPacerWait(long deadlineTimestamp, long periodTicks) {
-        m_pacedPeriod = periodTicks;
+        timeline.NotePacedPeriod(period: TimeSpan.FromSeconds(value: (periodTicks / ((double)time.TimestampFrequency))));
         if (jobs is null) {
             return;
         }
@@ -144,15 +143,13 @@ public sealed class HostLoop(
     public void SettleJobs() => jobs?.Settle();
 
     // Records the iteration the timeline has just closed with the job pool: its work against the period its pacer paced
-    // it to, in the record of its kind (with a tick or without).
+    // it to, both the timeline's, in the record of its kind (with a tick or without). An iteration nothing paced moves no
+    // record.
     private void RecordJobIteration() {
-        var period = m_pacedPeriod;
-
-        m_pacedPeriod = 0L;
-        if ((jobs is null) || (period <= 0L) || !timeline.TryReadLastWork(steps: out var steps, work: out var work)) {
+        if ((jobs is null) || !timeline.TryReadLastWork(period: out var period, steps: out var steps, work: out var work) || (period <= TimeSpan.Zero)) {
             return;
         }
-        jobs.RecordIteration(budget: TimeSpan.FromSeconds(value: (period / ((double)time.TimestampFrequency))), carriedTick: (steps > 0), work: work);
+        jobs.RecordIteration(budget: period, carriedTick: (steps > 0), work: work);
     }
 
     /// <summary>Whether a completed tick still owes a renderable frame.</summary>
