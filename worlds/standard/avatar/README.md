@@ -19,8 +19,6 @@ live.
 | Power suit | A form the avatar steps into: the equipment kit's chassis with the avatar's head in its helmet. |
 | Wearer | The avatar inside a power suit: its head, blink, skin, hair and eye surfaces, appearance colours and moves (`humanoidWearer`). |
 
-The words follow [play's vocabulary](../../../docs/decisions/play.md#the-words).
-
 ## What each file holds
 
 | File | What it holds |
@@ -102,7 +100,7 @@ the same name, and the validator refuses one the base does not name. An attachme
 creation and carries only `colors: humanoidAppearanceColours(<appearance>)` therefore recolours that form's skin, hair
 and eyes, and bakes nothing. A look wears an attachment through an attachment choice on a body register; the suit looks
 carry one such choice, the colourway (`humanoidColourwayChoice`), and an appearance choice is written the same way. The
-[attachment guide](../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
+[attachment guide](../../../docs/rendering/sdf/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
 says how an attachment is written.
 
 ## How a power suit wears the humanoid

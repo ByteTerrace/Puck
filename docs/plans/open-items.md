@@ -477,7 +477,7 @@ Its windowed check is in the [verification debts](#verification-debts).
 what it is, not with what stood at its selector
 (`SdfMeshPathBake.Predecessors`), and each group's meshes name its own
 materials at one offset (`SdfMeshNumbering`)
-([the bake reference](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)).
+([the bake reference](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-bake-samples-what-it-hashed)).
 Still open: an edit that reorders a creation's materials renumbers its groups'
 meshes, which leave the frame until their triangle materials land. The fix is
 meshes numbered by place with a per-draw material map in the draw records,
@@ -1467,7 +1467,7 @@ The frame thread's CPU work, largest first:
   a quarter of the way round the moon (RTX 2060, D3D12, no verdict) misses 2
   to 7 refreshes in 1,200 frames, p99 21 to 25 ms. Making device memory blocks off the
   frame thread took it there from 15 to 20 misses and a p99 of 33 to 42 ms
-  ([the mapped backing](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing));
+  ([the mapped backing](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing));
   the trace structures' compaction before builds halved the device peak
   (4.29 to 2.19 GB). Two causes remain, named by the `[sdf.pack]` long lines
   (a frame-thread routine of 10 ms or more names its steps there,
@@ -1789,7 +1789,7 @@ cuts to the CPU stages. The final lattice's crossings and gradients already
 take one readback round trip a stage (`SdfSampledLattice.SurfaceRows`). The kernel is a
 few percent of a cold bake's wall time; the rest is the CPU stages, the store
 and the scheduling between dispatches.
-[The bake procedure](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)
+[The bake procedure](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-bake-samples-what-it-hashed)
 says how one is reproduced and profiled.
 
 - [high] A windowed gallery's first boot on the RTX 4070 (Direct3D 12, the
@@ -1980,7 +1980,7 @@ Next: fill the engine gaps first:
   component shares an out-of-range sentinel). Carry large offsets through the
   pose, key and uploaded rows, with absence represented independently.
 - [high] Compare the CPU and D3D12 mesh audits of the mech suit's groups to confirm
-  the [CPU gradient walk](../rendering/sdf/reference/gradients-and-normals.md#the-cpus-gradients).
+  the [CPU gradient walk](../rendering/sdf/mesh-baking-and-residency.md#the-cpus-gradients).
   `shape-groove-union` differs by field alone (32 folds and 20 flipped on CPU
   against 47 and 14 on the device): compare the two interpreters' groove-union
   arithmetic next.
@@ -1995,7 +1995,7 @@ Next: fill the engine gaps first:
   (`puck mesh audit --cpu --prototype <id>`, `SweepMeshAudit`): flipped
   triangles along blend exhibits' rims. Read the exhibits again first. Three
   kinds remain, each a step
-  ([the contour's facing](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)):
+  ([the contour's facing](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-bake-samples-what-it-hashed)):
   - a vertex its crossings' planes put millimetres off the surface where the
     field check refuses to move it (`SdfMeshPathBake.ProjectCrease`), as at
     `shape-groove-union`'s groove ends. A crossing whose gradient blends two
@@ -2095,7 +2095,7 @@ Known failures the labs show on settled scenes, each judged in its lab:
   (`late`); the structural fix is a cheaper march near surfaces.
 
 The analytic occluders
-([handbook](../rendering/sdf/handbook/lighting-and-shading.md#analytic-occlusion-proxy-spheres-capsules-and-boxes)):
+([handbook](../rendering/sdf/lighting-and-shading.md#analytic-occlusion-proxy-spheres-capsules-and-boxes)):
 
 - [medium] One solid stands for a whole creation at its rest box
   (`WorldCreationOccluders.LocalOf`): a solid per motion owner riding its
@@ -2601,7 +2601,7 @@ item 1).
   along the output's bottom row.
 - [medium] A still view at the glass pose keeps faint shimmer (one or two luma
   steps) along depth and ink edges
-  ([glass](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)).
+  ([glass](../rendering/sdf/lighting-and-shading.md#glass-after-the-opaque-image)).
   Recipe: `worlds/gallery/gallery.puck`, `view.override camera look 52 10.65
   18.4 59.7 8 27 74`, day held, temporal on, simulation paused, a 17-frame
   presented burst; judge the still region alone. The press's smeared shaken
@@ -5216,7 +5216,7 @@ the owner's call.
   placement policy's scale envelope from composed scales
   (`WorldPlacementPolicyDefaults.DeriveFrom`).
 - [medium] Text paints
-  ([surface text](../rendering/sdf/reference/text-and-glyphs.md#surface-text))
+  ([surface text](../rendering/sdf/text-and-glyphs.md#surface-text))
   gaps: a world shown through a screen, portal or session draws none
   (`WorldSessionSceneEmitter` supplies no `SurfaceTexts`); a glyph decal
   stretches its tight rectangle across the cell (`sdfSampleGlyphDecal`); the

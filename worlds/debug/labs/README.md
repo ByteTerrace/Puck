@@ -723,8 +723,7 @@ inspection layouts round the origin, where the look stage stands:
 `shoulder`, `back-close`, `shoulder-top`, `boots`, `knee`, `boots-side` and
 `boots-rear`, each shown by `view.override layout <name>`.
 
-The controls are the standard's minimal base
-([the decision](../../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)):
+The controls are the standard's minimal base:
 the on-foot page's binds ([on-foot.puck](../../standard/contexts/on-foot.puck)
 lists them) and one of the lab's own, the pad's right trigger with West, which
 presses `humanoid.suit`. Everything else is reached through the console:
@@ -927,7 +926,7 @@ the aisle on its right.
 
 [attachments.puck](attachments.puck): a figure whose look builds its creation at
 runtime from a base and the attachments its registers pick
-([how attachments compose](../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)).
+([how attachments compose](../../../docs/rendering/sdf/authoring-scenes.md#attachments-compose-a-creation-at-runtime)).
 The base is primitive bones, its arms swinging on one driver, with its eyes in
 palette slot 1, which it leaves open. Two choices dress it:
 

@@ -1,89 +1,66 @@
 ---
 name: sdf-authoring
-description: "Authors Puck SDF creations with primitives, profiles, blends, folds, rigs, materials and paints. Diagnoses shape scopes, contact refusals, and bake cost with creation stats. Grammar: puck-dsl."
+description: >-
+  Use when authoring, modifying, or diagnosing puck.creation.v2 3D SDF creations:
+  primitives, Prism profiles (Path, Convex, Polygon, Ellipse), Sweep curves,
+  Superellipsoid, domain folds (symmetry, repeat, polar, wallpaper), CSG and
+  seam blends, relief (cells, warps), panel/trims/detail, procedural rigs and IK
+  effectors, runtime attachments and colorways, materials, paints, surface/math
+  text, glass, flow, cel/ink shade programs, occlusion proxies, or bounded
+  volumes. Do not use for .puck syntax and modules (use puck-dsl), engine/HLSL
+  changes (use rendering), or running live captures (use world-operator).
 ---
 
 # Authoring a Puck creation
 
 ## The creation frame
 
-A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument`, `ShapeDocument` and the creation vocabulary in `Puck.World.Transpiler` for admitted fields. Follow `CreationStampEmitter` and the contact builder for the limits. [Materials and primitives](../../../docs/rendering/sdf/reference/materials-and-primitives.md)
+Author `puck.creation.v2` in engine coordinates: **+Y up, −Z forward, +X right** (`puck migrate frame` upgrades legacy v1). Text runs, face lights, and screens face local **+Z**—turn half a turn about Y to place on a creation's front.
+
+- `SdfSolidPrimitive` / `SdfSolidGeometry` (`Puck.SignedDistance`) own unit shapes and effective scale clamps; `CreationCanonicalizer.Canonicalize` (`Puck.World.Authoring`) normalizes unit vectors (`2^-20`) and hashes canonical bytes into the creation pin (`prototypes[].hash`).
+- Fine details contour no finer than `finestDetail` (default `2 mm` via `CreationDocument.FinestSpacing`, minimum `1 mm` for palm-scale fasteners/stalks; far views skip unresolvable detail). See [Authoring SDF scenes](../../../docs/rendering/sdf/authoring-scenes.md) and [Materials and primitives](../../../docs/rendering/sdf/materials-and-primitives.md).
 
 ## Choosing geometry
 
-| Shape or effect | Start with |
-|---|---|
-| Tapered slab, outline or fin | A profiled `Prism` and its taper. |
-| Cable, horn or curved strand | A `Sweep` with a quadratic curve and uniform scale. Check contact separately. |
-| Repeated ribs, fins or teeth | A `repeat` domain fold with inclusive integer `start` and `stop` per axis. The symmetric range `[-n, n]` makes `2n + 1` copies. Each copy is drawn only inside its own cell, so the shape must fit within half a spacing of its cell's centre on every axis with more than one cell; the validator refuses one that crosses a wall. Name the shape's position as the `origin` to centre the cells on it. |
-| Seam following two solids | Groove or pipe blending. Inspect the composition scope before adding a separate cutter. |
-| Stripe, lettering or animated surface wear | Palette paints and weathering. Use a render lane for live wear. Geometric erosion reads its lane at bake time. |
+| Need | Use | Watch for |
+|---|---|---|
+| Bulk solids, bevels, ovals | `Box`, `Sphere`, `Capsule`, `Cylinder`, `Cone`, `RoundCone`, `Torus`, `Superellipsoid` | `Superellipsoid` (`exponent` 2–8, default 2) is 1-Lipschitz; `chamfer` conflicts with `rounding` on the same shape (`Box`/`Cylinder`/`Prism` only). |
+| Tapered plates, emblems, curved ribbons | `Prism` + `taper` or `profile`: `RoundedRectangle`, `ChamferedRectangle`, `Polygon`, `Ellipse`, `Convex`, or curved **`Path`** | `Path` compiles fills (even/odd), variable-width `stroke`s, or polynomial `shear` up to 128 edges in `[-1, 1]^2` (`cornerRadius: 0`); `Polygon` and `Ellipse` are render-only for field contact. |
+| Hair locks, cables, braided strands | `Sweep` (1–4 `strands`, `curve` `a`/`b`/`c`, `bulge`, `flare`, `twist`) | Curve coords are in creation units, so `scale` must be uniform; strong `flare` + `bulge` (>= `0.8`) can hole the bake—visually inspect captures. |
+| Mirrored, gridded, tiled surfaces | `domain`: `symmetry`, `repeat`, `polar`, `wallpaper` | Keep repeated prototypes inside half their spacing on every repeated axis (`Repeat` skips neighbor cells); pass `origin` for off-center folds. |
+| Panel lines, raised beads, cellular relief | `GrooveUnion`, `PipeUnion`, `cells` (`F1`, `F2MinusF1`) | Enforce `1 + amplitude * frequency * L <= 8` (`L=1` `F1`, `2` `F2MinusF1`); `cells` needs a closed solid and per-shape scope. |
+| Multi-material seams, visual rivets | `panel`, `trims` (up to 4), `detail: true` | `Detail` omits shapes from all physics/solid colliders (cannot combine with `Panel`/`Trims` on one shape). |
 
-- A strong `flare` with `bulge` near one end can punch holes in the bake: `bulge: 0.8` holed where `0.6` baked whole. The validator accepts it, so look at a capture after raising either value.
-- A `Prism`'s `taper` narrows its profile (a trapezoid's top edge), never its length: a point on the end of a shaft is a `Cone` (which runs along its own Y), turned as the shaft is.
-- A palette paint with a `parent` is placed from that shape's middle, in its frame. One with none sits in the frame of the moving part it falls on, so a paint placed in the creation's frame on a rigged creation draws nothing: name the plate it rides.
-- A symmetry plane satisfies `dot(p, normal) = -offset`. For a +Y normal and a plane at y = 0.99, use `offset: -0.99`.
-- A sweep's quadratic curve passes `(a + 2*b + c)/4` at its middle: to sag by d from the endpoint midpoint, move `b` by 2d.
-- A creation's small round or thin features bake no finer than its `finestDetail`, 2 mm when it authors none (`CreationDocument.FinestSpacing`). A palm-sized creation seen at palm scale authors 1 mm, the least, so a rivet or a stalk a few millimetres across contours round; a view too far to resolve the spacing never bakes it.
-
-[Authoring scenes](../../../docs/rendering/sdf/handbook/authoring-scenes.md) and the [`.puck` language reference](../../../docs/reference/dsl.md) hold the document forms.
+Quick geometric traps:
+- **Prism `taper` vs. `Cone`:** `taper` narrows a trapezoid top edge along its profile, never its shaft length; put a point on a shaft with a rotated `Cone`.
+- **Symmetry offset sign:** Plane satisfies `dot(p, normal) = -offset` (a plane at `y = 0.99` with `+Y` normal takes `offset: -0.99`).
+- **Quadratic Sweep sag:** Midpoint passes `(a + 2*b + c) / 4`; to sag by `d` from midpoint, move control `b` by `2*d`.
+- **3D `Glyph` vs. backing:** Emboss proud (`Union`) or engrave (`Subtraction`), never flush coplanar (prevents Z-fighting speckles). See [Text and glyphs](../../../docs/rendering/sdf/text-and-glyphs.md).
 
 ## Scope and motion
 
-- A shape-local fold or relief needs the scope that owns its sample. When a creation-wide carve or blend already takes the containing scope, check the panel, trim and cells admission before combining them. Use an explicit group when the cut should affect only one collection of shapes.
-- A shape parent carries its animated delta. A rest pose or scale edit needs separate edits to children's authored poses. Shapes sharing a motion owner can share a bake. Carving between separately moving owners needs the moving-blend path and its supported scope.
-- Contact and render paths admit different details. Check the contact result for sweeps, trims, relief or a render-only fold before using a visual boundary for gameplay.
-- Inspect each stamp's scopes and work. Moving a shape between detail tiers does not by itself reduce the admitted program size.
-
-## Attachments
-
-A look builds a body's creation at runtime from a base and the attachment rows (`attachesTo`) its `attachments` choices pick from body registers. `CreationAttachments.Compose` is the one composer, `CreationCanonicalizer.Validate(document, onto)` judges an attachment composed onto its base, `WorldDefinitionValidator.ValidateLookAttachments` proves every combination, `WorldPrototype.Compose` caches a composition by its inputs' hashes. The authority resolves each body's cases in `WorldPopulation.WearBody` beside its look selection and delivers them as `EntitySnapshot.Wears`; `WorldBodyStampCensus` (and the seam border, `WorldAdjacencySceneEmitter`) read them through `IWorldStampSource.Wears`, compose on a worker through `WorldLookCompositions` and hand the result to the form path. An attachment carries only shapes, drivers, volumes, frames and `paletteAttach`; it defines only slots its base marks `open`. Inspect one composition with `puck creation stats --prototype <base> --choose <register>=<value>`. [Attachments](../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
-
-## Volumes
-
-A creation's `volumes` are any number of bounded media: emissive `flow` media and `cloud` density volumes, lit by the scene. They are presentation only, with no field and no collider. `VolumeDocument` holds each field's meaning and default, and `CreationCanonicalizer.ValidateVolumes` refuses by name every value outside the table below, so a shipped creation never reaches the shader with a value it would clamp silently.
-
-Every placement's and body's volumes are candidates for one frame's volume table of `SdfProgramBuilder.MaxVolumes` entries (`SdfWorldTables.HeldVolumesOf`). A volume whose `intensityLane` reads zero or below takes no entry, so smoke gated by damage and a flash gated by firing cost nothing until they show. When more are live than the table holds, it keeps the ones the views see nearest, a holder ranked as though nearer (`SdfMeshDemand.HeldShare`) so a crowd does not trade entries frame by frame, and the rest are not drawn. `world.budget` prints `volumes held/entries (idle, dropped)`.
-
-A flow runs from its box's +Y face toward −Y (`SdfVolume`): turn the box so −Y points where the flame or smoke goes, and put its centre half the `axis` out from the mouth. A flow turned the other way runs back into the part it leaves and shows nothing.
-
-| Field | Admitted | When absent |
-|---|---|---|
-| `kind` | `"flow"` or `"cloud"` | required |
-| `position`, `rotation`, `halfExtent` | finite; `halfExtent` positive on every axis | required |
-| `ramp` | 1 to 4 `{ density, color }` stops, density strictly increasing in [0, 1], color `#RRGGBB` | required |
-| `parent` | the `name` of a shape in the same creation; the volume rides that shape's live frame, and its `position` and `rotation` are in that shape's frame (about its rest position) | the creation root |
-| `axis` | > 0; flow only | 2 × `halfExtent.y` |
-| `width` | > 0; a flow's radius at the mouth, a cloud's noise-cell size | `halfExtent.x` |
-| `spread` | ≥ 0; flow only: the far end's radius as a share of `width` (0 tapers to a point, 1 a straight column, above 1 a widening cone) | 0 |
-| `fade` | ≥ 0; flow only: density falls by the remaining axial share to this power (0 holds, 1 linear) | 1 |
-| `noiseScale` | > 0; flow only: the noise-cell size, so a narrow jet stays continuous | `width` |
-| `noiseDepth` | [0, 1]; flow only: the share of the density the noise modulates; below 1 the axis at the mouth reaches density 1, so the ramp's top stop draws a core | 1 |
-| `speed` | finite; advection in creation units per second | `VolumeDocument.DefaultSpeed` |
-| `seed` | uint | 0 |
-| `steps` | `SdfVolume.MinSteps` to `SdfVolume.MaxSteps` | `VolumeDocument.DefaultSteps` |
-| `intensity` | ≥ 0; nits per unit of path the ramp's colour emits at full density | `VolumeDocument.DefaultIntensity` |
-| `extinction` | ≥ 0 | `VolumeDocument.DefaultExtinction` |
-| `scatter` | [0, 1]; the share of extinction that scatters scene light toward the eye (0 shows only emission) | `SdfVolume.DefaultScatter` |
-| `phase` | strictly between −1 and 1; the anisotropy of the scattered light | 0, alike every way |
-| `pulseAmplitude` | [0, 1] | 0 |
-| `pulseFrequency` | ≥ 0 | 0 |
-| `intensityLane` | a render lane below `SdfLanes.Count`; its value scales the medium, and at zero or below the medium is not there | none: a gain of one |
-| `enabled` | bool; a disabled volume is omitted from emission | true |
-| `coverage` | [0, 1]; cloud only | 0.55 |
-| `softness` | within `VolumeDocument.SoftnessDomain`; cloud only | 0.18 |
+- **Field-scope conflicts:** `panel`, `trims`, `cells`, `Dilate`, and `Onion` open a per-shape field scope (`PushField`/`PopField`); they are refused alongside `domain`, non-zero `Group`, or creation-wide `RequiresScope` (other shapes using non-`Union` blends, engraved text, or noise). Use a separate prototype when mixing incompatible scopes.
+- **Contact vs. render admission:** Physics contact (`SdfFieldReading.Contact`) admits closed analytic shapes, `Convex`, `Path`, single-strand `Sweep`, `Twist`/`Bend`, and `CellDisplace`, while skipping `Detail`, `Panel`, `Trims`, `wallpaper`, `Polygon`/`Ellipse`, multi-strand `Sweep`, and render-only warps. Character looks never replace the body's collision kit.
+- **Procedural rigs, IK effectors & runtime attachments:** Use `drivers`, `swings`, `slides`, `effectors` (`surface`/`body`/`state` + `plant` + `align`), `attachesTo`, `paletteAttach`, and `@<name>` `colors` (colorway-only attachments cost zero mesh bakes). Read [Rigs and attachments](references/rigs-and-attachments.md).
+- **Materials, paints, glass, cel/ink & volumes:** Use shade-time `Paints` (max 32), surface/math `Text`, `Glass`, `Flow`, `worlds/standard/styles.puck`, `occlusion`, and presentation-only `volumes[]` (`flow` / `cloud`). Read [Materials and volumes](references/materials-and-volumes.md).
 
 ## Edit and inspect
 
-Run `puck creation stats --world <file>.puck --prototype <id>` to inspect emitted shapes, scopes, contact and bake work. Run `puck compile --validate <file>.puck` for document admission. Use `puck mesh preview` for standalone geometry.
+```text
+puck compile --validate <file>.puck
+puck creation stats --world <file>.puck --prototype <id> [--choose <register>=<value>]
+puck mesh audit --world <file>.puck [--choose <register>=<value>]
+puck mesh preview <file>.puck --prototype <id>
+```
 
-In a live run, `world.row.set creations <id> document.shapes[name=<shape>].<field> <json>` replaces the whole field. Read it back with `world.row`, then wait for completion and residency before capturing. For a generated row edit, change the template or loop in source so the change survives reload. [World run procedures](../puck-world/references/running.md)
+For live iteration via [world-operator](../world-operator/SKILL.md): inspect rig poses with `body.rig`, attachment choices with `world.looks`, math text with `world.texts`, and occluders with `world.occluders`. Replace single fields live with `world.row.set creations <id> document.shapes[name=<shape>].<field> <json>`, read back with `world.row`, then wait for `world.wait residency 60` before capturing (edit source templates for permanent changes).
 
 ## Route adjacent work
 
-| Skill | For |
+| Skill | Use when the task involves |
 |---|---|
-| [puck-dsl](../puck-dsl/SKILL.md) | Grammar, modules and compile diagnostics. |
-| [puck-world](../puck-world/SKILL.md) | Placement, live edits and authoring sections. |
-| [rendering](../rendering/SKILL.md) | Field ISA, shader behavior and mesh bake. |
-| [physics](../physics/SKILL.md) | Contact providers and collision semantics. |
+| [puck-dsl](../puck-dsl/SKILL.md) | `.puck` grammar, `let`/`template`/`module`, and `PUCKnnn` compile errors. |
+| [puck-world](../puck-world/SKILL.md) | World document sections, placements, kits, and client stamp emission. |
+| [world-operator](../world-operator/SKILL.md) | Running Worlds, `puck look`, `puck motion`, and settled screenshot verification. |
+| [rendering](../rendering/SKILL.md) | Field ISA, HLSL evaluation, mesh bake, and GPU shaders. |
+| [physics](../physics/SKILL.md) | Body colliders, field contact admission, and motion kits. |

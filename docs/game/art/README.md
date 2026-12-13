@@ -129,6 +129,4 @@ Live avatar implementations, authored SDF primitives, and in-game controls live 
 
 For the mathematical principles, lighting models, material palettes, and signed-distance rendering techniques used to present this art, see:
 
-- [SDF handbook](../../rendering/sdf/handbook/README.md)—A nine-chapter guide to signed-distance evaluation and shader pipelines.
-
-- [SDF technical reference](../../rendering/sdf/reference/README.md)—Focused references on distance bounds, blending, and lighting formulations.
+- [SDF renderer guide](../../rendering/sdf/README.md)—Guided chapters and technical contracts covering signed-distance evaluation, mesh baking, lighting, materials, and shader pipelines.

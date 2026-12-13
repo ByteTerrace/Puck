@@ -47,7 +47,7 @@ Three open actions remain from the overlaps below, in recommended order:
    spell it their own way ([details](#which-random-values-a-copy-draws)).
 3. **The remaining estimates move onto the one cost fit.** The bake's price is
    the fitted estimator's (`RobustDecayedRegression` through `SdfGpuWorkRate`,
-   [the handbook](../rendering/sdf/handbook/frame-rendering.md)), and the
+   [the handbook](../rendering/sdf/frame-rendering.md)), and the
    probe kinds follow the same fit with a fixed part a job; whether the upload
    estimates and host admission do is unverified
    ([details](#the-bakes-price-and-what-the-gpu-measures)).

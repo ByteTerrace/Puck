@@ -55,7 +55,7 @@ non-degenerate; `cornerRadius` is a fraction of the raw vertices' own
 inradius; omission is sharp). Separate `rounding` adds an edge fillet within
 the remaining inradius and extrusion half-depth. Omission uses `Trapezoid`.
 `Path` adds bounded curved contours and variable-width strokes; see
-[curved path profiles](../../docs/rendering/sdf/reference/materials-and-primitives.md#curved-path-profiles)
+[curved path profiles](../../docs/rendering/sdf/materials-and-primitives.md#curved-path-profiles)
 for the segment vocabulary, error tolerance, budgets, and contact limitation.
 Extrusion caps stay flat; corner rounding or chamfering shapes the outline,
 while `dilate` rounds the depth edges too. Polygon and ellipse profiles scale

@@ -114,7 +114,7 @@ settled snow its soft bulk. Ink the underside where it meets the ledge and
 leave the lit crown open. Use sparse drifting particles sharp enough to
 read at close range. The first visual pass can use authored accumulation
 shapes while the weather is exercised independently.
-[SDF material authoring](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes)
+[SDF material authoring](../../../rendering/sdf/authoring-scenes.md#materials-and-scopes)
 
 ## Views from the gallery
 
@@ -160,10 +160,10 @@ for the checks.
   overlaps the spray particles? [Standard water source](../../../../worlds/standard/water.puck)
 - Can the lift use separate inward and outward glazing while keeping water,
   mist, and precipitation in the correct depth order during travel and at
-  night? [Glass rendering](../../../rendering/sdf/handbook/lighting-and-shading.md#glass)
+  night? [Glass rendering](../../../rendering/sdf/lighting-and-shading.md#glass)
 - Can an author set distinct cel bands and ink weights for ice cuts, matte
   snow, and wet wall contacts at several distances, with the strongest
-  contours staying stable in motion? [Authored shading](../../../rendering/sdf/handbook/lighting-and-shading.md#shading-switches)
+  contours staying stable in motion? [Authored shading](../../../rendering/sdf/lighting-and-shading.md#shading-switches)
 
 ## Concept art review
 

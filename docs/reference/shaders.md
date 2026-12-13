@@ -1190,7 +1190,7 @@ the world and dispatches nothing.
 
 Every screen reads a graph instance: a source instance, or a camera or session
 view, each an `sdf.world` instance the scheduler feeds like any other
-([motion and views](../rendering/sdf/handbook/motion-and-views.md#views-are-render-graph-instances)).
+([motion and views](../rendering/sdf/motion-and-views.md#views-are-render-graph-instances)).
 
 ## Pass interfaces
 

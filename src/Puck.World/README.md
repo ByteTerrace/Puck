@@ -460,7 +460,7 @@ pointer event before a seat sees it; stdin, `player.signal`, `body.*`, schedule
 rows and MCP are unaffected, and stderr opens with `[world.host] physical input
 devices are off`. It is an operator's per-run choice with no document member, and
 the default is `all`. Agents and `puck` verbs that boot a World pass it
-([the ruling](../../.claude/skills/puck-world/references/running.md#an-agents-world-opens-no-physical-device)).
+([the ruling](../../.claude/skills/world-operator/references/captures-and-scripts.md#an-agents-world-opens-no-physical-device)).
 A headless or offscreen boot opens no device either way.
 
 **Headless.** `--headless` (or the document's `host.presentation: none`) boots
@@ -581,7 +581,7 @@ A capture row can set `converge` to 1–256 to render that many temporal samples
 at its armed tick before writing the last one; zero, the default, captures the
 next frame. Convergence freezes the first composition's presentation values,
 including animation and camera followers, and advances only the ray-sampling
-sequence. See [motion and views](../../docs/rendering/sdf/handbook/motion-and-views.md)
+sequence. See [motion and views](../../docs/rendering/sdf/motion-and-views.md)
 for the sampling and reset contract. Convergence captures a render-graph
 instance, not a screen source.
 
@@ -2647,7 +2647,7 @@ through AO; `reflection` scales map reflections with analytic rectangular
 panels. Both gains default to one and skip their shading work at zero.
 A `panel` defaults to lighting-only visibility and additive blending; its
 colour, intensity and blur use the same bindings and key clocks as the sky.
-The [frame rendering guide](../../docs/rendering/sdf/handbook/frame-rendering.md)
+The [frame rendering guide](../../docs/rendering/sdf/frame-rendering.md)
 describes the environment's refresh threshold and counted work.
 
 A directional's
@@ -2692,7 +2692,7 @@ rank order. Reusing a light-table index for a different name is a crossing.
 
 The frame carries the full K selection and active handoffs. The first two
 stable slots' directional lights cast cascade shadows
-([the shadow cascades](../../docs/rendering/sdf/handbook/frame-rendering.md#the-shadow-cascades));
+([the shadow cascades](../../docs/rendering/sdf/lighting-and-shading.md#the-shadow-cascades));
 directionals outside them shade unshadowed. During a handoff, the outgoing
 light's shadow deficit fades out with its weight, and the incoming light lights
 unshadowed until it takes the slot, each retaining its radiance. A handoff
@@ -2901,8 +2901,8 @@ settled capture also culls by box and rates no work; and `view.reseed <body>`
 (`WorldCreationInstances.Reseed`) restarts a body's gait drivers, foot plants and
 followers as for a new occupant, which a `body.pose` teleport deliberately does
 not. The procedure is in
-the `puck-world` skill's
-[captures reference](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
+the `world-operator` skill's
+[captures reference](../../.claude/skills/world-operator/references/captures-and-scripts.md#tick-exact-debug-capture).
 
 `--unbounded-presentation` boots a window with immediate presentation that begins paced
 (`PresentPacingControl.UnboundedCapable`). `world.unbounded on|off` then removes or restores the present timer and the

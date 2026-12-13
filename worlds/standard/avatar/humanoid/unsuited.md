@@ -27,7 +27,7 @@ The clothes and trim are named colours of the creation (`unsuitedOutfitColours`)
 `padding` (the pads), `boots`, `soles`, `belt` and `collar` (the collar and the cuffs). The skin, hair and eyes are the
 appearance's named colours ([appearance](../README.md#appearance)), so the same attachment mechanism recolours them. The
 handheld's colours stay literal. The
-[attachment guide](../../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
+[attachment guide](../../../../docs/rendering/sdf/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
 says how an attachment is written.
 
 ## Wear it

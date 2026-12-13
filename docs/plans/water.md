@@ -118,7 +118,7 @@ is not a skin member: no vertex rides it, and the group's mesh is drawn rigid
 in the group's own frame. Every vertex of the cut face lies on the surface's
 owner, so the cut face stays still while the cutter moves; only a new bake
 moves it. This step, G1, is built and described in
-[the frame-rendering handbook](../rendering/sdf/handbook/frame-rendering.md)
+[the frame-rendering handbook](../rendering/sdf/frame-rendering.md)
 (`CreationMotion.OperandShapes`, `SdfInstanceRange.Operands`,
 `SdfMeshGeometryBuilder.AppendOperands`); relief still refuses an operand,
 which is G2.
@@ -319,7 +319,7 @@ before and after G3, on Direct3D 12 and Vulkan.
 ### W3. The presentation particle pool
 
 Not built. Generated particles
-([the handbook](../rendering/sdf/handbook/frame-rendering.md#the-sky-once-and-a-composite-last)) draw motion that has
+([the handbook](../rendering/sdf/frame-rendering.md#the-sky-once-and-a-composite-last)) draw motion that has
 a closed form without a pool, through `render.particles` and the particle
 kernel; the pool is for the spray that collides, and it joins that kernel's
 light as one more birth kind, with no draw of its own. The weather decision
@@ -584,7 +584,7 @@ is the third.
 
 **Invariant.** The sheet's shape, fold and visibility are functions of `fallsFlow` at the presented tick.
 
-**Reuse.** `fallsRibbon`, `fallsProfile`, `fallsFlowLayer`, world lane 4, `impactSpray`; [authored glass shadow density](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image) for the shadow.
+**Reuse.** `fallsRibbon`, `fallsProfile`, `fallsFlowLayer`, world lane 4, `impactSpray`; [authored glass shadow density](../rendering/sdf/lighting-and-shading.md#glass-after-the-opaque-image) for the shadow.
 
 **Check.** The falls-from-below view at stages 1, 2 and 4; a presented burst over the sheet; `world.debug-view shadow` showing the ribbon's shadow.
 

@@ -2971,7 +2971,7 @@ changes, irradiance and hosted machine steps before their frames are read;
 machine source publication numbers alone cannot establish equal video pixels.
 The small remaining residue stays an [open item](../plans/open-items.md#dual-stick-play-and-the-avatars-motion).
 Investigate any failed still by scenario, tick and camera before judging its animation; the
-[tick-exact procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)
+[tick-exact procedure](../../.claude/skills/world-operator/references/captures-and-scripts.md#tick-exact-debug-capture)
 describes the measurement sequence. Do not increase the bound to admit those
 differences.
 

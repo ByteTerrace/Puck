@@ -31,7 +31,7 @@ before it and one from after it on the same device, held to each other with
 | `avatar.puck` | The debug world as played: its avatar seated before the default third-person camera, inherited from `debug.puck` | `avatar.script.txt` |
 
 Every view renders from the meshes its program is baked into
-([frame rendering](../../docs/rendering/sdf/handbook/frame-rendering.md#the-bake)),
+([frame rendering](../../docs/rendering/sdf/mesh-baking-and-residency.md#the-bake)),
 so a frame's field evaluations are the bake's alone: they fall to zero once
 every group has baked, and the counts read after readiness are the mesh
 passes' raster and lighting work.

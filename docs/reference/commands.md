@@ -801,7 +801,7 @@ the hover decides reaches simulation state. Build mode and a passthrough pane
 also pick the geometry under the pointer on the GPU, one visibility pixel at a
 time; the hover label then names the placement the pick
 answered and the pixel it answered at (see
-[presentation picking](../rendering/sdf/handbook/frame-rendering.md#presentation-picking)).
+[presentation picking](../rendering/sdf/frame-rendering.md#presentation-picking)).
 
 Every screen in the world publishes a mapping too. The World's screen binder
 builds each row's mapping through `WorldScreenMappings.Of`, whose picture fills
@@ -843,7 +843,7 @@ omitted; `auto` returns to the quality preset. `world.bloom scale <0..1> [seat]`
 sets a zero-based seat's independent accessibility scale (seat 0 by default).
 Zero disables that player's bloom. These are render session levers under the
 acting principal's render grant. `world.debug-view bloom` shows the scatter alone;
-all other diagnostic views bypass it. The [frame handbook](../rendering/sdf/handbook/frame-rendering.md#camera-bloom)
+all other diagnostic views bypass it. The [frame handbook](../rendering/sdf/frame-rendering.md#camera-bloom)
 describes authoring, endpoint eligibility and the exposed-HDR cutoff option.
 
 ## Edit loops

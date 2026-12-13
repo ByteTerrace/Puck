@@ -1,0 +1,318 @@
+# Mesh baking, sampled fields, and GPU residency
+
+Evaluating a complex Signed Distance Field (SDF) at every pixel through raymarching is too expensive for real-time multi-view scenes with soft shadows, reflections, and global illumination. Puck decouples field evaluation from frame rendering: a background pipeline asynchronously bakes SDF programs into watertight, feature-preserving triangle meshes, places each distinct geometry once in sparse GPU memory, and shares both the meshes and per-frame scene tables across every view of a world. Once a scene finishes baking, a settled frame evaluates zero SDF instructions on the GPU.
+
+This guide explains how Puck turns mathematical distance fields into compact triangle meshes, computes exact gradients without blurring creases, brings data-driven voxel grids and dynamic water surfaces into the pipeline, manages sparse VRAM without frame-thread stalls, and overlaps CPU table uploads with GPU rendering.
+
+## The bake
+
+An SDF program describes a scene implicitly as a distance function *f*(**p**). Rather than rebuilding the whole world whenever a single prop moves or a player steps through a portal, Puck splits every program into independent **bake groups**: all active shapes riding one dynamic transform slot, one static placement union, or the unowned world segments. Each residency schedules its groups in group order on a background GPU queue so finished groups land one by one into the shared mesh library—if a view leaves mid-bake, completed groups stay cached and never re-bake on return.
+
+```mermaid
+flowchart TD
+    PROG["SDF program (bake groups)"]
+    GPU["GPU sampling (mask, value, dual gradient, root)"]
+    CPU["CPU dual contouring and material cuts"]
+    OPT["Planar merge and LOD collapse"]
+    CACHE["RAM library and 8 GiB disk store"]
+    ARENA["Priority arena (3-word vertices)"]
+    VRAM["1 MiB sparse mapped VRAM"]
+
+    PROG --> GPU
+    GPU --> CPU
+    CPU --> OPT
+    OPT --> CACHE
+    CACHE --> ARENA
+    ARENA --> VRAM
+```
+
+Each background GPU batch runs two primary kernels: an instance-mask builder (`sdf-mesh-bake-mask`) followed by the field sampler (`sdf-mesh-bake`), which evaluates up to **192 lattices** and **2²¹ samples** per dispatch to stay inside the portable 16 KiB uniform buffer limit. The sampler walks only each group's selected instances through a single interpreter call site.
+
+> [!WARNING]
+> The shader interpreter merges world segments and selected instance ranges in a single loop with no uniform-flagged fast path. Keeping a separate linear all-segment walk beside it causes NVIDIA's Direct3D 12 compiler on Turing GPUs to miscompile the branch and evaluate the entire program for every group, baking nested shapes empty or stealing neighbor materials.
+
+### Adaptive refinement, dual contouring, and material cuts
+
+Standard Marching Cubes places mesh vertices strictly on grid edges, which inevitably bevels sharp corners and hard mechanical creases. Puck instead uses **manifold dual contouring**: inside every cell whose eight corners straddle the zero surface, Puck solves the tangent planes of its edge crossings with a quadratic error function (QEF) to place one vertex per surface patch directly onto sharp edges and corners, then emits one quad per sign-changing grid edge linking the four surrounding cells.
+
+Each group goes through five stages on the CPU thread pool between GPU sampling rounds:
+
+1. **Coarse-to-fine lattice:** A coarse bounding lattice tightens the group's surface box, then builds a final grid of up to **65 samples per axis** (no finer than **1.5 cm** before refinement). Creations can specify an authored `finestDetail` spacing (default **2 mm**, clamped to 1–50 mm) for thin plates, bevels, and relief; folded shapes emit per-copy bounds so thin rails cannot slip between coarse samples.
+2. **Adaptive refinement:** Coarse cells subdivide down to **5 mm** (up to 4× per axis, or 8× inside declared detail regions) wherever a cell holds multiple surface patches or an edge crosses a thin sheet or narrow gap measured relative to the field's local slope. Ordinary sharp box corners stay unrefined so they remain crisp, transition cells contour smoothly without T-junctions, and thin sub-cell sheets close before contouring so knife-edge rims never fray into holes.
+3. **Exact roots and estimate-free outward facing:** Before measuring normals, the gradient pass brackets the exact zero crossing along each sign-changing edge so tangent planes never sample the wrong side of a corner. Every sign-changing lattice edge points from an inside corner to an outside corner with zero estimation error, giving each quad an exact outward direction (falling back to summed cell-patch facings when a quad lies nearly edge-on within ~15° of its grid axis).
+4. **Welding, field projection, and crease splitting:** Solved vertices not pinned by a crossing are checked against the field in a second round and projected back onto rounded fillets along the gradient. Nearby vertices closer than 0.15 fine cells weld shortest-edge-first without breaking manifold topology or flipping quads inward, quad diagonals choose the best outward split, and shared vertices split wherever adjacent faces turn past **25°** so hard edges shade cleanly without dark smoothing fringes.
+5. **Material boundary cutting:** A final pass samples materials 0.5 mm off the surface at each vertex and quad quarter center. Mixed quads bisect their edges over four GPU rounds to pin the material seam to 1/32 of an edge and split triangles cleanly across creases.
+
+### Dynamic frames, skinning, portals, and terrain source tiles
+
+Static groups bake in world space, while dynamic groups bake in their transform slot's local frame using hashed relative poses so a moving object produces one deterministic mesh and renders at its live transform. When a single smooth blend spans multiple transform slots, a final classification round tags each vertex with its owning slot; during each frame's upload, the `pose` compute pass transforms skinned vertices once into a shared posed buffer ahead of all views and shadow cascades. Moving boolean cutters outside the skin act as quantized operands that replan the group only when stepped.
+
+When a dynamic body straddles a portal whose destination lies in the same world, its draw clips against the portal plane (`SV_ClipDistance0`) and emits a carried copy transformed onto the counterpart side.
+
+Large static terrain with procedural relief does not bake as one giant group or voxel grid. Instead, Puck partitions any static relieved creation wider than one tile into overlapping world-axis **terrain source tiles**. Each tile clips the field to its padded cell so neighboring tiles close seamlessly without cracks ([the source tile and its seam rule](../../plans/streaming-and-memory.md#the-source-tile-and-its-seam-rule)) and prunes away shapes whose padded bounds cannot change sign inside the tile. An octree affine enclosure check discards wholly air or wholly solid tiles before emission and certifies an interior solid core so distant tiles hidden behind a hill or horizon never request fine bake tiers.
+
+### Planar merging, LOD chains, and content-addressed caching
+
+Dual contouring emits one quad per grid cell even across flat walls. Before publication, **planar merging** finds contiguous coplanar regions with matching material, skin owner, and bit-identical vertex normals, strips interior vertices, ear-clips holes with exact orientation predicates, and flips edges toward Delaunay triangles while leaving region boundaries edge-for-edge intact—cutting triangle counts by roughly 40–60% on typical worlds.
+
+An **LOD collapse chain** then simplifies each mesh across doubling error budgets (from 1/4 cell to 32 cells, bounding surface error, normal deviation from 2° to 30°, and crease/material fidelity), keeping only levels that save at least 25% of triangles. Raster passes pick the coarsest level whose projected error stays under 1 display pixel (with 1.1-pixel hysteresis) or 1 shadow texel; glass and unboxed draws always render at level 0.
+
+Every finished group is keyed by a 128-bit geometry hash covering its instructions, side tables, canonical material order, bounds, and relative poses, then cached in two tiers:
+
+- **In-memory library (`SdfMeshLibrary`):** Shared across every residency in the process so portal worlds and returning bodies reuse meshes instantly, remapping only triangle materials when palette IDs differ.
+- **Persistent disk store (`SdfMeshStore`):** An 8 GiB LRU cache keyed by geometry hash plus the build's bake identity (shader bytecode and IL/type-layout closure of the baking code). Unchanged worlds reboot straight from disk on the thread pool with zero baking, and corrupt entries are deleted and re-baked automatically.
+
+### A region cell in two rounds
+
+When a coarse cell is marked for refinement solely because it overlaps a detail region, fine union member, or narrow gap—with no thin sheet or multi-patch topology detected at coarse spacing—most of its interior is usually empty air or deep solid. Evaluating every fine sample inside it wastes GPU work, so eligible region cells refine in **two rounds**:
+
+1. **Round 1:** Halves every axis whose split is even and at least 4 (keeping full splits on smaller axes) and samples the corners of the resulting sub-cells.
+2. **Round 2:** Measures at full resolution only the sub-cells the surface can actually enter; every remaining sub-cell interpolates linearly from its Round 1 corners.
+
+Inside a sub-cell of edge lengths *h*ₐ, trilinear interpolation error is bounded by $\frac{1}{8}\sum_a h_a^2 \max|\partial_a^2 f|$. Puck estimates curvature directly from Round 1 second differences: a sub-cell stays interpolated only when every measured sample in its closed box lies strictly on one side of the surface and the smallest distance magnitude exceeds half the sum of the largest second differences at its corners. That threshold is **4× the smooth error bound**, guaranteeing that thin sheets kinking between Round 1 samples trigger refinement while flat planes refine only where crossed, regardless of field scale.
+
+In periodic stacks of slats or planks separated by narrow gaps, opposing field kinks inside neighboring solids can cancel out in Round 1 second differences. Gap regions therefore carry an explicit geometric support, and Round 2 measures every sub-cell intersecting that support while applying the second-difference test everywhere else.
+
+Three invariants keep two-round refinement crack-free:
+
+1. Sheet-closing passes never read or modify interpolated samples; thin-sheet cells always refine densely.
+2. Glyph-bearing bound regions, thin or multi-patch cells, cells touching thin cells, and single-round splits never take the two-round path.
+3. Every fine cell the surface can enter has all eight corners measured within the sub-cell bound, and sign-block marking stays a strict superset aligned to whole sub-cells.
+
+Remaining volumetric sampling improvements are tracked in [Field programs](../../plans/field-programs.md#the-sparse-final-lattice).
+
+### Floors, eviction and one placement per world
+
+Large worlds with portals, mirrors, and split-screen seats must fit inside a bounded VRAM pool without popping holes or duplicating geometry across views.
+
+#### Tier ladder and safety floors
+
+Every bake group lives on a power-of-two spacing ladder starting at 1 mm ($\text{cell}(t) = 1\text{ mm} \times 2^t$, up to *t* = 24). For each group, Puck picks the coarsest rung whose cell stays below **0.5 display pixels** at the nearest demand point, guarded by √2 hysteresis and an 8-frame hold so cameras parked near a threshold never thrash between tiers.
+
+- **In-view arrivals** bake their coarsest rung—their **floor**—first so geometry appears immediately, then refine to their demanded tier while keeping the floor resident as an instant fallback if memory pressure evicts detail.
+- **Out-of-view arrivals** bake their demanded tier directly without spending work on a floor.
+- **Budget bias** smoothly coarsens demand across a residency in half-rung steps (up to 16 half-rungs) once meshes pass 7/8 of the region limit, but never biases past a group's floor.
+
+#### One placement per world
+
+Regardless of how many seats, portals, or diegetic screens view a world, each distinct geometry occupies GPU memory once through four mechanisms:
+
+1. **One shared mesh buffer per device:** Every residency attaches to the same presentation mesh region and owns only its own lightweight draw records and look entries.
+2. **Unified scene demand:** Routed scenes aggregate visibility demand across all seats, windows, and infinity sky layers before choosing tiers.
+3. **Material-only renumbering:** When a second program assigns different palette IDs to an already-resident mesh, only its triangle material words are uploaded; vertices, indices, and skins reuse the resident words.
+4. **Live revival:** Even after the RAM cache evicts an entry, lookups check meshes still resident in any active world before decoding a duplicate from disk.
+
+#### Compact 3-word vertex layout
+
+Each vertex in the shared mesh region occupies just **3 `uint` words (12 bytes)**, preceded by a 12-word (3×4 transform) header encoding the mesh's bounding box:
+
+| Word | Contents | Precision & dual-use role |
+|---|---|---|
+| Word 0 | High 16 bits of signed-normalized `X` and `Y` | Read directly by ray-tracing BLASes as `R16G16B16A16_SNORM` (`X`, `Y`) |
+| Word 1 | High 16 bits of `Z` + low 5 fine bits each of `X`, `Y`, `Z` | Gives rasterization full **21-bit** precision per axis; ray tracing ignores the fine bits and reads `Z` |
+| Word 2 | Signed 16:16 octahedral unit normal | Decoded in shaders; zero for meshes without vertex normals |
+
+Because the disk store, published CPU planes, GPU mesh region, and irradiance probe acceleration structures all share this exact layout—with zero buffer duplication—a closed mesh of *T* triangles with LOD levels takes roughly 9.5*T* words instead of 11*T*, saving about 14% of VRAM and upload bandwidth.
+
+#### Priority placement and eviction
+
+Every placement and eviction runs through one strict priority order:
+
+1. **Floors named ahead** (never displaced by other work).
+2. **Newly named draw meshes**, ordered by measured priority whenever required words exceed free space—displacing ahead-products (largest first) before ever refusing a draw.
+3. **Ahead-products** (refinements and body form swaps landing beside active draws so transitions never show holes; dormant body forms stay outside VRAM).
+
+Unreferenced meshes remain as retained slack up to **32 MiB** so returning bodies reuse them without re-uploading, and arena compaction moves at most **32 MiB** per plan.
+
+### The mesh region's mapped backing
+
+Growing or compacting a large contiguous GPU buffer normally forces the engine to allocate a second giant buffer, copy every byte on the GPU, and absorb driver allocation stalls. Puck avoids monolithic buffer copies by backing the shared mesh region (and probe scenes) with **sparse virtual memory** paired with off-frame-thread allocation:
+
+- **1 MiB sparse chunks:** Both Direct3D 12 (Reserved Resources Tier 2+, binding runs of 16 × 64 KiB tiles via `UpdateTileMappings`) and Vulkan (sparse residency buffers via `vkQueueBindSparse`) map and unmap physical VRAM in uniform **1 MiB chunks** fitted directly to active arena ranges. Evicted meshes free physical memory anywhere inside the buffer—not only at its tail.
+- **Off-frame-thread provisioning:** Native heap allocations (`CreateHeap`, `vkAllocateMemory`) can stall 10–66 ms near the memory budget. Frame-thread allocations defer missing pool blocks to a background provisioning thread and retry on the next service while emptied blocks linger briefly for fast reuse.
+- **Queue-ordered bindings and timeline retirement:** Pack workers prepare missing chunks off-thread, while the queue submitter executes sparse bindings in strict queue order—flushing earlier work first so in-flight readers keep valid backing and unbinding vacant chunks only after the device timeline retires every reader.
+
+For hardware qualification and backend specifics, see [Streaming and memory](../../plans/streaming-and-memory.md#sparse-backing-design-for-review), [Direct3D 12](../directx.md), and [Vulkan](../vulkan.md).
+
+## Gradients and normals
+
+For any smooth SDF *f*(**p**), the outward surface normal on the zero surface is the normalized gradient:
+
+$$\mathbf{n}(\mathbf{p}) = \frac{\nabla f(\mathbf{p})}{\|\nabla f(\mathbf{p})\|}, \quad \nabla f(\mathbf{p}) = \left(\frac{\partial f}{\partial x},\; \frac{\partial f}{\partial y},\; \frac{\partial f}{\partial z}\right)$$
+
+Classic SDF renderers approximate gradients with **finite differences**, evaluating the entire field four times on a tiny tetrahedron (or six times along ±*x*, ±*y*, ±*z*). Finite differences cost 4–6× more work and smear sharp creases into rounded bevels whenever the stencil straddles an edge.
+
+Puck uses **forward-mode automatic differentiation (dual numbers)** on both the GPU and CPU. A single field walk propagates every scalar together with its 3D gradient and every 3D point with its 3×3 Jacobian matrix, yielding the exact distance and analytic gradient in one pass.
+
+During live frame rendering, views never evaluate the SDF for normals; they interpolate baked mesh vertex normals transformed by each draw's **inverse-transpose normal matrix** (falling back to the face normal if a mesh omits vertex normals). During baking, gradients are evaluated only where dual contouring needs them—at sign-changing cell corners and crossing edges—across three compute kernels sharing one stage:
+
+- **`sdf-mesh-bake`:** Evaluates distances and materials only.
+- **`sdf-mesh-bake-gradient`:** Walks the field in forward-mode dual arithmetic (`SdfDual`, `SdfDual2`, `SdfDual3`) generated from the same formulas as the plain evaluator. Piecewise branches (`min`, `max`, `clamp`, `select`) forward the winning branch's derivative, preserving exact crease normals.
+- **`sdf-mesh-bake-surface`:** Runs the shared edge-root search directly on the GPU, returning each edge crossing's exact position and analytic gradient in one round trip.
+
+Primitives evaluated through side tables, atlases, or inner searches (`RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion`, and bulging/multi-strand `Sweep` searches) take **four local tetrahedral taps of that single primitive alone** and transform the local slope through the walk's Jacobian without re-evaluating the rest of the program. Only three GPU cases clear dual coverage and fall back to four full-field tetrahedral taps at the call site: **`WallpaperFold`**, **`LaneErode`**, and **masked `NoiseDisplace`** (where mask rows stay constant on the GPU to preserve RADV register occupancy). The bake start log reports any stencil-forcing opcodes via `stencil-ops=[…]`.
+
+## The CPU's gradients
+
+Every CPU consumer that needs a bake gradient—offline mesh audits (`puck mesh audit --cpu`), field-level evaluation, skin splits, and `puck mesh replay-bake`—uses one deterministic forward-mode dual walker (`SdfMeshCpuField` over `SdfFieldEvaluator.TryGradient`) built on Q48.16 fixed-point arithmetic:
+
+| Primitive or operation | CPU gradient strategy |
+|---|---|
+| Formula-backed shapes, warps, blends, reliefs, and masked reliefs | Single forward-mode fixed-point dual pass (including analytic mask-weight slopes); hard branches propagate the winning face. |
+| `Ellipse`, `CellDisplace`, `Sweep` | Analytic projection, winning Voronoi feature/bisector, or winning curve sphere normal. |
+| `RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion` | Four local tetrahedral taps of that primitive alone at the lattice spacing, pulled back through the point's Jacobian. |
+| Operations without a fixed-point dual | Full-field four-tap stencil fallback clamped to at least `ResolutionSpacing`. |
+
+> [!IMPORTANT]
+> Because `SdfFieldEvaluator` quantizes positions and distances to a 2⁻¹⁶ m fixed-point grid, placing finite-difference taps too close amplifies quantization noise into large slope errors. `SdfMeshCpuField.ResolutionSpacing` clamps full-field fallback taps to at least 8 / 65536 m (≈ 0.122 mm), bounding single-quantum directional error to 1/8 radian (`GradientDirectionBound`) on unit-slope fields (wider on loose fields whose slope is below 1).
+
+Keep four normal pitfalls in mind when authoring fields or debugging shading with `world.debug-view normals`:
+
+- **Domain transforms rotate the gradient basis:** Warps, rotations, and reflections must pull derivatives back through the Jacobian rather than treating local gradients as world vectors.
+- **Non-uniform scaling skews forward normals:** Surface passes always transform vertex normals by the inverse-transpose normal matrix.
+- **Folds and repetitions create true C⁰ creases:** Do not smooth across domain seams; dual contouring splits vertices across sharp creases automatically.
+- **Smooth blends do not blend materials:** A smooth union produces a continuous normal across its fillet, but material ownership remains a hard winner comparison per sample.
+
+## The mesh bake samples what it hashed
+
+Most Puck geometry is analytic, made from compact mathematical shapes and blends. Data-driven surfaces such as dynamic water or simulation lattices, however, come from per-cell values. A **sampled field** brings a bounded 3D cubic-voxel grid (up to 1023³ finite `float` distances, laid out X fastest, then Y, then Z) into an SDF program by storing only an integer **handle**—alongside the grid's box origin, cell size, packed dimensions, and outside boundary floor—inside the `SampledRegion` instruction.
+
+> [!NOTE]
+> **Two distinct kinds of baking:** CPU *producer baking* happens when a system like `SdfHeightField` fills a sampled voxel grid from simulation data. Background GPU *mesh baking* samples the composed SDF program into triangle meshes that every view rasterizes.
+
+The live voxel values ride *beside* the program as immutable snapshots (`SdfSampledField` → `SdfSampledSnapshot` → `SdfSampledSet`). Publishing fresh voxels atomically swaps the snapshot without touching a single program word, leaving compiled programs, static analysis, GPU program uploads, and unrelated meshes untouched. `SdfSampledSet.Capture` returns the previous set reference when nothing changed for O(1) equality checks, and exposes a `Baked` sub-identity covering only handles actually sampled by SDF instructions—so draw-only displacement handles can change every frame at zero cost to the bake.
+
+```mermaid
+flowchart TD
+    PROD["Producer PrepareFrame (water or net)"]
+    PUB["SdfSampledField.Publish()"]
+    CAP["SdfSampledSet.Capture()"]
+    BAKED["Baked handles (topology voxels)"]
+    DISP["Displacement handles (live heights or sheets)"]
+    BAKE["Hermetic mesh bake (sdfSampledValues)"]
+    DRAW["Draw deformation (sdfMeshDisplaced)"]
+
+    PROD --> PUB
+    PUB --> CAP
+    CAP --> BAKED
+    CAP --> DISP
+    BAKED --> BAKE
+    DISP --> DRAW
+```
+
+Because baked meshes are content-addressed in both RAM and disk caches, the GPU bake must sample the **exact** voxel snapshot that the mesh key hashed, never a newer snapshot published concurrently by the next tick:
+
+1. **Snapshot content hashing:** Geometry hashing reads each sampled instruction's snapshot floats in place of its handle index and seals those exact snapshot references onto the bake group.
+2. **Selective revisit and coalescing:** When `SdfSampledSet.Baked` changes, only groups reading the moved handle replan. If a group is already baking an older snapshot when more ticks arrive—such as a wetting front advancing across water cells—the active bake finishes while newer snapshots collapse into a single **coalesced successor** that starts as soon as the first lands.
+3. **Hermetic bake table (`sdfSampledValues`):** The mesh bake is the only GPU kernel that defines `SDF_SAMPLED_REGIONS` (all other kernels return `SDF_FAR_DISTANCE`). Each batch writes one offset directory plus the sealed snapshot payloads hashed by its groups, guaranteeing every sample matches its mesh hash.
+
+### The √3 Lipschitz rule and bit-exact interpolation
+
+An exact SDF is **1-Lipschitz** ($\|\nabla f(\mathbf{p})\| \le 1$), which guarantees conservative step bounds never overshoot a surface. Sampling a 1-Lipschitz field onto a regular grid and reconstructing it with trilinear interpolation breaks that guarantee. Consider the valid 1-Lipschitz 2D corner $f(x, y) = \min(x, y)$ sampled on the unit square: corners (0,0), (1,0), (0,1) store 0 and (1,1) stores 1, so every edge slope is at most 1, yet the bilinear interpolant $g(x, y) = xy$ has gradient $(y, x)$ of magnitude √2 at (1,1). In 3D, all three axis slopes can align along a voxel's body diagonal:
+
+$$\|\nabla g_{\text{trilinear}}\| \le \sqrt{1^2 + 1^2 + 1^2} = \sqrt{3}$$
+
+To restore the 1-Lipschitz bound at **zero runtime cost**—and without lowering the program's global `stepScale`—**the producer multiplies every stored voxel distance by 1/√3 ≈ 0.57735026** (`SdfSampledField.DistanceScale`) when writing the snapshot. Scaling an SDF by a positive constant keeps its zero surface in the exact same position while dividing its gradient by √3 everywhere.
+
+Outside the voxel box, `sdfSampledRegion` returns $\text{dist}(\mathbf{p}, \text{box}) + \text{boundaryFloor}$ as a conservative lower bound (producers inset surfaces slightly from box faces to prevent boundary seams). Inside the box, `sdfSampledRegion` performs eight clamped buffer loads and interpolates manually along X, then Y, then Z using `precise` intermediate operations instead of `lerp`:
+
+```hlsl
+precise float sdfSampledInterpolate(float left, float right, float weight) {
+    precise float difference = (right - left);
+    precise float weighted = (weight * difference);
+    precise float result = (left + weighted);
+    return result;
+}
+```
+
+Marking only a `lerp` result `precise` does not stop SPIR-V from lowering `lerp` to contracted `FMix`, which can round differently than DXIL. Spelling out each `precise` step guarantees Direct3D 12 and Vulkan compute bit-identical distances from the same voxel snapshot.
+
+> [!IMPORTANT]
+> Sampled fields are strictly presentation data. `SdfFieldShapes.SampledRegion` forbids deterministic contact queries (`SdfFieldReading.Contact`), ensuring authoritative physics and hydrology always read fixed-point simulation grids rather than floating-point voxels ([Queries and determinism](queries-and-determinism.md)). Voxel snapshots are transient and are never persisted to `.puck` documents or replays.
+
+### Draw-time height and sheet displacements
+
+Re-baking a 3D mesh every frame whenever ripples cross a pond would burn GPU time unnecessarily. Instead, `SdfHeightField` separates **rare topology changes** from **per-frame motion** using two separate sampled fields:
+
+- **`Reference` (baked):** A 3D distance lattice where every active column (`height > 0`) stands at a uniform reference height. The bake hashes and meshes `Reference`, republishing only when a column transitions between absent and raised.
+- **`Heights` (displaced at draw time):** A flat 2D height table registered *after* baked handles so no SDF instruction samples it and mesh identity never hashes it.
+
+Each frame, changed height words stream into `sdfFrameSampled` alongside their previous-frame values (for accurate temporal motion vectors). Every pass that reads displaced vertices—`mesh`, residency `shadows`, `glass`, `surface`, and temporal `resolve`—passes object-space positions and normals through one shared resolver (`sdfMeshDisplaced`): the top face and rounded rim translate vertically by a raised-column bilinear height blend so shorelines stay crisp, column walls scale linearly from the base without stretching rim bevels, and vertex normals transform by the displacement's inverse transpose. The same `sdfFrameSampled` pipeline also drives **`SdfSheetDisplacement`** for deforming 2D node grids such as cloth or nets with zero rebaking ([Water plan](../../plans/water.md)).
+
+## Frames in flight
+
+To keep the CPU preparing frame *N* while the GPU renders frame *N* − 1 without overwriting live scene tables, each residency maintains a **two-deep upload ring** (`FrameRingSize = 2`). Every ring slot owns its own command pool, upload buffers, and submission fence.
+
+```text
+GPU queue (FIFO):
+  [Upload N-2 (slot 0)] -> [Views N-2]
+    -> [Upload N-1 (slot 1)] -> [Views N-1]
+    -> [Upload N (slot 0)]
+
+CPU frame N (reusing slot 0):
+  OpenUpload waits on slot 1's upload fence.
+  That proves Views N-2 finished reading slot 0
+  without stalling on Views N-1.
+```
+
+Before reusing slot `N mod 2`, `OpenUpload` waits on the **previous upload's fence** (`(N - 1) mod 2`). Because GPU queues execute in FIFO order, that fence signals as soon as every submission queued ahead of upload *N* − 1—including all views from frame *N* − 2 that read slot `N mod 2`—has completed, without stalling on frame *N* − 1's views.
+
+Per-view device-local scratch targets (`MeshTarget`, `MeshDepth`, `Visibility`, `MeshPyramid`) stay single-allocated and retained across ring slots, serialized automatically by render-graph barriers. Only the view's published `Color` output allocates per frame slot so consumers can read the previous frame while the next renders. Rebuilding globally shared resources (a program outgrowing its region, a new glyph atlas, or reloaded shaders) drains the device idle; growing the shared mesh region or previous-transform tables retires old buffers asynchronously on the device timeline without draining.
+
+### What a frame uploads
+
+Copying entire scene tables every frame wastes bandwidth. Every host-written GPU table—program words, dynamic transforms, screens, lights, volumes, glyph decals, draw records, and look entries—is backed by a `GpuRegion` that keeps a host mirror and transmits only contiguous dirty word runs (scalar per-view uniforms ride the per-pass block):
+
+- **Staged (discrete GPUs):** Each ring slot packs a compact header plus dirty words and runs the shared `region-copy.comp` compute shader into device-local VRAM, leaving untouched words in place.
+- **Ring (Resizable BAR / unified memory):** Each ring slot owns its own GPU-readable buffer and writes only the words it lagged behind since its last turn, eliminating device copy dispatches.
+
+Every view reads these tables through one World descriptor set per ring slot, updated lazily only when a buffer reallocates. Because host-integrated clocks drive sky drift and volume advection inside uniform parameters, a completely still frame uploads **zero** table bytes.
+
+One residency upload runs ahead of all views and records five work-counted passes:
+
+| Upload pass | Purpose |
+|---|---|
+| `fillers` | First upload only: transitions and clears dummy filler resources. |
+| `upload` | Records owed mesh-region and probe-scene copies, copies previous-frame transforms, flushes dirty `GpuRegion` runs (using move serials and precomputed program deltas with zero whole-table scans), and dispatches `region-copy.comp` when staged. |
+| `still` | Runs `sdf-mesh-still` to classify unmoved draws into 4 stillness bits once per upload so motion readers skip moved-check math. |
+| `pose` | Runs `sdf-mesh-pose` to deform skinned and displaced vertices once into `MeshPosed` ahead of shadows and views. |
+| `shadows` | Draws scheduled directional cascades, exit layers, 32×32 block bounds, optical depth, and cover windows ([Lighting and shading](lighting-and-shading.md#the-shadow-cascades)). |
+
+To keep mesh tier swaps and look changes from rewriting every placed copy, Puck separates per-instance **draw records** (**52 words** in `sdfMeshDraws`: pose, palette offset, look entry index, flags, portal carry/clip, displacement handle, and bounds) from shared **look entries** (**24 words** in `sdfMeshEntries`: mesh region word offsets, bounds, detail band, and entry generation). Temporal reprojection keys on the combined record-plus-entry generation, so swapping a look or detail tier updates only the look entry. Stable owner runs and incremental row journals update only changed rows each frame, reserving full rebuilds for compaction or tick-locked canonical order.
+
+## Diagnostics and code map
+
+Use these console and CLI commands to inspect baking, residency memory, row packing, and gradient quality:
+
+| Command | What it inspects or verifies |
+|---|---|
+| `world.residency` | Live bake budget, resample/coalesce counts, shadow `gpu-steps`, motion scopes, and 128-upload selection-mark surveys (triangles by LOD/tier, slack, floors, and evictions). |
+| `world.budget` | Program segments, glass/shadow budgets, and stamp-pool reconciliation work. |
+| `world.counters [gpu \| gpu.blocks \| sdf.residency \| sdf.mesh-inputs]` | Per-pass upload bytes, folded commands, off-thread block allocations/deferrals, and dynamic mesh input steps. |
+| `world.detail <level>` | Locks all draws to a single LOD collapse level for visual or triangle-count checks. |
+| `world.rows check on` / `world.rows status` | Verifies incremental draw-record and look-entry packing live against canonical rebuilds. |
+| `world.debug-view normals` | Displays shading normals to verify creases, non-uniform scale transforms, and smooth fillets. |
+| `puck mesh audit --world <path> [--cpu]` | Measures stored or offline CPU-baked meshes against the field (off-surface error, normal error, folds, flips, slivers, uncovered surface). |
+| `puck mesh replay-bake` / `puck mesh identity --against <dir>` | Replays a bake against the deterministic CPU oracle or diffs build bake identities across directories. |
+
+### Key types and shaders
+
+| Subsystem | Primary C# types | Primary HLSL shaders / headers |
+|---|---|---|
+| Bake scheduling & caching | `SdfMeshPathBake`, `SdfMeshGeometryBuilder`, `SdfMeshLibrary`, `SdfMeshStore`, `SdfMeshTier` | `passes/sdf-mesh-bake-mask.comp.hlsl`, `passes/sdf-mesh-bake.comp.hlsl`, `passes/sdf-mesh-bake-stage.hlsli` |
+| Refinement, contouring & LOD | `SdfSampledLattice`, `SdfDualContouring`, `SdfContourFacing`, `SdfMeshMaterialCut`, `SdfMeshPlanarMerge`, `SdfMeshCollapse` | `passes/sdf-mesh-bake-surface.comp.hlsl`, `isa/sdf-edge-root.hlsli` |
+| Gradients (GPU & CPU) | `SdfMeshCpuField`, `SdfFieldEvaluator` (`TryGradient`), `SdfFieldFormulas` | `passes/sdf-mesh-bake-gradient.comp.hlsl`, `field/sdf-dual.hlsli`, `isa/sdf-field-map.hlsli` |
+| Sampled fields & displacements | `SdfSampledField`, `SdfSampledSnapshot`, `SdfSampledSet`, `SdfHeightField`, `SdfSheetDisplacement`, `SdfFrameSampled` | `field/sdf-shapes.hlsli` (`sdfSampledRegion`, `sdfSampledInterpolate`), `frame/sdf-mesh.hlsli` (`sdfMeshDisplaced`) |
+| Terrain source tiles | `WorldPlacementStamper` (`SourceTilesOf`, `SurfaceOf`), `SdfSolidCore` | — |
+| Sparse VRAM & arena | `SdfMeshRegionStore`, `SdfMeshRegionArena`, `SdfMeshVertexGrid`, `GpuMappedBuffer`, `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `GpuMemoryProvisioning` | `frame/sdf-mesh-words.hlsli` |
+| Frame ring & uploads | `SdfWorldTables`, `GpuRegion`, `GpuResidency`, `SdfMeshRecord`, `SdfMeshDresser`, `SdfMeshRows` | `Residency/region-copy.comp.hlsl`, `passes/sdf-mesh-still.comp.hlsl`, `passes/sdf-mesh-pose.comp.hlsl` |
+
+## Related resources
+
+- [SDF frame rendering](frame-rendering.md) — how live views rasterize, shade, resolve, and composite baked meshes.
+- [Lighting and shading](lighting-and-shading.md) — irradiance probe tracing over the shared 3-word vertex layout.
+- [Bounds and LOD](bounds-and-lod.md) and [Lipschitz and field correctness](lipschitz-and-field-correctness.md) — conservative bounds and derivative rules behind safe refinement and sampling.
+- [Queries and determinism](queries-and-determinism.md) — Q48.16 fixed-point evaluation and why contact queries forbid sampled voxel fields.
+- [SDF performance](performance.md) — measuring upload bytes, bake budgets, and pass costs.
+- [Streaming and memory](../../plans/streaming-and-memory.md), [Field programs](../../plans/field-programs.md), [Water](../../plans/water.md), and [Open plan items](../../plans/open-items.md).
+- [CLI reference](../../reference/cli.md), [Direct3D 12](../directx.md), [Vulkan](../vulkan.md), and [`src/Puck.SdfVm/README.md`](../../../src/Puck.SdfVm/README.md).

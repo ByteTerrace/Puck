@@ -1,6 +1,6 @@
 # Rendering
 
-Remaining rendering packages, colour-conversion remainders, sky vocabulary, wallpaper-fold bounds and deferred hardware observations. Settled design lives in [rendering decisions](../decisions/rendering.md) and [the frame handbook](../rendering/sdf/handbook/frame-rendering.md).
+Remaining rendering packages, colour-conversion remainders, sky vocabulary, wallpaper-fold bounds and deferred hardware observations. Settled design lives in [rendering decisions](../decisions/rendering.md) and [the frame handbook](../rendering/sdf/frame-rendering.md).
 
 ## The RTX 2060's frame
 
@@ -67,7 +67,7 @@ minimal world reproduces it: a block cut by a stadium pocket, with a stadium
 housing unioned into it 2.9 mm off the pocket's axis, turned off the lattice
 axes as the boot's is, and, more mildly, a ball resting on a slab. The contour
 now keeps such a gap manifold and closes it where the lattice catches it on a
-face diagonal ([mesh bake](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)),
+face diagonal ([mesh bake](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-bake-samples-what-it-hashed)),
 and places a cell's vertex at the line fitted to the two walls that close in
 it (`ClosingPoint`). A gap whose intersection lies beyond the cell gets a
 line on the midplane of the gap. The CPU audit reports crossings covered
