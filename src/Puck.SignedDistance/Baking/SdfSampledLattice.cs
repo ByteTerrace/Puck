@@ -1087,7 +1087,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// the solid or gap two samples thick, as beside a solid's edge or corner the line crosses near its tip or grazes,
     /// which the contour keeps sharp at the lattice's spacing), a crossed cell whose corner signs hold more than one
     /// surface patch, and
-    /// every cell the surface can enter (a corner within half the cell's diagonal of it) that overlaps one of
+    /// every cell the surface can enter (a corner within half the cell's diagonal of it, so reading within the field's
+    /// local modulus at that distance, <paramref name="admission"/>) that overlaps one of
     /// <paramref name="regions"/> and whose samples show the surface turning (a plane's field is affine and contours
     /// exactly), split no finer than its turn needs to contour smooth (<see cref="RoundCell"/>) or its regions ask; in a
     /// region whose field is a bound (<see cref="SdfLatticeRegion.Bound"/>), every such cell, split as the region asks.
@@ -1112,14 +1113,18 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// own spacing.</param>
     /// <param name="thinFactor">An optional finer split for detected sheets and gaps, a power-of-two multiple of
     /// <paramref name="factor"/>.</param>
+    /// <param name="admission">The field's local modulus over each cell (<see cref="SdfLatticeAdmission"/>), which a
+    /// region cell's nearest corner must read within for the surface to enter it, in place of half the cell's diagonal,
+    /// the reach of a unit-Lipschitz field; <see langword="null"/> for that reach everywhere. A bound region
+    /// (<see cref="SdfLatticeRegion.Bound"/>) always reads the diagonal.</param>
     /// <returns>The first round of fine samples to measure, in the lattice's frame, with weight one, in the order
     /// <see cref="AnswerRefinement"/> takes their answers; empty when no cell needs refining or even two fine cells a
     /// side would measure too many, and the lattice then contours at its own spacing. The memory is the lattice's, valid
     /// until the next round of points is asked for or the lattice is disposed.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="factor"/> is less than two.</exception>
     /// <exception cref="InvalidOperationException">The lattice is already refined or planned.</exception>
-    public ReadOnlyMemory<Vector4> Refine(int factor, ReadOnlySpan<SdfLatticeRegion> regions = default, int? thinFactor = null) {
-        _ = Plan(factor: factor, referenceAxis: VectorFunctions.ComponentAxis(m_cell, regions.IsEmpty ? VectorFunctions.MinComponent(m_cell) : VectorFunctions.MaxComponent(m_cell)), regions: regions, thinFactor: thinFactor);
+    public ReadOnlyMemory<Vector4> Refine(int factor, ReadOnlySpan<SdfLatticeRegion> regions = default, int? thinFactor = null, SdfLatticeAdmission? admission = null) {
+        _ = Plan(admission: admission, factor: factor, referenceAxis: VectorFunctions.ComponentAxis(m_cell, regions.IsEmpty ? VectorFunctions.MinComponent(m_cell) : VectorFunctions.MaxComponent(m_cell)), regions: regions, thinFactor: thinFactor);
         return RefinePlanned();
     }
     /// <summary>Chooses the cells and the split <see cref="Refine"/> would, and returns how many fine samples the choice
@@ -1136,7 +1141,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="factor"/> is less than two.</exception>
     /// <exception cref="InvalidOperationException">The lattice is already refined or planned.</exception>
     /// <param name="referenceAxis">The axis whose coarse spacing gave the ordinary split, from X (0) through Z (2).</param>
-    public long Plan(int factor, int referenceAxis, ReadOnlySpan<SdfLatticeRegion> regions = default, int? thinFactor = null) {
+    /// <param name="admission">The field's local modulus over each cell, as <see cref="Refine"/> takes it.</param>
+    public long Plan(int factor, int referenceAxis, ReadOnlySpan<SdfLatticeRegion> regions = default, int? thinFactor = null, SdfLatticeAdmission? admission = null) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: factor, other: 2);
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)referenceAxis, 2u);
         if (thinFactor is int finer && ((finer % factor != 0) || !BitOperations.IsPow2(finer / factor))) {
@@ -1312,7 +1318,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
 
-        // Each region's cells the surface can enter: a corner lies within half the cell's diagonal of it.
+        // Each region's cells the surface can enter: a corner lies within half the cell's diagonal of it, so it reads no
+        // more than the field's modulus at that distance over the cell (SdfLatticeAdmission), or the distance itself for a
+        // field no admission describes.
         var regionCells = new List<int>[regions.Length];
         var gapFactor = factor;
         // Each region cell's requests by reference axis. A member region's curvature chooses its split once, before
@@ -1325,6 +1333,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         if (!regions.IsEmpty) {
             var reach = (0.5f * m_cell.Length());
+            // The modulus at that reach over each block of cells; a bound region's field is no distance past its band, so
+            // its cells keep the reach.
+            var admitted = admission?.Cells(cell: m_cell, cells: (cellsX, cellsY, cellsZ), origin: m_origin, radius: reach);
 
             for (var r = 0; (r < regions.Length); r++) {
                 var region = regions[r];
@@ -1371,7 +1382,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                             for (var offset = 0; (offset < 8); offset++) {
                                 nearest = MathF.Min(x: nearest, y: MathF.Abs(x: ValueAt(x: (x + (offset & 1)), y: (y + ((offset >> 1) & 1)), z: (z + ((offset >> 2) & 1)))));
                             }
-                            if (nearest > reach) { continue; }
+                            if (nearest > ((region.Bound || (admitted is null)) ? reach : admitted.At(x: x, y: y, z: z))) { continue; }
 
                             var cell = CellIndex(x: x, y: y, z: z);
                             var split = asked;
@@ -2522,11 +2533,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <param name="cell">The spacing along each axis, in world units.</param>
     /// <param name="near">The field magnitude within which a sample is kept on its own: a pair with such a sample is
     /// left to it, since the sheet lies in that sample's cell already. Zero names every pair.</param>
+    /// <param name="nearAt">The magnitude within which each sample is kept on its own, where its field's local modulus
+    /// sets it (<see cref="SdfLatticeAdmission.Samples"/>), in place of <paramref name="near"/>: the caller keeps a sample by
+    /// the same reach, so a pair is left only to a sample the caller keeps. <see langword="null"/> for
+    /// <paramref name="near"/> everywhere.</param>
     /// <returns>One mask per sample: bit 0, 1 or 2 set for each axis along which the sample is one of such a pair, so a
     /// sample in no pair reads zero.</returns>
     /// <exception cref="ArgumentException"><paramref name="values"/> does not hold <paramref name="dims"/>'s
     /// samples.</exception>
-    public static byte[] SheetsBetween(ReadOnlySpan<float> values, (int X, int Y, int Z) dims, Vector3 cell, float near = 0f) {
+    public static byte[] SheetsBetween(ReadOnlySpan<float> values, (int X, int Y, int Z) dims, Vector3 cell, float near = 0f, SdfAdmissionReach? nearAt = null) {
         if (values.Length != ((dims.X * dims.Y) * dims.Z)) {
             throw new ArgumentException(message: $"The lattice holds {values.Length} values for {dims.X}×{dims.Y}×{dims.Z} samples.", paramName: nameof(values));
         }
@@ -2547,7 +2562,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     var inside = (value < 0f);
 
                     if (((before < 0f) != inside) || ((after < 0f) != inside) || ((further < 0f) != inside)) { continue; }
-                    if ((MathF.Abs(x: value) <= near) || (MathF.Abs(x: after) <= near)) { continue; }
+                    if ((MathF.Abs(x: value) <= NearAt(sample: (start + (i * stride)))) || (MathF.Abs(x: after) <= NearAt(sample: (start + ((i + 1) * stride))))) { continue; }
 
                     var slope = (MathF.Max(x: MathF.Abs(x: (value - before)), y: MathF.Max(x: MathF.Abs(x: (after - value)), y: MathF.Abs(x: (further - after)))) / h);
 
@@ -2589,6 +2604,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
             return false;
         }
+        // The magnitude within which a sample is kept on its own: its block's admission reach, or `near`.
+        float NearAt(int sample) => ((nearAt is null)
+            ? near
+            : nearAt.At(x: (sample % dims.X), y: ((sample / dims.X) % dims.Y), z: (sample / (dims.X * dims.Y))));
     }
 
     /// <summary>Returns whether a sheet or gap thinner than the spacing passes between any two samples of a band's lattice:

@@ -62,6 +62,20 @@ Every finished group is keyed by a 128-bit geometry hash covering its instructio
 - **In-memory library (`SdfMeshLibrary`):** Shared across every residency in the process so portal worlds and returning bodies reuse meshes instantly, remapping only triangle materials when palette IDs differ.
 - **Persistent disk store (`SdfMeshStore`):** An 8 GiB LRU cache keyed by geometry hash plus the build's bake identity (shader bytecode and IL/type-layout closure of the baking code). Unchanged worlds reboot straight from disk on the thread pool with zero baking, and corrupt entries are deleted and re-baked automatically.
 
+### Which cells the surface can enter
+
+The coarse search narrows a group's box to the samples the surface can lie within half the finest spacing of (`SdfMeshPathBake.Refine`), and a final lattice refines the region cells the surface can enter, those whose nearest corner lies within half the cell's diagonal $R$ of it (`SdfSampledLattice.Plan`). A corner within $R$ of the surface reads no more than the field's **local modulus** over the cell at $R$: the most the field can change between two points of the cell $R$ apart. A unit-Lipschitz field's is $R$, but a creation scope that applies a trailing relief or smooth blends across warped shapes is clamped at its pop by its worst bound $L_{\text{scope}}$, so its field changes by far less than $R$ across most cells.
+
+For a static group, both refine paths read one `SdfLatticeAdmission`, built from each instance's `SdfAdmissionProfile` (`SdfProgram.AdmissionOf`). For a scope whose shapes compose to the bound $L_0$, carrying a relief of slope $L_g$ and amplitude ceiling $A$, a cell's threshold is
+
+$$\frac{L_0 R + \min(L_g R,\ 2A)}{L_{\text{scope}}}$$
+
+A coarse cell beside a relieved wall therefore admits by the relief's true swing $2A$, not by its slope across the whole cell. The profile composes this per instance exactly as `SdfProgram.AnalyzeLipschitz` composes bounds, then takes the greatest value over the instances whose bounds meet the cell:
+
+- A relief counts only where its masks can be nonzero: within a ball about its mask regions, when its chain maps the regions to world space by a similarity.
+- A source tile's closing box counts only in cells that meet the box's boundary.
+- A cell that no instance's bound meets, and every cell of a dynamic, world, clamped, glyph, sampled or operand group, keeps the unit-Lipschitz threshold $R$.
+
 ### A region cell in two rounds
 
 When a coarse cell is marked for refinement solely because it overlaps a detail region, fine union member, or narrow gap—with no thin sheet or multi-patch topology detected at coarse spacing—most of its interior is usually empty air or deep solid. Evaluating every fine sample inside it wastes GPU work, so eligible region cells refine in **two rounds**:

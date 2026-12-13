@@ -129,8 +129,10 @@ public sealed partial class SdfProgram {
     }
     // maskSlopes: per instruction, the summed slope of a masked relief's masks per unit of the frame it samples (the
     // door's ReliefMaskSlopes), null when none is masked. reliefCharges: per instruction, what each relief added to its
-    // accumulator, for AnalyzeStepScaleBinder; null for a program with no relief.
-    private static float AnalyzeLipschitz(Span<SdfInstruction> instructions, (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, SdfSweepCurve[] sweepCurves, float[]? maskSlopes, out List<float> chainFactors, out float[]? reliefCharges, out float[]? shapeStepScales) {
+    // accumulator, for AnalyzeStepScaleBinder and the bake's admission (AdmissionOf); null for a program with no relief.
+    // candidateFactors: per instruction, the factor each shape's candidate composes with, after any clamp, for the
+    // admission; zero for every other instruction.
+    private static float AnalyzeLipschitz(Span<SdfInstruction> instructions, (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, SdfSweepCurve[] sweepCurves, float[]? maskSlopes, out List<float> chainFactors, out float[]? reliefCharges, out float[]? shapeStepScales, out float[] candidateFactors) {
         chainFactors = AnalyzeChainLipschitz(
             convexPolygonProfiles: convexPolygonProfiles,
             instructions: instructions,
@@ -147,6 +149,7 @@ public sealed partial class SdfProgram {
         var chainIndex = 0;
         var readsMagnitude = FindMagnitudeReaders(instructions: instructions);
         shapeStepScales = null;
+        candidateFactors = new float[instructions.Length];
 
         reliefCharges = ((reliefPointFactors.Length == 0) ? null : new float[instructions.Length]);
 
@@ -170,6 +173,7 @@ public sealed partial class SdfProgram {
                             shapeStepScales[index] = (1f / factor);
                             factor = 1f;
                         }
+                        candidateFactors[index] = factor;
                         accumulator = ComposeLipschitz(
                             blend: instruction.Blend,
                             candidate: factor,
