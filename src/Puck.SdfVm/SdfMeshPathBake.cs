@@ -3661,41 +3661,43 @@ public sealed partial class SdfMeshPathBake {
         _ = Interlocked.Add(location1: ref m_accounts.FineGap, value: (after.Gap - before.Gap));
     }
     // Contours a group's final lattice, then queues the first round of points its materials are sampled at
-    // (SdfMeshMaterialCut).
+    // (SdfMeshMaterialCut). The extraction is resumable work (SdfContourExtraction), run from resume points across the
+    // stage's units (Advance), the lattice unchanged meanwhile. The running stage owns the final lattice, which the group
+    // gives up under the gate with the next stage published, so the answer dispatcher selects that stage, and which that
+    // publication frees; a stage that throws or that the pool drops leaves it to the group's release.
     private void Contour(Group group, SdfSampledLattice lattice) {
-        // The running stage owns the final lattice, which the group gives up under the gate with the next stage published,
-        // so the answer dispatcher selects that stage, and which that publication frees; a stage that throws frees it
-        // itself, and its failure then ends the group.
         var final = group.Final;
-
-        try {
-            ContourFinal(final: final, group: group, lattice: lattice);
-        } catch {
-            final?.Dispose();
-            throw;
-        }
-    }
-    private void ContourFinal(Group group, FinalLattice? final, SdfSampledLattice lattice) {
 
         group.DiagnosticCell = lattice.ContourCell;
         group.RefinedCells = lattice.MeasuredCells;
         var diagnostic = (RefinementObserver is null) ? null : lattice.RefinementMap();
-        SdfContour? contour = null;
         var started = SdfMeshBakeReport.StageStart.Now();
         // What the contour holds past what the group held before it, against its estimate (ContourWorkspaceBytes), so the
-        // done line shows how well the contour's door sized it.
+        // done line shows how well the contour's door sized it: its peak across every unit it ran in.
         var crossings = lattice.CrossingEdgeCount;
         var estimate = lattice.ContourWorkspaceBytes;
 
         _ = group.Memory.TakeSpanPeaks();
         var before = group.Memory.Bytes;
+        var run = lattice.BeginContour(diagnostic: diagnostic, helpersIdle: PoolFork.Idle, products: group.ContourProducts);
+        var extraction = new Refusable(work: run);
 
-        try {
-            contour = lattice.Contour(helpersIdle: PoolFork.Idle, products: group.ContourProducts, diagnostic: diagnostic);
-            if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
-            SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
-        }
+        Advance(dropped: run.Dispose, work: extraction, then: () => {
+            SdfContour? contour = null;
+
+            if (extraction.Refusal is { } refusal) {
+                SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector);
+            } else {
+                contour = run.Take();
+                if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
+            }
+            run.Dispose();
+            Contoured(before: before, contour: contour, crossings: crossings, estimate: estimate, final: final, group: group, lattice: lattice, started: started);
+        });
+    }
+    // Ends a group's contour once its extraction has ended: accounts it, finds the vertices its field check measures and
+    // publishes the group's next step.
+    private void Contoured(Group group, FinalLattice? final, SdfSampledLattice lattice, SdfContour? contour, long before, int crossings, long estimate, SdfMeshBakeReport.StageStart started) {
         var span = group.Memory.TakeSpanPeaks();
 
         m_accounts.Contoured(crossings: crossings, estimate: estimate, held: (span.Held - before));
@@ -4009,8 +4011,8 @@ public sealed partial class SdfMeshPathBake {
         return (count, walks);
     }
     // A round's materials as the cut takes them: the decided points' with the sampled points' answers in their places.
-    private static ReadOnlySpan<int> RoundMaterials(Group group) {
-        if (group.PointDecided.Length == 0) { return group.PointMaterials.GetSpan(); }
+    private static ReadOnlyMemory<int> RoundMaterials(Group group) {
+        if (group.PointDecided.Length == 0) { return group.PointMaterials.Memory; }
 
         var decided = group.PointDecided.GetSpan();
         var sampled = group.PointMaterials.GetSpan();
@@ -4020,31 +4022,57 @@ public sealed partial class SdfMeshPathBake {
             if (decided[index] < 0) { decided[index] = sampled[next++]; }
         }
 
-        return decided;
+        return group.PointDecided.Memory;
     }
-    // Hands a round's materials to the group's cut, then queues its next round, or meshes the group once none is left.
+    // Hands a round's materials to the group's cut, then queues its next round, or meshes the group once none is left. The
+    // answer and the next round's points are resumable work (SdfMeshMaterialCut.Answering, Writing), run from resume
+    // points across the stage's units (Advance), the round's materials and points unchanged meanwhile.
     private void Advance(Group group) {
         var cut = group.Cut!;
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        cut.Answer(materials: RoundMaterials(group: group));
-        group.PointDecided.Resize(length: 0, clear: false, preserve: false);
+        Advance(work: cut.BeginAnswer(materials: RoundMaterials(group: group)), then: () => {
+            group.PointDecided.Resize(length: 0, clear: false, preserve: false);
 
-        var points = cut.Points(into: group.Points);
+            var writing = cut.BeginPoints(into: group.Points);
 
-        Account(group: group, since: started, stage: BakeStage.Cut);
-        StartRound(gate: BakeGate.Advance, group: group, points: points);
+            Advance(work: writing, then: () => {
+                Account(group: group, since: started, stage: BakeStage.Cut);
+                StartRound(gate: BakeGate.Advance, group: group, points: writing.Count);
+            });
+        });
     }
-    // Builds a group's mesh from its contour, cut along its material boundaries.
+    // Builds a group's mesh from its contour, cut along its material boundaries: resumable work
+    // (SdfMeshMaterialCut.Building) run from resume points across the stage's units (Advance), the cut kept until it ends.
     private void Build(Group group) {
-        SdfMesh? mesh = null;
         var started = SdfMeshBakeReport.StageStart.Now();
+        SdfMeshMaterialCut.Building building;
 
         try {
-            mesh = group.Cut!.Build(products: group.MeshProducts);
+            building = group.Cut!.BeginBuild(products: group.MeshProducts);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
+            Built(group: group, mesh: null, started: started);
+            return;
         }
+
+        var cut = new Refusable(work: building);
+
+        Advance(dropped: building.Dispose, work: cut, then: () => {
+            SdfMesh? mesh = null;
+
+            if (cut.Refusal is { } refusal) {
+                SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector);
+            } else {
+                mesh = building.Take();
+            }
+            building.Dispose();
+            Built(group: group, mesh: mesh, started: started);
+        });
+    }
+    // Ends a group's material cut once its build has ended: lets the contour and the cut go, skins the mesh, keeps its
+    // checkpoint and lands it from a resume point.
+    private void Built(Group group, SdfMesh? mesh, SdfMeshBakeReport.StageStart started) {
         Account(group: group, since: started, stage: BakeStage.Cut);
 
         var edges = group.Cut!.Edges;

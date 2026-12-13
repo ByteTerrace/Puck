@@ -151,6 +151,23 @@ public sealed partial class SdfMeshPathBake {
         then();
     }
 
+    // Resumable work whose argument and operation exceptions are the bake's refusals (a contour or a material cut the
+    // shape refuses), as the one-shot call's catch took them: the work ends at one, keeping its message, which the stage
+    // reports; any other exception fails the stage.
+    private sealed class Refusable(IResumableWork work) : IResumableWork {
+        // Why the work was refused, or null.
+        public string? Refusal { get; private set; }
+
+        public bool Advance(WorkBudget budget) {
+            try {
+                return work.Advance(budget: budget);
+            } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
+                Refusal = exception.Message;
+                return true;
+            }
+        }
+    }
+
     /// <summary>Submits one of the bake's jobs to its owner on the pool: an answer's readback
     /// (<see cref="SdfMeshBakeGpuWork"/>) or a group's stage. A bake retired, or a pool disposed, discards it instead
     /// (<see cref="BakeJob.Discard"/>), as the pool's settlement does a job submitted while it settles.</summary>
