@@ -479,12 +479,12 @@ public sealed class MeasureLawTests {
 
         // 1. Factor parsing: console setting shorthand, explicit CLI options, empty baseline, and refusals.
         var parsed = MeasureExperiment.ParseFactors(
-            ["views-rate=world.views-rate 1|world.views-rate 2", "shadows=--setting \"world.shadows low\"|--setting \"world.shadows high\"", "uncapped=|--uncapped"],
+            ["views-rate=world.views-rate 0 0|world.views-rate 0.1 1", "shadows=--setting \"world.shadows low\"|--setting \"world.shadows high\"", "uncapped=|--uncapped"],
             ["benchmark", "--route", "gallery-quick"],
             temporary.RootPath
         );
-        Assert.Equal(["--setting", "world.views-rate 1"], parsed[0].LowArguments);
-        Assert.Equal(["--setting", "world.views-rate 2"], parsed[0].HighArguments);
+        Assert.Equal(["--setting", "world.views-rate 0 0"], parsed[0].LowArguments);
+        Assert.Equal(["--setting", "world.views-rate 0.1 1"], parsed[0].HighArguments);
         Assert.Equal(["--setting", "world.shadows low"], parsed[1].LowArguments);
         Assert.Equal(["--setting", "world.shadows high"], parsed[1].HighArguments);
         Assert.Empty(parsed[2].LowArguments);
@@ -496,7 +496,7 @@ public sealed class MeasureLawTests {
 
         // 2. Full 2^2 factorial with 4 replicates where replicate #2 has one partial run (excluded whole -> 3 balanced blocks).
         ExperimentFactor[] factors = [
-            new("views-rate", ["--setting", "world.views-rate 1"], ["--setting", "world.views-rate 2"]),
+            new("views-rate", ["--setting", "world.views-rate 0 0"], ["--setting", "world.views-rate 0.1 1"]),
             new("shadows", ["--setting", "world.shadows low"], ["--setting", "world.shadows high"]),
         ];
         var request = new ExperimentRequest(
@@ -651,7 +651,7 @@ public sealed class MeasureLawTests {
             "--name", "render-knobs",
             "--world-artifact", Path.Combine(tree.Root, "build/Puck.World.dll"),
             "--input-tree", tree.Root,
-            "--factor", "views-rate=world.views-rate 1|world.views-rate 2",
+            "--factor", "views-rate=world.views-rate 0 0|world.views-rate 0.1 1",
             "--factor", "shadows=world.shadows low|world.shadows high",
             "--factor", "gi=world.gi off|world.gi on",
             "--fraction", "1",
@@ -665,8 +665,8 @@ public sealed class MeasureLawTests {
         var manifest = Directory.GetFiles(Path.Combine(tree.Root, ".claude/scratch/measure/experiments"), "experiment.json", SearchOption.AllDirectories).Single();
         var item = JsonSerializer.Deserialize<ExperimentRequest>(File.ReadAllText(manifest))!;
         Assert.Equal(3, item.Factors.Length);
-        Assert.Equal(["--setting", "world.views-rate 1"], item.Factors[0].LowArguments);
-        Assert.Equal(["--setting", "world.views-rate 2"], item.Factors[0].HighArguments);
+        Assert.Equal(["--setting", "world.views-rate 0 0"], item.Factors[0].LowArguments);
+        Assert.Equal(["--setting", "world.views-rate 0.1 1"], item.Factors[0].HighArguments);
 
         var bad = await CliProcess.RunAsync("dotnet", [typeof(MeasureCommand).Assembly.Location, "measure", "experiment", "request",
             "--name", "bad-res",

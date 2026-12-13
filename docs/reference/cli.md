@@ -3636,7 +3636,7 @@ puck measure experiment request --name 'render knobs' \
   --factor 'gi=world.gi off|world.gi on' \
   --fraction 1 \
   --figures gpu-passes \
-  --decides 'main effects of views-rate, shadows and gi across all GPU passes' \
+  --decides 'main effects of hold, shadows and gi across all GPU passes' \
   -- benchmark --route gallery-quick --backend directx
 puck measure experiment list
 puck measure experiment run --holder lead --window-seconds 1800 --repeats 3 --seed 1
