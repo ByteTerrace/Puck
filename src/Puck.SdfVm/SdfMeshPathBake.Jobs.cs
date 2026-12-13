@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Puck.Abstractions;
+using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions.Jobs;
 
 namespace Puck.Hosting.Jobs;
 

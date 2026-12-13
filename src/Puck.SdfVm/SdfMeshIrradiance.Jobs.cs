@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
@@ -24,7 +25,7 @@ public sealed partial class SdfMeshIrradiance {
     private JobPool Pool => (Jobs ?? OfflinePool.Value);
     // The fork of the volume's parallel parts at a class: the background worker's at Lighting, a lighting-converged frame's
     // drain at Frame.
-    private SdfFork ForkAt(JobClass jobClass) => new(Class: jobClass, Pool: Pool);
+    private ForkTarget ForkAt(JobClass jobClass) => new(Class: jobClass, Pool: Pool);
 
     // The volume's background jobs (VolumeJob, and its probe client's scene upload's cut): one owner at Lighting, which
     // ranks them in the volume's own order (VolumeJobOrder), and one channel the volume's own settle into, which the

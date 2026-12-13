@@ -828,7 +828,7 @@ public sealed partial class WorldDocument {
             }
         }
         if ((operation.Partitions > 0) &&
-            (Host.Jobs!.Fork(body: m_snapshotRows!, deadline: deadline, fork: ref operation.Fork, jobClass: Puck.Hosting.Jobs.JobClass.Tick, partitions: operation.Partitions) == WaitOutcome.DeadlinePassed)) {
+            (Host.Jobs!.Fork(body: m_snapshotRows!, deadline: deadline, fork: ref operation.Fork, jobClass: Puck.Abstractions.Jobs.JobClass.Tick, partitions: operation.Partitions) == WaitOutcome.DeadlinePassed)) {
             snapshot = default;
             return WaitOutcome.DeadlinePassed;
         }

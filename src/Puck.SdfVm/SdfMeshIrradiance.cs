@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
@@ -3247,7 +3248,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Works through the worker's list a batch at a time while the frames' budget grants it (Work). Answers whether the
     // worker leaves: it yields, or what is left waits for the next grant; false when the list is done or no longer stands,
     // so the worker lists again.
-    private bool WorkList(List<Candidate> candidates, SdfFork fork, in Snapshot snapshot) {
+    private bool WorkList(List<Candidate> candidates, ForkTarget fork, in Snapshot snapshot) {
         while (true) {
             Lighting lighting;
             int index;
@@ -3734,7 +3735,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // after exactly the calls begun before it (SdfMeshProbeGpuWork.Begin). So within a drain's pass a batch reads the
     // steps of the batches that had landed when it was begun, the same ones in every run.
     // With `seen`, the batch's end moves the relight cursor of the probes the views are owed (m_seenRelightCursor) past it.
-    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, SdfFork fork, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
+    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ForkTarget fork, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
         if (!ahead) { LandAhead(keep: 0); }
         // The words of blocks no reader can still reach go back to the pool before this batch rents its own.
         _ = m_blocks.Reclaim(release: static item => item.Reclaim());
@@ -3908,7 +3909,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Answers whether the batch's relight waits on the device for its landing (`ahead` granted and the batch traces
     // nothing); otherwise the batch has landed or been dropped.
-    private bool BatchHeld(BatchState batch, Lighting lighting, SdfFork fork, bool ahead) {
+    private bool BatchHeld(BatchState batch, Lighting lighting, ForkTarget fork, bool ahead) {
         var (candidates, first, count, pass) = (batch.Candidates!, batch.First, batch.Count, batch.Pass);
 
         if (batch.Results.Length < count) { batch.Results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)]; }
@@ -3940,7 +3941,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
         }
     }
-    private bool BatchTraced(BatchState batch, Lighting lighting, SdfFork fork, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
+    private bool BatchTraced(BatchState batch, Lighting lighting, ForkTarget fork, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
         var (candidates, first, count, pass, snapshot, results, hold) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Results, batch.Hold);
         var borrowed = (rentedHits is not null);
         var hits = batch.Hits = (traces ? new ProbeBlock(allocator: m_allocator, count: blockProbes, hits: rentedHits) : null);

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 
 namespace Puck.SdfVm;
@@ -23,7 +24,7 @@ public sealed partial class SdfMeshIrradiance {
     // The answer is the worker's placement scratch (PlacementScratch.Result), valid until its next batch: BatchTraced
     // reads it before it places another.
     private ProbeData[] PlaceBatch(List<Candidate> candidates, int first, int count, Layout layout, (int X, int Y, int Z)[] lows,
-        SdfMeshIrradianceScene scene, int geometry, ProbeBlock block, SdfFork fork, uint[] fresh) {
+        SdfMeshIrradianceScene scene, int geometry, ProbeBlock block, ForkTarget fork, uint[] fresh) {
         var scratch = (m_placement ??= new PlacementScratch());
 
         // Allocated before the first slot is taken: past the catch below nothing may fail, since the slots it frees would

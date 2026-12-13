@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using Puck.Abstractions;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 
 namespace Puck.Hosting.Jobs;
