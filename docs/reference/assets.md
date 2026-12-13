@@ -454,4 +454,4 @@ and XML API documentation through the shared packaging policy.
 
 - [API reference](../api/index.md)
 - [Engine overview](../overview.md)
-- [Contributing to Puck](../development/contributing.md)
+- [Contributing to Puck](../contributing.md)

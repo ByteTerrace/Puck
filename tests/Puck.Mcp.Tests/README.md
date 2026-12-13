@@ -15,4 +15,4 @@ dotnet test --project tests/Puck.Mcp.Tests/Puck.Mcp.Tests.csproj -c Release --fi
 
 ## Documentation
 
-📚 [Puck.Mcp](../../src/Puck.Mcp/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Mcp](../../src/Puck.Mcp/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

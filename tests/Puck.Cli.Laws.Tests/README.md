@@ -23,4 +23,4 @@ dotnet test --project tests/Puck.Cli.Laws.Tests/Puck.Cli.Laws.Tests.csproj -c Re
 
 ## Documentation
 
-📚 [Puck.Cli.Laws](../../src/Puck.Cli.Laws/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Laws](../../src/Puck.Cli.Laws/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

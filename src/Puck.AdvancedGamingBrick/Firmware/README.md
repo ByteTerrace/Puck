@@ -20,7 +20,7 @@ bitmap; branding is presentation, not cartridge admission or copy protection.
 The repository command is `puck firmware agb`. Runtime loads use the same counted
 `DerivedBytes` cache through `AgbFirmwareCompiler`, keyed by sources, deriving code
 and LLVM identity. A miss compiles the sources; missing `clang` or `ld.lld` is
-refused by name with the [machine setup](../../../docs/development/contributing.md#setting-up-a-machine) link.
+refused by name with the [machine setup](../../../docs/contributing.md#pinned-toolchains) link.
 Player publishing and `world prepare` prewarm the cache for toolchain-free players.
 The repository contains only the sources and notices.
 From the repository root with LLVM installed:
@@ -101,4 +101,4 @@ with independent expected values and explicit asset-gated skips.
 
 ## Documentation
 
-📚 [Machine emulation manual](../../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../../docs/development/contributing.md)
+📚 [Machine emulation manual](../../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../../docs/contributing.md)

@@ -318,7 +318,7 @@ no row of the session addresses the read at all (`found: false`).
   string | Promise<Response> | Promise<BootModule> | null | undefined`;
   returning `null`/`undefined` falls back to the default fetch. The studio
   uses this to feed content-hash-verified cached bytes instead of a network
-  fetch (see `docs/architecture/worlds.md`'s remote-worlds default).
+  fetch (see `docs/overview.md`'s remote-worlds default).
 - `options.runtimeConfig` &rarr; `DotnetHostBuilder.withConfig(config: MonoConfig)`,
   for a caller booting against a relocated `_framework` (an official-content
   CDN path rather than this payload's own).
@@ -565,4 +565,4 @@ folders, never part of the shipped payload.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

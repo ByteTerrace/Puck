@@ -41,4 +41,4 @@ proportion to volume, and each is a candidate for the same test:
 
 ---
 
-[Plans](README.md) · [Rendering](rendering.md) · [Iteration](iteration.md) · [Open items](open-items.md#bake-proportional-to-change)
+[Engine manual](../README.md) · [Rendering](rendering.md)

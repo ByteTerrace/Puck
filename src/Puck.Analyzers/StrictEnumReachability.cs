@@ -140,11 +140,12 @@ internal sealed class StrictEnumReachability {
                     b: "Condition",
                     StringComparison.Ordinal
                 )) {
-                    // JsonIgnoreCondition.Always == 0; any other named value (Never/WhenWritingDefault/WhenWritingNull)
-                    // still lets the member reach the wire under some condition, so it must still be walked.
+                    // JsonIgnoreCondition.Always == 1 (Never == 0); any other named value
+                    // (Never/WhenWritingDefault/WhenWritingNull) still lets the member reach the wire under some
+                    // condition, so it must still be walked.
                     return (
                         (namedArgument.Value.Value is int conditionValue) &&
-                        (conditionValue == 0)
+                        (conditionValue == 1)
                     );
                 }
             }

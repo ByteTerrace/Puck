@@ -236,4 +236,4 @@ it composes are described under [Automatic integer sequences](#automatic-integer
 
 ## Documentation
 
-📚 [Puck.Maths](../../../docs/reference/maths.md) · 🛠️ [Contributing to Puck](../../../docs/development/contributing.md)
+📚 [Puck.Maths](../../../docs/reference/maths.md) · 🛠️ [Contributing to Puck](../../../docs/contributing.md)

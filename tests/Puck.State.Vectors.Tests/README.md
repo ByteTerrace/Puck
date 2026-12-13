@@ -16,4 +16,4 @@ dotnet test tests/Puck.State.Vectors.Tests/Puck.State.Vectors.Tests.csproj -c Re
 
 ## Documentation
 
-📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

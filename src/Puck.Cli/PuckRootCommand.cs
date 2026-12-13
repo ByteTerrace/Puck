@@ -92,7 +92,6 @@ public static class PuckRootCommand {
             DeclarationsCommand.Create(),
             DepsCommand.Create(),
             DocsCommand.Create(),
-            EvalsCommand.Create(clock: clock),
             FirmwareCommand.Create(),
             FormatCommand.Create(),
             GateCommand.Create(clock: clock),

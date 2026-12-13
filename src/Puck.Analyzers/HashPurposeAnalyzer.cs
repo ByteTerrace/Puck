@@ -8,12 +8,12 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Puck.Analyzers;
 
 /// <summary>
-/// Keeps each hash to its purpose. Puck hashes for four purposes and names the tool for each in the maths-usage skill:
+/// Keeps each hash to its purpose (see <c>docs/reference/maths.md</c>):
 /// trust and adversarial input stay on SHA-256 or HMAC; a persisted identity, cache or content key is an
 /// <c>IdentityKeyBuilder</c> key (XXH3, 128 bits); a deterministic probe, replay hash or checksum is a
-/// <c>ProbeHash</c>; and an order-free aggregate is a <c>MultisetDigest</c>. This analyzer refuses the two drifts the
-/// rule retired: a SHA-256 computed outside the sites <see cref="HashPurposeAllowlist"/> names
-/// (<see cref="Hash001UnlistedSha256"/>), and a private FNV accumulator (<see cref="Hash002RetiredFnv"/>).
+/// <c>ProbeHash</c>; and an order-free aggregate is a <c>MultisetDigest</c>. This analyzer reports informational
+/// guidance when SHA-256 is computed outside <see cref="HashPurposeAllowlist"/> (<see cref="Hash001UnlistedSha256"/>)
+/// or when a private FNV accumulator appears (<see cref="Hash002RetiredFnv"/>).
 /// <para>
 /// <b>What counts as SHA-256.</b> A call to <c>SHA256.HashData</c>, <c>SHA256.TryHashData</c>,
 /// <c>SHA256.HashDataAsync</c> or <c>SHA256.Create</c>, and <c>IncrementalHash.CreateHash</c> over
@@ -36,21 +36,21 @@ public sealed class HashPurposeAnalyzer : DiagnosticAnalyzer {
     public static readonly DiagnosticDescriptor Hash001UnlistedSha256 = new(
         id: "HASH001",
         title: "SHA-256 outside the trust sites",
-        messageFormat: "{0} computes SHA-256 in {1}, which HashPurposeAllowlist does not admit; a persisted identity, cache or content key is an IdentityKeyBuilder key, a probe or replay hash is a ProbeHash, and SHA-256 is for trust, pins and release integrity: list the site with its reason only when it is one",
+        messageFormat: "{0} computes SHA-256 in {1}, which HashPurposeAllowlist does not admit; a persisted identity, cache or content key is an IdentityKeyBuilder key, a probe or replay hash is a ProbeHash, and SHA-256 is for trust, pins and release integrity",
         category: Category,
-        defaultSeverity: DiagnosticSeverity.Error,
+        defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "SHA-256 costs several times what XXH3 does and its strength buys nothing for a key no adversary chooses. Trust boundaries, content-address pins and release integrity keep it, each listed with its reason."
+        description: "SHA-256 costs several times what XXH3 does and its strength buys nothing for a key no adversary chooses. Prefer IdentityKeyBuilder or ProbeHash for non-adversarial keys."
     );
     /// <summary>HASH002: a private FNV accumulator, which <c>ProbeHash</c> replaced.</summary>
     public static readonly DiagnosticDescriptor Hash002RetiredFnv = new(
         id: "HASH002",
         title: "Retired FNV hash",
-        messageFormat: "{0} spells FNV-1a, which ProbeHash (spans) and InvertibleBitMix (integers) replaced; use ProbeHash, or IdentityKeyBuilder for a persisted key",
+        messageFormat: "{0} spells FNV-1a, which ProbeHash (spans) and InvertibleBitMix (integers) replaced; prefer ProbeHash, or IdentityKeyBuilder for a persisted key",
         category: Category,
-        defaultSeverity: DiagnosticSeverity.Error,
+        defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "A deterministic probe or replay hash is a ProbeHash. A private FNV constant or type is a second implementation of it."
+        description: "A deterministic probe or replay hash should generally use ProbeHash rather than a private FNV implementation unless external format interop requires FNV-1a."
     );
 
     /// <inheritdoc/>

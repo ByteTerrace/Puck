@@ -56,4 +56,4 @@ operational prerequisites.
 
 ## Documentation
 
-📚 [Puck.Cli](../../src/Puck.Cli/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Puck.Cli](../../src/Puck.Cli/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

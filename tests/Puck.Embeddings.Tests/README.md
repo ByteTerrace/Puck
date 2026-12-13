@@ -12,4 +12,4 @@ dotnet test --project tests/Puck.Embeddings.Tests/Puck.Embeddings.Tests.csproj -
 
 ## Documentation
 
-📚 [Puck.Embeddings](../../src/Puck.Embeddings/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Embeddings](../../src/Puck.Embeddings/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

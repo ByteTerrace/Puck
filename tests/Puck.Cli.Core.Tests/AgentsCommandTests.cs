@@ -53,7 +53,7 @@ public sealed class AgentsCommandTests : IDisposable {
         using var main = new GitScratchCheckout();
         var token = TestContext.Current.CancellationToken;
 
-        main.Write(name: ".claude/agents/scout.md", text: "scout\n");
+        main.Write(name: ".claude/skills/probe/SKILL.md", text: "probe\n");
         main.Write(name: "AGENTS.md", text: "rules\n");
         _ = main.Commit(message: "base");
         _ = main.Git("branch", "lane");
@@ -61,7 +61,7 @@ public sealed class AgentsCommandTests : IDisposable {
 
         Assert.Equal(expected: 0, actual: await AgentsCommand.ProvenanceAsync(cancellationToken: token, checkout: lane, projectRoot: main.Root));
         // An uncommitted agent edit in the working checkout differs from the project root and main checkout.
-        File.WriteAllText(path: Path.Combine(path1: lane, path2: ".claude/agents/scout.md"), contents: "changed\n");
+        File.WriteAllText(path: Path.Combine(path1: lane, path2: ".claude/skills/probe/SKILL.md"), contents: "changed\n");
         Assert.Equal(expected: 1, actual: await AgentsCommand.ProvenanceAsync(cancellationToken: token, checkout: lane, projectRoot: main.Root));
         // Committed on the lane's branch, it still differs until the main checkout fast-forwards to it.
         _ = CliGit.Run(lane, "add", "--all");

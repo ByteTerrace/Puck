@@ -15,4 +15,4 @@ dotnet test --project tests/Puck.Cli.Worktrees.Tests/Puck.Cli.Worktrees.Tests.cs
 
 ## Documentation
 
-📚 [Puck.Cli.Worktrees](../../src/Puck.Cli.Worktrees/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Worktrees](../../src/Puck.Cli.Worktrees/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

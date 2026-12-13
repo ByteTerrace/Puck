@@ -30,4 +30,4 @@ The official tree's root is now the debug world.
 
 ## Documentation
 
-📚 [Puck.Cli.Release](../../src/Puck.Cli.Release/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Release](../../src/Puck.Cli.Release/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

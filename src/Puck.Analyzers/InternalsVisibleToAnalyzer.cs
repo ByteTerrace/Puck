@@ -20,15 +20,15 @@ public sealed class InternalsVisibleToAnalyzer : DiagnosticAnalyzer {
     private const string AttributeName = "System.Runtime.CompilerServices.InternalsVisibleToAttribute";
     private const string Category = "Puck.Accessibility";
 
-    /// <summary>IVT001: an assembly grants its internals to another assembly.</summary>
+    /// <summary>IVT001: an assembly grants its internals to another non-test assembly.</summary>
     public static readonly DiagnosticDescriptor Ivt001InternalsVisibleTo = new(
         id: "IVT001",
         title: "InternalsVisibleTo grant",
-        messageFormat: "'{0}' grants its internals to '{1}'; InternalsVisibleTo is forbidden in Puck, tests included: make each member the other assembly needs public and delete the grant (the [assembly: InternalsVisibleTo] attribute or the csproj <InternalsVisibleTo> item)",
+        messageFormat: "'{0}' grants its internals to '{1}'; InternalsVisibleTo between production assemblies is forbidden in Puck (only '{0}.Tests' is allowed): expose a clean public contract instead and delete the grant",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "No Puck assembly grants another its internals, whether as an [assembly: InternalsVisibleTo] attribute or a csproj <InternalsVisibleTo> item, and a test assembly is no exception. A member another assembly needs is public; a member that looks wrong to make public is evidence about the design.",
+        description: "Production assemblies do not grant one another their internals. Only an assembly's own test project (<Assembly>.Tests) may be granted InternalsVisibleTo so packable public APIs stay clean.",
         customTags: WellKnownDiagnosticTags.CompilationEnd
     );
 
@@ -55,6 +55,16 @@ public sealed class InternalsVisibleToAnalyzer : DiagnosticAnalyzer {
             var friend = (((attribute.ConstructorArguments.Length != 0) && (attribute.ConstructorArguments[0].Value is string name))
                 ? name
                 : "?");
+            var friendSimpleName = friend.Split(separator: ',')[0].Trim();
+
+            if (string.Equals(
+                a: friendSimpleName,
+                b: (assembly.Name + ".Tests"),
+                comparisonType: StringComparison.Ordinal
+            )) {
+                continue;
+            }
+
             var location = (attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken: context.CancellationToken).GetLocation() ?? Location.None);
 
             context.ReportDiagnostic(diagnostic: Diagnostic.Create(

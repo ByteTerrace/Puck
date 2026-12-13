@@ -19,4 +19,4 @@ dotnet test tests/Puck.Assets.Tests/Puck.Assets.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Puck.Assets](../../src/Puck.Assets/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Assets](../../src/Puck.Assets/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

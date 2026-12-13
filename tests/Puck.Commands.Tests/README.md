@@ -57,4 +57,4 @@ Their deadlines are failure bounds, with cancellation shared by the producers.
 
 ## Documentation
 
-📚 [Commands and input](../../docs/reference/commands.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Commands and input](../../docs/reference/commands.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

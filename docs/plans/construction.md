@@ -3,7 +3,7 @@
 Players build and dig in a running world. They snap authored modules together
 on grids and sockets. They carve terrain away and fill it back in, and the
 world's look, its contact and its other players see every change. This is
-editor plan item E13 ([editor](editor.md)) grown into a feature of play. It
+editor plan item E13 (editor) grown into a feature of play. It
 starts soon because the way edits reach the bake, the renderer and contact
 shapes the performance and rendering work underway now (owner).
 
@@ -95,7 +95,7 @@ against the engine, and from the engine's own decisions.
 
 - **What an edit costs today, end to end.** An author edit currently rebuilds
   whole categories: one prototype change rebuilt the world's solids, add-ons,
-  population and input ([the wave](wave.md)). The first measurement is the
+  population and input (the wave). The first measurement is the
   stock path's time from edit to correct contact and to first correct
   presented frame, before any cache is built.
 - **Whether a cache pays.** The experiment's isolated benchmark compared
@@ -203,7 +203,7 @@ the commit that recorded this section.
    the authority, contact and undo, local and remote. The lab
    (`worlds/debug/labs/construction.puck`) and the stock path stand: sockets,
    attachments, strokes, clearance and the ghost are
-   [play's decision](../decisions/play.md#building-and-digging-in-play). Open:
+   play's decision. Open:
    measure edit to contact and edit to first correct frame, split by consumer,
    and rebuild the tool on aims.
 
@@ -221,7 +221,7 @@ the commit that recorded this section.
    - **Open.** The refused tint has not been seen in play. A cross-seat undo
      of the same creation is refused by the journal's row-conflict rule. A
      creation the rigid catalog cannot copy shows no ghost, which is
-     [the editor's placing follow-ups](editor.md#open-packages)'.
+     the editor's placing follow-ups'.
    - **The tool moves onto aims (the owner's ruling).** The C# tool answers the
      build tool's question (where what a seat holds would land, then place it as
      the seat's edit) by a path of its own: its choices live in presentation

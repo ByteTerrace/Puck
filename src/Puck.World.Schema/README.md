@@ -870,7 +870,7 @@ merges answered from a held image, strict parses, validations, rule
 compilations, neighbour resolutions, curve derivations, shape-program builds
 and asset loads, beside the `.puck` compiles and compile-cache answers
 `Puck.World.Transpiler` counts, and the compiled-world hits and chunk
-derivations a boot's [compiled world](../../docs/architecture/worlds.md#compiled-worlds)
+derivations a boot's [compiled world](../../docs/overview.md)
 (`CompiledWorld`, `CompiledWorldCache`, `CompiledWorldChunks`) counts. The
 compile-cache, compiled-world and physical asset-read/preparation counts depend
 on held products, so they are pacing-class; the remaining kinds follow their
@@ -950,7 +950,7 @@ over the entire composed candidate document—at boot, on every live mutation,
 and on a whole-document swap—so builders and mutation appliers never repeat
 semantic checks. The add-a-field procedure (model, validator, serializer
 registration, verify by running) is in
-[`docs/development/contributing.md`](../../docs/development/contributing.md).
+[`docs/contributing.md`](../../docs/contributing.md).
 
 **Serialization** (`WorldDefinitionSerialization.cs`): `WorldJsonContext` is a
 System.Text.Json source-generated context—camelCase member names, enums by
@@ -1935,7 +1935,7 @@ identical binding grammar, which may also be keyed on a clock (a scalar's key
 may hold keys of its own on another clock, so one value follows several clocks
 as a table: `{ clock: altitude, keys [{ at: 0, value: dayFloor }, { at: 2250,
 value: 11 }] }` with `dayFloor` keyed on the day, see
-[the decision](../../docs/decisions/state-and-language.md#a-value-follows-its-clocks-by-nesting-keys); an accepted
+the decision; an accepted
 `#RRGGBBAA` alpha is ignored; the render path is opaque), resolved at emit by
 `WorldEnvironmentResolve` against the routed definition with no re-bake, so a cell write recolors the
 sky on the next frame. Identity, profile, and `seatDefaults` neutral colors
@@ -2114,7 +2114,7 @@ without the groups that bind a `rewindGroup`'s price, and search planning takes 
 sheet its caller already measured.
 The report identifies both the model and its evidence digest. Reference costs
 remain unresolved while calibration is incomplete; heuristic work units never
-certify a cycle deadline. See [abstract-machine costing](../../docs/decisions/state-and-language.md#costing).
+certify a cycle deadline. See abstract-machine costing.
 
 `WorldRules.cs` holds the optional `rules` section. A `WorldRule` is
 `Puck.State`'s `Rule` (`Name, Gate, Effects, Mode, ForEach, Bindings`) plus the
@@ -2675,7 +2675,7 @@ one unit before the commit, a refusal there rewinds the firing, and the unit
 installs after the commit as one mutation (a `Batch` when there are several). A
 cue, pose, body motion, or `save` is delivered after the commit instead; a
 delivery that refuses is one counted refusal that undoes nothing. The
-[state and language decisions](../../docs/decisions/state-and-language.md) (D4)
+state and language decisions (D4)
 record why.
 
 An explicit `transaction` is a savepoint inside the firing, with an optional
@@ -2754,7 +2754,7 @@ first, ties by the lower body index—so the limit bounds the evaluations and ad
 the selection it makes, and never removes a distance test.
 `world.budget.rules --why <interaction>` prints those terms.
 
-The [portable costing brief](../../docs/decisions/state-and-language.md#costing)
+The portable costing brief
 defines the proposed replacement. Its cycle schedule remains uncalibrated.
 `WorldCostReport` exposes heuristic totals separately and reports unresolved
 cycle bounds, including search work; it cannot yet certify an abstract
@@ -3296,7 +3296,7 @@ that conservative neighboring-voxel clearance proof bounded.
 A domain's extent is authored (`origin`, `width`, `depth`, and a surface's
 `probeUp`/`probeDown` or a volume's `layers`) or named: `region` names a static
 placement whose box region is the domain, so a place and the ground its walkers
-route over are one box ([decision](../../docs/decisions/state-and-language.md#one-region-written-once)).
+route over are one box.
 The region's floor plan grown by `margin` on every side gives the corner and
 the cell counts, a surface searches its ground over the region's height (the
 baseline at its centre, the band its half height above and below), and a
@@ -3556,7 +3556,7 @@ for each state clock a carried value keys on, an anchored clock holding a
 anchor that stands ahead of the authority's tick (a history seek or a restored
 checkpoint moved the authority back past it) and carrying what a fresh recipient
 would be sent, and `WorldProjectionHold` is the receiving half. The
-[worlds manual](../../docs/architecture/worlds.md#observation-and-display) states
+[worlds manual](../../docs/overview.md) states
 the anchor rule.
 
 `WorldCounterpartAttestation` is a neighbour's statement of its seam edges plus
@@ -3607,4 +3607,4 @@ for the recipes.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

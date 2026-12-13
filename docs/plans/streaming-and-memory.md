@@ -1,6 +1,6 @@
 # Streaming and memory
 
-Residency and memory accounting operate as one system under `MemoryAccount`, `GpuDeviceMemoryWork`, `SdfMeshDemand` and `SdfMeshTier` (`WorldPlacementStamper.SourceTilesOf`). Settled rules live in [residency decisions](../decisions/residency.md).
+Residency and memory accounting operate as one system under `MemoryAccount`, `GpuDeviceMemoryWork`, `SdfMeshDemand` and `SdfMeshTier` (`WorldPlacementStamper.SourceTilesOf`). Settled rules live in residency decisions.
 
 ## How the bars are read
 
@@ -15,7 +15,7 @@ clocks. So:
   change and its cost are judged together, like with like.
 - **The frame bar is the worst frame.** Performance is judged by the slowest
   frame at the highest quality, with counted work beside it
-  ([the pipeline foundation](../decisions/rendering.md#the-pipeline-foundation)):
+  (the pipeline foundation):
   every frame under the device's bar at `world.quality high`. An average, a
   median or a percentile is a diagnostic and never qualifies a device, and
   counted work explains a change without standing in for the timing. A window
@@ -72,7 +72,7 @@ clocks. So:
 
 The campaign is accepted by walking through the debug world's crossings and
 finding nothing. The owner's ruling
-([residency](../decisions/residency.md#the-owners-rulings-on-look-and-policy)):
+(residency):
 a seam is whatever breaks immersion for the player in normal play conditions,
 and a crossing is seamless when nothing a player sees, hears or feels in the
 controls gives it away: "no hitch, pause, correction, camera jump, dropped
@@ -106,10 +106,10 @@ Each is walked at three speeds: walking, running, and the fastest travel the
 standard package authors (the dash and free flight; the lift rides at its
 authored speed and is entered at each). A frameless threshold between worlds
 joins the walk when the standard package has its `threshold` template
-([debug world content](open-items.md#debug-world-content)).
+(debug world content).
 
 **Normal play conditions**, as the owner confirmed the reading
-([residency](../decisions/residency.md#the-owners-rulings-on-look-and-policy)):
+(residency):
 a fresh process on a bar device, on each backend the device
 ships, with the mesh store as a player's build ships it (prewarmed), taking
 the first crossing after boot and then the return. The window is display-paced
@@ -139,7 +139,7 @@ A pass proves the walked route under the walked conditions. It does not prove
 arbitrary travel into content the machine cannot obtain in time: a first visit
 to a world whose source must still be fetched has no unconditional guarantee,
 its miss is counted, and its door still opens on simulation terms
-([a door never waits](../decisions/residency.md#a-door-never-waits-for-loading)).
+(a door never waits).
 Ordinary reachable crossings are closed by fixing throughput, prediction and
 continuity at their cause, never by holding a door or by calling haze seamless.
 
@@ -178,21 +178,21 @@ walk all the same.
 
 | The player perceives | Closed here by | Left to |
 |---|---|---|
-| A late or missing surface; a silhouette changing from floor to detail; a thin wall or a sign vanishing | Floors first and admissible (step 5), staging by demand (4), the observed and speculative classes (8), the lead and areas (10) | Rows that keep their place across a hand-over: [arrival proportional to change](arrival-proportional.md) |
+| A late or missing surface; a silhouette changing from floor to detail; a thin wall or a sign vanishing | Floors first and admissible (step 5), staging by demand (4), the observed and speculative classes (8), the lead and areas (10) | Rows that keep their place across a hand-over: arrival proportional to change |
 | A painting's fallback or a held image turning into the place; haze standing nearer than authored | Steps 3 and 5 count each; prediction (10) is what makes zero reachable | Nothing: it is this plan's |
-| A crack or a line where terrain tiles of different detail meet | [The seam rule](#the-source-tile-and-its-seam-rule) (10) | Tile size and relief: [the terrain pass](terrain-pass.md). A parent drawn in place of its children: [virtual geometry](virtual-geometry.md) |
-| A stall from an upload, a copy, a clear or a relocation | One background budget in bytes and time (3), backing that grows without a copy (7), relocation within the device (5) | A view node's first submission after a reconfiguration blocking on Vulkan: [GPU robustness](open-items.md#vulkan-regressions-and-gpu-robustness) |
+| A crack or a line where terrain tiles of different detail meet | [The seam rule](#the-source-tile-and-its-seam-rule) (10) | Tile size and relief: the terrain pass. A parent drawn in place of its children: virtual geometry |
+| A stall from an upload, a copy, a clear or a relocation | One background budget in bytes and time (3), backing that grows without a copy (7), relocation within the device (5) | A view node's first submission after a reconfiguration blocking on Vulkan: GPU robustness |
 | Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](engine-job-system.md#the-scheduler)'s J1 |
 | A collection pause as an arrival allocates | Managed churn (11), CPU copies (6) | The allocation list in [the job system plan](engine-job-system.md#defects-beside-the-build) |
-| A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: [iteration's boot](iteration.md#6-boot) |
-| A frame-thread hitch from rebuilding the draw list, claims or tables on an arrival or a portal straddle | Nothing | [Arrival proportional to change](arrival-proportional.md) and the [visibility plan](visibility.md)'s instance split |
-| A light leak, black or popping indirect light, a relight wave, a missing offscreen caster | Lighting ready before first sight, a trace tier apart from view tiers, support kept though offscreen (9) | What the light computes: [illumination](illumination.md) and [lighting and GI](open-items.md#lighting-and-gi); the cold shaft's difference between backends: [GPU robustness](open-items.md#vulkan-regressions-and-gpu-robustness) |
-| An exposure, sky, atmosphere or tone snap at the gate | Nothing; a window already shows unexposed luminance its viewer exposes | Exposure blended at a seam: [rendering's colour conversion remainder](rendering.md#open-packages); continuous exposure and the frame handoff: [the valley and the moons](valley-and-moons.md). An authored change is judged against what was authored |
-| A stale temporal image, a ghost, a change of scale, camera or up at the handoff | Nothing | [The valley and the moons](valley-and-moons.md)'s approach and handoff; row generations in [arrival proportional to change](arrival-proportional.md) |
-| A reserve or commit delay, a body absent or doubled, a snapshot gap, a correction | Nothing: presentation demand stays out of authority | [Seams](../decisions/worlds-and-federation.md#seams) and [transfers](open-items.md#transfers-federation-and-server) |
-| Held movement stopping, a tap or hold edge repeating, focus or target changing | Nothing. A crossing between authorities resets input holds and edges today (`WorldTransferActionContinuity`) | [Transfers](open-items.md#transfers-federation-and-server), through the seat's existing command path, never a second input route |
-| Music, ambience or a voice restarting; a mute gap; the listener jumping | Nothing. An emitter whose identity changes re-enters from silence (`WorldAudioDirector`) | [Transfers](open-items.md#transfers-federation-and-server), with the [audio reference](../reference/audio.md) as the mixer's contract |
-| A first visit waiting on definitions, assets or keys; a peer that cannot supply a floor | A local miss is derived again and counted | Obtaining and pinning a source: [the MMO foundations](../decisions/mmo-foundations/synthesis.md) and [hub and saves](hub-and-saves.md) |
+| A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: iteration's boot |
+| A frame-thread hitch from rebuilding the draw list, claims or tables on an arrival or a portal straddle | Nothing | Arrival proportional to change and the visibility plan's instance split |
+| A light leak, black or popping indirect light, a relight wave, a missing offscreen caster | Lighting ready before first sight, a trace tier apart from view tiers, support kept though offscreen (9) | What the light computes: illumination and lighting and GI; the cold shaft's difference between backends: GPU robustness |
+| An exposure, sky, atmosphere or tone snap at the gate | Nothing; a window already shows unexposed luminance its viewer exposes | Exposure blended at a seam: [rendering's colour conversion remainder](rendering.md#open-packages); continuous exposure and the frame handoff: the valley and the moons. An authored change is judged against what was authored |
+| A stale temporal image, a ghost, a change of scale, camera or up at the handoff | Nothing | The valley and the moons's approach and handoff; row generations in arrival proportional to change |
+| A reserve or commit delay, a body absent or doubled, a snapshot gap, a correction | Nothing: presentation demand stays out of authority | Seams and transfers |
+| Held movement stopping, a tap or hold edge repeating, focus or target changing | Nothing. A crossing between authorities resets input holds and edges today (`WorldTransferActionContinuity`) | Transfers, through the seat's existing command path, never a second input route |
+| Music, ambience or a voice restarting; a mute gap; the listener jumping | Nothing. An emitter whose identity changes re-enters from silence (`WorldAudioDirector`) | Transfers, with the [audio reference](../reference/audio.md) as the mixer's contract |
+| A first visit waiting on definitions, assets or keys; a peer that cannot supply a floor | A local miss is derived again and counted | Obtaining and pinning a source: the MMO foundations and hub and saves |
 | An eviction and re-request loop, paging, or the handheld competing with its own shell for memory | Admission before allocation (3), physical release (7, 5), re-admission held off (8), the Deck's readings | Nothing: it is this plan's |
 
 ## The decisions
@@ -204,7 +204,7 @@ page read; **[reading]** a measurement whose numbers are in a landing commit;
 **[inference]** this page's reasoning. The settled decisions on one account
 with pools by physical memory, the readings and their refresh, and admission
 before allocation live in
-[the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool);
+the residency decision;
 what remains open of them is the Deck's real numbers and whether one margin
 (a tenth of a segment's budget, `MemoryAccount.SpendLimitOf`) fits both
 backends ([open questions](#open-questions)).
@@ -244,7 +244,7 @@ fraction nobody granted.
 4. **Support.** Detail a view does not see and the picture still needs: the
    demanded tier within the interaction reach, since picking reads the GPU,
    and shadow casters and light blockers within their support regions
-   ([residency is broader than visibility](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)).
+   (residency is broader than visibility).
 5. **Elastic detail.** One reservation for mesh detail, the lighting's finer
    levels and their trace scene across every residency: what the limit leaves
    after the classes above and the measured rows.
@@ -278,7 +278,7 @@ in every world it sees, which is the fair split and needs no tuning.
 
 Admission before allocation and the finishing reserve that keeps authoring
 moving are settled in
-[the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool).
+the residency decision.
 Still open of this decision: the workspace class as one reservation sized by
 the landing rate ([step 3](#step-3-one-reservation)), the speculative class
 outside the sum (decision 7), and option C's shared mesh
@@ -456,12 +456,12 @@ staging and capture to demand in this order:
    the withdrawal reset, `WorldScreenBinder.ContentAccess`); what
    remains, a narrowing inside "disclosed" and results keyed by what each
    viewer was delivered, is in
-   [the disclosure plan](disclosure.md#presentation-and-derived-product-disclosure).
+   the disclosure plan.
 10. **Optional: let a shown view stand without capturing.** Only if the
     [produce breakdown](engine-job-system.md#frame-thread-measurements-owed)
     shows capturing unchanged visible residencies remains a real cost, let a
     view stand on client change records
-    ([the presentation view](runtime-and-delivery.md#the-presentation-view)).
+    (the presentation view).
     Keep all non-packed refusals (sampled images that moved, pending picks,
     render scale, binding changes, sharpness, image history, runtime freshness,
     convergence and allocation) outside the shortcut: none of them is a packed
@@ -489,7 +489,7 @@ staging and capture to demand in this order:
     - *Nothing enforces that a new input gets a record.* A constructor that
       takes today's records does not make a future reader of a new input add
       one. The audit is the only check, so the shortcut stays under adversarial
-      review ([hazards](../development/hazards.md#silent-invariants)).
+      review ([hazards](../contributing.md)).
 
     The shortcut is a second answer to a question the packed hash answers
     today, and a view that wrongly stands also lowers the capture count the
@@ -559,7 +559,7 @@ reduced mode. After consumer minimums and pixel-share demand are in place:
    window's existing extent steps or give them a band so views do not flip at
    the edge; if a full memory pool refuses the replacement, keep the existing
    graph and quality. Now that the probes answer per pixel where no cascade
-   covers a point ([illumination](illumination.md#open-build-steps)),
+   covers a point (illumination),
    add smooth transitions across the thresholds.
 3. **Let still feeds stand.** Diagnose why a named still feed renders today
    despite `RenderGraphRuntime.CollectUnchanged`, fix that cause and count
@@ -601,7 +601,7 @@ Options not taken for nested views: stencil portals, planar reflections and
 layered multi-view rendering, which add a second mechanism for nesting views
 (the frame graph keeps views as instances: "Layered views return only if the
 counts call for them",
-[register](../decisions/rendering.md#the-frame-graph-and-nesting)).
+register).
 
 **Closes.** The hidden arrival render; frame-thread capture scaling with held
 residencies; `unbound` pumps; `world.wait residency` settling while unseen
@@ -628,7 +628,7 @@ fallback counts.
 
 **The question.** What leaves under pressure, and what a viewer sees in its
 place. The owner's ruling is in
-[the residency decision](../decisions/residency.md#the-owners-rulings-on-look-and-policy):
+the residency decision:
 a group that has not landed, or was evicted, "shows its coarsest level, which
 stays resident within the far distance; where no level is resident it reads as
 distance haze in the world's sky colour, never a hole."
@@ -690,7 +690,7 @@ option C is not built. Under it:
   inside a group that still meshes is lost at that rung, at the distance where
   the cell is under half a pixel. The remedy is the outward offset the field
   levels experiment aimed its contours with
-  ([the field-levels ruling](../decisions/rendering.md#a-levels-error-is-measured-against-the-field-in-world-units),
+  (the field-levels ruling,
   `SdfMeshPathBake.ContourLevel`), applied only past the floor: a lattice
   that contours the field dilated by half its cell's diagonal cannot step over
   a part. It is the next step of this decision and is judged on a presented
@@ -740,7 +740,7 @@ Floor-first ordering and prediction keep that case out of play.
 coarsens every group uniformly by `SdfMeshTier.Biased`. Measure whether
 coarsening first where a byte removes the least visible error outperforms
 uniform bias once per-tier triangle and byte counters exist
-([virtual geometry's step 1](virtual-geometry.md#one-error-budget-along-one-chain)); uniform bias
+(virtual geometry's step 1); uniform bias
 is fair to every group by design, which is what the alternative must beat. An
 option held as an experiment: a drawn floor or parent reports, over step 8's
 observation channel, that a finer tier would have been used, beside the CPU's
@@ -981,8 +981,8 @@ no device is hardware-qualified ([step 7](#step-7-the-backing)).
 ### The source tile and its seam rule
 
 Terrain is the group too large to have one tier. This plan owns its unit and
-the rule where two units meet; [the terrain pass](terrain-pass.md) owns what a
-tile is made of, and [the valley](valley-and-moons.md) is the place that
+the rule where two units meet; the terrain pass owns what a
+tile is made of, and the valley is the place that
 proves it.
 
 **The unit is a source tile, and a tile is an ordinary group.** A terrain
@@ -1030,7 +1030,7 @@ is the skirt, turned inward along the field instead of hung below an edge.
 
 A parent drawn in place of its children is a different contract, replacement
 of a whole by a coarser whole, and stays with
-[virtual geometry](virtual-geometry.md). If the overlap shows on the rim check,
+virtual geometry. If the overlap shows on the rim check,
 the fixed-spacing border is the alternative to try.
 
 ### Decision 9: lighting reads the same demand, and pays on demand
@@ -1136,7 +1136,7 @@ whose screens and portals show the worlds around it.
 The ruling, the content-keyed stores and their doors, and the audience overlay
 that lets a window of the presented world draw from the one residency that
 holds it live in
-[the residency decision](../decisions/residency.md#a-world-is-resident-once-and-an-instance-is-an-overlay-on-it).
+the residency decision.
 
 **Next steps, each with its check.**
 
@@ -1212,12 +1212,12 @@ server is a world.
   lies in world coordinates **[external: EVE download on demand]**. Mapped
   demand already carries that; authored areas add the edges a window does not
   show, and a door's opening is a deadline, never a wait
-  ([a door never waits](../decisions/residency.md#a-door-never-waits-for-loading)).
+  (a door never waits).
 
 The debug world's painting wing and its garden at a crowd's count are today's
 workloads for these readings. Neither is a hub of large worlds or a crowd of
 distinct looks, and scale evidence needs both as places
-([debug world content](open-items.md#debug-world-content)).
+(debug world content).
 
 ## The build order
 
@@ -1227,9 +1227,9 @@ step 10): the valley's north-west wall cannot reach the 1.56 m spacing its
 relief declares inside one lattice's fine-sample budget
 (`SdfSampledLattice.MaxFineSamples`), and splitting the sector across lattices
 is the fix at the cause, not a larger budget (the terrain pass's report on
-[what the bake needs](terrain-pass.md#what-the-bake-needs)). The
+what the bake needs). The
 source-tile core stands (`WorldPlacementStamper.SourceTilesOf`;
-[the terrain pass's step 2](terrain-pass.md#open-order-of-work) names what
+the terrain pass's step 2 names what
 remains) and needs nothing below. The second is the floor (step 5), which is
 unblocked.
 
@@ -1244,10 +1244,10 @@ player channel's build. A windowed reading is a verification request to the
 lead; a lane's own finish line is the build and a headless run. Evidence goes
 in the landing commit.
 
-The campaign's research reports ([Puck today](streaming-and-memory/puck-today.md),
-[device budgets](streaming-and-memory/device-budgets.md),
-[GPU streaming](streaming-and-memory/gpu-streaming.md) and
-[MMO streaming](streaming-and-memory/mmo-streaming.md)) number steps by the
+The campaign's research reports (Puck today,
+device budgets,
+GPU streaming and
+MMO streaming) number steps by the
 campaign outline as it stood when the round ran: 2 one byte authority, 3
 attribution, 4 duplicate-copy removal, 5 priority eviction, 6 mapped portal
 demand, 7 shared lighting demand, 8 areas, terrain and moons, 9 managed churn.
@@ -1256,14 +1256,14 @@ in that order.
 
 **Why the floor leads the rest.** Nothing stands in for a distant shape, and a
 shape not yet landed or evicted can leave a hole
-([engine gap 3](open-items.md#the-engine-gaps)).
+(engine gap 3).
 The RTX 2060 machine shows it on the smallest bar device: with half a
 gigabyte of elastic room the region refused hundreds of meshes even warm, and
 a refused group that keeps
 no floor shows a hole until step 5 lands. Step 5 needs only step 3 and claims relief only after
 step 7, so it lands ahead of steps 4 and 7. The selection counters
 (`SdfWorldTables.ObserveSelectionMarks`) size a floor, and the other half of gap 3,
-the distant shadow map, is [the terrain pass](terrain-pass.md#open-order-of-work)'s.
+the distant shadow map, is the terrain pass's.
 
 Steps 0, 1 and 2 change no behaviour and run beside any other lane. Step 3 is
 the first that can change a picture, and step 5 the first that changes what a
@@ -1283,14 +1283,14 @@ executor it finds.
 | [7. Backing and compaction](#step-7-the-backing) | Qualify sparse mapped regions on hardware (D3D12 and Vulkan), add page-only credit, placement policy and physical compaction so memory returns to the OS/driver without buffer replacement | Step 3; GPU leg |
 | [6. CPU copies](#step-6-cpu-copies) | Evictable CPU mesh library/document copies widened through `SdfMesh.Hold`, and static draw rows freed once lighting stops tracing fine meshes | Steps 2, 5, 9 |
 | [8. Observed use](#step-8-observed-use) | Feed `SdfMeshOcclusion` visibility back to `SdfMeshPathBake.Retier` so unseen groups release fine tiers before visible detail coarsens | Step 5 |
-| [9. Lighting on the same demand](#step-9-lighting-on-the-same-demand) | Make lighting its own demand class sized by probe spacing ([illumination](illumination.md#after-the-gpu-trace)) so view tier swaps stop rebuilding the trace scene | Steps 3, 5 |
+| [9. Lighting on the same demand](#step-9-lighting-on-the-same-demand) | Make lighting its own demand class sized by probe spacing (illumination) so view tier swaps stop rebuilding the trace scene | Steps 3, 5 |
 | [10. Areas, tiles, then the moons](#step-10-areas-tiles-then-the-moons) | Authored residency areas, velocity-led lookahead demand and demand cancellation, complete terrain source tiles with seam checks, and routed moon residency | Steps 5, 8 |
 | [11. Managed churn](#step-11-managed-churn) | Cut remaining per-frame and bake/arrival managed allocations identified by `gc-verbose` and `puck host allocations` traces on both 4070 and 2060 | Independent |
 
 ### Step 3: one reservation
 
 The reservation's invariants and what enforces each live in
-[the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool).
+the residency decision.
 One guarantee stops short in a way the step still owns: every residency's
 region shares one account entry, so a region holding more than its own peak
 hides as much of another's promise (the per-region payer is
@@ -1797,7 +1797,7 @@ destinations and the retirement timeline live in
 [the handbook](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing)),
 and no row is qualified on hardware yet. The reviewer checks the state machine
 before each remaining piece, and the implementation gets the GPU-lifetime review
-that [the hazards](../development/hazards.md#silent-invariants) requires.
+that [the hazards](../contributing.md) requires.
 
 | Invariant | One enforcing place | Where the guarantee stops |
 |---|---|---|
@@ -2128,7 +2128,7 @@ that closes it.
 - [high] **Large derived products in owned storage.** The RTX 2060 held about
   twice its 6 GiB host bar over the route, and the 4070 more than 20 GiB of
   private bytes, both before later cuts; the head is unread (the memory
-  reading in [the verification debts](open-items.md#verification-debts),
+  reading in the verification debts,
   item 2). Trimming tenants one at a time has not met the bar. The
   replacement is [the job system](engine-job-system.md)'s one byte-accounting
   owner: large derived products (program words, mesh workspace, lattices,
@@ -2275,4 +2275,4 @@ than the authored far distance.
 
 ---
 
-[Plans](README.md) · [Virtual geometry](virtual-geometry.md) · [Residency decisions](../decisions/residency.md) · [Open items](open-items.md)
+[Engine manual](../README.md)

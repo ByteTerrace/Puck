@@ -6,9 +6,9 @@ namespace Puck.Cli;
 /// <summary>Connects native agent discovery to the checkout's shared skills, and checks which checkout a session's
 /// agent configuration comes from.</summary>
 public static class AgentsCommand {
-    /// <summary>The paths an agent session's configuration is read from: agent definitions, skills, hooks, harness
-    /// settings and the rules file.</summary>
-    public static IReadOnlyList<string> ConfigurationPaths { get; } = [".claude/agents", ".claude/skills", ".claude/hooks", ".claude/settings.json", "AGENTS.md"];
+    /// <summary>The paths an agent session's configuration is read from across Claude Code, Codex and Antigravity:
+    /// skills, harness settings and the root rules file.</summary>
+    public static IReadOnlyList<string> ConfigurationPaths { get; } = [".claude/skills", ".claude/settings.json", ".codex/config.toml", ".codex/rules", ".agents/skills.json", "AGENTS.md"];
 
     /// <summary>One checkout the provenance check reads.</summary>
     /// <param name="Roles">What the checkout is to the session: the checkout it works in, the project root its harness
@@ -29,15 +29,14 @@ public static class AgentsCommand {
 
         provenance.Detail(detail: """
             Use: puck agents provenance [--checkout <dir>] [--project-root <dir>]
-            Reads .claude/agents, .claude/skills, .claude/hooks, .claude/settings.json and AGENTS.md
-            in three checkouts: the one the session works in (expected), the project root Claude
-            Code loads agents, skills and hooks from (--project-root), and the main checkout
-            (the parent of git's common directory, which puck-mcp and ancestor walks reach). Each
-            path's key is computed now from git's committed entry and the bytes of every changed or
-            untracked file under it; nothing is recorded. Prints each checkout with its branch and
-            exits 0 when all agree, 1 naming the paths, checkouts and branches that differ, 2 when a
-            checkout cannot be read. The SessionStart hook runs it on startup, resume and compact,
-            and the lead runs it before dispatching lanes.
+            Reads .claude/skills, .claude/settings.json, .codex/config.toml, .codex/rules,
+            .agents/skills.json and AGENTS.md in up to three checkouts: the one the session
+            works in (expected), the project root a harness loads configuration from
+            (--project-root), and the main checkout (the parent of git's common directory).
+            Each path's key is computed now from git's committed entry and the bytes of every
+            changed or untracked file under it; nothing is recorded. Prints each checkout with
+            its branch and exits 0 when all agree, 1 naming the paths, checkouts and branches
+            that differ, 2 when a checkout cannot be read.
             """);
         link.SetAction(action: async (parse, cancellationToken) => await LinkAsync(root: RepositoryPaths.RequireRoot(), check: parse.GetValue(option: check), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false));
         provenance.SetAction(action: async (parse, cancellationToken) => await ProvenanceAsync(
@@ -125,7 +124,7 @@ public static class AgentsCommand {
             return CliExit.Success;
         }
         foreach (var mismatch in mismatches) { Console.WriteLine(value: $"{Verb}: MISMATCH: {mismatch}"); }
-        Console.WriteLine(value: $"{Verb}: Claude Code loads agents, skills and hooks from the project root, and puck-mcp and ancestor walks reach the main checkout, so lanes run that configuration, not the working checkout's. Fast-forward the main checkout to the integration branch, or start the session from the integration checkout, and dispatch no lane until this check passes.");
+        Console.WriteLine(value: $"{Verb}: the compared checkouts hold different agent configuration; align the branches or restart the session from the expected checkout.");
         return CliExit.Failed;
     }
     /// <summary>Creates or checks the one skill-directory link without replacing existing content.</summary>

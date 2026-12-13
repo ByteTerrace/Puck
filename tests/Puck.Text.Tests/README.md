@@ -42,4 +42,4 @@ dotnet test tests/Puck.Text.Tests/Puck.Text.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Puck.Text](../../src/Puck.Text/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Text](../../src/Puck.Text/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

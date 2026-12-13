@@ -74,7 +74,7 @@ provider-neutral `IWorldHostRetirementObserver` contract. It ignores temporary
 freezes, never acknowledges events on behalf of other processes, and propagates
 retirement failures. No metadata access occurs unless this observer is selected.
 The [silo lifecycle](../Puck.World.Silo/README.md#hosted-test-world) owns drain behavior;
-[deployment](../../docs/development/ci.md) owns VMSS policy and Spot qualification.
+[deployment](../../docs/contributing.md) owns VMSS policy and Spot qualification.
 
 `AzureApplicationHealth` formats the v2 Application Health extension's rich
 health JSON. The silo serves it at `/livez/azure` with HTTP 200 for both
@@ -84,7 +84,7 @@ See the [Azure health extension contract](https://learn.microsoft.com/en-us/azur
 
 `azure.api-users` (`EntraSignIn`) is the sign-in a host's issuer checks a
 player against before it vouches for the player's own key
-([the trust model](../../docs/decisions/worlds-and-federation.md#players-are-admitted-through-their-hosts-issuer)).
+(the trust model).
 Its deployment-owned settings are `tenantId`, `audience` (the API application
 ID), `groupId`, and `scope`. A user needs a signed, unexpired delegated API token
 from that tenant, with the required scope and group claim. ByteTerrace API Users
@@ -413,4 +413,4 @@ types remain separate from this provider.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

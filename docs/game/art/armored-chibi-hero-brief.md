@@ -99,7 +99,7 @@ At close inspection the eyes need a directed gaze and a blink or equivalent expr
 
 ## 3. Implementation route
 
-Read [worlds manual](../../architecture/worlds.md), [the campaign](../design.md), [the contributing guide](../../development/contributing.md), and the applicable repository skills before changing code. Use the live source to resolve any contradiction; historical comments and examples are evidence, not a guarantee of runtime behavior.
+Read [worlds manual](../../overview.md), the campaign, [the contributing guide](../../contributing.md), and the applicable repository skills before changing code. Use the live source to resolve any contradiction; historical comments and examples are evidence, not a guarantee of runtime behavior.
 
 These are implementation entry points inspected while preparing this brief, not a maintained capability inventory:
 
@@ -253,7 +253,7 @@ Run builds and focused checks appropriate to actual changes. Schema or animation
 
 Keep implementation within this milestone: one hero, one alternate palette, essential movement and rendering support, production integration, and evidence. Leave terrain/sky upgrades, combat, equipment inventories, full avatar customization, broad renderer rewrites, and crowd-system redesign for separate work.
 
-Before completing, audit every documentation surface affected by a changed contract using [boy-scout](../../../.claude/skills/boy-scout/SKILL.md) and [Writing documentation](../../development/documentation.md). Record unrelated defects without expanding the change. Do not stage, commit, or alter another session's work.
+Before completing, audit every documentation surface affected by a changed contract using boy-scout and [Writing documentation](../../contributing.md). Record unrelated defects without expanding the change. Do not stage, commit, or alter another session's work.
 
 ## 8. Handoff between implementing agents
 

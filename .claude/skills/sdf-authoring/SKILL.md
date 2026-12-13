@@ -1,14 +1,9 @@
 ---
 name: sdf-authoring
 description: >-
-  Use when authoring, modifying, or diagnosing puck.creation.v2 3D SDF creations:
-  primitives, Prism profiles (Path, Convex, Polygon, Ellipse), Sweep curves,
-  Superellipsoid, domain folds (symmetry, repeat, polar, wallpaper), CSG and
-  seam blends, relief (cells, warps), panel/trims/detail, procedural rigs and IK
-  effectors, runtime attachments and colorways, materials, paints, surface/math
-  text, glass, flow, cel/ink shade programs, occlusion proxies, or bounded
-  volumes. Do not use for .puck syntax and modules (use puck-dsl), engine/HLSL
-  changes (use rendering), or running live captures (use world-operator).
+  Use when authoring or diagnosing puck.creation.v2 3D SDF shapes, profiles,
+  sweeps, folds, rigs, attachments, paints, materials, glass, or volumes. Not
+  for .puck grammar (puck-dsl) or HLSL.
 ---
 
 # Authoring a Puck creation

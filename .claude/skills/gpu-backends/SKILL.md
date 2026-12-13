@@ -1,14 +1,9 @@
 ---
 name: gpu-backends
 description: >-
-  Use when modifying Puck's Direct3D 12 or Vulkan GPU backends, presentation
-  compositors, swap chains, GPU memory arenas, sparse virtual buffers, barriers,
-  pipeline caches, ray-query acceleration structures, validation layers,
-  cross-device D3D12/Vulkan surface sharing, or GPU crash forensics
-  (Puck.DirectX, Puck.DirectX.Presentation, Puck.Vulkan,
-  Puck.Vulkan.Presentation, GPU contracts in Puck.Abstractions). Do not use for
-  SDF passes or HLSL kernels (use rendering) or OS windowing and desktop/camera
-  capture (use platform).
+  Use when modifying Direct3D 12 or Vulkan GPU backends, arenas, barriers,
+  swapchains, pipeline caches, validation layers, surface sharing, or crash
+  forensics. Not for SDF passes/HLSL (rendering).
 ---
 
 # GPU backends
@@ -47,6 +42,6 @@ For live hardware checks, launch `Puck.World` (via `world-operator`) with `--deb
 | Skill | Use when the task involves |
 |---|---|
 | [rendering](../rendering/SKILL.md) | SDF passes, HLSL kernels, render graphs, mesh baking, and GPU counters. |
-| [platform](../platform/SKILL.md) | Native Win32/Wayland/XCB window creation and OS capture feeds. |
+| [puck-world](../puck-world/SKILL.md) | Presentation feed, host lifecycle, and OS windowing/capture seams (`references/media-and-platform.md`). |
 | [world-operator](../world-operator/SKILL.md) | Booting Worlds with `--debug-layers`, `--capture-tool`, or `--withhold-gpu`. |
 | [tooling](../tooling/SKILL.md) | Architecture gate (`PUCKARCH002`), builds, and packaging. |

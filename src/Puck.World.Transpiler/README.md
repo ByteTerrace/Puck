@@ -38,7 +38,7 @@ out, having parsed with this vocabulary, walked the import graph
 (`ImportHandling` picks validate or neither) and resolved authored vector text against the
 `.embeddings.json` lock beside the source. `asset "path"` additionally checks the `<stem>.assets.json` lock beside the root
 source; explicit refresh prepares pins without writing until the caller saves after validation. See
-[pinning file assets](../../docs/authoring/README.md#pinning-file-assets) for the CLI workflow.
+pinning file assets for the CLI workflow.
 Pass `allowMultiple: true` to consume composition outputs through `WorldCompilation.Worlds`; each output owns
 its JSON and source map. `RequireJson` refuses an ambiguous composition.
 `WorldCompilation.TestWorlds` carries the generated world each `test` block asked for, beside — never inside —
@@ -1048,4 +1048,4 @@ recompiling or changing its costs. Sources still naming a runtime import
 need document composition before cost analysis; their partial contents cannot
 stand in for the composed world's budget.
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

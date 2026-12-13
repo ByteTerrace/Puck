@@ -7,8 +7,7 @@ workload and script as required arguments. Every other
 workload, script, batch and reference is quarantined at the
 same path under
 [`experimental/tests/Puck.Counters`](../../experimental/tests/Puck.Counters),
-and none is run until the owner calls for qualification
-([open items](../../docs/plans/open-items.md#quarantined-gates)).
+and none is run until the owner calls for qualification.
 
 The [indirect comparison batch](../../experimental/tests/Puck.Counters/indirect-comparison/README.md) collects named
 method/input observations in four serial boots, retaining ordinary paired

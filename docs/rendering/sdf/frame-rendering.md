@@ -316,4 +316,4 @@ Trigger picks from the console with `world.view.pick [<view>] [<x> <y>]`, and ov
 - [Motion and views](motion-and-views.md#views-are-render-graph-instances) — view composition, portals, mirrors, and nested refresh scheduling.
 - [SDF performance](performance.md) — GPU timestamps, background GPU budgeting, and the pass-by-pass measurement loop.
 - [Signed distance fields](signed-distance-fields.md) — field math, bounds, and SDF overview.
-- [Camera bloom commands](../../reference/commands.md#camera-bloom), [loading and installing shaders](../../reference/shaders.md#loading-and-installing), [open plan items](../../plans/open-items.md), and [`Puck.SdfVm` README](../../../src/Puck.SdfVm/README.md).
+- [Camera bloom commands](../../reference/commands.md#camera-bloom), [loading and installing shaders](../../reference/shaders.md#loading-and-installing), and [`Puck.SdfVm` README](../../../src/Puck.SdfVm/README.md).

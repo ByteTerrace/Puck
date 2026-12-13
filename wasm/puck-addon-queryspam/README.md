@@ -13,4 +13,4 @@ an end-to-end refusal check passed on the current engine.
 
 ## Documentation
 
-📚 [WebAssembly addons](../README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [WebAssembly addons](../README.md) · 🛠️ [Contributing](../../docs/contributing.md)

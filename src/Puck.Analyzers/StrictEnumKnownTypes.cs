@@ -15,6 +15,11 @@ internal sealed class StrictEnumKnownTypes {
         "System.Guid",
         "System.TimeSpan",
         "System.DateTimeOffset",
+        "System.DateOnly",
+        "System.TimeOnly",
+        "System.Half",
+        "System.Int128",
+        "System.UInt128",
         "System.Uri",
         "System.Numerics.Vector2",
         "System.Numerics.Vector3",
@@ -23,6 +28,10 @@ internal sealed class StrictEnumKnownTypes {
         "System.Numerics.Matrix4x4",
         "System.Text.Json.JsonElement",
         "System.Text.Json.JsonDocument",
+        "System.Text.Json.Nodes.JsonNode",
+        "System.Text.Json.Nodes.JsonObject",
+        "System.Text.Json.Nodes.JsonArray",
+        "System.Text.Json.Nodes.JsonValue",
     ];
 
     private StrictEnumKnownTypes(

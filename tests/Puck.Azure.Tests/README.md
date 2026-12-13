@@ -19,4 +19,4 @@ The ingestion endpoint is an in-process HTTP handler, so the tests need no Azure
 
 ## Documentation
 
-📚 [CI and releases](../../docs/development/ci.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [CI and releases](../../docs/contributing.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

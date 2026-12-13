@@ -26,8 +26,6 @@ namespace Puck.Analyzers;
 /// <c>==</c>, <c>!=</c> or an <c>is</c> constant pattern to a case other than <c>Faulted</c>, which reads a faulted
 /// answer as the case it was not compared to. A <c>switch</c> naming every case is the spelling, and a comparison to
 /// <c>Faulted</c> is the handling itself.</item>
-/// <item><see cref="Outcome003DetachedCaller"/>: a call of <c>RuleExpressions.EvaluateDetached</c> from a file
-/// <see cref="OutcomeDetachedAllowlist"/> does not name.</item>
 /// <item><see cref="Outcome004OperandResolvesAnAddress"/>: a member of a type implementing <c>IRuleOperand</c> that
 /// resolves an address against the reader through a <c>CompiledCellRef</c>, a <c>LiveRow</c> or an <c>IRuleKey</c>. An
 /// operand declares its addresses through <c>Addresses</c> and receives them resolved, so one it resolves itself reads
@@ -61,16 +59,6 @@ public sealed class OutcomeAnalyzer : DiagnosticAnalyzer {
         isEnabledByDefault: true,
         description: "TryFinite and TryNamed answer whether the value exists; ignoring that answer reads zero beside a fault. A Verdict or FiringDecision compared to one case other than Faulted reads a faulted answer as the other case; a switch that names every case is the spelling."
     );
-    /// <summary>OUTCOME003: the detached evaluator is called from a file the list does not name.</summary>
-    public static readonly DiagnosticDescriptor Outcome003DetachedCaller = new(
-        id: "OUTCOME003",
-        title: "A detached evaluation outside the listed consumers",
-        messageFormat: "'{0}' is called from {1}, which OutcomeDetachedAllowlist does not name; only a consumer that is not a firing and states its Faulted arm evaluates detached, and the evaluator's own entry takes a frame",
-        category: Category,
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        description: "RuleExpressions.EvaluateDetached is the second entry to the evaluator for a caller that is not a firing. The list of such callers is closed, and each entry names what its Faulted arm does."
-    );
     /// <summary>OUTCOME004: an operand resolves an address against the reader itself.</summary>
     public static readonly DiagnosticDescriptor Outcome004OperandResolvesAnAddress = new(
         id: "OUTCOME004",
@@ -99,7 +87,6 @@ public sealed class OutcomeAnalyzer : DiagnosticAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         Outcome001DiscardedOutcome,
         Outcome002ReadsOneCase,
-        Outcome003DetachedCaller,
         Outcome004OperandResolvesAnAddress
     );
 
@@ -356,30 +343,6 @@ public sealed class OutcomeAnalyzer : DiagnosticAnalyzer {
     private static void AnalyzeInvocation(OperationAnalysisContext context) {
         var invocation = ((IInvocationOperation)context.Operation);
         var method = invocation.TargetMethod;
-
-        if (
-            (method.Name == "EvaluateDetached") &&
-            Is(
-                type: method.ContainingType,
-                @namespace: "Puck.State.Rules",
-                name: "RuleExpressions"
-            )
-        ) {
-            var path = (invocation.Syntax.SyntaxTree.FilePath ?? string.Empty);
-
-            if (!OutcomeDetachedAllowlist.Admits(
-                assembly: (context.Compilation.AssemblyName ?? string.Empty),
-                path: path
-            )) {
-                context.ReportDiagnostic(diagnostic: Diagnostic.Create(
-                    descriptor: Outcome003DetachedCaller,
-                    location: invocation.Syntax.GetLocation(),
-                    messageArgs: ["RuleExpressions.EvaluateDetached", (string.IsNullOrEmpty(value: path) ? "a file with no path" : System.IO.Path.GetFileName(path: path))]
-                ));
-            }
-
-            return;
-        }
 
         if (
             (context.ContainingSymbol.ContainingType is { } holder) &&

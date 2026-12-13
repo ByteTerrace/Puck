@@ -63,4 +63,4 @@ disclosure limits against scripted services. No test reaches a live tenant.
 
 ## Documentation
 
-📚 [Engine manual](../../docs/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine manual](../../docs/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

@@ -5,7 +5,7 @@ through the journal (`GpuChangedRows`) and boxes through the residency's
 staging (`SdfWorldTables.StaticCasterChanged`, `SdfWorldTables.NoteMotion`).
 Its design, its invariant and what each system the
 [system map](system-map.md#what-changed) listed became are recorded in
-[the rendering decision](../decisions/rendering.md#one-change-record-answers-what-changed-since-an-endpoint).
+the rendering decision.
 This plan holds what remains. Construction's edits enter through the same
 doors ([construction](construction.md), order step 3).
 
@@ -48,4 +48,4 @@ How the distant map reads the box door is
 
 ---
 
-[Plans](README.md) · [System map](system-map.md) · [Construction](construction.md)
+[Engine manual](../README.md) · [System map](system-map.md) · [Construction](construction.md)

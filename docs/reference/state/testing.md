@@ -73,7 +73,7 @@ dotnet test tests/Puck.State.Rebuild.Corpus -c Release
 ```
 
 The corpus drives the transpiler in process, so it needs no running world. Its
-[README](../../../tests/Puck.State.Rebuild.Corpus/README.md) lists the sources
+README lists the sources
 it reads and the one source it excludes.
 
 ## Test a world with its own verdicts
@@ -89,7 +89,7 @@ puck test tests/Puck.World.Verdicts/sources/seat-writes-a-cell.puck
 ```
 
 Add `--reproduce` to run each world twice and compare the two exports byte for
-byte. [Test a world](../../authoring/testing-a-world.md) teaches the block
+byte. Test a world teaches the block
 syntax, and the [`puck test` reference](../cli.md#puck-testtest-worlds) covers every option.
 
 ## Compare shipped worlds against their baselines
@@ -182,7 +182,7 @@ what you verified and what remains unverified.
 
 ## Next steps
 
-- [Contributing to Puck](../../development/contributing.md#verification): the
+- [Contributing to Puck](../../contributing.md): the
   verification expectations for every kind of engine change.
 - [State in Puck.World](worlds.md): how a world hashes, checkpoints, and replays
   its state.

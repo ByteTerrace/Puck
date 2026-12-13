@@ -26,4 +26,4 @@ dotnet test --project tests/Puck.Cli.Shaders.Tests/Puck.Cli.Shaders.Tests.csproj
 
 ## Documentation
 
-📚 [Puck.Cli.Shaders](../../src/Puck.Cli.Shaders/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Shaders](../../src/Puck.Cli.Shaders/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

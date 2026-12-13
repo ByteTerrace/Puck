@@ -24,4 +24,4 @@ dotnet test --project tests/Puck.Cli.Gate.Tests/Puck.Cli.Gate.Tests.csproj -c Re
 
 ## Documentation
 
-📚 [Puck.Cli.Gate](../../src/Puck.Cli.Gate/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Gate](../../src/Puck.Cli.Gate/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

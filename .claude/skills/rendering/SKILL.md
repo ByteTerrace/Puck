@@ -1,13 +1,9 @@
 ---
 name: rendering
 description: >-
-  Use when modifying Puck's backend-neutral SDF renderer, HLSL shaders, render
-  graphs, mesh baking, shadows, irradiance probes, glass, sky, temporal resolve,
-  bloom, overlays, font atlases, or GPU profiling (Puck.SignedDistance,
-  Puck.SdfVm, Puck.SdfVm.Model, Puck.Shaders, Puck.Shaders.Model, Puck.Overlays,
-  Puck.Text). Do not use for Direct3D 12 or Vulkan backend code (use
-  gpu-backends), authoring .puck creations (use sdf-authoring), or running and
-  capturing live Worlds (use world-operator).
+  Use when modifying the backend-neutral SDF renderer, HLSL shaders, render
+  graphs, mesh baking, GI, overlays, text, or GPU profiling (Puck.SdfVm,
+  Puck.SignedDistance, Puck.Shaders). Not for D3D12/VK.
 ---
 
 # Rendering
@@ -67,7 +63,6 @@ Full architecture docs: [SDF renderer](../../../docs/rendering/sdf/README.md), [
 | [gpu-backends](../gpu-backends/SKILL.md) | Direct3D 12 / Vulkan substrate, Enhanced Barriers, arenas, swap chains, validation layers, or GPU fault forensics. |
 | [sdf-authoring](../sdf-authoring/SKILL.md) | Authoring `.puck` creations, primitives, blends, paints, rigs, attachments, or bounded volumes. |
 | [world-operator](../world-operator/SKILL.md) | Starting/attaching to Worlds, `puck_capture_frame`, `puck look`, `puck counters`, or running benchmarks. |
-| [puck-world](../puck-world/SKILL.md) | World document schema, server tick, authority/disclosure, presentation feed, or probes. |
+| [puck-world](../puck-world/SKILL.md) | World document schema, server tick, presentation feed, probes, and OS windowing/capture seams. |
 | [physics](../physics/SKILL.md) | Fixed-point contact fields sharing SDF geometry. |
-| [platform](../platform/SKILL.md) | Native OS windows, display timing, desktop/camera capture. |
 | [dotnet-performance](../dotnet-performance/SKILL.md) | Managed CPU allocations, SIMD, and cold-path tuning. |

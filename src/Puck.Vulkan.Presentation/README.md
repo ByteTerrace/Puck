@@ -23,4 +23,4 @@ cross-backend checks use the rendering parity workflow in the development guide.
 
 ## Documentation
 
-📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

@@ -53,7 +53,7 @@ saturating to 255; its debug-layer leg runs alone the same way. The device laws
 share `tests/Shared`'s `HeadlessVulkanDevice` and `DirectXTestDevices`. Every
 class that opens a hardware device carries `[Trait("Category", "Gpu")]`, which
 the build holds (GPU001). The trait places the class in the suite's one serial
-collection of [device laws](../../docs/development/contributing.md#device-laws),
+collection of [device laws](../../docs/contributing.md),
 which runs after the parallel ones, and `--filter-not-trait Category=Gpu` runs
 the rest of the suite beside a GPU leg. A Vulkan device law's instance runs
 under `VK_LAYER_KHRONOS_validation` as the one switch
@@ -100,4 +100,4 @@ fast by silently excluding functional coverage.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

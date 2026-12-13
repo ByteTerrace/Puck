@@ -16,4 +16,4 @@ dotnet test --project tests/Puck.Cli.Harness.Tests/Puck.Cli.Harness.Tests.csproj
 
 ## Documentation
 
-📚 [Puck.Cli.Harness](../../src/Puck.Cli.Harness/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Harness](../../src/Puck.Cli.Harness/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

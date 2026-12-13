@@ -115,7 +115,6 @@ The index below links each verb to the section that explains what help cannot
 | [`puck docs`](#puck-docsthe-documentation-family) |
 | [`puck embed`](#the-puck-dsl-verbs) |
 | [`puck eval`](#the-puck-dsl-verbs) |
-| [`puck evals`](#puck-evalsskill-evaluation) |
 | [`puck firmware`](#puck-firmwarebundled-boot-images) |
 | [`puck format`](#puck-formatthe-one-formatter) |
 | [`puck gate`](#puck-gatethe-change-scoped-gate) |
@@ -136,7 +135,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) |
 | [`puck migrate`](#the-puck-dsl-verbs) |
 | [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) |
-| [`puck nuget`](../development/ci.md#publish) |
+| [`puck nuget`](../contributing.md) |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) |
 | [`puck packages`](#puck-packagespublished-nuget-package-report) |
 | [`puck prewarm`](../../src/Puck.Cli.Worlds/PlayerDerivedProducts.cs) |
@@ -164,7 +163,7 @@ The index follows the root listing: every verb once, in the same order.
 `CliConventionLawTests` fails when a verb is missing, extra, or out of place.
 An installed provider extension adds its own verbs after `puck artifacts`, which
 the table does not list: the Azure provider (`Puck.Cli.Azure`) adds
-[`puck azure`](../development/ci.md#azure-production-deployment), which builds,
+[`puck azure`](../contributing.md), which builds,
 deploys, publishes and verifies Puck's Azure production from anywhere in the checkout.
 
 This project is a **first-class member of `Puck.slnx`** and joins the full root build regime (warnings-as-errors,
@@ -198,7 +197,7 @@ The installable package is `ByteTerrace.Puck.Cli`, a .NET tool whose command is
 `puck --version` reports the running CLI's version with the commit it was built
 at as build metadata (`0.1.0-alpha+<commit>`), and warns on stderr when the
 Puck checkout it runs in is at another commit.
-See [the CLI used by CI](../development/ci.md#the-cli-used-by-ci) for candidate
+See [the CLI used by CI](../contributing.md) for candidate
 installation, package installation checks, and release adoption.
 
 ### Installing the checkout's CLI on PATH
@@ -418,7 +417,7 @@ selects it. A player of the build then joins with
 `--connect <host:port> --authentication-config-file world-authentication.json`. The verb then builds `Puck.World` in Release
 with SPIR-V under the build lease and publishes it self-contained for this
 machine's runtime, without the Direct3D 12 Agility SDK unless `--direct3d-agility`
-opts the build into it and its licence duties ([vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries));
+opts the build into it and its licence duties;
 publishes the stub and the installer (`Puck.Launcher.Setup`)
 self-contained, one file each, into `launcher/`; and ships only the packages the entry
 reads. The argument is a package folder (its manifest names the entry) or a `.puck`
@@ -491,7 +490,7 @@ its channel: with `--channel-url`, the one command that downloads the installer
 from `<url>/<channel-name>/<rid>/` and installs the channel's newest release.
 
 `world caches` carries a baked mesh store from a machine with a GPU to a release
-built without one ([the player channel](../decisions/runtime-and-delivery.md#the-player-channel)).
+built without one.
 The sets live in a release channel's tree, the store `channel push` writes: each
 mesh is an object named by its content pin (`objects/sha256/…`, the objects every
 release on the channel shares), and each set is one manifest,
@@ -506,7 +505,7 @@ or with `--to <directory>` into a local tree: every object the store lacks
 first, the manifests last, so a reader that finds a manifest finds its meshes.
 The Azure host writes into the deployment's official content, signed in as the
 Azure CLI's account, which needs write access there
-([CI](../development/ci.md#the-player-channel)); run it from the repository
+([CI](../contributing.md)); run it from the repository
 root. `status` answers, with no device and without downloading a mesh, whether a
 release of a build would find whole sets in `--store` (an `https` URL of a
 channel tree, or a directory): it computes each backend's identity from
@@ -558,7 +557,7 @@ unfilled boot draws. Bootstrap retries compare exact published bytes, without
 running those draws or comparing them with a newly initialized world.
 Release operations select an installed `WorldReleaseHost` with `--host`, or require
 exactly one installed host when no key is supplied. `Puck.Cli.Azure` contributes
-the `azure` host and its `puck azure` command tree; see [deployment setup](../development/ci.md#azure-production-deployment).
+the `azure` host and its `puck azure` command tree; see [deployment setup](../contributing.md).
 `world release status` reads the managed group selected by that host. It reports the active and previous
 releases, admission, rollback eligibility, pending phase, recovery scope, and next
 operator action. Supply a saved group file for offline inspection; add `--json`
@@ -596,8 +595,7 @@ A recovered source is reported as a failed deployment, not a successful upgrade.
 `world release deploy` verifies the package, retains its files and versioned
 deployment inputs, protects and pulls the exact source and target registry
 digests, and runs qualification before entering the coordinator. A host whose
-deployment declares its hosted data scratch replaces the hosted world instead
-([the decision](../decisions/runtime-and-delivery.md#releases)): it qualifies the
+deployment declares its hosted data scratch replaces the hosted world instead: it qualifies the
 candidate alone, then stops the group's compute, discards its hosted data and
 bootstraps the release; everything below in this paragraph describes a durable
 declaration. Repeating a
@@ -755,11 +753,11 @@ prints the installed version's directory. The other `world host` verbs are what 
 hosting machine runs from its install: `install` (its bootstrap, as root, with the
 protected bootstrap on standard input), `serve` and `tls` (its services), and
 `guard`, `probe` and `request` (the guest commands a deploying controller sends);
-[the decision](../decisions/runtime-and-delivery.md#hosting-machines) describes
+the decision describes
 them.
 
 Azure credentials, deployment ordering, and access restoration belong to
-[`puck azure`](../development/ci.md#azure-production-deployment), which reaches these
+[`puck azure`](../contributing.md), which reaches these
 verbs in process.
 
 ## `puck publish`—unsigned release-source trees
@@ -1016,7 +1014,7 @@ the kept cache once the comparison passes. `collect`
 copies the checkout's SPIR-V into one directory at its repository paths, the
 tree `compare` reads on the other host. CI collects the Windows build's SPIR-V
 and compares a Linux DXC build of the same commit against it
-([CI tooling](../development/ci.md)), the binding contract's cross-host gate
+([CI tooling](../contributing.md)), the binding contract's cross-host gate
 leg.
 
 `cache prune` removes every file of a shader compiler cache that no compile has
@@ -1250,7 +1248,7 @@ could know it. The plan runs serially in this order:
    restores nothing, so no unlocked restore can rewrite a lock file the first
    step passed; CI pairs the same locked restore with a `--no-restore` build.
 3. `bootstrap`: `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release --disable-build-servers -v q -nologo`,
-   the compile CI runs over the Azure bootstrap [C# file app](../development/contributing.md#c-file-apps).
+   the compile CI runs over the Azure bootstrap [C# file app](../contributing.md).
    A file-based build reads `-nodeReuse:false` as its project, so it takes the
    SDK's switch instead, which leaves no build server behind.
 4. `copy CLI`: copy the freshly built CLI into the run's own directory.
@@ -1285,7 +1283,7 @@ MSBuild switches to the test application, which refuses them. Each selects its d
 with `--filter-trait Category=Gpu`, the trait GPU001 holds every class that opens a device to.
 Each test application already runs its device laws one at a time: every class carrying
 the trait joins one collection that disables parallelization
-([Contributing](../development/contributing.md#device-laws)). Affected's CPU runs
+([Contributing](../contributing.md)). Affected's CPU runs
 take the complement, `--filter-not-trait Category=Gpu`. One list
 holds that selection (`GatePlan.DeviceSuites`). A law walks the complete
 root command tree: every `--check` command has a step or an explicit reasoned
@@ -1403,7 +1401,7 @@ and `puck lease gpu` their commands, and the MCP server's `puck_world_start` its
 (a windowed World as a device step, a headless one as an ordinary step) by the
 same machine thresholds, through one admission (`HostAdmission`). A start waits
 without an exclusive resource hold; leased starts retain their ticket while waiting,
-then are granted on a fresh, nonwaiting reading under the lease. The [orchestration skill](../../.claude/skills/orchestration/SKILL.md)
+then are granted on a fresh, nonwaiting reading under the lease. The orchestration skill
 documents what an agent does on each line. `reuseNodes` counts MSBuild nodes a build or restore left running because
 it ran without `-nodeReuse:false`.
 
@@ -1541,7 +1539,7 @@ The fix is one of:
 
 The proof never touches the working tree. It keeps one persistent proof clone
 per repository under `law-trees` in the [per-user Puck
-directory](../development/contributing.md#per-user-directory), in a subdirectory
+directory](../contributing.md), in a subdirectory
 named by the first 16 hexadecimal digits of the SHA-256 of the repository's common
 Git directory (`git rev-parse --git-common-dir`, case folded on Windows), so every
 worktree of one repository shares one clone. The name is short because the
@@ -1647,8 +1645,7 @@ cancelled after cleanup.
 
 While the debug world is the one live world, the canary fixtures are quarantined under
 `experimental/` apart from `tests/Puck.World.Canaries/self-update`, and the verb is
-not run ([quarantined gates](../plans/open-items.md#quarantined-gates) judges
-each gate on its merits).
+not run; each quarantined gate is judged on its merits.
 
 `puck canary` is deliberately narrow: it runs deterministic stdin-driven
 behavioral proofs that fit a strict transcript vocabulary. Every manifest owns
@@ -1769,7 +1766,7 @@ Direct3D 12 build, because a Windows build of one project otherwise ships no
 SPIR-V and a Vulkan boot refuses.
 
 The store is the `world-builds` subdirectory of the
-[per-user Puck directory](../development/contributing.md#per-user-directory):
+[per-user Puck directory](../contributing.md):
 `%LOCALAPPDATA%/Puck/world-builds` on Windows and
 `~/.local/share/Puck/world-builds` on Linux. It is never inside the checkout.
 
@@ -1803,7 +1800,7 @@ method it calls. Every MSBuild run the CLI starts in a checkout (`dotnet build`,
 `publish`, `pack`, `restore` or `msbuild`, whichever verb starts it) first takes
 that checkout's `obj/puck-build.lock` (`CliCheckoutBuildLock`) and holds it
 until the run exits. A run that waits says so on standard error. Follow the
-[checkout build rules](../development/contributing.md#build-output-and-hard-links)
+[checkout build rules](../contributing.md#repository-build-invariants)
 for a hand build. A World started from the checkout's
 `bin` (`dotnet run`) holds those assemblies open, so a store build of the same
 checkout fails while it runs. A run that finds another run building the same key waits for that build
@@ -1813,7 +1810,7 @@ and uses it. The progress line
 error, so standard output carries only results. Each build is several hundred
 megabytes. The store keeps the four most recently used builds, plus any build a
 run still holds, and prunes the rest, under the per-user caches' one
-[retention policy](../development/contributing.md#per-user-directory). A build directory left by a killed run is
+[retention policy](../contributing.md). A build directory left by a killed run is
 deleted after six hours.
 
 Every build restores first. NuGet's no-op check compares each closure
@@ -1874,7 +1871,7 @@ accounted for; 1 unaccounted deletions; 2 invalid input or Git refusal.
 
 `puck landing handback --against <integration tip> [--base <rev>] [--checkout <lane worktree>]`
 checks the commits a lane wrote against the hand-back contract the
-[`delegate` skill](../../.claude/skills/delegate/SKILL.md#finish) states. The
+`delegate` skill states. The
 lane's commits are the first-parent chain from the checkout's HEAD back to the
 integration tip and the branch's creation point (its reflog's creation entry,
 or `--base`), less what a fast-forward or reset brought onto that chain. A merge
@@ -1949,7 +1946,7 @@ World is given the longest run that bound allows as its own
 
 A path may name a `.puck` source instead of a document, which is how behaviour
 is normally written: the source is compiled and the worlds its
-[`test` blocks](../authoring/testing-a-world.md) generate are what run, one per
+`test` blocks generate are what run, one per
 block, named `<source stem>~<test slug>` (a
 [generated name](dsl.md#generated-names); a source whose file name carries `~` is
 refused). A directory contributes the file carrying each document name: the
@@ -2001,8 +1998,7 @@ Each generated world is staged in a directory of its own, under the file name it
 `documentId` gives it, with every document its `references` reach composed beside
 it from the directory each was authored in. A door onto a sibling document
 crosses into it, and the sibling's way back naming the test world's id returns
-to the instance the run booted ([crossing into another
-document](../authoring/testing-a-world.md#crossing-into-another-document)). The
+to the instance the run booted. The
 run also exports every instance a crossing starts whose document carries a verdict
 row, and a block named for a sibling document in a test's `expect`
 (`garden { … }`) lowers into that document's copy, so the verdict is reported
@@ -2088,7 +2084,7 @@ overrides their root. Cache entries publish atomically; concurrent misses may
 derive the same entry, and eviction simply makes the next reader derive it again.
 
 A source compiles through the compile cache the game shares (`compilations` in
-the [per-user Puck directory](../development/contributing.md#per-user-directory)), as does every import its test
+the [per-user Puck directory](../contributing.md)), as does every import its test
 worlds are staged with, so a run over an unchanged source compiles nothing a
 previous run or boot already compiled. A held compile stands only while every
 file it read, and every path it probed, is unchanged.
@@ -2245,8 +2241,7 @@ puck disclosure <world.puck | world.disclosure.json> [--keep <dir>] [--seed <n>]
 ```
 
 A world hides cells from some readers; the guarantee is that a reader the policy
-excludes cannot tell the world from the same world without them
-([the plan](../plans/disclosure.md)). This verb checks it the only way that
+excludes cannot tell the world from the same world without them. This verb checks it the only way that
 covers every door at once: it boots worlds identical but for hidden state,
 drives the same non-operator principals with the same inputs in each, and
 compares what each principal received, byte for byte.
@@ -2375,7 +2370,7 @@ A game's pair script is its schedule plus `script`: a sealed bid placed, a card
 dealt and discarded, a whisper sent, a unit moved under fog. What a game cannot
 spell as a console line or a session action is a door the harness does not yet
 drive: a socket peer, a mounted addon, a federated traveller and an Observe
-revoked and regranted mid-run ([the disclosure plan's step 0b](../plans/disclosure.md#the-build-order)).
+revoked and regranted mid-run.
 Each is added as a principal of the same transcript, so a fixture written now
 gains those doors without changing.
 
@@ -2522,8 +2517,7 @@ puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highla
   pixels has no value structure, and a palette is read from the hue line as numbers.
 - **`--here`** looks through the view the World already shows, in place of the fixed cameras, and writes `here.png`.
 - **`--reference`** measures each view against its reference, the same view rendered with no tolerance, and says
-  whether it stands within the tolerance the World runs
-  ([the decision](../decisions/rendering.md#quality-is-a-tolerance-against-the-reference-image)). It reads the
+  whether it stands within the tolerance the World runs. It reads the
   tolerance from `world.tolerance`, holds the simulation (`world.rate pause`), takes the still, reads four
   frames as the display shows them, turns the reference on (`world.tolerance reference on`), takes it twice, turns it
   off again and takes the still a second time. Each change waits as a camera does, since turning the reference on or
@@ -2969,7 +2963,6 @@ stills are pixel-identical, and the rest differ on a handful of pixels by one
 level. Lockstep completes program and mesh
 changes, irradiance and hosted machine steps before their frames are read;
 machine source publication numbers alone cannot establish equal video pixels.
-The small remaining residue stays an [open item](../plans/open-items.md#dual-stick-play-and-the-avatars-motion).
 Investigate any failed still by scenario, tick and camera before judging its animation; the
 [tick-exact procedure](../../.claude/skills/world-operator/references/captures-and-scripts.md#tick-exact-debug-capture)
 describes the measurement sequence. Do not increase the bound to admit those
@@ -2984,8 +2977,7 @@ blocked camera or a failed reproduction, 2 a refusal
 ## `puck sweep`—a world's sweep
 
 `puck sweep` reads every signal a world produces and writes one report
-that a later sweep compares with
-([the instrument decision](../decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
+that a later sweep compares with.
 It drives each World through its Operator attachment, so every line it sends is
 an existing console verb or an authored `commands` row, and every answer is
 that line's own. The plan (`--plan`, `worlds/gallery/sweep.json` by default,
@@ -3132,8 +3124,7 @@ puck qualify <package> --profile <file> [--list] [--output <file>]
 `puck.release.profile.v1` document whose schema `puck schema` generates); it
 has no default. The release profile,
 `tests/Puck.Qualification/release.profile.json`, qualifies the official world
-alone, its functional canaries quarantined
-([quarantined gates](../plans/open-items.md#quarantined-gates)). It never builds: it checks
+alone, with its functional canaries quarantined. It never builds: it checks
 that the package's entry assembly is in the profile's publish mode, installs a
 clean copy, runs the profile's functional canaries on the copy's World with
 `puck canary --world-artifact`, then runs the stability matrix offscreen
@@ -3144,7 +3135,7 @@ anything. The run writes a `puck.qualification.report.v1` report to `--output`
 or its run directory, which a run without `--output` keeps and names (see
 [Conventions](#conventions)).
 
-[Qualifying a package](../development/qualification.md) owns what the profile
+[Qualifying a package](../contributing.md) owns what the profile
 records, what each cell checks, what each verdict means, and which thresholds
 are set or deferred.
 
@@ -3178,7 +3169,7 @@ application bundle stages the documentation workflow's site this way
 ### `docs links`—the documentation rot check
 
 The check that keeps the hand-written pages from rotting
-([the rules it holds](../development/documentation.md#keep-documents-from-rotting)).
+([the rules it holds](../contributing.md)).
 CI's `verify.yml` runs it on every push (`documents` job), and `puck affected`
 selects it when a change touches a corpus page, a C# source under `src/` or
 `tests/`, or deletes a file. With no document named it checks the whole corpus,
@@ -3327,52 +3318,6 @@ reported against it.
 
 ---
 
-## `puck evals`—skill evaluation
-
-The family the [skill evaluation procedure](../development/documentation.md#evaluate-an-agent-skill)
-runs on. Each verb's `--help` holds its full contract.
-
-- `puck evals run <skill> [--cases <glob>...] [--tag <tag>...] [--revision <rev>] [--model <id>] [--judge <id>] [--runs n] [--ablation with-without|none] [--max-cost-usd x] [--jobs n] [--no-fixture] [--preload] [--dry-run]`
-  checks `<rev>` (default HEAD) out as a detached worktree under the main
-  checkout's `.claude/worktrees/`, copies HEAD's `evals/` into it when `<rev>`
-  is older, puts the rules-file fixture (HEAD's `AGENTS.md` text, and HEAD's
-  `delegate` skill for non-scout tiers on skills a lane loads; scout-tier Haiku
-  runs leave `delegate` out) ahead of the task in every case's
-  `prompt.md`, both arms, and runs
-  `claude plugin eval` on that tree's skill with full model IDs and a judge no
-  weaker than the model. The result, report, `run.json` manifest and each run's
-  trace go under `.claude/skills/<skill>/evals/results/<stamp>/`, temporary
-  sandboxes (including any `claude plugin eval` could not seal) are removed or
-  the run fails loudly, and the worktree is removed. `--cases` supports `*` and
-  `?` only and refuses bracket or brace globs such as `[0-9]`; selected cases
-  missing `tags`, `description` or the no-checkout notice print warnings.
-  `--preload` adds the skill's own `SKILL.md` text at `<rev>` to the fixture,
-  drops `tool_used: Skill` activation graders from the frozen tree so the
-  printed score leaves them out, and is refused without `--ablation none`.
-  `--dry-run` prints the plan, the estimated cost and the `claude` command
-  line and creates nothing. A lane is refused this verb, except `--dry-run`
-  and help, by the session-launch hook. Exit codes: 0 every run completed and
-  every sandbox removed; 1 a load or API error, a partial run, or a sandbox
-  could not be removed; 2 invalid input or a refusal; 130 interrupted.
-- `puck evals compare <a.json> <b.json> [--a-arm with|without] [--b-arm with|without]`
-  recomputes each run's score with activation graders left out on both sides
-  and only executed graders counted, leaves out and lists runs that reached
-  `max_turns`, errored, were aborted or had judge graders skipped, reports
-  cost per arm and, beside each non-preloaded with-arm score, the score over
-  only the runs that called `Skill`, and reports regression cases by pass^k
-  and capability cases by mean and per-run vector, marking a difference real
-  when the vectors do not overlap and either the case has one comparable grader
-  or the difference exceeds one grader's share. Exit codes: 0 compared; 1 a
-  regression case regressed; 2 a document could not be read.
-- `puck evals graders <result.json> [--arm with|without] [--evidence-chars n]`
-  lists every comparable grader that fails at least one executed run, with its
-  rubric and each run's verdict, votes, explanation, trace and judged excerpt,
-  and every comparable grader whose pass rate is the same in both arms (all
-  pass or all fail), marked as measuring nothing, as the hand-labelling and
-  pruning work list. Exit codes: 0 listed; 2 the document could not be read.
-
----
-
 ## `puck search`—content search
 
 A ripgrep-shaped CLI over a non-backtracking symbolic-derivatives regex engine:
@@ -3403,7 +3348,7 @@ skipped too, and naming an ignored directory or a file searches it anyway.
 `format` alone also skips the quarantined `experimental/` trees, which every
 reading verb still searches. The full flag, glob, and engine-semantics
 reference—including the leftmost-longest and complement gotchas—lives in the
-`content-search` skill (`.claude/skills/content-search/SKILL.md`), which drives
+`content-search` skill (`puck search --help`), which drives
 every content search in this repo through the checkout's own `puck search` build.
 
 ---
@@ -3411,8 +3356,8 @@ every content search in this repo through the checkout's own `puck search` build
 ## `puck benchmark`—the route benchmark
 
 `puck benchmark` plays routes through Worlds in real time and reports what the host did: the instrument
-[frame verdicts](../development/contributing.md#frame-verdicts) come from, which says what the lead and the RTX 2060
-run; [the benchmark plan](../plans/benchmark.md) holds its open stages. A route
+[frame verdicts](../contributing.md) come from, which says what the lead and the RTX 2060
+run; the benchmark plan holds its open stages. A route
 (`--route`, optionally the chapters whose names start with `--chapter`) is either the name of a `routes` row of the
 world's document, each chapter a list of places to go to and how that the route's seat program plays through the seat's
 own controls, or a `.puck` source whose `test` blocks are the chapters, each block's `when` lines a controller program
@@ -3582,7 +3527,7 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   its ceiling, not power or thermal limited, while application clocks were active (a profiler's or a tool's lock) or the
   adapter ran flat out (`SaturatedUtilizationPercent`), where the driver boosts unless something holds it. A load the adapter
   keeps up with at the clock its governor chose holds nothing, and neither opens nor disturbs a run. A disturbed run's
-  timings are not a verdict on the build ([the benchmark plan](../plans/benchmark.md)). The `boot` span is the statistics of the
+  timings are not a verdict on the build. The `boot` span is the statistics of the
   host's first iterations, from its first through the start of the first chapter, kept for the host's life in its boot
   recording (`HostFrameTimeline.Boot`, its first 16384 iterations); `truncated` says the host ran longer than that before the
   route began. `<output>/<run id>/<leg>-<backend>/<route>/world/run.json` is the World's own report (`puck.benchmark.run.v2`) and `frames.csv`
@@ -3630,7 +3575,7 @@ puck benchmark idle --headless --no-trace
 
 - **The World.** It boots `--world` (default `worlds/official`) running, windowed unless `--headless`, at
   the device profile's frame bar, applies `--profile`, runs each `--setup` line (a line that pins a running clock, say),
-  and waits for the [settled](../../.claude/skills/verification/SKILL.md#readings-and-measurement) stamp
+  and waits for the settled stamp
   (`world.benchmark settled`, at most ten minutes; a World still moving reads partial and names what stood).
   `--attach <pid or attachment>` reads a running World as it stands, such as one `puck_world_start` started.
 - **A window** opens with `world.counters mark` (every count the World keeps recorded and every peak cleared; the first
@@ -3726,7 +3671,7 @@ Before it takes the lease, `run` prints an estimate of the drain: for each reque
 
 ### Reading provenance
 
-Every reading Puck's tools produce carries one stamp (`Puck.Hosting.ReadingProvenance`): the commit the binaries were built from and whether the build inputs were dirty (`BuildStamp`, embedded at build time as `"Puck.SourceRevision"` and `"Puck.SourceTree"` in the executable's runtime configuration by `build/SourceTreeStamp.cs`), where the checkout stands (its head, its tree and its distance behind `origin/<integration branch>`), the machine and device profile, the foreign load (CPU every other process used over the window, read from the operating system's counters, `ForeignLoad`), and whether the subject was settled at the window's opening and close (the [settled definition](../../.claude/skills/verification/SKILL.md#readings-and-measurement)). A timing reading (a frame time, a GPU pass time, a bake's or an edit loop's seconds, a benchmark, a bench lane, a `puck measure` sample) also carries a quiet stamp (`Puck.Hosting.QuietWindow`): it is `quiet` only when the process that took it held, or ran beneath, the machine's [quiet reservation](#puck-lease-quieta-settle-window) from before the window opened to its close, and the foreign load above the reservation's settle baseline stayed under `ForeignLoad.LimitCores` (`ForeignLoad.DisturbedShare` of the machine's logical processors, at least `ForeignLoad.DisturbedFloorCores`). Otherwise it reads `no verdict: shared machine (...)`, naming the other lease holders, the load and the programs that used most. Every way to stamp a reading asks whether it is a timing, so no instrument can stamp one without the test; a count (`world.counters since`) carries no quiet stamp. The reservation is read from the lease directory and the operating system's process tree, never from anything a caller asserts: `puck lease quiet -- <command>`, `puck measure run`, `puck measure experiment run`, and a World started with `puck_world_start`'s `measure: true` hold it, and the World and every process beneath them—including bench and World processes running inside a frozen measurement tree inside the checkout (`LeaseFiles.RootOf`)—read it as theirs, while `puck measure` preserves any non-quiet child verdict so parent and child never disagree. A reading whose timing window was not quiet, whose foreign load passes its limit or is unknown, or which was not settled at both ends is partial: its line starts `PARTIAL, no verdict:` with the reasons, its JSON says `"usable": false`, and no comparison uses it. It is printed by the World's `[sdf.mesh-bake] done` line, `host.frames` (its rolling window opens at `host.frames reset`, at the host's start until one; its tick window at `ticks begin`), `world.counters since`, `world.benchmark`'s run report, `puck benchmark` and its idle mode, every `puck bench` report (`hostLoad.provenance`), `puck host load`, and `puck measure`; `world.gpu-timing`, `world.iteration` and `puck test`'s leg times print the quiet stamp alone.
+Every reading Puck's tools produce carries one stamp (`Puck.Hosting.ReadingProvenance`): the commit the binaries were built from and whether the build inputs were dirty (`BuildStamp`, embedded at build time as `"Puck.SourceRevision"` and `"Puck.SourceTree"` in the executable's runtime configuration by `build/SourceTreeStamp.cs`), where the checkout stands (its head, its tree and its distance behind `origin/<integration branch>`), the machine and device profile, the foreign load (CPU every other process used over the window, read from the operating system's counters, `ForeignLoad`), and whether the subject was settled at the window's opening and close (the settled definition). A timing reading (a frame time, a GPU pass time, a bake's or an edit loop's seconds, a benchmark, a bench lane, a `puck measure` sample) also carries a quiet stamp (`Puck.Hosting.QuietWindow`): it is `quiet` only when the process that took it held, or ran beneath, the machine's [quiet reservation](#puck-lease-quieta-settle-window) from before the window opened to its close, and the foreign load above the reservation's settle baseline stayed under `ForeignLoad.LimitCores` (`ForeignLoad.DisturbedShare` of the machine's logical processors, at least `ForeignLoad.DisturbedFloorCores`). Otherwise it reads `no verdict: shared machine (...)`, naming the other lease holders, the load and the programs that used most. Every way to stamp a reading asks whether it is a timing, so no instrument can stamp one without the test; a count (`world.counters since`) carries no quiet stamp. The reservation is read from the lease directory and the operating system's process tree, never from anything a caller asserts: `puck lease quiet -- <command>`, `puck measure run`, `puck measure experiment run`, and a World started with `puck_world_start`'s `measure: true` hold it, and the World and every process beneath them—including bench and World processes running inside a frozen measurement tree inside the checkout (`LeaseFiles.RootOf`)—read it as theirs, while `puck measure` preserves any non-quiet child verdict so parent and child never disagree. A reading whose timing window was not quiet, whose foreign load passes its limit or is unknown, or which was not settled at both ends is partial: its line starts `PARTIAL, no verdict:` with the reasons, its JSON says `"usable": false`, and no comparison uses it. It is printed by the World's `[sdf.mesh-bake] done` line, `host.frames` (its rolling window opens at `host.frames reset`, at the host's start until one; its tick window at `ticks begin`), `world.counters since`, `world.benchmark`'s run report, `puck benchmark` and its idle mode, every `puck bench` report (`hostLoad.provenance`), `puck host load`, and `puck measure`; `world.gpu-timing`, `world.iteration` and `puck test`'s leg times print the quiet stamp alone.
 
 The verbs that run Worlds refuse a `--world-artifact` that sits in a checkout and was built from another tree (`binaries built at X, tree at Y`); a build outside any checkout (a frozen measurement side, a player install) is the caller's on purpose. Every test assembly checks the same at startup (`tests/Shared/BuildMatchesTree.cs`) and exits 86 naming both trees, so `dotnet test --no-build` over stale binaries fails at once instead of reporting phantom failures.
 
@@ -4072,7 +4017,7 @@ measurements before treating a difference as an improvement.
 
 ### `puck bench loops`
 
-Times the edit loops of [the iteration plan](../plans/iteration.md)
+Times the edit loops of the iteration plan
 in a windowed World, alone on the GPU, each edit class as its own figure. The
 World runs on a private copy of the repository's `worlds` directory under
 `--output` (default `artifacts/loops`), refreshed file by file so an unchanged
@@ -4336,7 +4281,7 @@ puck scan [<root=src>] [--only comments,comment-smells,locks,clones,identity-cou
 | `artifact-paths` | a path into the repository's `artifacts/` directory spelled as a literal in a `Puck.Cli.*` project: a string beginning `artifacts/` or `@artifacts/` (`literal`, interpolated strings included) or a bare `"artifacts"` argument of `Path.Combine` or `Path.Join` (`combine-arg`). Every such path goes through the `Artifact` door of `build/RepositoryPaths.cs`, which is outside the scanned projects, so no verb writes below the working directory. Unlike the other analyzers its records are defects: a scan that records one exits 1. |
 | `duplicates` | a branch's duplicate techniques, against the rest of the tree; runs only with `--against` ([below](#the-branch-duplicate-check)). |
 
-The [hazards page](../development/hazards.md) says which recurring defect each
+The [hazards page](../contributing.md) says which recurring defect each
 analyzer looks for and how its findings are triaged.
 
 ### The branch duplicate check
@@ -4570,7 +4515,7 @@ these lines alone, with no bake.
   coarsest first down to the first level holding more than the collapse's kept
   share of the level they follow, near-coplanar faces flattened and merged, and
   components that would flip or open an edge vanished. It measures them and
-  the collapse's levels by the [virtual geometry plan](../plans/virtual-geometry.md)'s
+  the collapse's levels by the virtual geometry plan's
   error contract: bracketed
   upper bounds both ways with the Lipschitz lower bound beside, enclosure,
   material runs, normal runs (within the level's geometric error, the nearest
@@ -5008,7 +4953,7 @@ depends on another's compiled output. A module library hands the importer its
 `let`s and templates; anything else is a document the importer composes.
 
 Beside every world document it writes, `compile` writes that document's
-[compiled world](../architecture/worlds.md#compiled-worlds), `<name>.puckb`,
+[compiled world](../overview.md), `<name>.puckb`,
 composed where the source sits and drawn for the `boot` instance under the CLI's
 machine catalog, and prints one `Compiled world '<path>'` line. A document that
 does not parse and draw as a world on its own, such as a module fragment, has no
@@ -5065,7 +5010,7 @@ source or a module it uses writes, `asset "…"` or plain, resolves beside the
 file that writes it, and the compiled document names the file from its own
 directory; a document written away from its source with `--output` names each
 file from where it lands.
-See [file assets and world composition](../authoring/README.md#pinning-file-assets)
+See file assets and world composition
 for examples and the distinction between compilation pins and runtime assets.
 
 `--validate` composes the document's `imports` graph **before** validating,
@@ -5175,7 +5120,7 @@ failures can be read and finished by hand.
 `puck migrate frame <path>` is that kind. It converts every `puck.creation.v1`
 creation, written in the retired author frame (x and z mirrored), into a
 `puck.creation.v2` creation in the engine's own frame, so it draws, collides and
-moves exactly as before ([the creation frame](../../.claude/skills/sdf-authoring/SKILL.md#the-creation-frame)).
+moves exactly as before.
 The schema version is its marker: a `v2` creation is left alone, so a second run
 changes nothing. Run it over the whole `worlds` tree, so it sees every template
 and function a creation reads; a template or function both a `v1` and a `v2`
@@ -5440,7 +5385,7 @@ exactly as `puck format` would, formats again under `--check` to prove
 convergence, and writes `files.json`, `format.json`, and `format.patch` to the
 output directory. It always binds the semantic passes against `Release`, the
 configuration its workflow builds. It never commits or pushes. The
-[CI formatting workflow](../../docs/development/ci.md#automatic-pr-formatting)
+[CI formatting workflow](../../docs/contributing.md)
 compiles that result before its separate trusted `pull-request submit-format`
 step can append a bot commit; that step reads the artifact as data, takes the
 formatting run from `--run-id`, and takes GitHub's own values and the workflow's
@@ -5651,7 +5596,7 @@ the shared validation graph for it, since a push made with the workflow's own
 token starts no workflow. The branch belongs to the verb: every run rebuilds it
 from the default branch, so at most one dependency pull request is open. With no
 change in the tree it changes nothing. It needs `GH_TOKEN` and the `GITHUB_*`
-variables of a workflow run. [CI](../development/ci.md#dependency-updates)
+variables of a workflow run. [CI](../contributing.md)
 owns the schedule and its permissions.
 
 Exit codes: 0 done (or `--check` found nothing to move); 1 `--check` found a
@@ -5896,7 +5841,7 @@ can be found. The authoritative asset map and variant rationale live in
 ## Documentation
 
 - [Engine manual](../README.md)
-- [Development](../development/README.md)
+- [Development](../contributing.md)
 - [API reference](../api/index.md)
 
 ## puck lease—shared machine work
@@ -6020,7 +5965,7 @@ Run `puck lease list` to inspect the shared lease directory. It prunes unlocked
 holder metadata for every resource under that resource's exclusive guard; a live
 guard is never removed, and the persistent guard file stays in place. The OS
 releases a dead process's lock, so the next waiter acquires it without waiting
-for metadata cleanup or a stale-age threshold. For each of `build`, `gpu` and `heavy` it prints one line, `idle` or `held by <holder> (lane <lane>) for <time> from <checkout>`, followed by the queued count. If cleanup is refused or a holder releases during inspection, it can still label leftover metadata `stale: no process holds its lock`; that metadata cannot block acquisition. Under it, one line per live waiter in rotation order (parked tickets retain that position but grants skip them until headroom returns): its holder, lane, checkout, how long it has waited, its lane's turn among the queued lanes, and how many admissions come before it. The verb takes no ticket, deletes no dead ticket, and writes no rotation serial, so it can run at any time beside any lease (it reads through `CliLease.Inspect`, the reader `puck lanes` uses). A lease a holder's descendants hold as a child of it (`<name>.child`) is not shown. The lead reads it for lease pressure ([orchestration](../../.claude/skills/orchestration/SKILL.md#schedule-machines)).
+for metadata cleanup or a stale-age threshold. For each of `build`, `gpu` and `heavy` it prints one line, `idle` or `held by <holder> (lane <lane>) for <time> from <checkout>`, followed by the queued count. If cleanup is refused or a holder releases during inspection, it can still label leftover metadata `stale: no process holds its lock`; that metadata cannot block acquisition. Under it, one line per live waiter in rotation order (parked tickets retain that position but grants skip them until headroom returns): its holder, lane, checkout, how long it has waited, its lane's turn among the queued lanes, and how many admissions come before it. The verb takes no ticket, deletes no dead ticket, and writes no rotation serial, so it can run at any time beside any lease (it reads through `CliLease.Inspect`, the reader `puck lanes` uses). A lease a holder's descendants hold as a child of it (`<name>.child`) is not shown. The lead reads it for lease pressure.
 
 ```text
 build: idle
@@ -6063,17 +6008,13 @@ Exit 0 means the link is correct, exit 1 means `--check` found drift, and exit 2
 means creation was refused or failed. The verb never edits home configuration or hook trust.
 
 `puck agents provenance [--checkout <dir>] [--project-root <dir>]` checks which
-checkout a session's agent configuration comes from. It reads `.claude/agents`,
-`.claude/skills`, `.claude/hooks`, `.claude/settings.json` and `AGENTS.md` in
-the checkout the session works in (`--checkout`, default the current
-directory's), the project root Claude Code loads agents, skills and hooks from
-(`--project-root`, the `CLAUDE_PROJECT_DIR` its hooks see; without it only the
-other two are compared), and the main checkout (the
-parent of git's common directory). Each path's key is computed at run time from
-git's committed entry and the bytes of every changed or untracked file under
-it, and nothing is recorded. It prints each checkout with its branch, and exits
-0 when all agree, 1 with a `MISMATCH` line per differing checkout naming the
-paths, both checkouts and their branches, and 2 when a checkout cannot be read.
-Claude's SessionStart hook runs it on startup, resume and compact, and the lead
-runs it before dispatching lanes
-([orchestration](../../.claude/skills/orchestration/SKILL.md#launch-capabilities)).
+checkout a session's agent configuration comes from. It reads `.claude/skills`,
+`.claude/settings.json`, `.codex/config.toml`, `.codex/rules`,
+`.agents/skills.json` and `AGENTS.md` in the checkout the session works in
+(`--checkout`, default the current directory's), the harness project root
+(`--project-root`, optional), and the main checkout (the parent of git's common
+directory). Each path's key is computed at run time from git's committed entry
+and the bytes of every changed or untracked file under it, and nothing is
+recorded. It prints each checkout with its branch, and exits 0 when all agree,
+1 with a `MISMATCH` line per differing checkout naming the paths, both
+checkouts and their branches, and 2 when a checkout cannot be read.

@@ -1,18 +1,14 @@
-# The owner's ruling: Codex runs with the same rights as the Claude agents in this checkout, and its approval
+# The owner's ruling: Codex runs with the same rights as Claude Code in this checkout, and its approval
 # requests go to the automatic reviewer rather than a person (Codex's counterpart of Claude Code's auto mode). A
-# permission profile carries it; a lane launched with `codex exec` (no --sandbox flag) runs under it. Under MXC
+# permission profile carries it; a session launched with `codex exec` (no --sandbox flag) runs under it. Under MXC
 # (prefer_mxc on Windows) the profile gives shell commands network access and makes the shared leases under
-# .claude/leases/ and the repository's .git writable, so a lane commits on its own branch directly. Shared git state is
-# guarded twice: .claude/hooks/agent-policy.ps1 (registered in hooks.json) refuses a lane's pushes and shared-state
-# git, and .codex/rules/git.rules repeats what a prefix rule can express.
+# .claude/leases/ and the repository's .git writable, so an agent commits on its own branch directly. Main branch
+# pushes and force-pushes are blocked by tracked .githooks/pre-push and .codex/rules/git.rules.
 default_permissions = "puck"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
-# Live web search for research, as the Claude agents have; Codex defaults to cached results.
+# Live web search for research; Codex defaults to cached results.
 web_search = "live"
-# Codex reads at most project_doc_max_bytes of AGENTS.md into a session (32 KiB by default), which cut the rules
-# file mid-rule, before the Git, no-push and stop-order rules. Every lane must read all of it.
-project_doc_max_bytes = 131072
 
 # MXC is the Windows sandbox that enforces a profile's network permission without administrator setup.
 [features]
@@ -42,7 +38,7 @@ enabled = true
 
 [mcp_servers.puck]
 command = "pwsh"
-args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".claude/hooks/puck-mcp.ps1"]
+args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "build/mcp/puck-mcp.ps1"]
 startup_timeout_sec = 600
 # A world.reload or a capture can outlast two minutes; the same operation budget as Antigravity's.
 tool_timeout_sec = 600

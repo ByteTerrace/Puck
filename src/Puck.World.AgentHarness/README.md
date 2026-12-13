@@ -158,4 +158,4 @@ participant from one configuration, and an installed harness selecting an
 installed provider across load contexts. No test reaches a live model.
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

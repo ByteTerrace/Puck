@@ -1,4 +1,4 @@
-﻿# Advanced Gaming Brick cartridge compiler and native backend
+# Advanced Gaming Brick cartridge compiler and native backend
 
 `AgbCartridgeCompiler` compiles `puck.cartridge.v1` data into a native AGB ROM.
 Players author that data in Puck's console with `forge.new`, `forge.set`,
@@ -62,4 +62,4 @@ an arbitrary player's game correct or run a hidden sample-game verifier.
 - [Cartridge Forge authoring](../shared/cartridge-forge.md)
 - [AGB embedding](embedding.md)
 - [Engine overview](../../overview.md)
-- [Contributing to Puck](../../development/contributing.md)
+- [Contributing to Puck](../../contributing.md)

@@ -40,4 +40,4 @@ library needs only `core`; linking the hostless Rust standard library would add
 tables and segment state the World's checkpoint serializer currently refuses.
 ## Documentation
 
-📚 [WebAssembly addons](../README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [WebAssembly addons](../README.md) · 🛠️ [Contributing](../../docs/contributing.md)

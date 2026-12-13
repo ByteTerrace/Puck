@@ -50,7 +50,7 @@ The silo selects Orleans membership through the composition root's registry.
 `clustering.kind` is case-sensitive: this distribution registers `Localhost`.
 The document loader validates against that same registry before host construction.
 Other providers are refused until eligible world placement and exclusive ownership are implemented.
-See [deployment](../../docs/development/ci.md) for the production endpoint and release process.
+See [deployment](../../docs/contributing.md) for the production endpoint and release process.
 
 The official host release (`puck world host build`) publishes `Puck.World.Azure`,
 both Gaming Brick forges, `Puck.Mcp`, and `Puck.Mcp.Azure` into separate named
@@ -87,7 +87,7 @@ The health listener binds `healthAddress`, an IP literal that defaults to
 `127.0.0.1`, so a local silo listens on no network interface and raises no
 firewall prompt. A deployment whose load balancer probes the health port names
 its interface instead: the Azure deployment writes `0.0.0.0` into the silo
-document it composes ([deployment](../../docs/development/ci.md#azure-production-deployment)).
+document it composes ([deployment](../../docs/contributing.md)).
 Orleans clustering stays on loopback. A row's QUIC door listens on its world's
 `host.listen`, with the
 [msquic limitation on Windows](../Puck.World/README.md#usage) that the
@@ -407,7 +407,7 @@ owns the captured inventory and current resource limitations.
 
 ## Production deployment
 
-The [Azure workflow](../../docs/development/ci.md#azure-production-deployment) deploys the primary
+The [Azure workflow](../../docs/contributing.md) deploys the primary
 world, the official world (`official`), as a pinned row on a single VMSS worker, at Spot priority
 while `compute.spot` is set in `main.bicepparam`. QUIC requires
 UDP ingress and Linux `libmsquic`; Container Apps does not expose UDP. The silo
@@ -441,4 +441,4 @@ a process-wide `IServerLink`, so their absence is not a missing seam.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

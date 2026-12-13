@@ -12,10 +12,6 @@ public static class EnvironmentReadAllowlist {
     // and a verb assembly reads a variable of its own only where it names one.
     private static readonly string[] CliCore = ["Puck.Cli.Core"];
     private static readonly string[] CliCoreAndRelease = ["Puck.Cli.Core", "Puck.Cli.Release", "Puck.Cli.Azure"];
-    // The identity team's file-based bootstrap app compiles as its own program and carries no analyzer; its reads are
-    // listed so the list stays the whole inventory.
-    private static readonly string[] CliCoreAndBootstrap = ["Puck.Cli.Core", "bootstrap"];
-    private static readonly string[] Platform = ["Puck.Platform"];
 
     /// <summary>Gets every allowlisted variable, keyed by its exact (case-sensitive) name.</summary>
     public static IReadOnlyDictionary<string, EnvironmentReadEntry> Entries { get; } = new Dictionary<string, EnvironmentReadEntry>(comparer: StringComparer.Ordinal) {
@@ -36,15 +32,15 @@ public static class EnvironmentReadAllowlist {
             Reason: "The Vulkan SDK's installation root, whose bin directory supplies shader tools."
         ),
         ["CI"] = new(
-            Assemblies: ["Puck.Cli.Harness", "bootstrap"],
-            Reason: "Set by every CI host; the World artifact key keys a CI build apart, and the bootstrap app refuses to run under CI."
+            Assemblies: ["Puck.Cli.Harness"],
+            Reason: "Set by every CI host; the World artifact key keys a CI build apart."
         ),
         ["GH_TOKEN"] = new(
             Assemblies: CliCore,
             Reason: "The GitHub CLI's token variable, which the workflow sets from the run's own token; the pull-request formatter authenticates with it."
         ),
         ["GITHUB_ACTIONS"] = new(
-            Assemblies: CliCoreAndBootstrap,
+            Assemblies: CliCore,
             Reason: "Defined by GitHub Actions; the CI-facing verbs mask secrets and write step outputs only there."
         ),
         ["GITHUB_API_URL"] = new(
@@ -91,25 +87,9 @@ public static class EnvironmentReadAllowlist {
             Assemblies: ["Puck.Cli.Release"],
             Reason: "Set by systemd for a Type=notify unit; the hosting machine's TLS state keeper reports its readiness on the socket it names, the one channel systemd offers."
         ),
-        ["NUGET_PACKAGES"] = new(
-            Assemblies: ["Puck.Cli.Bench"],
-            Reason: "The .NET SDK's package-cache override; the bench reference capture finds the cache where the SDK does."
-        ),
         ["PATH"] = new(
             Assemblies: Anywhere,
             Reason: "The operating system's executable search path; tools such as dxc, git and docker are found where a shell finds them."
-        ),
-        ["TF_BUILD"] = new(
-            Assemblies: ["bootstrap"],
-            Reason: "Defined by Azure Pipelines; the bootstrap app refuses to run in a pipeline."
-        ),
-        ["WAYLAND_DISPLAY"] = new(
-            Assemblies: Platform,
-            Reason: "Defined by the Wayland session; the native display backend is chosen from the session the process runs in."
-        ),
-        ["XDG_SESSION_TYPE"] = new(
-            Assemblies: Platform,
-            Reason: "Defined by the freedesktop session; the native display backend is chosen from the session the process runs in."
         ),
     };
 

@@ -12,9 +12,9 @@ namespace Puck.World.Transpiler.Tests;
 /// <c>SpellingEquivalence/&lt;pair&gt;/</c> is two spellings that mean the same thing (<c>a.puck</c> names the claim
 /// in its first line), and the pair holds when both compile to the identical canonical document and the identical
 /// generated test worlds, so every identity and every price derived from the document is identical too. A pair that
-/// fails is a compiler defect: fixed, or listed in <see cref="Open"/> against its entry in the open items.</summary>
+/// fails is a compiler defect: fixed, or listed in <see cref="Open"/> with its tracking note.</summary>
 public class SpellingEquivalenceCorpusTests {
-    // A pair the compiler does not yet hold, with the open item that owns it (docs/plans/open-items.md).
+    // Pairs the compiler does not yet hold, keyed by pair name with a short reason.
     private static readonly Dictionary<string, string> Open = new(comparer: StringComparer.Ordinal);
 
     private static string CorpusDirectory() {

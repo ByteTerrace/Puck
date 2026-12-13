@@ -30,16 +30,12 @@ coverage.cobertura.xml
 *.userosscache
 *.sln.docstates
 
-# Claude Code local-only files (project settings, launch configurations, agents, hooks, skills and orchestration
-# state are shared and versioned; settings.local.json and worktrees stay local)
+# Claude Code local-only files (project settings, launch configurations and skills are shared and versioned;
+# settings.local.json, leases, mcp-install and worktrees stay local)
 .claude/*
-!.claude/agents/
-!.claude/hooks/
 !.claude/launch.json
-!.claude/orchestration/
 !.claude/settings.json
 !.claude/skills/
-.claude/skills/*/evals/results/
 
 # VS Code local-only files
 .vscode/*
@@ -92,7 +88,6 @@ bench-reports/
 /*-cli/
 !.codex/config.toml
 !.codex/rules/
-!.codex/hooks.json
 .tmp
 docs/.obsidian
 # Shader compiler outputs and local freshness records; CI packages the bytecode.

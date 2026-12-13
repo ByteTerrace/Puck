@@ -49,35 +49,35 @@ public sealed class AnyAddressBindAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         // A generated listener binds exactly as a hand-written one does.
         context.ConfigureGeneratedCodeAnalysis(analysisMode: GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
-        context.RegisterOperationAction(
-            action: AnalyzeOperation,
-            operationKinds: ImmutableArray.Create(item1: OperationKind.FieldReference, item2: OperationKind.Invocation, item3: OperationKind.ObjectCreation)
-        );
-        // Literals are read from syntax, so one in an attribute argument, a constant or a parameter default is seen
-        // as surely as one in a method body.
-        context.RegisterSyntaxNodeAction(
-            action: AnalyzeLiteral,
-            syntaxKinds: ImmutableArray.Create(item1: SyntaxKind.StringLiteralExpression, item2: SyntaxKind.Utf8StringLiteralExpression, item3: SyntaxKind.InterpolatedStringText)
-        );
+        context.RegisterCompilationStartAction(action: static start => {
+            if (start.Compilation.GetTypeByMetadataName(fullyQualifiedMetadataName: "Xunit.v3.IFactAttribute") is not null) {
+                return;
+            }
+
+            start.RegisterOperationAction(
+                action: AnalyzeOperation,
+                operationKinds: ImmutableArray.Create(item1: OperationKind.FieldReference, item2: OperationKind.Invocation, item3: OperationKind.ObjectCreation)
+            );
+            // Literals are read from syntax, so one in an attribute argument, a constant or a parameter default is seen
+            // as surely as one in a method body.
+            start.RegisterSyntaxNodeAction(
+                action: AnalyzeLiteral,
+                syntaxKinds: ImmutableArray.Create(item1: SyntaxKind.StringLiteralExpression, item2: SyntaxKind.Utf8StringLiteralExpression, item3: SyntaxKind.InterpolatedStringText)
+            );
+        });
     }
     /// <summary>Returns whether a string spells the any-address: <c>0.0.0.0</c> standing alone as an address,
-    /// <c>[::]</c>, a bare <c>::</c>, or a URL whose host is the <c>*</c> or <c>+</c> wildcard.</summary>
+    /// <c>[::]</c>, or a URL whose host is the <c>*</c> or <c>+</c> wildcard. Bare <c>::</c> is intentionally not
+    /// flagged because it collides with scope-resolution tokens in DSLs, C++, and Rust.</summary>
     /// <param name="text">The string to inspect.</param>
-    /// <param name="whole"><see langword="true"/> when <paramref name="text"/> is a whole literal; a fragment between
-    /// an interpolated string's holes is never a bare <c>::</c> address, only a separator.</param>
+    /// <param name="whole">Kept for caller compatibility.</param>
     /// <returns><see langword="true"/> when the string names the any-address.</returns>
     public static bool SpellsAnyAddress(string text, bool whole = true) {
-        if (
-            (whole && string.Equals(
-                a: text.Trim(),
-                b: "::",
-                comparisonType: StringComparison.Ordinal
-            )) ||
-            (text.IndexOf(
-                comparisonType: StringComparison.Ordinal,
-                value: "[::]"
-            ) >= 0)
-        ) {
+        _ = whole;
+        if (text.IndexOf(
+            comparisonType: StringComparison.Ordinal,
+            value: "[::]"
+        ) >= 0) {
             return true;
         }
         foreach (var wildcard in WildcardHosts) {

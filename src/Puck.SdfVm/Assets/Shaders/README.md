@@ -32,13 +32,13 @@ time alike (a `world.shaders.reload` source among its compiles).
 These versions match the engine's supported GPU capability floor. Do not lower
 them to work around a build issue; doing so would split the shader and device
 contracts. Consult the
-[agent guide](../../../../docs/development/contributing.md#gpu-support-and-shader-builds)
+[agent guide](../../../../docs/contributing.md)
 for the current hardware matrix.
 
 - **`-fspv-target-env=vulkan1.3` (SPIR-V 1.6)**: the device-side floor in
   `Puck.Vulkan` (instance request + a per-device `apiVersion` re-check with a
   loud, four-GPU-named failure below 1.3—see the
-  [agent guide](../../../../docs/development/contributing.md#gpu-support-and-shader-builds))
+  [agent guide](../../../../docs/contributing.md))
   matches this exactly; a lower target here would produce modules the engine's
   own instance floor can't even load.
 - **`-T *_6_6` (Shader Model 6.6)**: the D3D12 peer of the SPIR-V floor above
@@ -168,4 +168,4 @@ live reload; each pair is published whole, but a multi-kernel build is not.
 
 Parent package: [Puck.SdfVm](../../README.md).
 
-📚 [Rendering](../../../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../../../docs/development/contributing.md)
+📚 [Rendering](../../../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../../../docs/contributing.md)

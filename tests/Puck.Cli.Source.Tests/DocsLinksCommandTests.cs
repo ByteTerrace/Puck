@@ -131,4 +131,124 @@ public sealed class DocsLinksCommandTests {
             expectedSubstring: "FAIL [anchor]: docs/document.md:7: anchor '#not-a-heading' does not resolve"
         );
     }
+    [Fact]
+    public void SkillLintingEnforcesFrontmatterDescriptionCapAndReferenceLinks() {
+        using var directory = new TemporaryDirectory();
+
+        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(
+            name: ".claude/skills/sample-skill/SKILL.md",
+            text: """
+                ---
+                name: sample-skill
+                description: Use when testing skill validation. Not for production.
+                ---
+
+                # Sample skill
+
+                See [notes](references/notes.md).
+                """
+        );
+        directory.WriteText(name: ".claude/skills/sample-skill/references/notes.md", text: "# Notes\n");
+
+        var (passExit, passOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+            documents: [".claude/skills/sample-skill/SKILL.md"],
+            namedSubset: true,
+            repositoryRoot: directory.RootPath
+        ));
+
+        Assert.True(condition: (passExit == 0), userMessage: passOutput);
+
+        var oversizedDescription = new string(c: 'a', count: (DocsSkills.MaxDescriptionChars + 10));
+
+        directory.WriteText(
+            name: ".claude/skills/sample-skill/SKILL.md",
+            text: $"""
+                ---
+                name: wrong-name
+                description: {oversizedDescription}
+                ---
+
+                # Sample skill
+                """
+        );
+
+        var (failExit, failOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+            documents: [".claude/skills/sample-skill/SKILL.md"],
+            namedSubset: true,
+            repositoryRoot: directory.RootPath
+        ));
+
+        Assert.Equal(expected: 1, actual: failExit);
+        Assert.Contains(expectedSubstring: "does not match directory 'sample-skill'", actualString: failOutput, comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: $"limit {DocsSkills.MaxDescriptionChars}", actualString: failOutput, comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "unlinked reference file 'references/notes.md'", actualString: failOutput, comparisonType: StringComparison.Ordinal);
+    }
+    [Fact]
+    public void AgentsFileOverSizeBudgetFailsLinksCheck() {
+        using var directory = new TemporaryDirectory();
+
+        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(
+            name: "AGENTS.md",
+            text: string.Join(separator: '\n', values: Enumerable.Repeat(element: "Rule line.", count: (DocsSkills.MaxAgentsLines + 5)))
+        );
+
+        var (exitCode, output) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+            documents: ["AGENTS.md"],
+            namedSubset: true,
+            repositoryRoot: directory.RootPath
+        ));
+
+        Assert.Equal(expected: 1, actual: exitCode);
+        Assert.Contains(expectedSubstring: "FAIL [agents]: AGENTS.md:1:", actualString: output, comparisonType: StringComparison.Ordinal);
+    }
+    [Fact]
+    public void FencedDatesAndShasAndDurableStatusTablesPassWhilePlanStatusAndCheckedBoxesFail() {
+        var (durableExit, durableOutput) = Check(document: """
+            # Durable doc
+
+            | Command | Status | State |
+            | --- | --- | --- |
+            | ping | 200 | Ready |
+
+            ```json
+            { "commit": "deadbeef1234", "date": "2026-04-01" }
+            ```
+
+            Prose date 2026-04-01 is advisory only.
+            """);
+
+        Assert.True(condition: (durableExit == 0), userMessage: durableOutput);
+        Assert.Contains(expectedSubstring: "note: docs/document.md:11: date '2026-04-01'", actualString: durableOutput, comparisonType: StringComparison.Ordinal);
+
+        using var directory = new TemporaryDirectory();
+
+        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(
+            name: "docs/plans/active.md",
+            text: """
+                # Active plan
+
+                The closed-loop solver uses fixed stepping once complete.
+
+                | Item | Status |
+                | --- | --- |
+                | Step | Open |
+
+                - [x] Finished item
+                """
+        );
+
+        var (planExit, planOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+            documents: ["docs/plans/active.md"],
+            namedSubset: true,
+            repositoryRoot: directory.RootPath
+        ));
+
+        Assert.Equal(expected: 1, actual: planExit);
+        Assert.Contains(expectedSubstring: "FAIL [status-column]: docs/plans/active.md:5:", actualString: planOutput, comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "FAIL [plan-done]: docs/plans/active.md:9:", actualString: planOutput, comparisonType: StringComparison.Ordinal);
+        Assert.DoesNotContain(expectedSubstring: "docs/plans/active.md:3:", actualString: planOutput, comparisonType: StringComparison.Ordinal);
+    }
 }

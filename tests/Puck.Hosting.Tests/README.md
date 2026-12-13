@@ -19,4 +19,4 @@ dotnet test tests/Puck.Hosting.Tests/Puck.Hosting.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Puck.Hosting](../../src/Puck.Hosting/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Hosting](../../src/Puck.Hosting/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

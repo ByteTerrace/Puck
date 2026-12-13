@@ -53,8 +53,7 @@ flowchart LR
     Presentation --> Output[Display and audio]
 ```
 
-The [architecture guide](architecture/README.md) explains these boundaries and
-the more detailed relationships between worlds.
+The [project map](project-map.md) and [`Puck.World.Server`](../src/Puck.World.Server/README.md) explain these boundaries and cross-world relationships.
 
 ## Reproducible simulation
 
@@ -72,9 +71,9 @@ change a replay's result across code versions.
 ## Working with Puck
 
 Use [getting started](getting-started.md) to build and run the application.
-The [authoring guide](authoring/README.md) then helps you choose a world, shader
-or cartridge workflow. For implementation work, follow
-[development](development/README.md) to the relevant project and checks.
+The [world authoring guide](../worlds/README.md) and [Puck DSL reference](reference/dsl.md)
+cover worlds, shaders, and cartridges. For machine setup and verification commands,
+see [contributing](contributing.md).
 
 The baked-mesh SDF rendering path is described in the
 [rendering guide](rendering/README.md), and open rendering work is tracked in the

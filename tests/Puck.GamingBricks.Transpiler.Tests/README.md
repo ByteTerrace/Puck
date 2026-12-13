@@ -13,4 +13,4 @@ dotnet test tests/Puck.GamingBricks.Transpiler.Tests/Puck.GamingBricks.Transpile
 
 ## Documentation
 
-📚 [Machine emulation manual](../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Machine emulation manual](../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

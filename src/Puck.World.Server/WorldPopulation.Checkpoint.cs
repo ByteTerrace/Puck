@@ -583,7 +583,7 @@ public sealed partial class WorldPopulation {
         entry.SpawnPosition = admission.SpawnPosition;
         entry.SpawnYaw = admission.SpawnYaw;
         entry.AdmissionInstalledGrantTemplates = admission.InstalledGrantTemplates;
-        entry.AdmissionRevokedKeys = [.. admission.RevokedKeys.Select(selector: static key => (key.Capability, key.Subject))];
+        entry.SetAdmissionRevokedKeys(keys: admission.RevokedKeys.Select(selector: static key => (key.Capability, key.Subject)));
         entry.ProducerEdit = new BodyProducerState {
             AcquiredTarget = producer.AcquiredTarget,
             ActiveProducerCurveIndex = producer.ActiveCurveIndex,
@@ -627,7 +627,7 @@ public sealed partial class WorldPopulation {
             value: out var binding
         )
         ) {
-            entry.ProducerEdit.FlockBinding = binding;
+            entry.FlockBinding = binding;
         }
         entry.NavigationState.DomainIndex = navigation.DomainIndex;
         entry.NavigationState.GoalCell = navigation.GoalCell;

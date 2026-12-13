@@ -19,36 +19,38 @@ The [CLI reference](../../docs/reference/cli.md) documents the related inspectio
 
 ENV001 refuses any read of the process environment whose variable is not named,
 with its reason and the assemblies that may read it, in `EnvironmentReadAllowlist`,
-and any read whose name is not a compile-time constant. Nothing in Puck is
-switched by an environment variable; the
-[configuration guide](../../docs/development/contributing.md#configuration-and-diagnostics)
+and any read whose name is not a compile-time constant. Test assemblies (those
+referencing xUnit v3) and platform seams (`Puck.Platform`, `Puck.Platform.*`)
+are exempt. Nothing in Puck is switched by an environment variable; the
+[configuration guide](../../docs/contributing.md)
 names what replaces one.
 
-NET001 refuses a listener bound to every network interface: `IPAddress.Any`,
-`IPAddress.IPv6Any` or `IPAddress.IPv6None`, Kestrel's `ListenAnyIP`,
-`TcpListener.Create` or a `TcpListener` or `UdpClient` built from a port alone,
-an `IPAddress` or `IPEndPoint` built from address 0, Orleans'
-`listenOnAnyHostAddress: true`, and any string literal spelling `0.0.0.0`,
-`[::]`, a bare `::` or a URL whose host is the `*` or `+` wildcard. Such a
-listener raises a firewall prompt on every local run. A listener takes its
-address from configuration and defaults to loopback. Only the deployment sites
-in `AnyAddressBindAllowlist`, each named by assembly, file and member with its
-reason, may name the any-address.
+NET001 refuses a listener bound to every network interface in production code:
+`IPAddress.Any`, `IPAddress.IPv6Any` or `IPAddress.IPv6None`, Kestrel's
+`ListenAnyIP`, `TcpListener.Create` or a `TcpListener` or `UdpClient` built
+from a port alone, an `IPAddress` or `IPEndPoint` built from address 0,
+Orleans' `listenOnAnyHostAddress: true`, and any string literal spelling
+`0.0.0.0`, `[::]`, or a URL whose host is the `*` or `+` wildcard. Test
+assemblies are exempt. Such a listener raises a firewall prompt on every local
+run. A listener takes its address from configuration and defaults to loopback.
+Only the deployment sites in `AnyAddressBindAllowlist`, each named by assembly,
+file and member with its reason, may name the any-address.
 
-HASH001 refuses a SHA-256 computed outside the sites `HashPurposeAllowlist` names
-(`SHA256.HashData`, `SHA256.Create` and `IncrementalHash.CreateHash` over
-`HashAlgorithmName.SHA256`; an HMAC and a signature's algorithm name are trust uses and pass, and a
-test assembly is not inspected). A persisted identity, cache or content key is an
+HASH001 reports (as an advisory `Info` diagnostic) a SHA-256 computed outside
+the sites `HashPurposeAllowlist` names (`SHA256.HashData`, `SHA256.Create` and
+`IncrementalHash.CreateHash` over `HashAlgorithmName.SHA256`; an HMAC and a
+signature's algorithm name are trust uses and pass, and a test assembly is not
+inspected). A persisted identity, cache or content key is an
 `IdentityKeyBuilder` key and a probe or replay hash a `ProbeHash`
-([hash by purpose](../../.claude/skills/maths-usage/SKILL.md#hash-by-purpose)). HASH002
-refuses a private FNV accumulator: the 64-bit FNV offset basis or prime, the
-32-bit offset basis, or a type named `Fnv1a…`.
+([hash by purpose](../../docs/reference/maths.md)). HASH002
+reports (as `Info`) a private FNV accumulator: the 64-bit FNV offset basis or
+prime, the 32-bit offset basis, or a type named `Fnv1a…`.
 
 GPU001 refuses a test class that reaches the host's GPU without
 `[Trait("Category", "Gpu")]`, the trait a test run beside a GPU leg leaves out
 with `--filter-not-trait Category=Gpu` and that runs the class in its suite's
 one serial collection of
-[device laws](../../docs/development/contributing.md#device-laws). The ways onto the GPU carry
+[device laws](../../docs/contributing.md). The ways onto the GPU carry
 `[OpensGpuDevice]` (`build/OpensGpuDeviceAttribute.cs`, linked into every
 project): the native device APIs and the test helpers that bring a device up.
 Every member of a marked type is a way onto the GPU too. A helper that reaches
@@ -67,7 +69,7 @@ is outside what it sees.
 INTEROP001 refuses a call through an unmanaged function pointer whose signature
 mentions a type parameter anywhere but behind a pointer, because that call throws
 `MarshalDirectiveException` at run time. The
-[code conventions](../../docs/development/contributing.md#code-and-documentation-conventions)
+[code conventions](../../docs/contributing.md)
 state the rule.
 
 STALE001 warns where a local or parameter of a `[Replaceable]` type (the state
@@ -85,7 +87,7 @@ the mark on the member it overrides or implements, and a public member of a type
 that hands out the root carries it. The roots are types, not instances: a call
 that replaces a shadow server's arena counts against a capture of the live one.
 A read that can only name an instance the call leaves alone is suppressed at the
-read, with its reason (`ArenaSearch.StepJob`, whose search owns its arena).
+read, with its reason.
 STALE003 holds a method that assigns a field
 a property serves (the live pointer, as `WorldServer.Arena` serves `m_arena`)
 outside a constructor to the mark. A replacement reached through a delegate, an
@@ -94,24 +96,22 @@ another object's field, and, across assemblies, a replacement reached through an
 unmarked public member of a type that does not hand out the root, are outside
 what the rule sees. Like every warning,
 STALE001 fails the build under `TreatWarningsAsErrors`
-([hazards](../../docs/development/hazards.md#a-reference-captured-across-a-replacement)).
+([hazards](../../docs/contributing.md)).
 
-OUTCOME001 to OUTCOME004 hold what the rule-fault types cannot hold by their
-shape ([hazards](../../docs/development/hazards.md#a-result-a-caller-can-drop)).
+OUTCOME001, OUTCOME002, and OUTCOME004 hold what the rule-fault types cannot
+hold by their shape ([hazards](../../docs/contributing.md)).
 OUTCOME001 refuses an expression statement or a discard of an `Outcome`,
 `Resolved<T>`, `Verdict`, `RuleOutcome` or a wait's `WaitOutcome`, except in a `catch` that rethrows
 and in the members `OutcomeDiscardAllowlist` names. OUTCOME002 refuses a
 `TryFinite` or `TryNamed` whose bool is dropped, and a `Verdict` or
-`FiringDecision` compared to one case other than `Faulted`. OUTCOME003 refuses a
-call of `RuleExpressions.EvaluateDetached` from a file
-`OutcomeDetachedAllowlist` does not name. OUTCOME004 refuses an `IRuleOperand`
-that resolves an address against the reader itself. The rules read symbols, so
-they follow an alias or a method group; a bool held in a local and never read is
-outside them. A test assembly (one that references xUnit v3) is held to none of
-them.
+`FiringDecision` compared to one case other than `Faulted`. OUTCOME004 refuses
+an `IRuleOperand` that resolves an address against the reader itself. The rules
+read symbols, so they follow an alias or a method group; a bool held in a local
+and never read is outside them. A test assembly (one that references xUnit v3)
+is held to none of them.
 
-DOOR001, DOOR002, DOOR003 and DOOR005 hold what the compiler cannot about a
-state holder's two sides (`Versioned<T>`, `VersionedArray<T>`,
+DOOR001, DOOR002, DOOR003, DOOR004 and DOOR005 hold what the compiler cannot
+about a state holder's two sides (`Versioned<T>`, `VersionedArray<T>`,
 `VersionedRecord<T>` in `Puck.State`; a section is a type that implements
 `IVersionedSection`). The compiler already refuses an assignment, a `ref` or an
 `out` through a holder's read side. DOOR001 refuses a non-`readonly` struct
@@ -119,15 +119,16 @@ method invoked on a value reached through a readonly reference to holder state,
 which the compiler would run on a copy. DOOR002 refuses the members that turn a
 readonly reference into a writable one (`Unsafe.AsRef`,
 `MemoryMarshal.GetReference`, `CreateSpan`, `GetArrayDataReference` and
-`AsMemory`, `ImmutableCollectionsMarshal.AsArray` and `AsImmutableArray`):
-every call outside the holder types in a project that declares the holders or a
-section, and elsewhere a call whose type argument is a section or an open type
-parameter. DOOR003 refuses a `VersionedRecord<T>` section field that is not
-unmanaged, a `string`, a readonly struct of such fields or an immutable array
-of them. DOOR005 refuses a `ref` local, a `ref` field or a `Span<T>` local
-initialised from a write side. Each rule reads one call or one declaration. A
-project that cannot see the holder types, and a test assembly, are held to none
-of them.
+`AsMemory`, `ImmutableCollectionsMarshal.AsArray` and `AsImmutableArray`)
+outside the holder types when a type argument is a section or a type parameter
+constrained to `IVersionedSection`. DOOR003 refuses a `VersionedRecord<T>`
+section field that is not unmanaged, a `string`, a readonly struct of such
+fields or an immutable array of them. DOOR004 refuses an instance field (including a property backing field) on a
+`[SectionOwner]` type that is neither a holder, `SlotBinding`, nor labelled
+`[NotSection]`. DOOR005 refuses a `ref` local, a `ref` field or a
+`Span<T>` local initialised from a write side. Each rule reads one call or one
+declaration. A project that cannot see the holder types, and a test assembly,
+are held to none of them.
 
 WAIT001 reports a thread that blocks outside the engine's one wait door,
 `HostWaits` in `Puck.Abstractions`
@@ -183,7 +184,7 @@ CACHE001 refuses a field or auto-property whose type holds a raw
 `Puck.Abstractions.CodeDerivedTable`. A weak table of values derived by code
 keeps serving the old code's values after a hot-reload update, and
 `CodeDerivedTable` forgets them when `CodeRevision` moves
-([edit to running](../../docs/development/contributing.md#edit-to-running)).
+([edit to running](../../docs/contributing.md)).
 A table whose values no code derives (an attachment a writer records,
 per-object state a code update must not drop, a value whose identity live
 state was built from) carries `[SideTable(reason)]`, from
@@ -199,11 +200,12 @@ an install plans depend on which caller derived first; the door notes those
 parts on every lookup. A table no product build reads, or whose values record
 their own reads, carries `[SideTable(reason)]` too.
 
-IVT001 refuses every `InternalsVisibleTo` grant, a test assembly included. It
-reads the compiled assembly's attributes, so it sees an
-`[assembly: InternalsVisibleTo(...)]` written in source and a csproj
-`<InternalsVisibleTo>` item alike, which the SDK generates into the same
-attribute. A member another assembly needs is public instead.
+IVT001 refuses every `InternalsVisibleTo` grant except to the assembly's own
+companion test assembly (`<AssemblyName>.Tests`). It reads the compiled
+assembly's attributes, so it sees an `[assembly: InternalsVisibleTo(...)]`
+written in source and a csproj `<InternalsVisibleTo>` item alike, which the SDK
+generates into the same attribute. A member another production assembly needs
+is public instead.
 
 ## Verification
 
@@ -213,4 +215,4 @@ compiler integration separately from the production projects that load it.
 
 ## Documentation
 
-📚 [Development](../../docs/development/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Development](../../docs/contributing.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

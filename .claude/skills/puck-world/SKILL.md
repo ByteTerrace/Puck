@@ -1,16 +1,9 @@
 ---
 name: puck-world
 description: >-
-  Use when modifying Puck.World's document schema, authoritative simulation,
-  grants/admission/disclosure, cross-world federation and followed rows, replay,
-  client/presentation split, seats, cameras, HUD, screens, audio, probes, console
-  commands, retained interface UI (Puck.World.Interface), WASM/recorded addons
-  (Puck.World.Addons), hosted machines (Puck.World.Machines), Orleans silo
-  (Puck.World.Silo), browser-WASM engine (Puck.World.Browser), or autonomous
-  agent extensions (Puck.World.AgentBridge, Puck.World.AgentHarness). Do not use
-  for starting, scripting, testing, or capturing live Worlds (use
-  world-operator), .puck compiler syntax (use puck-dsl), or 3D SDF shape
-  authoring (use sdf-authoring).
+  Use when modifying Puck.World C# runtime: schema, server ticks, authority,
+  federation, replay, client/presentation, UI, machines, browser-WASM, audio,
+  recording, or platform seams. Not for live runs.
 ---
 
 # Puck.World
@@ -39,6 +32,7 @@ description: >-
 |---|---|
 | [Authority, disclosure, and federation](references/authority.md) | Submission envelopes, grants, `WorldStateDisclosure`, atomic `WorldStreamIngress` cuts, transfers, `$origin` validation, and replay. |
 | [Hosts, UI, addons, silo, browser, agents](references/hosts-and-extensions.md) | `WorldPresentationFeed`, `InterfaceSurface`, Orleans `WorldSiloHost`, WASM `BrowserSession`, addons, hosted machines, `AgentBridge`/`AgentHarness`, and MCP/Azure extensions. |
+| [Media and platform seams](references/media-and-platform.md) | Audio (`Puck.Audio`), recording (`Puck.Recording`), OS windowing/pacing (`Puck.Platform*`), capture, and probe kernels. |
 
 Full docs: [Project map](../../../docs/project-map.md), [`Puck.World.Schema`](../../../src/Puck.World.Schema/README.md), [`Puck.World.Server`](../../../src/Puck.World.Server/README.md), [`Puck.World`](../../../src/Puck.World/README.md), [Console commands](../../../docs/reference/commands.md), [Hosting](../../../docs/reference/hosting.md), [Scripting](../../../docs/reference/scripting.md), [Extensions](../../../docs/reference/extensions.md).
 
@@ -53,5 +47,6 @@ Full docs: [Project map](../../../docs/project-map.md), [`Puck.World.Schema`](..
 | [state](../state/SKILL.md) | State arenas, rules, transforms, topologies, and generators. |
 | [physics](../physics/SKILL.md) | Body motion kits, fixed-point contact fields, and rigid pairs. |
 | [input](../input/SKILL.md) | Channels, control applications, bindings, and seat modes. |
-| [media](../media/SKILL.md) | Audio mixing, music clocks, and video/audio recording. |
-| [gaming-bricks](../gaming-bricks/SKILL.md) | Emulated console cores (`HGB`, `AGB`, `HGD`) inside hosted screens. |
+| [wasm-addons](../wasm-addons/SKILL.md) | Rust `wasm/` guest crates, `puck-stdlib` ABI, and `puck wasm-stdlib`. |
+| [dashboard](../dashboard/SKILL.md) | World Studio web UI (`src/Puck.Dashboard`) consuming `Puck.World.Browser`. |
+| [gaming-bricks](../gaming-bricks/SKILL.md) | Emulated console cores (`HGB`, `AGB`, `HGD`) and native cartridges. |

@@ -13,4 +13,4 @@ dotnet test tests/Puck.Recording.Tests/Puck.Recording.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Puck.Recording](../../src/Puck.Recording/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Recording](../../src/Puck.Recording/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

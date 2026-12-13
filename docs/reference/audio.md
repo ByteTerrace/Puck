@@ -52,7 +52,7 @@ A world names its score, tunes and patches by rows (`music`, `tunes`,
 `patches`, like `tables`), each a name, a `source` and a SHA-256 pin of the
 referenced document's canonical bytes. `WorldAssetRowLoader` reads the source
 beside the world document that authored the row
-([paths a document names](../architecture/worlds.md#paths-a-document-names)),
+([paths a document names](../overview.md)),
 so a fixture three directories below the repository root names the debug world's press tune as
 `../../../worlds/debug/tunes/press-bed.audio.json`, and a
 fixture-only score sits beside the fixture.
@@ -328,4 +328,4 @@ against a canary's wall-clock-uncertain pacing.
 
 - [API reference](../api/index.md)
 - [Engine overview](../overview.md)
-- [Contributing to Puck](../development/contributing.md)
+- [Contributing to Puck](../contributing.md)

@@ -1,48 +1,25 @@
 # Puck documentation
 
-Puck is a C# engine for document-defined interactive worlds. Start with the
-[overview](overview.md) to understand the components, or
-[build and run Puck](getting-started.md) to try the application.
+Puck is a general-purpose C# engine for document-defined, peer-interconnecting interactive worlds. Start with the [overview](overview.md) to understand the runtime model, or [build and run Puck](getting-started.md) to try the application.
 
 | I want to… | Start here |
 |---|---|
-| Understand how the engine works | [Engine architecture](architecture/README.md): documents, simulation, presentation, and world hosting. |
-| Use the simulation libraries in my own host | [State and rules](reference/state.md), [Commands and input](reference/commands.md), [Deterministic numerics](reference/maths.md), and [Physics kernels](reference/physics.md). |
-| Connect devices and provide feedback | [Device input](reference/input.md): controllers, motion, haptics, and lighting. |
-| Create or change content | [Authoring content](authoring/README.md): world documents, the DSL, shader pipelines, and cartridges. |
-| Work on graphics or emulation | [Rendering](rendering/README.md) or [Machine emulation](emulation/README.md): introductions followed by detailed technical guides. |
-| Investigate or change the code | [Development](development/README.md): project ownership, debugging, verification, and releases. |
-| Look up a command, schema, or API | [Reference](reference/README.md): the precise contracts and their owning projects. |
-
-[Plans](plans/README.md) describe proposed work and its completion criteria.
-[Design decisions](decisions/README.md) explain important engineering choices.
-[Upstream bugs](upstream/README.md) record defects found in third-party software Puck depends on.
-The [reference game](game/README.md) has its own design and artwork; it is not
-required reading for using the engine libraries.
-
-📚 [Repository overview](../README.md) · 🛠️ [Writing documentation](development/documentation.md) · 🎨 [Branding](../branding/README.md)
+| Understand the engine model | [Engine overview](overview.md) and [Project map](project-map.md): document pipeline, authoritative simulation, presentation, and project layering. |
+| Set up a machine and verify changes | [Contributing](contributing.md): pinned toolchains, one-time checkout setup, build invariants, and verification commands. |
+| Author worlds, creations, or rules | [World authoring](../worlds/README.md), [Puck DSL](reference/dsl.md), [World vocabulary](reference/world-vocabulary.md), and [Standard library](reference/standard-library.md). |
+| Use the simulation libraries | [State and rules](reference/state.md), [Commands](reference/commands.md), [Deterministic numerics](reference/maths.md), [Physics kernels](reference/physics.md), and [WASM scripting](reference/scripting.md). |
+| Connect devices and media | [Device input](reference/input.md), [Audio](reference/audio.md), [Recording](reference/recording.md), and [Hosting](reference/hosting.md). |
+| Work on graphics or emulation | [Rendering](rendering/README.md) (Direct3D 12, Vulkan, and [SDF handbook](rendering/sdf/README.md)) or [Machine emulation](emulation/README.md). |
+| Look up a command, schema, or API | [Reference index](reference/README.md) and [CLI reference](reference/cli.md). |
+| Track third-party defects | [Upstream bugs](upstream/README.md) records driver, compiler, runtime, and tool defects Puck works around. |
 
 ## Orientation
 
-| Doc | Answers |
-|---|---|
-| [docs/project-map.md](project-map.md) | What each `Puck.*` project is for and how they layer. Its layering block is generated (`puck architecture --map`) and checked (`--check`); never hand-edit it. |
-| [docs/development/contributing.md](development/contributing.md) | Machine setup, the edit-and-run loops, how to verify a change, hardware and toolchain cautions, conventions. Read it before touching GPU or emulator code. |
-| [docs/overview.md](overview.md), [docs/architecture/README.md](architecture/README.md) | What the engine does and how its runtime boundaries fit together. |
-| [docs/architecture/worlds.md](architecture/worlds.md), [src/Puck.World.Server/README.md](../src/Puck.World.Server/README.md) | How worlds are represented and run: documents, authoritative simulation, the server. |
-| [docs/plans/README.md](plans/README.md) | Proposed engineering work, including [runtime and delivery](plans/runtime-and-delivery.md) and [machines and cartridges](plans/machines-and-cartridges.md). |
-| [docs/game/README.md](game/README.md), [src/Puck.World/README.md](../src/Puck.World/README.md) | The reference game's design and play programme, and the World's current commands. Read them only for game work. The debug world is the one live world; the game's other worlds are quarantined under `experimental/` (see [the reference tree](../experimental/README.md)). |
-| [docs/decisions/engine-design.md](decisions/engine-design.md) | Settled engine design decisions, including [configuration and sessions](decisions/engine-design.md#configuration-and-operations-remain-discoverable). |
-| [docs/reference/input.md](reference/input.md) | Controller input (`src/Puck.Input`): architecture, feature matrix, hardware status. |
-| [docs/development/documentation.md](development/documentation.md) | Prose, titles, filenames, README ownership, navigation, the XML documentation register, and how to evaluate an agent skill. |
+- [Project map](project-map.md) maps every `Puck.*` project and its generated layering block (`puck architecture --map` / `--check`; never hand-edit generated blocks).
+- [Contributing](contributing.md) owns machine setup, pinned external toolchains, `.githooks/`, and verification commands across .NET, Dashboard, Rust WASM, Bicep, and VS Code.
+- [`src/Puck.World/README.md`](../src/Puck.World/README.md) and [`src/Puck.World.Server/README.md`](../src/Puck.World.Server/README.md) document the live World host, console commands, and authoritative server runtime.
+- [`experimental/README.md`](../experimental/README.md) describes the firewalled prior-art archive (read, cite, or delete when eclipsed—never build or edit).
 
-Docs state current behavior, limitations and open work in the present tense.
-They name no dates, no commit SHAs and no versions of outside tools, unless the
-version itself adds something (a pin the build enforces, a minimum a feature
-needs); verification evidence goes in the commit message. Update incoming links and routing, agent routing included, in the
-change that moves a document.
+Durable docs state current behavior, contracts, and limitations in the present tense, without dates, commit SHAs, or duplicated paragraphs (`puck docs links` checks links, anchors, C# symbols, rot markers, and cross-page duplication in CI).
 
-
-## Area skills
-
-Load the skill owning the work under `.claude/skills/`: `puck-world`, `world-operator`, `puck-dsl`, `state`, `physics`, `input`, `media`, `platform`, `dashboard`, `rendering`, `gpu-backends`, `sdf-authoring`, `maths-usage`, `maths-laws`, `gaming-bricks`, `rom-forge`, `dotnet-performance`, `symbol-analysis`, `content-search`, [tooling-files](../.claude/skills/tooling-files/SKILL.md), `boy-scout`, `tooling`, `verification`, `delegate` (a delegated lane's working contract), `review-passes`, or `orchestration`. Each maps its code, contracts and execution, and routes adjacent work.
+📚 [Repository overview](../README.md) · 🛠️ [Contributing](contributing.md) · 🎨 [Branding](../branding/README.md)

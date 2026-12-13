@@ -18,4 +18,4 @@ dotnet test --project tests/Puck.Cli.Format.Tests/Puck.Cli.Format.Tests.csproj -
 
 ## Documentation
 
-📚 [Puck.Cli.Format](../../src/Puck.Cli.Format/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Format](../../src/Puck.Cli.Format/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

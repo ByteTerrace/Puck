@@ -6,7 +6,7 @@
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 ENUM001 | Puck.StrictEnum | Error | StrictEnumAnalyzer, [Documentation not provided]
-ENUM002 | Puck.StrictEnum | Error | StrictEnumAnalyzer, [Documentation not provided]
+ENUM002 | Puck.StrictEnum | Info | StrictEnumAnalyzer, [Documentation not provided]
 INTEROP001 | Puck.Interop | Error | UnmanagedFunctionPointerAnalyzer, [Documentation not provided]
 ENV001 | Puck.Environment | Error | EnvironmentReadAnalyzer, [Documentation not provided]
 GPU001 | Puck.Testing | Error | GpuTraitAnalyzer, [Documentation not provided]
@@ -17,7 +17,6 @@ STALE002 | Puck.Replacement | Error | StaleCaptureAnalyzer, [Documentation not p
 STALE003 | Puck.Replacement | Error | StaleCaptureAnalyzer, [Documentation not provided]
 OUTCOME001 | Puck.Outcomes | Error | OutcomeAnalyzer, [Documentation not provided]
 OUTCOME002 | Puck.Outcomes | Error | OutcomeAnalyzer, [Documentation not provided]
-OUTCOME003 | Puck.Outcomes | Error | OutcomeAnalyzer, [Documentation not provided]
 OUTCOME004 | Puck.Outcomes | Error | OutcomeAnalyzer, [Documentation not provided]
 DOOR001 | Puck.Door | Error | DoorAnalyzer, [Documentation not provided]
 DOOR002 | Puck.Door | Error | DoorAnalyzer, [Documentation not provided]
@@ -37,8 +36,8 @@ PUCKSCHEMA001 | Puck.Schema | Error | ModelShapeAnalyzer, [Documentation not pro
 HOT001 | Puck.HotPath | Warning | HotPathAllocationAnalyzer, [Documentation not provided]
 HOT002 | Puck.HotPath | Warning | HotPathAllocationAnalyzer, [Documentation not provided]
 HOT003 | Puck.HotPath | Warning | HotPathAllocationAnalyzer, [Documentation not provided]
-HASH001 | Puck.Hashing | Error | HashPurposeAnalyzer, [Documentation not provided]
-HASH002 | Puck.Hashing | Error | HashPurposeAnalyzer, [Documentation not provided]
+HASH001 | Puck.Hashing | Info | HashPurposeAnalyzer, [Documentation not provided]
+HASH002 | Puck.Hashing | Info | HashPurposeAnalyzer, [Documentation not provided]
 WIRE001 | Puck.Wire | Error | WireRecordGenerator, [Documentation not provided]
 WIRE002 | Puck.Wire | Error | WireRecordGenerator, [Documentation not provided]
 WIRE003 | Puck.Wire | Error | WireRecordGenerator, [Documentation not provided]

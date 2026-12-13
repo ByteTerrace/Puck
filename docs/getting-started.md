@@ -82,5 +82,5 @@ These workflows have different compiler requirements; choose one first.
 ## Continue
 
 Read the [overview](overview.md) for the engine's runtime model,
-[authoring](authoring/README.md) for content tasks, or
-[development](development/README.md) for investigation and verification tools.
+[world authoring](../worlds/README.md) for content tasks, or
+[contributing](contributing.md) for toolchains and verification commands.

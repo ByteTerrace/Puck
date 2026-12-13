@@ -109,7 +109,7 @@ under the seam's bounded admission (`WorldPopulation.AdmitAdjacencyResponse`).
 A ray's answer crosses; a change to a foreign body does not, except as a
 transferred projectile or an addressed effect the far world's grants admit,
 which waits for the unbuilt interaction settlement
-([the world model](../architecture/worlds.md#the-idea-in-plain-terms)). A
+(the world model). A
 hostile destination can lie only about its own side, and what it sends is
 taped, bounded input. A destination row may leave its world reference to be
 supplied at opening, from an address in the opener's identity facts; that adds
@@ -219,7 +219,7 @@ verb admits an offer over a socket (step 12).
 ## Build order
 
 Every step is open. A [multi-seat](multi-seat-client.md) seat in another world
-and [the moon on another authority](open-items.md#the-debug-world-at-mmo-scale)
+and the moon on another authority
 both cross doors, and so wait on this work.
 
 1. **Live door frames.** Latch each moving door's current and previous frame once per tick; resolve `attach` door frames from the carrier body's full orientation; route crossing scan, opening layer and in-place map through the latched table; lift the validator refusal for attached doors; make state-bound door positions live teleports. Today a door on a row whose position reads a state cell fires where the row first stood, because `WorldFaceCatalog` caches its frame; the step's lane first writes that failing scenario. *Check:* rule-posed and state-bound doors cross cleanly on the next tick and close into walls.
@@ -236,15 +236,15 @@ both cross doors, and so wait on this work.
 12. **Sockets & door leases in one process:** extend static followed-row sockets to pooled doors posed by destination rules; pick the grant verb admitting offers.
 13. **Two-process & Azure leases:** verify followed-row door leases with source killed mid-lease and destination killed mid-lease.
 14. **Navigation edges through open doors:** expose open door pairs as `world.navigation route` edges and remove them when closed.
-15. **Combat yard station & moon door:** sentries sighting/redirecting projectiles through pairs; valley-to-moon cross-gravity door, whose content the owner has held for now ([for the owner](owner.md#deferred)).
+15. **Combat yard station & moon door:** sentries sighting/redirecting projectiles through pairs; valley-to-moon cross-gravity door, whose content the owner has held for now (for the owner).
 16. **Dynamic destination at opening:** allow opening a door onto a world address carried in the opener's identity facts, refusing unauthorized addresses by name.
-17. **Feet inside session scenes.** The owner ruled that bodies in screens and portals stand on their ground like local ones ([decision](../decisions/rendering.md#in-world-devices-and-screens)): give a session scene's stamp source (`WorldSessionStampSource.Field`, fed by `WorldSessionSceneEmitter.QueryField`) the destination's query field for every scene a body is drawn in, at the cost of surface probes per scene. *Check:* a body standing on a slope in a session screen and in a portal plants both feet as it does in its own world, and `world.budget` names the probes' cost per scene.
-18. **A portal placed on a moon.** A player puts one portal on the ground and its pair on the moon, run with rather than a set piece (the owner queued it, to be built after the static and moving portals above, and it depends on the moon door of step 15, which the owner has held). It needs: a portal pair opened at runtime by a player's action, authored as a rule; an aim at a surface rendered at astronomical distance, since the moon in the sky is the moon one visits ([valley and moons](valley-and-moons.md)); a crossing between different gravities; and the moon's own grant to admit a visitor's portal, where the moon offers sockets and grants a visitor's offer (the sockets and offers of the design above). *Check:* from the valley, a player places one portal on the ground and aims the other at the moon's surface, crosses, and arrives under the moon's gravity; a moon that grants no visitor's offer refuses the second portal by name.
+17. **Feet inside session scenes.** The owner ruled that bodies in screens and portals stand on their ground like local ones (decision): give a session scene's stamp source (`WorldSessionStampSource.Field`, fed by `WorldSessionSceneEmitter.QueryField`) the destination's query field for every scene a body is drawn in, at the cost of surface probes per scene. *Check:* a body standing on a slope in a session screen and in a portal plants both feet as it does in its own world, and `world.budget` names the probes' cost per scene.
+18. **A portal placed on a moon.** A player puts one portal on the ground and its pair on the moon, run with rather than a set piece (the owner queued it, to be built after the static and moving portals above, and it depends on the moon door of step 15, which the owner has held). It needs: a portal pair opened at runtime by a player's action, authored as a rule; an aim at a surface rendered at astronomical distance, since the moon in the sky is the moon one visits (valley and moons); a crossing between different gravities; and the moon's own grant to admit a visitor's portal, where the moon offers sockets and grants a visitor's offer (the sockets and offers of the design above). *Check:* from the valley, a player places one portal on the ground and aims the other at the moon's surface, crosses, and arrives under the moon's gravity; a moon that grants no visitor's offer refuses the second portal by name.
 
 ## Static portals, panels and the way home
 
 These concern the gallery's authored portals and their panels
-([decision](../decisions/play.md#portals-and-their-panels)), beside the build
+(decision), beside the build
 order above.
 
 - [medium] Next architecture pass: route level 3's portals to the labs through
@@ -278,4 +278,4 @@ order above.
 
 ---
 
-[Plans](README.md) · [Cross-world](cross-world.md) · [Open items](open-items.md#next)
+[Engine manual](../README.md)

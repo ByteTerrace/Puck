@@ -14,4 +14,4 @@ dotnet test tests/Puck.Attestation.Tests/Puck.Attestation.Tests.csproj -c Releas
 
 ## Documentation
 
-📚 [Puck.Attestation](../../src/Puck.Attestation/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Attestation](../../src/Puck.Attestation/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

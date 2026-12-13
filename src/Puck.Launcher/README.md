@@ -99,7 +99,7 @@ for a configured trust anchor; `PlaceholderReleaseVerifier` refuses every
 manifest when the anchor is a placeholder. The
 [launcher stub](../Puck.Launcher.Stub/README.md) selects the installed
 version to start and handles the health-based rollback decision. The
-[release guide](../../docs/development/ci.md) owns the shared publishing
+[release guide](../../docs/contributing.md) owns the shared publishing
 workflow and its environment requirements.
 
 `ReleaseDecision` separates terminal refusals from transient contention.
@@ -271,7 +271,7 @@ earlier, and no link is followed. These are the invariants a review checks:
   places.
 
 These defend against cooperating processes and crashes, not against the install
-root's own user ([decision](../../docs/decisions/runtime-and-delivery.md#releases)). A
+root's own user. A
 process with that user's write access can already replace the binaries the
 launcher runs. So interleavings that need a hostile process renaming entries
 inside the root during a pass are out of the model and get no defence beyond
@@ -296,4 +296,4 @@ running the selected platform presentation path on its intended hardware.
 
 ## Documentation
 
-📚 [Engine architecture](../../docs/architecture/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine architecture](../../docs/overview.md) · 🛠️ [Contributing](../../docs/contributing.md)

@@ -30,7 +30,7 @@ public sealed partial class WorldReplaySnapshot {
                     what: "session template"
                 ),
                 MintedGrants: ReadGrants(reader: ref reader),
-                Admission: reader.ReadOptionalClass(readValue: static (ref WireReader r) => WorldAdmissionTrustIdentity.Read(reader: ref r))
+                Admission: reader.ReadOptional(readValue: static (ref WireReader r) => WorldAdmissionTrustIdentity.Read(reader: ref r))
             ),
             17 => new WorldServerEvent.SessionEmbodied(
                 Session: session,
@@ -57,7 +57,7 @@ public sealed partial class WorldReplaySnapshot {
                     writeItem: static (w, template) => WorldAdmissionGrant.Write(value: template, writer: w)
                 );
                 WriteGrants(writer: writer, grants: admitted.MintedGrants);
-                writer.WriteOptionalClass(value: admitted.Admission, writeValue: static (w, admission) => WorldAdmissionTrustIdentity.Write(value: admission, writer: w));
+                writer.WriteOptional(value: admitted.Admission, writeValue: static (w, admission) => WorldAdmissionTrustIdentity.Write(value: admission, writer: w));
 
                 break;
             case WorldServerEvent.SessionEmbodied embodied:

@@ -392,7 +392,7 @@ brings every consumer that keeps its own copy of a state value up to date: the
 grant table's drive gates, the field lattice's input, each body's scale, and
 the cell-driven inhabit counts. A new consumer belongs there too, so it doesn't
 depend on where a value came from. For the reasoning, see decision D4a in
-[State and the authoring language: decisions](../../decisions/state-and-language.md).
+State and the authoring language: decisions.
 
 Row versions also drive the rule scheduler: a rule whose read rows haven't
 moved keeps its closed verdict (see
@@ -694,8 +694,7 @@ diagnostics (`world.rule.trace`, `world.rule.failures`, `world.search`,
 `world.decisions`, `world.responses`, `world.rules`, `world.verdicts`) print values
 the rules computed, so they answer the console alone. The local HUD is not filtered
 yet: it draws the operator's view of the local screen. The owner ruled that a local
-screen draws as its seats see the world, with the operator keeping the full view
-([decision](../../decisions/state-and-language.md#a-recipient-is-anyone-the-authority-is-not)). The
+screen draws as its seats see the world, with the operator keeping the full view. The
 [World guide](../../../src/Puck.World/README.md) covers running a world and
 scripting it through stdin.
 
@@ -784,7 +783,7 @@ history, an engagement in flight, or an edit not yet applied),
 `replay.record` refuses by name (`StartNotCheckpointable`). A matching replay proves the hashed
 authoritative state; the document, the grant table, and the HUD are outside that
 hash. The world-level rules for transfer,
-determinism, and replay are in [Worlds and federation](../../architecture/worlds.md),
+determinism, and replay are in [Worlds and federation](../../overview.md),
 and the tape format is in the
 [server guide](../../../src/Puck.World.Server/README.md#deterministic-replay-worldreplaytapecs-worldreplaytapedrivecs-worldreplaysnapshotcs).
 
@@ -916,6 +915,6 @@ run it.
 
 - [World schema guide](../../../src/Puck.World.Schema/README.md)
 - [Server guide: rule effects land on the arena](../../../src/Puck.World.Server/README.md#rule-effects-land-on-the-arena-worldrulehostcs-worldserverarenacs-worldrulehostarmscs)
-- [Worlds and federation](../../architecture/worlds.md)
+- [Worlds and federation](../../overview.md)
 - [Capture and recording pipeline](../recording.md), for video capture of a
   running world, which is separate from the replay tape

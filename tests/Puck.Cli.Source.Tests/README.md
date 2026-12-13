@@ -16,4 +16,4 @@ dotnet test --project tests/Puck.Cli.Source.Tests/Puck.Cli.Source.Tests.csproj -
 
 ## Documentation
 
-📚 [Puck.Cli.Source](../../src/Puck.Cli.Source/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Source](../../src/Puck.Cli.Source/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

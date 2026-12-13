@@ -24,12 +24,12 @@ Before tuning smaller costs, collect on the RTX 4070:
 6. **T3 crossing scan partitions.** Partition seat crossing scan (32 seats/partition) with occupancy deltas; rank against serial tick cuts using the tick breakdown. *Check:* 40-seat fixture straddling boundary matches crossing log across worker counts.
 7. **T2 rigid advance partitions.** Audit `WorldColliderSet`, `FixedStaticContactSolver` and `FixedFieldContactSolver` shared scratch first, then partition rigid body advance (32 bodies/partition) with partition-owned scratch. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
 8. **T4 silo and multi-world rows as jobs.** Fork per-row `WorldInstanceHost.StepInstances` as `Tick` jobs after serial transfer drain (reading neighbours as of the previous collect via outbox), move remaining synchronous gate paths into the row mailbox, and stagger cadence checkpoints off-step (`WorldSiloHost.TryCaptureRow`). *Check:* multi-row silo fixture matches serial per-tick hashes across worker counts and master step tracks longest row.
-9. **Serial tick and produce cuts.** Fix top tick bottlenecks (`BodySupportMemo.Query` / `SdfBoundsCache` misses for moving boxes; `WorldRuleHost.DeriveFacts` full scan, which [body-state-door](body-state-door.md) D9 closes) and produce bottlenecks (4-sample gradient in `SdfFieldEvaluator.TryFieldGradient`, redundant draw-record uploads in [visibility](visibility.md), compiled motion over interpreted motion).
+9. **Serial tick and produce cuts.** Fix top tick bottlenecks (`BodySupportMemo.Query` / `SdfBoundsCache` misses for moving boxes; `WorldRuleHost.DeriveFacts` full scan, which [body-state-door](body-state-door.md) D9 closes) and produce bottlenecks (4-sample gradient in `SdfFieldEvaluator.TryFieldGradient`, redundant draw-record uploads in visibility, compiled motion over interpreted motion).
 10. **B1 GI CPU work as jobs.** Move irradiance scene build, placement and selection onto `Lighting` jobs under J1, deleting remaining `Parallel.For` sites; verify windowed wall-removal and draw-move stills against full retrace.
 11. **M3 native movers 4 and 5.** Unmanaged scratch leases, split journal, numeric columns, and tick deliveries. *Check:* `puck bench world` unregressed; rule text-cell overwrite + `world.undo` restores exact text.
 12. **Ordinary follow-ups (independent of J1):**
     - **Replay-burst hook barrier:** bound `WorldServerStepShell` / `WorldReplayTape.Drive` fast-forward bursts by `min(FastForwardBurst, nextBarrier - completedTick)` over `world.at`, wait gates, schedules and capture rows so hooks fire on their exact tick.
-    - The camera late-latch pipeline and the capture's CPU route for HDR on Vulkan are items 7 and 1 of [the frame's architecture](frame-budget.md#the-frames-architecture-what-is-left), which holds their designs and checks.
+    - The camera late-latch pipeline and the capture's CPU route for HDR on Vulkan are items 7 and 1 of the frame's architecture, which holds their designs and checks.
 
 ## The scheduler
 
@@ -319,7 +319,7 @@ ordinary work.
 
 The plan designs memory ownership with scheduling; the account is described
 in the [dotnet-performance reference](../../.claude/skills/dotnet-performance/SKILL.md).
-Next: [the CPU frame](open-items.md#the-cpu-frame)'s item 3 and the owned
+Next: the CPU frame's item 3 and the owned
 storage in [streaming and memory](streaming-and-memory.md#defects-beside-the-build),
 then the bake stages whose arrays no owner claims.
 
@@ -342,4 +342,4 @@ then the bake stages whose arrays no owner claims.
 
 ---
 
-[Plans](README.md) · [The CPU frame](open-items.md#the-cpu-frame)
+[Engine manual](../README.md)

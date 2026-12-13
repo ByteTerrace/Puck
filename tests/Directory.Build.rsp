@@ -2,4 +2,7 @@
 # suite), and passes its switches as global properties to that project and every project it references. The suites read
 # and edit SPIR-V (binding reflection, reload refusals), so a suite's build plans SPIR-V on Windows too, as a solution
 # build does (build/Shaders.targets).
+# MSBuild reads the nearest Directory.Build.rsp (it does not merge parent files), so repeat -nodeReuse:false here
+# beside the suite SPIR-V switch.
+-nodeReuse:false
 -p:PuckShaderSpirvEnabled=true

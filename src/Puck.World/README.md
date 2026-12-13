@@ -19,7 +19,7 @@ engine. This README owns application usage; sibling projects own their local con
 | [`Puck.World.Client`](../Puck.World.Client/README.md) | The per-machine client half: seats, the entity view, the fly camera application, and the binding-authoring layer |
 | `Puck.World` (this project) | The audio director, the frame source, presentation, console command modules, assets, and `Program.cs` |
 
-The reference-game design lives in [the game guide](../../docs/game/README.md);
+The reference-game design lives in the game guide;
 nothing there is evidence that a capability is built. What each `Puck.*`
 project is for is [`docs/project-map.md`](../../docs/project-map.md).
 
@@ -238,7 +238,7 @@ otherwise, so a package's source tree and its compiled copy
 
 A `.puck` source compiles once: the boot, every import it reads, and
 `world.reload` compile through one cache, kept per user in `compilations` under
-the [per-user Puck directory](../../docs/development/contributing.md#per-user-directory)
+the [per-user Puck directory](../../docs/contributing.md)
 and shared with the CLI, so a second boot of
 an unchanged source tree compiles nothing. A held compile is used only while
 every file it read — the source, its modules, its locks and assets, and every
@@ -249,7 +249,7 @@ neighbour resolutions and more) is the `world.boot` work source every counters
 report reads.
 
 A boot takes its drawn definition from a
-[compiled world](../../docs/architecture/worlds.md#compiled-worlds) when one
+[compiled world](../../docs/overview.md) when one
 holds for the document: the `<name>.puckb` beside it, which `puck compile` writes
 (a compiled package carries one for every world), or the one a previous
 boot wrote into the per-user `compiled-worlds` cache, which every boot shares
@@ -347,7 +347,7 @@ endpoint names, so a QUIC door can raise a firewall prompt that the address does
 not prevent. Windows asks once per executable image path, so start a listening
 World as `dotnet Puck.World.dll`, the way every `puck` verb does, and one decision
 for the shared `dotnet` host covers every worktree
-([conventions](../../docs/development/contributing.md#code-and-documentation-conventions)).
+([conventions](../../docs/contributing.md)).
 A dial to a loopback endpoint binds its own socket on loopback. The networking
 library owns TLS, certificate-bound identity, and bounded message delivery;
 there is no TCP fallback. `PeerStream` adapts those messages to World's byte
@@ -391,7 +391,7 @@ peer listening available. `puck canary` creates a run-scoped key for every
 runner-owned authority pair.
 
 **Hosted Puck.** Sign in with a ByteTerrace API Users account. An install from
-the [player channel](../../docs/development/ci.md#the-player-channel) carries the
+the [player channel](../../docs/contributing.md) carries the
 deployment's sign-in and its provider, so from the install:
 
 ```text
@@ -399,7 +399,7 @@ Puck.Launcher.Stub.exe --world worlds/debug --cache-dir cache --connect play.puc
 ```
 
 A source build uses the generated authentication configuration from the deployed
-[Puck world release](../../docs/development/ci.md#azure-production-deployment)
+[Puck world release](../../docs/contributing.md)
 and needs the provider installed in its `extensions/` directory:
 
 ```text
@@ -420,8 +420,7 @@ session namespace, `<issuer domain>/<subject>/<session>`; starting a new process
 creates a fresh traveller namespace. Cross-process body recovery is a separate
 travel concern. The hosted silo is a closed rewind group, which admits a signed-in
 player's party as a guest: its seats land at the world's own spawn, and the world
-keeps nothing of a session whose last traveller it retired
-([decision](../../docs/decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests)).
+keeps nothing of a session whose last traveller it retired.
 A client whose traveller is gone, because it was away past the reconnect grace or
 the deployment was restored to an earlier point, is told so
 (`[world.transfer: seat N returned to 'boot': its traveler ended …]`), takes its
@@ -429,7 +428,7 @@ seat back and joins again at the spawn. A client whose issuer replaced its root
 during the run is told its session ended and must be started again. The [Azure sign-in provider](../Puck.World.Azure/README.md#silo-hosting)
 owns token validation and group membership policy; those concepts stay outside
 the engine, and the
-[issuer decision](../../docs/decisions/worlds-and-federation.md#players-are-admitted-through-their-hosts-issuer)
+issuer decision
 owns the trust model.
 
 **Hosting players yourself.** A listening World runs an issuer with
@@ -814,7 +813,7 @@ row doors that read a row before writing it (`world.row.add`, `.remove`, the
 literal `.set`, `.step`) and `creation.sculpt` carry it too.
 
 The lattice and rings ride each view's pass block (`SdfViewSnapshot.Grid`), so
-one seat can build while another plays. [The editor plan](../../docs/plans/editor.md)
+one seat can build while another plays. The editor plan
 holds the work that follows.
 
 ## Shader pipelines
@@ -1351,8 +1350,7 @@ Facts a script needs:
   `night.puck` as the destinations its painting wing's portals opened onto
   ([the prior-art portal demo](../../experimental/debug-world/debug.md));
   every other prior-art world named in this bullet is quarantined under
-  `experimental/src/Puck.World/Assets/worlds/`
-  ([decision](../../docs/decisions/engine-design.md#one-live-world-while-the-campaign-runs)).
+  `experimental/src/Puck.World/Assets/worlds/`.
   The quarantined island, `worlds/puck.world.json`, is a delta over
   `worlds/standard.puck` (the standards as
   state, the safety net under everything at y = -64, and its debug texture);
@@ -1507,7 +1505,7 @@ for the authored facet.
 Each tabletop game—poker, dominoes, billiards, bowling, tic-tac-toe,
 hex lines, the solitaires—lives in its own file under `Assets/worlds/games/`, imported bare by
 `experimental/src/Puck.World/Assets/worlds/puck.world.json` (`WorldDefinition.Imports`; see the
-[module composition](../../docs/authoring/README.md#using-a-module-more-than-once)),
+module composition),
 and every district lives under `Assets/worlds/modules/`, imported under its alias. The island restates
 each game's root placement row onto the market hall's floor (`parent: marketCourt`) and each district's
 `<alias>Court` row where the district stands, so a module's own rows never carry island coordinates. The
@@ -2418,8 +2416,7 @@ temporal-reconstruction switch, a dynamic-resolution switch, a share of the
 world's tolerances, a render-scale floor tier and a sky tier. Its four shadow-policy fields apply together as one
 settings change.
 
-`world.tolerance` is how far the views may stand from their reference
-([the decision](../../docs/decisions/rendering.md#quality-is-a-tolerance-against-the-reference-image)):
+`world.tolerance` is how far the views may stand from their reference:
 `world.tolerance form|edges|light|value|lag <amount>` sets one member of the world's
 `render.tolerance` for the session, `world.tolerance scale <share>` the share of
 them the device runs, and `world.tolerance world` hands the members back to the
@@ -2575,7 +2572,7 @@ they built, static draws, top-level entries, exported prefix bytes, the peaks
 of entries and prefix bytes, and the probe sweeps traced. The process source
 `sdf.instances` reports packed records by cause and topology builds by reason,
 changed owners' rows and staging peaks; the
-[arrival plan](../../docs/plans/arrival-proportional.md)
+arrival plan
 defines their reading. The
 `allocation` section names the GC mode and the fewest managed bytes one read of
 every count allocated (`world.counters.read`, measured with
@@ -2974,4 +2971,4 @@ complete rule example.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

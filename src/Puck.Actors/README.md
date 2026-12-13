@@ -81,7 +81,7 @@ in-memory reminders/state and an ephemeral DataProtection key ring—`dotnet run
 
 ## Deploy
 
-The [Azure CI workflow](../../docs/development/ci.md#azure-production-deployment) builds from
+The [Azure CI workflow](../../docs/contributing.md) builds from
 the repository root, tests the Linux image, and deploys production by image digest.
 The Dockerfile requires the shared build files, analyzers, and sibling Maths
 project; using this project directory alone as its context cannot build it.
@@ -129,4 +129,4 @@ The Azure deployment imports `Onboarding:ActorsBaseUrl` from the current
 
 ## Documentation
 
-📚 [Engine overview](https://github.com/ByteTerrace/Puck/blob/main/docs/overview.md) · 🛠️ [Contributing to Puck](https://github.com/ByteTerrace/Puck/blob/main/docs/development/contributing.md)
+📚 [Engine overview](https://github.com/ByteTerrace/Puck/blob/main/docs/overview.md) · 🛠️ [Contributing to Puck](https://github.com/ByteTerrace/Puck/blob/main/docs/contributing.md)

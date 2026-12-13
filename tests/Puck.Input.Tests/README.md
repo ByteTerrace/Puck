@@ -44,4 +44,4 @@ inspection; transport-fake tests do not establish hardware compatibility.
 
 ## Documentation
 
-📚 [Device input](../../docs/reference/input.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Device input](../../docs/reference/input.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

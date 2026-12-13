@@ -308,7 +308,7 @@ public sealed class McpInteropTests {
         if (hook) {
             start.FileName = "pwsh";
             start.WorkingDirectory = RepositoryPaths.RequireRoot();
-            foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(path1: start.WorkingDirectory, path2: ".claude/hooks/puck-mcp.ps1") }) { start.ArgumentList.Add(item: argument); }
+            foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(path1: start.WorkingDirectory, path2: "build/mcp/puck-mcp.ps1") }) { start.ArgumentList.Add(item: argument); }
         } else {
             foreach (var argument in new[] { Cli, "mcp", "--profile", "operator", "--attach", attach }) { start.ArgumentList.Add(item: argument); }
         }

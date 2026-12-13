@@ -47,4 +47,4 @@ dotnet test tests/Puck.State.Rules.Tests/Puck.State.Rules.Tests.csproj -c Releas
 
 ## Documentation
 
-📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

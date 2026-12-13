@@ -10,16 +10,19 @@ namespace Puck.Analyzers.Tests;
 public sealed class EnvironmentReadAnalyzerTests {
     private const string Id = "ENV001";
 
-    private static AnalysisResult Run(string body, string assemblyName = Harness.DefaultAssemblyName) {
+    private static AnalysisResult Run(string body, string assemblyName = Harness.DefaultAssemblyName, bool withXunit = false) {
+        var compilation = Harness.Compile(
+            assemblyName: assemblyName,
+            sources: new SourceFile(
+                Name: "Subject.cs",
+                Text: ("namespace Subject.Assembly;\n\n" + body)
+            )
+        );
         var result = Harness.Analyze(
             analyzer: new EnvironmentReadAnalyzer(),
-            compilation: Harness.Compile(
-                assemblyName: assemblyName,
-                sources: new SourceFile(
-                    Name: "Subject.cs",
-                    Text: ("namespace Subject.Assembly;\n\n" + body)
-                )
-            )
+            compilation: (withXunit
+                ? compilation
+                : compilation.WithReferences(references: Harness.RuntimeReferences.Where(predicate: static reference => !(reference.Display ?? string.Empty).Contains(value: "xunit", comparisonType: StringComparison.OrdinalIgnoreCase))))
         );
 
         Assert.True(
@@ -159,6 +162,18 @@ public sealed class EnvironmentReadAnalyzerTests {
             """);
 
         Assert.Empty(collection: result.Analyzer);
+    }
+    [Fact]
+    public void PlatformAndTestAssembliesMayReadHostEnvironment() {
+        const string Body = """
+            public static class Subject {
+                public static string? Session => System.Environment.GetEnvironmentVariable("XDG_SESSION_TYPE");
+            }
+
+            """;
+
+        Assert.Empty(collection: Run(assemblyName: "Puck.Platform.Linux", body: Body).Analyzer);
+        Assert.Empty(collection: Run(assemblyName: "Puck.Subject.Tests", body: Body, withXunit: true).Analyzer);
     }
     [Fact]
     public void EveryAllowlistEntryStatesItsReason() {

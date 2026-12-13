@@ -31,4 +31,4 @@ that owns its dependencies.
 
 ## Documentation
 
-📚 [Engine manual](../../docs/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine manual](../../docs/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

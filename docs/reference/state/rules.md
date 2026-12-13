@@ -216,7 +216,7 @@ A `compareState` against a literal accepts this conversion, and so does a
 cell compares in Fixed, the Int side widened exactly, so neither scale is
 rounded to the other. Between a Text or Bool cell and a cell of another kind
 it refuses (`ComparandKindMismatch`), since the two have no common kind
-([numeric kinds](../../decisions/state-and-language.md#numeric-kinds)).
+(numeric kinds).
 
 A host can expose a channel whose value exceeds every number, called
 **`forever`**. A comparison treats it as positive infinity: it's greater than
@@ -432,8 +432,7 @@ whole under its members' readers: its trigger, its undo rows and every member.
 The compiler refuses, with `ReadsPastAudience`, every reach past the audience
 the compiled rule shows (`RuleAudience.Require`). A reach it does not show is
 refused by the arena when the binding makes it: the evaluation decides nothing,
-its firing rewinds, and the ledger counts `WithheldFromAudience`
-([the decision](../../decisions/state-and-language.md#a-rule-that-plays-for-a-reader-reads-as-that-reader)).
+its firing rewinds, and the ledger counts `WithheldFromAudience`.
 
 ## Choose Level or Edge
 
@@ -630,9 +629,8 @@ and continuation have run. Thus a source sees later reversible writes in
 that firing. Each arm's captured host binding is restored for preflight and
 delivery, and `EffectFiring.Values` carries the same outcomes at both calls.
 The arm evaluates no expression at delivery. A source fault rewinds the whole
-firing before commit; an absent source is a value the arm handles. The
-[remaining rule-fault work](../../plans/open-items.md#rule-faults) records the unresolved
-choice between this timing and reading sources at the arm's authored position.
+firing before commit; an absent source is a value the arm handles. Reading
+sources here versus at the arm's authored position remains an open design choice.
 
 The following sequence shows one firing that queued arms:
 
@@ -1066,8 +1064,8 @@ covers what a host does with each call.
   Some spellings are shorthand that lowers to a smaller form; for example,
   `draw` and `deal` lower to `transfer`.
 
-For the reasoning behind these choices, see [State and the authoring language:
-decisions](../../decisions/state-and-language.md).
+For the reasoning behind these choices, see State and the authoring language:
+decisions.
 
 ## Key types
 

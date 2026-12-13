@@ -16,4 +16,4 @@ dotnet test tests/Puck.SignedDistance.Tests/Puck.SignedDistance.Tests.csproj -c 
 
 ## Documentation
 
-📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

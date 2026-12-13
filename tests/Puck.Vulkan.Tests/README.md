@@ -30,4 +30,4 @@ dotnet test tests/Puck.Vulkan.Tests/Puck.Vulkan.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Vulkan](../../docs/rendering/vulkan.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Vulkan](../../docs/rendering/vulkan.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

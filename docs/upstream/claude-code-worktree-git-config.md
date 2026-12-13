@@ -12,7 +12,7 @@ Git refuses an environment whose `GIT_CONFIG_COUNT` names more key/value pairs t
 
 Nothing outside Claude Code sets these variables:
 - `env | grep GIT_CONFIG` in the Bash tool is empty, and so is `/proc/<pid>/environ` of the `claude` process.
-- `.claude/settings.json` (whose `env` block sets only `MCP_TIMEOUT` and `MSBUILDDISABLENODEREUSE`), `~/.claude/settings.json`, the repository's and the global git config, and Puck's hooks and MCP launcher export none. `.claude/hooks/command-policy.ps1` names `GIT_CONFIG_COUNT` only to refuse a command that redirects git.
+- `.claude/settings.json` (whose `env` block sets only `MCP_TIMEOUT` and `MSBUILDDISABLENODEREUSE`), `~/.claude/settings.json`, the repository's and the global git config, and Puck's MCP launcher export none.
 
 The binary builds `GIT_CONFIG_KEY_`/`GIT_CONFIG_VALUE_` pairs beside `url.https://…insteadOf` strings, near two feature-flag names (`tengu_gentle_brooks`, `tengu_dreamy_sundae`). That suggests a URL-rewrite pair added to its own git calls with a count that does not match the pairs it sets. This is unconfirmed: the source is not readable.
 

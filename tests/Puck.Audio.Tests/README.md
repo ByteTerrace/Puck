@@ -14,4 +14,4 @@ dotnet test tests/Puck.Audio.Tests/Puck.Audio.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Puck.Audio](../../src/Puck.Audio/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Audio](../../src/Puck.Audio/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

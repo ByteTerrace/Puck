@@ -377,7 +377,7 @@ not independent proof that their code ran.
 
 The trace is a stream of conceptual events, not raw internal state—raw
 fetcher-step equality would flag the documented object-fetcher oracle skew
-([hardware and oracles](../../.claude/skills/gaming-bricks/SKILL.md#contracts-that-bite)) as a false divergence. Each event carries the
+([hardware and oracles](../../.claude/skills/gaming-bricks/SKILL.md#hardware--oracle-hazards)) as a false divergence. Each event carries the
 master T-cycle count since reset and one of:
 
 - **cpu**: an instruction boundary—PC and every register, sampled before the
@@ -458,4 +458,4 @@ line out, matching the order Puck's own live pixel-by-pixel pops end in.
 
 ## Documentation
 
-📚 [Machine emulation manual](../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Machine emulation manual](../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

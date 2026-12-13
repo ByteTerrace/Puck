@@ -1,25 +1,25 @@
 # Rendering
 
-Remaining rendering packages, colour-conversion remainders, sky vocabulary, wallpaper-fold bounds and deferred hardware observations. Settled design lives in [rendering decisions](../decisions/rendering.md) and [the frame handbook](../rendering/sdf/frame-rendering.md).
+Remaining rendering packages, colour-conversion remainders, sky vocabulary, wallpaper-fold bounds and deferred hardware observations. Settled design lives in rendering decisions and [the frame handbook](../rendering/sdf/frame-rendering.md).
 
 ## The RTX 2060's frame
 
 Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060`, both backends, local and hosted authority) over the gallery benchmark route, reading `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`, `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace. Check: the reading names the device, size, backend, topology and the table it ran, and the Direct3D 12 boot shades through its prepared kernels with no shader compiler on the machine (`PreparedShaderBindings`), not through the interpreter. Then attribute and cut the passes the reading names:
 
-1. **Views pass:** capture register count, spills, occupancy and light walk alongside `surface` on the 2060, and read how many tiles the high tier holds (`views-bins`' `rate-held` row against its cause rows, [frame budget](frame-budget.md#the-views-pass-holds-the-tiles-whose-inputs-stand)).
+1. **Views pass:** capture register count, spills, occupancy and light walk alongside `surface` on the 2060, and read how many tiles the high tier holds (`views-bins`' `rate-held` row against its cause rows, frame budget).
 2. **Resolve pass:** capture before changing; only build a compact render-resolution views-epilogue record (read via a 12×12 shared tile) if the capture shows live registers / per-output-pixel memory ops as the limiter rather than bandwidth. Check: the capture names the limiter; then the same route reads fewer loads for each output pixel and the resolve pass is no slower, with the history identity and motion vectors unchanged.
 3. **Shadows:** verify `world.residency` shadow GPU time stays under 2 ms/frame and `shadow-<entry>.static`/`.live` redraw only on light turn, cell cross or motion. Check, on the 4070 then the 2060: whole redraws (`shadow-<entry>.static`) come only at the light's turn tolerance, cell crossings and static changes, and rectangle redraws (`.live`) only while something moves; a body walking under the far entry casts a shadow that keeps up at the authored rate; a sliced redraw shows no partly drawn layer in motion; secondary views draw no shadow pass.
 
 ## Open packages
 
-- **P14 — SDF pass package:** keep read-only package mesh caches separate from per-version writable install caches; fix scaled-primitive true-distance evaluation so non-uniformly scaled cutters do not fray surfaces ([decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance); [the design](#a-true-distance-under-a-non-uniform-scale) below); cells the lattice cannot resolve follow [the contour rule](#the-contour-rule-for-cells-the-lattice-cannot-resolve); complete remaining bake quality, glass and routed-world checks in [open items](open-items.md#bake-detail).
+- **P14 — SDF pass package:** keep read-only package mesh caches separate from per-version writable install caches; fix scaled-primitive true-distance evaluation so non-uniformly scaled cutters do not fray surfaces (decision; [the design](#a-true-distance-under-a-non-uniform-scale) below); cells the lattice cannot resolve follow [the contour rule](#the-contour-rule-for-cells-the-lattice-cannot-resolve); complete remaining bake quality, glass and routed-world checks in open items.
 - **Colour conversion remainder:**
   - *Incident exposure meter:* carry arriving light (`sdfLocalAdaptationGain`'s `incoming`) from views to an authored incident-metering mode (image metering stays neutral default) so snow and rock under the same sun settle within 0.1 EV. Check: a view filled with the glacier's snow and one filled with the wall's rock under the same sun settle on one EV within a tenth of a stop, and the snow reads above sRGB 230 in both while the rock keeps its own value.
   - *Enforce image-encoding joins:* add nits scale and applied exposure to `ImageColorEncoding` and refuse mismatched joins between linear-light windows and working-image consumers by name. Check: a document whose display screen films a `Window`-projection session is refused.
   - *Decode remaining constants:* decode working-image sky `disc`/`panorama` sources and display-referred constants (the preview tint, unbound screen glass and curvature ink in `passes/sdf-light-stage.hlsli`; the editor grid's colours in `shade/sdf-grid.hlsli`).
   - *Verify across all view paths:* 18% grey card reads 118 ±3 codes across single, split, filmed screen, pane, bloomed and window views.
   - *Exposure across a seam* [unconfirmed]: blend exposure across a doorway or a portal, so a crossing does not snap the eye's adaptation. Which exposures the standard and the worlds then author is theirs. First read whether the camera light's easing across a cut (`SdfViewExposures`, `TransitionAt`) already answers a crossing.
-- **P15 — Temporal reconstruction:** scale jitter period (`SdfWorldPackage.TemporalPeriod`) with squared render-scale ratio (~14 at 0.75) instead of fixed 8 (check: at 0.75 a pan across thin geometry shows no more shimmer than at full scale, and the history weight a pixel saturates at follows the period); emit an ink lock bit from views ([ink](ink.md); check: a moving ink line holds its width without crawl); pair with [temporal packet](open-items.md#temporal-shimmer-and-cadence-flicker).
+- **P15 — Temporal reconstruction:** scale jitter period (`SdfWorldPackage.TemporalPeriod`) with squared render-scale ratio (~14 at 0.75) instead of fixed 8 (check: at 0.75 a pan across thin geometry shows no more shimmer than at full scale, and the history weight a pixel saturates at follows the period); emit an ink lock bit from views (ink; check: a moving ink line holds its width without crawl); pair with temporal packet.
 - **P18 — Sky and atmosphere:**
   - *Celestial bodies (`render.sky.bodies`):* discs, crescents and rings bound to named lights and illuminated by other bodies; delete sun-specific fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`) once migrated. Check: two moving bodies light one another and their named lights cast the expected cascade shadows in the debug world, with stable identities through a reorder.
   - *Infinity views:* verify the rotation-only projection and angular-rect rendering (`InfinityViewFrame`), and verify live external sources against capture fill.
@@ -33,8 +33,8 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
 
 ### The contour rule for cells the lattice cannot resolve
 
-This is gap 7 of [the engine gaps](open-items.md#the-engine-gaps),
-and [the bake detail packet](open-items.md#bake-detail) holds the exhibits and
+This is gap 7 of the engine gaps,
+and the bake detail packet holds the exhibits and
 groups that wait on it.
 
 **A feature thinner than a bake
@@ -90,7 +90,7 @@ What remains of the case:
   rim captured in motion from failing sides, and cold-bake time reported
   beside each fix. State the audit's blind spot: it samples around the
   output mesh box, so vanished parts are caught only by authored-bounds
-  deviation ([virtual geometry](virtual-geometry.md#one-error-budget-along-one-chain), step 3).
+  deviation (virtual geometry, step 3).
   The fourteen exhibits are not enough because the rule reaches every
   bake: an earlier attempt that narrowed the lattice along one axis was
   worse over the whole world, and an empty or missing patch also lowers
@@ -105,7 +105,7 @@ What remains of the case:
 
 ### A true distance under a non-uniform scale
 
-This is the design for [gap 11](open-items.md#the-engine-gaps), revised after its adversarial review: what the
+This is the design for gap 11, revised after its adversarial review: what the
 gap is in the code, the two exhibits and the reading each fails, the contract
 a solve answers to, the solve for each primitive, why its interval holds the
 distance, where it stops, the build order with a check for each step, and
@@ -117,7 +117,7 @@ torus whose X and Z scales differ, and a round cone under any uneven scale,
 have none and fall to its last arm, a `Scale` instruction over the unit
 shape. A capsule whose X and Z scales differ elongates the exponent-2 gauge of
 `SdfSolidGeometry.CapsuleRadii` along its segment
-([the decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance)). That instruction evaluates `f(p / s) * min(s)`
+(the decision). That instruction evaluates `f(p / s) * min(s)`
 (`SdfProgramBuilder.Scale`): zero on the authored surface, and between
 `min(s) / max(s)` and one times the distance everywhere else
 (`SdfProgram.InstanceDistanceGain`). The fixed-point evaluator refuses it for
@@ -182,7 +182,7 @@ triaxial ellipsoid, a cone or a torus.
 | Resample the shape into a sampled region | A distance as fine as its cell | Memory for each stretched shape, and exact nowhere |
 
 Refusing such scales or changing the surface is ruled out by
-[the decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance).
+the decision.
 
 **The contract.** A solve answers three things about the point it was asked,
 and consumers rely on these, not on a scalar being the distance.
@@ -622,4 +622,4 @@ Hardware-, display- and OS-only observations run once at qualification on both b
 
 ---
 
-[Plans](README.md) · [Frame budget](frame-budget.md) · [Decisions](../decisions/rendering.md)
+[Engine manual](../README.md)

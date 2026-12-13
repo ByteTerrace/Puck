@@ -14,4 +14,4 @@ dotnet test tests/Puck.Machines.Tests/Puck.Machines.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Machine emulation manual](../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Machine emulation manual](../../docs/emulation/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

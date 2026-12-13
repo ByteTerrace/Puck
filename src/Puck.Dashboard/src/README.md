@@ -17,4 +17,4 @@ contracts compatible with both applications.
 
 ## Documentation
 
-📚 [Puck.Dashboard](../README.md) · 🛠️ [Development](../../../docs/development/README.md)
+📚 [Puck.Dashboard](../README.md) · 🛠️ [Contributing](../../../docs/contributing.md)

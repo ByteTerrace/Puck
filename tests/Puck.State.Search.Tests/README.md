@@ -22,4 +22,4 @@ dotnet test tests/Puck.State.Search.Tests/Puck.State.Search.Tests.csproj -c Rele
 
 ## Documentation
 
-📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

@@ -13,4 +13,4 @@ dotnet test tests/Puck.Networking.Tests/Puck.Networking.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Puck.Networking](../../src/Puck.Networking/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Networking](../../src/Puck.Networking/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

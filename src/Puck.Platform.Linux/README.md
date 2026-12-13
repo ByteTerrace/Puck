@@ -54,4 +54,4 @@ Windowed Wayland/Xcb behavior is verified only on real Linux hardware
 
 ## Documentation
 
-📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

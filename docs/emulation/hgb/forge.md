@@ -190,4 +190,4 @@ cartridge.
 - [Cartridge Forge authoring](../shared/cartridge-forge.md)
 - [HGB embedding](embedding.md)
 - [Engine overview](../../overview.md)
-- [Contributing to Puck](../../development/contributing.md)
+- [Contributing to Puck](../../contributing.md)

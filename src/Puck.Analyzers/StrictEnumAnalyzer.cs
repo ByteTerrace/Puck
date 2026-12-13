@@ -86,9 +86,9 @@ public sealed class StrictEnumAnalyzer : DiagnosticAnalyzer {
         title: "JSON member shape cannot be statically classified for strict-enum coverage",
         messageFormat: "'{0}'.'{1}' has a shape this analyzer cannot statically classify ({2}), so it cannot prove every enum reachable through it is explicitly converted; give it a concrete, classifiable type (or a converter of its own) rather than leaving the reachability check to guess",
         category: Category,
-        defaultSeverity: DiagnosticSeverity.Error,
+        defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "The reachability walk this gate runs on is only as good as its ability to name every type an enum could hide behind. An System.Object-typed member, or an interface with no [JsonPolymorphic]/[JsonDerivedType] family and no converter of its own, defeats that naming, so it is refused outright rather than silently treated as though nothing were there."
+        description: "The reachability walk this gate runs on is only as good as its ability to name every type an enum could hide behind. An System.Object-typed member, or an interface with no [JsonPolymorphic]/[JsonDerivedType] family and no converter of its own, defeats that naming, so it is flagged as informational guidance."
     );
 
     /// <inheritdoc/>

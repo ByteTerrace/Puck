@@ -9,4 +9,4 @@ through both applications using the
 
 ## Documentation
 
-📚 [Dashboard web workspace](../README.md) · 🛠️ [Development](../../../../docs/development/README.md)
+📚 [Dashboard web workspace](../README.md) · 🛠️ [Development](../../../../docs/contributing.md)

@@ -27,9 +27,8 @@ piece of selection state (the current pointer, the startup-attempt counts and
 the proofs of health) lives in the one record, so each transition is one
 durable replacement of one file, and process registration is the launch-policy
 door every installed entry point passes. The ids U01 to U11 and R01 to R10 in the text
-name the two reviews' findings each passage closes. One thing is open: the
-power-cut qualification of the durable publication on NTFS, which
-[the security packet](../plans/open-items.md#security-review) holds.
+name the two reviews' findings each passage closes. Power-cut qualification of
+durable publication on NTFS remains open.
 
 ## The two confirmed findings this design closes
 
@@ -137,8 +136,7 @@ the policy compares pins alone.
   record with a later sequence proves a commit happened, and the read throws
   `InvalidDataException`, failing closed everywhere. Durable publication means a
   crash cannot remove the record once it exists; a deletion is the install
-  root's own user acting outside the launcher
-  ([the releases decision](../decisions/runtime-and-delivery.md#releases)), and
+  root's own user acting outside the launcher, and
   even then it reads as broken, never as an open door. An empty record admits no
   process (none is committed) and launches nothing (no current).
 - A present record that does not parse, names another schema, holds a negative
@@ -163,7 +161,7 @@ the policy compares pins alone.
 
 ### Where the guarantee stops
 
-As [the releases decision](../decisions/runtime-and-delivery.md#releases)
+As the releases decision
 settles for pruning, the install root belongs to its user and the launcher: a
 process with that user's write access can already replace the binaries or the
 record itself, so tampering with the install root is outside the model. Inside
@@ -281,8 +279,7 @@ flush calls above are honoured: ext4, XFS and Btrfs on Linux, and NTFS on
 Windows. That a newly created payload file's directory entry is durable on NTFS
 once its data is flushed and a later write-through move commits rests on NTFS
 journalling its metadata in order; that is an inference, not verified on a
-power-cut rig. The power-cut reproduction is open in
-[the security packet](../plans/open-items.md#security-review).
+power-cut rig.
 
 With every selection fact in one file, a transition is one durable
 replacement: before it returns nothing has changed, after it everything has.

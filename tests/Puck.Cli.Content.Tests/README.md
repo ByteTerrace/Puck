@@ -14,4 +14,4 @@ dotnet test --project tests/Puck.Cli.Content.Tests/Puck.Cli.Content.Tests.csproj
 
 ## Documentation
 
-📚 [Puck.Cli.Content](../../src/Puck.Cli.Content/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Content](../../src/Puck.Cli.Content/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

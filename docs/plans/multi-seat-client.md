@@ -157,7 +157,7 @@ world that several of its seats are in, and what each seat may be shown.
   removes its credential from the group. The stream is cut and re-primed only
   for what the leaving member alone could see: rows whose mask becomes empty
   are withdrawn through
-  [the withdrawal chokepoint](disclosure/withdrawal-chokepoint.md).
+  the withdrawal chokepoint.
 
 **The invariant.** A client is delivered a row only while at least one of its
 admitted members in that world may see it, and presents it only in the panes
@@ -272,10 +272,10 @@ the check.
 3. **Step 3 — One stream and mirror per world.** Extend `WorldFederationRequest.ObserveTraveler` to a set of route credentials per client per world; compose a union `WorldRecipientView` tagging each disclosed row with a seat visibility mask; share one client mirror, residency, mesh store and group byte budget (`WorldInterestFrame`) across co-located seats; withdraw rows whose mask empties on departure. *Check:* 4 co-located seats open 1 observation and 1 mirror with near-1-seat delivery bytes; private row carries only its entitled seat's bit.
 4. **Step 4 — Onward handoff of one seat.** When one seat crosses from host A to host B, leave the other three seats' stream untouched without re-priming; host B admits the seat as A's guest until the seat answers B's challenge on the new routed lane. *Check:* 2 streams open, 0 re-primes on host A, leaving seat upgrades to its own grants on host B.
 5. **Step 5 — Seat-masked presentation & authored caps.** Filter presentation panes by seat visibility masks, add per-client member caps on admission rows (for worlds requiring secrecy between co-seats), and ship standard templates. *Check:* windowed leg shows private row only in its entitled pane; capped world refuses second co-seat by name.
-6. **Own-body prediction follow-ups (decisions 7 to 9, in [the worlds and federation register](../decisions/worlds-and-federation.md#a-clients-federation-identity-is-per-run-and-its-travellers-lapse-on-the-authoritys-tick)):**
+6. **Own-body prediction follow-ups (decisions 7 to 9, in the worlds and federation register):**
    - The predictor builds its population from the client's own copy of a document (`WorldPackageDocuments`: the boot document and the documents its `references` rows name). A world the boot document does not reference, or a copy that differs from the authority's, needs the document resolved from the client's package by content pin (`WorldProjectionContent`), so `WorldSeatPrediction` predicts across every crossing.
    - Move `WorldOwnBody` to digest-first answers ([replication](replication.md#decision-7-the-seats-own-body), its step 6), which cuts `WorldOwnBodyStream` to eight bytes while the digest matches, and confirm `puck benchmark --route debug --remote local --headless --jitter-ms 250 --seats 4` arrives on every chapter across seeds, the city painting in about its quiet tick count.
-   - Other bodies and a moving solid's motion past the continuation's tick are not predicted, so a seat on a moving car is corrected by its travel. [Play](play.md)'s readable-interaction step 5 builds on this prediction.
+   - Other bodies and a moving solid's motion past the continuation's tick are not predicted, so a seat on a moving car is corrected by its travel. Play's readable-interaction step 5 builds on this prediction.
 7. **Authored route party spacing (decision 10):** add party spacing to route rows (`worlds/standard/` default) so seat rank `r` follows `r` spacings behind rank 0 along the path/spawn heading (`WorldCommand.PoseSpawn` distance) and rank 0 alone presses buttons; delete `WorldSeatDriver` C# crowd heuristics (`ResolvePartyHoldSpot`, `SpotClaimed`, `TryYieldAtPoint`) and the benchmark's staggered lead-in. *Check:* `puck benchmark --route gallery-quick --remote local --seats 4 --headless` arrives on every chapter.
 
 ## Beside the steps
@@ -283,15 +283,15 @@ the check.
 - [high] **The frame bar with four views.** No route reads the 4070's own
   bar, 60 FPS at 2560 by 1440 with four panes on the quality table's nested
   rows (split screen is a mode of that device, the lead's decision).
-  [The benchmark](benchmark.md), which the measure lane owns,
+  The benchmark, which the measure lane owns,
   needs a four-seat route against a remote authority.
 - [high] **Per-viewport screen destinations.** One image per screen index
   cannot show different destinations to split-screen viewers
-  ([worlds](../architecture/worlds.md#observation-and-display)): each viewport
+  (worlds): each viewport
   needs its own screen destination, with the seat mask of
   [decision 3](#decision-3-one-replica-of-a-world-for-the-seats-in-it) as
   input. This plan is the work's home until
-  [the panes packet](open-items.md#panes-split-screens-the-player-drives)
+  the panes packet
   takes it.
 - [high] **Local seats on the authority's own process see its full state.**
   The deal's per-reader disclosure (`WorldPlacementDeal`, through
@@ -304,7 +304,7 @@ the check.
   player it serves (the game station's SELECT A GAME plates, which the other
   seated players now see edge-on). The draw-audience tags
   (`SdfMeshAudience`) already separate what one residency shows each view.
-- The fixed CPU cost per view is [the CPU frame](open-items.md#the-cpu-frame)'s.
+- The fixed CPU cost per view is the CPU frame's.
 
 ## Open questions and their owners
 

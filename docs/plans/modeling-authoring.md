@@ -1,6 +1,6 @@
 # Modeling authoring
 
-Compiler lowerings and inspection tools that remove blind manual quaternion and absolute-coordinate arithmetic from SDF creation authoring. Every construct lowers to existing canonical shape rows at zero runtime cost and keeps a per-field inverse for `world.save` (or refuses by name). **Status:** language constructs wait for owner review ([for the owner](owner.md#decide)); the default character's and the swallow's modeling stays held for a pair session.
+Compiler lowerings and inspection tools that remove blind manual quaternion and absolute-coordinate arithmetic from SDF creation authoring. Every construct lowers to existing canonical shape rows at zero runtime cost and keeps a per-field inverse for `world.save` (or refuses by name). **Status:** language constructs wait for owner review (for the owner); the default character's and the swallow's modeling stays held for a pair session.
 
 **The default character and the swallow are held (the owner's ruling).** Their remaining
 modeling waits for a pair session with the owner, and no lane models either
@@ -20,7 +20,7 @@ compiler folds, while a convention such as which way a wing pitches stays in a
 **Decision 1: symmetry is a template over `side` (the owner's ruling).** The
 owner kept the side template: one general mechanism already in use everywhere,
 with no new construct, and no `mirror` block
-([G16](../decisions/state-and-language.md#ergonomic-is-optimal)). Each limb is
+(G16). Each limb is
 written once as a template over `side` (`side.index`, `side.name`,
 `side.sign`), as the humanoid's unsuited form's and the power suit's are
 (`unsuitedArm` in `worlds/standard/avatar/humanoid/unsuited.puck`, `suitArm`
@@ -112,7 +112,7 @@ over `side`, which stay.
 
 ## Proposed constructs & slices
 
-1. **S1 — Rotation builtins & `--frame` readout (owns [S9](state-and-language.md#s9--the-authoring-consensus) wave 4 creation rotations).**
+1. **S1 — Rotation builtins & `--frame` readout (owns S9 wave 4 creation rotations).**
    - Add compile-time double-folded builtins (`turn`, `turns`, `between`, `frame`, `yawPitchRoll`, `turned`) in `DocumentBuiltins`, refusing zero axes / opposite vectors by name and canonicalizing via `WorldDocumentRowDefaults.CanonicalizeRotation`.
    - Extend quaternion sign canonicalization to text runs, placements and animation frames (`run-and-frame-rotation-sign`).
    - Add `puck creation shape --frame` printing local axes in creation-frame words and oriented half-extents (naming thin axes), plus `world.save` inverses for `turn` and `yawPitchRoll`.
@@ -122,12 +122,12 @@ over `side`, which stay.
    - Add `world.save` rigid-frame inverse, `relative-placement` corpus pair, and `PuckMigrations` `relative-placement` rewrite (`puck migrate --check` on the humanoid's arms and legs).
    - *Finish line:* the corpus pair holds; `puck migrate relative-placement worlds/standard/avatar --check` proves the humanoid's arm and leg sources compile to the documents they did; a fixture child edited live and saved writes the relative offset.
 3. **S3 — Shape-attributed preview compare.** Add `puck mesh preview --against <dir>` using `MeshVisibility.Triangle` and the triangle-to-shape map to report changed pixels and every affected shape name per view before taking captures, so an author who edited the hips reads that the thighs changed too. *Check:* a fixture edited in one shape reports that shape alone; an edit that moves a blend seam reports both shapes; an unchanged source reports nothing.
-4. **S4 — Named frames (`anchors { }`).** Declare named local frames on shapes/creations usable by `relativeTo: "shape.anchor"`, `WorldPlacementAttach`, and [editor](editor.md) E3/E7 snap/measure/gizmo targets. *Check:* a placement attached to a family's named frame follows it when the family's height argument changes, with the lowered offset equal to the hand-typed one; a child placed at a named frame compiles to the document its absolute placement did.
+4. **S4 — Named frames (`anchors { }`).** Declare named local frames on shapes/creations usable by `relativeTo: "shape.anchor"`, `WorldPlacementAttach`, and editor E3/E7 snap/measure/gizmo targets. *Check:* a placement attached to a family's named frame follows it when the family's height argument changes, with the lowered offset equal to the hand-typed one; a child placed at a named frame compiles to the document its absolute placement did.
 
 Open: whether the swallow's right wing renders edge-on is settled by S1's `--frame` readout.
 
-Remaining engine limits outside this memo: moving-blend material coordinates (open items), thin tips `< 1.5` cells ([bake detail](open-items.md#bake-detail)), true distance under non-uniform scale ([rendering](rendering.md)), and live `.puck` expression console input / shape selection ([editor](editor.md)).
+Remaining engine limits outside this memo: moving-blend material coordinates (open items), thin tips `< 1.5` cells (bake detail), true distance under non-uniform scale ([rendering](rendering.md)), and live `.puck` expression console input / shape selection (editor).
 
 ---
 
-[Plans](README.md) · [Editor](editor.md) · [State and language](state-and-language.md) · [For the owner](owner.md#decide)
+[Engine manual](../README.md)

@@ -113,17 +113,23 @@ public sealed partial class WorldPopulation {
         m_serialWork.ResetStatistics();
         m_perception?.Freeze(population: this);
     }
+    // The producer is worked on a copy and written back through its holder once, only when the refresh moved it.
     private void RefreshFlockPerception(int index, Entry entry, CompiledBodyProducer producer, ulong stepTicks, ProducerWork work) {
+        var state = entry.Producer;
+
+        RefreshFlockPerception(entry: entry, index: index, producer: producer, state: ref state, stepTicks: stepTicks, work: work);
+        if (!state.Equals(other: entry.Producer)) { entry.ProducerEdit = state; }
+    }
+    private void RefreshFlockPerception(int index, Entry entry, CompiledBodyProducer producer, ulong stepTicks, ProducerWork work, ref BodyProducerState state) {
         var flock = producer.Flock!;
-        ref var state = ref entry.ProducerEdit;
 
         if (
-            (state.FlockBinding?.Flock?.Source != flock.Source) ||
-            (state.FlockBinding?.Target?.Source != producer.Target?.Source)
+            (entry.FlockBinding?.Flock?.Source != flock.Source) ||
+            (entry.FlockBinding?.Target?.Source != producer.Target?.Source)
         ) {
             state.FlockSeeded = false;
         }
-        state.FlockBinding = producer;
+        entry.FlockBinding = producer;
         if (state.FlockGeneration != entry.Admission.Generation) {
             state.FlockSeeded = false;
             state.FlockSampleOrdinal = 0;

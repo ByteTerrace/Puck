@@ -34,6 +34,6 @@ The project references `Puck.World.Schema` and `JsonSchema.Net`. Round-trip and 
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)
 
 Missing spatial inputs are refused before geometry compilation: screen frame vectors, speaker positions, and placement positions. The edit-state-backed-row executable canary also checks that malformed references and null positions leave the command host running.

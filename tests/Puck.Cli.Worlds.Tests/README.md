@@ -34,4 +34,4 @@ dotnet test --project tests/Puck.Cli.Worlds.Tests/Puck.Cli.Worlds.Tests.csproj -
 
 ## Documentation
 
-📚 [Puck.Cli.Worlds](../../src/Puck.Cli.Worlds/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Worlds](../../src/Puck.Cli.Worlds/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

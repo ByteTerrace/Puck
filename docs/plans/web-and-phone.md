@@ -4,7 +4,7 @@ Puck's card and board games become playable on the website and on a phone, alone
 and in the same look as the gallery's game stations. A web or phone player can sit at the same table as a player in
 the engine when the table's rules allow it, and an idle station in the gallery can show other players' live games. The
 website's game pages grow into a full Puck companion app. The rulings behind this are in
-[the tabletop decisions](../decisions/play.md#tabletop).
+the tabletop decisions.
 
 **Summary for the owner.**
 
@@ -13,14 +13,14 @@ website's game pages grow into a full Puck companion app. The rulings behind thi
 - **The phone draws its own presentation of the same table.** Each game gets a phone presentation authored in `.puck`
   beside its station presentation, reading the same rules' cells and wearing the same look.
 - **One client serves the web and the phone.** The engine in WebAssembly lays a table's presentation out, and the page
-  draws it with Canvas 2D and native HTML controls ([decision](../decisions/ui.md#drawing-screens-and-mods)). A solo
+  draws it with Canvas 2D and native HTML controls (decision). A solo
   table's authority runs in the tab; a table with others runs on a hosted authority the client connects to.
-- **Both clients are first class and seamless both ways** ([decision](../decisions/play.md#tabletop)): a web player and
+- **Both clients are first class and seamless both ways** (decision): a web player and
   an engine player share a table (steps 3 and 4), and a game moves between the web and the engine in either direction
   (step 4b).
 - **Crazy Eights is the first game.** Its hidden hands, four seats and computer players test bodiless seats, the
   disclosure per player and mixed clients at once. Klondike and the other games follow.
-- **The phone is the Pixel line** ([decision](../decisions/play.md#tabletop)); the numbers that count as passing there
+- **The phone is the Pixel line** (decision); the numbers that count as passing there
   are the owner's ([Open decisions](#open-decisions)).
 
 ## What exists
@@ -38,7 +38,7 @@ website's game pages grow into a full Puck companion app. The rulings behind thi
   (`WorldStateDisclosure`) lives in `Puck.World.Schema`, which the browser engine already references.
 - **A row can follow another world's row.** `WorldStateFollow` adopts a row another world discloses to this one at a
   tick boundary. Whether it carries a table's pile families whole is unchecked.
-- **The UI tree is designed and not built.** [The UI plan](ui.md) designs one retained tree authored in `.puck`, with
+- **The UI tree is designed and not built.** The UI plan designs one retained tree authored in `.puck`, with
   layout, focus and hit-testing as headless CPU work. A phone presentation is a tree of that kind, which makes this
   programme a forcing case for the UI plan's steps 3 and 4.
 
@@ -69,12 +69,12 @@ authored, with this as its default.
 ### A game's phone presentation
 
 Each game gets a phone presentation beside its station presentation, authored in `.puck` in the standard and designed
-as if the phone were the player's only view. Its contract is [the tabletop decision](../decisions/play.md#tabletop)'s,
-and how a browser draws and activates it is [the UI decision](../decisions/ui.md#drawing-screens-and-mods)'s.
+as if the phone were the player's only view. Its contract is the tabletop decision's,
+and how a browser draws and activates it is the UI decision's.
 
 ### The UI tree's table slice (step 2a)
 
-The slice is the first part of [the UI decisions](../decisions/ui.md)' one tree, sized to a card table's phone
+The slice is the first part of the UI decisions' one tree, sized to a card table's phone
 presentation and built where the desktop later shares it.
 
 - **Where.** The authored tree is a world document section, `interface` (`WorldInterface` in `Puck.World.Schema`): a
@@ -143,12 +143,12 @@ lacks them.
 
 A directory lists the tables that may be watched. A station nobody is using follows one and draws it as its idle play,
 reading the table's public rows only, so every hand shows as backs. The directory lives in the coordination world
-[the groups decisions](../decisions/play.md#groups) design. A station watching a table is distinct from a portal mirror,
+the groups decisions design. A station watching a table is distinct from a portal mirror,
 which shows its own world.
 
 ### The companion app's pages
 
-The app shows the player's menu pages (companions, quests, marks, notes, [the hub plan](hub-and-saves.md)) from the same
+The app shows the player's menu pages (companions, quests, marks, notes, the hub plan) from the same
 data, the player's identity document, rather than a second interface. Zelda Notes suggests the shape: the game publishes
 a player's play and the app reads it, and the app grants what a world then redeems.
 
@@ -172,27 +172,23 @@ a player's play and the app reads it, and the app grants what a world then redee
 | 2d. Crazy Eights on a phone | Crazy Eights' phone presentation module beside its station module: the hand in thumb reach, the stock and discard above it, the other seats' counts and scores, a suit picker when the rules ask, legal cards from `crazyEightsMayPlay` through the rules; the table's tape (its instance identity, its private draw inputs and each accepted write at its tick) | Chrome on a Pixel plays a hand on the website against three computers, their hands hidden; its tape replayed in `Puck.World` reaches the same state hash; two readers and a seat change each see only their own view. On the Pixel, warm and cold, solo and hosted: the cold time to a playable hand, touch-to-feedback apart from the authority's acknowledgement, and the cost of deriving a missing image |
 | 3. Network play from the browser | The browser transport; guest principals minted on a first visit and linkable to an account later | Two phone browsers and a `Puck.World` client play at one hosted table, each reading only its own hand |
 | 4. Stations sit at table worlds | The station's chairs fill a table world's seats, and the station's own Crazy Eights rows retire; its glass and holodeck draw the table's cells as they draw their own today, so an engine player's game keeps its look and feel | An engine player at gallery station a1 and a phone player play one hand together, each seeing the other's play within a tick of the authority applying it; the station holds the engine's frame bars and the phone the Pixel line's numbers while they play |
-| 4b. A game moves between the clients | Both directions of the seamless move: a player's game at a table carries from the browser tab's authority to a station's (a hand begun on the phone continues at a gallery station) and back (a station's game continues on the phone). A table only its own player sits at carries whole, its tape and state with it, since no one else's secrets are in it; a table with other people carries only its authored public rows at a hand boundary, with fresh draws on the authority that receives it ([the research](web-and-phone/research-transport-and-identity.md#carrying-a-tables-authority)) | A solo hand begun in Chrome on a Pixel continues at station a1 at the same state hash, and a hand begun at a1 continues on the Pixel the same way; a shared table moves at its next hand with no hidden card disclosed to anyone it was not dealt to |
+| 4b. A game moves between the clients | Both directions of the seamless move: a player's game at a table carries from the browser tab's authority to a station's (a hand begun on the phone continues at a gallery station) and back (a station's game continues on the phone). A table only its own player sits at carries whole, its tape and state with it, since no one else's secrets are in it; a table with other people carries only its authored public rows at a hand boundary, with fresh draws on the authority that receives it | A solo hand begun in Chrome on a Pixel continues at station a1 at the same state hash, and a hand begun at a1 continues on the Pixel the same way; a shared table moves at its next hand with no hidden card disclosed to anyone it was not dealt to |
 | 5. Stations watch live tables | The directory of watchable tables; an idle station following one | A game played on a phone shows at an idle gallery station with its hands as backs, and leaves it when its table turns private |
 | 6. The companion app | The installable app, then the menu pages, then the companion's guidance, grants redeemed in a world and shared creations | Each feature used from the phone against a running world |
 | 7. Every game | Klondike, FreeCell, Sudoku, tic-tac-toe, checkers and chess as table worlds with phone presentations | Each played from a phone, and with an engine player where the game seats two or more |
 
-Step 1 depends on the bodiless seat the finder foundation names ([play](play.md#dormant-packages-after-fundamentals)).
-Step 2a builds the first slice of the UI plan's tree ([the UI plan](ui.md), steps 3 and 4), which the desktop then
-draws with its own renderer; 2b to 2d build on it. The presentation research is
-[the code reading](web-and-phone/research-presentation-code.md),
-[the second family's](web-and-phone/research-presentation-codex.md) and its review's findings, routed into the steps
-above. Step 6 opens with a research round on Android
+Step 1 depends on the bodiless seat foundation.
+Step 2a builds the first slice of the UI tree, which the desktop then
+draws with its own renderer; 2b to 2d build on it. Step 6 opens with a research round on Android
 packaging and shipped companion apps, which no round has covered. Step 3 builds the guest identity, which no plan
-designs yet: a guest key minted in the browser and vouched for by a guest sign-in provider
-([the transport and identity research](web-and-phone/research-transport-and-identity.md#identity)). Step 5 depends on
+designs yet: a guest key minted in the browser and vouched for by a guest sign-in provider. Step 5 depends on
 watching without a body, which
 [replication](replication.md)'s interest step designs as an unembodied spectator, and on the coordination world.
 
 ## Open decisions
 
 - **The phone's numbers (the owner's).** The device is settled: the Pixel line
-  ([decision](../decisions/play.md#tabletop)). What counts as passing there is not: the proposal is the frame rate the
+  (decision). What counts as passing there is not: the proposal is the frame rate the
   phone's display runs at with no dropped frame while a hand is played, and touch-to-feedback within 100 ms, measured
   apart from the authority's acknowledgement.
 - **Physical tokens on a phone.** The gallery's chess is judged from where rigid pieces settle. Whether the phone's
@@ -201,4 +197,4 @@ watching without a body, which
 
 ---
 
-[Plans](README.md) · [The tabletop decisions](../decisions/play.md#tabletop)
+[Engine manual](../README.md)

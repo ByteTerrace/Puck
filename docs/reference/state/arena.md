@@ -905,7 +905,7 @@ carry cell policies. The arena
 resolves a fence to one bit a row, once for the declarations it holds, so an
 unfenced read pays one field load and a branch and a fenced one a bit test
 more. The rule evaluator is the one caller
-([a rule that plays for a reader](../../decisions/state-and-language.md#a-rule-that-plays-for-a-reader-reads-as-that-reader)).
+(a rule that plays for a reader).
 
 ## Rules for addressing shortcuts
 
@@ -940,7 +940,7 @@ to follow them too:
   which integer.
 
 For the reasoning behind this design, see
-[State and the authoring language: decisions](../../decisions/state-and-language.md).
+State and the authoring language: decisions.
 
 ## Limitations
 

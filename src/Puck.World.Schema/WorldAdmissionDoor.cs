@@ -331,10 +331,7 @@ public static class WorldAdmissionDoor {
     /// <param name="admission">The admitting row's identity, retained from the arrival's verdict.</param>
     /// <param name="kind">The arrival kind.</param>
     /// <returns>The admitting row, or <see langword="null"/> when no row with that identity admits the arrival.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="admission"/> is <see langword="null"/>.</exception>
     public static WorldAdmissionEntry? AdmittingArrivalRow(IReadOnlyList<WorldAdmissionEntry>? entries, WorldAdmissionTrustIdentity admission, WorldAdmissionArrival kind) {
-        ArgumentNullException.ThrowIfNull(argument: admission);
-
         foreach (var entry in (entries ?? [])) {
             if ((entry.Mode == WorldAdmissionTrustMode.FederatedAuthority) && entry.AdmitsArrival(kind: kind) && AllowsOperatorTemplates(entry: entry) &&
                 (WorldAdmissionTrustIdentity.FromEntry(entry: entry) == admission)) {

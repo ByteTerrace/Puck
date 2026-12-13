@@ -24,12 +24,12 @@ a stage table ("The visible melt") that this plan's acceptance reads against.
 
 ## Open engine gaps (before look sculpting)
 
-Gap numbers name rows of [the engine gaps](open-items.md#the-engine-gaps).
+Gap numbers name rows of the engine gaps.
 
 - **Gap 5 — Depth-over-bed water response:** `sdfGlassThicknessAt` uses view-ray path length alone with one scatter colour and coefficient, and nothing gives shading the water's depth over its bed, so the lake, pool, river and plunge read as one flat colour, with no clear shallows and the stones invisible. First compare the same sloping bed overhead and from a low angle, recording the opaque geometry, the ray's path through water and the material's response at each angle: the existing haze grows with path length, so the comparison must isolate why stones disappear before a depth input is added. A mechanism under the water, this plan's.
 - **Gap 15 — Presentation particle pool (W3):** build a generic GPU presentation particle pool for waterfall spray, plunge splashes and foam rings/streaks (lane R3).
-- **Gap 8 — Moving cutter with relief:** allow a retreating glacier cut on a relieved creation without shrinking the whole creation; the glacier cannot retreat by a cut, so lane A2's glacier waits on it ([the design](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts); [bake detail](open-items.md#bake-detail)).
-- **Gaps 1 and 4 — Terrain spacing and relief masks:** the glacier's trough and moraines stair-step and relief buries the lake's bowl, so lane A2's lake and glacier wait on the remaining relief-mask wavelength and GPU steps in [the terrain pass](terrain-pass.md#open-order-of-work).
+- **Gap 8 — Moving cutter with relief:** allow a retreating glacier cut on a relieved creation without shrinking the whole creation; the glacier cannot retreat by a cut, so lane A2's glacier waits on it ([the design](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts); bake detail).
+- **Gaps 1 and 4 — Terrain spacing and relief masks:** the glacier's trough and moraines stair-step and relief buries the lake's bowl, so lane A2's lake and glacier wait on the remaining relief-mask wavelength and GPU steps in the terrain pass.
 
 ## Gap 8: a cutter that moves against the surface it cuts
 
@@ -323,7 +323,7 @@ Not built. Generated particles
 a closed form without a pool, through `render.particles` and the particle
 kernel; the pool is for the spray that collides, and it joins that kernel's
 light as one more birth kind, with no draw of its own. The weather decision
-([particles are shared presentation state](../decisions/engine-design.md#weather-is-a-regions-composition-of-generic-pieces))
+(particles are shared presentation state)
 fixes the shape, and the water round's research settled the collider: a GPU
 particle pool is fixed-capacity, budget-sized, gated by a visibility box,
 stepped at a fixed rate, seeded for replay, and collides with a distance field
@@ -624,7 +624,7 @@ As [W3](#w3-the-presentation-particle-pool): the splash at the plunge pocket and
 
 ### D1. A stage checkpoint
 
-Deferred to [open items](open-items.md#water) with its mechanism named: a verb that saves and restores a live arena with its lattices and bodies (what `replay.record` snapshots at its arm, `WorldPersistence`), so a stage is a file. The tour reaches its stages by `water.speed 60` (four minutes of simulation a backend, the stills the larger cost), which is within the sweep's budget; the verb is built when a second long-arc feature wants it.
+Deferred to open items with its mechanism named: a verb that saves and restores a live arena with its lattices and bodies (what `replay.record` snapshots at its arm, `WorldPersistence`), so a stage is a file. The tour reaches its stages by `water.speed 60` (four minutes of simulation a backend, the stills the larger cost), which is within the sweep's budget; the verb is built when a second long-arc feature wants it.
 
 ### Order
 
@@ -632,7 +632,7 @@ Deferred to [open items](open-items.md#water) with its mechanism named: a verb t
 rendering plan's list stop
 the water reaching its look, and each is filled before the look work that
 would tune around it (the owner's ruling,
-[AGENTS.md](../../AGENTS.md#pucks-purpose)). The gaps that remain are
+[AGENTS.md](../../AGENTS.md#engine-identity--principles)). The gaps that remain are
 [the open engine gaps](#open-engine-gaps-before-look-sculpting) above, and
 they determine which authoring lanes can proceed. Gap 15 follows `water`,
 which changes the pass the particles draw through. Lane A2 was built in the
@@ -643,4 +643,4 @@ it. A3 to A5 then run in parallel (A5's pane acceptance waits on the two-glass-l
 
 ---
 
-[Plans](README.md) · [Terrain pass](terrain-pass.md) · [Open items](open-items.md#water)
+[Engine manual](../README.md)

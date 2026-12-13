@@ -26,7 +26,7 @@ each time SessionStart runs again in that session (on a resume or a compaction).
 about 311 bytes per restart. One session reached 84 lines, or 8.7 KB.
 
 Claude Code puts that file's contents into each Bash command line. Windows truncates the argument
-past about 8 KB (the same limit `.claude/hooks/bash-transport.ps1` works around for long commands).
+past about 8 KB.
 The cut falls inside a quoted value, so Bash never finds the closing quote.
 
 ## Reproduction

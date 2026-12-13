@@ -23,4 +23,4 @@ it does not also attach the analyzer to the test project as a compiler plugin.
 
 ## Documentation
 
-📚 [Puck.Analyzers](../../src/Puck.Analyzers/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Puck.Analyzers](../../src/Puck.Analyzers/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

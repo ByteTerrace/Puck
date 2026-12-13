@@ -665,4 +665,4 @@ its catalog across value-only updates.
 - [The state arena](arena.md)
 - [Topologies and boards](topologies.md)
 - [World schema: the state document](../../../src/Puck.World.Schema/README.md)
-- [State and language decisions](../../decisions/state-and-language.md)
+- State and language decisions

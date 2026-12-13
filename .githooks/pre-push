@@ -1,0 +1,27 @@
+#!/bin/sh
+# Protect main from direct pushes or deletion, and block non-fast-forward (force) pushes.
+# Enabled via: git config core.hooksPath .githooks
+
+zero="0000000000000000000000000000000000000000"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "$remote_ref" ] && continue
+
+    if [ "$remote_ref" = "refs/heads/main" ]; then
+        if [ "${PUCK_ALLOW_MAIN_PUSH:-0}" != "1" ]; then
+            echo "pre-push: direct push or deletion of main ($remote_ref) is blocked. Push a feature branch or open a PR." >&2
+            exit 1
+        fi
+    fi
+
+    if [ "$local_sha" != "$zero" ] && [ "$remote_sha" != "$zero" ]; then
+        if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+            if [ "${PUCK_ALLOW_FORCE_PUSH:-0}" != "1" ]; then
+                echo "pre-push: non-fast-forward (force) push to $remote_ref is blocked. Merge instead of rebasing/force-pushing." >&2
+                exit 1
+            fi
+        fi
+    fi
+done
+
+exit 0

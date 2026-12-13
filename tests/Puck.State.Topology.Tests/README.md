@@ -13,4 +13,4 @@ dotnet test tests/Puck.State.Topology.Tests/Puck.State.Topology.Tests.csproj -c 
 
 ## Documentation
 
-📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

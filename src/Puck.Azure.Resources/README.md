@@ -69,7 +69,7 @@ graph TB
 Use the provided [📋checklist](./CHECKLIST.md) to help track your progress.
 
 The current monorepo entry point is the
-[Azure GitHub Actions workflow](../../docs/development/ci.md#azure-production-deployment).
+[Azure GitHub Actions workflow](../../docs/contributing.md).
 It pins Bicep (`az bicep install --version` in `.github/workflows/azure.yml`)
 and authenticates with the CI managed identity before checking that the
 published, versioned Template Specs match the local `avm` sources. The `bvm`
@@ -93,7 +93,7 @@ The identity team runs [bootstrap.cs](./bootstrap.cs) from this directory with
 authors its constrained Owner delegation and Graph grants, and prepares the
 groups, custom roles, Azure DevOps connection and Template Specs. It refuses to
 run inside CI, and one-time repairs are an operator's, outside the repository,
-never workflow steps. The [Azure workflow](../../docs/development/ci.md#azure-production-deployment)
+never workflow steps. The [Azure workflow](../../docs/contributing.md)
 consumes this setup under the deployment access contract:
 
 - Bootstrap delegates an explicit set of deployment roles to service principals
@@ -281,6 +281,6 @@ none of them.
 
 ## Documentation
 
-📚 [Engine manual](../../docs/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine manual](../../docs/README.md) · 🛠️ [Contributing](../../docs/contributing.md)
 
 [Project board](https://dev.azure.com/byteterrace/0fdb7e64-61cc-4f63-b6aa-ee63e5426233/_boards/board/t/e42b904c-8125-438b-8415-988be75611ea/Stories/) · [Infrastructure release history](https://dev.azure.com/byteterrace/Koholint/_build/latest?definitionId=88&branchName=main)

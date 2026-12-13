@@ -18,4 +18,4 @@ dotnet test tests/Puck.SdfVm.Tests/Puck.SdfVm.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Rendering](../../docs/rendering/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

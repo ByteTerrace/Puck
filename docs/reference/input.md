@@ -329,7 +329,7 @@ echoes each seat's live contacts. It needs a GPU presentation.
 queues a contact as a world ray, so a headless World and a `puck test` scenario
 drive the authority's half (`worlds/debug/touch-tests.puck`). An agent's World
 passes `--devices none`, which drops every OS contact, so these two verbs are how
-agents exercise touch. The [decision](../decisions/input-channels.md#touch-is-diegetic)
+agents exercise touch. The decision
 holds the reasoning.
 
 ## Keyboard focus and passthrough sources
@@ -640,7 +640,7 @@ drivers' layouts (`ControllerProtocolTests`). Hardware observation is separate:
   physical hardware.
 - **Xbox reaches the Share button and Elite paddles through neither XInput nor
   the inbox GameInput v0 runtime**; they need the GameInput redistributable,
-  which the launcher is to install on Windows ([the ruling](../decisions/input-channels.md#the-gameinput-redistributable-ships)),
+  which the launcher is to install on Windows,
   and which a source build or an unlaunched copy does not have. Impulse-trigger rumble needs a GameInput
   runtime that `GameInputCreate` accepts; without the GameInput service it fails
   with `0xD0000034` (logged as `[gameinput]`), and rumble falls back to the two

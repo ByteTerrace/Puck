@@ -38,4 +38,4 @@ dotnet test --project tests/Puck.Cli.Runs.Tests/Puck.Cli.Runs.Tests.csproj -c Re
 
 ## Documentation
 
-📚 [Puck.Cli.Runs](../../src/Puck.Cli.Runs/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Runs](../../src/Puck.Cli.Runs/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

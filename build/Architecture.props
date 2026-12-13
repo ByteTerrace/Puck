@@ -28,7 +28,7 @@
         for a different and better reason — it carries its own Directory.Build.props/.targets firewall pair
         that stops both discovery walks — and that immunity is a property of ITS build, never of this list.
 
-        src/Web.Functions carries a second, unrelated exclusion below it: a separately built platform app that
+        src/Puck.Azure.Functions carries a second, unrelated exclusion below it: a separately built platform app that
         shares this tree, not part of the graph — never quarantined code awaiting retirement. It is gitignored
         and untracked, so it can carry no tracked Directory.Build.props/.targets firewall pair of its own the
         way Puck.BareMetal does, and the same upward walk that reaches experimental/Puck.Post reaches it too.
@@ -119,7 +119,7 @@
 
     <!--
         PROVIDER INDEPENDENCE (PUCKARCH009) — Azure and Entra are today's deployment and identity providers, never part
-        of an engine, protocol or trust contract (AGENTS.md, "Puck is provider-independent"). A project that implements
+        of an engine, protocol or trust contract. A project that implements
         a provider declares <PuckProvider> in its csproj, read like <PuckLayer> (a file-based app, whose project is
         synthesized, declares it as a `#:property PuckProvider=<name>` directive); a project that declares no
         provider, or another one, may hold neither a provider project nor a provider's SDK assemblies in its resolved
@@ -173,12 +173,11 @@
              reverse, so a card game or a turn-based resolver can run rules over Puck.Maths and this package
              alone. -->
         <PuckArchitectureProfile Include="Puck.State" Forbid="Puck.Physics;Puck.World.Schema;Puck.World.Authoring" />
-        <!-- The embedding providers (fixture and Azure OpenAI generators, batching, quantization). Puck.State for
-             the one embedding-space identity each generator is built for; Puck.Maths for the signed-byte vector
-             arithmetic. The edge runs one way: this project carries the Azure and OpenAI packages, and the
-             Puck.World.Server and Puck.World.Browser profiles (the latter's closure holds
-             Puck.World.Transpiler) forbid it, which keeps them out of the server, the transpiler and the browser engine, which reach
-             embeddings only through the dynamically loaded Puck.World.Embeddings extension. -->
+        <!-- Provider-neutral embedding pipeline (fixture generator, batching, quantization, Microsoft.Extensions.AI).
+             Puck.State supplies the embedding-space identity; Puck.Maths supplies signed-byte vector arithmetic.
+             Azure OpenAI SDK packages live separately in Puck.Embeddings.Azure (PuckProvider=Azure).
+             Puck.World.Server and Puck.World.Browser forbid Puck.Embeddings so server, transpiler, and browser builds
+             reach embeddings only through the dynamically loaded Puck.World.Embeddings extension. -->
         <PuckArchitectureProfile Include="Puck.Embeddings" Forbid="Puck.World.Schema;Puck.World.Authoring;Puck.World.Protocol;Puck.World.Server" />
         <!-- The headless P1 split's document row (docs/project-map.md's Puck.World.Schema row; formerly
              Puck.World.Data). Puck.World.Authoring is the authored-content document row (formerly the Authoring/
@@ -200,9 +199,9 @@
              mutation-kind name catalog) crosses through an injection seam (BindingVocabularyHook,
              MutationKindVocabularyHook) the composition root wires with a module initializer — rather than a direct
              reference. Puck.Scripting is absent: WorldAddonRow carries no AddonLane, so nothing in this project
-             names a Puck.Scripting type — Puck.World.Server (below) is the one row that still needs it, for the
-             addon host itself. -->
-        <PuckArchitectureProfile Include="Puck.World.Schema" Forbid="Backends;Presentation;Puck.SdfVm;Puck.Overlays;Puck.Input;Puck.World.Protocol;Puck.World.Server;Puck.Scripting;Puck.Machines;Puck.HumbleGamingBrick;Puck.AdvancedGamingBrick" />
+             names a Puck.Scripting type (Puck.World.Addons hosts the WASM addon runtime). Forbidding Puck.Machines
+             keeps every concrete emulator core and emulator forge out of the document row transitively. -->
+        <PuckArchitectureProfile Include="Puck.World.Schema" Forbid="Backends;Presentation;Puck.SdfVm;Puck.Overlays;Puck.Input;Puck.World.Protocol;Puck.World.Server;Puck.Scripting;Puck.Machines" />
         <!-- The world-agnostic wire substrate (docs/project-map.md's Puck.Networking row) — the socketless frame
              grammar and the bounded reader/writer pair every World socket frames its bytes through, plus the
              symmetric peer substrate (Puck.Networking.Peers: QUIC transport, identity-bound handshake, attested
@@ -242,14 +241,13 @@
              Puck.Shaders arrives for WorldProbeKinds (the probe-kind manifest scan), with the shader model it builds on
              (Puck.Shaders.Model, which compiles no shader), and Puck.SignedDistance for the
              solid-field bake (WorldColliderSet/WorldSolidField) — neither is the emulator/renderer surface this row
-             is deliberately WITHOUT: the screen-machine host (WorldMachineHost) and its shipped engines
-             (WorldScreenMachineEngines — the emulator cores, the Tune instrument) moved to Puck.World.Addons, which
+             is deliberately WITHOUT: the screen-machine host (WorldMachineHost) lives in Puck.World.Machines, which
              references this project rather than the reverse, so a browser or silo build of Server carries neither
              the emulator cores nor Puck.SdfVm. This project's own IWorldMachineHost is the seam every caller here
-             reaches a booted machine through; Puck.World and Puck.World.Silo both hand it the concrete host and a
-             machine-host factory built from Puck.World.Addons.Machines.WorldMachineHost. Same absence this profile
+             reaches a booted machine through; composition roots wire Puck.World.Machines' host implementation.
+             Forbidding Puck.Machines keeps all concrete emulator cores out transitively. Same absence this profile
              actually enforces: no Backends row, no Presentation row, no Puck.Overlays. -->
-        <PuckArchitectureProfile Include="Puck.World.Server" Forbid="Backends;Presentation;Puck.Overlays;Puck.SdfVm;Puck.Scripting;Puck.Embeddings;Puck.Machines;Puck.HumbleGamingBrick;Puck.AdvancedGamingBrick" />
+        <PuckArchitectureProfile Include="Puck.World.Server" Forbid="Backends;Presentation;Puck.Overlays;Puck.SdfVm;Puck.Scripting;Puck.Embeddings;Puck.Machines" />
         <!-- The presentation-facing client seam, split out of Puck.World (docs/project-map.md's Puck.World.Client
              row): the seat/roster surface, the editor, scene/session emitters, camera/view resolution, the stamp
              pool, and the SDF document intake. Everything Puck.World.Protocol's profile carries (Client references
@@ -289,30 +287,28 @@
              WASM scripting guests. No Puck.SdfVm and no Puck.Input: the source-id vocabulary AddonSimulationPump's
              predecessor once read moved to Puck.World, not here. Same absence enforced: no Backends row, no Presentation
              row, no Puck.Overlays. -->
-        <PuckArchitectureProfile Include="Puck.World.Addons" Forbid="Puck.SdfVm;Puck.Input;Puck.Overlays;Backends;Presentation;Puck.Machines;Puck.HumbleGamingBrick;Puck.AdvancedGamingBrick" />
+        <PuckArchitectureProfile Include="Puck.World.Addons" Forbid="Puck.SdfVm;Puck.Input;Puck.Overlays;Backends;Presentation;Puck.Machines" />
         <!-- The screen-machine host, split out of Puck.World.Addons so Addons remains strictly dedicated to
              WASM scripting guests — everything Puck.World.Server's profile carries (Machines references
              Server directly), plus Puck.Abstractions' machine and content-provider contracts. Content parsing,
-             compilation, and symbols are extension-owned; neither a forge nor concrete emulator is referenced. -->
-        <PuckArchitectureProfile Include="Puck.World.Machines" Forbid="Puck.SdfVm;Puck.Overlays;Backends;Presentation;Puck.Machines;Puck.HumbleGamingBrick;Puck.AdvancedGamingBrick;Puck.GamingBricks.Forge;Puck.HumbleGamingBrick.Forge;Puck.AdvancedGamingBrick.Forge;Puck.HumbleGamingDeck.Forge" />
+             compilation, and symbols are extension-owned; forbidding Puck.Machines (which every concrete emulator
+             and emulator-specific forge depends on) plus Puck.GamingBricks.Forge keeps both emulators and forges
+             out of the host closure. -->
+        <PuckArchitectureProfile Include="Puck.World.Machines" Forbid="Puck.SdfVm;Puck.Overlays;Backends;Presentation;Puck.Machines;Puck.GamingBricks.Forge" />
         <!-- The control plane that follows the authority (docs/project-map.md's Puck.World.Console row):
              IWorldConsoleAuthority and the server-only console modules moved out of Puck.World (world.grant/
              .revoke/.grants/.why, world.groups/.ownership, world.looks/.population.spawn, world.market, world.peers,
              world.row.*/world.kits/world.assign, world.state.*/world.generate, world.update, world.wait). Everything
              Puck.World.Server's profile carries (Console references Server directly). No launcher or input dependency.
-             No emulator cores and no Puck.SdfVm: those moved from Server to
-             Puck.World.Addons with the screen-machine host, and this row never referenced them directly. Same
-             absence this profile enforces: no Backends row, no Presentation row, no Puck.Overlays, no
-             Puck.World.Addons — a module touching WorldClient/PlayerRoster/the seat
+             No emulator cores and no Puck.SdfVm: the screen-machine host lives in Puck.World.Machines, and this row
+             never references emulators directly. Same absence this profile enforces: no Backends row, no Presentation
+             row, no Puck.Overlays, no Puck.World.Addons — a module touching WorldClient/PlayerRoster/the seat
              surface/views/HUD/editor/screens/audio/recording stays in Puck.World instead of moving here. -->
-        <PuckArchitectureProfile Include="Puck.World.Console" Forbid="Backends;Presentation;Puck.Launcher;Puck.Input;Puck.Overlays;Puck.SdfVm;Puck.World.Addons;Puck.Machines;Puck.HumbleGamingBrick;Puck.AdvancedGamingBrick" />
-        <!-- The Linux platform split (docs/project-map.md's Puck.Platform.Linux row). PUCKARCH002 clause (a)
-             already lets any Presentation-or-Composition-roots project hold a Backends assembly, so nothing stops
-             a stray Puck.DirectX* reference from compiling here by rank alone — this profile is
-             what actually enforces the property the split exists to prove: a Linux build never links Windows or
-             DirectX code. No equivalent profile for Puck.Platform.Windows — it legitimately carries the full
-             Windows surface, with no forbidden edge to police (Architecture.props's own reasoning above: lane profiles
-             are "the only tier doing security work"). -->
+        <PuckArchitectureProfile Include="Puck.World.Console" Forbid="Backends;Presentation;Puck.Launcher;Puck.Input;Puck.Overlays;Puck.SdfVm;Puck.World.Addons;Puck.Machines" />
+        <!-- The Linux platform split (docs/project-map.md's Puck.Platform.Linux row). Rank already keeps
+             Shared substrate below Presentation and Backends; this profile explicitly enforces that a Linux build
+             never links Windows platform, launcher, or DirectX projects. No equivalent profile for
+             Puck.Platform.Windows — it legitimately carries the Windows surface. -->
         <PuckArchitectureProfile Include="Puck.Platform.Linux" Forbid="Puck.Platform.Windows;Puck.Launcher.Windows;Puck.DirectX;Puck.DirectX.Presentation" />
         <!-- The launcher family's OS-neutral member (docs/project-map.md's Puck.Launcher.Linux row). Same
              reasoning as Puck.Platform.Linux above: PUCKARCH002 clause (a) already permits a Presentation-row
@@ -338,13 +334,6 @@
              extension. -->
         <PuckArchitectureProfile Include="Puck.World.Browser" Forbid="Backends;Presentation;Puck.Embeddings" />
     </ItemGroup>
-
-    <!--
-        The split's THIRD project — the presentation driver denied both Puck.Commands and Puck.Input — does
-        not exist yet; it arrives with the four-surface retrofit. A profile for a project that does not exist
-        cannot be verified and would be prose wearing a schema, so it is named here and becomes a
-        PuckArchitectureProfile the moment the project lands.
-    -->
 
     <!--
         The System.Console denial for Puck.World.Server, armed: PuckArchitectureDeniedApiGate reads this item

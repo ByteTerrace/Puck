@@ -359,7 +359,7 @@ on one, is priced as if the row held the engine's ceiling. When that refuses a
 world, the refusal names each row priced there for want of a capacity
 (`WorldRuleWorkBudget.RowsAtCeiling`); author its capacity, or key it over a
 capped domain, which bounds it with nothing more written. The decision and the
-options weighed are in [costing](../../decisions/state-and-language.md#costing).
+options weighed are in costing.
 
 ### Prices worth knowing
 
@@ -653,7 +653,7 @@ shows the reference model, the cycle bound, and whether that bound is
 certified. `puck bench rules` measures what the heuristic units cost on a
 device instead (`RuleCostCalibration`), which is what prices a sheet in time.
 The evidence still needed before admission can move to reference cycles is
-described in [the costing decision](../../decisions/state-and-language.md#costing).
+described in the costing decision.
 
 ## Skip rules whose inputs haven't changed
 
@@ -1043,4 +1043,4 @@ ceiling and how they behave.
 ## See also
 
 - [Limits and capacities](limits.md)
-- [The costing decision](../../decisions/state-and-language.md#costing)
+- The costing decision

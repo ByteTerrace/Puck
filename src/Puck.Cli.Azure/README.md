@@ -19,6 +19,6 @@ name. Without this extension, `azure` is absent and selecting release host
 `azure` is refused by name. Reading a supplied deployment-group file remains
 available without a provider.
 
-The [Azure deployment procedure](../../docs/development/ci.md#azure-production-deployment)
+The [Azure deployment procedure](../../docs/contributing.md)
 owns CI installation and operator commands. The [extension reference](../../docs/reference/extensions.md)
 owns discovery, composition and selection.

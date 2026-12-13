@@ -1,4 +1,4 @@
-﻿# Puck DSL cartridge transpilation
+# Puck DSL cartridge transpilation
 
 Authors `puck.cartridge.v1` documents in the Puck DSL. The language itself—parser, syntax tree, diagnostics,
 formatter, units—is [`Puck.Transpiler`](../../reference/dsl.md); this project is the vocabulary that knows
@@ -141,4 +141,4 @@ forges, which is where SM83 and Thumb live.
 - [Cartridge Forge authoring](cartridge-forge.md)
 - [Puck DSL](../../reference/dsl.md)
 - [Engine overview](../../overview.md)
-- [Contributing to Puck](../../development/contributing.md)
+- [Contributing to Puck](../../contributing.md)

@@ -487,8 +487,8 @@ static lookup tables a document pins and a rule reads with `$table:`.
 - **Secrets are narrow.** Only an `Int` `StreamDraw` site drawn with replacement
   can be private.
 
-For the reasoning behind raw-word cursors and the 256-unit masks, see [State
-and the authoring language: decisions](../../decisions/state-and-language.md).
+For the reasoning behind raw-word cursors and the 256-unit masks, see State
+and the authoring language: decisions.
 
 ## Key types
 

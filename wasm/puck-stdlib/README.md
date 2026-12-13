@@ -37,4 +37,4 @@ then write your addon's `#[no_mangle]` export shims and tick body the way
 
 ## Documentation
 
-📚 [WebAssembly addons](../README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [WebAssembly addons](../README.md) · 🛠️ [Contributing](../../docs/contributing.md)

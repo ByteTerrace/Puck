@@ -18,12 +18,12 @@ namespace Puck.Analyzers;
 /// <item><see cref="Door001MutatingCallThroughReadSide"/>: a non-<c>readonly</c> instance method of a struct invoked
 /// on a value reached through a readonly reference whose path is a holder's read side or passes through a section.
 /// The compiler copies the struct and calls the method on the copy, so the write is lost.</item>
-/// <item><see cref="Door002ReinterpretingCall"/>: a call to a member that turns a readonly reference into a writable
-/// one (<c>Unsafe.AsRef</c>, <c>MemoryMarshal.GetReference</c>, <c>CreateSpan</c>, <c>GetArrayDataReference</c>,
-/// <c>AsMemory</c>, <c>ImmutableCollectionsMarshal.AsArray</c> and <c>AsImmutableArray</c>). In a compilation that
-/// declares the holder types or a section, every such call outside the holder types; in any other compilation that
-/// can see the holder types, every such call with a type argument that is a section or an open type parameter. The
-/// rule reads the member called and its type arguments, never where a value came from.</item>
+/// <item><see cref="Door002ReinterpretingCall"/>: a call outside the holder types to a member that turns a readonly
+/// reference into a writable one (<c>Unsafe.AsRef</c>, <c>MemoryMarshal.GetReference</c>, <c>CreateSpan</c>,
+/// <c>GetArrayDataReference</c>, <c>AsMemory</c>, <c>ImmutableCollectionsMarshal.AsArray</c> and
+/// <c>AsImmutableArray</c>) when a type argument is a section or a type parameter constrained to
+/// <c>IVersionedSection</c>. The rule reads the member called and its type arguments, never where a value came
+/// from.</item>
 /// <item><see cref="Door003MutableRecordSectionField"/>: a field of a <c>VersionedRecord&lt;T&gt;</c> section whose
 /// type is not unmanaged, <c>string</c>, a readonly struct of such fields, or an immutable array of them.</item>
 /// <item><see cref="Door004UnlabelledOwnerField"/>: an instance field of a type marked <c>Puck.State.SectionOwner</c>
@@ -118,13 +118,8 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
                 return;
             }
 
-            var declares = (
-                SymbolEqualityComparer.Default.Equals(x: holder.ContainingAssembly, y: compilation.Assembly) ||
-                DeclaresSection(@namespace: compilation.Assembly.GlobalNamespace)
-            );
-
             start.RegisterOperationAction(
-                action: operation => AnalyzeInvocation(context: operation, declares: declares),
+                action: AnalyzeInvocation,
                 operationKinds: OperationKind.Invocation
             );
             start.RegisterOperationAction(
@@ -151,32 +146,6 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
         Implements(type: type, @namespace: StateNamespace, name: "IVersionedSection");
     private static bool IsSpan(ITypeSymbol? type, bool writable) =>
         Is(type: type, @namespace: "System", name: (writable ? "Span" : "ReadOnlySpan"));
-    private static bool DeclaresSection(INamespaceSymbol @namespace) {
-        foreach (var member in @namespace.GetMembers()) {
-            if (member is INamespaceSymbol nested) {
-                if (DeclaresSection(@namespace: nested)) {
-                    return true;
-                }
-            } else if ((member is INamedTypeSymbol type) && DeclaresSection(type: type)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-    private static bool DeclaresSection(INamedTypeSymbol type) {
-        if (IsSection(type: type)) {
-            return true;
-        }
-
-        foreach (var nested in type.GetTypeMembers()) {
-            if (DeclaresSection(type: nested)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     // The path from an expression down to the storage it names: through struct fields, inline-array and span elements
     // and conversions, to the member, local or parameter the reference came from. Answers that root and whether any
@@ -237,7 +206,7 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
     private static bool SpanOfSection(ITypeSymbol? type) =>
         (IsSpan(type: type, writable: true) && (type is INamedTypeSymbol { TypeArguments.Length: 1 } span) && IsSection(type: span.TypeArguments[0]));
 
-    private static void AnalyzeInvocation(OperationAnalysisContext context, bool declares) {
+    private static void AnalyzeInvocation(OperationAnalysisContext context) {
         var invocation = ((IInvocationOperation)context.Operation);
         var method = invocation.TargetMethod;
 
@@ -261,27 +230,20 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
         if (!method.IsStatic || !IsReinterpreting(method: method)) {
             return;
         }
-        if (declares) {
-            // The holder types reinterpret their own storage; nothing else in a declaring compilation may.
-            if (!IsHolder(type: context.ContainingSymbol.ContainingType)) {
-                context.ReportDiagnostic(diagnostic: Diagnostic.Create(
-                    descriptor: Door002ReinterpretingCall,
-                    location: invocation.Syntax.GetLocation(),
-                    messageArgs: [method.ToDisplayString(format: SymbolDisplayFormat.CSharpShortErrorMessageFormat), "and this project declares holder state"]
-                ));
-            }
-
+        if (IsHolder(type: context.ContainingSymbol.ContainingType)) {
             return;
         }
 
         foreach (var argument in method.TypeArguments) {
-            if ((argument.TypeKind == TypeKind.TypeParameter) || IsSection(type: argument)) {
+            var constrainedSection = ((argument is ITypeParameterSymbol typeParameter) && typeParameter.ConstraintTypes.Any(predicate: IsSection));
+
+            if (IsSection(type: argument) || constrainedSection) {
                 context.ReportDiagnostic(diagnostic: Diagnostic.Create(
                     descriptor: Door002ReinterpretingCall,
                     location: invocation.Syntax.GetLocation(),
                     messageArgs: [
                         method.ToDisplayString(format: SymbolDisplayFormat.CSharpShortErrorMessageFormat),
-                        ((argument.TypeKind == TypeKind.TypeParameter) ? $"and '{argument.Name}' is an open type parameter a section can fill" : $"and '{argument.Name}' is a section"),
+                        (constrainedSection ? $"and '{argument.Name}' is constrained to a section" : $"and '{argument.Name}' is a section"),
                     ]
                 ));
 

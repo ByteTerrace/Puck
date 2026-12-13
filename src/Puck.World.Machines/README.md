@@ -175,8 +175,8 @@ commit barrier also closes boot-only replay/checkpoint capture, since existing
 formats cannot reconstruct prior hardware execution. Full machine receipts,
 snapshots, authored screen names and explicit control/link routes are still
 tracked in
-[the machines and cartridges programme](../../docs/plans/machines-and-cartridges.md).
+the machines and cartridges programme.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

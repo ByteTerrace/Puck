@@ -67,4 +67,4 @@ a silo compose them identically. No test reaches a live Azure resource.
 
 ## Documentation
 
-📚 [Engine manual](../../docs/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine manual](../../docs/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

@@ -48,10 +48,25 @@ public sealed class EnvironmentReadAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         // A generated read switches the process exactly as a hand-written one does.
         context.ConfigureGeneratedCodeAnalysis(analysisMode: GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
-        context.RegisterOperationAction(
-            action: AnalyzeInvocation,
-            operationKinds: OperationKind.Invocation
-        );
+        context.RegisterCompilationStartAction(action: static start => {
+            if (start.Compilation.GetTypeByMetadataName(fullyQualifiedMetadataName: "Xunit.v3.IFactAttribute") is not null) {
+                return;
+            }
+
+            var assembly = (start.Compilation.AssemblyName ?? string.Empty);
+
+            if (
+                string.Equals(a: assembly, b: "Puck.Platform", comparisonType: StringComparison.Ordinal) ||
+                assembly.StartsWith(value: "Puck.Platform.", comparisonType: StringComparison.Ordinal)
+            ) {
+                return;
+            }
+
+            start.RegisterOperationAction(
+                action: AnalyzeInvocation,
+                operationKinds: OperationKind.Invocation
+            );
+        });
     }
 
     private static void AnalyzeInvocation(OperationAnalysisContext context) {

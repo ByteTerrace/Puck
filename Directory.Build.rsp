@@ -1,0 +1,3 @@
+# Disable MSBuild worker node reuse for every build, test, pack, publish and run rooted in this repository so no
+# background MSBuild process outlives the command and holds memory on shared machines.
+-nodeReuse:false

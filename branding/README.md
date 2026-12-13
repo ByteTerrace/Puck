@@ -88,8 +88,8 @@ active distributed copy whose bytes differ from its canonical file; no hash is
 recorded. Deferred
 consumers are counted and retain path validation, but their files are not
 synchronized or required to exist. The verification workflow runs this check
-with the candidate CLI; see [CI and releases](../docs/development/ci.md).
+with the candidate CLI; see [contributing](../docs/contributing.md).
 
 ## Documentation
 
-📚 [Writing documentation](../docs/development/documentation.md) · 🛠️ [Development](../docs/development/README.md)
+📚 [Engine manual](../docs/README.md) · 🛠️ [Contributing](../docs/contributing.md)

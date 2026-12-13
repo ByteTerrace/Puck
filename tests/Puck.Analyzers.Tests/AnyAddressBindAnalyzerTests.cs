@@ -20,22 +20,25 @@ public sealed class AnyAddressBindAnalyzerTests {
 
         """;
 
-    private static AnalysisResult Run(string body, string assemblyName = Harness.DefaultAssemblyName, string fileName = "Subject.cs") {
+    private static AnalysisResult Run(string body, string assemblyName = Harness.DefaultAssemblyName, string fileName = "Subject.cs", bool withXunit = false) {
+        var compilation = Harness.Compile(
+            assemblyName: assemblyName,
+            sources: [
+                new SourceFile(
+                    Name: "Kestrel.cs",
+                    Text: KestrelStub
+                ),
+                new SourceFile(
+                    Name: fileName,
+                    Text: ("namespace Subject.Assembly;\n\n" + body)
+                ),
+            ]
+        );
         var result = Harness.Analyze(
             analyzer: new AnyAddressBindAnalyzer(),
-            compilation: Harness.Compile(
-                assemblyName: assemblyName,
-                sources: [
-                    new SourceFile(
-                        Name: "Kestrel.cs",
-                        Text: KestrelStub
-                    ),
-                    new SourceFile(
-                        Name: fileName,
-                        Text: ("namespace Subject.Assembly;\n\n" + body)
-                    ),
-                ]
-            )
+            compilation: (withXunit
+                ? compilation
+                : compilation.WithReferences(references: Harness.RuntimeReferences.Where(predicate: static reference => !(reference.Display ?? string.Empty).Contains(value: "xunit", comparisonType: StringComparison.OrdinalIgnoreCase))))
         );
 
         Assert.True(
@@ -88,7 +91,6 @@ public sealed class AnyAddressBindAnalyzerTests {
                     IPEndPoint.Parse("0.0.0.0:7825"),
                     IPEndPoint.Parse($"0.0.0.0:{port}"),
                     IPEndPoint.Parse("[::]:7825"),
-                    IPAddress.Parse("::"),
                     "http://+:80/",
                 ];
             }
@@ -99,12 +101,12 @@ public sealed class AnyAddressBindAnalyzerTests {
 
         Assert.Equal(
             actual: messages.Length,
-            expected: 14
+            expected: 13
         );
         foreach (var expected in new[] {
             "IPAddress.Any ", "IPAddress.IPv6Any ", "IPAddress.IPv6None ", "TcpListener.Create ", "new UdpClient(port) ",
             "new IPEndPoint(0) ", "new IPAddress(0) ", "the literal \"0.0.0.0:7825\"", "the literal \"0.0.0.0:\"",
-            "the literal \"[::]:7825\"", "the literal \"::\"", "the literal \"http://+:80/\"", "the literal \"http://*:5000\"",
+            "the literal \"[::]:7825\"", "the literal \"http://+:80/\"", "the literal \"http://*:5000\"",
         }) {
             Assert.Contains(
                 collection: messages,
@@ -172,6 +174,7 @@ public sealed class AnyAddressBindAnalyzerTests {
                         "10.0.0.0/8",
                         "Version=10.0.0.0, Culture=neutral",
                         "Puck::Engine",
+                        "::",
                         $"{configured}::{port}",
                     ];
                 }
@@ -218,7 +221,7 @@ public sealed class AnyAddressBindAnalyzerTests {
         );
     }
     [Fact]
-    public void AnAllowlistedMemberCoversTheLambdasInsideIt() {
+    public void TestAssembliesAreSkippedWithoutAllowlistEntries() {
         var result = Run(
             assemblyName: "Puck.Mcp.Tests",
             body: """
@@ -227,7 +230,8 @@ public sealed class AnyAddressBindAnalyzerTests {
                 }
 
                 """,
-            fileName: "tests/Puck.Mcp.Tests/RemoteMcpTests.cs"
+            fileName: "tests/Puck.Mcp.Tests/RemoteMcpTests.cs",
+            withXunit: true
         );
 
         Assert.Empty(collection: result.Analyzer);

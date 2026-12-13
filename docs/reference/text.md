@@ -434,4 +434,4 @@ only by in-repo project references.
 
 - [API reference](../api/index.md)
 - [Engine overview](../overview.md)
-- [Contributing to Puck](../development/contributing.md)
+- [Contributing to Puck](../contributing.md)

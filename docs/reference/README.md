@@ -2,7 +2,7 @@
 
 Use these references when you know which command, field, or API you need.
 For an introduction, start with the [engine overview](../overview.md) or the
-[architecture guide](../architecture/README.md).
+[project map](../project-map.md).
 
 | Reference | Contents |
 |---|---|
@@ -11,7 +11,6 @@ For an introduction, start with the [engine overview](../overview.md) or the
 | [Device input](input.md) | Device acquisition, controller motion, haptics, lighting, and platform integration. |
 | [Physics kernels](physics.md) | Gravity, motion, contacts, tethers, perception, navigation, and fields. |
 | [Deterministic numerics](maths.md) | Worked examples, primitive selection, and the boundary between reproducible simulation and other numeric work. |
-| [Prime exploration](prime-exploration.md) | Retained primality and 32-bit prime rank/count operations, shared kernels and useful research conclusions. |
 | [Seam abstractions](abstractions.md) | Neutral presentation, windowing, machine, and platform contracts. |
 | [Hosting and simulation](hosting.md) | Host loop, the render root, fixed-step clocks, and capability trees. |
 | [Extensions](extensions.md) | The one extension contract, keyed contributions, discovery and load contexts, and how every host composes and refuses them. |
@@ -36,6 +35,6 @@ For an introduction, start with the [engine overview](../overview.md) or the
 | [Puck project map](../project-map.md) | Responsibilities and generated dependency layering. |
 | [Citations and evidence sources](../citations.md) | Source material for mathematical and hardware claims. |
 
-Reference pages define current contracts. [Plans](../plans/README.md) describe
-proposed changes, and [design decisions](../decisions/README.md) preserve their
-reasoning. Generated API output and registries are updated from their sources.
+Reference pages define current contracts. Generated API output and registries
+are updated from their sources; see [contributing](../contributing.md) for the
+regeneration commands.

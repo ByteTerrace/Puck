@@ -29,7 +29,7 @@ and the attestation wire limit for a binding. A larger caller-owned blob is refu
 
 ## Configuration and deployment
 
-Follow [CI and releases](../../docs/development/ci.md) for shared deployment
+Follow [CI and releases](../../docs/contributing.md) for shared deployment
 identity, infrastructure, and release procedures. The application requires its
 host configuration and Azure services; building the project alone does not
 verify a deployed identity, storage policy, or endpoint. Keep credentials out
@@ -37,4 +37,4 @@ of source-controlled configuration.
 
 ## Documentation
 
-📚 [CI and releases](../../docs/development/ci.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [CI and releases](../../docs/contributing.md) · 🛠️ [Contributing](../../docs/contributing.md)

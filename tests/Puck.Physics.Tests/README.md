@@ -89,4 +89,4 @@ The measurement file lands at `bin/<configuration>/net11.0/physics-measurements.
 
 ## Documentation
 
-📚 [Physics kernels](../../docs/reference/physics.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Physics kernels](../../docs/reference/physics.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

@@ -414,5 +414,5 @@ dotnet test tests/Puck.HumbleGamingBrick.Forge.Tests -c Release
 - [Machine emulation manual](../README.md)
 - [Cartridge format](cartridge-format.md)
 - [Engine overview](../../overview.md)
-- [Contributing to Puck](../../development/contributing.md)
+- [Contributing to Puck](../../contributing.md)
 - [API reference](../../api/index.md)

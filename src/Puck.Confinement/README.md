@@ -134,8 +134,7 @@ open neither to read nor to write cannot be locked, and is unlinked without a
 lock. A move and the final removal of an emptied directory
 are made by name relative to the held parent's descriptor, which names the held
 directory unless another process of the same user renames entries meanwhile; the
-launcher's threat model leaves that out
-([decision](../../docs/decisions/runtime-and-delivery.md#releases)). A mapping is matched by its inode and current path in `/proc/self/maps`,
+launcher's threat model leaves that out. A mapping is matched by its inode and current path in `/proc/self/maps`,
 because the device number printed there differs from `stat`'s on btrfs
 subvolumes. Sources: the
 [openat(2)](https://man7.org/linux/man-pages/man2/openat.2.html),
@@ -160,4 +159,4 @@ directories, links, concurrent replacement and held removals on both platforms.
 
 ## Documentation
 
-📚 [Engine architecture](../../docs/architecture/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine architecture](../../docs/overview.md) · 🛠️ [Contributing](../../docs/contributing.md)

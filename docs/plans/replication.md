@@ -34,7 +34,7 @@ authority's. Still to find out: the width classes, from the trace.
 ### Decision 3: the transport lane
 
 Decided, with its reasons, in
-[the register](../decisions/worlds-and-federation.md#the-wires-transport-lane):
+the register:
 reliable ordered streams, no design that depends on unreliable delivery, a
 record form independent of the lane, and no second QUIC binding without a
 measurement. What remains open here: Puck has one stream per connection today
@@ -79,7 +79,7 @@ hop that forwards a stream; a relay forwards every record in order or cuts the
 stream, which step 3 confirms for `WorldTravelerProjection` before it removes
 the acknowledgement. A dirty-mask design set by writes is rejected: a bit set
 by a write the recipient cannot see would shape what it is sent
-([disclosure's delta decision](../decisions/state-and-language.md#a-delta-is-a-difference-of-views-owned-by-the-stream)).
+(disclosure's delta decision).
 
 ### Decision 5: what a sample holds
 
@@ -165,7 +165,7 @@ sections the visitor walks; a sync test (restore, step, compare) finds a read
 the sections miss. **Where it stops:** at state the step reads from outside the
 body, where prediction is refused rather than approximated. Nothing is
 predicted across a portal's cut. This feeds the combat netcode design that
-[play's readable interaction](play.md#readable-interaction) owns.
+play's readable interaction owns.
 
 ### Decision 8: compression
 
@@ -210,7 +210,7 @@ value either way.
 2. **The checkpoint's round trip (`wire-checkpoint`).** Every section of `WorldAuthorityCheckpointCodec` is a generated record or shape, and only the envelope is written by hand. *Check still to run:* a checkpoint taken and restored on a gallery root gives the same state hash.
 3. **Exact samples against a held image (`body-samples`).** Replace `WriteEntity`, `ReadEntity`, `WorldBodyImage.Encode`, `WorldBodyHistory` and `WorldSnapshotReceiver` with a generated exact sample record, one held image per reliable stream (no 8-sample ring or per-snapshot ack), derived change masks, record digest checks, split state vs event records, numbered repeated strings, and generated field-cell observations (reusing `WorldOwnBodyStream`). *Check:* `world.tick.interest-bytes` / `world.tick.interest-bodies` falls `>= 5x` on a 200-body crowd; delayed/stalled readers reconstruct exact digests; disclosure harness stays green.
 4. **Rows as records (`row-records`).** Replaced creations, shade programs, placement rows and holdings already travel as rows (`WorldPresentationRows`, `IClientSink.DeliverPresentation`); every other shape change still sends the whole document to every sink (`WorldDocument.DeliverPending`, `WorldOutputHub.DeliverDefinition`; each `WorldDeliveryCursor` walks every row and serializes and hashes per sink), so a change costs sessions times document size. Deliver shape changes as row records rather than whole compact JSON definitions, refining the manifest ([a hosted world on a client](remote-content.md)'s decision 4) from root members down to rows; serialize once per audience; send audio as content pins. *Check:* on the debug-world pair the first document delivery's bytes, counted per stream, are the manifest's size when both processes boot one package; a one-row edit (`world.row.set`) delivers bytes in proportion to the row per sink; no record exceeds one row.
-5. **Interest under a budget (`interest-budget`).** Today `WorldInterestFrame.Project` is a grid query and a distance test with no priority, and [disclosure](disclosure.md)'s body interest item (I1) waits on this step for its anchor, hysteresis and accumulator. Add authority-granted anchor, hysteresis radii, authored priority program in `worlds/standard/`, priority accumulator, body-tied cadence and per-stream byte budget (`WorldInterestFrame`). *Check:* boundary-oscillating body stays stable; unembodied spectator with anchor receives bodies; age stays bounded; hidden-state variants yield identical bytes and send ticks; seat answers keep reserved share beside portal views.
+5. **Interest under a budget (`interest-budget`).** Today `WorldInterestFrame.Project` is a grid query and a distance test with no priority, and disclosure's body interest item (I1) waits on this step for its anchor, hysteresis and accumulator. Add authority-granted anchor, hysteresis radii, authored priority program in `worlds/standard/`, priority accumulator, body-tied cadence and per-stream byte budget (`WorldInterestFrame`). *Check:* boundary-oscillating body stays stable; unembodied spectator with anchor receives bodies; age stays bounded; hidden-state variants yield identical bytes and send ticks; seat answers keep reserved share beside portal views.
 6. **The seat's continuation (`seat-continuation`).** Short design first (step placement, read set, prediction admission), then digest-first `WorldInputAnswer` (8-byte digest when matching, sections on mismatch) and client replay. *Check:* undisturbed remote seat matches authority section digests with zero rollbacks; late input or push causes one converging rollback; no other recipient receives the continuation.
 7. **The links (`wire-links`, code size step 4).** Convert remaining hand-written submission, federation control, replay and peer codecs, JSON unions (`WorldSubmissionCodec`), tape leaves, and masked 32-lane intents (`WorldGrantWire` and `WireWriter.BeginBlock` are already in). *Check:* zero hand-written wire codecs outside external-format escapes.
 8. **Bodies as anchors (`body-anchors`, conditional).** Build only if step 3's histogram shows near-zero second-order residuals for steady motion.
@@ -226,4 +226,4 @@ value either way.
 
 ---
 
-[Plans](README.md) · [Code size](code-size.md) · [Disclosure](disclosure.md) · [Open items](open-items.md#transfers-federation-and-server) · [Decisions](../decisions/worlds-and-federation.md#the-wires-transport-lane)
+[Engine manual](../README.md)

@@ -3,7 +3,7 @@
 Several of Puck's systems work out the same thing, each in its own way. The
 owner's rule is that one mechanism answers each such question in its home and
 every consumer reads that answer
-([AGENTS.md](../../AGENTS.md#how-the-engine-is-built), "Systems that answer the
+([AGENTS.md](../../AGENTS.md#engine-identity--principles), "Systems that answer the
 same question become one"). This page finds the places where two CPU-side
 systems answer the same question and judges each from the code.
 
@@ -257,7 +257,7 @@ list what looked like a duplicate and is not worth merging.
   layer (`WorldScreenBinder`).
 - **Answers:** what a viewer may be shown. The two defects the owner's ruling
   fixes first live here
-  ([the ruling](disclosure/frame-provenance.md#the-owners-ruling)); this map
+  (the ruling); this map
   found no other overlap in it.
 
 ### Measurement
@@ -506,7 +506,7 @@ lighting and the clock. The benchmark stamps the same answer.
 **The iteration clock and measurement share `SdfResidencyReadiness.Lighting`.**
 The clock reads `Lit`. Measurement reads `Settled`, which at rest also waits
 for history fill. The verdict reads the relight deadline live
-([the decision](../decisions/rendering.md#the-probe-volumes-work-list-publication-door-and-readiness)).
+(the decision).
 Preparation and the frame's `LightingPending` ask whether work is in flight.
 
 **The bake wait and the lighting: looks alike, with a tracked gap.**
@@ -530,7 +530,7 @@ CPU stages read an admitted-subtree projection (`SdfFieldProjection`, with
 - `SdfProgram.Project` projects a group's instructions, slot poses, sampled
   snapshots, decoded relief masks and immutable side-table references in one
   pass without constructing another `SdfProgram` or retaining the parent program
-  ([the graph](field-programs/research-graph.md)).
+  (the graph).
 - `SdfFieldEvaluator` compiles both `SdfProgram` and `SdfFieldProjection`
   through one `ISdfFieldSource` path, using `PartitionPoint.Of` for side-table
   lookups.
@@ -602,7 +602,7 @@ step, and the next consumer inventing another.
     baked field is a cache, so that is no reason to keep it.
 
 The open item names the same step, with its generated HLSL twin
-([wave](wave.md#items), "Labelled seed derivation"). Its HLSL sites are outside
+(wave, "Labelled seed derivation"). Its HLSL sites are outside
 this map.
 
 ## The order
@@ -621,7 +621,7 @@ this map.
   packed copy. A lighting volume shared by content key must follow every
   residency's viewers, which only the demand holds.
 - **Thinning by projected pixels** belongs to the open item on detail that
-  conserves what it replaces (a row of [the wave](wave.md#items)). Once thinning
+  conserves what it replaces (a row of the wave). Once thinning
   is gated by projected pixels, where the copies end depends on the view, so
   the stream reach stays derived from the band
   (`WorldPlacementScatter.StreamReach`) rather than written beside it.
@@ -690,4 +690,4 @@ Each item is a request to the lead.
 
 ---
 
-[Plans](README.md) · [Change record](change-record.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md) · [Frame provenance](disclosure/frame-provenance.md)
+[Engine manual](../README.md) · [Change record](change-record.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md)

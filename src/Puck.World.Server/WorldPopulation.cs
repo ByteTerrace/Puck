@@ -590,7 +590,12 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // admission identity ReauthorizePeers re-authorizes against, cleared everywhere the installed
         // baseline is.
         [NotSection(NotSectionKind.Door)]
-        public WorldAdmissionFacts Admission { get; set { field = value; Note(); } } = WorldAdmissionFacts.Empty;
+        public WorldAdmissionFacts Admission {
+            get => m_admission.Read.Facts;
+            set => m_admission.Write = (m_admission.Read with { Facts = value });
+        }
+        // The admission facts, the installed grant templates and the revoked keys, behind one record holder.
+        private readonly VersionedRecord<EntryAdmissionHeld> m_admission;
         // Kind is fixed at construction (LocalSeat for slots 0..3, NetworkPeer thereafter) and never changes: an
         // inhabitant is a NetworkPeer distinguished by its PlacementId, not a kind flip.
         [NotSection(NotSectionKind.Binding)]
@@ -637,8 +642,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
                 : (Admission with { AuthorityTransferred = false, ArrivalPlaced = false, PlacementId = null }));
             if (!clearAdmission) { return; }
             AdmissionInstalledGrantTemplates = [];
-            AdmissionRevokedKeys.Clear();
-            Note();
+            ClearAdmissionRevokedKeys();
         }
 
         // The stable cross-authority incarnation/epoch and the local generation whose occupant owns it. The stamp
@@ -694,13 +698,42 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // and every re-authorization from successful grant-door outcomes only; an authored-but-rejected row
         // is not a revocation candidate. Read back only by WorldGrants' re-authorization (PeerAdmissionRemovals and
         // ReauthorizePeers) when an admission change or a reset re-decides the peer. Cleared alongside Admission.RemoteHuman on every teardown path.
-        [NotSection(NotSectionKind.Door)]
-        public IReadOnlyList<WorldAdmissionGrant> AdmissionInstalledGrantTemplates { get; set { field = value; Note(); } } = [];
+        public IReadOnlyList<WorldAdmissionGrant> AdmissionInstalledGrantTemplates {
+            get => m_admission.Read.GrantTemplates;
+            set => m_admission.Write = (m_admission.Read with { GrantTemplates = [.. value] });
+        }
         // Explicit runtime revocations inferred at each rebuild from baseline templates absent in the live table.
         // Kept separately from the moving installed-row baseline so temporarily removing/re-adding a policy row does not
-        // forget a revocation, and cleared when a later live snapshot shows the row was explicitly granted back.
-        [NotSection(NotSectionKind.Door)]
-        public HashSet<(WorldCapability Capability, GrantSubject Subject)> AdmissionRevokedKeys { get; set { field = value; Note(); } } = [];
+        // forget a revocation, and cleared when a later live snapshot shows the row was explicitly granted back. Held
+        // as an immutable array behind the admission holder; read as a set rebuilt when the holder moves.
+        public IReadOnlySet<(WorldCapability Capability, GrantSubject Subject)> AdmissionRevokedKeys {
+            get {
+                if ((m_revokedView is null) || (m_revokedViewVersion != m_admission.Version)) {
+                    m_revokedView = [.. m_admission.Read.RevokedKeys.Select(selector: static key => (key.Capability, key.Subject))];
+                    m_revokedViewVersion = m_admission.Version;
+                }
+                return m_revokedView;
+            }
+        }
+        [NotSection(NotSectionKind.Derived)]
+        private HashSet<(WorldCapability Capability, GrantSubject Subject)>? m_revokedView;
+        [NotSection(NotSectionKind.Derived)]
+        private ulong m_revokedViewVersion;
+        public void SetAdmissionRevokedKeys(IEnumerable<(WorldCapability Capability, GrantSubject Subject)> keys) =>
+            m_admission.Write = (m_admission.Read with { RevokedKeys = [.. keys.Select(selector: static key => new EntryRevokedGrant(Capability: key.Capability, Subject: key.Subject))] });
+        public bool AddAdmissionRevokedKey((WorldCapability Capability, GrantSubject Subject) key) {
+            if (AdmissionRevokedKeys.Contains(item: key)) { return false; }
+            m_admission.Write = (m_admission.Read with { RevokedKeys = m_admission.Read.RevokedKeys.Add(item: new EntryRevokedGrant(Capability: key.Capability, Subject: key.Subject)) });
+            return true;
+        }
+        public bool RemoveAdmissionRevokedKey((WorldCapability Capability, GrantSubject Subject) key) {
+            if (!AdmissionRevokedKeys.Contains(item: key)) { return false; }
+            m_admission.Write = (m_admission.Read with { RevokedKeys = m_admission.Read.RevokedKeys.Remove(item: new EntryRevokedGrant(Capability: key.Capability, Subject: key.Subject)) });
+            return true;
+        }
+        public void ClearAdmissionRevokedKeys() {
+            if (!m_admission.Read.RevokedKeys.IsEmpty) { m_admission.Write = (m_admission.Read with { RevokedKeys = [] }); }
+        }
 
         [NotSection(NotSectionKind.Diagnostic)]
         public string DesignationRefusal { get; set; } = string.Empty;
@@ -721,34 +754,31 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         [NotSection(NotSectionKind.Door)]
         public BodyNavigationState NavigationState { get; }
 
-        // The slot's own state, behind write doors that note the slot through a binding of the slot's own, as a body's
-        // holders note theirs: the occupant's producer, cadence and navigation state, its designations and its
-        // admission. A body's step never puts these back (its restore point is the body's binding), so they keep what
-        // the producer wrote. A slot nothing noted since its last fold is folded from its cached digest.
+        // The slot's own state, behind Puck.State holders on a binding of the slot's own, as a body's sections are: the
+        // occupant's producer (a record holder: it names its producer), its cadences and steering, its route and its
+        // admission. Each write moves its holder's version and notes the slot. A body's step never puts these back (its
+        // restore point is the body's binding), so they keep what the producer wrote. A slot nothing noted since its
+        // last fold is folded from its cached digest.
+        [NotSection(NotSectionKind.Binding)]
         private readonly SlotBinding m_binding = new();
-        [NotSection(NotSectionKind.Door)]
-        private BodyProducerState m_producer = BodyProducerState.Fresh;
-        [NotSection(NotSectionKind.Door)]
-        private BodyAutonomyState m_autonomy;
+        private readonly VersionedRecord<BodyProducerState> m_producer;
+        private readonly Versioned<BodyAutonomyState> m_autonomy;
+        // The compiled producer the flock perception last ran under: derived from the kit's producer table and the
+        // active producer's name, restored with the checkpoint's kit and producer names, never simulation state.
+        [NotSection(NotSectionKind.Derived)]
+        public CompiledBodyProducer? FlockBinding;
 
         public Entry() {
+            m_producer = new VersionedRecord<BodyProducerState>(binding: m_binding, value: BodyProducerState.Fresh);
+            m_autonomy = new Versioned<BodyAutonomyState>(binding: m_binding);
+            m_admission = new VersionedRecord<EntryAdmissionHeld>(binding: m_binding, value: EntryAdmissionHeld.Empty);
             NavigationState = new(binding: m_binding);
         }
 
-        public ref readonly BodyProducerState Producer => ref m_producer;
-        public ref BodyProducerState ProducerEdit {
-            get {
-                m_binding.NoteWritten();
-                return ref m_producer;
-            }
-        }
-        public ref readonly BodyAutonomyState Autonomy => ref m_autonomy;
-        public ref BodyAutonomyState AutonomyEdit {
-            get {
-                m_binding.NoteWritten();
-                return ref m_autonomy;
-            }
-        }
+        public ref readonly BodyProducerState Producer => ref m_producer.Read;
+        public ref BodyProducerState ProducerEdit => ref m_producer.Write;
+        public ref readonly BodyAutonomyState Autonomy => ref m_autonomy.Read;
+        public ref BodyAutonomyState AutonomyEdit => ref m_autonomy.Write;
 
         // Binds the slot's state to the population's notes: a write to it notes the slot, as a body's holders do.
         public void Bind(SlotNotes notes) => m_binding.Bind(notes: notes, slot: Index);

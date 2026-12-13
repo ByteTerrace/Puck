@@ -6,9 +6,9 @@ Remote client play against a separate authority: input streams, pin-resolved con
 
 The remote seat's input, admission by kind, the paused boot world and the
 seat's presented prediction are recorded in
-[the register](../decisions/worlds-and-federation.md#a-remote-seat-plays-as-it-plays-locally),
+the register,
 and one stream across a traveller's authorities in
-[the world model](../architecture/worlds.md). The decisions below are what the
+the world model. The decisions below are what the
 remaining steps build.
 
 **Decision 1: content travels by pin.** A delivered document has no directory,
@@ -116,7 +116,7 @@ once, and an authority that revokes a credential or refuses a disclosure sends
 a terminal cut before closing the connection. A relayed window's lease is the
 shorter of the owning world's and the destination's. Machine frames and text
 atlases made from delivered content are owned by the holder of everything
-built from a stream's scene ([the withdrawal chokepoint](disclosure/withdrawal-chokepoint.md)'s
+built from a stream's scene (the withdrawal chokepoint's
 part 3), so a cut discards them with the residency; until that holder exists,
 the screen binder's per-session objects own them.
 
@@ -141,7 +141,7 @@ guarantee stops at a client keeping what it was sent (a document, a machine's
 memory with its picture, a window's world), at time (a client's machines and
 windows lag by the delivery's delay, and a leased view may be stale by its
 lease), and at what a stream is delivered, which is
-[the disclosure plan](disclosure.md)'s.
+the disclosure plan's.
 
 ## The build order (remaining work)
 
@@ -190,11 +190,11 @@ Order: step 8 needs step 7, and step 9 needs step 6.
   composing before admission, a workaround owed its proper fix. Beside it, the
   wire-records work waits on the lead's verification runs: a headless boot of
   the gallery root, a checkpoint round-trip state hash
-  ([code size](code-size.md)'s step 3) and own-body prediction over a remote
+  (code size's step 3) and own-body prediction over a remote
   seat.
 - [high, M1] **A player's seat in the hosted world, seen on the deployment.**
   A closed rewind group admits a signed-in party as a guest
-  ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests));
+  (decision);
   `WorldReleaseCutoverLawTests.AClosedGroupAdmitsAPlayerAsAGuestAndARestoreEndsIt`
   shows it in one process. Check: the RTX 2060's player install joins the
   hosted authority (play.puck.byteterrace.com, port 7825) and its body
@@ -237,10 +237,10 @@ Order: step 8 needs step 7, and step 9 needs step 6.
 
 - Confirm which debug-world machine engines cannot checkpoint or differ across CPUs (step 6).
 - Pick the picture stream codec from existing recording codecs by measured cabinet bytes (step 9).
-- Decide in [disclosure](disclosure.md) whether a disclosed replica carries rules whose reads are withheld.
+- Decide in disclosure whether a disclosed replica carries rules whose reads are withheld.
 - Confirm whether `observe all` on a visitor admission row is refused at validation or governed by `kinds`.
-- Run the windowed capture set (press, cabinet, chess screen, gallery painting) and remote frame-bar leg ([benchmark](../development/contributing.md#frame-verdicts)).
+- Run the windowed capture set (press, cabinet, chess screen, gallery painting) and remote frame-bar leg ([benchmark](../contributing.md)).
 
 ---
 
-[Plans](README.md) · [Multi-seat client](multi-seat-client.md) · [Replication](replication.md) · [Open items](open-items.md#transfers-federation-and-server)
+[Engine manual](../README.md) · [Multi-seat client](multi-seat-client.md) · [Replication](replication.md)

@@ -1,6 +1,6 @@
 # Replace presentation residency
 
-A seat, a window, and a sky layer can show the same world. They should pay for one delivered scene on a device. They may need separate images, different cameras, and different access to that scene. The presenter must keep those distinctions through camera mapping, product derivation, and publication. The [residency decision](../decisions/residency.md) owns the rules for play and the [streaming and memory plan](streaming-and-memory.md) owns the device budgets and seam walk.
+A seat, a window, and a sky layer can show the same world. They should pay for one delivered scene on a device. They may need separate images, different cameras, and different access to that scene. The presenter must keep those distinctions through camera mapping, product derivation, and publication. The residency decision owns the rules for play and the [streaming and memory plan](streaming-and-memory.md) owns the device budgets and seam walk.
 
 ## Ownership and invariants
 
@@ -54,7 +54,7 @@ This replaces the ahead timeout's unconditional fallback, the failure and give-b
 | Shading and specialization | Keep screen, decal and emitter slots local to the published frame and use visible demand to rank them. Keep interpreter fallback, the existing submission pins, and narrowly held loss evidence. Limit pending compilation and retained units. Check that two independent seats can see their visible glass under slot pressure. |
 | Shader reload | The device publishes completed kernel batches once. Parked entries take the newest installed generation on wake. Bake plans use the generation they were built for and replacements stage alongside usable draws. Check two successive reloads while a destination is parked. |
 | Indirect lighting | Probe lighting reads the immutable demand and static-geometry readiness from the scene. Use the static row journal for changes and preserve the frame's captured lighting publication and exposure. The probe-lighting lane owns placement and trace policy. Check that a live animated or glass product has no bearing on static convergence. |
-| Bake admission | Keep the slot pool, dispatch client, and physical account. Residency supplies work priority and holds a ticket through the existing admission door. The account and its overrun model are `MemoryAccount` and `MemoryAdmissionReading.Overrun` ([the residency decisions](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)), and [bake memory](bake-memory.md) holds what they leave open. Check that a refusal changes the reported outcome and never counts as landed. |
+| Bake admission | Keep the slot pool, dispatch client, and physical account. Residency supplies work priority and holds a ticket through the existing admission door. The account and its overrun model are `MemoryAccount` and `MemoryAdmissionReading.Overrun` (the residency decisions), and bake memory holds what they leave open. Check that a refusal changes the reported outcome and never counts as landed. |
 
 ## Bounds
 

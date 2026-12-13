@@ -93,7 +93,7 @@ instruction count about 57 % (16,349 to 9,278). The other three call `mapCore` i
 gradient kernel's stencil taps (the surface kernel's root search around those), and the field
 view's loop over a tile's entries inside its loop over a pixel's queries, so their walk sits one or two levels down and they stay four times the value kernel
 or more. Folding those sample loops into the walk, as phases that restart it at the next point,
-would lift them the same way; it is open in [open items](../plans/open-items.md).
+would lift them the same way and remains open work.
 
 **What the one-walk kernels do on WARP.** They compile, and then WARP crashes. On the system's WARP
 (`d3d10warp.dll` 10.0.26100.9818) the far disclosure lab runs its first views frame and crashes
@@ -103,6 +103,6 @@ reports no messages. WARP 1.0.23, loaded under the Agility runtime, loses its de
 native fail-fast, so no managed handler runs and no breadcrumb is written out; the queue's
 breadcrumbs name the dispatch that was recording (each dispatch, copy and clear is a step) only
 while a thread waits on a stalled fence. WARP is parked: it is no longer a dependency for any
-verification ([open items](../plans/open-items.md)).
+verification.
 
 **Report.** Not filed yet. The draft is this page's reproduction and profile.

@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Xunit;
 
 namespace Puck.Analyzers.Tests;
@@ -38,6 +39,7 @@ public sealed class HashPurposeAnalyzerTests {
             """);
 
         Assert.Equal(actual: result.Ids, expected: ["HASH001"]);
+        Assert.All(collection: result.Analyzer, action: static diagnostic => Assert.Equal(expected: DiagnosticSeverity.Info, actual: diagnostic.Severity));
     }
     [Fact]
     public void AnIncrementalSha256IsRefused() {
@@ -50,6 +52,7 @@ public sealed class HashPurposeAnalyzerTests {
             """);
 
         Assert.Equal(actual: result.Ids, expected: ["HASH001"]);
+        Assert.All(collection: result.Analyzer, action: static diagnostic => Assert.Equal(expected: DiagnosticSeverity.Info, actual: diagnostic.Severity));
     }
     [Fact]
     public void AnHmacAndASignatureAlgorithmNamePass() {
@@ -102,6 +105,7 @@ public sealed class HashPurposeAnalyzerTests {
             """);
 
         Assert.Equal(actual: result.Ids, expected: ["HASH002", "HASH002"]);
+        Assert.All(collection: result.Analyzer, action: static diagnostic => Assert.Equal(expected: DiagnosticSeverity.Info, actual: diagnostic.Severity));
     }
     [Fact]
     public void AnUnrelatedConstantPasses() {

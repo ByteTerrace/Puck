@@ -25,7 +25,7 @@ internal readonly record struct BodySensorTarget(int Index, FixedVector3 Positio
     );
 }
 internal readonly record struct BodyProducerSensors(BodySensorTarget Candidate, BodySensorTarget CurrentTarget, FixedVector3 FlockDesired = default);
-internal struct BodyProducerState {
+internal struct BodyProducerState : Puck.State.IVersionedSection, IEquatable<BodyProducerState> {
     // A slot's state before anything is admitted to it: no target, no curve, no navigation domain, every oscillator at
     // zero. Every admission starts from this, so nothing an earlier occupant left reaches the next.
     public static BodyProducerState Fresh => new() {
@@ -74,8 +74,13 @@ internal struct BodyProducerState {
     public ulong FlockSampleOrdinal;
     // Last actually perceived target, not a live read of the target body's current pose.
     public WorldFlockObservation? FlockTarget;
-    // Derived binding, restored from the checkpoint's kit/producer names. Not independent simulation state.
-    public CompiledBodyProducer? FlockBinding;
+
+    /// <inheritdoc/>
+    public readonly bool Equals(BodyProducerState other) => ((StandDown == other.StandDown) && ProgressEquals(before: in other));
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is BodyProducerState other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(AcquiredTarget, Phase, CurveArcRaw, FlockGeneration);
 
     // Whether everything a producer run can move stands as in `before`: the selection, the oscillators, the curve
     // station, the acquired target and the flock's cached perception. StandDown is not a run's to move.
@@ -97,7 +102,7 @@ internal struct BodyProducerState {
 // (its base). Frozen, while the body is not planned (asleep, paused, held by a continuum), the due field holds the
 // local ticks left until the cadence comes due and the base the batch so far. A planned body writes its cadences only
 // when one comes due, its rate changes, or it freezes or thaws.
-internal struct BodyAutonomyState {
+internal struct BodyAutonomyState : Puck.State.IVersionedSection {
     public ulong MotionPeriodTicks;
     public ulong MotionBatchStartEngineTick;
     public ulong MotionDueEngineTick;

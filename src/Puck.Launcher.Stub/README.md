@@ -60,4 +60,4 @@ executable itself.
 
 ## Documentation
 
-📚 [CI and releases](../../docs/development/ci.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [CI and releases](../../docs/contributing.md) · 🛠️ [Contributing](../../docs/contributing.md)

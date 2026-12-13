@@ -15,4 +15,4 @@ automated gate runs this fixture.
 
 ## Documentation
 
-📚 [WebAssembly addons](../README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [WebAssembly addons](../README.md) · 🛠️ [Contributing](../../docs/contributing.md)

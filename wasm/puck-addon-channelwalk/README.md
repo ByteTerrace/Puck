@@ -19,9 +19,9 @@ world records a pin for generated repository bytes.
 
 These fixtures still link Rust's standard library. They compile and load in
 `Puck.Scripting`, but their tables and segment state are outside the current
-World checkpoint contract. The [addons packet](../../docs/plans/open-items.md#addons)
-owns generic checkpoint support and capability-boundary scenarios in the debug
-world. The default guest is a freestanding worked example that mounts there.
+World checkpoint contract. Generic checkpoint support and capability-boundary
+scenarios in the debug world remain open work. The default guest is a
+freestanding worked example that mounts there.
 
 The [channel authority contract](../../.claude/skills/puck-world/references/authority.md)
 owns trusted contributions and pooled ceilings. The
@@ -31,4 +31,4 @@ channels and timing.
 
 ## Documentation
 
-📚 [WebAssembly addons](../README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [WebAssembly addons](../README.md) · 🛠️ [Contributing](../../docs/contributing.md)

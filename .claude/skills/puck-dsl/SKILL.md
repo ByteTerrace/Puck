@@ -1,15 +1,9 @@
 ---
 name: puck-dsl
 description: >-
-  Use when authoring, formatting, linting, compiling, decompiling, or debugging
-  .puck sources—including let, template, module/use, multi-world
-  world/border/door/ground/spawn compositions, inline test blocks,
-  for/if/map/range, state sugar (table/slot/pile/grid), units, render lanes,
-  asset and .embeddings.json pins, PUCKnnn diagnostics, or worlds/standard
-  search—or when modifying Puck.Transpiler, Puck.World.Transpiler,
-  Puck.GamingBricks.Transpiler, or puck lsp. Do not use for 3D SDF shape
-  modeling (use sdf-authoring), World runtime/server code (use puck-world), or
-  cartridge native codegen (use rom-forge).
+  Use when authoring, formatting, compiling, or debugging .puck files, or
+  modifying Puck.*Transpiler, puck lsp, or editors/vscode. Not for 3D SDF shapes
+  (sdf-authoring) or World C# (puck-world).
 ---
 
 # The `.puck` authoring language
@@ -21,7 +15,7 @@ description: >-
 | World compilation, staging, source index | `Puck.World.Transpiler`: `WorldCompileSession`, `WorldCompiler`, `WorldSourceIndex`, `WorldStaging`, `WorldDocumentEmitter`. |
 | World vocabulary, linter, semantic validation | `WorldConstructs`, `WorldDocumentMembers`, `PuckLinter`, `WorldSemanticValidator`, `puck vocabulary`. |
 | Decompiler & legacy frame/syntax upgrades | `WorldDecompiler`, `CartridgeDecompiler`, `puck decompile`, `puck migrate`. |
-| Editor LSP (hover, completion, inlay hints, rename) | `PuckLanguageServer`, `PuckSymbolResolver`, `LspJson`, `DocumentSymbolUses`. |
+| Editor LSP & VS Code extension | `PuckLanguageServer`, `PuckSymbolResolver`, `LspJson`, `DocumentSymbolUses`; VS Code client lives in `editors/vscode` (`npm ci`, `npm run build`, `npm test`, `npm run package`—not run in CI; see [`editors/vscode/README.md`](../../../editors/vscode/README.md)). |
 | Cartridge vocabulary (`puck.cartridge.v1`) | `Puck.GamingBricks.Transpiler` (`CartridgeDocumentEmitter`, `CartridgeOperand`). |
 
 ## Language and composition rules that bite
@@ -61,4 +55,4 @@ Keep `.puck` sources as hand-authored truth (`puck compile --tree <root> --outpu
 | [world-operator](../world-operator/SKILL.md) | Running `puck_compile`, `puck_test`, `puck_library`, or live Worlds. |
 | [state](../state/SKILL.md) | State expressions, rules, transforms, boards, and generators. |
 | [input](../input/SKILL.md) | Authored input channels, contexts, and bindings syntax. |
-| [rom-forge](../rom-forge/SKILL.md) | Cartridge `puck.cartridge.v1` authoring and native compilation. |
+| [gaming-bricks](../gaming-bricks/SKILL.md) | Cartridge `puck.cartridge.v1` authoring, native compilation, and emulator cores. |

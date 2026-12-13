@@ -183,8 +183,7 @@ fixture and `ReconcileForecastLawTests` exercise this boundary.
 Proposals run serially on the tick thread under the authority gate and never
 straddle snapshot publication. Host preflight scratch remains host-owned;
 queued arms retain source values and host bindings but do not yet retain a
-body target's population generation. These limits and the source-read timing
-choice remain in [the open rule-fault work](../../plans/open-items.md#rule-faults).
+body target's population generation.
 
 ### Outcomes analyzer
 
@@ -226,7 +225,7 @@ the explicit `TryDeliverAfterCommit` door after that boundary.
 Puck.World's publication is `WorldServer.PublishArena`, which ends in
 `WorldDocument.ReconcileStateConsumers` (see [State in Puck.World](worlds.md)).
 For the reasoning behind the single boundary, see decision D4a in
-[State and the authoring language: decisions](../../decisions/state-and-language.md).
+State and the authoring language: decisions.
 
 ## Serve rows from your own storage
 
@@ -524,4 +523,4 @@ arena that no longer exists.
 
 - [Search](search.md)
 - [The state arena](arena.md)
-- [State and the authoring language: decisions](../../decisions/state-and-language.md)
+- State and the authoring language: decisions

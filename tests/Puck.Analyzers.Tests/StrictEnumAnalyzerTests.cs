@@ -154,15 +154,19 @@ public sealed class StrictEnumAnalyzerTests {
     }
     [Fact]
     public void EnumBehindAnAlwaysIgnoredPropertyIsNeverReached() {
-        // The CommandValueKind shape: a bare [JsonIgnore] removes the member from serialization entirely.
+        // Bare [JsonIgnore] and explicit JsonIgnoreCondition.Always (enum value 1) both remove the member from serialization.
         var result = Run(source: """
             using System.Text.Json.Serialization;
 
             namespace Subject.Assembly;
 
             public enum IgnoredEnum { A, B }
+            public enum ExplicitAlwaysEnum { A, B }
 
-            public sealed record Root([property: JsonIgnore] IgnoredEnum Ignored = IgnoredEnum.A);
+            public sealed record Root(
+                [property: JsonIgnore] IgnoredEnum Ignored = IgnoredEnum.A,
+                [property: JsonIgnore(Condition = JsonIgnoreCondition.Always)] ExplicitAlwaysEnum Explicit = ExplicitAlwaysEnum.A
+            );
 
             [JsonSerializable(typeof(Root))]
             internal partial class TestContext : JsonSerializerContext { }
@@ -173,6 +177,31 @@ public sealed class StrictEnumAnalyzerTests {
             userMessage: result.CompilerErrorText
         );
         Assert.Empty(collection: result.Ids);
+    }
+    [Fact]
+    public void EnumBehindJsonIgnoreConditionNeverIsStillReached() {
+        // Regression test: JsonIgnoreCondition.Never == 0 (Always == 1), so Condition = Never MUST still be walked.
+        var result = Run(source: """
+            using System.Text.Json.Serialization;
+
+            namespace Subject.Assembly;
+
+            public enum NeverIgnoredEnum { A, B }
+
+            public sealed record Root([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] NeverIgnoredEnum AlwaysSerialized);
+
+            [JsonSerializable(typeof(Root))]
+            internal partial class TestContext : JsonSerializerContext { }
+            """);
+
+        Assert.True(
+            condition: result.CompilesCleanly,
+            userMessage: result.CompilerErrorText
+        );
+        Assert.Equal(
+            expected: new[] { "ENUM001" },
+            actual: result.Ids
+        );
     }
     [Fact]
     public void EnumConvertedAtItsOwnDeclarationIsNotReported() {

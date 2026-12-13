@@ -1,49 +1,43 @@
 ---
 name: gaming-bricks
-description: "Maps Puck GB, GBC, GBA and NES emulation. Covers CPU, PPU, APU, cables, snapshots, hosted machine clocks and focused Post and co-simulation runs. Cartridges: rom-forge."
+description: >-
+  Use when modifying GB/GBC/GBA/NES emulation cores (HGB, AGB, HGD),
+  Post/co-sim, snapshots, native cartridge compilers (Forge), or boot firmware.
+  Not for general World hosting (puck-world).
 ---
 
-# Gaming Bricks
+# Gaming Bricks (emulators, cartridges, firmware)
 
-| Subject | Owner |
+## Current terrain
+
+| Area | Primary owners |
 |---|---|
-| GB and GBC | `Puck.HumbleGamingBrick`, including SM83, PPU, APU and `ConsoleModelExtensions`. [GB and GBC manual](../../../docs/emulation/hgb/README.md) |
-| GBA | `Puck.AdvancedGamingBrick`, with hardware configuration in `AgbMachineOptions`. [GBA manual](../../../docs/emulation/agb/README.md) |
-| NES and Famicom | `Puck.HumbleGamingDeck`. [NES manual](../../../docs/emulation/hgd/README.md) |
-| Hosting, staging and links | The machine runtime contract and `WorldMachineHost`. [Machine hosting](../../../docs/emulation/shared/machine-hosting.md) |
+| GB / GBC core | `Puck.HumbleGamingBrick` (SM83, PPU, APU, `ConsoleModelExtensions`); [HGB manual](../../../docs/emulation/hgb/README.md). |
+| GBA core & firmware | `Puck.AdvancedGamingBrick` (`AgbMachineOptions`, freestanding C11/ARM firmware); [AGB manual](../../../docs/emulation/agb/README.md). |
+| NES / Famicom core | `Puck.HumbleGamingDeck`; [HGD manual](../../../docs/emulation/hgd/README.md). |
+| Hosting & staging | `WorldMachineHost` and machine contracts; [machine hosting](../../../docs/emulation/shared/machine-hosting.md). |
+| Native cartridges & boot ROMs | `Puck.GamingBricks.Forge`, `Puck.GamingBricks.Transpiler`, per-target Forge compilers; see [cartridges and firmware](references/rom-forge.md). |
 
-## Contracts that bite
+## Hardware & oracle hazards
 
-- Drive emulated state with integer clocks and explicit inputs. Preserve order across a CPU step, PPU edge, APU event and cable exchange. Compare the idle fast path to single steps with `ComponentClock`'s `absorbsQuietStretches` disabled. A ticked cycle invalidates both retained clock agreements.
-- Express GB model differences with named capabilities. Keep one core for shared execution. Preserve the synchronous embedding API alongside hosted stepping.
-- A snapshot captures the behavioral options and every value needed to resume. Trace write, load, fork and linked state together. A fast boot still carries the selected firmware identity and its runtime services.
-- Compare against independent observations at the boundary in question. A CPU co-simulation that stops during boot says little about PPU behavior after boot. For a changed cable bit, exercise a linked partner and the absent case.
-- External suites and co-simulators are evidence, never the judge. Normalize mGBA or ares traces first: compare per-instruction cycle deltas; Puck's exposed ARM PC is four bytes ahead; direct boot differs from BIOS boot.
-- Tick the object fetcher before the pixel pop. From the second background
-  tile onward, `ObjectFetchDot` may treat the high-data-byte address dot as
-  ready once the first push has landed; the first fetch retains the read-dot
-  threshold. The reason is oracle skew, not hardware: the SameBoy oracle
-  advances its fetcher after the pop, so from the line's second tile the
-  check-time fetcher state trails it by one step, and the allowance
-  reconciles the two while the object stall stays dot-exact against SameBoy,
-  including `intr_2_mode0_timing_sprites`. Pop-then-fetch with the allowance
-  dropped rests on moving the line onto SameBoy's dots, which was refuted,
-  so the allowance stays.
+- **Cycle ordering:** Drive emulated state solely from integer clocks and explicit inputs, preserving order across CPU steps, PPU edges, APU events, and cable transfers. Validate idle fast paths against single-stepping with `ComponentClock` `absorbsQuietStretches` disabled; any ticked cycle invalidates retained clock agreements.
+- **Snapshots & forks:** Snapshots must carry behavioral options and all state needed to resume (trace write, load, fork, and linked cable state together; fast boot still retains firmware identity and runtime services).
+- **Co-sim oracle normalization:** External emulators are evidence, not ground truth. Normalize mGBA/ares traces first (compare per-instruction cycle deltas; Puck's exposed ARM PC is 4 bytes ahead; direct boot differs from BIOS boot). Confirm a co-sim trace actually reaches post-boot behavior before trusting a pass, and test both linked and unlinked cable paths.
+- **SameBoy fetcher skew (`ObjectFetchDot`):** Tick the object fetcher before the pixel pop. From the second background tile onward, `ObjectFetchDot` allows the high-data-byte address dot once the first push lands while keeping the read-dot threshold on the first fetch. This reconciles SameBoy advancing its fetcher post-pop so object stalls remain dot-exact (including `intr_2_mode0_timing_sprites`).
 
-## Run a focused check
+## Verify
 
 ```text
 dotnet run --project src/Puck.HumbleGamingBrick.Post -c Release -- --filter <stage>
 dotnet run --project src/Puck.AdvancedGamingBrick.Post -c Release -- --tier A
 ```
 
-Use `--cosim <rom>` for the GB co-simulation; it needs `--sameboy <sb-trace.exe>` and `--boot <dir>|puck`. Verify the trace reaches the changed behavior. [Post and conformance](../../../docs/emulation/hgb/post-and-conformance.md) and the [Post README](../../../src/Puck.HumbleGamingBrick.Post/README.md) hold the stages and options. Read `machine.state` for hosted frames and faults. Choose a committed cartridge for reproducible comparisons. [Emulation manual](../../../docs/emulation/README.md)
+For GB co-simulation pass `--cosim <rom> --sameboy <sb-trace.exe> --boot <dir>|puck`. See [Post and conformance](../../../docs/emulation/hgb/post-and-conformance.md), [Post README](../../../src/Puck.HumbleGamingBrick.Post/README.md), [emulation manual](../../../docs/emulation/README.md), and [cartridges and firmware](references/rom-forge.md). Inspect hosted frames/faults live with `machine.state`.
 
 ## Route adjacent work
 
-| Skill | For |
+| Skill | Use when the task involves |
 |---|---|
-| [rom-forge](../rom-forge/SKILL.md) | Cartridge source, firmware generation and compile cost. |
-| [puck-world](../puck-world/SKILL.md) | Machine hosting and control applications. |
-| [media](../media/SKILL.md) | Mixing machine output and recording. |
-| [verification](../verification/SKILL.md) | Build identity and evidence scope. |
+| [puck-world](../puck-world/SKILL.md) | Hosted machine screens, control routing, and audio/recording (`references/media-and-platform.md`). |
+| [puck-dsl](../puck-dsl/SKILL.md) | Shared `.puck` parser, printer, and diagnostics. |
+| [world-operator](../world-operator/SKILL.md) | Booting Worlds and running live `machine.state` / `forge.*` commands. |

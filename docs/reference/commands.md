@@ -1295,7 +1295,7 @@ package cannot promise for what it depends on what it can promise for itself.
 The [command test suite](../../tests/Puck.Commands.Tests/README.md) owns the
 coverage map and run instructions. The [project map](../project-map.md) and
 [project declaration](../../src/Puck.Commands/Puck.Commands.csproj) own dependency
-information; [release guidance](../development/ci.md) owns package publication.
+information; [release guidance](../contributing.md) owns package publication.
 
 See the [generated API reference](https://byteterrace.com/reference/) for full
 member docs.

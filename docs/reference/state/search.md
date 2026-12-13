@@ -812,4 +812,4 @@ For the numeric ceilings (`SearchCapacity`), see the table in
 - [Rules and firing](rules.md)
 - [The state arena](arena.md)
 - [World schema guide: the `search` section](../../../src/Puck.World.Schema/README.md#the-search-sectionwhat-the-board-would-be)
-- [State and language decisions](../../decisions/state-and-language.md)
+- State and language decisions

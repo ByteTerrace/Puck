@@ -234,4 +234,4 @@ inside this repository is `Puck.Platform.Windows`'s `AddWindowsRecordingPlatform
 
 - [API reference](../api/index.md)
 - [Engine overview](../overview.md)
-- [Contributing to Puck](../development/contributing.md)
+- [Contributing to Puck](../contributing.md)

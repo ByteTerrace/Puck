@@ -18,4 +18,4 @@ dotnet test tests/Puck.State.Generators.Tests/Puck.State.Generators.Tests.csproj
 
 ## Documentation
 
-📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [State and rules](../../docs/reference/state.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

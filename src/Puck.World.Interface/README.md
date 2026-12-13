@@ -1,7 +1,7 @@
 # Puck.World.Interface
 
 Puck.World.Interface runs a world document's `interface` section, the retained
-UI tree ([the UI decisions](../../docs/decisions/ui.md)), for one reader:
+UI tree (the UI decisions), for one reader:
 
 - `InterfaceView` holds the rows a surface reads as its reader may read them,
   built only through the disclosure door (`WorldStateDisclosure.Compose`), so
@@ -28,4 +28,4 @@ The browser engine hosts it for a table world (`Puck.World.Browser`'s
 
 ## Documentation
 
-📚 [The UI decisions](../../docs/decisions/ui.md) · 🗺️ [Project map](../../docs/project-map.md)
+📚 The UI decisions · 🗺️ [Project map](../../docs/project-map.md)

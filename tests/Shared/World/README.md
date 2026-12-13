@@ -9,8 +9,7 @@ exactly the suites that link it ([`puck affected`](../../../docs/reference/cli.m
 While the debug world is the one live world, the fixtures that only loaded a
 quarantined world (the tabletop games, the Solitaire family, the portal-window
 canary) sit at the same paths under `experimental/tests/Shared/`, and the laws
-this page cites as examples may be quarantined with the worlds they boot
-([decision](../../../docs/decisions/engine-design.md#one-live-world-while-the-campaign-runs)).
+this page cites as examples may be quarantined with the worlds they boot.
 
 ## How the fixtures are split
 
@@ -80,7 +79,7 @@ over a host or scene, or that changes process-wide state, joins
 `AllocationCollection`, which runs alone after the parallel classes, and a class
 that swaps the console writer joins `ConsoleRedirectionCollection`. Device laws
 run alone after both, as the
-[device-law collection](../../../docs/development/contributing.md#device-laws)
+[device-law collection](../../../docs/contributing.md)
 places them. Keep a class out of the serial collections unless one of these
 reasons holds: every class there adds its whole duration to the suite's wall
 time.
@@ -112,4 +111,4 @@ Changing a fixture must preserve the condition that can make its law fail.
 
 ## Documentation
 
-📚 [Worlds and federation](../../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../../docs/development/contributing.md)
+📚 [Worlds and federation](../../../docs/overview.md) · 🛠️ [Contributing to Puck](../../../docs/contributing.md)

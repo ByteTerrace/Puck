@@ -22,4 +22,4 @@ live in [`Puck.Cli.Tests`](../../Puck.Cli.Tests/README.md).
 
 ## Documentation
 
-📚 [The puck command line](../../../docs/reference/cli.md) · 🛠️ [Contributing to Puck](../../../docs/development/contributing.md)
+📚 [The puck command line](../../../docs/reference/cli.md) · 🛠️ [Contributing to Puck](../../../docs/contributing.md)

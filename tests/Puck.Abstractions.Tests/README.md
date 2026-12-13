@@ -41,4 +41,4 @@ dotnet test tests/Puck.Abstractions.Tests/Puck.Abstractions.Tests.csproj -c Rele
 
 ## Documentation
 
-📚 [Puck.Abstractions](../../src/Puck.Abstractions/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Abstractions](../../src/Puck.Abstractions/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

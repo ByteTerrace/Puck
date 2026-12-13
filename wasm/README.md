@@ -139,7 +139,7 @@ Puck's host embeds.
 
 ## Build the addons
 
-Install Rust and the target from [machine setup](../docs/development/contributing.md#setting-up-a-machine).
+Install Rust and the target from [pinned toolchains](../docs/contributing.md#pinned-toolchains).
 CI pins Rust 1.96.0; local caches identify the installed Rust/Cargo. The variants are in
 [`builds.json`](builds.json): one crate, optional feature selection and logical
 module path per variant. Cargo manifests describe crates and dependencies;
@@ -344,4 +344,4 @@ the bottom, so no reference into the static ever exists.
 
 ## Documentation
 
-📚 [Engine manual](../docs/README.md) · 🛠️ [Development](../docs/development/README.md)
+📚 [Engine manual](../docs/README.md) · 🛠️ [Contributing](../docs/contributing.md)

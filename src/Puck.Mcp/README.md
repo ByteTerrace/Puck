@@ -92,7 +92,7 @@ It prints an attachment file path. A World launched with `--control` starts the
 same endpoint at boot and prints the same line on stderr, so a script or agent
 that launches World needs no console line. Without either, no endpoint exists.
 The checkout's MCP configurations (`.mcp.json`, `.codex/config.toml`,
-`.vscode/mcp.json`) start the adapter through `.claude/hooks/puck-mcp.ps1`,
+`.vscode/mcp.json`) start the adapter through `build/mcp/puck-mcp.ps1`,
 which runs `puck mcp --profile operator` from the checkout's own Release build
 of `src/Puck.Cli`. A linked worktree with no build of its own uses its main
 checkout's build, and a checkout with no build at all builds `src/Puck.Cli`
@@ -634,9 +634,8 @@ this attachment's call with `world.wait` and confirm human input still answers. 
 the adapter during the wait, reconnect with the same file, then capture again.
 Stopping control must remove discovery without stopping World; headless hosts
 must refuse capture. These checks run the ordinary engine, with no alternate
-simulation loop. See the
-[play programme](../../docs/plans/play.md).
+simulation loop.
 
 ## Documentation
 
-📚 [Engine manual](../../docs/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine manual](../../docs/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

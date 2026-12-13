@@ -31,7 +31,7 @@ deps       Puck.Assets, Puck.Maths + Wasmtime (exact pin in Puck.Scripting.cspro
 ```
 
 Deliberately **no** `Puck.Commands` or `Puck.Input` reference—this is the neutral core of
-[capability channels](../game/design.md)' assembly split. The ABI owns its own
+capability channels' assembly split. The ABI owns its own
 verdict, subject-kind, channel-kind, cell-kind, and channel-value-shape sets, and its own
 capability-mask bits, all defined independently of any consumer enum. A channel act carries no
 phase: it is per-tick and declarative, and the two low verb bits are required-zero. The World-lane vocabulary seam (`WorldAddonChannelResolver`'s world-document channel
@@ -873,4 +873,4 @@ depend on it for the addon host and reference the wire vocabulary this file defi
 
 - [API reference](../api/index.md)
 - [Engine overview](../overview.md)
-- [Contributing to Puck](../development/contributing.md)
+- [Contributing to Puck](../contributing.md)

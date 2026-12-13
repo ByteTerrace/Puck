@@ -196,7 +196,7 @@ The manual is organized by what you're trying to do.
 
 ## See also
 
-- [State and the authoring language: decisions](../decisions/state-and-language.md#the-rebuild):
+- State and the authoring language: decisions:
   the reasoning behind the arena, atomic firing, and typed host capabilities.
 - [World schema](../../src/Puck.World.Schema/README.md): every field of a world
   document's `state`, `rules`, and `search` sections.

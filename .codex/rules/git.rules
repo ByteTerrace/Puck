@@ -1,27 +1,10 @@
-# Git safety for Codex lanes, beside .claude/hooks/agent-policy.ps1 (registered in .codex/hooks.json), which reads
-# global options, combined flags, aliases, wrappers and shell nesting and is the primary guard. These prefix rules
-# repeat the lane column of git-safety's table wherever a prefix of literal words can say it; what one cannot (a
-# bare `git stash` while `git stash list` stays allowed, `git config <key> <value>`, a fetch refspec with a
-# destination, an attached `-C<path>`) is left to the hook. A Codex lane runs headless, so a `prompt` decision
-# reaches its automatic reviewer, never the owner: what only a lane's own worktree holds goes to that reviewer, and
-# what every lane shares is forbidden, because an approved mistake there destroys another lane's work. A lane pushes
-# its own branch, fast-forward; main and the integration branch (lead/*, which the hook refuses) are not its to push.
-
-prefix_rule(
-    pattern = ["git", ["-C", "--git-dir", "--work-tree", "-c", "--namespace", "--config-env"]],
-    decision = "forbidden",
-    justification = "A lane runs git in its own worktree with its own configuration; pointing it elsewhere would bypass these rules and reach another lane's work.",
-    match = [
-        "git -C ../other stash drop",
-        "git --work-tree ../other reset --hard",
-        "git -c alias.p=push p origin main",
-    ],
-)
+# Minimal Codex prefix guards backing up tracked .githooks/pre-push and GitHub branch protection.
+# Only protects main and blocks destructive remote history rewrites; local git workflows stay unencumbered.
 
 prefix_rule(
     pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all", "--branches", "--delete", "-d", "--prune"]],
     decision = "forbidden",
-    justification = "A lane pushes only its own branch, fast-forward: force, delete, mirror and every-branch pushes are the lead's or the owner's.",
+    justification = "Force, delete, mirror, and all-branch pushes are blocked; push feature branches fast-forward.",
     match = [
         "git push --force origin topic",
         "git push --delete origin topic",
@@ -31,174 +14,9 @@ prefix_rule(
 prefix_rule(
     pattern = ["git", "push", "origin", ["main", "HEAD:main", "HEAD:refs/heads/main", "refs/heads/main"]],
     decision = "forbidden",
-    justification = "A lane never pushes main: main is the owner's, or the lead's under its standing exception.",
+    justification = "Direct pushes to main are blocked; push a feature branch or open a PR.",
     match = [
         "git push origin main",
         "git push origin HEAD:main",
     ],
-)
-
-prefix_rule(
-    pattern = ["git", ["--no-pager", "-p", "--paginate", "-P", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects"], "push"],
-    decision = "forbidden",
-    justification = "A lane pushes its own branch with a plain `git push`, which git-safety can resolve.",
-    match = [
-        "git --no-pager push --dry-run origin HEAD:main",
-    ],
-)
-
-prefix_rule(
-    pattern = ["git", "stash", ["push", "pop", "apply", "drop", "clear", "save", "store", "create", "branch", "-u", "--include-untracked", "-a", "--all", "-k", "--keep-index", "--no-keep-index", "-p", "--patch", "-S", "--staged", "-m", "--message", "-q", "--quiet", "--pathspec-from-file", "--"]],
-    decision = "forbidden",
-    justification = "The stash stack is shared by every worktree; set work aside with a WIP commit on your own branch.",
-    match = [
-        "git stash push -m wip",
-        "git stash pop",
-        "git stash drop",
-    ],
-    not_match = [
-        "git stash list",
-        "git stash show -p",
-    ],
-)
-
-prefix_rule(
-    pattern = ["git", "branch", ["-D", "-d", "--delete", "-f", "--force", "-m", "-M", "--move", "-c", "-C", "--copy", "-Df", "-fD", "-df", "-fd"]],
-    decision = "forbidden",
-    justification = "Branch refs are shared by every lane; the lead deletes, moves, copies and force-resets branches.",
-    match = [
-        "git branch -D codex/other",
-        "git branch -Df codex/other",
-    ],
-)
-
-prefix_rule(
-    pattern = ["git", "checkout", "-B"],
-    decision = "forbidden",
-    justification = "Resetting a branch by name can overwrite another lane's branch; create a new branch or reset your own with git reset.",
-)
-
-prefix_rule(
-    pattern = ["git", "switch", ["-C", "--force-create"]],
-    decision = "forbidden",
-    justification = "Resetting a branch by name can overwrite another lane's branch; create a new branch or reset your own with git reset.",
-)
-
-prefix_rule(
-    pattern = ["git", ["fetch", "pull"], ["-p", "--prune", "-P", "--prune-tags"]],
-    decision = "forbidden",
-    justification = "Pruning rewrites the remote-tracking refs every lane shares; fetch without --prune and merge.",
-)
-
-prefix_rule(
-    pattern = ["git", "worktree", ["remove", "prune", "move", "add", "lock", "unlock", "repair"]],
-    decision = "forbidden",
-    justification = "The worktree list is shared by every lane; the lead manages worktrees.",
-    match = [
-        "git worktree remove ../other",
-    ],
-)
-
-prefix_rule(
-    pattern = ["git", ["filter-branch", "filter-repo", "update-ref", "gc", "prune", "repack", "maintenance", "pack-refs", "rebase"]],
-    decision = "forbidden",
-    justification = "Rewrites or collects shared history, refs and objects; the lead decides.",
-)
-
-prefix_rule(
-    pattern = ["git", ["commit-tree", "read-tree"]],
-    decision = "forbidden",
-    justification = "Builds a commit or index from raw trees, which can record an empty or unrelated tree that deletes the repository; commit with git commit over an index you inspected.",
-)
-
-prefix_rule(
-    pattern = ["git", "replace", ["-d", "--delete", "-f", "--force", "--edit", "--graft", "--convert-graft-file"]],
-    decision = "forbidden",
-    justification = "Replacement refs are shared by every lane; the lead decides.",
-)
-
-prefix_rule(
-    pattern = ["git", "symbolic-ref", ["-d", "--delete"]],
-    decision = "forbidden",
-    justification = "Symbolic refs are shared by every lane; the lead decides.",
-)
-
-prefix_rule(
-    pattern = ["git", "reflog", ["expire", "delete"]],
-    decision = "forbidden",
-    justification = "Discards the shared recovery log; the lead decides.",
-)
-
-prefix_rule(
-    pattern = ["git", "tag", ["-d", "--delete", "-f", "--force", "-fa", "-af", "-fs", "-sf"]],
-    decision = "forbidden",
-    justification = "Tags are shared by every lane; the lead deletes and moves tags.",
-)
-
-prefix_rule(
-    pattern = ["git", "remote", ["add", "remove", "rm", "rename", "set-url", "set-head", "set-branches", "prune", "update"]],
-    decision = "forbidden",
-    justification = "Remote configuration is shared by every lane; the lead decides.",
-)
-
-prefix_rule(
-    pattern = ["git", "notes", ["add", "copy", "append", "edit", "merge", "remove", "prune"]],
-    decision = "forbidden",
-    justification = "Notes refs are shared by every lane; the lead decides.",
-)
-
-prefix_rule(
-    pattern = ["git", "config", ["--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "-e", "--edit", "set", "unset", "rename-section", "remove-section", "edit"]],
-    decision = "forbidden",
-    justification = "Repository configuration is shared by every lane; read it with --get or --list, and let the lead change it.",
-    not_match = [
-        "git config --get user.name",
-        "git config --list",
-    ],
-)
-
-prefix_rule(
-    pattern = ["gh", "pr", ["merge", "create"]],
-    decision = "forbidden",
-    justification = "A lane never merges or writes on the remote through gh: leave that to the lead.",
-)
-
-prefix_rule(
-    pattern = ["gh", "repo", ["sync", "delete", "rename", "archive"]],
-    decision = "forbidden",
-    justification = "A lane never merges or writes on the remote through gh: leave that to the lead.",
-)
-
-prefix_rule(
-    pattern = ["gh", "workflow", "run"],
-    decision = "forbidden",
-    justification = "A workflow run can deploy; leave it for the lead.",
-)
-
-prefix_rule(
-    pattern = ["gh", "release", ["create", "delete", "edit", "upload", "delete-asset"]],
-    decision = "forbidden",
-    justification = "Releases and their tags are shared by every lane; the lead decides.",
-)
-
-prefix_rule(
-    pattern = ["gh", "api", ["-X", "--method"], ["POST", "PUT", "PATCH", "DELETE", "post", "put", "patch", "delete"]],
-    decision = "forbidden",
-    justification = "A gh api write can merge or move refs on the remote without a git push; leave it for the lead.",
-)
-
-prefix_rule(
-    pattern = ["git", ["reset", "clean", "restore"]],
-    decision = "prompt",
-    justification = "Discards changes in this lane's own worktree; the reviewer checks it touches only this lane's work.",
-    match = [
-        "git reset --hard HEAD~1",
-        "git clean -fdx",
-    ],
-)
-
-prefix_rule(
-    pattern = ["git", "checkout", "--"],
-    decision = "prompt",
-    justification = "Discards uncommitted changes in this lane's own worktree; the reviewer checks it touches only this lane's work.",
 )

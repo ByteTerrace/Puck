@@ -11,7 +11,7 @@ namespace Puck.World.Protocol;
 /// <param name="KeyHash">The complete pinned key hash, or null for keyless admission.</param>
 /// <param name="Admits">The arrival kind pinned on a federated-authority row, or null when unpinned.</param>
 [WireRecord]
-public sealed partial record WorldAdmissionTrustIdentity(
+public readonly partial record struct WorldAdmissionTrustIdentity(
     [WireSent] WorldAdmissionTrustMode Mode,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string Domain,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string? Subject,

@@ -18,4 +18,4 @@ dotnet test --project tests/Puck.Cli.Bench.Tests/Puck.Cli.Bench.Tests.csproj -c 
 
 ## Documentation
 
-📚 [Puck.Cli.Bench](../../src/Puck.Cli.Bench/README.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Puck.Cli.Bench](../../src/Puck.Cli.Bench/README.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

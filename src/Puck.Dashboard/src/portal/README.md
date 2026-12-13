@@ -13,4 +13,4 @@ reference; the studio's own tests run over a fixture workspace of their own.
 
 ## Documentation
 
-📚 [Dashboard web workspace](../README.md) · 🛠️ [Development](../../../../docs/development/README.md)
+📚 [Dashboard web workspace](../README.md) · 🛠️ [Development](../../../../docs/contributing.md)

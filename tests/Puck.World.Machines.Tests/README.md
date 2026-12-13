@@ -23,4 +23,4 @@ dotnet test --project tests/Puck.World.Machines.Tests/Puck.World.Machines.Tests.
 
 ## Documentation
 
-📚 [Machines and cartridges](../../docs/plans/machines-and-cartridges.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 Machines and cartridges · 🛠️ [Contributing to Puck](../../docs/contributing.md)

@@ -29,4 +29,4 @@ Land in order; verify each against `WorldReplayProbe.VerifiesIncrementalHash` (`
 
 ---
 
-[Plans](README.md) · [Engine job system](engine-job-system.md) · [Open items](open-items.md#the-cpu-frame)
+[Engine manual](../README.md) · [Engine job system](engine-job-system.md)

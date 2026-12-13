@@ -40,8 +40,8 @@ next launch.
 `puck world player` publishes this project self-contained into a player build's
 `launcher/`; `puck publish --bootstrap launcher` also writes it to the channel's
 stable `<channel>/<rid>/` path, from which a first install downloads it. The
-[CI guide](../../docs/development/ci.md#the-player-channel) and
-[the player channel decision](../../docs/decisions/runtime-and-delivery.md#the-player-channel)
+[CI guide](../../docs/contributing.md) and
+the player channel decision
 describe the channel this installs from.
 
 ## Documentation

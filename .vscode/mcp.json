@@ -6,7 +6,7 @@
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
-                "${workspaceFolder}/.claude/hooks/puck-mcp.ps1"
+                "${workspaceFolder}/build/mcp/puck-mcp.ps1"
             ],
             "command": "pwsh",
             "type": "stdio"

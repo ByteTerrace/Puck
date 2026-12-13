@@ -48,9 +48,9 @@ The last command verifies a
 headless boot, no window. Windowed Linux—`dotnet run --project src/Puck.World
 -c Release -- --world worlds/debug --backend vulkan --exit-after-seconds 2` opening a real Wayland
 or Xcb window—is verified only on real Linux hardware (Steam Deck/Steam
-Machine, per `docs/development/contributing.md`'s supported GPU floor). That has not
+Machine, per `docs/contributing.md`'s supported GPU floor). That has not
 happened; do not claim otherwise.
 
 ## Documentation
 
-📚 [Engine manual](../../docs/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Engine manual](../../docs/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

@@ -398,8 +398,8 @@ reserves), so author a `capacity` on the rows a turn owns.
 - A rewind can't run inside a scope or inside a search judge.
 - Retained history is lost on relayout.
 
-For the reasoning behind groups and undo, see [State and the authoring language:
-decisions](../../decisions/state-and-language.md).
+For the reasoning behind groups and undo, see State and the authoring language:
+decisions.
 
 ## Key types
 

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Reject commit messages containing a Co-Authored-By trailer.
+# Enabled via: git config core.hooksPath .githooks
+
+msg_file="$1"
+[ -n "$msg_file" ] && [ -f "$msg_file" ] || exit 0
+
+if grep -iEq '^[[:space:]]*Co-Authored-By[[:space:]]*[:=]' "$msg_file"; then
+    echo "commit-msg: Co-Authored-By trailers are not allowed in this repository. Remove the trailer and commit again." >&2
+    exit 1
+fi

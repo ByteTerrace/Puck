@@ -150,28 +150,30 @@ public sealed class DoorAnalyzerTests {
         Assert.True(condition: result.CompilesCleanly, userMessage: result.CompilerErrorText);
         Assert.Equal(expected: ["DOOR001"], actual: result.Ids);
     }
-    // THE LAW: a member that turns a readonly reference into a writable one is DOOR002 in a project that declares a
-    // section, whatever it is called on.
-    [InlineData("Unsafe.AsRef(in Pose).X = 1;")]
-    [InlineData("MemoryMarshal.GetReference(Contacts).Partner = 1;")]
-    [InlineData("var bytes = new byte[4]; MemoryMarshal.GetArrayDataReference(bytes) = 1;")]
-    [InlineData("var text = ImmutableArray.Create(1); ImmutableCollectionsMarshal.AsArray(text)![0] = 2;")]
+    // THE LAW: a member that turns a readonly reference into a writable one is DOOR002 when its type argument is a
+    // section, while general-purpose non-section types (byte[], ImmutableArray<int>) stay legal even in a project that
+    // declares a section.
+    [InlineData("Unsafe.AsRef(in Pose).X = 1;", true)]
+    [InlineData("MemoryMarshal.GetReference(Contacts).Partner = 1;", true)]
+    [InlineData("var bytes = new byte[4]; MemoryMarshal.GetArrayDataReference(bytes) = 1;", false)]
+    [InlineData("var text = ImmutableArray.Create(1); ImmutableCollectionsMarshal.AsArray(text)![0] = 2;", false)]
     [Theory]
-    public void AReinterpretingCallInAProjectThatDeclaresASectionIsDoor002(string statement) {
+    public void AReinterpretingCallInAProjectThatDeclaresASectionIsDoor002OnlyOverSections(string statement, bool refused) {
         var result = Statement(statement: statement);
 
         Assert.True(condition: result.CompilesCleanly, userMessage: result.CompilerErrorText);
-        Assert.Equal(expected: ["DOOR002"], actual: result.Ids);
+        Assert.Equal(expected: (refused ? ["DOOR002"] : []), actual: result.Ids);
     }
-    // THE LAW: in a project that declares no section, a reinterpreting call is DOOR002 only when its type argument is
-    // a section or an open type parameter; over a closed type that is no section it passes.
+    // THE LAW: a reinterpreting call is DOOR002 only over a section type or a type parameter constrained to
+    // IVersionedSection; unconstrained generic helpers and non-section types pass.
     [InlineData("static void Case(ReadOnlySpan<Subject.Sections.Elsewhere> span) { MemoryMarshal.GetReference(span).Value = 1; }", true)]
-    [InlineData("static void Case<T>(ReadOnlySpan<T> span) where T : struct { MemoryMarshal.GetReference(span) = default; }", true)]
+    [InlineData("static void Case<T>(ReadOnlySpan<T> span) where T : struct, Puck.State.IVersionedSection { MemoryMarshal.GetReference(span) = default; }", true)]
+    [InlineData("static void Case<T>(ReadOnlySpan<T> span) where T : struct { MemoryMarshal.GetReference(span) = default; }", false)]
     [InlineData("static void Case(in Subject.Sections.Elsewhere value) { Unsafe.AsRef(in value).Value = 1; }", true)]
     [InlineData("static void Case(ReadOnlySpan<int> span) { MemoryMarshal.GetReference(span) = 1; }", false)]
     [InlineData("static System.Collections.Immutable.ImmutableArray<int> Case(int[] offsets) => ImmutableCollectionsMarshal.AsImmutableArray(offsets);", false)]
     [Theory]
-    public void AReinterpretingCallElsewhereIsDoor002OnlyOverASectionOrAnOpenTypeParameter(string member, bool refused) {
+    public void AReinterpretingCallElsewhereIsDoor002OnlyOverASectionOrSectionConstrainedParameter(string member, bool refused) {
         var result = Analyze(
             references: Sections,
             source: ("using System.Runtime.CompilerServices;\nusing System.Runtime.InteropServices;\nnamespace Subject { internal static class Cases { " + member + " } }")

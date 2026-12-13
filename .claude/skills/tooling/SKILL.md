@@ -1,27 +1,46 @@
 ---
 name: tooling
-description: "Maps Puck project policy, CLI wiring, build identity, generated schemas, dependency and lock tooling, host admission, leases, candidate installs, and release channels."
+description: >-
+  Use when modifying MSBuild/architecture gates, puck CLI wiring, build stamps,
+  schemas, locks, host leases, release channels, or confined/atomic file
+  helpers. Not for Azure Bicep (azure-infra).
 ---
 
-# Build and CLI tooling
+# Build, CLI, and repository tooling
 
-| Task | Owner |
+## Current terrain
+
+| Area | Primary owners |
 |---|---|
-| Project closure and policy | `ArchitectureModel`, `ArchitectureGraph` and `PuckArchitectureGate`. Use evaluated references when enforcing policy and declared edges for a declared report. |
-| Derived inputs and binary identity | `AssemblyReach`, `SourceTreeStamp`, `BuildStamp` and `MeshBuildIdentity`. Include shared build-task source in the compiler inputs and cache identity. |
-| Candidate bootstrap and generated files | `CandidateCliInstall`, `CliGeneratedSection` and `CliGeneratedFile`. Keep bootstrap I/O separate from the install logic. |
-| Admit work and start a World | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission` and `HostAdmission`. Route heavy verbs through `WorldAdmission.HoldHeavy`. Keep the admission wait within the start deadline. Admission judges disk, CPU and GPU room, never memory, and `HostIdleness` is the one observer that marks idle starts for every process. |
-| Schema, dependencies or release | `SchemaCommand`, `DepsCommand`, `LockFiles`, `WorldPlayerCommand` and `ReleaseChannelHost`. |
-| Verb behavior | The [CLI reference](../../../docs/reference/cli.md). |
+| Architecture gate & closure | `ArchitectureModel`, `ArchitectureGraph`, `PuckArchitectureGate` (`build/Puck.Architecture.targets`, `build/Architecture.props`). Enforce policy over resolved transitive references; report declared edges separately. |
+| Build identity & stamps | `AssemblyReach`, `SourceTreeStamp`, `BuildStamp`, `MeshBuildIdentity` (include shared `build/` task sources in compile/cache inputs). |
+| CLI verbs & generated artifacts | `PuckRootCommand`, `SchemaCommand`, `DepsCommand`, `LockFiles`, `CliGeneratedSection`, `CliGeneratedFile`, `CandidateCliInstall`, `WorldPlayerCommand`, `ReleaseChannelHost`. |
+| Host admission & leases | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission`, `HostAdmission`, `HostIdleness`. |
+| Confined I/O, atomic writes, Git/Markdown | `ConfinedDirectory`, `AtomicFile`, `PuckPaths`, `CliGit`, `MarkdownFence`; see [file and process helpers](references/file-helpers.md). |
 
-A stale-binary refusal never runs from a module initializer, whose exit hangs on the process-exit work earlier initializers registered.
+## Hazards that bite
 
-Use `puck schema --bootstrap` for source-model changes and `puck schema --check` to detect generated drift. Inspect operations and ownership in the CI manual and CLI reference. [CI](../../../docs/development/ci.md), [CLI](../../../docs/reference/cli.md)
+- **No module-initializer exits:** Never run a stale-binary refusal inside a module initializer—process exit from a module initializer hangs on earlier initializers' teardown work (`tests/Shared/TestHostAdmission.cs` runs after module initializers).
+- **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline; admission judges disk, CPU, and GPU room (never memory), and `HostIdleness` is the single idle observer.
+- **Junction-safe traversal:** `Directory.EnumerateFiles(..., AllDirectories)` follows junctions and symlinks—never feed its output into deletion (`ConfinedDirectory.RemoveTree` is link-refusing).
+- **Hard-linked build outputs:** Root `Directory.Build.props` enables hard links on copy; never mutate copied build/output files in place—stage and replace atomically (`AtomicFile`).
+- **Locked NuGet restores:** `RestoreLockedMode=true` fails with `NU1004` on graph drift; refresh lockfiles via `puck locks`.
+
+## Key verification verbs
+
+```text
+puck schema --bootstrap    # regenerate schema + TS world types after model changes
+puck schema --check        # verify schema & worldDefinition.generated.ts match
+puck architecture --check  # verify layering + docs/project-map.md
+puck docs links            # verify links, anchors, symbols, rot, skill lint & AGENTS.md budget
+```
+
+See [CLI reference](../../../docs/reference/cli.md), [contributing](../../../docs/contributing.md), and [file helpers](references/file-helpers.md).
 
 ## Route adjacent work
 
-| Skill | For |
+| Skill | Use when the task involves |
 |---|---|
-| [tooling-files](../tooling-files/SKILL.md) | Repository paths, file publication and Git queries. |
-| [verification](../verification/SKILL.md) | Build provenance, leases and machine checks. |
-| [puck-world](../puck-world/SKILL.md) | World launch and Operator sessions. |
+| [world-operator](../world-operator/SKILL.md) | Operating live Worlds via MCP or CLI verification verbs. |
+| [azure-infra](../azure-infra/SKILL.md) | Azure Bicep, Template Specs, `bootstrap.cs`, and `puck azure *`. |
+| [dotnet-performance](../dotnet-performance/SKILL.md) | Managed hot paths, AOT/trim analyzers, and `puck bench`. |

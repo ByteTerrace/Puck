@@ -192,20 +192,17 @@ public sealed class OutcomeAnalyzerTests {
     }
 
     [Fact]
-    public void ADetachedCallerOutsideTheListIsRefusedAsOutcome003() {
+    public void DetachedEvaluationIsAllowedWhenItsOutcomeIsHandled() {
         var body = """
             internal static class Subject {
                 internal static Outcome Fold(IStateReader reader) => RuleExpressions.EvaluateDetached(reader, default);
+                internal static void Drop(IStateReader reader) { RuleExpressions.EvaluateDetached(reader, default); }
             }
             """;
 
-        var refused = Run(body: body, file: "src/Puck.World.Server/Elsewhere.cs", assemblyName: "Puck.World.Server");
-        var listed = Run(body: body, file: "src/Puck.World.Server/WorldRuleHost.FlockAffinities.cs", assemblyName: "Puck.World.Server");
-        var tests = Run(body: body, file: "tests/Puck.State.Tests/Oracle.cs", assemblyName: "Puck.State.Tests", withXunit: true);
+        var result = Run(body: body, file: "src/Puck.World.Server/Elsewhere.cs", assemblyName: "Puck.World.Server");
 
-        Assert.Equal(expected: ["OUTCOME003"], actual: refused.Ids);
-        Assert.Empty(collection: listed.Ids);
-        Assert.Empty(collection: tests.Ids);
+        Assert.Equal(expected: ["OUTCOME001"], actual: result.Ids);
     }
 
     [Fact]

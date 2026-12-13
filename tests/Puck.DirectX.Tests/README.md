@@ -40,4 +40,4 @@ dotnet test tests/Puck.DirectX.Tests/Puck.DirectX.Tests.csproj -c Release
 
 ## Documentation
 
-📚 [Direct3D 12](../../docs/rendering/directx.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Direct3D 12](../../docs/rendering/directx.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)

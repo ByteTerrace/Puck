@@ -506,4 +506,4 @@ match pools in interactions. [State in Puck.World](worlds.md) covers those.
 ## See also
 
 - [Row and cell behavior](traits.md)
-- [State and language decisions](../../decisions/state-and-language.md)
+- State and language decisions

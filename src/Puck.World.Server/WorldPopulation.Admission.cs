@@ -392,8 +392,7 @@ public sealed partial class WorldPopulation {
         // after this allocation and then records ONLY the rows that succeeded. Nothing is installed yet at this
         // point, so the revocation baseline must begin empty rather than containing authored attempts.
         entry.AdmissionInstalledGrantTemplates = [];
-        entry.AdmissionRevokedKeys.Clear();
-        entry.Note();
+        entry.ClearAdmissionRevokedKeys();
         m_simulatedCount = CountActiveCensus();
         m_revision++;
         admitted = PeerEventEntry(index: slot);
@@ -595,8 +594,7 @@ public sealed partial class WorldPopulation {
                 continue;
             }
             _ = held.Add(item: (row.Capability, row.Subject));
-            entry.AdmissionRevokedKeys.Remove(item: (row.Capability, row.Subject));
-            entry.Note();
+            _ = entry.RemoveAdmissionRevokedKey(key: (row.Capability, row.Subject));
             kept?.Add(item: new WorldAdmissionGrant(
                 Capability: row.Capability,
                 Subject: row.Subject,
@@ -610,8 +608,7 @@ public sealed partial class WorldPopulation {
             var key = (template.Capability, template.SubjectFor(bodyIndex: index));
 
             if (!held.Contains(item: key)) {
-                _ = entry.AdmissionRevokedKeys.Add(item: key);
-                entry.Note();
+                _ = entry.AddAdmissionRevokedKey(key: key);
             }
         }
         entry.ParkedGrants = ((kept is null) ? [] : kept);
@@ -1391,7 +1388,7 @@ public sealed partial class WorldPopulation {
         ArgumentNullException.ThrowIfNull(argument: revokedKeys);
 
         if (((uint)bodyIndex) < Capacity) {
-            m_entries[bodyIndex].AdmissionRevokedKeys = new HashSet<(WorldCapability Capability, GrantSubject Subject)>(collection: revokedKeys);
+            m_entries[bodyIndex].SetAdmissionRevokedKeys(keys: revokedKeys);
         }
     }
     /// <summary>Checks whether the kit selected for one body declares a named producer source.</summary>

@@ -314,5 +314,5 @@ Use these console and CLI commands to inspect baking, residency memory, row pack
 - [Bounds and LOD](bounds-and-lod.md) and [Lipschitz and field correctness](lipschitz-and-field-correctness.md) — conservative bounds and derivative rules behind safe refinement and sampling.
 - [Queries and determinism](queries-and-determinism.md) — Q48.16 fixed-point evaluation and why contact queries forbid sampled voxel fields.
 - [SDF performance](performance.md) — measuring upload bytes, bake budgets, and pass costs.
-- [Streaming and memory](../../plans/streaming-and-memory.md), [Field programs](../../plans/field-programs.md), [Water](../../plans/water.md), and [Open plan items](../../plans/open-items.md).
+- [Streaming and memory](../../plans/streaming-and-memory.md), [Field programs](../../plans/field-programs.md), and [Water](../../plans/water.md).
 - [CLI reference](../../reference/cli.md), [Direct3D 12](../directx.md), [Vulkan](../vulkan.md), and [`src/Puck.SdfVm/README.md`](../../../src/Puck.SdfVm/README.md).

@@ -1,0 +1,61 @@
+# Contributing to Puck
+
+Puck is a greenfield, general-purpose world and game engine. This guide covers local machine setup, pinned toolchains, repository invariants, and how to verify changes across each subsystem.
+
+## Pinned toolchains
+
+| Area | Toolchain | Pin / Source |
+|---|---|---|
+| Core C# / .NET | `.NET SDK 11.0.101` (`rollForward: disable`) | [`global.json`](../global.json) |
+| Shaders (HLSL → DXIL / SPIR-V) | DirectX Shader Compiler (`dxc` `v1.9.2609`) on `PATH` | `.github/actions/setup-dxc` |
+| Web dashboard (`src/Puck.Dashboard/`) | Node `26.14.0`, npm `12.2.3` | [`.node-version`](../.node-version) |
+| WASM addons (`wasm/`) | Rust `1.96.0` + target `wasm32-unknown-unknown` | `wasm/Cargo.toml`, `wasm/.cargo/config.toml` |
+| Browser WASM engine (`src/Puck.World.Browser/`) | `.NET wasm-tools` workload (`dotnet workload install wasm-tools`) | `src/Puck.World.Browser/README.md` |
+| GBA firmware (`src/Puck.AdvancedGamingBrick/Firmware/`) | LLVM `19.1.6` (`clang`, `ld.lld`) | `.github/actions/setup-toolchains` |
+| Azure IaC (`src/Puck.Azure.Resources/`) | Azure CLI + Bicep `v0.48.1` | `.github/workflows/azure.yml` |
+| API docs (`docs/api/`) | DocFX (`dotnet tool restore`) | `.config/dotnet-tools.json` |
+
+## One-time checkout setup
+
+Run once per clone (and once per linked worktree for Codex skill discovery):
+
+```powershell
+git config core.hooksPath .githooks
+dotnet build src/Puck.Cli/Puck.Cli.csproj -c Release
+dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
+```
+
+- **`.githooks/`** blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
+- **`puck agents link`** creates the gitignored `.agents/skills` link to `.claude/skills` so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
+
+## Repository build invariants
+
+- **Default `Release` & warnings as errors:** `Directory.Build.props` defaults `Configuration=Release`, enables `TreatWarningsAsErrors` and `EnforceCodeStyleInBuild`, and wires `src/Puck.Analyzers` plus the MSBuild architecture gate (`build/Puck.Architecture.targets`).
+- **No MSBuild node reuse:** Root [`Directory.Build.rsp`](../Directory.Build.rsp) and [`tests/Directory.Build.rsp`](../tests/Directory.Build.rsp) pass `-nodeReuse:false` so background MSBuild workers do not outlive builds on shared machines.
+- **Locked NuGet restores:** `RestoreLockedMode=true` fails on package-graph drift (`NU1004`). Refresh lockfiles via `puck locks`.
+- **Hard-linked build outputs:** MSBuild copies files via hard links when possible. Never mutate copied build outputs in place; stage and replace atomically (`AtomicFile`).
+- **Tests run under `dotnet exec`:** `tests/Shared/` enforces running against the shared `dotnet` host and verifies binaries match the current source tree.
+- **Line endings & style:** LF across the repository (except `*.bat`, `*.cmd`, `*.slnx`), enforced via `.editorconfig`.
+
+## Verification matrix
+
+| Changed area | Commands |
+|---|---|
+| Core C# library or CLI | `dotnet test --project tests/<Suite>/<Suite>.csproj -c Release` |
+| Documentation, links, or skills | `puck docs links` (verifies links, anchors, C# symbols, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
+| Project layering or references | `puck architecture --check` |
+| World schema or document model | `puck schema --bootstrap`, then `puck schema --check` |
+| HLSL shaders or SDF ISA | `puck shaders generate --check`, `dotnet build src/Puck.SdfVm -c Release -p:PuckShaderSpirvEnabled=true` |
+| `.puck` sources or worlds | `puck format <file> --check`, `puck compile <file> --validate`, `puck test <path>` |
+| Live or headless World behavior | Boot via `puck_operator` MCP (`puck_world_start`), or pass `--devices none` on direct `Puck.World` CLI runs |
+| Web dashboard (`src/Puck.Dashboard/`) | From `src/Puck.Dashboard/src`: `npm ci`, `npm run build`, `npm --workspace portal run test` |
+| WASM addons (`wasm/`) | From repo root: `puck wasm-stdlib --check`, `puck wasm build`; from `wasm/`: `cargo test --target <host-triple>` |
+| Azure Bicep (`src/Puck.Azure.Resources/`) | `puck azure build-infrastructure`, `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release -p:PublishAot=false` |
+| VS Code extension (`editors/vscode/`) | From `editors/vscode`: `npm ci`, `npm run build`, `npm test` |
+| Managed hot paths / AOT | `dotnet build <proj> -c Release -p:PuckAotAnalysis=true`, `puck bench world` |
+
+## Documentation & archive rules
+
+- Durable pages under `docs/` state present-tense behavior, contracts, and known limitations without dates, commit SHAs, or duplicated paragraphs across pages (`puck docs links` checks this in CI).
+- [`experimental/`](../experimental/README.md) is firewalled prior art—read, cite, or delete superseded pieces rather than editing or building inside it.
+- See [CLI reference](reference/cli.md), [Project map](project-map.md), and [Upstream defects](upstream/README.md) for deeper operational details.

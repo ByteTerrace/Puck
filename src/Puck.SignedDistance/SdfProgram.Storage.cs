@@ -14,7 +14,7 @@ namespace Puck.SignedDistance;
 // later, or on another thread, takes its claim at one door, Exchange, which claims the program it is handed before it
 // releases the one it held. A reference kept only to compare identity (ReferenceEquals, SharesField) or to read what stays
 // managed (the instances, the appearance, the counts, the bounds, the sampled fields) takes no claim: none of those read
-// the freed storage. The holders are named in docs/plans/open-items.md's residency packet and in each holder's own field.
+// the freed storage. Each long-lived holder documents its claim on its own field.
 //
 // Lazy packing invariant: the GPU's packed field words (FieldStorage.m_packed) and appearance section (m_packedAppearance)
 // are built at most once per derivation/program on first read of what the GPU needs, written whole into local storage

@@ -714,11 +714,11 @@ public sealed partial class WorldPopulation {
     public bool SetProducerStandDown(int index, BodyProducerStandDown reason, bool standDown) {
         ThrowIfPartitioned();
         if ((((uint)index) >= ((uint)Capacity)) || !m_entries[index].Active) { return false; }
-        ref var state = ref m_entries[index].ProducerEdit.StandDown;
+        var state = m_entries[index].Producer.StandDown;
         var next = (standDown ? state | reason : state & ~reason);
 
         if (next != state) {
-            state = next;
+            m_entries[index].ProducerEdit.StandDown = next;
             // A rule's $producer: read is versioned by what it answers, so the slot is one the next derivation compares.
             m_factDirtySlots.Add(index: index);
             // Whether the producer runs is an input of whether it rests (ProducerRests): the body wakes, which
@@ -1421,34 +1421,19 @@ public sealed partial class WorldPopulation {
             return;
         }
 
-        ref var edit = ref entry.AutonomyEdit;
-
-        edit.MotionPeriodTicks = cadence.MotionPeriodTicks;
-        edit.MotionBatchStartEngineTick = cadence.MotionBatchStartEngineTick;
-        edit.MotionDueEngineTick = cadence.MotionDueEngineTick;
-        edit.MotionBatchBaseTicks = cadence.MotionBatchBaseTicks;
-        edit.SteeringPeriodTicks = cadence.SteeringPeriodTicks;
-        edit.SteeringBatchStartEngineTick = cadence.SteeringBatchStartEngineTick;
-        edit.SteeringDueEngineTick = cadence.SteeringDueEngineTick;
-        edit.SteeringBatchBaseTicks = cadence.SteeringBatchBaseTicks;
-        edit.CadenceRate = cadence.CadenceRate;
-        edit.CadenceFrozen = cadence.CadenceFrozen;
+        // One write: the held steering stays as it is, the cadences take the copy's.
+        entry.AutonomyEdit = (cadence with { SteeringIntent = held.SteeringIntent, SteeringSeeded = held.SteeringSeeded });
     }
     // Keeps a batched body's staged steering for the motion steps between its steering refreshes.
     // Whether the body's producer runs: its source names one and nothing stands it down.
     private static bool Producing(Entry entry, WorldBody player) => (player.Source.IsProducer && (entry.Producer.StandDown == BodyProducerStandDown.None));
     private static void SeedSteering(Entry entry, WorldBody player, ulong steeringPeriod, ulong motionPeriod, ProducerWork work) {
-        ref var autonomy = ref entry.AutonomyEdit;
+        var seeded = (Producing(entry: entry, player: player) && ((steeringPeriod != 0UL) || (motionPeriod != 0UL)));
+        var intent = (seeded ? player.StagedProducerIntent : default);
 
-        if (
-            Producing(entry: entry, player: player) &&
-            ((steeringPeriod != 0UL) || (motionPeriod != 0UL))
-        ) {
-            autonomy.SteeringIntent = player.StagedProducerIntent;
-            autonomy.SteeringSeeded = true;
-        } else {
-            autonomy.SteeringIntent = default;
-            autonomy.SteeringSeeded = false;
+        // Written only when the staged steering changes.
+        if ((entry.Autonomy.SteeringSeeded != seeded) || (entry.Autonomy.SteeringIntent != intent)) {
+            entry.AutonomyEdit = (entry.Autonomy with { SteeringIntent = intent, SteeringSeeded = seeded });
         }
         if (steeringPeriod != 0UL) {
             work.Autonomy = work.Autonomy with { SteeringUpdates = (work.Autonomy.SteeringUpdates + 1) };

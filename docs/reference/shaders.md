@@ -199,7 +199,7 @@ a check that it is current, and a publication a peer already made alike, as it
 does each duration record it reads. A publication keeps the cache within
 `ShaderCompiler.Retention` (4096 outputs, 1 GiB), the least recently used
 outputs out, through the per-user caches' one
-[retention policy](../development/contributing.md#per-user-directory); a process
+[retention policy](../contributing.md); a process
 lists the directory for this only once its writes may pass the bound, or a minute
 on, and a staged publication or a duration record never counts. `puck shaders cache prune --unused-minutes <n>` removes
 every entry and duration record no compile has used for that long and every
@@ -207,7 +207,7 @@ staged publication (`*.tmp`) whose writer no longer runs, and leaves any other
 file alone. A cache that a
 CI job restores, builds through and then prunes with a bound longer than the job
 holds what that job's builds used, which is how CI keeps a saved cache from
-growing with every commit ([CI and releases](../development/ci.md#build-and-validate)).
+growing with every commit ([CI and releases](../contributing.md)).
 A prune running beside a build costs it at most a compile: an entry removed
 between a build's plan and its read compiles again.
 
@@ -3154,5 +3154,5 @@ in-repo projects compile shaders at build ([freshness](#freshness)).
 
 - [Rendering](../rendering/README.md)
 - [Engine overview](../overview.md)
-- [Contributing to Puck](../development/contributing.md)
+- [Contributing to Puck](../contributing.md)
 - [API reference](../api/index.md)

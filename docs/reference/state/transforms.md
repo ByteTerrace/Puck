@@ -786,7 +786,7 @@ A mark that finds `changed` full (its readers have not yet taken what they
 handled) is owed to a later firing, so the row needs room for the members
 alone. A write an output refuses at runtime
 refuses the firing with `ComponentsPublication`. The standard's utility grids
-are built on it ([utility networks](../../authoring/utility-networks.md)).
+are built on it (utility networks).
 
 ## What a transform may write
 

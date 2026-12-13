@@ -1,15 +1,9 @@
 ---
 name: world-operator
 description: >-
-  Use when starting, stopping, attaching to, scripting, testing, inspecting,
-  profiling, or capturing screenshots/frames from a live or headless Puck World
-  via the puck_operator MCP tools (puck_worlds, puck_world_start,
-  puck_world_start_wait, puck_world_stop, puck_exec, puck_capture_frame,
-  puck_compile, puck_library, puck_test, puck_adapter) or puck CLI verification
-  verbs (puck test, puck look, puck map, puck motion, puck sweep, puck reach,
-  puck disclosure, puck canary, puck counters, puck benchmark, puck bench
-  frames). Do not use for modifying World C# code (use puck-world), editing
-  shaders (use rendering), or editing D3D12/Vulkan backends (use gpu-backends).
+  Use when booting, scripting, testing, profiling, or capturing live or headless
+  Worlds via puck_operator MCP or puck CLI verification verbs (test, look, map,
+  bench). Not for World C# or HLSL edits.
 ---
 
 # Operating and verifying Puck Worlds

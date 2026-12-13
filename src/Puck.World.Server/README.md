@@ -166,8 +166,7 @@ rewind proof. A closed group's point is a baseline
 (`WorldReleaseRewindBoundary.Baseline`): each checkpoint names the group's
 authorities, and restoring it ends every traveler minted outside them inside
 the restore function (`WorldPersistence.EndRewoundGuests`), so a player who
-was present at the capture is not in the restored world
-([decision](../../docs/decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests)).
+was present at the capture is not in the restored world.
 `WorldReleaseRewindBoundary.RequireContained` proves what the baseline keeps:
 settled departures, no open reservation from a world of the group, and no
 forwarding route that leaves it. Restore first protects current state, then publishes the selected
@@ -893,7 +892,7 @@ admission, and a constructor handed no receipt settles before admitting for
 itself, so settlement never produces a definition the receipt does not name.
 Reference-cycle evidence remains incomplete,
 so unresolved bounds stay explicit and the current heuristic admission policy
-remains active. See [abstract-machine costing](../../docs/decisions/state-and-language.md#costing).
+remains active. See abstract-machine costing.
 
 File/DSL boot, local instance construction, the hosted activation read and checkpoint restore carry an
 operation-owned local admission result into machine preparation and rule installation. A spawned instance
@@ -1720,7 +1719,7 @@ is written; a record the log does not take changes nothing. Settled rows below
 a source's settled floor (`WorldTransferReservationRequest.SourceFloor`) are
 dropped; `WorldTransferLimits.TransferKeys` bounds the rows, and
 `TransferKeysPerSource` each source's own share, refusing new work rather than
-evicting a row ([worlds](../../docs/architecture/worlds.md#transfer-determinism-and-replay)).
+evicting a row ([worlds](../../docs/overview.md)).
 
 An occupied source slot retains its pending recovery; a rollback-only checkpoint
 keeps only the remaining paired body/profile records and can never retry Commit.
@@ -2299,7 +2298,7 @@ A body policy that moves with the edit owes a cut, and the stream primes
 through its definition instead.
 The `world.tick.interest-bodies`, `world.tick.interest-bytes` and
 `world.tick.interest-candidates` counters measure body encoding and spatial
-queries. [Body interest and acknowledgements](../../docs/decisions/worlds-and-federation.md#body-interest-and-acknowledgements).
+queries. Body interest and acknowledgements.
 
 A transferred seat instead opens `ObserveTraveler` with its source-scoped mobility
 credential. Its authenticated entry authority relays the current owner's
@@ -2509,7 +2508,7 @@ slots (never a whole-domain designation), stamped with the minting principal
 and capability, and generation-checked so a revoked or re-sorted handle
 refuses on its next use with a distinct verdict. The architectural model and
 its rulings are embedded directly in the code they govern; active design work is carried in
-[`docs/game/design.md`](../../docs/game/design.md). This README is the reader-facing
+game design docs. This README is the reader-facing
 summary; the CODE outranks it on any point of disagreement.
 
 Two settled rulings worth restating here because their absence is invisible:
@@ -2926,7 +2925,7 @@ screen-op). `Lever` is live presentation state with no capture point, and a
 machine `Operation` is refused while a recording runs, since the format does not
 capture provider operations. The tape also captures intents and the two
 peer-lifecycle server events—carried in
-[`docs/game/design.md`](../../docs/game/design.md). A capture armed mid-session
+game design docs. A capture armed mid-session
 starts from the checkpoint taken at the arm (`WorldReplayTape.Start.cs`,
 `WorldReplaySnapshot.Start.cs`). A checkpoint holds no owned identity and the
 tape's leaves out the host row, so its seats carry their identities as
@@ -3176,7 +3175,7 @@ for topology addressing, phases, private draws, knowledge refresh, and limits.
 
 ## Documentation
 
-📚 [Worlds and federation](../../docs/architecture/worlds.md) · 🛠️ [Contributing to Puck](../../docs/development/contributing.md)
+📚 [Worlds and federation](../../docs/overview.md) · 🛠️ [Contributing to Puck](../../docs/contributing.md)
 
 Named physical regions are exposed as `WorldPopulation.FieldRegions`; each owns
 one `FieldLattice`, with named physical-cell deltas and checkpoint field identities.

@@ -131,9 +131,8 @@ snapshots into views, the SDF renderer draws them, and the host handles the
 window, timing and platform. A world can also run headless, in an Orleans silo
 ([`Puck.World.Silo`](src/Puck.World.Silo/README.md)), or in a browser tab.
 
-The [architecture guide](docs/architecture/README.md) goes through these pieces
-in detail, and the [project map](docs/project-map.md) shows the full layering
-the build enforces.
+The [engine overview](docs/overview.md) walks through these pieces, and the
+[project map](docs/project-map.md) shows the full layering the build enforces.
 
 ## The gallery and the labs
 
@@ -146,8 +145,7 @@ quality we hold ourselves to. The
 [labs](worlds/debug/labs/README.md) are small worlds that each test one thing,
 import only what they need, and boot fast. Both are built from the
 [standard package](worlds/standard/README.md), so anything they prove is
-available to every author. The [reference game](docs/game/README.md) describes
-the bigger game these worlds are building toward.
+available to every author.
 
 ## Status
 
@@ -167,12 +165,9 @@ efficiency, client/server play, and bringing the gallery up to its visual bar.
 ## Packages and releases
 
 Packages are named `ByteTerrace.Puck.*`, with `Puck.*` assemblies and
-namespaces, and each one ships with its project README and license files. The
-[CI and release guide](docs/development/ci.md) covers versioning, which
-packages get built, validation and deployment. Simulation, emulation and
-rendering are each checked differently, so the checks a change needs depend on
-what it touches; [contributing](docs/development/contributing.md) lists them by
-area.
+namespaces, and each one ships with its project README and license files. Simulation, emulation and rendering are each checked differently, so the checks
+a change needs depend on what it touches; [contributing](docs/contributing.md)
+covers machine setup, pinned toolchains and verification commands by area.
 
 See the [acknowledgments](ACKNOWLEDGMENTS.md) for the work Puck builds on, and
 the [branding guide](branding/README.md) for how to use the Puck mark.

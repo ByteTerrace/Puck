@@ -53,4 +53,4 @@ platform windowing or deployed-release verification.
 
 ## Documentation
 
-📚 [Puck.Launcher](../../src/Puck.Launcher/README.md) · 🛠️ [Development](../../docs/development/README.md)
+📚 [Puck.Launcher](../../src/Puck.Launcher/README.md) · 🛠️ [Contributing](../../docs/contributing.md)

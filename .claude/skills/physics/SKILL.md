@@ -1,37 +1,40 @@
 ---
 name: physics
-description: "Maps Puck motion, contact, the body step, sweeps, step-up and snap, rigid solving, tethers, gravity, navigation, and field lattices."
+description: >-
+  Use when modifying Puck.Physics or WorldBody motion, fixed-point contact
+  fields, sweeps, step-up/snap, rigid solving, strikes, gravity, or navigation.
+  Not for SDF creation authoring.
 ---
 
 # Physics
 
-| Task | Start here |
+## Current terrain
+
+| Area | Primary owners |
 |---|---|
-| Walk, jump, step up or snap to ground | The motion program and `WorldBody` step in Server. Follow the authored kit's `stepHeight` and `groundSnap` into the contact field. |
-| Query static geometry or move across a seam | `IContactField`, `FixedStaticContactField`, `WorldColliderSet` and the adjacency sweep. The world's field owns its query and result. |
-| Solve a rigid pair or a carried body | The fixed-point rigid solver, `FixedTwoBodyContact`, `FixedPairManifoldSlot` and `TwoBodyHandle`. |
-| Report where a strike meets a body | `FixedStrike` (its path law and predicted sweep), `FixedStrikeContact` and the population's strike stage (`WorldPopulation.Strikes.cs`), read by rules through `forEach: strikes()`. The stage is the one writer of the meetings. |
-| Sense overlap or neighborhood | Follow the contact overlap kernel for events. `FixedSpatialNeighborhood` supplies budgeted perception. |
-| Query gravity, navigation or lattices | Their kernels in `Puck.Physics`, with document compilation and state feeds in World. |
+| Body motion & kits | `WorldBody` step in `Puck.World.Server` (`stepHeight`, `groundSnap`, `WorldBody.SweepContact`). |
+| Static contact & cross-world seams | `IContactField`, `FixedStaticContactField`, `WorldColliderSet`, adjacency sweeps. |
+| Rigid pairs & carried bodies | Fixed-point rigid solver, `FixedTwoBodyContact`, `FixedPairManifoldSlot`, `TwoBodyHandle`. |
+| Strikes & spatial sensing | `FixedStrike`, `FixedStrikeContact`, `WorldPopulation.Strikes.cs` (`forEach: strikes()`), `FixedSpatialNeighborhood`. |
+| Gravity, navigation, lattices | Kernels in `Puck.Physics`, with document compilation and state feeds in `Puck.World.Server`. |
 
-## Contracts that bite
+## Simulation & geometry invariants
 
-- Kernels return geometric results. The caller owns policy, mutation and authorization. Perception can drop candidates within a budget. Collision broadphase must preserve them.
-- Preserve the body's scale on every query path. Static rigid contact uses `WorldBody.StaticContactVolumes` with the skin inset. Pair contacts and surface anchors use the full shape. Follow the current authority's arena for solid size after restore.
-- Preserve round-contact core radii when producing witnesses. The solver rebuilds separation from the moving core. Carried rigid bodies contribute prescribed motion to their pair manifolds.
-- Use the contact overlap predicate for overlap events. Exercise the exact-touch boundary, where the dynamic overlap query reports no positive push.
-- One mechanism per question: the rigid solver, `FixedSweepGrid`, `FixedColliderGrid`, `TryRoundPush`, `FixedOrientedBox` and `FixedVector3.LimitAlong`. Every moving sweep goes through `WorldBody.SweepContact`.
-- Reuse the shared Maths projections and directed bounds. Gravity and navigation workspaces are mutable and belong to their callers.
+- **Pure kernels, caller policy:** Physics kernels return geometric answers; callers own mutation, policy, and authorization. Perception may drop candidates under budget; collision broadphase must never drop valid contacts.
+- **Scale & skin parity:** Carry body scale through every query path. Static rigid contact uses `WorldBody.StaticContactVolumes` (with skin inset), whereas pair contacts and surface anchors use full shape. Read solid size from the active authority's arena after restore.
+- **Round-contact witnesses & carried bodies:** Preserve round-contact core radii when emitting witnesses so the solver reconstructs separation from the moving core. Include prescribed motion from carried rigid bodies in pair manifolds.
+- **Exact-touch boundary:** Overlap events must use the contact overlap predicate and handle exact-touch where dynamic overlap reports zero positive push.
+- **Shared primitives:** Route moving sweeps through `WorldBody.SweepContact`, reuse shared `Puck.Maths` projections/bounds (`FixedSweepGrid`, `FixedColliderGrid`, `TryRoundPush`, `FixedOrientedBox`, `FixedVector3.LimitAlong`), and treat gravity/navigation workspaces as caller-owned mutable buffers.
 
 ## Verify
 
-Use the owning physics lab. Read contact and motion with `body.where`, `body.motion`, `world.kits`, `world.collision.status`, `world.fields`, the contact diagnostics and the `physics.contact`, `physics.sweep` and `physics.bodies` counters (`world.counters <source>`). [Physics reference](../../../docs/reference/physics.md). For a bounds change, replay the same poses before comparing work. For step-up or ground snap, exercise the same authored kit at the edge of the permitted height. [Labs](../../../worlds/debug/labs/README.md)
+Run focused physics tests and verify live/headless via [world-operator](../world-operator/SKILL.md) using `body.where`, `body.motion`, `world.kits`, `world.collision.status`, `world.fields`, and `world.counters` (`physics.contact`, `physics.sweep`, `physics.bodies`). Exercise step-up/snap right at the authored height boundary and replay identical poses when comparing bounds changes. See [physics reference](../../../docs/reference/physics.md) and [maths reference](../../../docs/reference/maths.md).
 
 ## Route adjacent work
 
-| Skill | For |
+| Skill | Use when the task involves |
 |---|---|
-| [puck-world](../puck-world/SKILL.md) | Body authority, crossings and live runs. |
-| [sdf-authoring](../sdf-authoring/SKILL.md) | Contact admission for authored creations. |
-| [maths-usage](../maths-usage/SKILL.md) | Fixed-point arithmetic and bounds. |
-| [input](../input/SKILL.md) | Actions and modes consumed by motion. |
+| [puck-world](../puck-world/SKILL.md) | Body authority, world transfers, and server tick wiring. |
+| [world-operator](../world-operator/SKILL.md) | Running Worlds, `puck motion`, `puck sweep`, and `puck reach`. |
+| [sdf-authoring](../sdf-authoring/SKILL.md) | Creation geometry and contact vs. detail admission. |
+| [input](../input/SKILL.md) | Actions and modes driving motion kits. |

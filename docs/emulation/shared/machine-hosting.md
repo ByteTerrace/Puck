@@ -205,7 +205,7 @@ runtime stays allocated, and it resumes from the state it held.
   A cable link advances while anyone
   attends any member. The toybox's decks author it
   (`worlds/gallery/building/toybox.puck`);
-  [the decision](../../decisions/worlds-and-federation.md#simulation-follows-attention)
+  the decision
   holds why a suspended machine does not catch up, and
   `worlds/debug/machine-attention-tests.puck` reproduces a walk out of and back
   into a machine's reach.
