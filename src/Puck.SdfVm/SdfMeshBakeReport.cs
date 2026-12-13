@@ -437,7 +437,10 @@ internal static class SdfMeshBakeReport {
             SurfaceSearched = SurfaceWalks = SurfaceLongest = SurfacePulledWalks = SurfaceUnpulledWalks = 0;
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
             ReadbackWaits = RefinementWaits = CopyWaits = Deferrals = AdmissionWaitTicks = 0;
-            lock (m_overrunGate) { (m_overrunStages, m_worstOverrun, m_contourCrossings, m_contourHeld, m_contourWorst) = (0L, default, 0L, 0L, default); }
+            lock (m_overrunGate) {
+                (m_overrunStages, m_worstOverrun, m_contourCrossings, m_contourHeld, m_contourWorst) = (0L, default, 0L, 0L, default);
+                m_overBoundSteps.Clear();
+            }
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
             _ = Interlocked.Exchange(location1: ref FrameGateDeferrals, value: 0);
@@ -509,6 +512,30 @@ internal static class SdfMeshBakeReport {
                 if (bytes > m_worstOverrun.Bytes) { m_worstOverrun = (bytes, selector, stage); }
             }
         }
+        /// <summary>Counts a stage's unit that held its worker past the pool's bound and its grace, under the step it
+        /// ran: the work that does not yet stop at its resume points often enough, or that holds one long item.</summary>
+        /// <param name="step">The step the unit ran, by the method that does its work.</param>
+        /// <param name="ticks">The unit's Stopwatch ticks.</param>
+        public void UnitOverBound(string step, long ticks) {
+            lock (m_overrunGate) {
+                var (count, longest) = m_overBoundSteps.GetValueOrDefault(key: step);
+
+                m_overBoundSteps[step] = ((count + 1L), Math.Max(val1: longest, val2: ticks));
+            }
+        }
+        // The steps whose units held their worker past the bound: how many did, and the longest.
+        private readonly Dictionary<string, (long Count, long Longest)> m_overBoundSteps = new(comparer: StringComparer.Ordinal);
+        // The five steps whose units held their worker longest past the bound, each with how many units did.
+        private string DescribeOverBoundSteps() {
+            lock (m_overrunGate) {
+                if (m_overBoundSteps.Count == 0) { return string.Empty; }
+
+                var worst = m_overBoundSteps.OrderByDescending(keySelector: static pair => pair.Value.Longest).Take(count: 5)
+                    .Select(selector: static pair => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Key}:{pair.Value.Count}/{((pair.Value.Longest * 1000d) / Stopwatch.Frequency):0.0}ms"));
+
+                return $" over-bound-steps=[{string.Join(separator: ',', values: worst)}]";
+            }
+        }
         // The contours' crossings, the bytes each held past what its group held before it, summed, and the contour that held
         // most past its estimate (SdfSampledLattice.ContourWorkspaceBytes): its crossings, bytes and estimate.
         private long m_contourCrossings;
@@ -532,7 +559,7 @@ internal static class SdfMeshBakeReport {
             lock (m_overrunGate) {
                 var perCrossing = ((m_contourCrossings > 0L) ? (m_contourHeld / m_contourCrossings) : 0L);
 
-                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"overrun=[stages:{m_overrunStages}{((m_worstOverrun.Bytes > 0L) ? $",worst:group-{m_worstOverrun.Selector}/{m_worstOverrun.Stage.ToString().ToLowerInvariant()}/{m_worstOverrun.Bytes}" : string.Empty)}] contour-held=[per-crossing:{perCrossing},estimate:{Puck.SignedDistance.Baking.SdfSampledLattice.ContourBytesPerCrossing}{((m_contourWorst.Past > 0L) ? $",most-past:{m_contourWorst.Past}/crossings:{m_contourWorst.Crossings}/held:{m_contourWorst.Held}/estimate:{m_contourWorst.Estimate}" : string.Empty)}]");
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"overrun=[stages:{m_overrunStages}{((m_worstOverrun.Bytes > 0L) ? $",worst:group-{m_worstOverrun.Selector}/{m_worstOverrun.Stage.ToString().ToLowerInvariant()}/{m_worstOverrun.Bytes}" : string.Empty)}]{DescribeOverBoundSteps()} contour-held=[per-crossing:{perCrossing},estimate:{Puck.SignedDistance.Baking.SdfSampledLattice.ContourBytesPerCrossing}{((m_contourWorst.Past > 0L) ? $",most-past:{m_contourWorst.Past}/crossings:{m_contourWorst.Crossings}/held:{m_contourWorst.Held}/estimate:{m_contourWorst.Estimate}" : string.Empty)}]");
             }
         }
         /// <summary>Adds a stage to its account: the wall time, CPU time and managed bytes its clock read since it began

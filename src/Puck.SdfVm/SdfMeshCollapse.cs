@@ -1802,7 +1802,7 @@ public static class SdfMeshCollapse {
             var done = 0;
 
             while (m_cursor < m_listed) {
-                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Each)) { return false; }
                 if (TakeWoken(before: m_candidateKeys[m_cursor], cosine: m_runCosine, error: m_runError)) { continue; }
 
                 var key = m_candidateKeys[m_cursor++];
@@ -1822,7 +1822,7 @@ public static class SdfMeshCollapse {
             var done = 0;
 
             while (true) {
-                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Each)) { return false; }
                 if (!TakeWoken(before: (double.PositiveInfinity, int.MaxValue), cosine: m_runCosine, error: m_runError)) { break; }
             }
             ProcessWork.Count(kind: Passes);

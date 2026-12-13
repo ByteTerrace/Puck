@@ -353,6 +353,13 @@ public sealed partial class SdfMeshPathBake {
     private sealed class StageJob : BakeJob {
         // The stage the calling worker runs, which a resume point carries the rest of its work in.
         [ThreadStatic] private static StageJob? Running;
+        // A unit's length past which the pool counts it over its bound (JobPool.UnitBound and its grace).
+        private static readonly long OverBoundTicks = (long)((System.Diagnostics.Stopwatch.Frequency * (JobPool.UnitBoundMilliseconds + JobPool.UnitGraceMilliseconds)) / 1000.0);
+
+        // A step's name, the method that does its work (a closure's names its enclosing method), held once a method.
+        private static string StepName(Action step) =>
+            StepNames.GetValue(key: step.Method, derive: static method => $"{method.DeclaringType?.DeclaringType?.Name ?? method.DeclaringType?.Name}.{method.Name}");
+        private static readonly CodeDerivedTable<System.Reflection.MethodInfo, string> StepNames = new();
 
         private readonly SdfMeshPathBake m_bake;
         private readonly Group m_group;
@@ -414,6 +421,11 @@ public sealed partial class SdfMeshPathBake {
                 ended = m_run(arg: step);
             } finally {
                 Running = outer;
+                // A unit past the bound and its grace is counted under the step it ran (the bake report's
+                // over-bound-steps), so the work that holds a worker too long is named, not only counted.
+                var ticks = (System.Diagnostics.Stopwatch.GetTimestamp() - unit.Started);
+
+                if (ticks > OverBoundTicks) { m_bake.m_accounts.UnitOverBound(step: StepName(step: step), ticks: ticks); }
             }
 
             var (resumed, resumedDropped) = (m_resumed, m_resumedDropped);

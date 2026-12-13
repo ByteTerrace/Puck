@@ -13,6 +13,9 @@ internal static class SdfMeshSteps {
     internal const int Medium = 256;
     // The items a loop of large items (a ring removed and its flips, a place's collapses tried) runs between reads.
     internal const int Large = 16;
+    // The items a loop of items whose one run can itself be long (a place's collapses tried, over a fan that can hold
+    // thousands of triangles) runs between reads: every one, since sixteen such held a bake's unit for seconds.
+    internal const int Each = 1;
     // The elements a copy or a merge moves between reads of its budget.
     internal const int Slice = 65536;
 
