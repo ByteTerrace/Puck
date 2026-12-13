@@ -8,9 +8,8 @@ namespace Puck.World.Transpiler.Tests;
 
 /// <summary>The projection law: source and document are two views of one thing, so printing a document and
 /// compiling the print returns the same document, and formatting a source never moves what it compiles to.</summary>
-/// <remarks>It runs over every shipped <c>.puck</c> source and over one generated source per construct
-/// <see cref="ConstructRegistry"/> registers, so a construct the printer cannot reproduce fails under its own
-/// name.</remarks>
+/// <remarks>It runs over one generated source per construct <see cref="ConstructRegistry"/> registers, so a construct
+/// the printer cannot reproduce fails under its own name.</remarks>
 public class ProjectionLawTests {
     private static string Canonical(JsonNode node) =>
         Encoding.UTF8.GetString(bytes: CanonicalJsonDocument.Serialize(node: node));
@@ -99,7 +98,6 @@ public class ProjectionLawTests {
     }
 
     public static TheoryData<string> Constructs() => new(values: ConstructRegistry.Names);
-    public static TheoryData<string> ShippedSources() => ShippedWorlds.Sources();
     [Fact]
     public void ASharedRuleFunctionProjects() {
         const string Source = """
@@ -178,23 +176,6 @@ public class ProjectionLawTests {
             document: document,
             label: construct,
             source: source!
-        );
-    }
-    [MemberData(nameof(ShippedSources))]
-    [Theory]
-    public void AShippedSourceProjects(string relativePath) {
-        var sourcePath = ShippedWorlds.PathOf(relativePath: relativePath);
-        var document = ShippedWorlds.Compile(relativePath: relativePath).RequireJson();
-
-        AssertPrintsBackToItself(
-            document: document,
-            label: relativePath
-        );
-        AssertFormattingKeepsTheDocument(
-            document: document,
-            label: relativePath,
-            source: File.ReadAllText(path: sourcePath),
-            sourcePath: sourcePath
         );
     }
 }

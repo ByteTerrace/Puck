@@ -17,7 +17,7 @@ namespace Puck.Cli.Worlds.Tests;
 /// knows what a source emits: a composition emits the worlds it declares and nothing under its own name, and a module
 /// library emits nothing. <c>puck compile --tree … --check</c> compares an output with a fresh run.</remarks>
 public sealed class WorldDocumentOutputLawTests {
-    private static readonly string[] SourceTrees = ["src", "worlds"];
+    private static readonly string[] SourceTrees = ["src"];
 
     // One document a tree run ships: its output-relative path, the bytes it must hold, the path it composes at (where
     // its source's compile composes it), and the file those bytes come from.
@@ -295,7 +295,7 @@ public sealed class WorldDocumentOutputLawTests {
         }
     }
 
-    // The source tree's own world documents: every *.world.json under src/ and worlds/ outside build output, as
+    // The source tree's own world documents: every *.world.json under src/ outside build output, as
     // forward-slashed repository-relative paths, set against the ones git tracks.
     internal static IReadOnlyList<string> UntrackedDocuments(string root) {
         var tracked = CliGit.Run(
@@ -334,7 +334,7 @@ public sealed class WorldDocumentOutputLawTests {
 
         Assert.True(
             condition: (untracked.Count == 0),
-            userMessage: $"a world document under src/ or worlds/ that git does not track is build output written into a source tree, or an orphan a rename left behind: {string.Join(separator: ", ", values: untracked)}"
+            userMessage: $"a world document under src/ that git does not track is build output written into a source tree, or an orphan a rename left behind: {string.Join(separator: ", ", values: untracked)}"
         );
     }
     /// <summary>The tree check passes over the output its own run wrote, and names a file whose bytes differ, one the

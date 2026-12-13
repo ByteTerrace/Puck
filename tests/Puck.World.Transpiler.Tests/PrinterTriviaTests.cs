@@ -258,18 +258,4 @@ public class PrinterTriviaTests {
 
             """);
     }
-    [MemberData(nameof(GetShippedWorldSources))]
-    [Theory]
-    public void AShippedSourceRoundTripsByteIdentical(string relativePath) {
-        var source = File.ReadAllText(path: Path.Combine(
-            path1: ShippedWorlds.FindDirectory(),
-            path2: relativePath
-        ));
-
-        Assert.Equal(
-            actual: PuckFormat.Format(source: source),
-            expected: source
-        );
-    }
-    public static TheoryData<string> GetShippedWorldSources() => ShippedWorlds.Sources();
 }

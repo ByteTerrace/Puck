@@ -10,8 +10,8 @@ namespace Puck.World.Client.Tests;
 
 /// <summary>The chase eye sees its body from outside and comes back to its boom. Running the World cannot show where the
 /// eye stands relative to the body's own volume, nor that an arm pulled in by geometry is not kept as the new boom, so
-/// these laws resolve the eye frame by frame against walls and a body whose collider is the debug world's Moth: a
-/// capsule of radius 0.35 standing 2.06 m tall, framed from 1 m above its root.</summary>
+/// these laws resolve the eye frame by frame against walls and a body whose collider is the standard's default
+/// character's: a capsule of radius 0.35 standing 2.06 m tall, framed from 1 m above its root.</summary>
 public sealed class WorldCameraClearanceLawTests {
     [InlineData(false)]
     [InlineData(true)]
@@ -107,7 +107,7 @@ public sealed class WorldCameraClearanceLawTests {
 
     // The debug world's camera-boom row: 4 Hz, critically damped.
     private static readonly SdfCameraDynamics Boom = new(Damping: 1f, Frequency: 4f, Response: 0f);
-    // The standard chase camera's two cases (worlds/standard/camera.puck, chaseCamera) for the Moth: each case's rise
+    // The standard chase camera's two cases (worlds/standard/camera.puck, chaseCamera) for the default character: each case's rise
     // ceiling above the rig's elevation, the eye's radius and skin, the fade distances, the minimum boom, and her close
     // targets, 0.74 m (fade) and 0.55 m (cutaway) above her waist.
     private const float FadeRise = 0.35f;
@@ -125,7 +125,7 @@ public sealed class WorldCameraClearanceLawTests {
 
     private const float Frame = (1f / 60f);
 
-    private static readonly WorldCollider.Capsule MothCollider = new(
+    private static readonly WorldCollider.Capsule AvatarCollider = new(
         Endpoint: new DocumentVector3(x: 0f, y: 1.36f, z: 0f),
         Radius: 0.35f
     );
@@ -134,7 +134,7 @@ public sealed class WorldCameraClearanceLawTests {
     private static FixedPosition At(Vector3 value) => FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: value));
     private static WorldChaseBody Body(WorldCollider? collider = null, float scale = 1f, Quaternion? orientation = null, ReadOnlyMemory<Vector4> drawn = default) => new(
         collider: FixedWorldCollider.Compile(
-            collider: (collider ?? MothCollider),
+            collider: (collider ?? AvatarCollider),
             creations: []
         ),
         drawn: drawn,
@@ -142,7 +142,7 @@ public sealed class WorldCameraClearanceLawTests {
         position: Vector3.Zero,
         scale: scale
     );
-    // The distance from a point to the Moth's capsule surface, negative inside it.
+    // The distance from a point to the avatar's capsule surface, negative inside it.
     private static float CapsuleDistance(Vector3 point) {
         var axisY = Math.Clamp(
             max: 1.71f,

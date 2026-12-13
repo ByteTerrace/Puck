@@ -11,6 +11,7 @@ namespace Puck.World.Presentation.Tests;
 // one by name and a world over the cap, and a stack at the cap validates; resolution lowers each layer to the one GPU
 // kind with its fallback and coverage; and the view specs the host renders carry the layer's cone in the viewer's frame.
 public sealed partial class WorldRenderLightingSkyLawTests {
+    private static (SdfSkyLayerKind Kind, string Label)[] StackOf(SdfSky sky) => [.. Enumerable.Range(count: sky.LayerCount, start: 0).Select(selector: index => (sky.LayerAt(index: index).Kind, sky.LabelAt(index: index)))];
     private static WorldRenderSkyLayer.View ViewLayer(string name = "lobby", string? destination = "lobby") => new(Name: name, Destination: destination);
     private static WorldRenderSkyLayer.Far FarLayer(string name = "planet", params string[] prototypes) => new(Name: name, Prototypes: ((prototypes.Length == 0) ? ["ball"] : prototypes));
     private static WorldDefinition WithSky(params WorldRenderSkyLayer[] layers) => (Fixtures.BuildDocument() with {

@@ -5,17 +5,14 @@ using Xunit;
 
 namespace Puck.Cli.Worlds.Tests;
 
-/// <summary><c>puck lint --strict</c> passes every source the repository ships: the asset packages under
-/// <c>worlds</c>, their worlds, cartridges and cartridge modules among them, the transpiler's samples under
-/// <c>src/Puck.World.Transpiler/Samples</c>, and the verdict worlds
-/// under <c>tests/Puck.World.Verdicts</c>. Each source runs through the verb itself, so an error or a warning in any of
-/// them fails here with the report the verb printed. The one warning a shipped source may carry is PUCK122, a blend
-/// joining shapes that move independently, which the debug world's shape gallery exhibits on purpose.</summary>
+/// <summary><c>puck lint --strict</c> passes the transpiler's samples under <c>src/Puck.World.Transpiler/Samples</c>
+/// and the verdict worlds under <c>tests/Puck.World.Verdicts</c>. Each source runs through the verb itself, so an error
+/// or a warning in any of them fails here with the report the verb printed. The one warning such a source may carry is
+/// PUCK122, a blend joining shapes that move independently, which a source may exhibit on purpose.</summary>
 public sealed class ShippedSourceLintLawTests {
     public static TheoryData<string> Sources() => TrackedPuckSources.Under(
         "src/Puck.World.Transpiler/Samples",
-        "tests/Puck.World.Verdicts",
-        "worlds"
+        "tests/Puck.World.Verdicts"
     );
     [MemberData(nameof(Sources))]
     [Theory]

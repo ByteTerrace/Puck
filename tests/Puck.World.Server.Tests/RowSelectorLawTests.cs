@@ -441,7 +441,7 @@ public sealed class RowSelectorLawTests {
     public void TheValidatorRefusesAnUndeclaredRowOrRegisterByName() {
         Assert.Contains(
             expectedSubstring: "looks.assignment.select[0].cases[1].row",
-            actualString: Refusal(definition: Document(lookSelect: Selector(first: SuitedLook, second: "moth-pilot")))
+            actualString: Refusal(definition: Document(lookSelect: Selector(first: SuitedLook, second: "default-unsuited")))
         );
         Assert.Contains(
             expectedSubstring: "kits.assignment.select[0].cases[1].row",

@@ -29,10 +29,6 @@
         <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation" Value="false" />
     </ItemGroup>
     <ItemGroup>
-    </ItemGroup>
-    <ItemGroup>
-        <Compile Include="../Shared/CommittedCartridges.cs" Link="CommittedCartridges.cs" />
-        <Compile Include="../Shared/World/AllocationCollection.cs" Link="World/AllocationCollection.cs" />
         <Compile Include="../Shared/World/AuthoredGameFixtures.Server.cs" Link="World/AuthoredGameFixtures.Server.cs" />
         <Compile Include="../Shared/World/DocumentCompositionCollection.cs" Link="World/DocumentCompositionCollection.cs" />
         <Compile Include="../Shared/World/Fixtures.Server.cs" Link="World/Fixtures.Server.cs" />

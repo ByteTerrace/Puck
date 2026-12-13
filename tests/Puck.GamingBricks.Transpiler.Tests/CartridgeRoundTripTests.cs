@@ -11,10 +11,6 @@ using Puck.State;
 namespace Puck.GamingBricks.Transpiler.Tests;
 
 public class CartridgeRoundTripTests {
-    // The shipped tetromino cartridge, which exercises every action kind, both condition kinds, all eight arithmetic
-    // operations and nested control flow.
-    private static readonly string TetrominoPath = Puck.Testing.CommittedCartridges.Find(fileName: "tetromino.cgb.puck");
-
     // Both sides go through the emitter's own canonicalizer, so the comparison is about content rather than about
     // which order the two producers happened to write their keys in.
     private static string Canonical(JsonObject document) =>
@@ -46,7 +42,6 @@ public class CartridgeRoundTripTests {
         return lowered.Value;
     }
 
-    public static IEnumerable<object[]> CommittedSources() => Puck.Testing.CommittedCartridges.Sources().Select(selector: path => new object[] { path });
     [Fact]
     public void TestACartridgeRuleBodyReadsAColonBeforeAContainerAsTheContainer() {
         const string Source = """
@@ -277,16 +272,6 @@ public class CartridgeRoundTripTests {
         Assert.Contains(expectedSubstring: "missing-module", actualString: refusal.Message, comparisonType: StringComparison.Ordinal);
     }
     [Fact]
-    public void TestCompilingTwiceProducesTheSameBytes() {
-        var original = Assert.IsType<JsonObject>(@object: CartridgeSource.Lower(content: File.ReadAllBytes(path: TetrominoPath), sourcePath: TetrominoPath));
-        var source = CartridgeDecompiler.Decompile(document: original);
-
-        Assert.Equal(
-            Canonical(document: Compile(source: source)),
-            Canonical(document: Compile(source: source))
-        );
-    }
-    [Fact]
     public void TestConstantsAndTemplatesAreSourceOnly() {
         const string WithConstants = """
             schema: "puck.cartridge.v1"
@@ -491,23 +476,6 @@ public class CartridgeRoundTripTests {
         Assert.Equal(
             "0",
             painted["tile"]?.GetValue<string>()
-        );
-    }
-    // Every committed cartridge is held to the round trip, not one of them: a cartridge source is shipped the way a
-    // world source is, and the world corpus (tests/Puck.State.Rebuild.Corpus) holds every shipped world source.
-    [MemberData(nameof(CommittedSources))]
-    [Theory]
-    public void TestEveryCommittedCartridgeSurvivesADecompileAndRecompile(string sourcePath) {
-        var original = Assert.IsType<JsonObject>(@object: CartridgeSource.Lower(content: File.ReadAllBytes(path: sourcePath), sourcePath: sourcePath));
-        var canonicalOriginal = Canonical(document: original);
-
-        var source = CartridgeDecompiler.Decompile(document: original);
-        var recompiled = Compile(source: source);
-
-        // Byte identity is the whole claim: the source the decompiler wrote means exactly the document it read.
-        Assert.Equal(
-            canonicalOriginal,
-            Canonical(document: recompiled)
         );
     }
     [Fact]

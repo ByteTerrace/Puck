@@ -141,7 +141,6 @@
         <Project Path="tests/Puck.Shaders.Tests/Puck.Shaders.Tests.csproj" />
         <Project Path="tests/Puck.SignedDistance.Tests/Puck.SignedDistance.Tests.csproj" />
         <Project Path="tests/Puck.State.Generators.Tests/Puck.State.Generators.Tests.csproj" />
-        <Project Path="tests/Puck.State.Rebuild.Corpus/Puck.State.Rebuild.Corpus.csproj" />
         <Project Path="tests/Puck.State.Rules.Tests/Puck.State.Rules.Tests.csproj" />
         <Project Path="tests/Puck.State.Search.Tests/Puck.State.Search.Tests.csproj" />
         <Project Path="tests/Puck.State.Tests/Puck.State.Tests.csproj" />

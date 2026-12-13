@@ -16,10 +16,10 @@ public sealed class AssetLockTests {
             (AssetLock.DeriveLockPath, AssetLock.LockSuffix),
             (Puck.World.Transpiler.Embeddings.EmbeddingLock.DeriveLockPath, Puck.World.Transpiler.Embeddings.EmbeddingLock.LockSuffix),
         ])) {
-            foreach (var source in ((ReadOnlySpan<string>)["worlds/moth.puck", "worlds/moth.world.json", ("worlds/moth" + suffix)])) {
+            foreach (var source in ((ReadOnlySpan<string>)["worlds/walker.puck", "worlds/walker.world.json", ("worlds/walker" + suffix)])) {
                 Assert.Equal(
                     actual: derive(arg: source),
-                    expected: Path.GetFullPath(path: ("worlds/moth" + suffix))
+                    expected: Path.GetFullPath(path: ("worlds/walker" + suffix))
                 );
             }
 

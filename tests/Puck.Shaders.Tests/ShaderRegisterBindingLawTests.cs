@@ -7,8 +7,8 @@ namespace Puck.Shaders.Tests;
 /// <summary>A resource's Direct3D 12 register number equals its Vulkan binding number, and its register space equals
 /// its descriptor set, so no backend remaps a register. These laws read every HLSL source and include the build
 /// compiles or packages: the shader items each <c>src</c> project declares for <c>build/Shaders.targets</c> with every include
-/// their closures reach, the graph's package-library kernels, and the pipeline sources a world package or a test
-/// fixture carries (<see cref="PipelineTrees"/>), which <c>puck compile --tree</c> packages, with every source a
+/// their closures reach, the graph's package-library kernels, and the pipeline sources a test fixture carries
+/// (<see cref="PipelineTrees"/>), which <c>puck compile --tree</c> packages, with every source a
 /// <c>*.graph.json</c> among them names. They hold every declaration that carries both a
 /// <c>[[vk::binding(N, S)]]</c> and a <c>register(xN, spaceS)</c> to that rule.</summary>
 public sealed partial class ShaderRegisterBindingLawTests {
@@ -21,8 +21,8 @@ public sealed partial class ShaderRegisterBindingLawTests {
         "VertexShaderSource",
     ];
     // The trees, repository-relative, whose pipeline sources (each *.hlsl and *.graph.json) a tree compile packages: the
-    // world packages and the test fixtures' pipelines.
-    private static readonly string[] PipelineTrees = ["worlds", "tests/Shared/Pipelines"];
+    // test fixtures' pipelines.
+    private static readonly string[] PipelineTrees = ["tests/Shared/Pipelines"];
     private const string PipelineItemType = "PipelineSource";
     // The item types build/Shaders.targets compiles as stage sources, whose include closures it compiles with them.
     private static readonly string[] StageItemTypes = ["ComputeShaderSource", "FragmentShaderSource", "ProbeKernelSource", "VertexShaderSource"];

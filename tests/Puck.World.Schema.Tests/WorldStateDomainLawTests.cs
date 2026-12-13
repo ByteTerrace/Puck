@@ -46,7 +46,7 @@ public sealed class WorldStateDomainLawTests {
         );
 
     [Fact]
-    public void CellCeiling_HonoursAnAuthoredCapacityUpToTheOneBoundAndDefaultsTheRoomOtherwise() {
+    public void CellCeiling_HonoursAnAuthoredCapacityUpToTheOneBoundAndDefaultsTheRoomWhenNoneIsAuthored() {
         var ordinary = new WorldStateRow(
             CellName.Parse(candidate: "plain"),
             CellKind.Int,

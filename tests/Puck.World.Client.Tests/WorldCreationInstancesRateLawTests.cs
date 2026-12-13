@@ -53,7 +53,7 @@ public sealed class WorldCreationInstancesRateLawTests {
         var client = ClientFixtures.Client(definition: definition);
         var pool = new WorldCreationInstances();
 
-        // A look whose root follows the body through a dynamics row, as the Moth's does.
+        // A look whose root follows the body through a dynamics row, as the standard's default character's does.
         var follower = (WorldLook.Implicit with { Motion = (WorldLookMotion.Default with { Dynamics = "follow" }) });
 
         pool.Reconcile(placementFrames: WorldPlacementFrameCompilation.Compile(placements: [], worldSeed: 0UL),

@@ -1,16 +1,16 @@
-using System.Text;
 using System.Text.Json.Nodes;
-using Puck.Abstractions.Documents;
 
-namespace Puck.State.Rebuild.Corpus;
+namespace Puck.World.Transpiler.Tests;
 
-/// <summary>Canonical equality of two world documents: both written through <see cref="CanonicalJsonDocument"/>,
-/// then compared structurally so a missing property is distinguished from an extra one.</summary>
-/// <remarks>Object member order is not part of the comparison; array order is. This is the comparison the transpiler
-/// assembly's shipped-world parity gate uses, reached here through the same canonical writer rather than through a
-/// second canonical form.</remarks>
-public static class CanonicalJsonComparison {
-    private static string? Find(JsonNode? expected, JsonNode? actual, string path) {
+/// <summary>Structural JSON comparison that distinguishes a missing property from an extra one.</summary>
+internal static class JsonMismatch {
+    /// <summary>Returns the first structural difference between two JSON trees, or <see langword="null"/> when
+    /// they are identical.</summary>
+    /// <param name="expected">The reference tree.</param>
+    /// <param name="actual">The tree under test.</param>
+    /// <param name="path">The JSON-pointer prefix reported differences are rooted at.</param>
+    /// <returns>A one-line description of the first difference, or <see langword="null"/>.</returns>
+    public static string? Find(JsonNode? expected, JsonNode? actual, string path) {
         if (
             (expected is null) &&
             (actual is null)
@@ -35,7 +35,6 @@ public static class CanonicalJsonComparison {
                 if (!actualObject.ContainsKey(propertyName: key)) {
                     return $"{path}/{key}: missing property";
                 }
-
                 var diff = Find(
                     value,
                     actualObject[key],
@@ -75,28 +74,19 @@ public static class CanonicalJsonComparison {
             return null;
         }
 
-        return (JsonNode.DeepEquals(
-            node1: expected,
-            node2: actual
-        )
-            ? null
-            : $"{path}: value expected '{expected.ToJsonString()}', actual '{actual.ToJsonString()}'"
-        );
+        if (
+            (expected is JsonValue expectedValue) &&
+            (actual is JsonValue actualValue)
+        ) {
+            return (JsonNode.DeepEquals(
+                node1: expectedValue,
+                node2: actualValue
+            )
+                ? null
+                : $"{path}: value expected '{expectedValue.ToJsonString()}', actual '{actualValue.ToJsonString()}'"
+            );
+        }
+
+        return $"{path}: kinds differ";
     }
-
-    /// <summary>Returns the first canonical difference between two documents, or <see langword="null"/> when they
-    /// are canonically equal.</summary>
-    /// <param name="expected">The reference document.</param>
-    /// <param name="actual">The document under test.</param>
-    /// <param name="label">The prefix reported differences are rooted at.</param>
-    /// <returns>A one-line description of the first difference, or <see langword="null"/>.</returns>
-    public static string? FirstDifference(JsonNode expected, JsonNode actual, string label) =>
-        Find(
-            Reparse(node: expected),
-            Reparse(node: actual),
-            label
-        );
-
-    private static JsonNode? Reparse(JsonNode node) =>
-        JsonNode.Parse(json: Encoding.UTF8.GetString(bytes: CanonicalJsonDocument.Serialize(node: node)));
 }

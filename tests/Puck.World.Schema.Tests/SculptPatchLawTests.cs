@@ -17,7 +17,7 @@ public sealed class SculptPatchLawTests {
         {
           "kits": [{"name":"a","value":1},{"name":"b","value":2}],
           "render": {"shadows": true, "sky": {"layers": []}},
-          "looks": {"rows": [{"name":"moth","motion":{"poses":{"walk":"x"},"cues":["old"]}}]}
+          "looks": {"rows": [{"name":"walker","motion":{"poses":{"walk":"x"},"cues":["old"]}}]}
         }
         """)!.AsObject());
 
@@ -40,7 +40,7 @@ public sealed class SculptPatchLawTests {
     public void RemoveMemberOnKeyedRowIsAModificationNotARowRemoval() {
         var document = Document();
         var touched = SculptPatch.TouchedRows(results: new SculptPatch()
-            .RemoveMember(path: "looks.rows[name=moth].motion.cues")
+            .RemoveMember(path: "looks.rows[name=walker].motion.cues")
             .Apply(document: document));
 
         Assert.Single(collection: touched);
@@ -49,7 +49,7 @@ public sealed class SculptPatchLawTests {
             actual: touched[0].Section
         );
         Assert.Equal(
-            expected: "moth",
+            expected: "walker",
             actual: touched[0].KeyValue
         );
         Assert.False(condition: touched[0].Removed);
@@ -88,17 +88,17 @@ public sealed class SculptPatchLawTests {
     [Fact]
     public void RemoveMemberThroughSelectorRemovesOnlyThatMember() {
         var document = Document();
-        var results = new SculptPatch().RemoveMember(path: "looks.rows[name=moth].motion.cues").Apply(document: document);
+        var results = new SculptPatch().RemoveMember(path: "looks.rows[name=walker].motion.cues").Apply(document: document);
 
         Assert.Equal(
             expected: "removed",
             actual: results[0].Verdict
         );
 
-        var moth = document["looks"]!["rows"]![0]!;
+        var walker = document["looks"]!["rows"]![0]!;
 
-        Assert.Null(@object: moth["motion"]!["cues"]);
-        Assert.NotNull(@object: moth["motion"]!["poses"]);
+        Assert.Null(@object: walker["motion"]!["cues"]);
+        Assert.NotNull(@object: walker["motion"]!["poses"]);
     }
     /// <summary>Removing a row by key drops only that row.</summary>
     [Fact]
@@ -171,7 +171,7 @@ public sealed class SculptPatchLawTests {
     public void SetMemberThroughSelectorDescendsByKeyNotIndex() {
         var document = Document();
         var results = new SculptPatch().SetMember(
-            path: "looks.rows[name=moth].motion.poses",
+            path: "looks.rows[name=walker].motion.poses",
             value: JsonNode.Parse(json: """{"blink":"y"}""")
         ).Apply(document: document);
 
@@ -184,18 +184,18 @@ public sealed class SculptPatchLawTests {
             actual: results[0].KeyField
         );
         Assert.Equal(
-            expected: "moth",
+            expected: "walker",
             actual: results[0].KeyValue
         );
 
-        var moth = document["looks"]!["rows"]![0]!;
+        var walker = document["looks"]!["rows"]![0]!;
 
         Assert.Equal(
             expected: "y",
-            actual: moth["motion"]!["poses"]!["blink"]!.GetValue<string>()
+            actual: walker["motion"]!["poses"]!["blink"]!.GetValue<string>()
         );
         // "cues" — a DIFFERENT member of the same motion object — is untouched.
-        Assert.NotNull(@object: moth["motion"]!["cues"]);
+        Assert.NotNull(@object: walker["motion"]!["cues"]);
     }
     /// <summary>Every distinct row several operations touch is reported once, in first-touched order.</summary>
     [Fact]
