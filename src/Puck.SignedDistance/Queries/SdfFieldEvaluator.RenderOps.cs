@@ -7,10 +7,10 @@ namespace Puck.SignedDistance.Queries;
 // The warps, the sine relief, the wallpaper fold, the log sphere, the cell jitter and the lane erosion are shared formulas
 // (SdfFieldFormulas), which the walk runs through the generated per-op functions; what stays here is each fold's walk
 // state (a material stride, a distance factor) and the primitives the formulas name: a jittered cell's hashed offset and
-// turn (SdfCellJitterMath). The polar fold's reader is hand-written: KEEP IN SYNC with sdfRepeatPolarOp
-// (field/sdf-map.hlsli). Each hashed decision is integer-only on both sides, so a cell, a corner or a variant is chosen
-// identically; the float arithmetic between them differs by the Q48.16 grid and the trigonometric tables' half-ULP
-// envelopes.
+// turn (SdfCellJitterMath). The polar fold, a reflection fold every reading shares (SdfFieldFormulas.RepeatPolarPoint),
+// keeps its sector reading and its operands here. Each hashed decision is integer-only on both sides, so a cell, a
+// corner or a variant is chosen identically; the float arithmetic between them differs by the Q48.16 grid and the
+// trigonometric tables' half-ULP envelopes.
 public sealed partial class SdfFieldEvaluator {
     private static FixedVector3 RepeatStart(in CompiledInstruction instruction) => RepeatEndpoint(instruction, start: true);
     private static FixedVector3 RepeatStop(in CompiledInstruction instruction) => RepeatEndpoint(instruction, start: false);
@@ -39,6 +39,11 @@ public sealed partial class SdfFieldEvaluator {
                 key = (side <= FixedQ4816.Zero ? 1 : 0, 0, 0);
                 return SdfSymmetryResidual(point, first, side);
             }
+            case SdfOp.RepeatPolar: {
+                // The sector only strides a material, so a fold without a stride reads none.
+                key = ((instruction.Material != 0) ? (IntegerCell(RepeatPolarMaterial(instruction: in instruction, p: point)), 0L, 0L) : default);
+                return RepeatPolarPoint(instruction: in instruction, p: point);
+            }
             default:
                 throw new InvalidOperationException("Invalid keyed fold.");
         }
@@ -58,20 +63,12 @@ public sealed partial class SdfFieldEvaluator {
     private static readonly FixedQ4816 Ln2 = FixedQ4816.FromDouble(value: 0.6931471805599453);
     private static readonly FixedQ4816 Log2E = FixedQ4816.FromDouble(value: 1.4426950408889634);
 
-    // The render reading's folds: RepeatPolar, WallpaperFold, LogSphere and CellJitter. A fold with a material stride or
-    // variant count also writes the delta a later shape's material takes (mapCore's parityMaterialDelta), and a log sphere
-    // the factor its shapes' distances read through, each at the point before the fold, as the kernels read them.
+    // The render reading's folds: WallpaperFold, LogSphere and CellJitter. A fold with a material stride or variant count
+    // also writes the delta a later shape's material takes (mapCore's parityMaterialDelta), and a log sphere the factor
+    // its shapes' distances read through, each at the point before the fold, as the kernels read them.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static FixedVector3 RenderWarpPoint(in CompiledInstruction instruction, FixedVector3 localPosition, ref FixedQ4816 distanceScale, ref int materialDelta) {
         switch (SdfFieldOps.RenderWarpOf(value: instruction.Op)) {
-            case SdfRenderWarpAction.RepeatPolar: {
-                    var folded = RepeatPolar(instruction, localPosition, out var sector);
-                    if (instruction.Material != 0) {
-                        var key = sector.FloorModulo(IntegerCell(instruction.Data0Z));
-                        ApplyCellMaterial((int)key, instruction.Material, ref materialDelta);
-                    }
-                    return folded;
-                }
             case SdfRenderWarpAction.WallpaperFold: {
                     if (instruction.Material != 0) {
                         ApplyCellMaterial((int)IntegerCell(WallpaperFoldMaterial(instruction: in instruction, p: localPosition)), instruction.Material, ref materialDelta);
@@ -101,34 +98,27 @@ public sealed partial class SdfFieldEvaluator {
         ((SdfFieldOps.RenderWarpOf(value: instruction.Op) == SdfRenderWarpAction.LogSphere)
             ? LogSphereDistance(distanceScale: distanceScale, instruction: in instruction, p: p)
             : distanceScale);
-    // SDF_OP_REPEAT_POLAR: the plane perpendicular to the axis folded into count sectors, each sector turned onto the
-    // base one and, when mirrored, reflected across its bisector; the sector index strides the material.
-    private static FixedVector3 RepeatPolar(in CompiledInstruction instruction, FixedVector3 localPosition, out long key) {
-        var (u, v) = PolarAxes(axis: instruction.Shape);
-        var pu = localPosition[u];
-        var pv = localPosition[v];
-        var sectorAngle = instruction.Data0X;
-        var halfSector = (sectorAngle * Half);
-        var a = (FixedQ4816.Atan2(x: pu, y: pv) + halfSector);
-        var r = new FixedVector2(X: pu, Y: pv).Length;
-        var sector = FixedQ4816.Floor(value: (a * instruction.Data0Y));
-        key = IntegerCell(sector);
-
-        a = ((a - (sectorAngle * sector)) - halfSector);
-        if (instruction.Blend != 0u) {
-            a = FixedQ4816.Abs(value: a);
-        }
-
-        var (sin, cos) = FixedQ4816.SinCos(angle: a);
-
-        return localPosition.With(axis: u, value: (cos * r)).With(axis: v, value: (sin * r));
-    }
-    // The fold plane (u, v) of a polar axis, as mapCore picks it: (y, z) about X, (x, y) about Z, (x, z) about Y.
+    // The fold plane (u, v) of a polar axis, as mapCore picks it: (y, z) about X, (x, y) about Z, (x, z) about Y. The
+    // polar repeat's formula reads them as operands (PolarU, PolarV), with its mirror flag (PolarMirror).
     private static (int U, int V) PolarAxes(uint axis) => axis switch {
         ((uint)SdfAxis.X) => (1, 2),
         ((uint)SdfAxis.Z) => (0, 1),
         _ => (0, 2),
     };
+    private static uint PolarU(in CompiledInstruction instruction) => ((uint)PolarAxes(axis: instruction.Shape).U);
+    private static uint PolarV(in CompiledInstruction instruction) => ((uint)PolarAxes(axis: instruction.Shape).V);
+    private static FixedQ4816 PolarMirror(in CompiledInstruction instruction) => FixedQ4816.FromInteger(value: instruction.Blend);
+    private static uint PolarU(in WideOperands instruction) => PolarU(instruction: in instruction.Compiled);
+    private static uint PolarV(in WideOperands instruction) => PolarV(instruction: in instruction.Compiled);
+    private static Wide PolarMirror(in WideOperands instruction) => ((double)instruction.Blend);
+    // A guarded wide formula's vector answer, lane by lane (SdfFormula's wide reader).
+    private static Wide2 WideSelect(WideMask mask, Wide2 whenSet, Wide2 whenClear) =>
+        new(X: Wide.Select(mask: mask, whenClear: whenClear.X, whenSet: whenSet.X), Y: Wide.Select(mask: mask, whenClear: whenClear.Y, whenSet: whenSet.Y));
+    private static Wide3 WideSelect(WideMask mask, Wide3 whenSet, Wide3 whenClear) => new(
+        X: Wide.Select(mask: mask, whenClear: whenClear.X, whenSet: whenSet.X),
+        Y: Wide.Select(mask: mask, whenClear: whenClear.Y, whenSet: whenSet.Y),
+        Z: Wide.Select(mask: mask, whenClear: whenClear.Z, whenSet: whenSet.Z)
+    );
     // The axes of the plane a WallpaperFold's Blend lane names (PlaneAxes), which its formulas read as operands.
     private static uint WallpaperU(in CompiledInstruction instruction) => ((uint)PlaneAxes(plane: instruction.Blend).U);
     private static uint WallpaperV(in CompiledInstruction instruction) => ((uint)PlaneAxes(plane: instruction.Blend).V);

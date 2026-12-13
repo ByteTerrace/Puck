@@ -198,43 +198,46 @@ public static partial class SdfFieldShapes {
         public override SdfFieldResource Resources => SdfFieldResource.None;
     }
 
-    // Data0 = (circumRadius, π/n[baked], 0[ecs.x], lift), Data1.z = 1[ecs.y]; exact star-polygon SDF with m=2
+    // Data0 = (circumRadius, π/n[baked], 0[ecs.x], lift), Data1.z = 1[ecs.y]; the exact star polygon with m = 2 over the
+    // dihedral reflection fold (SdfFieldFormulas.PolygonStar). The interval rule is the escape magnitude; the affine
+    // reading of the formula meets it wherever the lanes lie on the raw grid (the contact reading).
     [SdfFieldEntry(8)]
     private sealed class RegularPolygon : Entry {
-        public override SdfFormula? Formula => null;
+        public override SdfFormula? Formula => SdfFieldFormulas.PolygonStar;
         public override SdfPartShapeAction PartShape => SdfPartShapeAction.Inline;
         public override SdfOperandLanes Reinterpreted => SdfOperandLanes.None;
-        public override SdfShaderAction Shader => new(Code: "result = sdfPolyStar(p, data0, data1); break;", Operands: SdfShaderOperands.None);
+        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula!);
         public override bool ReliefRegion => false;
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
-        public override SdfShapePointAction ShapePoint => SdfShapePointAction.PolygonStar;
+        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Formula;
         public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.RegularPolygon;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
         public override SdfLocalBoundAction LocalBound => SdfLocalBoundAction.RegularPolygon;
-        public override bool Contact => false;
+        public override bool Contact => true;
         public override SdfFieldResource Resources => SdfFieldResource.None;
     }
 
-    // Data0 = (outerRadius, π/n[baked], cos(π/m)[baked ecs.x], lift), Data1.z = sin(π/m)[baked ecs.y]; exact star-polygon SDF
+    // Data0 = (outerRadius, π/n[baked], cos(π/m)[baked ecs.x], lift), Data1.z = sin(π/m)[baked ecs.y]; the exact star
+    // polygon over the dihedral reflection fold, the regular polygon's formula
     [SdfFieldEntry(9)]
     private sealed class Star : Entry {
-        public override SdfFormula? Formula => null;
+        public override SdfFormula? Formula => SdfFieldFormulas.PolygonStar;
         public override SdfPartShapeAction PartShape => SdfPartShapeAction.Inline;
         public override SdfOperandLanes Reinterpreted => SdfOperandLanes.None;
-        public override SdfShaderAction Shader => new(Code: "result = sdfPolyStar(p, data0, data1); break;", Operands: SdfShaderOperands.None);
+        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula!);
         public override bool ReliefRegion => false;
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
-        public override SdfShapePointAction ShapePoint => SdfShapePointAction.PolygonStar;
+        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Formula;
         public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.Star;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
         public override SdfLocalBoundAction LocalBound => SdfLocalBoundAction.RegularPolygon;
-        public override bool Contact => false;
+        public override bool Contact => true;
         public override SdfFieldResource Resources => SdfFieldResource.None;
     }
 
@@ -525,5 +528,31 @@ public static partial class SdfFieldShapes {
         public override SdfLocalBoundAction LocalBound => SdfLocalBoundAction.Path;
         public override bool Contact => true;
         public override SdfFieldResource Resources => SdfFieldResource.SideTable;
+    }
+
+    // Polyhedron: an exact convex polyhedron (SdfPolyhedron: the Platonic solids and the truncated and rectified solids
+    // of their groups) over the tetrahedral, octahedral or icosahedral reflection fold (SdfFieldFormulas.Polyhedron).
+    // Data0 = (boundingRadius [|vertex| + rounding, host-derived], vertex.xyz [the solid's vertex in the group's
+    // chamber, already eroded by the rounding]); Data1 = (smooth [ISA-wide], group [SdfReflectionGroup: 3, 4 or 5], 0,
+    // edge-rounding radius). Exact and 1-Lipschitz inside and out. Its bounding radius bounds the field by the escape
+    // magnitude rule the regular polygon reads, and the formula's affine reading meets that rule in both readings (no
+    // lane reaches a transcendental). Its local bound is the bounding sphere.
+    [SdfFieldEntry(21)]
+    private sealed class Polyhedron : Entry {
+        public override SdfFormula? Formula => SdfFieldFormulas.Polyhedron;
+        public override SdfPartShapeAction PartShape => SdfPartShapeAction.Inline;
+        public override SdfOperandLanes Reinterpreted => SdfOperandLanes.None;
+        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula!);
+        public override bool ReliefRegion => false;
+        public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
+        public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
+        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Formula;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
+        public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
+        public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.Polyhedron;
+        public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
+        public override SdfLocalBoundAction LocalBound => SdfLocalBoundAction.Sphere;
+        public override bool Contact => true;
+        public override SdfFieldResource Resources => SdfFieldResource.None;
     }
 }

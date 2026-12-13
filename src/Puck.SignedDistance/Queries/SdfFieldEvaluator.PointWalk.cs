@@ -280,7 +280,13 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfPointAction.Fold: {
-                        localPosition = FoldPoint(instruction: in instruction, point: localPosition, key: out _);
+                        localPosition = FoldPoint(instruction: in instruction, point: localPosition, key: out var key);
+
+                        // A polar repeat's stride recolors by sector in either reading, as mapCore's does.
+                        if ((instruction.Op == SdfOp.RepeatPolar) && (instruction.Material != 0)) {
+                            ApplyCellMaterial(key: ((int)key.X), materialDelta: ref materialDelta, stride: instruction.Material);
+                        }
+
                         break;
                     }
                 case SdfPointAction.MapScaled: {

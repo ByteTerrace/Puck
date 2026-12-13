@@ -91,6 +91,11 @@ internal static partial class SdfFieldFormulas {
     // plane and Z otherwise.
     private static readonly SdfFormulaOperand<SdfIndex> PlaneU = new("PlaneU(instruction)", "sdfPlaneU(SDF_INSTRUCTION_SHAPE(instructionHeader))");
     private static readonly SdfFormulaOperand<SdfIndex> PlaneV = new("PlaneV(instruction)", "sdfPlaneV(SDF_INSTRUCTION_SHAPE(instructionHeader))");
+    // The fold plane a RepeatPolar's Shape lane (an SdfAxis) names: (Y, Z) about X, (X, Y) about Z, (X, Z) about Y; and
+    // its Blend lane, the mirror flag, as a number.
+    private static readonly SdfFormulaOperand<SdfIndex> PolarU = new("PolarU(instruction)", "sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader))");
+    private static readonly SdfFormulaOperand<SdfIndex> PolarV = new("PolarV(instruction)", "sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader))");
+    private static readonly SdfFormulaOperand<SdfScalar> PolarMirror = new("PolarMirror(instruction)", "((float)SDF_INSTRUCTION_BLEND(instructionHeader))");
     // A GaussianPush's displacement: Data0.w, Data1.w, and the float whose bits its Shape lane holds.
     private static readonly SdfFormulaOperand<SdfVector3> GaussianPushVector = new("GaussianPush(instruction)", "float3(data0.w, data1.w, asfloat(SDF_INSTRUCTION_SHAPE(instructionHeader)))");
     // The dynamic slot's lane a morph pop or a lane erosion reads, which its Data0.x names. The fixed-point reader walks
@@ -381,6 +386,10 @@ internal static partial class SdfFieldFormulas {
 
     private static Vector3 ChamberVector(double[][] chamber, int index) =>
         Vec3(Literal(chamber[index][0]), Literal(chamber[index][1]), Literal(chamber[index][2]));
+    // The chamber distance from a folded point to the polyhedron with the given vertex, over a group's chamber table.
+    private static Scalar ChamberOf(Vector3 q, Vector3 vertex, double[][] chamber) => ChamberDistance.Call(q, vertex,
+        ChamberVector(chamber, 0), ChamberVector(chamber, 1), ChamberVector(chamber, 2),
+        ChamberVector(chamber, 3), ChamberVector(chamber, 4), ChamberVector(chamber, 5));
     // p reflected in the mirror through the origin with unit normal n when it lies on the mirror's far side.
     private static Vector3 ReflectInto(Vector3 p, Vector3 n) => p - Scale(n, Two * Min(Dot(p, n), Zero));
 
@@ -436,6 +445,24 @@ internal static partial class SdfFieldFormulas {
         }
         var apex = f.Bind("apex", Select(((along[0] >= Zero) & (along[1] >= Zero)) & (along[2] >= Zero), Length(v), face));
         f.Return(Max(Max(face, apex), Max(edges[0], Max(edges[1], edges[2]))));
+    });
+    // The exact star polygon of n = π/an points, r its tip radius and ecs = (cos, sin) of π/m for its inner-radius control
+    // m (ecs = (0, 1) is the convex regular n-gon): a tip points along +Y. The dihedral fold leaves p between the tip on +Y
+    // and the notch an from it, which the frame below turns to the notch along +X and the tip at an above it, and the one
+    // edge from the tip toward the notch, its parameter clamped to the edge, is the exact distance (one edge query).
+    private static readonly SdfFormula<SdfScalar> Star2D = Helper("sdfStar2D", static f => {
+        var p = f.ParameterOf<SdfVector2>("p");
+        var r = f.ParameterOf<SdfScalar>("r");
+        var an = f.ParameterOf<SdfScalar>("an");
+        var ecs = f.ParameterOf<SdfVector2>("ecs");
+        var sector = f.Bind("sector", Max(an, Epsilon));
+        // (sin an, cos an); the count π/an is a whole number the lane rounds no further than a raw from.
+        var acs = f.Bind("acs", SinCos(sector));
+        var folded = f.Bind("folded", ShapeDihedralFold.Call(p, Round(Pi / sector)));
+        var q = f.Bind("q", Vec2((X(folded) * X(acs)) + (Y(folded) * Y(acs)), (Y(folded) * X(acs)) - (X(folded) * Y(acs))) - Scale(Vec2(Y(acs), X(acs)), r));
+        var e = f.Bind("e", q + Scale(ecs, Clamp(-Dot(q, ecs), Zero, (r * X(acs)) / Max(Y(ecs), Epsilon))));
+        var l = f.Bind("l", Length(e));
+        f.Return(Select(X(e) < Zero, -l, Select(X(e) > Zero, l, Zero)));
     });
 
     // === The swept tube ===============================================================================================
@@ -642,6 +669,15 @@ internal static partial class SdfFieldFormulas {
         var cap = f.Input("capChamfer", Data1Z);
         return (point => Ellipse2D(point, semiX, semiY), cap);
     });
+    // The regular polygon and the star (SdfShapeType.RegularPolygon, SdfShapeType.Star): the star polygon over its
+    // reflection fold, the polygon baking the sharpness pair (0, 1). Data1.z holds the pair's sine, so neither bevels an
+    // extrude's caps.
+    internal static readonly SdfFormula<SdfScalar> PolygonStar = Lifted("sdfPolygonStar", static f => {
+        var radius = f.Input("radius", Data0X);
+        var halfSector = f.Input("halfSector", Data0Y);
+        var sharpness = Vec2(f.Input("sharpnessCos", Data0Z), f.Input("sharpnessSin", Data1Z));
+        return (point => Star2D.Call(point, radius, halfSector, sharpness), Zero);
+    });
     // With q = |p| · min(r) / r, d = (Σ q_i^e)^(1/e) - min(r): exactly 1-Lipschitz for every radius and every e >= 1
     // (SdfProgramBuilder.Superellipsoid's remarks hold the proof). e = 2, every ellipsoid, takes the pow-free scaled L2
     // gauge. The norm is factored as m · (Σ (q_i/m)^e)^(1/e) with m = max(q): every power's argument stays in [0, 1]
@@ -674,6 +710,19 @@ internal static partial class SdfFieldFormulas {
         var norm = f.Bind("norm", m * Power((ux + uy) + uz, One / exponent));
         f.ReturnIf((Two < exponent) & (exponent <= Literal(SuperellipsoidClampedExponent)), Max(ClampSuperellipsoidNorm.Call(norm, Length(q), exponent) - minRadius, box));
         f.Return(Max(norm - minRadius, box));
+    });
+    // A convex polyhedron (SdfShapeType.Polyhedron): the point folded by its group (Data1.y, the first label of the
+    // group's Coxeter diagram: 3, 4 or 5), then the chamber distance to the faces about its vertex (Data0.yzw), less the
+    // edge rounding (Data1.w) the builder has eroded the vertex by. Data0.x is the bounding radius, which only the bounds
+    // read. Each group is a guard on an instruction lane, so a reader folds by its own group alone.
+    internal static readonly SdfFormula<SdfScalar> Polyhedron = Shape("sdfPolyhedron", static f => {
+        var p = f.Input("p", Point);
+        var vertex = f.Bind("vertex", Vec3(f.Input("vertexX", Data0Y), f.Input("vertexY", Data0Z), f.Input("vertexZ", Data0W)));
+        var group = f.Input("group", Data1Y);
+        var rounding = f.Input("rounding", Data1W);
+        f.ReturnIf(group < Literal(3.5), ChamberOf(TetrahedralFold.Call(p), vertex, TetrahedralChamber) - rounding);
+        f.ReturnIf(group < Literal(4.5), ChamberOf(OctahedralFold.Call(p), vertex, OctahedralChamber) - rounding);
+        f.Return(ChamberOf(IcosahedralFold.Call(p), vertex, IcosahedralChamber) - rounding);
     });
     // The sweep (SdfShapeType.Sweep): a tube tapering linearly takes its least gap at SweepParameter's parameter, which
     // the dual readers hold constant, since the gap is stationary in t there. A bulging radius or a strand orbiting the
@@ -955,6 +1004,31 @@ internal static partial class SdfFieldFormulas {
     internal static readonly SdfFormula<SdfVector3> SymmetryPlanePoint = PointMap("sdfSymmetryPlanePoint", static (f, p) => {
         var normal = f.Input("normal", Data0Xyz);
         return SymmetryResidual.Call(p, normal, SymmetryProjection.Call(p, normal, f.Input("offset", Data0W)));
+    });
+    // A polar repeat (SdfOp.RepeatPolar): the plane (u, v) folded by the dihedral group of its count, angles measured from
+    // u toward v, so the sector about u holds every point. A mirrored repeat keeps the chamber image (the kaleidoscope,
+    // its angle |a| within the sector); a plain one reflects an odd reflection count's image back across the sector's
+    // bisector, which leaves the image under the turn by whole sectors (its angle within [−π/count, π/count]).
+    internal static readonly SdfFormula<SdfVector3> RepeatPolarPoint = PointMap("sdfRepeatPolarPoint", static (f, p) => {
+        var u = f.Input("u", PolarU);
+        var v = f.Input("v", PolarV);
+        var folded = f.Bind("folded", PolarDihedralFold.Call(Vec2(Component(p, v), Component(p, u)), f.Input("count", Data0Z)));
+        var turn = f.Bind("turn", Z(folded));
+        var across = f.Bind("across", Select((f.Input("mirror", PolarMirror) < Half) & ((turn - Round(turn)) < Zero), -X(folded), X(folded)));
+        return WithComponent(WithComponent(p, u, Y(folded)), v, across);
+    });
+    // A polar repeat's sector, which strides its material (the fold's material key): the fold's turn holds the chamber
+    // turn t and the determinant s as t + s/4, and a point at angle β from u ends at s·β + t·π/count, so it lies in sector
+    // −s·t/2, wrapped into [0, count). t is even and the quotient's fraction at least 1/count, so every step is exact.
+    internal static readonly SdfFormula<SdfScalar> RepeatPolarKey = Helper("sdfRepeatPolarKey", static f => {
+        var p = f.Input("p", Point);
+        var u = f.Input("u", PolarU);
+        var v = f.Input("v", PolarV);
+        var count = f.Input("count", Data0Z);
+        var turn = f.Bind("turn", Z(PolarDihedralFold.Call(Vec2(Component(p, v), Component(p, u)), count)));
+        var steps = f.Bind("steps", Round(turn));
+        var sector = f.Bind("sector", Select(turn > steps, -steps, steps) * Half);
+        f.Return(sector - (count * Floor(sector / count)));
     });
     // A twist or bend (SdfOp.RotatePlane): the plane (u, v) turned into the domain by the angle rate·(p_driver - offset),
     // (u, v) to (c·u + s·v, c·v - s·u).

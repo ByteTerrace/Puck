@@ -58,7 +58,6 @@ internal enum SdfIntervalFieldEditAction {
 }
 
 internal enum SdfRenderWarpAction {
-    RepeatPolar,
     WallpaperFold,
     LogSphere,
     CellJitter,
@@ -130,7 +129,6 @@ internal enum SdfCertificateAction {
 // The fixed-point point reader: the entry's generated formula, or a hand-written escape.
 internal enum SdfShapePointAction : byte {
     Formula,
-    PolygonStar,
     ConvexPolygon,
     Path,
     Glyph,
@@ -226,6 +224,7 @@ internal enum SdfShapeAdmissionAction {
     ConvexPolygon,
     Sweep,
     Path,
+    Polyhedron,
     Unknown,
 }
 

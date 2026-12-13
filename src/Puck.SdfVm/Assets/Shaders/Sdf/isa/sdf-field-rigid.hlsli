@@ -36,9 +36,10 @@ case SDF_OP_WALLPAPER_FOLD:
 }
 case SDF_OP_REPEAT_POLAR:
 {
-    int sector;
-    float signedAngle;
-    p = sdfRepeatPolarOp(p, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
+    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+        sdfApplyCellMaterial((int)sdfRepeatPolarKey(p, sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z), SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
+    }
+    p = sdfRepeatPolarPoint(p, sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z, ((float)SDF_INSTRUCTION_BLEND(instructionHeader)));
     break;
 }
 case SDF_OP_SYMMETRY_PLANE:

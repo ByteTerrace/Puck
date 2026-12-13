@@ -164,7 +164,7 @@ During live frame rendering, views never evaluate the SDF for normals; they inte
 - **`sdf-mesh-bake-gradient`:** Walks the field in forward-mode dual arithmetic (`SdfDual`, `SdfDual2`, `SdfDual3`) generated from the same formulas as the plain evaluator. Piecewise branches (`min`, `max`, `clamp`, `select`) forward the winning branch's derivative, preserving exact crease normals.
 - **`sdf-mesh-bake-surface`:** Runs the shared edge-root search directly on the GPU, returning each edge crossing's exact position and analytic gradient in one round trip.
 
-Primitives evaluated through side tables, atlases, or inner searches (`RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion`, and bulging/multi-strand `Sweep` searches) take **four local tetrahedral taps of that single primitive alone** and transform the local slope through the walk's Jacobian without re-evaluating the rest of the program. A **masked `NoiseDisplace`** takes the same four local taps of its mask weight alone (`sdfMaskProductDual`), since a dual mask walk costs RADV a third of the kernel's occupancy. `WallpaperFold`, `LogSphere`, `CellJitter`, and `LaneErode` are shared formulas whose generated duals carry the Jacobian and the erosion's slope. An op whose arm keeps no derivatives falls back to four full-field tetrahedral taps at the call site; the bake start log reports any such opcodes via `stencil-ops=[…]`.
+Primitives evaluated through side tables, atlases, or inner searches (`ConvexPolygon`, `Path`, `Glyph`, `SampledRegion`, and bulging/multi-strand `Sweep` searches) take **four local tetrahedral taps of that single primitive alone** and transform the local slope through the walk's Jacobian without re-evaluating the rest of the program. A **masked `NoiseDisplace`** takes the same four local taps of its mask weight alone (`sdfMaskProductDual`), since a dual mask walk costs RADV a third of the kernel's occupancy. `RegularPolygon`, `Star` and `RepeatPolar` (over the dihedral reflection fold), `WallpaperFold`, `LogSphere`, `CellJitter`, and `LaneErode` are shared formulas whose generated duals carry the Jacobian and the erosion's slope. An op whose arm keeps no derivatives falls back to four full-field tetrahedral taps at the call site; the bake start log reports any such opcodes via `stencil-ops=[…]`.
 
 ## The CPU's gradients
 
@@ -172,10 +172,10 @@ Every CPU consumer that needs a bake gradient—offline mesh audits (`puck mesh 
 
 | Primitive or operation | CPU gradient strategy |
 |---|---|
-| Formula-backed shapes, warps, render folds (`WallpaperFold`, `LogSphere`, `CellJitter`), lane erosion, blends, reliefs, and masked reliefs | Single forward-mode fixed-point dual pass (including analytic mask-weight slopes); hard branches propagate the winning face. |
+| Formula-backed shapes (`RegularPolygon`, `Star` and `Polyhedron` over their reflection folds among them), warps, folds (`RepeatPolar`, `WallpaperFold`, `LogSphere`, `CellJitter`), lane erosion, blends, reliefs, and masked reliefs | Single forward-mode fixed-point dual pass (including analytic mask-weight slopes); hard branches propagate the winning face. |
 | `Ellipse`, `CellDisplace`, `Sweep` | Analytic projection, winning Voronoi feature/bisector, or winning curve sphere normal. |
-| `RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion` | Four local tetrahedral taps of that primitive alone at the lattice spacing, pulled back through the point's Jacobian. |
-| Operations without a fixed-point dual (`RepeatPolar`) | Full-field four-tap stencil fallback clamped to at least `ResolutionSpacing`. |
+| `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion` | Four local tetrahedral taps of that primitive alone at the lattice spacing, pulled back through the point's Jacobian. |
+| Operations without a fixed-point dual | Full-field four-tap stencil fallback clamped to at least `ResolutionSpacing`. |
 
 > [!IMPORTANT]
 > Because `SdfFieldEvaluator` quantizes positions and distances to a 2⁻¹⁶ m fixed-point grid, placing finite-difference taps too close amplifies quantization noise into large slope errors. `SdfMeshCpuField.ResolutionSpacing` clamps full-field fallback taps to at least 8 / 65536 m (≈ 0.122 mm), bounding single-quantum directional error to 1/8 radian (`GradientDirectionBound`) on unit-slope fields (wider on loose fields whose slope is below 1).

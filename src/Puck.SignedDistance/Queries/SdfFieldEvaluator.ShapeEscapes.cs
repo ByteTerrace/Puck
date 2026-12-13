@@ -66,27 +66,6 @@ public sealed partial class SdfFieldEvaluator {
         }
     }
 
-    // The sector fold of sdfStar2D. Regular polygons use the same shape with an edge along the folded Y axis.
-    private static FixedQ4816 SdfPolygonStar(in CompiledInstruction instruction, FixedVector3 p) {
-        var extruded = (instruction.Data1Y > Half);
-        var profile = extruded ? new FixedVector2(X: p.X, Y: p.Y) : SdfRevolve2D(p: p, o: instruction.Data0W);
-        var radius = instruction.Data0X;
-        var sector = FixedQ4816.Max(x: instruction.Data0Y, y: FixedQ4816.Epsilon);
-        var edge = new FixedVector2(X: instruction.Data0Z, Y: instruction.Data1Z);
-        var (sectorSin, sectorCos) = FixedQ4816.SinCos(angle: sector);
-        var folded = (FixedQ4816.FromRawBits(value: FixedQ4816.Atan2(x: profile.Y, y: profile.X).Value.FloorModulo(modulus: (sector + sector).Value)) - sector);
-        var (foldSin, foldCos) = FixedQ4816.SinCos(angle: folded);
-        var q = ((new FixedVector2(X: foldCos, Y: FixedQ4816.Abs(value: foldSin)) * profile.Length) -
-            (new FixedVector2(X: sectorCos, Y: sectorSin) * radius));
-        var along = FixedQ4816.Clamp(value: -FixedVector2.Dot(left: q, right: edge), minimum: FixedQ4816.Zero,
-            maximum: FusedArithmetic.MultiplyDivide(divisor: FixedQ4816.Max(x: edge.Y, y: FixedQ4816.Epsilon), multiplicand: radius, multiplier: sectorSin));
-
-        q += (edge * along);
-        var distance = (q.X < FixedQ4816.Zero) ? -q.Length : (q.X > FixedQ4816.Zero) ? q.Length : FixedQ4816.Zero;
-        if (extruded) { distance = SdfExtrudeChamfer2D(d: distance, pz: p.Z, h: instruction.Data0W, c: FixedQ4816.Zero); }
-        return (distance - instruction.Data1W);
-    }
-
     private static SampledRegionFixed? CompileSampledRegion(ISdfFieldSource source, SdfInstruction instruction) {
         var handle = ((int)BitConverter.SingleToUInt32Bits(value: instruction.Data1.Z));
         if (!source.TrySampledRegion(dimX: out var dimX, dimY: out var dimY, dimZ: out var dimZ, handle: handle, snapshot: out var snapshot)) { return null; }

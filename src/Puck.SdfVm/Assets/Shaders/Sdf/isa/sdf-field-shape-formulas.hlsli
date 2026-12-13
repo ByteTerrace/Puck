@@ -56,6 +56,83 @@ precise float sdfRoundedRectangle(float3 p, float halfWidth, float halfHeight, f
     return (sdfRoundBox2D(sdfRevolve2D(p, liftAmount), halfWidth, halfHeight, cornerRadius) - rounding);
 }
 
+precise float3 sdfDihedralFold2D(float2 p, float count) {
+    precise float2 q0 = float2(abs(p.x), p.y);
+    precise float turn0 = ((p.x < 0.0) ? (-0.25) : 0.25);
+    if ((count <= 1.0)) { return float3(q0.x, q0.y, turn0); }
+    precise float kept1 = floor(((count + 1.0) * 0.5));
+    precise float2 mirror1 = sdfSinCos(((SDF_PI * kept1) / count));
+    precise float2 normal1 = float2(mirror1.y, (-mirror1.x));
+    precise float side1 = dot(q0, normal1);
+    precise float2 q1 = (q0 - (normal1 * (2.0 * max(side1, 0.0))));
+    precise float turn1 = ((side1 > 0.0) ? ((2.0 * kept1) - turn0) : turn0);
+    if ((kept1 <= 1.0)) { return float3(q1.x, q1.y, turn1); }
+    precise float kept2 = floor(((kept1 + 1.0) * 0.5));
+    precise float2 mirror2 = sdfSinCos(((SDF_PI * kept2) / count));
+    precise float2 normal2 = float2(mirror2.y, (-mirror2.x));
+    precise float side2 = dot(q1, normal2);
+    precise float2 q2 = (q1 - (normal2 * (2.0 * max(side2, 0.0))));
+    precise float turn2 = ((side2 > 0.0) ? ((2.0 * kept2) - turn1) : turn1);
+    if ((kept2 <= 1.0)) { return float3(q2.x, q2.y, turn2); }
+    precise float kept3 = floor(((kept2 + 1.0) * 0.5));
+    precise float2 mirror3 = sdfSinCos(((SDF_PI * kept3) / count));
+    precise float2 normal3 = float2(mirror3.y, (-mirror3.x));
+    precise float side3 = dot(q2, normal3);
+    precise float2 q3 = (q2 - (normal3 * (2.0 * max(side3, 0.0))));
+    precise float turn3 = ((side3 > 0.0) ? ((2.0 * kept3) - turn2) : turn2);
+    if ((kept3 <= 1.0)) { return float3(q3.x, q3.y, turn3); }
+    precise float kept4 = floor(((kept3 + 1.0) * 0.5));
+    precise float2 mirror4 = sdfSinCos(((SDF_PI * kept4) / count));
+    precise float2 normal4 = float2(mirror4.y, (-mirror4.x));
+    precise float side4 = dot(q3, normal4);
+    precise float2 q4 = (q3 - (normal4 * (2.0 * max(side4, 0.0))));
+    precise float turn4 = ((side4 > 0.0) ? ((2.0 * kept4) - turn3) : turn3);
+    if ((kept4 <= 1.0)) { return float3(q4.x, q4.y, turn4); }
+    precise float kept5 = floor(((kept4 + 1.0) * 0.5));
+    precise float2 mirror5 = sdfSinCos(((SDF_PI * kept5) / count));
+    precise float2 normal5 = float2(mirror5.y, (-mirror5.x));
+    precise float side5 = dot(q4, normal5);
+    precise float2 q5 = (q4 - (normal5 * (2.0 * max(side5, 0.0))));
+    precise float turn5 = ((side5 > 0.0) ? ((2.0 * kept5) - turn4) : turn4);
+    if ((kept5 <= 1.0)) { return float3(q5.x, q5.y, turn5); }
+    precise float kept6 = floor(((kept5 + 1.0) * 0.5));
+    precise float2 mirror6 = sdfSinCos(((SDF_PI * kept6) / count));
+    precise float2 normal6 = float2(mirror6.y, (-mirror6.x));
+    precise float side6 = dot(q5, normal6);
+    precise float2 q6 = (q5 - (normal6 * (2.0 * max(side6, 0.0))));
+    precise float turn6 = ((side6 > 0.0) ? ((2.0 * kept6) - turn5) : turn5);
+    if ((kept6 <= 1.0)) { return float3(q6.x, q6.y, turn6); }
+    precise float kept7 = floor(((kept6 + 1.0) * 0.5));
+    precise float2 mirror7 = sdfSinCos(((SDF_PI * kept7) / count));
+    precise float2 normal7 = float2(mirror7.y, (-mirror7.x));
+    precise float side7 = dot(q6, normal7);
+    precise float2 q7 = (q6 - (normal7 * (2.0 * max(side7, 0.0))));
+    precise float turn7 = ((side7 > 0.0) ? ((2.0 * kept7) - turn6) : turn6);
+    if ((kept7 <= 1.0)) { return float3(q7.x, q7.y, turn7); }
+    precise float kept8 = floor(((kept7 + 1.0) * 0.5));
+    precise float2 mirror8 = sdfSinCos(((SDF_PI * kept8) / count));
+    precise float2 normal8 = float2(mirror8.y, (-mirror8.x));
+    precise float side8 = dot(q7, normal8);
+    precise float2 q8 = (q7 - (normal8 * (2.0 * max(side8, 0.0))));
+    precise float turn8 = ((side8 > 0.0) ? ((2.0 * kept8) - turn7) : turn7);
+    return float3(q8.x, q8.y, turn8);
+}
+
+precise float sdfStar2D(float2 p, float r, float an, float2 ecs) {
+    precise float sector = max(an, 1.52587890625E-05);
+    precise float2 acs = sdfSinCos(sector);
+    precise float3 folded = sdfDihedralFold2D(p, round((SDF_PI / sector)));
+    precise float2 q = (float2(((folded.x * acs.x) + (folded.y * acs.y)), ((folded.y * acs.x) - (folded.x * acs.y))) - (float2(acs.y, acs.x) * r));
+    precise float2 e = (q + (ecs * clamp((-dot(q, ecs)), 0.0, ((r * acs.x) / max(ecs.y, 1.52587890625E-05)))));
+    precise float l = length(e);
+    return ((e.x < 0.0) ? (-l) : ((e.x > 0.0) ? l : 0.0));
+}
+
+precise float sdfPolygonStar(float3 p, float radius, float halfSector, float sharpnessCos, float sharpnessSin, float liftAmount, float lift, float rounding) {
+    if ((lift > 0.5)) { return (sdfExtrudeChamfer2D(sdfStar2D(float2(p.x, p.y), radius, halfSector, float2(sharpnessCos, sharpnessSin)), p.z, liftAmount, 0.0) - rounding); }
+    return (sdfStar2D(sdfRevolve2D(p, liftAmount), radius, halfSector, float2(sharpnessCos, sharpnessSin)) - rounding);
+}
+
 precise float sdfRoundCone(float3 p, float lowerRadius, float upperRadius, float height, float b, float a) {
     precise float2 q = float2(length(float2(p.x, p.z)), p.y);
     precise float k = dot(q, float2((-b), a));
@@ -186,4 +263,50 @@ precise float sdfSweepParameter(float3 p, float3 a, float3 b, float3 c, float ra
 precise float sdfSweep(float3 p, float3 a, float3 b, float3 c, float radiusStart, float radiusEnd, float bulge, float strands, float twist, float strandOffset) {
     if (((bulge == 0.0) && (strandOffset == 0.0))) { return sdfSweepTubeGap(p, a, b, c, radiusStart, radiusEnd, sdfSweepParameter(p, a, b, c, radiusStart, radiusEnd)); }
     return sdfSweepSearch(p, a, b, c, radiusStart, radiusEnd, bulge, strands, twist, strandOffset);
+}
+
+precise float sdfChamberDistance(float3 q, float3 vertex, float3 root0, float3 root1, float3 root2, float3 normal0, float3 normal1, float3 normal2) {
+    precise float3 v = (q - vertex);
+    precise float face = max(dot(v, normal0), max(dot(v, normal1), dot(v, normal2)));
+    precise float along0 = dot(v, root0);
+    precise float along1 = dot(v, root1);
+    precise float along2 = dot(v, root2);
+    precise float3 across0 = (v - (root0 * along0));
+    precise float edge0 = (((dot(across0, root1) >= 0.0) && (dot(across0, root2) >= 0.0)) ? length(across0) : face);
+    precise float3 across1 = (v - (root1 * along1));
+    precise float edge1 = (((dot(across1, root2) >= 0.0) && (dot(across1, root0) >= 0.0)) ? length(across1) : face);
+    precise float3 across2 = (v - (root2 * along2));
+    precise float edge2 = (((dot(across2, root0) >= 0.0) && (dot(across2, root1) >= 0.0)) ? length(across2) : face);
+    precise float apex = ((((along0 >= 0.0) && (along1 >= 0.0)) && (along2 >= 0.0)) ? length(v) : face);
+    return max(max(face, apex), max(edge0, max(edge1, edge2)));
+}
+
+precise float3 sdfOctahedralFold(float3 p) {
+    precise float3 q = abs(p);
+    precise float low = min(q.x, q.y);
+    precise float high = max(q.x, q.y);
+    return float3(max(high, q.z), max(low, min(high, q.z)), min(low, q.z));
+}
+
+precise float3 sdfTetrahedralFold(float3 p) {
+    precise float3 sorted = sdfOctahedralFold(p);
+    precise float parity = (((p.x < 0.0) ? (-1.0) : 1.0) * (((p.y < 0.0) ? (-1.0) : 1.0) * ((p.z < 0.0) ? (-1.0) : 1.0)));
+    return float3(sorted.x, sorted.y, (sorted.z * parity));
+}
+
+precise float3 sdfIcosahedralFold(float3 p) {
+    precise float3 q0 = abs(p);
+    precise float3 q1 = (q0 - (float3(-0.5, -0.8090169943749475, 0.3090169943749474) * (2.0 * min(dot(q0, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    precise float3 a2 = float3(abs(q1.x), abs(q1.y), q1.z);
+    precise float3 q2 = (a2 - (float3(-0.5, -0.8090169943749475, 0.3090169943749474) * (2.0 * min(dot(a2, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    precise float3 a3 = float3(abs(q2.x), abs(q2.y), q2.z);
+    precise float3 q3 = (a3 - (float3(-0.5, -0.8090169943749475, 0.3090169943749474) * (2.0 * min(dot(a3, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    return q3;
+}
+
+precise float sdfPolyhedron(float3 p, float vertexX, float vertexY, float vertexZ, float group, float rounding) {
+    precise float3 vertex = float3(vertexX, vertexY, vertexZ);
+    if ((group < 3.5)) { return (sdfChamberDistance(sdfTetrahedralFold(p), vertex, float3(0.7071067811865476, -0.7071067811865476, 0.0), float3(0.0, 0.7071067811865476, -0.7071067811865476), float3(0.0, 0.7071067811865476, 0.7071067811865476), float3(1.0, 0.0, 0.0), float3(0.5773502691896257, 0.5773502691896257, -0.5773502691896257), float3(0.5773502691896257, 0.5773502691896257, 0.5773502691896257)) - rounding); }
+    if ((group < 4.5)) { return (sdfChamberDistance(sdfOctahedralFold(p), vertex, float3(0.7071067811865476, -0.7071067811865476, 0.0), float3(0.0, 0.7071067811865476, -0.7071067811865476), float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.7071067811865476, 0.7071067811865476, 0.0), float3(0.5773502691896257, 0.5773502691896257, 0.5773502691896257)) - rounding); }
+    return (sdfChamberDistance(sdfIcosahedralFold(p), vertex, float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(-0.5, -0.8090169943749475, 0.3090169943749474), float3(0.5257311121191336, 0.0, 0.8506508083520399), float3(0.0, 0.35682208977308993, 0.9341723589627157), float3(0.0, 0.0, 1.0)) - rounding);
 }

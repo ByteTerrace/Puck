@@ -1474,11 +1474,10 @@ public static partial class CreationCanonicalizer {
                                 Path: $"{opPath}.axis"
                             ));
                         }
-                        // The render fold bakes the sector count into the program as a float, and past 2^24 the
-                        // shader reads back a different count than the host claims.
-                        if (polar.Count > SdfProgramBuilder.MaxExactFloatSectorCount) {
+                        // The polar fold's reflections reach the dihedral groups up to this many sectors.
+                        if (polar.Count > SdfProgramBuilder.MaxPolarSectors) {
                             errors.Add(item: new(
-                                Message: $"count {polar.Count} exceeds the {SdfProgramBuilder.MaxExactFloatSectorCount} sectors the packed program represents exactly.",
+                                Message: $"count {polar.Count} exceeds the {SdfProgramBuilder.MaxPolarSectors} sectors the polar fold reaches.",
                                 Path: $"{opPath}.count"
                             ));
                         }
@@ -2173,7 +2172,7 @@ public static partial class CreationCanonicalizer {
                 Axis: (Enum.IsDefined(value: (polar.Axis ?? SdfAxis.Y))
                 ? (polar.Axis ?? SdfAxis.Y)
                 : SdfAxis.Y),
-                Count: Math.Clamp(value: polar.Count, min: 1, max: SdfProgramBuilder.MaxExactFloatSectorCount),
+                Count: Math.Clamp(value: polar.Count, min: 1, max: SdfProgramBuilder.MaxPolarSectors),
                 MaterialStride: Math.Max(val1: (polar.MaterialStride ?? 0), val2: 0),
                 Mirror: (polar.Mirror ?? false),
                 Origin: NormalizeOptionalOrigin(value: polar.Origin)

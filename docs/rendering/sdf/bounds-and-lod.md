@@ -109,7 +109,7 @@ Deterministic analytic physics expands bounded domain folds into finite sets of 
 | `Wallpaper` | Refused | Parity-keyed wallpaper folds have no rigid-copy expansion here. |
 | `LogSphere` | Refused | Scaled shells have no rigid-copy expansion. |
 
-Document validation enforces the upstream limits expansion cannot infer on its own: repeat endpoints must stay inside `SdfRepeatRange.OpenEnd` (`1,000,000`), and polar sector counts may not exceed `SdfProgramBuilder.MaxExactFloatSectorCount` ($2^{24} = 16{,}777{,}216$), the largest integer exact in 32-bit floating point.
+Document validation enforces the upstream limits expansion cannot infer on its own: repeat endpoints must stay inside `SdfRepeatRange.OpenEnd` (`1,000,000`), and polar sector counts may not exceed `SdfProgramBuilder.MaxPolarSectors` ($2^{10} = 1024$), the dihedral groups the polar fold's unrolled reflections reach.
 
 ### Sampled carve regions
 

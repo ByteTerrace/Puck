@@ -117,7 +117,7 @@ public sealed partial class SdfProgram {
 
                     var count = instruction.Data0.Z;
 
-                    audit.Require(condition: ((count >= 1f) && (count <= SdfProgramBuilder.MaxExactFloatSectorCount) && (count == MathF.Floor(x: count))), lane: SdfOperandLanes.Data0Z, requirement: $"a sector count is a whole number in [1, {SdfProgramBuilder.MaxExactFloatSectorCount}]");
+                    audit.Require(condition: ((count >= 1f) && (count <= SdfProgramBuilder.MaxPolarSectors) && (count == MathF.Floor(x: count))), lane: SdfOperandLanes.Data0Z, requirement: $"a sector count is a whole number in [1, {SdfProgramBuilder.MaxPolarSectors}]");
 
                     var (angle, inverseAngle, inverseCount) = SdfDerivedLanes.PolarSectors(sectors: ((int)count));
 
@@ -402,6 +402,17 @@ public sealed partial class SdfProgram {
                 audit.MarkDerived(lanes: (SdfOperandLanes.Data0Y | SdfOperandLanes.Data0Z));
                 audit.Zero(lanes: (SdfOperandLanes.Data1Z | SdfOperandLanes.Data1W));
                 break;
+            case SdfShapeAdmissionAction.Polyhedron: {
+                    var group = instruction.Data1.Y;
+                    var vertex = new Vector3(x: instruction.Data0.Y, y: instruction.Data0.Z, z: instruction.Data0.W);
+
+                    audit.Require(condition: ((group == MathF.Floor(x: group)) && Enum.IsDefined(value: ((SdfReflectionGroup)((int)group)))), lane: SdfOperandLanes.Data1Y, requirement: "it names the fold's reflection group, a defined SdfReflectionGroup");
+                    audit.Require(condition: (float.IsFinite(f: vertex.LengthSquared()) && SdfPolyhedra.InChamber(group: ((SdfReflectionGroup)((int)group)), point: vertex, tolerance: (vertex.Length() * 1e-5f))), lane: SdfOperandLanes.Data0Y, requirement: "the polyhedron's vertex (Data0.yzw) lies in its group's chamber");
+                    audit.AtLeast(lanes: SdfOperandLanes.Data1W, minimum: 0f);
+                    audit.Derived(lane: SdfOperandLanes.Data0X, expected: SdfDerivedLanes.PolyhedronReach(vertex: vertex, rounding: instruction.Data1.W), derivation: "bounding radius");
+                    audit.Zero(lanes: SdfOperandLanes.Data1Z);
+                    break;
+                }
             case SdfShapeAdmissionAction.Unknown:
                 throw new ArgumentException(message: $"Instruction {audit.Index} is a {shape} shape, which has no row in the program's lane contract.", paramName: audit.ParamName);
             default:
@@ -448,12 +459,13 @@ public sealed partial class SdfProgram {
             _ = components.MoveNext();
             Derived(derivation: derivation, expected: expected.Z, lane: components.Current);
         }
-        // A star's or regular polygon's half-sector π/n, for a whole n of at least the minimum; returns n.
+        // A star's or regular polygon's half-sector π/n, for a whole n of at least the minimum and at most the fold's
+        // reach; returns n.
         public int HalfSector(SdfOperandLanes lane, int minimumSides) {
             var value = Float(lane: lane);
             var sides = ((value > 0f) ? MathF.Round(x: (MathF.PI / value)) : 0f);
 
-            Require(condition: ((sides >= minimumSides) && (sides <= int.MaxValue)), lane: lane, requirement: $"a half-sector angle is π/n for a whole n of at least {minimumSides}");
+            Require(condition: ((sides >= minimumSides) && (sides <= SdfProgramBuilder.MaxPolygonSides)), lane: lane, requirement: $"a half-sector angle is π/n for a whole n in [{minimumSides}, {SdfProgramBuilder.MaxPolygonSides}]");
             Derived(derivation: "half-sector angle", expected: SdfDerivedLanes.HalfSector(sides: ((int)sides)), lane: lane);
 
             return ((int)sides);
