@@ -33,7 +33,7 @@ namespace Puck.Hosting.Jobs;
 /// channels (<see cref="Submit{TJob}"/>), and the frame loop caps how many workers it takes while the frame thread works
 /// (<see cref="BeginFrameWork"/>). At shutdown the host settles it (<see cref="Settle()"/>) before it disposes what the
 /// jobs' results reach.</para></remarks>
-public sealed partial class JobPool : IDisposable, IForkPool {
+public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
     /// <summary>The dependency of a pending fork.</summary>
     public static readonly WaitReason JoinWait = new("jobs", "fork partitions");
     private static readonly WaitReason IdleWait = new("jobs", "ready partitions");
@@ -93,6 +93,10 @@ public sealed partial class JobPool : IDisposable, IForkPool {
             m_slots[index] = new ForkSlot?[ForksPerClass];
             m_owners[index] = [];
         }
+        m_shared = [
+            CreateOwner(jobClass: JobClass.Bake, name: "shared bake"),
+            CreateOwner(jobClass: JobClass.Lighting, name: "shared lighting"),
+        ];
         m_threads = new Thread[Math.Max(val1: 1, val2: (workers.Count - 1))];
         m_workerHeld = new long[m_threads.Length];
         m_records[0].Cap = m_threads.Length;
@@ -104,6 +108,14 @@ public sealed partial class JobPool : IDisposable, IForkPool {
         }
     }
 
+    private static readonly Lazy<JobPool> OfflinePool = new(valueFactory: static () => new JobPool(workers: new JobWorkers(requested: 0)), mode: LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>Gets the pool of work whose host composed none: a tool's, a law's, a harness's. It is the engine's own
+    /// pool, sized from the machine (<see cref="JobWorkers.MachineWorkers"/>), made the first time it is asked for and kept
+    /// for the process's life; its workers are background threads that wait on the pool's semaphore while it is idle, so
+    /// the process ends whatever they hold. A host that composes a pool hands it to what it runs, and a process that
+    /// composes one never makes this one.</summary>
+    public static JobPool Offline => OfflinePool.Value;
     /// <summary>Gets the worker-count setting the pool was sized from.</summary>
     public JobWorkers Workers { get; }
     /// <summary>Gets the worker threads: the most workers background work can hold at once.</summary>
