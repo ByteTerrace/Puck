@@ -4321,10 +4321,22 @@ public sealed partial class SdfMeshPathBake {
     // its coarse lattice.
     // A group whose final lattice found an equal rung stored (TakesEqualRung) loads that rung's entry instead, and bakes
     // its own final lattice when the read misses.
+    // The load is resumable work (SdfMeshLibrary.Load: the entry's read and decode), run from resume points across the
+    // stage's units (Advance); a load another group's shares the read of waits for its turn in later units.
     private void Load(Group group) {
         var equal = group.LoadsRung;
-        var loaded = Library.TryLoad(declined: out var declined, form: (group.Dynamic ? group.Form : null), geometry: (equal ?? (group.LoadsForm ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed)), identity: group.Identity, materials: group.MaterialOrder, mesh: out var mesh, refusal: out var refusal);
+        var load = Library.BeginLoad(form: (group.Dynamic ? group.Form : null), geometry: (equal ?? (group.LoadsForm ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed)), identity: group.Identity, materials: group.MaterialOrder);
 
+        Advance(dropped: load.Dispose, work: load, then: () => {
+            var (loaded, declined, mesh, refusal) = (load.Found, load.Declined, load.Mesh, load.Refusal);
+
+            load.Dispose();
+            Loaded(declined: declined, equal: equal, group: group, loaded: loaded, mesh: mesh, refusal: refusal);
+        });
+    }
+    // Ends a group's load once its read has ended: retries a declined read, falls back to the form, a checkpoint or the
+    // bake, or publishes the loaded mesh.
+    private void Loaded(Group group, SdfMeshGeometry? equal, bool loaded, bool declined, SdfMesh? mesh, string? refusal) {
         // A bake never bakes what the store holds because the account had no room to read it at once (a worker never
         // waits for room, MemoryAccount.NeverWaitOnThisThread), since the bake would need more room than the read.
         // Retry the load with backoff while the group remains wanted.
