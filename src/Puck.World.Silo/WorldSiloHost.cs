@@ -90,6 +90,9 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
 
     private readonly WorldAuthorityCheckpointCadenceCounter m_cadence = new();
     private bool m_hasCadenceRequests;
+    // The row the cadence captured last; the next master step captures the first ready row after it in ordinal name
+    // order (CaptureRowsArmedByCadence).
+    private string m_cadenceCursor = string.Empty;
 
     private readonly WorldSiloDefinition m_definition;
     private readonly WorldMachineCatalog m_machineCatalog;

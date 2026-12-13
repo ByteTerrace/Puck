@@ -272,7 +272,7 @@ activation's fence and requires recovery.
   `WorldSiloHost.MasterRateHz` (the fastest active, unpaused, nonzero-rate
   row; 0 while nothing is active). `Step` drains the activation mailbox,
   drains pending transfers, steps every admitted row, then notes the master
-  step toward the checkpoint cadence.
+  step toward the checkpoint cadence and captures at most one armed row.
 - `WorldSiloActivations : BackgroundService`—activates every `pinned` row
   from `ExecuteAsync` (never `StartAsync`, which would deadlock waiting on a
   tick thread the headless host has not spawned yet). It waits for application startup, then requires each pinned world to activate and checkpoint; a refusal stops the host with a failing exit code.
@@ -372,7 +372,14 @@ restore. The segmented journal uses a new authority root format. The first
 release using it needs a fresh development authority store.
 
 A cadence request stays pending per row until that row's upload
-succeeds. Other rows can checkpoint on schedule while a row is deferred. A failed
+succeeds. The cadence captures at most one row a master step, after every row
+has stepped: the first ready row in ordinal name order after the row it captured
+last (`WorldSiloHost.CaptureRowsArmedByCadence`), so an armed cadence spreads its
+rows over as many master steps as it has rows to capture. A capture holds the
+row's authority gate only for its cut: the image, the host's slice of the row,
+the journal batch's flush and the coverage read the checkpoint is published
+against. The image is a detached copy, encoded on the thread pool and awaited by
+the upload. Other rows can checkpoint on schedule while a row is deferred. A failed
 capture or upload retries with exponential backoff on engine time, from one second
 to 64, and a row that has neither stepped nor journaled since the failed capture
 uploads the same bytes again instead of capturing and encoding a new image. A

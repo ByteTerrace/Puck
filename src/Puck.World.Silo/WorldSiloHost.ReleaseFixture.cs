@@ -79,13 +79,20 @@ public sealed partial class WorldSiloHost {
                         throw new InvalidOperationException(message: "fixture export found an unavailable managed row");
                     }
                     if (!TryCaptureRow(
-                        capture: out var capture,
+                        image: out var image,
                         outcome: out var reason,
                         row: row
                     )) {
                         throw new InvalidOperationException(message: $"fixture capture refused for '{declared.World}': {reason}");
                     }
-                    var (bytes, tick) = (capture!.Encoded, capture.Tick);
+                    byte[] bytes;
+
+                    try {
+                        bytes = WorldAuthorityCheckpointCodec.Encode(checkpoint: image!.Checkpoint);
+                    } catch (InvalidDataException error) {
+                        throw new InvalidOperationException(message: $"fixture capture refused for '{declared.World}': {error.Message}", innerException: error);
+                    }
+                    var tick = image.Tick;
                     if (ClosedGroupRewind) {
                         if (!WorldAuthorityCheckpointCodec.TryDecode(
                             bytes: bytes,

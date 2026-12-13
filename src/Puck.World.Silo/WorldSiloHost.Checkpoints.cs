@@ -12,10 +12,13 @@ public sealed partial class WorldSiloHost {
     // Landed checkpoints in a row whose retention failed before persistence health names the failure.
     private const int RetentionFailureLimit = 3;
 
-    // One captured image and what it covers: the row tick it reflects, the journal entries (and their bytes) this
-    // activation had admitted when it was taken, and the journal sequence its publication covers once the
-    // preceding queue settles.
-    private sealed record RowCapture(byte[] Encoded, ulong Tick, long Admitted, long AdmittedBytes, Task<long> Coverage);
+    // One row's consistent cut, taken under its authority gate: the image, the row tick it reflects, the journal
+    // entries (and their bytes) this activation had admitted when it was taken, and the journal sequence its
+    // publication covers once the preceding queue settles. The image is a detached copy, so it is encoded after the
+    // gate is released.
+    private sealed record RowImage(WorldAuthorityCheckpoint Checkpoint, ulong Tick, long Admitted, long AdmittedBytes, Task<long> Coverage);
+    // One queued capture: its bytes, encoded off the tick thread from the cut's image, and what the cut covers.
+    private sealed record RowCapture(Task<byte[]> Encoded, ulong Tick, long Admitted, long AdmittedBytes, Task<long> Coverage);
 
     /// <summary>Waits for the latest checkpoint upload queued for each active row at the next mailbox boundary.
     /// This includes cadence uploads and does not capture another image. Later captures belong to a later wait.</summary>
@@ -82,6 +85,10 @@ public sealed partial class WorldSiloHost {
             }
         }
     }
+    // Runs once per master step, after every row has stepped and been collected, so no row's tick is in flight. Every
+    // requested row's landed upload is settled here, but at most one row is captured: the first row that can be, in
+    // ordinal name order after the row the cadence captured last, wrapping. An armed cadence therefore captures its
+    // rows over as many master steps as there are rows to capture, and no master step pays for every row's image.
     private void CaptureRowsArmedByCadence() {
         if (m_cadence.IsArmed) {
             foreach (var bookkeeping in m_rows.Values) {
@@ -93,6 +100,11 @@ public sealed partial class WorldSiloHost {
         }
         if (!m_hasCadenceRequests) { return; }
         m_hasCadenceRequests = false;
+
+        // The row this step captures: the first ready one after the cursor, else the first ready one at all.
+        (string Name, RowBookkeeping Bookkeeping, WorldInstance Row)? next = null;
+        (string Name, RowBookkeeping Bookkeeping, WorldInstance Row)? first = null;
+
         foreach (var (name, bookkeeping) in m_rows) {
             if (!bookkeeping.CadenceRequested) { continue; }
             if (bookkeeping.CadenceUpload is { } upload) {
@@ -133,21 +145,29 @@ public sealed partial class WorldSiloHost {
             ) {
                 continue;
             }
-            if (!TryQueueCheckpoint(
-                cancellationToken: CancellationToken.None,
-                identity: bookkeeping.Identity,
-                outcome: out var outcome,
-                reuseUnchanged: true,
-                row: row,
-                upload: out _
-            )) {
-                if (!bookkeeping.CadenceDeferred) {
-                    bookkeeping.CheckpointDeferredCount++;
-                    bookkeeping.CadenceDeferred = true;
-                }
-                bookkeeping.LastCheckpointOutcome = outcome;
-                DeferCadence(bookkeeping: bookkeeping);
+            if ((string.CompareOrdinal(strA: name, strB: m_cadenceCursor) > 0) && ((next is not { } after) || (string.CompareOrdinal(strA: name, strB: after.Name) < 0))) {
+                next = (name, bookkeeping, row);
             }
+            if ((first is not { } lowest) || (string.CompareOrdinal(strA: name, strB: lowest.Name) < 0)) {
+                first = (name, bookkeeping, row);
+            }
+        }
+        if ((next ?? first) is not { } chosen) { return; }
+        m_cadenceCursor = chosen.Name;
+        if (!TryQueueCheckpoint(
+            cancellationToken: CancellationToken.None,
+            identity: chosen.Bookkeeping.Identity,
+            outcome: out var outcome,
+            reuseUnchanged: true,
+            row: chosen.Row,
+            upload: out _
+        )) {
+            if (!chosen.Bookkeeping.CadenceDeferred) {
+                chosen.Bookkeeping.CheckpointDeferredCount++;
+                chosen.Bookkeeping.CadenceDeferred = true;
+            }
+            chosen.Bookkeeping.LastCheckpointOutcome = outcome;
+            DeferCadence(bookkeeping: chosen.Bookkeeping);
         }
     }
     private static void CompleteCadence(RowBookkeeping bookkeeping) {
@@ -176,81 +196,90 @@ public sealed partial class WorldSiloHost {
         WorldAuthorityStoreOutcomeKind.PreconditionFailed or
         WorldAuthorityStoreOutcomeKind.OperationConflict;
 
-    // Capture and queue together: a socket worker cannot publish a crossing between the image and its upload.
-    // The worker receives only captured data and never needs the authority gate held by a waiting crossing.
-    // With reuseUnchanged, a row that has neither stepped nor journaled since its last queued capture uploads that
-    // capture's bytes again instead of capturing and encoding a new image.
+    // Runs on the tick thread at a master boundary (the activation mailbox or the master step), where no row's tick is
+    // in flight. Only the cut holds the row's authority gate (TryCaptureRow); the image is encoded on the thread pool
+    // and the upload joins the publication queue after the gate is released. A journal batch or crossing record queued
+    // between the cut and the upload lands first and stays in the tail the checkpoint does not cover: the cut's
+    // coverage read was queued inside the gate, and the store keeps every entry past it.
+    // With reuseUnchanged, a row that has neither stepped nor journaled since its last queued capture is quiescent: its
+    // capture's bytes are uploaded again, and nothing is captured, encoded or held under the gate.
     private bool TryQueueCheckpoint(WorldInstance row, WorldAuthorityIdentity identity, CancellationToken cancellationToken,
         out Task<WorldAuthorityStoreOutcome>? upload, out string outcome, bool reuseUnchanged = false) {
-        lock (row.Server.AuthorityGate) {
-            var bookkeeping = m_rows[row.Name];
-            RowCapture? capture;
+        var bookkeeping = m_rows[row.Name];
+        RowCapture capture;
 
-            if (
-                reuseUnchanged &&
-                (bookkeeping.QueuedCapture is { } queued) &&
-                queued.Coverage.IsCompletedSuccessfully &&
-                (queued.Tick == row.CompletedTicks) &&
-                (queued.Admitted == Volatile.Read(location: ref bookkeeping.JournalAdmitted))
-            ) {
-                capture = queued;
-                outcome = "ok";
-            } else if (!TryCaptureRow(
-                capture: out capture,
-                outcome: out outcome,
-                row: row
-            )) {
-                upload = null;
-                return false;
-            }
-            upload = QueueCheckpoint(
-                bookkeeping: bookkeeping,
-                cancellationToken: cancellationToken,
-                capture: capture!,
-                identity: identity,
-                worldId: row.Name
+        if (
+            reuseUnchanged &&
+            (bookkeeping.QueuedCapture is { } queued) &&
+            queued.Coverage.IsCompletedSuccessfully &&
+            !queued.Encoded.IsFaulted &&
+            !queued.Encoded.IsCanceled &&
+            (queued.Tick == row.CompletedTicks) &&
+            (queued.Admitted == Volatile.Read(location: ref bookkeeping.JournalAdmitted))
+        ) {
+            capture = queued;
+        } else if (TryCaptureRow(
+            image: out var image,
+            outcome: out outcome,
+            row: row
+        )) {
+            var checkpoint = image!.Checkpoint;
+
+            capture = new RowCapture(
+                Admitted: image.Admitted,
+                AdmittedBytes: image.AdmittedBytes,
+                Coverage: image.Coverage,
+                Encoded: Task.Run(function: () => WorldAuthorityCheckpointCodec.Encode(checkpoint: checkpoint)),
+                Tick: image.Tick
             );
-            return true;
+        } else {
+            upload = null;
+            return false;
         }
+        outcome = "ok";
+        upload = QueueCheckpoint(
+            bookkeeping: bookkeeping,
+            cancellationToken: cancellationToken,
+            capture: capture,
+            identity: identity,
+            worldId: row.Name
+        );
+        return true;
     }
-    // The journal boundary joins the row's publication queue inside the capture's authority critical section, so the
-    // checkpoint covers exactly the publications its image reflects. Upload callers retain the gate through queueing;
-    // raw fixture captures retain this boundary without uploading another checkpoint.
-    private bool TryCaptureRow(WorldInstance row, out RowCapture? capture, out string outcome) {
+    // The cut: the row's image, its host slice, and its journal boundary, taken in one hold of the row's authority
+    // gate. The gate is what keeps the cut consistent against the threads that still reach the authority outside the
+    // row's own step and its mailbox: a federated intent stream publishes its batches on its socket worker, and an
+    // extension runtime admits and contributes on its own thread, each inside ExecuteAuthorityOperation; and the
+    // journal's batch and admission counts are written under it. The batch flushes and the coverage read joins the
+    // row's publication queue inside the hold, so the checkpoint covers exactly the publications its image reflects.
+    // The caller stands at a master boundary, so the row's own tick never contends for the gate, and the hold ends
+    // before the image is encoded. Fixture captures take the same cut and encode it themselves.
+    private bool TryCaptureRow(WorldInstance row, out RowImage? image, out string outcome) {
         lock (row.Server.AuthorityGate) {
             if (!row.Server.TryCaptureCheckpoint(
                 checkpoint: out var checkpoint,
                 hostRow: Instances.CaptureRow(row: row),
                 reason: out var reason
             )) {
-                capture = null;
+                image = null;
                 outcome = reason;
-                return false;
-            }
-            byte[] encoded;
-
-            try {
-                encoded = WorldAuthorityCheckpointCodec.Encode(checkpoint!);
-            } catch (InvalidDataException error) {
-                capture = null;
-                outcome = error.Message;
                 return false;
             }
             var bookkeeping = m_rows[row.Name];
 
             FlushJournal(bookkeeping);
-            capture = new(
+            image = new(
                 Admitted: Volatile.Read(location: ref bookkeeping.JournalAdmitted),
                 AdmittedBytes: Volatile.Read(location: ref bookkeeping.JournalAdmittedBytes),
+                Checkpoint: checkpoint!,
                 Coverage: bookkeeping.Publications.After(operation: static published => Task.FromResult(result: published.JournalSequence)),
-                Encoded: encoded,
                 Tick: row.CompletedTicks
             );
         }
         outcome = "ok";
         return true;
     }
-    // Called under the row's authority gate, so the upload joins the publication queue right behind its capture.
+    // Runs on the tick thread: the upload joins the row's publication queue, and the row's bookkeeping names it.
     private Task<WorldAuthorityStoreOutcome> QueueCheckpoint(RowCapture capture, WorldAuthorityIdentity identity, string worldId,
         RowBookkeeping bookkeeping, CancellationToken cancellationToken) {
         var queued = UploadCheckpointAsync(
@@ -273,9 +302,10 @@ public sealed partial class WorldSiloHost {
         WorldAuthorityStoreOutcome outcome;
 
         try {
+            // An image the codec refuses fails this write by name, as any other write that throws does.
             outcome = await bookkeeping.Publications.Enqueue(cancellationToken: cancellationToken, write: async fence => await m_store.WriteCheckpointAsync(
                 cancellationToken: cancellationToken,
-                encoded: capture.Encoded,
+                encoded: await capture.Encoded.ConfigureAwait(continueOnCapturedContext: false),
                 identity: identity,
                 tick: capture.Tick,
                 fence: fence,
