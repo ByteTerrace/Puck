@@ -1010,23 +1010,32 @@ public sealed partial class WorldBody {
     }
     /// <summary>Attempts to admit an ordinary authority step after both geometric continuation and continuum-time
     /// ownership have settled. A refused step performs no input, action, timer, gravity, or movement work.</summary>
-    public bool TryBeginOrdinaryAdvance(ulong stepStartEngineTick) {
+    /// <param name="stepStartEngineTick">The engine-time boundary at which the authority step begins.</param>
+    /// <param name="stepEngineTicks">The engine ticks the authority step spans: with <paramref name="stepStartEngineTick"/>,
+    /// the step clock the body's deadlines are read against (zero leaves the clock unknown, and no deadline moves).</param>
+    public bool TryBeginOrdinaryAdvance(ulong stepStartEngineTick, ulong stepEngineTicks = 0UL) {
         if (
             (Program.PendingContinuum is not null) ||
             ((Clocks.ContinuumConsumedThroughEngineTick is { } consumedThrough) && (stepStartEngineTick < consumedThrough))
         ) {
-            ClocksEdit.OrdinaryAdvanceAdmitted = false;
+            if (Clocks.OrdinaryAdvanceAdmitted) { ClocksEdit.OrdinaryAdvanceAdmitted = false; }
+            m_stepClockKnown = false;
             return false;
         }
 
-        ClocksEdit.ContinuumConsumedThroughEngineTick = null;
-        ClocksEdit.OrdinaryAdvanceAdmitted = true;
+        // Written only on change: an admitted body that stays admitted tick after tick writes nothing here.
+        if (Clocks.ContinuumConsumedThroughEngineTick is not null) { ClocksEdit.ContinuumConsumedThroughEngineTick = null; }
+        if (!Clocks.OrdinaryAdvanceAdmitted) { ClocksEdit.OrdinaryAdvanceAdmitted = true; }
+        BeginStepClock(startEngineTick: stepStartEngineTick, engineTicks: stepEngineTicks);
         return true;
     }
 
     /// <summary>Marks this body as deliberately deferred by its authored autonomous cadence. Late population passes
     /// must not mistake a prior tick's admission latch for an advance on this tick.</summary>
-    internal void DeferOrdinaryAdvance() => ClocksEdit.OrdinaryAdvanceAdmitted = false;
+    internal void DeferOrdinaryAdvance() {
+        if (Clocks.OrdinaryAdvanceAdmitted) { ClocksEdit.OrdinaryAdvanceAdmitted = false; }
+        m_stepClockKnown = false;
+    }
 
     /// <summary>Gets whether externally staged work must be consumed on this authority tick rather than waiting for
     /// an autonomous motion cadence. A live submitted image, transferred held image, or command-side channel press

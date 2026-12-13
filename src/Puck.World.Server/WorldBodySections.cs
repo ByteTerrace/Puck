@@ -205,8 +205,14 @@ public partial struct BodyClocksSection : IContinuationSection<BodyClocksSection
     [WireSent] public FixedVector3? IdleSleepGravity;
     /// <summary>The simulation tick the body fell asleep at, or 0 while awake.</summary>
     [WireSent] public ulong AsleepSinceTick;
-    /// <summary>The idle engine ticks accumulated toward the sleep floor.</summary>
-    [WireSent] public ulong SleepIdleTicks;
+    /// <summary>The body's local idle engine ticks accrued toward the sleep floor before the current idle span: what a
+    /// change of the body's local time rate carried forward.</summary>
+    [WireSent] public ulong SleepIdleBaseTicks;
+    /// <summary>One plus the engine tick the current idle span began at, or 0 while the body is not idle. The idle
+    /// time is read, never counted: the base plus the span's engine ticks at <see cref="SleepIdleRate"/>.</summary>
+    [WireSent] public ulong SleepIdleSincePlusOne;
+    /// <summary>The body's local time rate over the current idle span.</summary>
+    [WireSent] public FixedQ4816 SleepIdleRate;
     /// <summary>Zero while awake; otherwise one plus the root slot of the parked island.</summary>
     [WireSent] public int RigidSleepRootPlusOne;
     /// <summary>Whether the body's most recent step advanced under the ordinary path.</summary>
@@ -237,7 +243,7 @@ public partial struct BodyClocksSection : IContinuationSection<BodyClocksSection
     /// <inheritdoc/>
     public override readonly bool Equals(object? obj) => ((obj is BodyClocksSection other) && Equals(other: other));
     /// <inheritdoc/>
-    public override readonly int GetHashCode() => HashCode.Combine(Frame, AsleepSinceTick, SleepIdleTicks, RigidSleepRootPlusOne, OverlayRemainingTicks, RigidRestingHoldTicks);
+    public override readonly int GetHashCode() => HashCode.Combine(Frame, AsleepSinceTick, SleepIdleSincePlusOne, RigidSleepRootPlusOne, OverlayRemainingTicks, RigidRestingHoldTicks);
 }
 /// <summary>The time base every integrator a body section holds is bound to: the engine tick.</summary>
 internal static class BodySectionTime {

@@ -962,7 +962,7 @@ public sealed partial class WorldPopulation {
         for (var slot = 0; (slot < LocalSeatCount); slot++) {
             if (m_entries[slot] is { Active: true, Body: { } body } entry) {
                 EnsureFieldInputs(body: body, index: slot);
-                if (!body.TryBeginOrdinaryAdvance(stepStartEngineTick: stepStartEngineTick)) {
+                if (!body.TryBeginOrdinaryAdvance(stepEngineTicks: stepTicks, stepStartEngineTick: stepStartEngineTick)) {
                     continue;
                 }
                 var localTicks = body.MotionStepTicks(elapsed: stepTicks);
@@ -1194,7 +1194,7 @@ public sealed partial class WorldPopulation {
         if (player.TryDeferSleepingAdvance(contactFieldVersion: contactFieldVersion)) {
             return false;
         }
-        if (!player.TryBeginOrdinaryAdvance(stepStartEngineTick: stepStartEngineTick)) {
+        if (!player.TryBeginOrdinaryAdvance(stepEngineTicks: stepTicks, stepStartEngineTick: stepStartEngineTick)) {
             // Deferred local time from the previous authority interval cannot enter the next motion batch.
             entry.AutonomyEdit.MotionElapsedTicks = 0;
             entry.AutonomyEdit.SteeringElapsedTicks = 0;
@@ -1224,6 +1224,15 @@ public sealed partial class WorldPopulation {
             ? kit.AutonomousSteeringTicks
             : 0UL
         );
+        // A body at the full rate, bound to the full rate and with no far tier to weigh, has no cadence to advance: it
+        // moves and steers every tick, and nothing of its autonomy is written (BindCadence and CadenceDue would write
+        // nothing either), so its slot is not noted for a cadence it does not keep.
+        if ((motionPeriod == 0UL) && (steeringPeriod == 0UL) && (kit.AutonomousFar is null) &&
+            (entry.Autonomy.MotionPeriodTicks == 0UL) && (entry.Autonomy.SteeringPeriodTicks == 0UL)) {
+            step = new AutonomyStep(MotionPeriod: 0UL, MotionTicks: stepTicks, Moves: true, SteeringDue: true, SteeringPeriod: 0UL, SteeringTicks: stepTicks);
+            return true;
+        }
+
         ref var autonomy = ref entry.AutonomyEdit;
         var ordinal = (index - LocalSeatCount);
 

@@ -90,7 +90,7 @@ public sealed partial class WorldBody {
         NotifyPopulationWake();
         ClocksEdit.AsleepSinceTick = 0UL;
         IdleSleepGravity = null;
-        ClocksEdit.SleepIdleTicks = 0UL;
+        ForgetIdleSpan();
         ClocksEdit.ProducerRests = false;
     }
 
@@ -174,17 +174,44 @@ public sealed partial class WorldBody {
             hadIncomingIntent ||
             moved
         ) {
-            if (Clocks.SleepIdleTicks != 0UL) { ClocksEdit.SleepIdleTicks = 0UL; }
+            ForgetIdleSpan();
 
             return;
         }
+        // The idle time is read from the span, never counted: a body that stays idle writes its clocks once, when the
+        // span begins, and again only if its local time rate changes. Without a step clock (a step the population did
+        // not admit through TryBeginOrdinaryAdvance) the span neither begins nor moves.
+        if (!m_stepClockKnown) { return; }
 
-        ClocksEdit.SleepIdleTicks += stepTicks;
+        var rate = LocalTimeRate;
 
-        if (Clocks.SleepIdleTicks >= sleepAfterTicks) {
+        if (Clocks.SleepIdleSincePlusOne == 0UL) {
+            // The span begins with this step.
+            ClocksEdit.SleepIdleSincePlusOne = (m_stepStartEngineTick + 1UL);
+            ClocksEdit.SleepIdleRate = rate;
+        } else if (Clocks.SleepIdleRate != rate) {
+            // A new rate carries what the old one accrued up to this step forward as the base, and starts a new span.
+            var accrued = (Clocks.SleepIdleBaseTicks + SpanLocalTicks(elapsed: m_stepStartEngineTick.SubtractSaturating(right: (Clocks.SleepIdleSincePlusOne - 1UL)), rate: Clocks.SleepIdleRate));
+
+            ClocksEdit.SleepIdleBaseTicks = accrued;
+            ClocksEdit.SleepIdleSincePlusOne = (m_stepStartEngineTick + 1UL);
+            ClocksEdit.SleepIdleRate = rate;
+        }
+
+        var idle = (Clocks.SleepIdleBaseTicks + SpanLocalTicks(elapsed: m_stepEndEngineTick.SubtractSaturating(right: (Clocks.SleepIdleSincePlusOne - 1UL)), rate: rate));
+
+        if (idle >= sleepAfterTicks) {
             ClocksEdit.AsleepSinceTick = tick;
             IdleSleepGravity = SolvedGravity;
             NotifyPopulationFactChanged();
+        }
+    }
+    // Ends the idle span: the body moved or was woken.
+    private void ForgetIdleSpan() {
+        if ((Clocks.SleepIdleSincePlusOne != 0UL) || (Clocks.SleepIdleBaseTicks != 0UL)) {
+            ClocksEdit.SleepIdleSincePlusOne = 0UL;
+            ClocksEdit.SleepIdleBaseTicks = 0UL;
+            ClocksEdit.SleepIdleRate = FixedQ4816.Zero;
         }
     }
 }

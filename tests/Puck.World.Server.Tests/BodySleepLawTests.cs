@@ -228,7 +228,7 @@ public sealed class BodySleepLawTests {
         var before = beforeEntry.Body.Clocks;
 
         Assert.Equal(expected: 0UL, actual: before.AsleepSinceTick);
-        Assert.True(condition: (before.SleepIdleTicks > 0UL));
+        Assert.True(condition: (before.SleepIdleSincePlusOne > 0UL));
         Assert.True(condition: beforeEntry.Tail.ContactFieldObservationCurrent);
         Assert.True(
             condition: fixture.Server.TryCaptureCheckpoint(
@@ -259,7 +259,8 @@ public sealed class BodySleepLawTests {
 
         var restoredPartial = fixture.Server.Population.Capture().Entries.Single();
 
-        Assert.Equal(expected: before.SleepIdleTicks, actual: restoredPartial.Body.Clocks.SleepIdleTicks);
+        Assert.Equal(expected: (before.SleepIdleBaseTicks, before.SleepIdleSincePlusOne, before.SleepIdleRate),
+            actual: (restoredPartial.Body.Clocks.SleepIdleBaseTicks, restoredPartial.Body.Clocks.SleepIdleSincePlusOne, restoredPartial.Body.Clocks.SleepIdleRate));
         Assert.Equal(expected: beforeEntry.Tail.ContactFieldObservationCurrent, actual: restoredPartial.Tail.ContactFieldObservationCurrent);
 
         fixture.Step();
