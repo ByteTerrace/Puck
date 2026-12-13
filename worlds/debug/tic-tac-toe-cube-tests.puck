@@ -19,7 +19,7 @@ ticTacToeComputer(size: 4, layers: 4)
 // seven of them.
 test "the cube lists its 76 lines" {
   expect {
-    count(ticTacToeLineOf0) == 76
+    count(ticTacToeLineNo) == 76
     ticTacToeThrough6[0] >= 0
   }
 }

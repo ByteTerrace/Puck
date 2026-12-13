@@ -1,0 +1,81 @@
+// Walk all opening sequences through six placements using the actual board and move rules.
+// A separate square-by-square count of adjacent runs gives the totals in the test below.
+schema: "puck.world.definition.v1"
+documentId: "reversi-tree-tests"
+
+import "../standard/games/reversi/rules"
+
+state {
+  reversiGrids(count: 1)
+  world {
+    reversiState(count: 1)
+    slot depth = 0
+    slot entering = 1
+    slot black = 0
+    slot white = 0
+    table untried capacity(7) = [0, 0, 0, 0, 0, 0, 0]
+    table blackAt capacity(7) = [0, 0, 0, 0, 0, 0, 0]
+    table whiteAt capacity(7) = [0, 0, 0, 0, 0, 0, 0]
+    table visits capacity(7) = [0, 0, 0, 0, 0, 0, 0]
+    table discs capacity(7) = [0, 0, 0, 0, 0, 0, 0]
+  }
+}
+
+// A finished child returns to its parent. No pass is possible in these first six plies.
+rule "back" {
+  when entering == 0 and depth > 0 and (depth == 6 or untried[depth] == 0)
+  mode: Level
+  depth -= 1
+  black = blackAt[depth]
+  white = whiteAt[depth]
+  transform boardCombine(row: reversiBoard0, operation: Clear)
+  transform writeSet(row: reversiBoard0, set: black, value: 1)
+  transform writeSet(row: reversiBoard0, set: white, value: 2)
+  reversiTurn[0] = 1 + depth % 2
+  reversiPositionOf0.moves = depth
+}
+
+rule "descend" {
+  when entering == 0 and depth < 6 and untried[depth]
+  mode: Level
+  reversiMoveOf0.play = trailingZeroCount(untried[depth])
+  untried[depth] = clearLowestSetBit(untried[depth])
+  depth += 1
+  entering = 1
+}
+
+reversiRules(count: 1)
+
+rule "visit" {
+  when entering == 1
+  mode: Level
+  blackAt[depth] = reversiPositionOf0.blackMask
+  whiteAt[depth] = reversiPositionOf0.whiteMask
+  untried[depth] = reversiPositionOf0.legal
+  visits[depth] += 1
+  discs[depth] += reversiPositionOf0.black
+  entering = 0
+}
+
+test "legal branches and black disc totals agree through six plies" {
+  when {
+    ticks 12500
+  }
+  expect {
+    depth == 0
+    untried[0] == 0
+    reversiPositionOf0.rejected == 0
+    visits[1] == 4
+    visits[2] == 12
+    visits[3] == 56
+    visits[4] == 244
+    visits[5] == 1396
+    visits[6] == 8200
+    discs[1] == 16
+    discs[2] == 36
+    discs[3] == 288
+    discs[4] == 956
+    discs[5] == 8552
+    discs[6] == 38476
+  }
+}

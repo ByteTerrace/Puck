@@ -26,7 +26,7 @@ grants [
 // The classic box has eight lines, the centre lying on four of them and a corner on three.
 test "the classic box lists its eight lines" {
   expect {
-    count(ticTacToeLineOf0) == 8
+    count(ticTacToeLineNo) == 8
     ticTacToeThrough3[4] >= 0
     ticTacToeThrough2[0] >= 0
     ticTacToeThrough3[0] == -1
@@ -192,5 +192,120 @@ test "a new game clears the board and the other mark starts" {
     ticTacToeMoves[0] == 0
     ticTacToeTurn[0] == 2
     sum(ticTacToeBoardOf0) == 0
+  }
+}
+
+// X's last mark completes both diagonals. A full board cannot turn that win into a draw.
+test "one last square wins twice but scores once" {
+  given {
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[1] = 2
+    ticTacToeBoardOf0[2] = 1
+    ticTacToeBoardOf0[3] = 2
+    ticTacToeBoardOf0[5] = 2
+    ticTacToeBoardOf0[6] = 1
+    ticTacToeBoardOf0[7] = 2
+    ticTacToeBoardOf0[8] = 1
+    ticTacToeMoves[0] = 8
+    ticTacToeMark[0] = 1
+    ticTacToeCell[0] = 4
+    ticTacToeRequest[0] = 1
+  }
+  when {
+    ticks 3
+    seat1: world.state.cell.set ticTacToeMark 0 2
+    seat1: world.state.cell.set ticTacToeRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    ticTacToeResult[0] == -1
+    ticTacToeMoves[0] == 9
+    ticTacToeWinner[0] == 1
+    ticTacToeXWins[0] == 1
+    ticTacToeDraws[0] == 0
+  }
+}
+
+test "a new game discards a pending move for the old board" {
+  given {
+    ticTacToeMark[0] = 2
+    ticTacToeCell[0] = 4
+    ticTacToeRequest[0] = 1
+    ticTacToeAsk[0] = 1
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    ticTacToeResult[0] == -1
+    ticTacToeApplied[0] == 1
+    ticTacToeTurn[0] == 2
+    ticTacToeMoves[0] == 0
+    sum(ticTacToeBoardOf0) == 0
+  }
+}
+
+test "hard forces an edge against opposite corners while a beginner takes a win" {
+  given {
+    ticTacToeComputer2[0] = 1
+    ticTacToeDifficulty[0] = 5
+    ticTacToeTurn[0] = 2
+    ticTacToeMoves[0] = 3
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeBoardOf0[8] = 1
+    ticTacToeComputer1[1] = 1
+    ticTacToeDifficulty[1] = 1
+    ticTacToeMoves[1] = 4
+    ticTacToeBoardOf1[0] = 1
+    ticTacToeBoardOf1[1] = 1
+    ticTacToeBoardOf1[3] = 2
+    ticTacToeBoardOf1[4] = 2
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    (ticTacToeCell[0] % 2) == 1
+    ticTacToeMoves[0] == 4
+    ticTacToeWinner[1] == 1
+    ticTacToeBoardOf1[2] == 1
+  }
+}
+
+test "two hard players draw" {
+  given {
+    ticTacToeDifficulty[0] = 5
+    ticTacToeComputer1[0] = 1
+    ticTacToeComputer2[0] = 1
+  }
+  when {
+    ticks 12
+  }
+  expect {
+    ticTacToeWinner[0] == 3
+    ticTacToeMoves[0] == 9
+    ticTacToeDraws[0] == 1
+  }
+}
+
+// O X O / X . . / . . . — the centre threatens both 5 and 7.
+test "advanced builds two threats with one mark" {
+  given {
+    ticTacToeComputer1[0] = 1
+    ticTacToeDifficulty[0] = 4
+    ticTacToeMoves[0] = 4
+    ticTacToeBoardOf0[0] = 2
+    ticTacToeBoardOf0[1] = 1
+    ticTacToeBoardOf0[2] = 2
+    ticTacToeBoardOf0[3] = 1
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    ticTacToeBoardOf0[4] == 1
+    ticTacToeWinner[0] == 0
+    ticTacToeTurn[0] == 2
   }
 }

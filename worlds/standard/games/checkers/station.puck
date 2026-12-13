@@ -3,7 +3,7 @@
 // (rules.puck) by the station's holodeck pool (../../holodeck.puck) and released when the station shows another game.
 // A king is two men stacked, as the game is played on a real board: each man has a crown, a second disc of its own that
 // stands on it while it is a king. The rules pose every body; nothing is judged from where a body settles. Side 1 plays
-// from the near chair in cream and side 2 from the far chair in red; the computer plays a side whose chair stands empty.
+// from the near chair in red and side 2 from the far chair in white; the computer plays a side whose chair stands empty.
 // A module library: what the world holds per station (its board's creation and placement and its pool of men), what it
 // holds for every station, and the rules, which sweep the stations (`$member` a station's place in the world's list) as
 // the game's own rules sweep their tables, station i playing table i.
@@ -57,8 +57,8 @@ let checkersStationLook = {
   picked: gameStationLook.picked
   last: gameStationLook.last
   men [
-    { body: "#EFE3C8", rim: "#C9B79A", groove: "#B39B78" }
     { body: "#C24A3A", rim: "#8E2F24", groove: "#7A271E" }
+    { body: "#EFE3C8", rim: "#C9B79A", groove: "#B39B78" }
   ]
   crown: "#FFC46A"
 }
@@ -66,13 +66,15 @@ let checkersStationLook = {
 let checkersStationRings = { rest: 0, cursor: 1, rival: 2, picked: 3, last: 4 }
 function checkersStationRingInks(look) = [look.rest, look.cursor, look.rival, look.picked, look.last]
 let checkersStationLineTexts = [
-  "CREAM TO MOVE"
   "RED TO MOVE"
-  "CREAM MUST JUMP AGAIN"
+  "WHITE TO MOVE"
   "RED MUST JUMP AGAIN"
-  "CREAM WINS  -  PICK FOR A NEW GAME"
+  "WHITE MUST JUMP AGAIN"
   "RED WINS  -  PICK FOR A NEW GAME"
+  "WHITE WINS  -  PICK FOR A NEW GAME"
   "A DRAW  -  PICK FOR A NEW GAME"
+  "RED MUST JUMP"
+  "WHITE MUST JUMP"
 ]
 
 // A row's paints on station `index`'s board: each square's fill, and each dark square's ring.
@@ -96,7 +98,7 @@ function checkersStationRowPaints(index, row, look) = concat(
     ) with { inks: checkersStationRingInks(look) }
   )
 )
-function checkersStationScore(index) = $"CREAM  {{state.checkersWins1.{index}}}        DRAWS  {{state.checkersDraws.{index}}}        RED  {{state.checkersWins2.{index}}}"
+function checkersStationScore(index) = $"RED {{state.checkersWins1.{index}}}   DRAWS {{state.checkersDraws.{index}}}   WHITE {{state.checkersWins2.{index}}}    TAP CPU {{state.checkersLevelText.{index}}}"
 
 // Station `index`'s board, `<id>-checkers`, in the station's own frame: a panel a row of squares and one a score strip,
 // all a millimetre over the glass.
@@ -323,7 +325,7 @@ template checkersStationBoard(station, index, game) {
   )
 }
 
-// The board as the station plays it (../board-station.puck): cream from the near chair and red from the far, each
+// The board as the station plays it (../board-station.puck): red from the near chair and white from the far, each
 // cursor starting on a man of its own; the squares run as the step grid's (contexts/tabletop.puck's).
 let checkersStationGrid = {
   columns: 8
@@ -348,6 +350,7 @@ let checkersOnStation = {
   rules: "checkers"
   chairs [{ place: "near", seat: 1, cursor: 19 }, { place: "far", seat: 2, cursor: 44 }]
   step: checkersStationStep
+  strict: true
   aim: checkersStationAim
 }
 
@@ -365,6 +368,7 @@ template checkersStationState(stations) {
     gameStationSurface,
     checkersStationZ0
   )
+  boardStationDifficultyState(board: checkersOnStation, count: count)
   boardStationState(board: checkersOnStation, count: count, lines: checkersStationLineTexts, picks: true)
   table checkersStationRingCodeOf[count] capacity(32) {
     for cell in checkersDarkSquares {
@@ -391,8 +395,8 @@ template checkersStationState(stations) {
   }
 }
 
-// A pick: it moves the cursor to the square. On the chair's turn it selects one of its own men (any while none must jump
-// again), or moves the selected man to the square; once the game is decided it starts the next.
+// Select a movable piece or try its destination. A refused move leaves it selected.
+// Once the game is decided a pick on the board starts the next.
 rule template checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
   local held = checkersCellOf[m][cell] ?? -1
   local own = held >= 0 and checkersSide[held] == seat
@@ -401,7 +405,11 @@ rule template checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz
   if checkersWinner[m] {
     checkersAsk[m] += 1
   }
-  if checkersWinner[m] == 0 and checkersTurn[m] == seat and own and checkersChain[m] < 0 {
+  if checkersWinner[m] == 0 and checkersTurn[m] == seat and own and checkersChain[m] < 0 and checkersWays(
+      m,
+      held,
+      checkersJumpers(m, seat) > 0
+    ) {
     checkersPickedOf[m][chair] = (picked == cell) ? -1 : cell
   }
   if checkersWinner[m] == 0 and checkersTurn[m] == seat and not own and picked >= 0 {
@@ -409,7 +417,6 @@ rule template checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz
     checkersFrom[m] = picked
     checkersTo[m] = cell
     boardDoorSend(game: checkersNames, t: m)
-    checkersPickedOf[m][chair] = -1
   }
 }
 // While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the man
@@ -419,8 +426,9 @@ function checkersStationKept(m, chair, seat, picked) = let chained = ((checkersC
 let held = (picked >= 0) ? (checkersCellOf[m][picked] ?? -1) : -1 in
 ((chained >= 0) ? chained : (((held >= 0) and (checkersSide[held] == seat) and (checkersTurn[m] == seat)) ? picked : -1))
 // The status line: the side to move, one that must jump again, or the game's end.
-function checkersStationCode(m) = (checkersWinner[m] == 0) ? ((checkersChain[m] >= 0) ? (checkersTurn[m] + 1) :
-  (checkersTurn[m] - 1)) : (checkersWinner[m] + 3)
+function checkersStationCode(m) = let side = checkersTurn[m] in
+(checkersWinner[m] != 0) ? (checkersWinner[m] + 3) : ((checkersChain[m] >= 0) ? (side + 1) :
+  ((checkersJumpers(m, side) > 0) ? (side + 6) : (side - 1)))
 
 // The stations' checkers, one set for every station after `gameStationRules`: the station's table follows what it
 // shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks and selections; the game's
@@ -431,11 +439,20 @@ template checkersStationRules(game) {
   gameStationFollow(game: board, row: game)
   boardStationComputers(board: board)
   boardStationNew(board: board)
+  boardStationDifficulty(board: board)
   boardStationStep(board: board)
   boardStationPick(board: board, picked: checkersStationPicked)
-  boardStationKeep(board: board, kept: checkersStationKept)
 
+  // A reset can put another man on the very same square. Drop that selection too.
+  rule "checkers-station-reset" {
+    forEach: checkersTable
+    when checkersTable[$each] == 1 and checkersAsk[$each] != checkersAnswered[$each]
+    mode: Level
+    checkersPickedOf[$each].near = -1
+    checkersPickedOf[$each].far = -1
+  }
   checkersGame()
+  boardStationKeep(board: board, kept: checkersStationKept)
   checkersComputer()
 
   // The holodeck: the station's pool stands while it shows checkers, one write; within it each man stands while its
@@ -523,9 +540,10 @@ template checkersStationRules(game) {
 
 // The console's commands over every station: `checkers.move` moves a man for a side, `checkers.new` starts a game.
 function checkersCommands(stations) = [
+  boardStationDifficultyCommand(checkersNames, stations)
   {
     name: "checkers.move"
-    help: "Moves a man in a game station's checkers on its side's turn: the station's number (0 for the world's first station), the side (1 cream at the near chair, 2 red at the far), and the squares from and to (row * 8 + column, row 0 nearest the near chair and column 0 at its right)."
+    help: "Moves a man in a game station's checkers on its side's turn: the station's number (0 for the world's first station), the side (1 red at the near chair, 2 white at the far), and the squares from and to (row * 8 + column, row 0 nearest the near chair and column 0 at its right)."
     parameters [
       { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
       { name: "side", kind: Choice, values ["1", "2"] }
@@ -541,7 +559,7 @@ function checkersCommands(stations) = [
   }
   {
     name: "checkers.new"
-    help: "Starts a new game of checkers on a game station, cream moving first."
+    help: "Starts a new game of checkers on a game station, red moving first."
     parameters [
       { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
     ]
@@ -575,7 +593,7 @@ let checkersStationGame = gameStationGameOf(
   {
     id: "checkers"
     title: "CHECKERS"
-    description: "Move diagonally and jump your opponent's pieces to capture them.\nReach the far side to crown a king."
+    description: "Red starts. Move diagonally forward. Jumps are compulsory.\nReach the far side to crown a king."
     emblem: "checkersEmblem"
     bodies: checkersStationBodies
     world: checkersStationWorld

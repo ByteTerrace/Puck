@@ -1,0 +1,60 @@
+// A hundred games per neighbouring pair with fifty games in each colour. Each of eight
+// tables advances independently. Run with puck test worlds/debug/reversi-difficulty-tests.puck --reproduce.
+schema: "puck.world.definition.v1"
+documentId: "reversi-difficulty-tests"
+
+import "../standard/games/reversi/rules"
+
+let lower = range(boardLevels.beginner, boardLevels.hard)
+let blackLevels = flatMap(lower, level => [level, level + 1])
+let whiteLevels = flatMap(lower, level => [level + 1, level])
+let matches = length(blackLevels)
+let rounds = 50
+
+state {
+  reversiGrids(count: matches)
+  world {
+    reversiState(count: matches, computers: [1, 2])
+    table blackLevel capacity(matches) ruleOwned = blackLevels
+    table whiteLevel capacity(matches) ruleOwned = whiteLevels
+    slot errors = 0
+  }
+}
+
+reversiRules(count: matches)
+rule "match-level" {
+  forEach: reversiTable
+  local level = reversiTurn[$each] == 1 ? blackLevel[$each] : whiteLevel[$each]
+  when reversiDifficulty[$each] != level
+  mode: Level
+  reversiDifficulty[$each] = level
+}
+rule "match-integrity" {
+  forEach: reversiTable
+  when reversiPositionOf[$each].rejected or (reversiPositionOf[$each].black + reversiPositionOf[$each].white) != (
+      4 + reversiPositionOf[$each].moves
+    )
+  mode: Edge
+  errors += 1
+}
+rule "rematch" {
+  forEach: reversiTable
+  when reversiPositionOf[$each].winner and reversiGames[$each] < (rounds - 1)
+  mode: Level
+  reversiPositionOf[$each].reset = 1
+}
+reversiComputer()
+
+test "each level outscores the previous level across both colours" {
+  when {
+    ticks 42000
+  }
+  expect {
+    errors == 0
+    (sum(reversiWins1) + sum(reversiWins2) + sum(reversiDraws)) == (matches * rounds)
+    (reversiWins2[0] + reversiWins1[1]) > (reversiWins1[0] + reversiWins2[1])
+    (reversiWins2[2] + reversiWins1[3]) > (reversiWins1[2] + reversiWins2[3])
+    (reversiWins2[4] + reversiWins1[5]) > (reversiWins1[4] + reversiWins2[5])
+    (reversiWins2[6] + reversiWins1[7]) > (reversiWins1[6] + reversiWins2[7])
+  }
+}

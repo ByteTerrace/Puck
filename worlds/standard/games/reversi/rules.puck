@@ -1,10 +1,15 @@
-// An 8×8 board with 0 empty, 1 black and 2 white. The move token is a single request
-// shared by the physical table and hypothetical search. Only a bracket admits it.
+// Eight by eight, Black (1) plays first. The board is authoritative. Both the move rule and
+// the CPU read the same eight rays. A station can delay a request until its disc settles.
+import "../board-computer"
+
+let reversiNames = { rows: "reversi", rules: "reversi" }
 let reversiDirections = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 let reversiCells = range(0, 64)
 let reversiCorners = 0x8100000000000081
+// Initial colour at a square numbered from zero along each row, with zero for an empty square.
 function reversiOpening(p) = p == 27 or p == 36 ? 2 : (p == 28 or p == 35 ? 1 : 0)
 
+// Give every board a non-wrapping square grid and a family index.
 template reversiGrids(count, pitch = 1, origin = [0, 0, 0], band = 0) {
   lattices [
     for s in range(0, count) {
@@ -14,11 +19,23 @@ template reversiGrids(count, pitch = 1, origin = [0, 0, 0], band = 0) {
   families [{ name: "reversiBoard", size: count }]
 }
 
-template reversiState(count, playing = 1) {
-  table reversiTableOf[count] capacity(1) {
-    at = 1
+// One table per board, with its own turn, result, rematch count and optional CPU seats.
+template reversiState(count, playing = 1, computers = [], difficulty = boardLevels.normal) {
+  table reversiTable capacity(count) = map(range(0, count), t => playing)
+  boardComputerState(game: reversiNames, count: count, difficulty: difficulty)
+  table reversiTurn capacity(count) = map(range(0, count), t => 1)
+  for side in [1, 2] {
+    table $"reversiComputer{side}" capacity(count) = map(range(0, count), t => contains(computers, side) ? 1 : 0)
   }
-  slot reversiPlaying[count] = playing
+  for field in ["Games", "Wins1", "Wins2", "Draws", "Verdict"] {
+    table $"reversi{field}" capacity(count) = map(range(0, count), t => 0)
+  }
+  table reversiThinkOf[count] capacity(4) {
+    remaining = 0
+    level = 0
+    best = -1
+    choice = -1
+  }
   for s in range(0, count) {
     table $"reversiBoard{s}": Int capacity(64) bounds(0..2) domain(cellsOf(topology: $"reversiBoard{s}")) = map(
       reversiCells,
@@ -28,7 +45,7 @@ template reversiState(count, playing = 1) {
   table reversiMoveOf[count] capacity(1) bounds(-1..63) {
     play = -1
   }
-  table reversiPositionOf[count] capacity(8) {
+  table reversiPositionOf[count] capacity(13) {
     black = 2
     white = 2
     moves = 0
@@ -37,214 +54,232 @@ template reversiState(count, playing = 1) {
     last = -1
     rejected = 0
     reset = 0
-  }
-  // Each direction's moves, keyed by the direction's name, as the mobility rules write them.
-  table reversiMobilityOf[count] capacity(8) {
-    for d in reversiDirections {
-      $"{d}" = 0
-    }
-  }
-  slot reversiTurn[count] = 1
-  slot reversiVerdict[count] = 0
-  slot reversiRevision[count] = 0
-  slot reversiEnabled[count] = 0
-  table reversiBestOf[count] capacity(4) {
-    token = -1
-    to = -1
-    score = 0
-    revision = -1
+    changed = 0
+    blackMask = 0
+    whiteMask = 0
+    legal = 0
+    next = 0
   }
 }
 
-template reversiPatterns() {
-  pattern reversiBracket0: Int {
-    symbols {
-      black = 1
-      white = 2
-    }
-    match: white+ black
-  }
-  pattern reversiBracket1: Int {
-    symbols {
-      black = 1
-      white = 2
-    }
-    match: black+ white
-  }
-  pattern reversiLine0: Int {
-    symbols {
-      empty = 0
-      black = 1
-      white = 2
-    }
-    match: white+ black any*
-  }
-  pattern reversiLine1: Int {
-    symbols {
-      empty = 0
-      black = 1
-      white = 2
-    }
-    match: black+ white any*
-  }
-}
+// Slide from each adjacent opposing disc through the run up to its first blocker.
+// Every table has the same geometry, so these operations need just one topology.
+function reversiEnds(own, other, d) = boardSlide(boardShift(own, reversiBoard0, d) & other, ~other, reversiBoard0, d)
+// Legal placements are the empty endpoints of the eight directional runs.
+function reversiLegal(own, other) = ~(own | other) &
+  (reversiEnds(own, other, "N") |
+    reversiEnds(own, other, "NE") |
+    reversiEnds(own, other, "E") |
+    reversiEnds(own, other, "SE") |
+    reversiEnds(own, other, "S") |
+    reversiEnds(own, other, "SW") |
+    reversiEnds(own, other, "W") |
+    reversiEnds(own, other, "NW"))
 
-template reversiMoveRules(count) {
-  // A transform's origin and destination share this table's concrete board.
+// A ray flips only when its first non-opponent is friendly. The rays are disjoint and all
+// see the board before the drop, so a flipped disc cannot start a second capture.
+function reversiFlips(bit, own, other) = sum(
+  reversiDirections,
+  d => let ray = boardSlide(bit, ~other, reversiBoard0, d) in ((ray & own) != 0) ? (ray & other) : 0
+)
+
+// Process resets and drops, then resolve passes and score every changed position.
+template reversiRules(count) {
+  rule "reversi-reset" {
+    forEach: reversiTable
+    when reversiTable[$each] and reversiPositionOf[$each].reset
+    mode: Level
+    transform boardCombine(row: reversiBoard[$each], operation: Clear)
+    for p in [27, 28, 35, 36] {
+      reversiBoard[$each][p] = reversiOpening(p)
+    }
+    reversiPositionOf[$each].moves = 0
+    reversiPositionOf[$each].passes = 0
+    reversiPositionOf[$each].winner = 0
+    reversiPositionOf[$each].last = -1
+    reversiPositionOf[$each].rejected = 0
+    reversiPositionOf[$each].reset = 0
+    reversiPositionOf[$each].changed = 0
+    reversiPositionOf[$each].next = 0
+    reversiMoveOf[$each].play = -1
+    reversiTurn[$each] = 1
+    reversiVerdict[$each] = 0
+    reversiGames[$each] += 1
+  }
+
+  // writeSet takes a concrete board and mask row. One transform places the disc and flips all rays.
   for s in range(0, count) {
-    for side in [1, 2] {
-      let boardRow = $"reversiBoard{s}"
-      let running = $"reversiPlaying{s}"
-      let move = $"reversiMoveOf{s}"
-      let turn = $"reversiTurn{s}"
-      let verdict = $"reversiVerdict{s}"
-      let version = $"reversiRevision{s}"
-      let position = $"reversiPositionOf{s}"
-      let bracket = $"reversiBracket{side - 1}"
-      let line = $"reversiLine{side - 1}"
-      rule $"reversi-play-{s}-{side}" {
-        local p = move.play
-        when running and p >= 0 and position.winner == 0 and turn == side and boardRow[p] == 0 and match(
-            line,
-            boardRow,
-            "any",
-            "count"
-          )[p] > 0
-        mode: Level
-        for d in reversiDirections {
-          if match(bracket, boardRow, d, prefix)[p] > 0 {
-            transform setRay(row: boardRow, from: cell(move, play), direction: d, pattern: bracket, value: side)
-          }
+    let boardRow = $"reversiBoard{s}"
+    let move = $"reversiMoveOf{s}"
+    let position = $"reversiPositionOf{s}"
+    rule $"reversi-play-{s}" {
+      local p = move.play
+      local bit = 1 << p
+      local side = reversiTurn[s]
+      local black = board(mask, boardRow, 1, 1)
+      local white = board(mask, boardRow, 2, 2)
+      local own = side == 1 ? black : white
+      local other = side == 1 ? white : black
+      local flips = reversiFlips(bit, own, other)
+      when reversiTable[s] and p >= 0
+      mode: Level
+      if position.winner == 0 and ((black | white) & bit) == 0 and flips {
+        position.changed = bit | flips
+        if side == 1 {
+          transform writeSet(row: boardRow, set: position, setKey: changed, value: 1)
+        } else {
+          transform writeSet(row: boardRow, set: position, setKey: changed, value: 2)
         }
-        boardRow[p] = side
         position.last = p
         position.moves += 1
         position.passes = 0
-        turn = 3 - side
-        verdict = 1
-        version += 1
+        reversiTurn[s] = 3 - side
+        reversiVerdict[s] = 1
+      } else {
+        position.rejected += 1
+        reversiVerdict[s] = 0
       }
+      move.play = -1
     }
   }
-}
 
-// Shift the moving side's discs along a direction, through at most six opponents, and onto empty cells.
-template reversiMobility() {
-  for d in reversiDirections {
-    rule $"reversi-mobility-{d}" {
-      forEach: reversiTableOf
-      local black = board(mask, reversiBoard[$member], 1, 1)
-      local white = board(mask, reversiBoard[$member], 2, 2)
-      local own = reversiTurn[$member] == 1 ? black : white
-      local opponent = reversiTurn[$member] == 1 ? white : black
-      local one = boardShift(own, reversiBoard0, d) & opponent
-      local two = one | (boardShift(one, reversiBoard0, d) & opponent)
-      local three = two | (boardShift(two, reversiBoard0, d) & opponent)
-      local four = three | (boardShift(three, reversiBoard0, d) & opponent)
-      local five = four | (boardShift(four, reversiBoard0, d) & opponent)
-      local six = five | (boardShift(five, reversiBoard0, d) & opponent)
-      local moves = boardShift(six, reversiBoard0, d) & ~(black | white)
-      when reversiPlaying[$member] and reversiMobilityOf[$member][d] != moves and search(ply) == 0
-      mode: Level
-      reversiMobilityOf[$member][d] = moves
-    }
-  }
-}
-
-template reversiRules(count, physical = false) {
-  reversiPatterns()
-  rule "reversi-reset" {
-    forEach: reversiTableOf
-    when reversiPlaying[$member] and reversiPositionOf[$member].reset and search(ply) == 0
-    mode: Level
-    for p in reversiCells {
-      reversiBoard[$member][p] = reversiOpening(p)
-    }
-    reversiPositionOf[$member].moves = 0
-    reversiPositionOf[$member].passes = 0
-    reversiPositionOf[$member].winner = 0
-    reversiPositionOf[$member].last = -1
-    reversiPositionOf[$member].rejected = 0
-    reversiPositionOf[$member].reset = 0
-    reversiMoveOf[$member].play = -1
-    reversiTurn[$member] = 1
-    reversiRevision[$member] += 1
-  }
-
-  rule "reversi-request-verdict" {
-    forEach: reversiTableOf
-    when reversiPlaying[$member] and reversiMoveOf[$member].play >= 0
-    mode: Level
-    reversiVerdict[$member] = 0
-  }
-  reversiMoveRules(count: count)
-  rule "reversi-answer" {
-    forEach: reversiTableOf
-    when reversiPlaying[$member] and reversiMoveOf[$member].play >= 0 and search(ply) == 0
-    mode: Level
-    if reversiVerdict[$member] == 0 {
-      reversiPositionOf[$member].rejected += 1
-    }
-    reversiMoveOf[$member].play = -1
-  }
-
-  reversiMobility()
-  rule "reversi-forced-pass" {
-    forEach: reversiTableOf
-    when (reversiPlaying[$member] and
-      reversiPositionOf[$member].winner == 0 and
-      reversiPositionOf[$member].passes < 2 and
-      search(ply) == 0 and
-      (not physical or reversiGlassOf[$member].ready) and
-      count(reversiMobilityOf[$member], atLeast: 0, atMost: 0) == 8)
-    mode: Level
-    reversiTurn[$member] = 3 - reversiTurn[$member]
-    reversiPositionOf[$member].passes += 1
-    reversiRevision[$member] += 1
-  }
-
+  // Resolve a forced pass and publish the new side's legal moves together. Neither side
+  // having a move ends play immediately, even when the board still has empty cells.
   rule "reversi-score" {
-    forEach: reversiTableOf
-    local black = setBitCount(board(mask, reversiBoard[$member], 1, 1))
-    local white = setBitCount(board(mask, reversiBoard[$member], 2, 2))
-    local winner = (
-      black + white == 64 or reversiPositionOf[$member].passes == 2 ? (black > white ? 1 : (white > black ? 2 : 3)) : 0
-    )
-    when reversiPlaying[$member] and search(ply) == 0 and (black != reversiPositionOf[$member].black or
-        white != reversiPositionOf[$member].white or
-        winner != reversiPositionOf[$member].winner)
+    forEach: reversiMoveOf
+    local black = board(mask, reversiBoard[$member], 1, 1)
+    local white = board(mask, reversiBoard[$member], 2, 2)
+    local side = reversiTurn[$member]
+    local own = side == 1 ? black : white
+    local other = side == 1 ? white : black
+    local moves = reversiLegal(own, other)
+    local legal = moves != 0 ? moves : reversiLegal(other, own)
+    local next = (moves == 0 and legal != 0) ? (3 - side) : side
+    local b = setBitCount(black)
+    local w = setBitCount(white)
+    when (reversiTable[$member] and
+      reversiPositionOf[$member].winner == 0 and
+      (reversiPositionOf[$member].blackMask != black or
+        reversiPositionOf[$member].whiteMask != white or
+        reversiPositionOf[$member].next != side))
     mode: Level
-    reversiPositionOf[$member].black = black
-    reversiPositionOf[$member].white = white
-    reversiPositionOf[$member].winner = winner
+    reversiPositionOf[$member].blackMask = black
+    reversiPositionOf[$member].whiteMask = white
+    reversiPositionOf[$member].black = b
+    reversiPositionOf[$member].white = w
+    reversiPositionOf[$member].legal = legal
+    reversiThinkOf[$member].remaining = 0
+    reversiPositionOf[$member].next = next
+    reversiPositionOf[$member].passes = legal == 0 ? 2 : (moves == 0 ? 1 : 0)
+    reversiTurn[$member] = next
+    if legal == 0 {
+      reversiPositionOf[$member].winner = b > w ? 1 : (w > b ? 2 : 3)
+      reversiWins1[$member] += (b > w)
+      reversiWins2[$member] += (w > b)
+      reversiDraws[$member] += (w == b)
+    }
   }
 }
 
-// Search one accepted move. Deeper negamax treats a forced pass as a loss, since a node with no
-// accepted candidate is terminal to the search. The real board handles passes before enabling a job.
-template reversiSearch(name, index) {
-  let boardRow = $"reversiBoard{index}"
-  let turn = $"reversiTurn{index}"
-  search {
-    jobs [{
-        name: name
-        member: index
-        tokens: $"reversiMoveOf{index}"
-        board: boardRow
-        turn: turn
-        verdict: $"reversiVerdict{index}"
-        enabled: $"reversiEnabled{index}"
-        revision: $"reversiRevision{index}"
-        best: $"reversiBestOf{index}"
-        depth: 1
-        shapes [drop()]
-        score: (2 * turn - 3) *
-          (setBitCount(board(mask, boardRow, 1, 1)) -
-            setBitCount(board(mask, boardRow, 2, 2)) +
-            10 *
-              (setBitCount(board(mask, boardRow, 1, 1) & reversiCorners) -
-                setBitCount(board(mask, boardRow, 2, 2) & reversiCorners)))
-      }
-    ]
+// All squares one step from any bit in the set, including diagonal neighbours.
+function reversiNeighbours(bits) = boardShift(bits, reversiBoard0, N) |
+  boardShift(bits, reversiBoard0, NE) |
+  boardShift(bits, reversiBoard0, E) |
+  boardShift(bits, reversiBoard0, SE) |
+  boardShift(bits, reversiBoard0, S) |
+  boardShift(bits, reversiBoard0, SW) |
+  boardShift(bits, reversiBoard0, W) |
+  boardShift(bits, reversiBoard0, NW)
+
+// Score a legal placement from the moving side's perspective.
+// Easy likes immediate flips. Normal recognises edges, corners and the risk of playing next to
+// a vacant corner. Advanced limits replies. Hard also counts future options and exposed discs.
+// Once neither side can move, the actual result and disc margin take priority over position.
+function reversiWorth(bit, own, other, level, notice, lookAhead) = let flips = reversiFlips(bit, own, other) in
+let gain = setBitCount(flips) in
+let after = own | bit | flips in
+let rival = other & ~flips in
+let empty = ~(after | rival) in
+let left = setBitCount(empty) in
+let corner = (bit & reversiCorners) != 0 in
+let edge = (bit & 0xFF818181818181FF) != 0 in
+let beside = (reversiNeighbours(empty & reversiCorners) & bit) != 0 in
+let square = corner ? 240 : ((beside and notice) ? -50 : (edge ? 16 : 0)) in
+let replies = reversiLegal(rival, after) in
+let options = reversiLegal(after, rival) in
+let margin = setBitCount(after) - setBitCount(rival) in
+let result = (margin > 0) ? (20000 + margin) : ((margin == 0) ? 10000 : (100 + margin)) in
+let mobility = (replies == 0 ? 180 : 0) - setBitCount(replies) * 7 - setBitCount(replies & reversiCorners) * 160 in
+let frontier = reversiNeighbours(empty) in
+let potential = setBitCount(options) * 5 + (setBitCount(frontier & rival) - setBitCount(frontier & after)) * 3 in
+(level == boardLevels.beginner) ? 0 : ((level == boardLevels.easy) ? (gain * 6 + ((corner and notice) ? 80 : 0)) :
+  ((replies == 0 and options == 0) ? result : (4000 +
+    square +
+    gain * ((level == boardLevels.normal or left <= 8) ? 6 : 1) +
+    (lookAhead ? mobility : 0) +
+    ((level == boardLevels.hard and left > 8) ? potential : 0))))
+
+// The same strategy draw applies to every candidate in a decision.
+function reversiRank(t, p) = let pos = 1 << p in
+let black = reversiPositionOf[t].blackMask in
+let white = reversiPositionOf[t].whiteMask in
+let turn = reversiTurn[t] in
+let level = reversiDifficulty[t] in
+let seed = reversiSeed[t] in
+let games = reversiGames[t] in
+let moves = reversiPositionOf[t].moves in
+let notice = level >= boardLevels.advanced or
+  boardComputerNotices(seed, games, moves, level == boardLevels.easy ? 50 : 75) in
+let lookAhead = level == boardLevels.hard or
+  boardComputerNotices(seed, games, moves, level == boardLevels.advanced ? 60 : 20) in
+boardComputerRank(
+  reversiWorth(pos, turn == 1 ? black : white, turn == 1 ? white : black, level, notice, lookAhead),
+  seed,
+  games,
+  moves,
+  p,
+  level,
+  5
+)
+
+// The CPU acts only on an active board with legal moves and no outstanding request.
+function reversiThinks(t) = reversiTable[t] and
+  reversiPositionOf[t].winner == 0 and
+  reversiMoveOf[t].play < 0 and
+  reversiPositionOf[t].legal != 0 and
+  ((reversiTurn[t] == 1) ? reversiComputer1[t] : reversiComputer2[t])
+
+// A board without physical discs is always ready for a request.
+function reversiBoardReady(t) = 1 == 1
+// Submit a square directly to the rules on the next tick.
+rule template reversiSend(t, point) {
+  reversiMoveOf[t].play = point
+}
+
+// Both a board of cells and the station use this decision. The station supplies its own readiness
+// check and sends the chosen square through the same physical drop as a seated player.
+template reversiComputer(ready = reversiBoardReady, put = reversiSend) {
+  // Peel off one legal bit per tick. A changed position clears the walk. Changing level
+  // discards the previous scores and starts again, even halfway through a decision.
+  rule "reversi-computer-weigh" {
+    forEach: reversiTable
+    local level = reversiDifficulty[$each]
+    local fresh = reversiThinkOf[$each].remaining == 0 or reversiThinkOf[$each].level != level
+    local bits = fresh ? reversiPositionOf[$each].legal : reversiThinkOf[$each].remaining
+    local p = trailingZeroCount(bits)
+    local rest = clearLowestSetBit(bits)
+    local score = reversiRank($each, p)
+    local better = fresh or score > reversiThinkOf[$each].best
+    when reversiThinks($each) and ready($each)
+    mode: Level
+    reversiThinkOf[$each].remaining = rest
+    if better {
+      reversiThinkOf[$each].best = score
+      reversiThinkOf[$each].choice = p
+      reversiThinkOf[$each].level = level
+    }
+    if rest == 0 {
+      put(t: $each, point: reversiThinkOf[$each].choice)
+    }
   }
 }
