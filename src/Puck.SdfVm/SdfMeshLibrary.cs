@@ -1,6 +1,7 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using System.Collections.Concurrent;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Assets;
 using Puck.Hosting.Jobs;
@@ -56,8 +57,8 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     private readonly Dictionary<(UInt128 Identity, UInt128 Form), SdfMeshGeometry> m_forms = [];
     // The forms of m_forms each held geometry is the latest of, so Release drops them without scanning every form.
     private readonly Dictionary<(UInt128 Identity, SdfMeshGeometry Geometry), HashSet<UInt128>> m_formsOf = [];
-    // Groups sharing geometry also share its disk decode; the variants below hold only material renumberings.
-    private readonly ConcurrentDictionary<(UInt128 Identity, SdfMeshGeometry Geometry), Lazy<StoredMesh>> m_reads = new();
+    // Groups sharing geometry also share its disk decode (SharedRead); the variants below hold only material renumberings.
+    private readonly ConcurrentDictionary<(UInt128 Identity, SdfMeshGeometry Geometry), SharedRead> m_reads = new();
 
     /// <summary>Gets the store the library keeps its meshes in between runs, or <see langword="null"/>.</summary>
     public SdfMeshStore? Disk { get; } = surfaceOnly && (store is not null)
@@ -366,83 +367,319 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// room for its workspace (<see cref="SdfMeshStore.WorkspaceRefusal"/>): a later read may take it.</param>
     /// <returns><see langword="true"/> when the store held a sound entry.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="materials"/> is <see langword="null"/>.</exception>
+    /// <remarks>Runs the resumable load (<see cref="BeginLoad"/>) to its end on the calling thread, waiting for another
+    /// group's turn at a shared read.</remarks>
     public bool TryLoad(UInt128 identity, SdfMeshGeometry geometry, int[] materials, out SdfMesh? mesh, out string? refusal, out bool declined, UInt128? form = null) {
+        using var load = BeginLoad(form: form, geometry: geometry, identity: identity, materials: materials);
+
+        while (!load.Advance(budget: WorkBudget.Unbounded)) { }
+        mesh = load.Mesh;
+        refusal = load.Refusal;
+        declined = load.Declined;
+        return load.Found;
+    }
+    /// <summary>Begins taking a geometry's mesh from <see cref="Disk"/> as <see cref="TryLoad"/> takes it, as resumable
+    /// work (<see cref="Load"/>) the caller advances a bounded step at a time and disposes: a bake's load spread over a
+    /// job's units. Nothing is read until its first <see cref="Load.Advance"/>.</summary>
+    /// <param name="identity">The bake's identity.</param>
+    /// <param name="geometry">The geometry.</param>
+    /// <param name="materials">The taking group's material ids, by their place in the geometry.</param>
+    /// <param name="form">The form of the dynamic group loading it, as <see cref="Store"/> takes it, or
+    /// <see langword="null"/>.</param>
+    /// <returns>The load.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="materials"/> is <see langword="null"/>.</exception>
+    internal Load BeginLoad(UInt128 identity, SdfMeshGeometry geometry, int[] materials, UInt128? form = null) {
         ArgumentNullException.ThrowIfNull(argument: materials);
 
-        mesh = null;
-        refusal = null;
-        declined = false;
-        if (Disk is null) { return false; }
-        // A geometry the library already holds under this identity is served from memory: the decode is shared until
-        // the library evicts it, and the store is read again only for a geometry it does not hold.
-        if (HoldsEmpty(geometry: geometry, identity: identity)) { return true; }
-        if (TryTake(geometry: geometry, identity: identity, materials: materials, mesh: out var held)) {
-            if (form is { } heldForm) { lock (m_gate) { SetForm(form: heldForm, geometry: geometry, identity: identity); } }
-            mesh = held;
-            return true;
+        return new Load(form: form, geometry: geometry, identity: identity, library: this, materials: materials);
+    }
+
+    /// <summary>
+    /// A load of a geometry's mesh from <see cref="Disk"/> (<see cref="TryLoad"/>) as resumable work
+    /// (<see cref="IResumableWork"/>). Its first step serves a geometry the library already holds from memory; otherwise it
+    /// shares the store read every group of the geometry and identity shares until one takes what it made (the decode is
+    /// shared until the library evicts it, and the store is read again only for a geometry it does not hold), advancing that
+    /// read whenever it holds the read's turn (<see cref="SdfMeshStore.EntryRead"/>, whose resume points are its own), then
+    /// takes the mesh as <see cref="TryLoad"/> does. A load that finds another group's load advancing the shared read answers
+    /// that more remains under a bounded budget (<see cref="Contended"/>), never waiting, and waits for that turn to end only
+    /// under <see cref="WorkBudget.Unbounded"/>.
+    /// <para>Once it has ended (<see cref="Ended"/>) its results are <see cref="TryLoad"/>'s outputs: <see cref="Found"/> its
+    /// answer, <see cref="Mesh"/> (an owned claim the caller releases), <see cref="Refusal"/> and <see cref="Declined"/>.
+    /// An exception the shared read met is thrown by the <see cref="Advance"/> of every load that shares it, which then
+    /// ends. Disposing a load before its end lets go of its share: the last load to let go of a read that has not ended
+    /// ends it, releasing its scratch and abandoning its storage. Calls never overlap; consecutive ones may run on different
+    /// threads.</para>
+    /// </summary>
+    internal sealed class Load : IResumableWork, IDisposable {
+        private readonly SdfMeshLibrary m_library;
+        private readonly UInt128 m_identity;
+        private readonly SdfMeshGeometry m_geometry;
+        private readonly int[] m_materials;
+        private readonly UInt128? m_form;
+        // Whether the first step ran, and the shared read the load takes its mesh from.
+        private bool m_started;
+        private SharedRead? m_shared;
+
+        internal Load(SdfMeshLibrary library, UInt128 identity, SdfMeshGeometry geometry, int[] materials, UInt128? form) {
+            m_library = library;
+            m_identity = identity;
+            m_geometry = geometry;
+            m_materials = materials;
+            m_form = form;
         }
-        var key = (Identity: identity, Geometry: geometry);
 
-        while (true) {
-            var pending = m_reads.GetOrAdd(key, static (key, state) => new Lazy<StoredMesh>(valueFactory: () => state.Library.Decode(disk: state.Disk, form: state.Form, geometry: key.Geometry, identity: key.Identity, taking: state.Taking)), (Library: this, Disk, Form: form, Taking: materials));
+        /// <summary>Gets whether the load has ended.</summary>
+        public bool Ended { get; private set; }
+        /// <summary>Gets whether the store held a sound entry: <see cref="TryLoad"/>'s answer.</summary>
+        public bool Found { get; private set; }
+        /// <summary>Gets the mesh, or <see langword="null"/> for a sound entry whose bake found no surface or a load that
+        /// found none.</summary>
+        public SdfMesh? Mesh { get; private set; }
+        /// <summary>Gets why the store refused the entry it held, or <see langword="null"/>.</summary>
+        public string? Refusal { get; private set; }
+        /// <summary>Gets whether the store holds a sound entry the read did not take because the account had no room for its
+        /// workspace (<see cref="SdfMeshStore.WorkspaceRefusal"/>): a later load may take it.</summary>
+        public bool Declined { get; private set; }
+        /// <summary>Gets whether the last <see cref="Advance"/> returned, its budget unspent, because another group's load
+        /// held the shared read's turn: a caller may resume it once that load's unit has ended.</summary>
+        public bool Contended { get; private set; }
 
-            try {
-                var result = pending.Value;
-
-                refusal = result.Refusal;
-                declined = result.Declined;
-                if (!result.Found) { return false; }
-                if (result.Mesh is null) {
-                    StoreEmpty(geometry: geometry, identity: identity);
-                    return true;
-                }
-
-                // The decode already holds the mesh (Decode), so the groups that shared it take it from the library. One of
-                // them owns the decode's claim and may use the mesh itself if the library let go of the geometry in between.
-                var owns = result.TakeOwnership();
+        /// <inheritdoc/>
+        public bool Advance(WorkBudget budget) {
+            if (Ended) { return true; }
+            Contended = false;
+            if (!m_started) {
+                m_started = true;
+                if (Served()) { return true; }
+            }
+            while (true) {
+                var shared = Share();
+                StoredMesh? made;
 
                 try {
-                    if (TryTake(geometry: geometry, identity: identity, materials: materials, mesh: out mesh)) {
-                        if (form is { } heldForm) { lock (m_gate) { SetForm(form: heldForm, geometry: geometry, identity: identity); } }
-                        return true;
-                    }
-                    if (owns) {
-                        // The library let go of the geometry between the hold and the take (a trim): use the decoded mesh,
-                        // unless its planes went and the store could not restore them, which is no entry read at all.
-                        if (result.Mesh.Lost) {
-                            Cache.Count(kind: SdfMeshCache.TakesLost);
-                            return false;
-                        }
-                        if (result.Materials.AsSpan().SequenceEqual(other: materials)) {
-                            mesh = result.Mesh.Acquire();
-                        } else if (!TryRenumber(from: result.Materials, mesh: result.Mesh, renumbered: out mesh, to: materials)) {
-                            Cache.Count(kind: SdfMeshCache.TakesLost);
-                            return false;
-                        }
-                        if (form is { } lostForm) { lock (m_gate) { SetForm(form: lostForm, geometry: geometry, identity: identity); } }
-                        return true;
-                    }
-                } finally { if (owns) { result.Mesh.Release(); } }
-            } finally {
-                // Lazy remembers a decode exception. End this attempt even when it throws, leaving any newer attempt alone.
-                _ = m_reads.TryRemove(item: new KeyValuePair<(UInt128, SdfMeshGeometry), Lazy<StoredMesh>>(key: key, value: pending));
+                    made = shared.Advance(budget: budget, contended: out var contended);
+                    Contended = contended;
+                } catch {
+                    LetGo(taken: true);
+                    Ended = true;
+                    throw;
+                }
+                if (made is null) { return false; }
+                try {
+                    if (Took(made: made)) { return true; }
+                } catch {
+                    Ended = true;
+                    throw;
+                } finally {
+                    LetGo(taken: true);
+                }
+                if (budget.Spent) { return false; }
             }
         }
-    }
-    // Decodes a geometry's entry into the storage its mesh keeps, with the taking group's ids written in it when the mesh can
-    // be renumbered back from them (SdfMeshStoreDecoder.TryDecode), and holds the result for the run. The decode's own claim
-    // outlives the hold, for the groups that share the decode to take the mesh from.
-    private StoredMesh Decode(SdfMeshStore disk, UInt128 identity, SdfMeshGeometry geometry, int[] taking, UInt128? form) {
-        // A native mesh lets its parts go and restores them from this set, so the set stays while this process runs.
-        var storage = ((Allocator is { } native) ? SdfMesh.Native(allocator: native, account: Account, restore: (this, identity, geometry)) : new SdfMeshManagedStorage());
-        var loaded = disk.TryReadInto(declined: out var declined, geometry: geometry, identity: identity, materials: out var held, mesh: out var mesh, refusal: out var why, storage: storage, taking: taking);
-
-        if (loaded && (mesh is not null)) {
-            if (Allocator is not null) { _ = disk.Hold(identity: identity); }
-            _ = Hold(form: form, geometry: geometry, identity: identity, materials: held, mesh: mesh);
+        /// <summary>Lets go of the load's share of a read it has not taken; the load ends unfound.</summary>
+        public void Dispose() {
+            if (Ended) { return; }
+            LetGo(taken: false);
+            Ended = true;
         }
 
-        return new StoredMesh(declined: declined, found: loaded, materials: held, mesh: mesh, refusal: why);
+        // The first step: a load with no store finds nothing, and a geometry the library holds under this identity is served
+        // from memory. True once the load has ended.
+        private bool Served() {
+            if (m_library.Disk is null) { return End(found: false); }
+            if (m_library.HoldsEmpty(geometry: m_geometry, identity: m_identity)) { return End(found: true); }
+            if (!m_library.TryTake(geometry: m_geometry, identity: m_identity, materials: m_materials, mesh: out var held)) { return false; }
+            Mesh = held;
+            HoldForm();
+            return End(found: true);
+        }
+        // The read the load shares: the one the library has under way for the geometry and identity, or one begun for this
+        // load. A read its last load let go of as this one found it is forgotten, and another is begun.
+        private SharedRead Share() {
+            while (m_shared is null) {
+                var shared = m_library.m_reads.GetOrAdd(factoryArgument: this, key: (m_identity, m_geometry), valueFactory: static (key, load) => new SharedRead(disk: load.m_library.Disk!, form: load.m_form, geometry: key.Geometry, identity: key.Identity, library: load.m_library, taking: load.m_materials));
+
+                if (shared.TryAttach()) {
+                    m_shared = shared;
+                } else {
+                    _ = m_library.m_reads.TryRemove(item: new KeyValuePair<(UInt128, SdfMeshGeometry), SharedRead>(key: (m_identity, m_geometry), value: shared));
+                }
+            }
+            return m_shared;
+        }
+        // Takes what the shared read made, as every group that shared it does: true once the load has ended; false when the
+        // library let go of the geometry and another load owns the decode's claim, when the load reads again.
+        private bool Took(StoredMesh made) {
+            Refusal = made.Refusal;
+            Declined = made.Declined;
+            if (!made.Found) { return End(found: false); }
+            if (made.Mesh is null) {
+                m_library.StoreEmpty(geometry: m_geometry, identity: m_identity);
+                return End(found: true);
+            }
+
+            // The read already holds the mesh (SharedRead), so the groups that shared it take it from the library. One of
+            // them owns the decode's claim and may use the mesh itself if the library let go of the geometry in between.
+            var owns = made.TakeOwnership();
+
+            try {
+                if (m_library.TryTake(geometry: m_geometry, identity: m_identity, materials: m_materials, mesh: out var taken)) {
+                    Mesh = taken;
+                    HoldForm();
+                    return End(found: true);
+                }
+                if (!owns) { return false; }
+                // The library let go of the geometry between the hold and the take (a trim): use the decoded mesh, unless its
+                // planes went and the store could not restore them, which is no entry read at all.
+                if (made.Mesh.Lost) {
+                    m_library.Cache.Count(kind: SdfMeshCache.TakesLost);
+                    return End(found: false);
+                }
+
+                SdfMesh? mesh;
+
+                if (made.Materials.AsSpan().SequenceEqual(other: m_materials)) {
+                    mesh = made.Mesh.Acquire();
+                } else if (!m_library.TryRenumber(from: made.Materials, mesh: made.Mesh, renumbered: out mesh, to: m_materials)) {
+                    m_library.Cache.Count(kind: SdfMeshCache.TakesLost);
+                    return End(found: false);
+                }
+                Mesh = mesh;
+                HoldForm();
+                return End(found: true);
+            } finally { if (owns) { made.Mesh.Release(); } }
+        }
+        // Records the geometry a dynamic group's form now loads.
+        private void HoldForm() {
+            if (m_form is { } form) { lock (m_library.m_gate) { m_library.SetForm(form: form, geometry: m_geometry, identity: m_identity); } }
+        }
+        private bool End(bool found) {
+            Found = found;
+            Ended = true;
+            return true;
+        }
+        // Lets go of the load's share of its read: one whose result it took (or whose exception it met) ends the attempt,
+        // leaving any newer one alone, as each group that took it does.
+        private void LetGo(bool taken) {
+            if (m_shared is not { } shared) { return; }
+            m_shared = null;
+            if (taken) { _ = m_library.m_reads.TryRemove(item: new KeyValuePair<(UInt128, SdfMeshGeometry), SharedRead>(key: (m_identity, m_geometry), value: shared)); }
+            shared.Detach();
+        }
+    }
+
+    // One store read every group of a geometry shares until a load takes what it made (or the library empties): the read
+    // (SdfMeshStore.EntryRead) of the geometry's entry into the storage its mesh keeps, with the first load's ids written in
+    // it when the mesh can be renumbered back from them (SdfMeshStoreDecoder.TryDecode), advanced by whichever of the loads
+    // holds its turn, which then holds the mesh for the run. The read's own claim outlives the hold, for the groups that
+    // share it to take the mesh from (StoredMesh). An exception the read meets ends it, and every load that shares it
+    // rethrows it.
+    private sealed class SharedRead(SdfMeshLibrary library, SdfMeshStore disk, UInt128 identity, SdfMeshGeometry geometry, int[] taking, UInt128? form) {
+        private readonly Lock m_gate = new();
+        // Under the gate: the read while it runs, what it made or the exception it met, whether a load holds its turn and
+        // the event a load waiting for the turn waits on, the loads that share it, and whether the last of them let it go
+        // before it ended.
+        private SdfMeshStore.EntryRead? m_read;
+        private StoredMesh? m_made;
+        private System.Runtime.ExceptionServices.ExceptionDispatchInfo? m_fault;
+        private bool m_turn;
+        private ManualResetEventSlim? m_turnEnded;
+        private int m_loads;
+        private bool m_closed;
+
+        // Counts a load that shares the read; false for a read its last load let go of.
+        public bool TryAttach() {
+            lock (m_gate) {
+                if (m_closed) { return false; }
+                m_loads++;
+                return true;
+            }
+        }
+        // Advances the read under its turn until the budget is spent or it ends: answers what it made once it has ended,
+        // and null while more remains or, under a bounded budget, while another load holds the turn (`contended`). Under an
+        // unbounded budget a load waits for another's turn to end, then takes it.
+        public StoredMesh? Advance(WorkBudget budget, out bool contended) {
+            contended = false;
+            while (true) {
+                ManualResetEventSlim? waits = null;
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo? met;
+
+                lock (m_gate) {
+                    met = m_fault;
+                    if (met is null) {
+                        if (m_made is { } made) { return made; }
+                        if (!m_turn) {
+                            m_turn = true;
+                        } else if (budget.Bounded) {
+                            contended = true;
+                            return null;
+                        } else {
+                            waits = (m_turnEnded ??= new ManualResetEventSlim(initialState: false));
+                            waits.Reset();
+                        }
+                    }
+                }
+                met?.Throw();
+                if (waits is not null) {
+                    waits.Wait();
+                    continue;
+                }
+
+                StoredMesh? result = null;
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo? fault = null;
+
+                try {
+                    result = Step(budget: budget);
+                } catch (Exception exception) {
+                    fault = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: exception);
+                }
+                lock (m_gate) {
+                    m_turn = false;
+                    m_made = result;
+                    m_fault = fault;
+                    m_turnEnded?.Set();
+                }
+                fault?.Throw();
+                return result;
+            }
+        }
+        // Lets go of a load's share: the last load to let go of a read that has not ended ends it, releasing its scratch and
+        // abandoning its storage, and the library forgets it.
+        public void Detach() {
+            SdfMeshStore.EntryRead? abandoned;
+
+            lock (m_gate) {
+                if ((--m_loads > 0) || (m_made is not null) || (m_fault is not null)) { return; }
+                m_closed = true;
+                abandoned = m_read;
+                m_read = null;
+            }
+            _ = library.m_reads.TryRemove(item: new KeyValuePair<(UInt128, SdfMeshGeometry), SharedRead>(key: (identity, geometry), value: this));
+            abandoned?.Dispose();
+        }
+
+        // Advances the read under the turn; once it has ended, holds the mesh it read for the run and answers what it made.
+        private StoredMesh? Step(WorkBudget budget) {
+            // A native mesh lets its parts go and restores them from this set, so the set stays while this process runs.
+            m_read ??= disk.BeginRead(geometry: geometry, identity: identity, storage: ((library.Allocator is { } native) ? SdfMesh.Native(allocator: native, account: library.Account, restore: (library, identity, geometry)) : new SdfMeshManagedStorage()), taking: taking);
+
+            var read = m_read;
+
+            try {
+                if (!read.Advance(budget: budget)) { return null; }
+            } catch {
+                m_read = null;
+                read.Dispose();
+                throw;
+            }
+            m_read = null;
+            read.Dispose();
+            if (read.Found && (read.Mesh is { } mesh)) {
+                if (library.Allocator is not null) { _ = disk.Hold(identity: identity); }
+                _ = library.Hold(form: form, geometry: geometry, identity: identity, materials: read.Materials, mesh: mesh);
+            }
+            return new StoredMesh(declined: read.Declined, found: read.Found, materials: read.Materials, mesh: read.Mesh, refusal: read.Refusal);
+        }
     }
     /// <summary>Takes the mesh of a geometry for a group whose shapes carry <paramref name="materials"/>: the stored mesh
     /// when its group carried the same ids, and otherwise the stored mesh with each triangle's material renumbered from the
