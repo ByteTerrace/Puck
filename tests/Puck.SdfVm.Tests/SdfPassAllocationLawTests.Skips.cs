@@ -44,15 +44,17 @@ public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
 
         Assert.True(condition: view.Runtime.Work(instance: 0).TryReadCompleted(sample: sample));
 
-        // The views, sky and composite share the fixed sky and atmosphere rows.
+        // The sky and composite share the fixed sky run and atmosphere rows. Views keeps the sky's layer and atmosphere rows
+        // at their indices, but draws no field run: its first rows count its binned probe queries and scans instead.
         string[] skyRows = [.. Enumerable.Range(count: SdfSkyDetails.Runs, start: 0).Select(selector: SdfSkyDetails.RunLabel),
             SdfSkyDetails.Atmosphere];
+        var details = sample.Details.ToArray();
 
         foreach (var part in new[] { SdfWorldPackage.Parts.Views, SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite }) {
             var pass = sample.PassLabels.IndexOf(value: $"{RenderGraphPackageCatalog.SdfWorld}${part}");
 
-            foreach (var label in skyRows) {
-                Assert.Contains(expected: new GpuWorkDetail(Detail: label, Pass: pass), collection: sample.Details.ToArray());
+            foreach (var label in ((part == SdfWorldPackage.Parts.Views) ? new[] { "shared-rank-hits", "slot-fallbacks", "repeated-list-scans", SdfSkyDetails.Atmosphere } : skyRows)) {
+                Assert.Contains(expected: new GpuWorkDetail(Detail: label, Pass: pass), collection: details);
             }
         }
         var binds = GpuWork.SubmissionKinds.IndexOf(value: GpuWork.PipelineBinds);
