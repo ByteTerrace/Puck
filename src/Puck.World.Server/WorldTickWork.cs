@@ -79,6 +79,19 @@ public static class WorldTickWork {
     /// priced in (<see cref="WorldPerceptionImage.Work"/>): a slot a freeze visited, and each unit a neighbourhood's
     /// rebuild reported.</summary>
     public static WorkKind PerceptionWork { get; } = new(name: "world.tick.perception-work", unit: "units", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting boundary-scan partitions run (<c>WorldBoundaryScan.PartitionSeats</c> consecutive
+    /// seats each): each partition of a scan phase (the selection, the seam sweep, the portal observation) counts once a
+    /// phase.</summary>
+    public static WorkKind ScanPartitions { get; } = new(name: "world.tick.scan-partitions", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the scan phases whose partitions the job pool ran as more than one job, so some
+    /// ran off the scan's thread.</summary>
+    public static WorkKind ScanForks { get; } = new(name: "world.tick.scan-forks", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the seats the forked scan phases held: read against <see cref="ScanForks"/>, the
+    /// seats a fork spreads across the pool.</summary>
+    public static WorkKind ScanForkedSeats { get; } = new(name: "world.tick.scan-forked-seats", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the scan phases that ran every partition on the scan's thread: no pool, a pool with
+    /// one worker, or measured partitions that did not pay for a second job.</summary>
+    public static WorkKind ScanSerial { get; } = new(name: "world.tick.scan-serial", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the tag-row cells a <c>nearest</c> read walked.</summary>
     public static WorkKind NearestCells { get; } = new(name: "world.tick.nearest-cells", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the deal templates the placement deal sweep dealt again.</summary>
@@ -158,6 +171,7 @@ public static class WorldTickWork {
             FederatedBatches, FederatedRetimed, FederatedStale, FederatedRestarts, FederatedCarried, FederatedHeld, FederatedAhead,
             InputAdmissions, InputAdmissionsStanding, InputAdmissionsSteady, InputRefreshes, InputRefreshesStanding,
             InputSynchronizations, InputSynchronizationsStanding,
+            ScanPartitions, ScanForks, ScanForkedSeats, ScanSerial,
             FactDerives, FactSlots, RegionSweepOverflow, RuleCarriedTicks, RuleSustainedOverrun, ContinuationFolds, ContinuationSlots, ContinuationEncodes, ContinuationCachedSlots, ContinuationBytes, PerceptionFreezes, PerceptionPoints, PerceptionGrids, PerceptionWork, NearestCells, DealRedeals,
             ContinuationProfiles, ContinuationProfileBytes, ContinuationTailBytes, .. SectionEncodes, .. SectionBytes,
             .. SectionComparedBytes, .. SectionFilteredCompares, .. SectionUnchangedEncodes,

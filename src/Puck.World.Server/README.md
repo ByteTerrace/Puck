@@ -1489,7 +1489,14 @@ awake rigid body together through `Puck.Physics.FixedRigidWorld`
   and its manifolds in the one sweep's order filtered to it, so each body and
   manifold ends bit-identical to one sweep over all of them. A pile is one
   island. The body pairs' manifolds, the solve's opening and close and the
-  contact store stay serial.
+  contact store stay serial. `world.counters physics.bodies` counts the
+  partitions and islands run (`rigid-partitions`, `rigid-islands`), the phases
+  and solves forked and the bodies they held (`rigid-forks`,
+  `rigid-forked-bodies`, `rigid-island-forks`, `rigid-island-forked-bodies`),
+  those run on the stepping thread (`rigid-serial`, `rigid-island-serial`), the
+  solves that could not split (`rigid-island-whole`) and the largest island
+  (`rigid-island-peak`); `world.tick` counts the boundary scan's the same way
+  (`scan-partitions`, `scan-forks`, `scan-forked-seats`, `scan-serial`).
 
 `WorldBody.ScaleRigid` derives a scale-consistent copy of the compiled facet
 from the body's own live `Scale` (`WorldBody.Scale.cs`) on every read:

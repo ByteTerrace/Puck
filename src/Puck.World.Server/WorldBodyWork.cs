@@ -34,6 +34,35 @@ public sealed class WorldBodyWork : WorkLedger<ShardedWorkCounterSet> {
     /// off the stepping thread. A phase with too few bodies, or a host with one worker, runs its partitions on the
     /// stepping thread and counts none, so the count follows the host's worker count.</summary>
     public static WorkKind KitForks { get; } = new(name: "physics.bodies.kit-forks", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting rigid partitions run (<see cref="WorldPopulation.RigidPartitionSlots"/>): each
+    /// partition holding a body of a rigid step counts once a step, and runs that step's probe and settle phases.</summary>
+    public static WorkKind RigidPartitions { get; } = new(name: "physics.bodies.rigid-partitions", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the rigid phases (a probe or a settle) whose partitions the job pool ran as more
+    /// than one job, so some ran off the stepping thread.</summary>
+    public static WorkKind RigidForks { get; } = new(name: "physics.bodies.rigid-forks", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bodies the forked rigid phases held: read against <see cref="RigidForks"/>, the
+    /// bodies a fork spreads across the pool.</summary>
+    public static WorkKind RigidForkedBodies { get; } = new(name: "physics.bodies.rigid-forked-bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the rigid phases that ran every partition on the stepping thread: no pool, a pool
+    /// with one worker, or measured partitions that did not pay for a second job. With <see cref="RigidForks"/> it
+    /// totals two a rigid step.</summary>
+    public static WorkKind RigidSerial { get; } = new(name: "physics.bodies.rigid-serial", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the islands the rigid solves split into (<see cref="Puck.Physics.FixedRigidIslands"/>):
+    /// the bodies one chain of manifolds through dynamic bodies joins, each solved alone.</summary>
+    public static WorkKind RigidIslands { get; } = new(name: "physics.bodies.rigid-islands", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the peak counting the most bodies one island of a rigid solve held: the pile that bounds how far
+    /// the solve spreads.</summary>
+    public static WorkKind RigidIslandPeak { get; } = new(name: "physics.bodies.rigid-island-peak", peak: true, unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the rigid solves whose islands the job pool ran as more than one job.</summary>
+    public static WorkKind RigidIslandForks { get; } = new(name: "physics.bodies.rigid-island-forks", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bodies the forked rigid solves held.</summary>
+    public static WorkKind RigidIslandForkedBodies { get; } = new(name: "physics.bodies.rigid-island-forked-bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the rigid solves that ran every island on the stepping thread: no pool, a pool with
+    /// one worker, one island, or measured islands that did not pay for a second job.</summary>
+    public static WorkKind RigidIslandSerial { get; } = new(name: "physics.bodies.rigid-island-serial", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the rigid solves that could not split and ran as one island: a manifold named a
+    /// dynamic solver view of a body the step does not integrate.</summary>
+    public static WorkKind RigidIslandWhole { get; } = new(name: "physics.bodies.rigid-island-whole", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the bodies a tick's curve order sorted again: those that joined the step or crossed
     /// into another cell. The rest of the step bodies kept their place.</summary>
     public static WorkKind CurveResorts { get; } = new(name: "physics.bodies.curve-resorts", unit: "count", workClass: WorkClass.Deterministic);
@@ -100,7 +129,10 @@ public sealed class WorldBodyWork : WorkLedger<ShardedWorkCounterSet> {
     /// <summary>Initializes a new instance of the <see cref="WorldBodyWork"/> class, every kind at zero.</summary>
     public WorldBodyWork() : base(counters: new(
         kinds: [
-            Advances, LocalAdvances, LocalSteers, KitPartitions, KitForks, CurveResorts, StepSaves, StepSavedBytes, FieldWakes, FieldObserved,
+            Advances, LocalAdvances, LocalSteers, KitPartitions, KitForks,
+            RigidPartitions, RigidForks, RigidForkedBodies, RigidSerial,
+            RigidIslands, RigidIslandPeak, RigidIslandForks, RigidIslandForkedBodies, RigidIslandSerial, RigidIslandWhole,
+            CurveResorts, StepSaves, StepSavedBytes, FieldWakes, FieldObserved,
             GyroscopicSteps, GyroscopicRefusals, GyroscopicRescaleSkips, AdjacencyCorrectionClamps,
             StepUps, StepRefusals, StepRisePeak, Snaps, Leaves, Landings, AirbornePeak, StuckSteps, StuckPeak, SlopeRefusals, ResidualSteps, PenetrationPeak,
         ],

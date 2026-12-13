@@ -164,6 +164,7 @@ public sealed partial class WorldPopulation {
             current!.Count++;
             m_slotNotes.Assign(partition: ordinal, slot: index);
         }
+        WorldBodyWork.Process.Add(amount: m_activeRigidPartitions.Count, kind: WorldBodyWork.RigidPartitions);
     }
     // One fork of a phase over the active partitions, cut into a few jobs; with no pool, a serial one, or measured
     // partitions that do not pay for a second job, every partition runs here in order. Either way each partition runs
@@ -183,8 +184,11 @@ public sealed partial class WorldPopulation {
             if ((jobs is null) || jobs.Serial || (run.PlanByCost(jobs: (jobs.Workers.Count * KitJobsPerWorker)) <= 1)) {
                 run.Jobs.Whole(partitions: m_activeRigidPartitions.Count);
                 run.Run(partition: 0);
+                WorldBodyWork.Process.Add(amount: 1L, kind: WorldBodyWork.RigidSerial);
             } else {
                 jobs.Fork(body: run, jobClass: JobClass.Tick, partitions: run.Jobs.Count);
+                WorldBodyWork.Process.Add(amount: 1L, kind: WorldBodyWork.RigidForks);
+                WorldBodyWork.Process.Add(amount: m_rigidRoster.Count, kind: WorldBodyWork.RigidForkedBodies);
             }
         } finally {
             m_partitioned = false;
@@ -382,9 +386,12 @@ public sealed partial class WorldPopulation {
                 run.Jobs.Whole(partitions: islands.Count);
                 run.Size(islands: islands.Count, jobs: 1);
                 run.Run(partition: 0);
+                WorldBodyWork.Process.Add(amount: 1L, kind: WorldBodyWork.RigidIslandSerial);
             } else {
                 run.Size(islands: islands.Count, jobs: run.Jobs.Count);
                 jobs.Fork(body: run, jobClass: JobClass.Tick, partitions: run.Jobs.Count);
+                WorldBodyWork.Process.Add(amount: 1L, kind: WorldBodyWork.RigidIslandForks);
+                WorldBodyWork.Process.Add(amount: m_rigidStepBodies.Count, kind: WorldBodyWork.RigidIslandForkedBodies);
             }
         } finally {
             m_partitioned = false;
@@ -392,11 +399,18 @@ public sealed partial class WorldPopulation {
         }
 
         var tally = default(FixedRigidStepTally);
+        var largest = 0;
 
-        for (var island = 0; (island < islands.Count); island++) { tally = tally.Add(other: run.Tallies[island]); }
+        for (var island = 0; (island < islands.Count); island++) {
+            tally = tally.Add(other: run.Tallies[island]);
+            largest = Math.Max(val1: largest, val2: (islands.BodyEnd(island: island) - islands.BodyStart(island: island)));
+        }
         m_rigidIslandTicks = 0L;
         for (var job = 0; (job < run.Jobs.Count); job++) { m_rigidIslandTicks += run.Ticks[job]; }
         m_rigidIslandUnits = (m_rigidStepBodies.Count + solved);
         world.EndStep(tally: tally);
+        WorldBodyWork.Process.Add(amount: islands.Count, kind: WorldBodyWork.RigidIslands);
+        WorldBodyWork.Process.Raise(kind: WorldBodyWork.RigidIslandPeak, value: largest);
+        WorldBodyWork.Process.Add(amount: (m_rigidIslandsWhole ? 1L : 0L), kind: WorldBodyWork.RigidIslandWhole);
     }
 }
