@@ -156,7 +156,9 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
     }
 
     /// <summary>A camera sample reused a few centimetres from where it was traced is relit from where it was traced, so
-    /// after a light change it reads what a sample traced there reads.</summary>
+    /// after a light change it reads what a sample traced there reads. Each lighting-converged frame is staged until its
+    /// convergence lands, and each sample is read once the volume answers it: a staging returns waiting while a worker
+    /// runs the window's refill it queued, and the sample answers nothing while that work holds the volume.</summary>
     [Fact]
     public void AReusedCameraSampleIsRelitFromItsOwnOrigin() {
         var frame = Frame();
@@ -178,10 +180,9 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
         var moved = (origin + new Vector3(x: 0.05f, y: 0f, z: 0f));
         var volume = Volume();
 
-        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: _ => { });
-        Assert.True(condition: volume.SampleLuminance(forward: Vector3.UnitX, luminance: out _, position: origin, skyVisibility: out _, source: out var source));
-        Assert.Equal(expected: SdfCameraSampleSource.CameraTrace, actual: source);
-        Assert.True(condition: volume.SampleLuminance(forward: Vector3.UnitX, luminance: out _, position: moved, skyVisibility: out _, source: out _));
+        _ = Converge(frame: frame, tier: SdfIndirectTier.High, volume: volume, write: static _ => { });
+        Assert.Equal(expected: SdfCameraSampleSource.CameraTrace, actual: volume.AnsweredLuminance(position: origin).Source);
+        _ = volume.AnsweredLuminance(position: moved);
 
         var traces = volume.Counters.Read(kind: SdfMeshIrradiance.CameraTraces);
         var dimmed = new SdfLights();
@@ -189,14 +190,16 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
         dimmed.Set(index: 0, light: lights.Records[0] with { Color = new Vector3(x: 0.2f, y: 0.6f, z: 1f) });
         dimmed.Count = 1;
         frame = frame with { Lights = dimmed };
-        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: _ => { });
-        Assert.True(condition: volume.SampleLuminance(forward: Vector3.UnitX, luminance: out var relit, position: moved, skyVisibility: out _, source: out _));
+        _ = Converge(frame: frame, tier: SdfIndirectTier.High, volume: volume, write: static _ => { });
+        var relit = volume.AnsweredLuminance(position: moved).Luminance;
+
         Assert.Equal(expected: traces, actual: volume.Counters.Read(kind: SdfMeshIrradiance.CameraTraces));
 
         var fresh = Volume();
 
-        _ = fresh.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: _ => { });
-        Assert.True(condition: fresh.SampleLuminance(forward: Vector3.UnitX, luminance: out var traced, position: origin, skyVisibility: out _, source: out _));
+        _ = Converge(frame: frame, tier: SdfIndirectTier.High, volume: fresh, write: static _ => { });
+        var traced = fresh.AnsweredLuminance(position: origin).Luminance;
+
         Assert.Equal(expected: traced, actual: relit, tolerance: (1.0e-4f * traced));
     }
 
