@@ -58,7 +58,7 @@ public static partial class MotionCommand {
 
         if (list) {
             foreach (var scenario in selected) {
-                Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{scenario.Name}: {scenario.Form.ToString().ToLowerInvariant()}, {scenario.Capture.Count} still(s), ticks 0..{scenario.LastTick} — {scenario.Note}"));
+                Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{scenario.Name}: {scenario.Setup.Count} setup line(s), {scenario.Capture.Count} still(s), ticks 0..{scenario.LastTick} — {scenario.Note}"));
             }
 
             return CliExit.Success;
@@ -148,7 +148,7 @@ public static partial class MotionCommand {
         var againstOption = new Option<string>(name: "--against-world-artifact") { Description = "The second route replay's World entry assembly; the first artifact again (A/A) when omitted. Both must implement the same route protocol." };
         var scenariosOption = new Option<string>(name: "--scenarios") { Description = "The puck.motion.scenarios.v1 scenario file to run, written for the layout of the world --world names (required unless --route is given)." };
         var scenarioOption = new Option<string[]>(name: "--scenario") { AllowMultipleArgumentsPerToken = true, Description = "Run only the named scenario (repeat or list several); every scenario of the file when omitted." };
-        var listOption = new Option<bool>(name: "--list") { Description = "Print each selected scenario's name, form, stills and note, and boot nothing." };
+        var listOption = new Option<bool>(name: "--list") { Description = "Print each selected scenario's name, setup line count, stills and note, and boot nothing." };
         var reproduceOption = new Option<bool>(name: "--reproduce") { Description = $"Run everything twice in fresh Worlds; exits 1 for unequal pose or capture hashes, missing camera images, or pixels beyond {MotionReport.MaximumResiduePixels} changed pixels per still and {MotionReport.MaximumResidueLevel} channel level." };
         var outputOption = CliOptions.Output(description: "The directory the stills, sheets, logs and manifest are written to; a kept run directory under the temporary root when omitted.");
         var worldOption = new Option<string>(name: "--world") { Description = "The world to boot: the one whose layout the scenarios (or the route) are written for. With --trace, optional: the world a camera track is judged over (the eye's clearance, the plan's floor and the section), read on the CPU, booting nothing." };
@@ -173,8 +173,9 @@ public static partial class MotionCommand {
             took to boot, so two Worlds pin every step and still to the same ticks. This is a GPU run: take the GPU
             lease first, and never run it beside another GPU job.
 
-            A scenario is a start pose and form (suited or pilot), tick-pinned console lines (body.fly,
-            body.press, player.signal, a suit press) and the ticks to capture. Pass --scenarios <file> to select a
+            A scenario is a start pose, the setup lines that put body 0 in the state the world needs before tick 0
+            (a register written, a form worn), tick-pinned console lines (body.fly, body.press, player.signal) and
+            the ticks to capture. The verb gives none of those lines a meaning. Pass --scenarios <file> to select a
             scenario file (required, since a scenario file is written for one world's layout); its format is
             documented in docs/reference/cli.md.
 
@@ -199,8 +200,8 @@ public static partial class MotionCommand {
             the world's geometry, each named subject's place in the frame, a plan of the path over the world's floor and
             a section along it), and its stills are labelled with what the camera did.
 
-            Exit codes: 0 every scenario ran clean, 1 a refused line, a missing still, a blocked camera, a body in the
-            wrong form or a failed reproduction, 2 a refusal (a scenario file, a build or a World that did not complete).
+            Exit codes: 0 every scenario ran clean, 1 a refused line, a missing still, a blocked camera or a failed
+            reproduction, 2 a refusal (a scenario file, a build or a World that did not complete).
             """);
         command.SetAction(action: (parseResult, cancellationToken) => Task.FromResult(result: Invoke(cancellationToken: cancellationToken, parseResult: parseResult)));
 

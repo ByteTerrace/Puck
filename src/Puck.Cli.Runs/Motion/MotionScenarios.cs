@@ -5,13 +5,6 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Cli.Motion;
 
-/// <summary>Which form the Moth wears when a motion scenario starts.</summary>
-public enum MotionForm {
-    /// <summary>In the mech suit (the register <c>suit</c> is 1): the 2.06 m Moth, who runs, flies and jumps twice.</summary>
-    Suited,
-    /// <summary>Out of the suit (the register is 0): the 1.68 m pilot, who walks, runs and jumps once.</summary>
-    Pilot,
-}
 /// <summary>Where a motion scenario stands body 0 before it starts: a point and heading, or a declared spawn point.</summary>
 /// <param name="Spawn">The <c>spawnPoints</c> id (<c>body.pose spawn:&lt;id&gt;</c>), or <see langword="null"/> for a point.</param>
 /// <param name="X">The world X of a point.</param>
@@ -37,10 +30,12 @@ public sealed record MotionStep(int At, string Run);
 /// <param name="Name">The subject's name, as the track's plots label it.</param>
 /// <param name="At">The subject's world position, in metres.</param>
 public sealed record MotionSubject(string Name, System.Numerics.Vector3 At);
-/// <summary>One motion study: a start pose and form, tick-pinned steps and the ticks to capture.</summary>
+/// <summary>One motion study: a start pose, the console lines that set body 0 up, tick-pinned steps and the ticks to
+/// capture.</summary>
 /// <param name="Name">The scenario's name; the folder its stills and sheets are written to.</param>
 /// <param name="Note">What the scenario shows and what a reviewer looks for.</param>
-/// <param name="Form">The form body 0 starts in.</param>
+/// <param name="Setup">The console lines run once body 0 is reset and posed, before it settles: whatever state the world
+/// needs the body in before tick 0 (a register written, a form worn). The verb knows nothing of what they mean.</param>
 /// <param name="Pose">The start pose.</param>
 /// <param name="Settle">The ticks body 0 stands still after the reset and before tick 0, so its animation is at rest.</param>
 /// <param name="Tail">The ticks the scenario runs after its last step or capture before the next scenario resets.</param>
@@ -51,13 +46,7 @@ public sealed record MotionSubject(string Name, System.Numerics.Vector3 At);
 /// to the last (<c>world.view.trace</c>) and judged (<see cref="MotionCameraTrack"/>), and each still is labelled with what
 /// its camera did rather than with the feet.</param>
 /// <param name="Subjects">The points the shot frames, whose place on screen its judgement plots; empty for none.</param>
-public sealed record MotionScenario(string Name, string Note, MotionForm Form, MotionPose Pose, int Settle, int Tail, IReadOnlyList<MotionStep> Steps, IReadOnlyList<int> Capture, string? Layout = null, bool Track = false, IReadOnlyList<MotionSubject>? Subjects = null) {
-    /// <summary>Gets the form body 0 is in when the scenario ends: its start form, flipped once for each step that
-    /// presses the suit channel.</summary>
-    public MotionForm EndForm => (((Steps.Count(predicate: static step => MotionScenarioFile.TogglesSuit(line: step.Run)) % 2) == 0)
-        ? Form
-        : ((Form == MotionForm.Suited) ? MotionForm.Pilot : MotionForm.Suited)
-    );
+public sealed record MotionScenario(string Name, string Note, IReadOnlyList<string> Setup, MotionPose Pose, int Settle, int Tail, IReadOnlyList<MotionStep> Steps, IReadOnlyList<int> Capture, string? Layout = null, bool Track = false, IReadOnlyList<MotionSubject>? Subjects = null) {
     /// <summary>Gets the last tick, counted from tick 0, at which the scenario does anything.</summary>
     public int LastTick => Math.Max(
         val1: ((Steps.Count == 0) ? 0 : Steps.Max(selector: static step => step.At)),
@@ -70,18 +59,19 @@ public sealed record MotionScenario(string Name, string Note, MotionForm Form, M
 public sealed record MotionScenarioSet(string Layout, IReadOnlyList<MotionScenario> Scenarios);
 /// <summary>
 /// Reads a motion scenario file (<c>puck.motion.scenarios.v1</c>), the format <c>puck motion</c> runs. The file is
-/// strict JSON, parsed strictly: a member the format does not name is refused.
+/// strict JSON, parsed strictly: a member the format does not name is refused. A scenario's <c>setup</c> replaces the
+/// file's, which every scenario without one runs.
 /// <code>
 /// {
 ///   "schema": "puck.motion.scenarios.v1",
 ///   "layout": "motion",
 ///   "settle": 45,
 ///   "pose": [0, 0, 0, 0],
+///   "setup": ["body.register form 1"],
 ///   "scenarios": [
 ///     {
 ///       "name": "walk-start",
 ///       "note": "What to look for.",
-///       "form": "suited",
 ///       "steps": [ { "at": 0, "run": "body.fly 1 0 0 0 0 0 2" } ],
 ///       "capture": [0, 3, { "from": 6, "to": 30, "step": 6 }]
 ///     }
@@ -92,24 +82,18 @@ public sealed record MotionScenarioSet(string Layout, IReadOnlyList<MotionScenar
 public static partial class MotionScenarioFile {
     /// <summary>The schema string every scenario file carries.</summary>
     public const string Schema = "puck.motion.scenarios.v1";
-    /// <summary>The fewest ticks a scenario may settle: the reset's pose, reseed and suit press need them.</summary>
+    /// <summary>The fewest ticks a scenario may settle: the reset's pose, reseed and setup lines need them.</summary>
     public const int MinimumSettle = 8;
     /// <summary>The most ticks any step or capture may be placed after tick 0: five minutes at 30 ticks a second, room for a
     /// whole camera shot.</summary>
     public const int MaximumTick = 9000;
 
-    private static readonly string[] ScenarioMembers = ["capture", "form", "layout", "name", "note", "pose", "settle", "spawn", "steps", "subjects", "tail", "track"];
-    private static readonly string[] SetMembers = ["layout", "pose", "scenarios", "schema", "settle", "tail"];
+    private static readonly string[] ScenarioMembers = ["capture", "layout", "name", "note", "pose", "settle", "setup", "spawn", "steps", "subjects", "tail", "track"];
+    private static readonly string[] SetMembers = ["layout", "pose", "scenarios", "schema", "settle", "setup", "tail"];
 
     [GeneratedRegex(pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", options: RegexOptions.CultureInvariant)]
     private static partial Regex NamePattern();
-    [GeneratedRegex(pattern: @"^\s*body\.press\s+suit(\s|$)", options: RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex SuitPress();
 
-    /// <summary>Tests whether a console line presses the suit channel, which takes the suit off or puts it back on.</summary>
-    /// <param name="line">The console line.</param>
-    /// <returns><see langword="true"/> for <c>body.press suit …</c>.</returns>
-    public static bool TogglesSuit(string line) => SuitPress().IsMatch(input: line);
     /// <summary>Reads a scenario file's text.</summary>
     /// <param name="json">The file's text.</param>
     /// <param name="set">The scenarios, or <see langword="null"/> when the method returns <see langword="false"/>.</param>
@@ -157,6 +141,12 @@ public static partial class MotionScenarioFile {
                 !TryTicks(defaultValue: 0, element: root, error: out error, name: "tail", value: out var tail, where: "the file")) {
                 return false;
             }
+
+            IReadOnlyList<string> setup = [];
+
+            if (root.TryGetProperty(propertyName: "setup", value: out var setupValue) && !TrySetup(element: setupValue, error: out error, lines: out setup, where: "the file")) {
+                return false;
+            }
             if (!root.TryGetProperty(propertyName: "scenarios", value: out var scenarios) || (scenarios.ValueKind != JsonValueKind.Array) || (scenarios.GetArrayLength() == 0)) {
                 error = "scenarios is a non-empty array";
 
@@ -166,7 +156,7 @@ public static partial class MotionScenarioFile {
             var parsed = new List<MotionScenario>(capacity: scenarios.GetArrayLength());
 
             foreach (var scenario in scenarios.EnumerateArray()) {
-                if (!TryScenario(defaultPose: pose, defaultSettle: settle, defaultTail: tail, element: scenario, error: out error, scenario: out var one)) {
+                if (!TryScenario(defaultPose: pose, defaultSettle: settle, defaultSetup: setup, defaultTail: tail, element: scenario, error: out error, scenario: out var one)) {
                     return false;
                 }
                 if (parsed.Any(predicate: other => (other.Name == one.Name))) {
@@ -331,13 +321,8 @@ public static partial class MotionScenarioFile {
             }
 
             var line = run.GetString()!.Trim();
-            var verb = line.Split(count: 2, separator: [' ', '\t'])[0];
 
-            if ((line.IndexOfAny(anyOf: ['\r', '\n']) >= 0) || verb.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "world.at") ||
-                verb.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "world.wait") || verb.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "quit") ||
-                verb.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "world.screenshot")) {
-                error = $"{where}'s step '{line}' is not a single pinnable line (world.at, world.wait, quit and world.screenshot belong to the verb; list the tick under capture)";
-
+            if (!TryPinnable(error: out error, line: line, where: $"{where}'s step")) {
                 return false;
             }
 
@@ -348,7 +333,55 @@ public static partial class MotionScenarioFile {
 
         return true;
     }
-    private static bool TryScenario(JsonElement element, MotionPose defaultPose, int defaultSettle, int defaultTail, out MotionScenario scenario, out string error) {
+    private static bool TrySetup(JsonElement element, string where, out IReadOnlyList<string> lines, out string error) {
+        lines = [];
+        error = string.Empty;
+
+        if (element.ValueKind != JsonValueKind.Array) {
+            error = $"{where}'s setup is an array of console lines";
+
+            return false;
+        }
+
+        var found = new List<string>(capacity: element.GetArrayLength());
+
+        foreach (var item in element.EnumerateArray()) {
+            if ((item.ValueKind != JsonValueKind.String) || string.IsNullOrWhiteSpace(value: item.GetString())) {
+                error = $"{where}'s setup is an array of console lines";
+
+                return false;
+            }
+
+            var line = item.GetString()!.Trim();
+
+            if (!TryPinnable(error: out error, line: line, where: $"{where}'s setup line")) {
+                return false;
+            }
+
+            found.Add(item: line);
+        }
+
+        lines = found;
+
+        return true;
+    }
+    // Whether a console line runs as one pinned line: the verbs that wait, quit or capture belong to the run itself.
+    private static bool TryPinnable(string line, string where, out string error) {
+        var verb = line.Split(count: 2, separator: [' ', '\t'])[0];
+
+        if ((line.IndexOfAny(anyOf: ['\r', '\n']) >= 0) || verb.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "world.at") ||
+            verb.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "world.wait") || verb.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "quit") ||
+            verb.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "world.screenshot")) {
+            error = $"{where} '{line}' is not a single pinnable line (world.at, world.wait, quit and world.screenshot belong to the verb; list the tick under capture)";
+
+            return false;
+        }
+
+        error = string.Empty;
+
+        return true;
+    }
+    private static bool TryScenario(JsonElement element, MotionPose defaultPose, int defaultSettle, IReadOnlyList<string> defaultSetup, int defaultTail, out MotionScenario scenario, out string error) {
         scenario = null!;
 
         if (element.ValueKind != JsonValueKind.Object) {
@@ -368,7 +401,7 @@ public static partial class MotionScenarioFile {
         var name = nameValue.GetString()!;
         var where = $"scenario '{name}'";
         var note = string.Empty;
-        var form = MotionForm.Suited;
+        var setup = defaultSetup;
         var pose = defaultPose;
         string? layout = null;
 
@@ -390,16 +423,8 @@ public static partial class MotionScenarioFile {
 
             note = noteValue.GetString()!;
         }
-        if (element.TryGetProperty(propertyName: "form", value: out var formValue)) {
-            var text = ((formValue.ValueKind == JsonValueKind.String) ? formValue.GetString() : null);
-
-            if (text is not ("suited" or "pilot")) {
-                error = $"{where}'s form is \"suited\" or \"pilot\"";
-
-                return false;
-            }
-
-            form = ((text == "pilot") ? MotionForm.Pilot : MotionForm.Suited);
+        if (element.TryGetProperty(propertyName: "setup", value: out var setupValue) && !TrySetup(element: setupValue, error: out error, lines: out setup, where: where)) {
+            return false;
         }
         if (element.TryGetProperty(propertyName: "pose", value: out var poseValue) && !TryPose(element: poseValue, error: out error, pose: out pose!, where: $"{where}'s pose")) {
             return false;
@@ -476,7 +501,7 @@ public static partial class MotionScenarioFile {
             }
         }
 
-        scenario = new MotionScenario(Capture: capture, Form: form, Layout: layout, Name: name, Note: note, Pose: pose, Settle: settle, Steps: steps, Subjects: subjects, Tail: tail, Track: track);
+        scenario = new MotionScenario(Capture: capture, Setup: setup, Layout: layout, Name: name, Note: note, Pose: pose, Settle: settle, Steps: steps, Subjects: subjects, Tail: tail, Track: track);
         error = string.Empty;
 
         return true;

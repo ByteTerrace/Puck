@@ -31,8 +31,8 @@ public sealed record MotionPlannedScenario(MotionScenario Scenario, ulong ArmTic
 public sealed record MotionPlan(ulong StartTick, ulong LastTick, string Layout, IReadOnlyList<MotionPlannedScenario> Scenarios) {
     /// <summary>The ticks between the layout switch and the first reset, which a new camera view needs to adapt its exposure.</summary>
     public const int LayoutTicks = 150;
-    /// <summary>The ticks after a reset's pose and stop at which the suit press runs, once the body is grounded.</summary>
-    public const int SuitPressTick = 3;
+    /// <summary>The ticks after a reset's pose and stop at which the scenario's setup lines run, once the body is grounded.</summary>
+    public const int SetupTick = 3;
     /// <summary>The ticks after a shot's last tick at which its track is written, once the last tick's frame has presented.</summary>
     public const int TrackWriteTicks = 3;
 
@@ -47,7 +47,6 @@ public sealed record MotionPlan(ulong StartTick, ulong LastTick, string Layout, 
         ArgumentNullException.ThrowIfNull(argument: selected);
 
         var planned = new List<MotionPlannedScenario>(capacity: selected.Count);
-        var form = MotionForm.Suited;
         var layout = string.Empty;
         var reset = startTick;
         var last = startTick;
@@ -73,11 +72,7 @@ public sealed record MotionPlan(ulong StartTick, ulong LastTick, string Layout, 
                 ((reset + 1UL), "view.reseed 0"),
             ]);
 
-            if (form != scenario.Form) {
-                lines.Add(item: ((reset + ((ulong)SuitPressTick)), "body.press suit 1 0.2 0"));
-            }
-
-            lines.Add(item: (zero, "body.rig 0"));
+            lines.AddRange(collection: scenario.Setup.Select(selector: line => ((reset + ((ulong)SetupTick)), line)));
 
             var stills = new List<MotionStill>(capacity: scenario.Capture.Count);
             var steps = scenario.Steps.Select(selector: step => ((zero + ((ulong)step.At)), step.Run));
@@ -114,7 +109,6 @@ public sealed record MotionPlan(ulong StartTick, ulong LastTick, string Layout, 
             var ordered = lines.Select(selector: static (line, index) => (line.Tick, line.Line, Index: index)).OrderBy(keySelector: static line => line.Tick).ThenBy(keySelector: static line => line.Index).Select(selector: static line => (line.Tick, line.Line)).ToArray();
 
             planned.Add(item: new MotionPlannedScenario(ArmTick: arm, Lines: ordered, ResetTick: reset, Scenario: scenario, Stills: stills, TrackPath: trackPath, ZeroTick: zero));
-            form = scenario.EndForm;
             last = ordered[^1].Tick;
             reset = Math.Max(val1: (((end + 1UL) + ((ulong)scenario.Tail))), val2: (last + 1UL));
         }

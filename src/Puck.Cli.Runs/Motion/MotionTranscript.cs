@@ -110,21 +110,4 @@ public static partial class MotionTranscript {
 
         return match.Success;
     }
-    /// <summary>Returns which creation a <c>body.rig</c> answer names, which says which form body 0 is in.</summary>
-    /// <param name="answer">The answer, <c>[body.rig: body:0 creation=&lt;id&gt; …]</c>.</param>
-    /// <returns>The creation id, or <see langword="null"/> when the answer names none.</returns>
-    public static string? CreationOf(string answer) {
-        const string Key = "creation=";
-        var start = answer.IndexOf(comparisonType: StringComparison.Ordinal, value: Key);
-
-        if (start < 0) {
-            return null;
-        }
-
-        start += Key.Length;
-
-        var end = answer.IndexOfAny(anyOf: [' ', ']'], startIndex: start);
-
-        return ((end < 0) ? answer[start..] : answer[start..end]);
-    }
 }

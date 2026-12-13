@@ -21,8 +21,9 @@ public sealed class RunCancellationLawTests {
 
         cancellation.Cancel();
 
+        // The caller cancelled before the action starts, so neither verb reads the files its arguments name.
         string[] arguments = motion
-            ? ["--world", "worlds/debug/labs/moth.puck", "--scenarios", "worlds/debug/labs/moth-motion.scenarios.json", "--list"]
+            ? ["--world", "world.puck", "--scenarios", "motion.scenarios.json", "--list"]
             : ["--world", "tests/Puck.Counters/avatar.puck", "--script", "tests/Puck.Counters/avatar.script.txt"];
         var exit = await command.Parse(args: arguments).InvokeAsync(cancellationToken: cancellation.Token);
 

@@ -127,8 +127,7 @@ public static class MotionReport {
             scenarios = result.Scenarios.Select(selector: static scenario => new {
                 name = scenario.Planned.Scenario.Name,
                 note = scenario.Planned.Scenario.Note,
-                form = scenario.Planned.Scenario.Form.ToString().ToLowerInvariant(),
-                observedForm = scenario.ObservedForm,
+                setup = scenario.Planned.Scenario.Setup,
                 layout = scenario.Planned.Scenario.Layout,
                 cameras = scenario.Cameras,
                 resetTick = scenario.Planned.ResetTick,
