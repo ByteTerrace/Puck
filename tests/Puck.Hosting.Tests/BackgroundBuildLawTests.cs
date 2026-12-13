@@ -97,4 +97,23 @@ public sealed class BackgroundBuildLawTests {
 
         Assert.True(condition: owner.Wait(timeout: TestLiveness.Bound), userMessage: "The owner's cancellation never finished.");
     }
+    // A pool's only worker, running a job that waits for an asynchronous build whose continuation resumes on the pool
+    // (JobSteps), runs that continuation while it waits: blocked, it would hold the one worker the continuation needs.
+    [Fact]
+    public async Task AWorkerWaitingOnAnAsynchronousBuildRunsTheBuildsContinuation() {
+        using var pool = new Puck.Hosting.Jobs.JobPool(workers: new Puck.Hosting.Jobs.JobWorkers(requested: 1));
+        var job = pool.Run(cancellationToken: TestContext.Current.CancellationToken, jobClass: Puck.Abstractions.Jobs.JobClass.Bake, work: token => {
+            var build = new BackgroundBuild<string>(jobs: pool);
+
+            build.Start(build: static async _ => {
+                await Puck.Hosting.Jobs.JobSteps.OnJobs(task: Task.Delay(millisecondsDelay: 20));
+                return "built";
+            });
+            _ = build.WaitFinished(cancellationToken: token);
+            return (build.TryTake(error: out var error, result: out var result) ? result : error?.Message);
+        });
+
+        TestLiveness.Until(step: () => job.Outcome.IsCompleted, reason: () => $"the waiting job stands {job.Status}: its worker never ran the build's continuation");
+        Assert.Equal(expected: "built", actual: await job.Outcome);
+    }
 }

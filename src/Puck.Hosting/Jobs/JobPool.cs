@@ -136,6 +136,9 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
     // The pool whose worker the calling thread is, and its index there.
     [ThreadStatic] private static JobPool? WorkerOf;
     [ThreadStatic] private static int WorkerIndex;
+    // Whether the calling worker's running work holds one of the background permits (TryRunBackground), which a worker
+    // waiting on that work's behalf gives up while it waits (HelpUntil).
+    [ThreadStatic] private static bool HoldsPermit;
     /// <summary>Gets the wake signals issued to idle workers that no worker has taken yet: at most the pool's worker
     /// thread count however many forks have run, so an idle worker never wakes for a fork that has finished more
     /// than that many times.</summary>
@@ -522,6 +525,46 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
         }
         return true;
     }
+    private static readonly WaitReason HelpWait = new(Subsystem: "jobs", WaitsFor: "work a pool worker waits on, which the pool runs");
+
+    /// <summary>Waits until <paramref name="task"/> completes or <paramref name="cancellationToken"/> is cancelled, on a
+    /// pool worker by running the pool's work meanwhile: work the task waits on may need a worker (an asynchronous
+    /// build's continuations, JobSteps), and a worker that blocked for it could hold the last one. Off a worker it waits
+    /// nothing and answers <see langword="false"/>, so the caller waits as it would.</summary>
+    /// <param name="task">The task.</param>
+    /// <param name="cancellationToken">The token that ends the wait.</param>
+    /// <returns><see langword="true"/> when the calling thread is a pool's worker, which ran work until the task completed
+    /// or the token was cancelled.</returns>
+    internal static bool HelpUntil(Task task, CancellationToken cancellationToken) {
+        if (WorkerOf is not { } pool) { return false; }
+
+        // A unit waiting holds a background permit it does not use, and with every permit so held the work it waits on
+        // could never run: it gives the permit up while it waits, and takes it back after, past the cap for as long as
+        // the work that took its place runs.
+        var permit = HoldsPermit;
+
+        if (permit) {
+            HoldsPermit = false;
+            _ = Interlocked.Decrement(location: ref pool.m_backgroundRunning);
+            pool.WakeBackground(wanted: 1);
+        }
+        try {
+            while (!task.IsCompleted && !cancellationToken.IsCancellationRequested) {
+                // A partition or a unit of any class this worker may take, then the task again; with none, a slice of the
+                // task's own wait, after which the work that has come since is looked at.
+                if (!(pool.RunForeground(workerIndex: WorkerIndex) || pool.TryRunBackground(workerIndex: WorkerIndex))
+                    && (HostWaits.Wait(deadline: WaitDeadline.In(budget: TimeSpan.FromMilliseconds(value: 1)), reason: in HelpWait, task: task) == WaitOutcome.Completed)) {
+                    break;
+                }
+            }
+        } finally {
+            if (permit) {
+                _ = Interlocked.Increment(location: ref pool.m_backgroundRunning);
+                HoldsPermit = true;
+            }
+        }
+        return true;
+    }
     // Runs one partition of a class above `rank`, the highest first, and answers whether one ran: what a worker joining a
     // fork of its own, or running one inline, takes between its partitions. Never a background unit, which a join holding
     // its own unit's stack does not start.
@@ -546,6 +589,10 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
         if (!TryAcquirePermit()) {
             return false;
         }
+
+        var permit = HoldsPermit;
+
+        HoldsPermit = true;
         try {
             for (var rank = FirstBackground; (rank < ClassCount); rank++) {
                 if (TryTake(firstRank: rank, endRank: (rank + 1), slot: out var slot, body: out var body, partition: out var partition)) {
@@ -558,6 +605,7 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
             }
             return false;
         } finally {
+            HoldsPermit = permit;
             _ = Interlocked.Decrement(location: ref m_backgroundRunning);
         }
     }

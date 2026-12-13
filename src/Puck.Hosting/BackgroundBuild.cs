@@ -193,6 +193,9 @@ public sealed class BackgroundBuild<T> where T : class {
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public bool WaitFinished(CancellationToken cancellationToken) {
         _ = m_job?.TryRunHere();
+        // A pool worker waiting on an asynchronous build runs the pool's work meanwhile: the build's continuations are the
+        // pool's to run, and every worker so held would wait on them for ever.
+        if (m_task is { IsCompleted: false } pending) { _ = JobPool.HelpUntil(cancellationToken: cancellationToken, task: pending); }
 
         return WaitOut(
             cancellationToken: cancellationToken,
