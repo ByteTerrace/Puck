@@ -76,7 +76,7 @@ public sealed partial class WorldBody {
         actors?.Clear();
         if (m_passTapeSlot >= 0) { (actors ??= m_scriptActorScratch = []).Add(item: m_passTapeActor); }
         for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
-            if (Action.TimerTicks[ordinal] == 0) { continue; }
+            if (Action.TimerBaseTicks[ordinal] == 0UL) { continue; }
             actors ??= m_scriptActorScratch = [];
             if (!actors.Contains(item: ScriptActors.Timers[ordinal])) { actors.Add(item: ScriptActors.Timers[ordinal]); }
         }
@@ -86,7 +86,7 @@ public sealed partial class WorldBody {
                 var image = (tape ? m_passTapeIntent : default);
 
                 for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
-                    if ((Action.TimerTicks[ordinal] > 0) && (ScriptActors.Timers[ordinal] == actor)) {
+                    if ((Action.TimerBaseTicks[ordinal] != 0UL) && (ScriptActors.Timers[ordinal] == actor)) {
                         image = image.WithChannel(ordinal: ordinal, value: ((m_channelShapes[ordinal] == ChannelShape.Binary)
                             ? ((Action.TimerValues[ordinal] >= m_channelThresholds[ordinal]) ? FixedQ4816.One : FixedQ4816.Zero)
                             : Action.TimerValues[ordinal]));
@@ -96,7 +96,7 @@ public sealed partial class WorldBody {
 
                 if (tape) { m_passTapeAccepted = accepted; }
                 for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
-                    if ((Action.TimerTicks[ordinal] > 0) && (ScriptActors.Timers[ordinal] == actor)) {
+                    if ((Action.TimerBaseTicks[ordinal] != 0UL) && (ScriptActors.Timers[ordinal] == actor)) {
                         m_scriptAccepted = m_scriptAccepted.WithChannel(ordinal: ordinal, value: accepted[ordinal]);
                     }
                 }

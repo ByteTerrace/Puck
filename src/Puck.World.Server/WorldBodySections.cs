@@ -367,10 +367,25 @@ public struct PerChannel<T> : IEquatable<PerChannel<T>> where T : unmanaged {
 /// <summary>The action track: per channel, a timed press and its value, the previous threshold-crossing bit and a
 /// pending tap; per lane, the press latch and the fact-edge memory. Every table holds one element per channel
 /// ordinal, inline, so the section holds no reference and a body keeps it behind a <see cref="Versioned{T}"/>.</summary>
+/// <remarks>The timed presses are deadlines read from a span, never counted down: each press's local ticks left are its
+/// base less the local ticks the timer span has read since it began, and the span reads them from the world engine
+/// ticks at the body's local time rate, carrying the fraction of a tick the body's own conversion carries, so it reads
+/// exactly the local ticks the body's steps advanced. A body whose presses stand writes nothing: the section is written
+/// when a press is set, when the span begins, when the body's rate changes, when a press runs out, and when the body
+/// takes no step that would have counted the presses (a refusal, a deferral, a sleep, a carry), which stops the span.</remarks>
 [WireRecord(Deltas = true)]
 public partial struct BodyActionSection : IContinuationSection<BodyActionSection>, IEquatable<BodyActionSection> {
-    /// <summary>The ticks left on each channel's timed press.</summary>
-    [WireSent] public PerChannel<ulong> TimerTicks;
+    /// <summary>Each channel's timed press: its local ticks left as of the timer span's start
+    /// (<see cref="TimerSincePlusOne"/>), or, while no span runs, its local ticks left; zero for a channel no timed press
+    /// holds. A press is live exactly while this is not zero: one that runs out is zeroed by the step it runs out in.</summary>
+    [WireSent] public PerChannel<ulong> TimerBaseTicks;
+    /// <summary>One plus the world engine tick the timer span began at, or zero while no span runs (the bases are then
+    /// the local ticks left).</summary>
+    [WireSent] public ulong TimerSincePlusOne;
+    /// <summary>The body's local time rate over the timer span.</summary>
+    [WireSent] public FixedQ4816 TimerRate;
+    /// <summary>The fraction of a local tick the body's conversion carried when the timer span began.</summary>
+    [WireSent] public ushort TimerFraction;
     /// <summary>The value each timed press holds while live.</summary>
     [WireSent] public PerChannel<FixedQ4816> TimerValues;
     /// <summary>Each channel's previous threshold-crossing bit.</summary>
@@ -397,7 +412,7 @@ public partial struct BodyActionSection : IContinuationSection<BodyActionSection
     /// <inheritdoc/>
     public override readonly bool Equals(object? obj) => ((obj is BodyActionSection other) && Equals(other: other));
     /// <inheritdoc/>
-    public override readonly int GetHashCode() => HashCode.Combine(HashCode.Combine(TimerTicks, TimerValues, PreviousBit, PendingPress, PendingValue, LaneLatch, LaneFactHeld), LaneFiredTick, LaneFiredTime);
+    public override readonly int GetHashCode() => HashCode.Combine(HashCode.Combine(TimerBaseTicks, TimerValues, PreviousBit, PendingPress, PendingValue, LaneLatch, LaneFactHeld), LaneFiredTick, LaneFiredTime, TimerSincePlusOne, TimerRate, TimerFraction);
 }
 /// <summary>The action lanes' Recently-gate clocks, every lane's in lane order. Which lane owns which clocks is the
 /// kit's compiled bindings to say, so the table carries the clocks alone.</summary>

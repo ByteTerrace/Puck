@@ -206,6 +206,9 @@ public sealed partial class WorldBody {
         if (idle >= sleepAfterTicks) {
             ClocksEdit.AsleepSinceTick = tick;
             IdleSleepGravity = SolvedGravity;
+            // An asleep body takes no step, so no time counts against its timed presses from this step's end until a
+            // step begins their span again.
+            if (Action.TimerSincePlusOne != 0UL) { FreezeTimers(spent: TimerSpanTicks(atEngineTick: m_stepEndEngineTick)); }
             NotifyPopulationFactChanged();
         }
     }

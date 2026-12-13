@@ -11,32 +11,28 @@ public sealed partial class WorldBody {
     /// before <see cref="Puck.World.Server.WorldPopulation.TryDetachSeatForTransfer"/> discards this body object, so
     /// the abort/restore path has something to reapply if the transfer unwinds. See <see cref="WorldBodyTransferState"/>'s own
     /// remarks for the complete field-by-field classification.</summary>
-    public WorldBodyTransferState CaptureTransferState() => TransferState(buffers: null);
+    public WorldBodyTransferState CaptureTransferState() => TransferState();
 
-    // Captures into arrays taken from the buffers, so a capture taken every step (the sweep refusal's snapshot,
-    // WorldBody.SweepRefusal.cs) allocates nothing in steady state. A capture into buffers lasts until they are next
-    // reset.
-    private WorldBodyTransferState CaptureTransferStateInto(CaptureBuffers buffers) => TransferState(buffers: buffers);
-    // The one statement of what the transfer state holds. The capture owns every array, taken from the buffers when
-    // there are some and fresh otherwise.
-    private WorldBodyTransferState TransferState(CaptureBuffers? buffers) {
-        var laneLatch = Take<ulong>(buffers: buffers, length: ActionLaneCount);
-        var laneFactHeld = Take<ulong>(buffers: buffers, length: ActionLaneCount);
-        var laneRecency = Take<ulong[]?>(buffers: buffers, length: ActionLaneCount);
+    // The one statement of what the transfer state holds: the crossing's projection of the body's sections, read
+    // through their read sides. The capture owns every array.
+    private WorldBodyTransferState TransferState() {
+        var laneLatch = Take<ulong>(length: ActionLaneCount);
+        var laneFactHeld = Take<ulong>(length: ActionLaneCount);
+        var laneRecency = Take<ulong[]?>(length: ActionLaneCount);
 
         for (var lane = 0; (lane < ActionLaneCount); lane++) {
             laneLatch[lane] = Action.LaneLatch[lane];
             laneFactHeld[lane] = Action.LaneFactHeld[lane];
             laneRecency[lane] = ((m_laneRecencyStart[lane] == m_laneRecencyStart[(lane + 1)])
                 ? null
-                : CopyInto(buffers: buffers, source: LaneRecency(lane: lane))
+                : CopyInto(source: LaneRecency(lane: lane))
             );
         }
 
         var registerWrites = m_registerWrites.Read;
-        var registerWriteDirty = Take<bool>(buffers: buffers, length: registerWrites.Length);
-        var registerWriteKinds = Take<WorldDocumentWriteKind>(buffers: buffers, length: registerWrites.Length);
-        var registerWriteOperands = Take<FixedQ4816>(buffers: buffers, length: registerWrites.Length);
+        var registerWriteDirty = Take<bool>(length: registerWrites.Length);
+        var registerWriteKinds = Take<WorldDocumentWriteKind>(length: registerWrites.Length);
+        var registerWriteOperands = Take<FixedQ4816>(length: registerWrites.Length);
 
         for (var slot = 0; (slot < registerWrites.Length); slot++) {
             registerWriteDirty[slot] = registerWrites[slot].Dirty;
@@ -45,10 +41,10 @@ public sealed partial class WorldBody {
         }
 
         var durableInput = DurableInput.Rows.AsSpan();
-        var durableInputPresent = Take<bool>(buffers: buffers, length: durableInput.Length);
-        var durableInputValues = Take<FixedQ4816>(buffers: buffers, length: durableInput.Length);
-        var durableInputTimers = Take<ulong>(buffers: buffers, length: durableInput.Length);
-        var durableInputWriters = Take<string>(buffers: buffers, length: durableInput.Length);
+        var durableInputPresent = Take<bool>(length: durableInput.Length);
+        var durableInputValues = Take<FixedQ4816>(length: durableInput.Length);
+        var durableInputTimers = Take<ulong>(length: durableInput.Length);
+        var durableInputWriters = Take<string>(length: durableInput.Length);
 
         for (var slot = 0; (slot < durableInput.Length); slot++) {
             durableInputPresent[slot] = durableInput[slot].Present;
@@ -57,13 +53,13 @@ public sealed partial class WorldBody {
             durableInputWriters[slot] = durableInput[slot].Writer;
         }
 
-        var actionState = Take<long>(buffers: buffers, length: m_actionStateDefinitions.Length);
+        var actionState = Take<long>(length: m_actionStateDefinitions.Length);
 
         ReadActionState(image: actionState);
 
-        var tapeIntents = Take<PlayerIntent>(buffers: buffers, length: TapeCount);
-        var tapeRemainingTicks = Take<ulong>(buffers: buffers, length: TapeCount);
-        var tapeActors = Take<Principal>(buffers: buffers, length: TapeCount);
+        var tapeIntents = Take<PlayerIntent>(length: TapeCount);
+        var tapeRemainingTicks = Take<ulong>(length: TapeCount);
+        var tapeActors = Take<Principal>(length: TapeCount);
 
         for (var index = 0; (index < TapeCount); index++) {
             var segment = Tape.Segments[index];
@@ -74,7 +70,7 @@ public sealed partial class WorldBody {
         }
 
         return new(
-            ScriptActors: new(CopyInto(buffers: buffers, source: ScriptActors.Timers.AsSpan()), CopyInto(buffers: buffers, source: ScriptActors.Pending.AsSpan()), tapeActors),
+            ScriptActors: new(CopyInto(source: ScriptActors.Timers.AsSpan()), CopyInto(source: ScriptActors.Pending.AsSpan()), tapeActors),
             PlanarVelocity: (Motion.PlanarVelocity + Motion.BallisticTangent),
             VerticalVelocity: (Motion.VerticalVelocity + Motion.DirectVerticalVelocity),
             Orientation: PoseSection.Orientation,
@@ -83,18 +79,18 @@ public sealed partial class WorldBody {
             LocalTimeFraction: Clocks.LocalTimeFraction,
             OverlayRemainingTicks: Clocks.OverlayRemainingTicks,
             TimedMove: Motion.TimedMove,
-            ChannelTimerTicks: CopyInto(buffers: buffers, source: ((ReadOnlySpan<ulong>)Action.TimerTicks)),
-            ChannelTimerValues: CopyInto(buffers: buffers, source: ((ReadOnlySpan<FixedQ4816>)Action.TimerValues)),
-            RelativeRemainders: CopyInto(buffers: buffers, source: ((m_channels.RelativeMask == 0) ? default : ((ReadOnlySpan<long>)InputReadbacks.RelativeRemainders))),
-            BodyMotionProgramName: m_bodyMotionProgram.Name,
+            ChannelTimerTicks: AllTimerTicksLeft(),
+            ChannelTimerValues: CopyInto(source: ((ReadOnlySpan<FixedQ4816>)Action.TimerValues)),
+            RelativeRemainders: CopyInto(source: ((m_channels.RelativeMask == 0) ? default : ((ReadOnlySpan<long>)InputReadbacks.RelativeRemainders))),
+            BodyMotionProgramName: Program.BodyMotionProgramName,
             Source: InputImages.Source,
-            PreviousChannelBit: CopyInto(buffers: buffers, source: ((ReadOnlySpan<bool>)Action.PreviousBit)),
+            PreviousChannelBit: CopyInto(source: ((ReadOnlySpan<bool>)Action.PreviousBit)),
             HeldChannelImage: (InputImages.HasTransferHeld
             ? InputImages.TransferHeld
             : InputReadbacks.ReadHeld),
-            PendingDefaultChannelPress: CopyInto(buffers: buffers, source: ((ReadOnlySpan<bool>)Action.PendingPress)),
-            PendingDefaultChannelValue: CopyInto(buffers: buffers, source: ((ReadOnlySpan<FixedQ4816>)Action.PendingValue)),
-            MotionRecency: CopyInto(buffers: buffers, source: m_motionRecency.Read),
+            PendingDefaultChannelPress: CopyInto(source: ((ReadOnlySpan<bool>)Action.PendingPress)),
+            PendingDefaultChannelValue: CopyInto(source: ((ReadOnlySpan<FixedQ4816>)Action.PendingValue)),
+            MotionRecency: CopyInto(source: m_motionRecency.Read),
             PlanarRampRemainder: Motion.PlanarRampAccumulator.Remainder,
             DriveLongRemainder: Motion.DriveLongAccumulator.Remainder,
             DriveLatRemainder: Motion.DriveLatAccumulator.Remainder,
@@ -257,14 +253,14 @@ public sealed partial class WorldBody {
         }
     }
 
-    // An array of the given length, taken from the buffers when there are some and fresh otherwise.
-    private static T[] Take<T>(CaptureBuffers? buffers, int length) => (buffers?.Take<T>(length: length) ?? ((length == 0)
+    // A fresh array of the given length.
+    private static T[] Take<T>(int length) => ((length == 0)
         ? []
         : new T[length]
-    ));
-    // A copy of the source, in an array taken as Take takes one.
-    private static T[] CopyInto<T>(CaptureBuffers? buffers, ReadOnlySpan<T> source) {
-        var copy = Take<T>(buffers: buffers, length: source.Length);
+    );
+    // A copy of the source, in a fresh array.
+    private static T[] CopyInto<T>(ReadOnlySpan<T> source) {
+        var copy = Take<T>(length: source.Length);
 
         source.CopyTo(destination: copy);
 
@@ -353,8 +349,12 @@ public sealed partial class WorldBody {
             val2: ActionLaneCount
         );
 
+        // The captured presses are durations, not deadlines: they stand until this body's next accepted step begins a
+        // timer span for them. A span this body runs stops first, where its timers are read now, so a press the capture
+        // does not reach keeps the ticks it has left.
+        FreezeTimers(spent: TimerSpanTicksNow());
         for (var ordinal = 0; (ordinal < timedCount); ordinal++) {
-            ActionEdit.TimerTicks[ordinal] = ticks[ordinal];
+            ActionEdit.TimerBaseTicks[ordinal] = ticks[ordinal];
             ActionEdit.TimerValues[ordinal] = values[ordinal];
         }
 
@@ -549,10 +549,15 @@ public sealed partial class WorldBody {
     /// <summary>Writes captured sections back onto this body as a checkpoint restore does (<see cref="RestoreSections"/>),
     /// leaving its register file, its scale and its contact-field observation as they stand.</summary>
     /// <param name="sections">The sections.</param>
-    public void ApplyState(in WorldBodySections sections) => RestoreSections(
-        contactFieldObservationCurrent: true,
-        contactFieldVersion: m_lastContactFieldVersion,
-        registers: [],
-        sections: in sections
-    );
+    public void ApplyState(in WorldBodySections sections) {
+        RestoreSections(
+            contactFieldObservationCurrent: true,
+            contactFieldVersion: m_lastContactFieldVersion,
+            registers: [],
+            sections: in sections
+        );
+        // The step clock read the body as it stood before: the restored body, like one a checkpoint restore builds,
+        // reads none until its next admission.
+        ForgetStepClock();
+    }
 }

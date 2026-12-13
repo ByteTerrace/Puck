@@ -916,7 +916,7 @@ public sealed partial class WorldBody {
 
         for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
             if (m_channelShapes[ordinal] == ChannelShape.Relative) { continue; }
-            if (Action.TimerTicks[ordinal] > 0) {
+            if (Action.TimerBaseTicks[ordinal] != 0UL) {
                 channels[ordinal] = m_scriptAccepted[ordinal];
                 continue;
             }

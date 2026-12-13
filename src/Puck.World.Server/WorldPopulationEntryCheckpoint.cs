@@ -53,7 +53,9 @@ public partial struct WorldPopulationEntryCheckpoint {
 
     // What is consistent only across sections: every live scripted duration names the actor who authorized it.
     private static void CheckActors(ref WireReader reader, in WorldPopulationEntryCheckpoint entry) {
-        ReadOnlySpan<ulong> timerTicks = entry.Body.Action.TimerTicks;
+        // A press is live exactly while its base is not zero (BodyActionSection.TimerBaseTicks), whether or not a
+        // timer span runs.
+        ReadOnlySpan<ulong> timerTicks = entry.Body.Action.TimerBaseTicks;
         ReadOnlySpan<bool> pendingPress = entry.Body.Action.PendingPress;
         var timerActors = entry.Body.ScriptActors.Timers.AsSpan();
         var pendingActors = entry.Body.ScriptActors.Pending.AsSpan();

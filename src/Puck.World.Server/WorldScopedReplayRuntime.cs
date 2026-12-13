@@ -209,6 +209,8 @@ public sealed partial class WorldScopedReplayRuntime {
                 registers: image.Tail.Registers.Span,
                 sections: in image.Body
             );
+            // Restored in place: the step clock it kept read the body as it stood before the restore.
+            body.ForgetStepClock();
         }
         foreach (var image in m_startBodies) {
             m_server.Population.RestoreRigidContacts(images: image.Body.Contacts.Slots.Span, index: image.Index);

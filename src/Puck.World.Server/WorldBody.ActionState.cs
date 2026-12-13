@@ -750,18 +750,21 @@ public sealed partial class WorldBody {
     // hold (the longer of the two durations wins — repeatedly resubmitting one held key must not truncate itself);
     // a different actor or value is a distinct action and replaces the hold outright — its own duration, not merged with
     // whatever ticks remained. Shared by PressChannel's timed overload and MaterializeDefaultLanePresses so the
-    // wire-timed and host-step-tap press paths can never drift onto two different merge rules.
+    // wire-timed and host-step-tap press paths can never drift onto two different merge rules. The ticks a press has
+    // left are read from its timer span where the timers are read now (TimerTicksLeft), and the merged hold is set
+    // against that span, so it counts down from here.
     private void MergeLaneTimer(int ordinal, FixedQ4816 value, ulong holdTicks, Puck.Commands.Principal actor) {
-        var isSameValueRepress = ((Action.TimerTicks[ordinal] > 0) && (Action.TimerValues[ordinal] == value) && (ScriptActors.Timers[ordinal] == actor));
+        var left = TimerTicksLeft(ordinal: ordinal);
+        var isSameValueRepress = ((left > 0UL) && (Action.TimerValues[ordinal] == value) && (ScriptActors.Timers[ordinal] == actor));
 
         if (isSameValueRepress) {
-            ActionEdit.TimerTicks[ordinal] = Math.Max(
-                val1: Action.TimerTicks[ordinal],
+            SetTimerTicksLeft(ordinal: ordinal, ticks: Math.Max(
+                val1: left,
                 val2: holdTicks
-            );
+            ));
         } else {
-            ActionEdit.TimerValues[ordinal] = value;
-            ActionEdit.TimerTicks[ordinal] = holdTicks;
+            if (Action.TimerValues[ordinal] != value) { ActionEdit.TimerValues[ordinal] = value; }
+            SetTimerTicksLeft(ordinal: ordinal, ticks: holdTicks);
             SetScriptActor(actor: actor, ordinal: ordinal, pending: false);
         }
     }

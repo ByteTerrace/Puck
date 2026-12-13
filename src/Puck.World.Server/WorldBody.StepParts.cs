@@ -121,6 +121,8 @@ public sealed partial class WorldBody {
             throw new InvalidOperationException(message: $"Body {entityIndex} was stepped on tick {tick} before the tick's input pass admitted its observation.");
         }
         if (!TakesOrdinaryStep) {
+            // A body that takes no ordinary step counts no time against its timed presses.
+            FreezeTimersAtStepStart();
             if (!PopulationSleeping) {
                 // The swept portal-crossing scan's segment start. A carried body's pose is derived from its carrier
                 // (WorldBody.FollowCarrier, after both advance passes), so its own step does nothing more. A rigid kit
@@ -138,6 +140,7 @@ public sealed partial class WorldBody {
         // step. A hard teleport between scans overwrites this separately (CommitTeleport).
         PoseEdit.PreviousPosition = PoseSection.Position;
         if (!m_inputPassSteps) {
+            FreezeTimersAtStepStart();
             return false;
         }
         start.PreviousOrientation = PoseSection.Orientation;
@@ -286,6 +289,9 @@ public sealed partial class WorldBody {
             // next tick; restoring the motion must not turn a missed impulse into a retained request.
             ClearPresses();
             ConsumeOneTickImages(held: true);
+            // A refused step counts no time against the timed presses: their span stops where the step began.
+            FreezeTimersAtStepStart();
+            m_stepSettled = true;
             outputs.Effects.RemoveRange(index: start.EffectOutputCount, count: (outputs.Effects.Count - start.EffectOutputCount));
             outputs.Designations.RemoveRange(index: start.DesignationOutputCount, count: (outputs.Designations.Count - start.DesignationOutputCount));
             outputs.Generators.RemoveRange(index: start.GeneratorInvocationCount, count: (outputs.Generators.Count - start.GeneratorInvocationCount));
@@ -306,11 +312,8 @@ public sealed partial class WorldBody {
                 if (Action.PreviousBit[ordinal] != bit) { ActionEdit.PreviousBit[ordinal] = bit; }
             }
 
-            for (var lane = 0; (lane < ActionLaneCount); lane++) {
-                var remaining = Action.TimerTicks[lane].SubtractSaturating(right: stepTicks);
-
-                if (Action.TimerTicks[lane] != remaining) { ActionEdit.TimerTicks[lane] = remaining; }
-            }
+            // The timed presses are deadlines read from their span: one whose time stands writes nothing.
+            SettleTimers(stepTicks: stepTicks);
 
             // The held-channel image is a one-tick publish, like the submitted intent: the client republishes it every
             // submission, so a missed tick reads no channels rather than a stale hold.
@@ -356,8 +359,7 @@ public sealed partial class WorldBody {
     }
     // Whether a body.press is timed or pending on any channel: its step must admit it, which only the kit transaction
     // reaches, or the press would never be observed.
-    private bool HoldsScriptedPress => ((((ReadOnlySpan<ulong>)Action.TimerTicks).IndexOfAnyExcept(value: 0UL) >= 0) ||
-        ((ReadOnlySpan<bool>)Action.PendingPress).Contains(value: true));
+    private bool HoldsScriptedPress => (HoldsTimedPress || ((ReadOnlySpan<bool>)Action.PendingPress).Contains(value: true));
     // The part of StepIsLocal the compiled kit decides, kept until a write of what it reads marks it stale: SetTuning
     // (holds), CopyChannelBindings, CompileActionState, and the facet assignments in the constructor and RecompileKit.
     [NotSection(NotSectionKind.Derived)]

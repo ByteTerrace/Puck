@@ -443,8 +443,8 @@ public sealed partial class WorldBody {
     }
     /// <summary>Presses a channel for a timed auto-release — the scripted/wire path (<c>body.press</c>), reaching
     /// any ordinal: the channel reads held at <paramref name="value"/> for <paramref name="holdSeconds"/> of sim time
-    /// (clamped to the row's authored ceiling and the <see cref="MaxActionHoldSeconds"/> engine backstop), decremented
-    /// per sub-step, then releases
+    /// (clamped to the row's authored ceiling and the <see cref="MaxActionHoldSeconds"/> engine backstop), of the
+    /// body's local time over the steps it takes (a deadline its timer span reads, never a count), then releases
     /// itself. A short hold is a short hop (the release cuts the rising jump) on a composition channel bound to a
     /// vertical effect; on a movement-role channel it is a timed analog override. A re-press carrying the same value
     /// as the same actor's in-flight hold never shortens it (the longer of the two durations wins — repeatedly resubmitting
@@ -968,9 +968,9 @@ public sealed partial class WorldBody {
         var clearedTimedPresses = 0;
 
         for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
-            if (Action.TimerTicks[ordinal] > 0) {
+            if (Action.TimerBaseTicks[ordinal] != 0UL) {
                 clearedTimedPresses++;
-                ActionEdit.TimerTicks[ordinal] = 0;
+                ActionEdit.TimerBaseTicks[ordinal] = 0UL;
                 ActionEdit.TimerValues[ordinal] = default;
             }
 
@@ -983,6 +983,8 @@ public sealed partial class WorldBody {
                 ActionEdit.PendingValue[ordinal] = default;
             }
         }
+        // With no press left the span they were read against ends.
+        if (!HoldsTimedPress) { ForgetTimerSpan(); }
 
         return new StopOutcome(
             ClearedTimedPresses: clearedTimedPresses,
@@ -1019,6 +1021,8 @@ public sealed partial class WorldBody {
             ((Clocks.ContinuumConsumedThroughEngineTick is { } consumedThrough) && (stepStartEngineTick < consumedThrough))
         ) {
             if (Clocks.OrdinaryAdvanceAdmitted) { ClocksEdit.OrdinaryAdvanceAdmitted = false; }
+            // A body not admitted counts no time against its timed presses: their span stops where this step begins.
+            if (Action.TimerSincePlusOne != 0UL) { FreezeTimers(spent: TimerSpanTicks(atEngineTick: stepStartEngineTick)); }
             m_stepClockKnown = false;
             return false;
         }
@@ -1034,6 +1038,9 @@ public sealed partial class WorldBody {
     /// must not mistake a prior tick's admission latch for an advance on this tick.</summary>
     internal void DeferOrdinaryAdvance() {
         if (Clocks.OrdinaryAdvanceAdmitted) { ClocksEdit.OrdinaryAdvanceAdmitted = false; }
+        // A deferred body counts no time against its timed presses (a press keeps it at the full rate, so this is the
+        // backstop): their span stops where this step begins.
+        FreezeTimersAtStepStart();
         m_stepClockKnown = false;
     }
 
@@ -1053,7 +1060,7 @@ public sealed partial class WorldBody {
             for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
                 if (
                     Action.PendingPress[ordinal] ||
-                    (Action.TimerTicks[ordinal] > 0UL)
+                    (Action.TimerBaseTicks[ordinal] != 0UL)
                 ) {
                     return true;
                 }

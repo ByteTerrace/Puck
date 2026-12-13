@@ -80,7 +80,7 @@ public sealed partial class WorldBody {
             }
             if (released) { continue; }
             continuing[destination] = true;
-            timers[destination] = Action.TimerTicks[source];
+            timers[destination] = Action.TimerBaseTicks[source];
             timerValues[destination] = Action.TimerValues[source];
             m_inputScriptActorScratch[destination] = ScriptActors.Timers[source];
             previousBits[destination] = (Action.PreviousBit[source] || (accepted[destination] != FixedQ4816.Zero));
@@ -88,7 +88,13 @@ public sealed partial class WorldBody {
             action.LaneFactHeld[destination] = Action.LaneFactHeld[source];
             recencySources[destination] = source;
         }
-        timers.CopyTo(destination: action.TimerTicks);
+        timers.CopyTo(destination: action.TimerBaseTicks);
+        // A carried press's base is read against the timer span, which crosses with it.
+        if (timers.IndexOfAnyExcept(value: 0UL) >= 0) {
+            action.TimerSincePlusOne = Action.TimerSincePlusOne;
+            action.TimerRate = Action.TimerRate;
+            action.TimerFraction = Action.TimerFraction;
+        }
         timerValues.CopyTo(destination: action.TimerValues);
         SetScriptActors(pending: ScriptActors.Pending.AsSpan(), timers: m_inputScriptActorScratch);
         previousBits.CopyTo(destination: action.PreviousBit);
