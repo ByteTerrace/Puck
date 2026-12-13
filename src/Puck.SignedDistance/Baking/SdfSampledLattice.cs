@@ -4298,8 +4298,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // The quads one fork of the diagonals' first pass holds, so the steps that fork them stop between forks, about a
     // millisecond or two of splits on the caller alone, and the fewest a partition holds, so a chunk forks about sixteen
     // partitions and a small contour runs as one. The claims pass reads ResumeQuads quads between resume points.
-    private const int DiagonalChunk = 16384;
-    private const int LeastDiagonalRun = 1024;
+    private const int DiagonalChunk = 8192;
+    private const int LeastDiagonalRun = 512;
 
     internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null, bool welded = false) {
         foreach (var _ in DiagonalSteps(allocator: allocator, contour: contour, helpersIdle: helpersIdle, welded: welded, workspace: workspace)) { }

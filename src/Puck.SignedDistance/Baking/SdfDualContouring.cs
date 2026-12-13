@@ -173,8 +173,8 @@ internal static class SdfDualContouring {
     // them (SdfContourExtraction) stop between forks: a chunk run on its caller alone, where no helper stands idle, takes
     // about a millisecond or two. Their fewest a partition holds, so a chunk forks about sixteen partitions and a small
     // contour runs as one.
-    private const int FacingChunk = 32768;
-    private const int LeastFacingRun = 2048;
+    private const int FacingChunk = 16384;
+    private const int LeastFacingRun = 1024;
     private const int PieceChunk = 256;
     private const int LeastPieceRun = 16;
     // The cells a step places a vertex in (Place, a costly placement each) before it reaches a resume point, and the
