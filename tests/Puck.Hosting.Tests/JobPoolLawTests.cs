@@ -170,8 +170,12 @@ public sealed class JobPoolLawTests {
         using var firstEntered = new ManualResetEventSlim();
         using var secondEntered = new ManualResetEventSlim();
         var owner = Environment.CurrentManagedThreadId;
+        var workerTicks = 0;
+        // Only the first worker to take a tick partition is held, so the tick fork keeps exactly one of the two workers
+        // however its partitions fall: an owner slow to take its own leaves both to the workers, which a wake still
+        // pending from an earlier fork can have woken together.
         var tick = new Partitions(run: _ => {
-            if (Environment.CurrentManagedThreadId != owner) {
+            if ((Environment.CurrentManagedThreadId != owner) && (Interlocked.Increment(ref workerTicks) == 1)) {
                 tickHeld.Set();
                 Assert.True(releaseTick.Wait(TimeSpan.FromSeconds(10)));
             }
