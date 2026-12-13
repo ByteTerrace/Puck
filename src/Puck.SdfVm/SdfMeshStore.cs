@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Hashing;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting;
 using Puck.Hosting.Jobs;
@@ -243,21 +244,29 @@ public sealed class SdfMeshStore {
     public bool TryRead(UInt128 identity, SdfMeshGeometry geometry, out SdfMesh? mesh, out int[] materials, out string? refusal) =>
         TryReadInto(declined: out _, geometry: geometry, identity: identity, materials: out materials, mesh: out mesh, refusal: out refusal, storage: new SdfMeshManagedStorage(), taking: null);
 
-    // Reads a geometry's entry into a storage as TryRead does: the entry is stamped when it is sound, and deleted when its
-    // bytes are refused. `taking` is the taking group's ids, which the decode writes the triangle materials in when the mesh
-    // can be renumbered back by place (SdfMeshStoreDecoder.TryDecode), or for a restore (`restoring`) the ids the mesh
-    // carries, which it writes every plane in; `declined` is set for a sound entry the storage did not take.
-    internal bool TryReadInto(UInt128 identity, SdfMeshGeometry geometry, SdfMeshStorage storage, int[]? taking, out SdfMesh? mesh, out int[] materials, out string? refusal, out bool declined, string extension = Extension, bool restoring = false) {
-        var path = PathOf(identity: identity, key: KeyOf(geometry: geometry, identity: identity), extension: extension);
-        var read = TryReadEntry(damaged: out var damaged, declined: out declined, geometry: geometry, identity: identity, materials: out materials, mesh: out mesh, refusal: out refusal, storage: storage, taking: taking, extension: extension, restoring: restoring);
-
-        if (!read && damaged) {
-            Delete(path: path);
-            Forget(identity, extension, KeyOf(identity: identity, geometry: geometry));
+    // Reads a geometry's entry into a storage as TryRead does, its resumable read (EntryRead) run to its end in one call:
+    // the entry is stamped when it is sound, and deleted when its bytes are refused. `taking` is the taking group's ids,
+    // which the decode writes the triangle materials in when the mesh can be renumbered back by place
+    // (SdfMeshStoreDecoder.TryDecode), or for a restore (`restoring`) the ids the mesh carries, which it writes every plane
+    // in; `declined` is set for a sound entry the storage did not take.
+    internal bool TryReadInto(UInt128 identity, SdfMeshGeometry geometry, SdfMeshStorage storage, int[]? taking, out SdfMesh? mesh, out int[] materials, out string? refusal, out bool declined, string extension = Extension, bool restoring = false) =>
+        ReadToEnd(declined: out declined, materials: out materials, mesh: out mesh, read: BeginRead(extension: extension, geometry: geometry, identity: identity, restoring: restoring, storage: storage, taking: taking), refusal: out refusal);
+    // Begins a read of a geometry's entry into a storage as TryReadInto reads it, as resumable work (EntryRead), which the
+    // caller advances and disposes. A read that `tends` the store does what TryReadInto does to it (deletes an entry whose
+    // bytes it refuses, stamps one it read or declined); one that does not leaves the store as it is (TryPeek), but for
+    // forgetting an entry it finds gone.
+    internal EntryRead BeginRead(UInt128 identity, SdfMeshGeometry geometry, SdfMeshStorage storage, int[]? taking, string extension = Extension, bool restoring = false, bool tends = true) =>
+        new(extension: extension, geometry: geometry, identity: identity, restoring: restoring, storage: storage, store: this, taking: taking, tends: tends);
+    // Runs a read to its end on the calling thread and answers its results, disposing it.
+    private static bool ReadToEnd(EntryRead read, out SdfMesh? mesh, out int[] materials, out string? refusal, out bool declined) {
+        using (read) {
+            while (!read.Advance(budget: WorkBudget.Unbounded)) { }
+            mesh = read.Mesh;
+            materials = read.Materials;
+            refusal = read.Refusal;
+            declined = read.Declined;
+            return read.Found;
         }
-        if (read || declined) { Puck.Abstractions.CacheRetention.Stamp(path: path); }
-
-        return read;
     }
 
     /// <summary>Reads a geometry's mesh under a bake's identity as <see cref="TryRead"/> does, leaving the store as it
@@ -269,7 +278,7 @@ public sealed class SdfMeshStore {
     /// <param name="refusal">Why a held entry was refused, or <see langword="null"/> when there was none to read.</param>
     /// <returns><see langword="true"/> when the store held a sound entry.</returns>
     public bool TryPeek(UInt128 identity, SdfMeshGeometry geometry, out SdfMesh? mesh, out int[] materials, out string? refusal) =>
-        TryReadEntry(damaged: out _, declined: out _, geometry: geometry, identity: identity, materials: out materials, mesh: out mesh, refusal: out refusal, storage: new SdfMeshManagedStorage(), taking: null);
+        ReadToEnd(declined: out _, materials: out materials, mesh: out mesh, read: BeginRead(geometry: geometry, identity: identity, storage: new SdfMeshManagedStorage(), taking: null, tends: false), refusal: out refusal);
     /// <summary>Returns the files of the entries the store holds, whatever bake identity wrote them, in ordinal order of
     /// their paths.</summary>
     /// <returns>The entries' paths; none when the directory does not exist.</returns>
@@ -339,7 +348,7 @@ public sealed class SdfMeshStore {
 
         var bytes = entry.GetSpan();
 
-        return ((bytes.Length >= (HeaderBytes + ChecksumBytes)) && SdfMeshStoreDecoder.TryDecode(bytes: bytes, declined: out _, key: BinaryPrimitives.ReadUInt128LittleEndian(source: bytes[8..]), materials: out materials, mesh: out mesh, refusal: out _, storage: new SdfMeshManagedStorage(), taking: null, owner: owner, workspace: in workspace));
+        return ((bytes.Length >= (HeaderBytes + ChecksumBytes)) && SdfMeshStoreDecoder.TryDecode(bytes: entry.Memory, declined: out _, key: BinaryPrimitives.ReadUInt128LittleEndian(source: bytes[8..]), materials: out materials, mesh: out mesh, refusal: out _, storage: new SdfMeshManagedStorage(), taking: null, owner: owner, workspace: in workspace));
     }
 
     /// <summary>How long a store read waits for its account to have room for its workspace before it declines the
@@ -394,56 +403,302 @@ public sealed class SdfMeshStore {
         handler: $"store-reads={Interlocked.Read(location: ref m_reads)} store-read-bytes={Interlocked.Read(location: ref m_readBytes)}B store-read-thread-seconds={(((double)Interlocked.Read(location: ref m_readTicks)) / System.Diagnostics.Stopwatch.Frequency):0.000}s store-decode-thread-seconds={(((double)Interlocked.Read(location: ref m_decodeTicks)) / System.Diagnostics.Stopwatch.Frequency):0.000}s store-writes-pending={Interlocked.Read(location: ref m_pendingWriteBytes)}B store-writes-dropped={Interlocked.Read(location: ref m_droppedWrites)}"
     );
 
-    // Reads an entry into a storage, answering whether a held entry's bytes were refused (damaged) rather than unreadable
-    // or sound but not taken by the storage (declined). The entry's bytes are read into owned scratch, as its inflated planes
-    // are, and nothing of them outlives the decode.
-    private bool TryReadEntry(UInt128 identity, SdfMeshGeometry geometry, SdfMeshStorage storage, int[]? taking, out SdfMesh? mesh, out int[] materials, out string? refusal, out bool damaged, out bool declined, string extension = Extension, bool restoring = false) {
-        var key = KeyOf(geometry: geometry, identity: identity);
-        var path = PathOf(identity: identity, key: key, extension: extension);
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+    /// <summary>
+    /// A read of one entry into a storage (<see cref="TryReadInto"/>) as resumable work (<see cref="IResumableWork"/>): the
+    /// entry's file opened and measured, its bytes reserved in the store's account and read into owned scratch, then
+    /// decoded from them (<see cref="SdfMeshStoreDecoder.EntryDecode"/>), as its expanded planes are, so nothing of them
+    /// outlives the read. Each <see cref="Advance"/> runs it from where it stood until it ends or its budget is spent at a
+    /// resume point: after the open, after the reservation, after each run of the file's bytes, and wherever the decode
+    /// stops.
+    /// <para>A restore fetches the bytes instead without a thread waiting on them (<see cref="Open"/>,
+    /// <see cref="TryReserveEntry"/>, <see cref="FetchAsync"/>): the file opened for asynchronous reads, the reservation
+    /// asked for without waiting (or admitted by the job pool), and the reads completing off every thread, after which
+    /// <see cref="Advance"/> decodes. The synchronous steps also finish what an asynchronous open began: a read whose
+    /// reservation was refused reserves again with the store's patience, and one opened for asynchronous reads reads
+    /// synchronously.</para>
+    /// <para>Once it ends its results are TryReadInto's outputs (<see cref="Found"/> its answer), and it has done what
+    /// TryReadInto does to the store (a read that tends it) and counted what it read (<see cref="DescribeReads"/>), with
+    /// <see cref="Damaged"/> for a held entry whose bytes were refused rather than unreadable or declined. Disposing it
+    /// releases what it holds and the owner its scratch is charged to; a read disposed before its end abandons its storage as
+    /// a failed decode does and leaves the store as it is. Calls never overlap; consecutive ones may run on different
+    /// threads.</para>
+    /// </summary>
+    internal sealed class EntryRead : IResumableWork, IDisposable {
+        // The file bytes one synchronous step reads.
+        private const int FetchBytesPerStep = (1 << 20);
 
-        mesh = null;
-        materials = [];
-        refusal = null;
-        damaged = false;
-        declined = false;
+        private readonly SdfMeshStore m_store;
+        private readonly UInt128 m_identity;
+        private readonly UInt128 m_key;
+        private readonly string m_extension;
+        private readonly string m_path;
+        private readonly SdfMeshStorage m_storage;
+        private readonly int[]? m_taking;
+        private readonly bool m_restoring;
+        private readonly bool m_tends;
+        private readonly SdfMeshStoreWorkspace m_workspace;
+        private readonly long m_started;
+        private readonly MemoryAccount.Owner m_owner;
+        private readonly OwnedBuffer<byte> m_entry;
+        // Guards the phase against a disposal while an asynchronous fetch writes into the entry's bytes.
+        private readonly Lock m_gate = new();
 
-        var workspace = Workspace;
-        using var owner = workspace.CreateOwner(name: "mesh-entry");
-        using var entry = new OwnedBuffer<byte>(allocator: m_allocator, observer: owner);
+        private Phase m_phase;
+        private Microsoft.Win32.SafeHandles.SafeFileHandle? m_handle;
+        private SdfMeshStoreDecoder.EntryDecode? m_decode;
+        // The file's length, the bytes read of it, when they were all in, and the time the decode has run.
+        private int m_length;
+        private int m_fetched;
+        private long m_read;
+        private long m_decodeTicks;
+        // An exception an asynchronous fetch met other than the file's own refusal, which the next Advance throws.
+        private System.Runtime.ExceptionServices.ExceptionDispatchInfo? m_fault;
+        private bool m_disposed;
 
-        try {
-            if (!TryReadEntryBytes(entry: entry, owner: owner, path: path, workspace: in workspace)) {
-                refusal = $"{Path.GetFileName(path: path)} {WorkspaceRefusal}";
-                declined = true;
+        internal EntryRead(SdfMeshStore store, UInt128 identity, SdfMeshGeometry geometry, SdfMeshStorage storage, int[]? taking, string extension, bool restoring, bool tends) {
+            m_store = store;
+            m_identity = identity;
+            m_key = KeyOf(geometry: geometry, identity: identity);
+            m_extension = extension;
+            m_path = store.PathOf(extension: extension, identity: identity, key: m_key);
+            m_storage = storage;
+            m_taking = taking;
+            m_restoring = restoring;
+            m_tends = tends;
+            m_started = System.Diagnostics.Stopwatch.GetTimestamp();
+            m_workspace = store.Workspace;
+            m_owner = m_workspace.CreateOwner(name: "mesh-entry");
+            m_entry = new OwnedBuffer<byte>(allocator: store.m_allocator, observer: m_owner);
+        }
 
+        /// <summary>Gets whether the read has ended.</summary>
+        public bool Ended => (m_phase == Phase.Ended);
+        /// <summary>Gets whether the store held a sound entry the storage took: TryReadInto's answer.</summary>
+        public bool Found { get; private set; }
+        /// <summary>Gets the mesh, or <see langword="null"/> when a sound entry records that the bake found no surface, a
+        /// storage took parts of a mesh that exists already, or no entry was read.</summary>
+        public SdfMesh? Mesh { get; private set; }
+        /// <summary>Gets the material ids the read mesh carries; none until a sound entry was read.</summary>
+        public int[] Materials { get; private set; } = [];
+        /// <summary>Gets why a held entry was refused, or <see langword="null"/> when there was none to read.</summary>
+        public string? Refusal { get; private set; }
+        /// <summary>Gets whether the entry is sound but was not taken: its storage refused its shape, or the account had no
+        /// room for its scratch (<see cref="WorkspaceRefusal"/>).</summary>
+        public bool Declined { get; private set; }
+        /// <summary>Gets whether a held entry's bytes were refused, rather than unreadable or declined.</summary>
+        public bool Damaged { get; private set; }
+
+        /// <summary>Gets the owner the read's scratch is reserved under and charged to, until the read is disposed.</summary>
+        internal MemoryAccount.Owner Owner => m_owner;
+        /// <summary>Gets the entry file's bytes, once it is open.</summary>
+        internal int EntryBytes => m_length;
+        /// <summary>Gets the most bytes the decode's scratch holds at once once the entry's bytes are in: the entry and the
+        /// payload its header states, which the decode reserves before it expands it.</summary>
+        internal long DecodePeak => (((long)m_entry.Length) + SdfMeshStoreDecoder.StatedPayloadBytes(bytes: m_entry.GetSpan()));
+
+        /// <inheritdoc/>
+        /// <exception cref="InvalidOperationException">The entry's bytes are being fetched (<see cref="FetchAsync"/>).</exception>
+        public bool Advance(WorkBudget budget) {
+            if (m_phase == Phase.Ended) { return true; }
+            if (m_phase == Phase.Fetching) { throw new InvalidOperationException(message: "A read whose bytes are being fetched advances once they are in."); }
+            try {
+                if (m_fault is { } fault) {
+                    m_fault = null;
+                    fault.Throw();
+                }
+                while (!Step(budget: budget)) {
+                    if (budget.Spent) { return false; }
+                }
+                return true;
+            } catch {
+                Release();
+                throw;
+            }
+        }
+        /// <summary>Opens the entry's file and measures it, as the read's first step does; a restore opens it for
+        /// asynchronous reads (<see cref="FetchAsync"/>).</summary>
+        /// <param name="asynchronous">Whether the file is opened for asynchronous reads.</param>
+        /// <returns><see langword="true"/> when the read goes on; <see langword="false"/> once it has ended, the file gone
+        /// or unreadable.</returns>
+        internal bool Open(bool asynchronous) {
+            try {
+                m_handle = File.OpenHandle(access: FileAccess.Read, mode: FileMode.Open, options: (asynchronous ? (FileOptions.Asynchronous | FileOptions.SequentialScan) : FileOptions.SequentialScan), path: m_path, share: FileShare.Read);
+
+                var length = RandomAccess.GetLength(handle: m_handle);
+
+                if (length > int.MaxValue) { throw new IOException(message: "The entry is larger than an array."); }
+                m_length = ((int)length);
+                m_phase = Phase.Reserve;
+                return true;
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+                Unread(exception: exception);
                 return false;
             }
-        } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
-            Forget(identity, extension, key);
+        }
+        /// <summary>Reserves the entry's bytes in the store's account before they are allocated, waiting for room no
+        /// longer than <paramref name="patience"/>, and sizes the scratch they are read into. A refusal leaves the read
+        /// where it stood, for a reservation the caller has the job pool admit or for the synchronous step, which declines
+        /// the entry when the store's patience runs out.</summary>
+        /// <param name="patience">How long the reservation waits for room; a thread that never waits does not.</param>
+        /// <returns><see langword="true"/> when the bytes are reserved and their scratch sized.</returns>
+        /// <exception cref="HostMemoryRefusedException">The account refused the scratch's allocation.</exception>
+        internal bool TryReserveEntry(TimeSpan patience) {
+            if (!(m_workspace with { Patience = patience }).TryReserve(bytes: m_length, owner: m_owner)) { return false; }
+            m_entry.Resize(clear: false, length: m_length, preserve: false);
+            m_phase = Phase.Fetch;
+            return true;
+        }
+        /// <summary>Reads the opened entry's bytes into its scratch with asynchronous reads (<see cref="Open"/> opened it
+        /// for them, <see cref="TryReserveEntry"/> sized the scratch), so no thread waits on them: the task completes once
+        /// they are in, when <see cref="Advance"/> decodes them, or once the file refused them, when the read has ended as a
+        /// synchronous read ends unreadable. Nothing else touches the read until it completes; a disposal meanwhile
+        /// takes effect then.</summary>
+        /// <returns>The fetch, which never faults: an exception other than the file's own refusal is thrown by the next
+        /// <see cref="Advance"/>.</returns>
+        internal async Task FetchAsync() {
+            lock (m_gate) { m_phase = Phase.Fetching; }
 
-            return false;
-        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            refusal = $"cannot read {Path.GetFileName(path: path)}: {exception.Message}";
+            Exception? failure = null;
 
-            return false;
+            try {
+                while (m_fetched < m_entry.Length) {
+                    var count = await RandomAccess.ReadAsync(buffer: m_entry.Memory[m_fetched..], fileOffset: m_fetched, handle: m_handle!).ConfigureAwait(continueOnCapturedContext: false);
+
+                    if (count == 0) { break; }
+                    m_fetched += count;
+                }
+            } catch (Exception exception) {
+                failure = exception;
+            }
+
+            bool disposed;
+
+            lock (m_gate) {
+                m_phase = Phase.Decode;
+                disposed = m_disposed;
+            }
+            if (failure is IOException or UnauthorizedAccessException) {
+                Unread(exception: failure);
+            } else if (failure is not null) {
+                m_fault = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: failure);
+            } else {
+                Fetched();
+            }
+            if (disposed) { Close(); }
+        }
+        /// <summary>Releases what the read holds and the owner its scratch is charged to. A read that has not ended
+        /// abandons its storage as a failed decode does and leaves the store as it is; one whose bytes are being fetched is
+        /// released once they are in.</summary>
+        public void Dispose() {
+            lock (m_gate) {
+                if (m_disposed) { return; }
+                m_disposed = true;
+                if (m_phase == Phase.Fetching) { return; }
+            }
+            Close();
         }
 
-        var read = System.Diagnostics.Stopwatch.GetTimestamp();
-        var decoded = SdfMeshStoreDecoder.TryDecode(allocator: m_allocator, bytes: entry.GetSpan(), declined: out declined, key: key, materials: out materials, mesh: out mesh, refusal: out var why, storage: storage, taking: taking, owner: owner, workspace: in workspace, restoring: restoring);
+        // Runs one step of the read; true once it has ended.
+        private bool Step(WorkBudget budget) => m_phase switch {
+            Phase.Open => !Open(asynchronous: false),
+            Phase.Reserve => (!TryReserveEntry(patience: m_workspace.Patience) && Decline()),
+            Phase.Fetch => Fetch(),
+            _ => Decode(budget: budget),
+        };
+        // Ends a read whose account had no room for the entry's bytes: the entry is sound as far as the read knows, and
+        // stays in the store for a later read.
+        private bool Decline() {
+            Refusal = $"{Path.GetFileName(path: m_path)} {WorkspaceRefusal}";
+            Declined = true;
+            End();
+            return true;
+        }
+        // Reads the next run of the file's bytes; a file shorter than it measured ends the bytes where it ends.
+        private bool Fetch() {
+            var bytes = m_entry.GetSpan();
 
-        _ = Interlocked.Increment(location: ref m_reads);
-        _ = Interlocked.Add(location1: ref m_readBytes, value: entry.Length);
-        _ = Interlocked.Add(location1: ref m_readTicks, value: (read - started));
-        _ = Interlocked.Add(location1: ref m_decodeTicks, value: (System.Diagnostics.Stopwatch.GetTimestamp() - read));
-        if (!decoded) {
-            refusal = $"{Path.GetFileName(path: path)} {why}";
-            damaged = !declined;
+            try {
+                var count = ((m_fetched < bytes.Length) ? RandomAccess.Read(buffer: bytes[m_fetched..Math.Min(val1: (m_fetched + FetchBytesPerStep), val2: bytes.Length)], fileOffset: m_fetched, handle: m_handle!) : 0);
 
+                m_fetched += count;
+                if ((count != 0) && (m_fetched < bytes.Length)) { return false; }
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+                Unread(exception: exception);
+                return true;
+            }
+            Fetched();
             return false;
         }
+        // Ends the fetch with the bytes read: the file is closed and the decode is next.
+        private void Fetched() {
+            m_entry.Resize(clear: false, length: m_fetched, preserve: true);
+            m_handle?.Dispose();
+            m_handle = null;
+            m_read = System.Diagnostics.Stopwatch.GetTimestamp();
+            m_phase = Phase.Decode;
+        }
+        // Decodes the entry's bytes until the budget is spent or the decode ends, then counts the read and ends it.
+        private bool Decode(WorkBudget budget) {
+            m_decode ??= new SdfMeshStoreDecoder.EntryDecode(allocator: m_store.m_allocator, bytes: m_entry.Memory, key: m_key, owner: m_owner, restoring: m_restoring, storage: m_storage, taking: m_taking, workspace: m_workspace);
 
-        return true;
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var ended = m_decode.Advance(budget: budget);
+
+            m_decodeTicks += (System.Diagnostics.Stopwatch.GetTimestamp() - started);
+            if (!ended) { return false; }
+            _ = Interlocked.Increment(location: ref m_store.m_reads);
+            _ = Interlocked.Add(location1: ref m_store.m_readBytes, value: m_entry.Length);
+            _ = Interlocked.Add(location1: ref m_store.m_readTicks, value: (m_read - m_started));
+            _ = Interlocked.Add(location1: ref m_store.m_decodeTicks, value: m_decodeTicks);
+            Mesh = m_decode.Mesh;
+            Materials = m_decode.Materials;
+            Declined = m_decode.Declined;
+            if (m_decode.Decoded) {
+                Found = true;
+            } else {
+                Refusal = $"{Path.GetFileName(path: m_path)} {m_decode.Refusal}";
+                Damaged = !Declined;
+            }
+            End();
+            return true;
+        }
+        // Ends a read whose file could not be read: a file gone is forgotten and missed, and any other refusal of the file
+        // system leaves the entry where it is.
+        private void Unread(Exception exception) {
+            if (exception is FileNotFoundException or DirectoryNotFoundException) {
+                m_store.Forget(m_identity, m_extension, m_key);
+            } else {
+                Refusal = $"cannot read {Path.GetFileName(path: m_path)}: {exception.Message}";
+            }
+            End();
+        }
+        // Ends the read: releases what it holds, then, for a read that tends the store, deletes an entry whose bytes it
+        // refused and stamps one it read or declined.
+        private void End() {
+            Release();
+            if (!m_tends) { return; }
+            if (!Found && Damaged) {
+                Delete(path: m_path);
+                m_store.Forget(m_identity, m_extension, m_key);
+            }
+            if (Found || Declined) { Puck.Abstractions.CacheRetention.Stamp(path: m_path); }
+        }
+        // Releases the decode (abandoning what its storage holds unless it handed it on), the entry's bytes and the file.
+        private void Release() {
+            m_phase = Phase.Ended;
+            m_decode?.Dispose();
+            m_decode = null;
+            m_entry.Dispose();
+            m_handle?.Dispose();
+            m_handle = null;
+        }
+        // Releases what the read holds and its owner.
+        private void Close() {
+            if (m_phase != Phase.Ended) { Release(); }
+            m_owner.Dispose();
+        }
+
+        private enum Phase { Open, Reserve, Fetch, Fetching, Decode, Ended }
     }
 
     /// <summary>Writes a geometry's mesh into its identity's set (<see cref="SetDirectoryOf"/>), replacing any entry it
