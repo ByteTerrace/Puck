@@ -2,37 +2,31 @@ using System.Diagnostics;
 
 namespace Puck.Abstractions.Jobs;
 
-/// <summary>The background class a piece of work runs at, as code below the host names it: the background half of
-/// <c>Puck.Hosting.Jobs.JobClass</c>, taken in strict order behind the frame's and the tick's forks.</summary>
-public enum BackgroundClass {
-    /// <summary>Work the frame or the simulation shows or reads when it lands: a mesh bake's stages, a compile, a
-    /// navigation domain's bake, a goal field asked for ahead of its read.</summary>
-    Bake,
-    /// <summary>Work behind every bake: the irradiance volume's, a preview's.</summary>
-    Lighting,
-}
-
 /// <summary>
 /// The background half of the engine's job pool as code below the host reaches it (<c>Puck.Hosting.Jobs.JobPool</c>
 /// implements it, as it implements <see cref="IForkPool"/> for forks): resumable work submitted at a background class
-/// and run one bounded unit at a time by the pool's workers, behind the frame's and the tick's forks and under the pool's
-/// cap while the frame works. The work is ranked in submission order among the pool's other one-off work of its class.
+/// (<see cref="JobClass.Bake"/>, <see cref="JobClass.Lighting"/>) and run one bounded unit at a time by the pool's
+/// workers, behind the frame's and the tick's forks and under the pool's cap while the frame works. The work is ranked in
+/// submission order among the pool's other one-off work of its class.
 /// <para>No result channel carries the work back: its owner reads what the work itself holds once its ticket has settled
 /// (<see cref="IBackgroundTicket"/>), and an owner that needs the work finished now takes it back
 /// (<see cref="IBackgroundTicket.Reclaim"/>) and runs what is left on its own thread, so the simulation never waits on a
 /// worker the pool has not given the work and never reads a channel.</para>
 /// </summary>
 public interface IBackgroundJobs {
-    /// <summary>Submits work: it runs at <paramref name="backgroundClass"/> on the pool's workers, one unit at a time,
-    /// until a unit answers that it has finished, a unit throws, or the ticket is cancelled. Safe from any thread, and never
+    /// <summary>Submits work: it runs at <paramref name="jobClass"/> on the pool's workers, one unit at a time, until a
+    /// unit answers that it has finished, a unit throws, or the ticket is cancelled. Safe from any thread, and never
     /// waits.</summary>
     /// <param name="work">The work, which no other thread touches until its ticket settles.</param>
-    /// <param name="backgroundClass">The class it runs at.</param>
+    /// <param name="jobClass">The background class it runs at: <see cref="JobClass.Bake"/> for work the frame or the
+    /// simulation reads when it lands (a navigation bake, a goal field asked for ahead), <see cref="JobClass.Lighting"/>
+    /// for work behind every bake.</param>
     /// <returns>The ticket that cancels it, reclaims it and tells when it has settled.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
     /// <remarks>Work submitted to a pool that is settling at shutdown is cancelled at once: its ticket has settled when
     /// this returns and no unit of it has run, so its owner runs it itself if it still needs it.</remarks>
-    IBackgroundTicket Submit(IBackgroundWork work, BackgroundClass backgroundClass);
+    IBackgroundTicket Submit(IBackgroundWork work, JobClass jobClass);
 }
 
 /// <summary>

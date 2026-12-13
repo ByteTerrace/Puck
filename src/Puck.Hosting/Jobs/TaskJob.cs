@@ -1,3 +1,5 @@
+using Puck.Abstractions.Jobs;
+
 namespace Puck.Hosting.Jobs;
 
 /// <summary>

@@ -63,8 +63,8 @@ public sealed class WorldDocumentAdmissions : IDisposable {
     /// <param name="waits">Whether an ask waits for the read it starts, so a document is admitted at the boundary that
     /// first asks for it: a host whose stepping must reproduce (a <c>puck test</c> scenario, a law) waits, and a live
     /// World's host, whose pump also produces frames, does not.</param>
-    /// <param name="jobs">The host's pool, which reads documents as <see cref="Puck.Hosting.Jobs.JobClass.Bake"/> jobs and
-    /// their watched facts as <see cref="Puck.Hosting.Jobs.JobClass.Lighting"/> ones, or <see langword="null"/> for the
+    /// <param name="jobs">The host's pool, which reads documents as <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> jobs and
+    /// their watched facts as <see cref="Puck.Abstractions.Jobs.JobClass.Lighting"/> ones, or <see langword="null"/> for the
     /// process's offline pool.</param>
     public WorldDocumentAdmissions(string catalogFingerprint, IMachineValidationCatalog? catalog, bool waits, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_catalogFingerprint = (catalogFingerprint ?? string.Empty);

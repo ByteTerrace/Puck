@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 
 namespace Puck.Hosting;

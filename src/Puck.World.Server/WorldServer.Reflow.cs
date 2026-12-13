@@ -46,7 +46,7 @@ public sealed partial class WorldServer {
 
     private int m_reflowBusy;
 
-    /// <summary>Starts one bounded background preview per server, a <see cref="Puck.Hosting.Jobs.JobClass.Lighting"/> job
+    /// <summary>Starts one bounded background preview per server, a <see cref="Puck.Abstractions.Jobs.JobClass.Lighting"/> job
     /// on the server's pool (<see cref="Jobs"/>). The immutable document is captured under a short authority lock; search
     /// and composition run in the job, outside it. Busy requests do not enqueue more work.</summary>
     /// <param name="templateId">The template declaring reflow.</param>
@@ -80,7 +80,7 @@ public sealed partial class WorldServer {
         try {
             // A Lighting job on the server's pool (the process's offline pool for a server given none): the preview is
             // behind every bake, and its search is bounded by the authored work budget, so it runs as one unit.
-            var job = (Jobs ?? Puck.Hosting.Jobs.JobPool.Offline).Run(jobClass: Puck.Hosting.Jobs.JobClass.Lighting, work: _ => BuildReflowPreview(
+            var job = (Jobs ?? Puck.Hosting.Jobs.JobPool.Offline).Run(jobClass: Puck.Abstractions.Jobs.JobClass.Lighting, work: _ => BuildReflowPreview(
                 definition: definition!,
                 principal: principal,
                 request: request,

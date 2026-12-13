@@ -62,20 +62,22 @@ public sealed partial class SdfMeshIrradiance {
     // Whether the device shows a generation of the current publication: a publish step of it has run (NotePublished). A
     // camera sample and a record read wait for it, since a table no step has written holds nothing to read. Under the gate.
     private bool DeviceShows => (m_shown > 0L);
-    // The worker's GPU scratch for the calls it waits out before it goes on (a selection, a placement's traces), grown and
-    // kept across its batches; a relight's rows are its batch's own (BatchState), since a relight may wait on the device
-    // while later batches build theirs. Only the worker task's body touches it, and a worker starts only once the last one
-    // completed, so it takes no gate.
+    // The trace run's GPU scratch for the calls it waits out before it goes on (a selection, a placement's traces), grown
+    // and kept across its batches; a relight's rows are its batch's own (BatchState), since a relight may wait on the device
+    // while later batches build theirs. Only the run touches it, one thread at a time (m_traceHolder), and a run starts
+    // only once the last one ended, so it takes no gate.
     private Vector4[] m_gpuOrigins = [];
     private uint[] m_gpuInput = [];
     private SdfMeshProbeGpuWork.Answers? m_gpuAnswer;
     // The native buffers a batch's selections, traces and relights answer into, and the ring the probe service's parts
-    // answer into: sized at a listing's first call, freed as the worker leaves the listing (FinishAhead) and disposed only
-    // once the worker has stopped (ReleaseScene), so no client's retirement frees a buffer the worker reads.
+    // answer into: sized at a listing's first call, freed as the run leaves the listing (TryFinishAhead) and disposed only
+    // once the run has stopped (ReleaseScene), so no client's retirement frees a buffer the run reads; a run the volume's
+    // disposal stops with parts in flight hands them to the probe service (AbandonTrace).
     private SdfMeshProbeGpuWork.Answers GpuAnswer => (m_gpuAnswer ??= new SdfMeshProbeGpuWork.Answers(allocator: m_allocator));
     private uint[] m_gpuFresh = [];
-    // The candidate each row of a selection answers for (List).
+    // The candidate each row of a selection answers for (BeginSelectBatch), and the rows the selection in flight asked.
     private int[] m_gpuSelectRows = [];
+    private int m_gpuSelections;
     // The selection's header and change rows (SelectionRows), rewritten in place while their length holds.
     private Vector4[] m_gpuSelectionRows = [];
     private (int Geometry, ChangeTree? Tree)[]? m_packedChanges;
@@ -157,14 +159,19 @@ public sealed partial class SdfMeshIrradiance {
     }
     private const uint NoGpuHits = uint.MaxValue;
 
-    // Asks the device whether a batch's check entries (ClassifyHits) keep their hits, for the batch granted time to land,
-    // and answers how many it turned into traces, which the caller charges to the trace bank (ChargeTraces).
-    private int SelectBatch(List<Candidate> candidates, int first, int count, in Snapshot snapshot, in ReaderEpochs<Reclaimable>.Hold hold) {
+    // Begins asking the device whether a batch's check entries (ClassifyHits) keep their hits, for the batch granted time to
+    // land: the selection's call, which EndSelectBatch takes once it has finished, or null where no entry needs the device.
+    // `traces` receives the entries turned into traces before the call (those whose hits no longer stand).
+    private SdfMeshProbeGpuWork.Call? BeginSelectBatch(BatchState batch, out int traces) {
+        var (candidates, first, count) = (batch.Candidates!, batch.First, batch.Count);
+        ref readonly var snapshot = ref batch.Snapshot;
+        ref readonly var hold = ref batch.Hold;
         var origins = ArrayCapacity.EnsureScratch(ref m_gpuOrigins, count);
         var input = ArrayCapacity.EnsureScratch(ref m_gpuInput, count * SdfMeshProbeRelight.SelectionInputWords);
         var indices = ArrayCapacity.EnsureScratch(ref m_gpuSelectRows, count);
         var selections = 0;
-        var traces = 0;
+
+        traces = 0;
         for (var index = first; index < first + count; index++) {
             var candidate = candidates[index];
             if (!candidate.ValidateHits) { continue; }
@@ -190,23 +197,33 @@ public sealed partial class SdfMeshIrradiance {
             row[6] = PackedIntPair.Low(value: owner.Token);
             row[7] = PackedIntPair.High(value: owner.Token);
         }
-        if (selections == 0) { return traces; }
+        m_gpuSelections = selections;
+        if (selections == 0) { return null; }
         if (!ReferenceEquals(m_packedChanges, snapshot.Changes) || m_packedLayout != snapshot.Layout || m_packedGeometry != snapshot.Geometry) {
             m_gpuSelectionRows = SelectionRows(snapshot.Geometry, snapshot.Changes, snapshot.Layout, m_gpuSelectionRows);
             m_packedChanges = snapshot.Changes;
             m_packedLayout = snapshot.Layout;
             m_packedGeometry = snapshot.Geometry;
         }
-        var selected = GpuTrace!.Select(snapshot.Scene, origins.AsMemory(0, selections),
+        return GpuTrace!.BeginSelect(snapshot.Scene, origins.AsMemory(0, selections),
             input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity,
             publication: snapshot.Publication, answer: GpuAnswer);
+    }
+    // Takes a selection BeginSelectBatch began, once it has finished: each check entry it asked about becomes a trace or a
+    // relight. Answers the traces it made, `traces` (those made before the call) included, which the caller charges to the
+    // trace bank (ChargeTraces).
+    private int EndSelectBatch(BatchState batch, SdfMeshProbeGpuWork.Call call, int traces) {
+        var candidates = batch.Candidates!;
+        ref readonly var snapshot = ref batch.Snapshot;
+        var selected = GpuTrace!.Answered(call: call);
+
         // An answer read under a publication since ended decides nothing: the batch stops here, and the charge for what the
         // answer turned into traces tests the publication again in the hold that debits it (ChargeTraces).
         lock (m_gate) {
             if (!PublicationStands(publication: snapshot.Publication, era: EraOf(epoch: snapshot.Lighting.Epoch))) { throw new OperationCanceledException(); }
         }
-        for (var i = 0; i < selections; i++) {
-            var index = indices[i];
+        for (var i = 0; i < m_gpuSelections; i++) {
+            var index = m_gpuSelectRows[i];
             candidates[index] = candidates[index] with { Trace = selected[i] != 0, ValidateHits = false };
             if (selected[i] != 0) { traces++; }
         }
@@ -289,8 +306,9 @@ public sealed partial class SdfMeshIrradiance {
     // composed once, in the batch's own arrays, and handed to the probe service in one call, which cuts them into jobs
     // whose predicted rays fit the live frame allowance at the relight's measured rate (SdfMeshProbeGpuWork.Relight) and
     // keeps several in flight. Every probe of the batch reads the bounce the volume showed as the batch was begun, as the
-    // CPU reference's batch does. EndRelightGpu waits it out, and Accept publishes what it accepts of the answer. False,
-    // with nothing begun, when the publication no longer stands before the batch is handed over.
+    // CPU reference's batch does. The run waits it out (TryCall), EndRelightGpu takes it, and Accept publishes what it
+    // accepts of the answer. False, with nothing begun, when the publication no longer stands before the batch is handed
+    // over.
     private bool BeginRelightGpu(BatchState batch, Lighting lighting, bool feedback) {
         var (candidates, first, count, probes) = (batch.Candidates!, batch.First, batch.Count, batch.Results);
         ref readonly var snapshot = ref batch.Snapshot;
@@ -372,10 +390,11 @@ public sealed partial class SdfMeshIrradiance {
             rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer);
         return true;
     }
-    // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer; throws where a job of it did not run.
-    // Whether the answer is accepted is Accept's to decide. A relight that does not answer (a job cancelled with its
-    // publication, or failed) lands no row: each is counted refused (NoteRefused), so its deadline holds the readiness
-    // verdict until a listing lists it again and a drain's pass with it certifies nothing, before the failure goes on.
+    // Takes a batch's relight (BeginRelightGpu) once the run has waited it out (TryCall): each probe's answer; throws where
+    // a job of it did not run. Whether the answer is accepted is Accept's to decide. A relight that does not answer (a job
+    // cancelled with its publication, or failed) lands no row: each is counted refused (NoteRefused), so its deadline holds
+    // the readiness verdict until a listing lists it again and a drain's pass with it certifies nothing, before the failure
+    // goes on.
     private void EndRelightGpu(BatchState batch) {
         var call = batch.Call!;
 
@@ -384,7 +403,7 @@ public sealed partial class SdfMeshIrradiance {
         ReadOnlySpan<uint> words;
 
         try {
-            words = batch.Service!.Answer(call: call);
+            words = batch.Service!.Answered(call: call);
         } catch {
             NoteRefused(deadline: batch.Deadline, rows: batch.Count);
             throw;

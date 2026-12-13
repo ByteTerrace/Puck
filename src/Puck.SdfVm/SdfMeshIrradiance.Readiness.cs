@@ -221,14 +221,14 @@ public sealed partial class SdfMeshIrradiance {
                 if (settling && movingWindows && GeometryBehind) {
                     behind = true;
                     names.Add(item: $"moving-geometry-behind:{string.Join(separator: '+', values: geometry)}");
-                } else if (settling && (!movingWindows || (m_worker is { IsFaulted: true }))) {
+                } else if (settling && (!movingWindows || (m_traceFault is not null))) {
                     names.Add(item: $"moving-geometry-settling:{string.Join(separator: '+', values: geometry)}");
                 } else {
                     behind = relightBehind;
                     names.Add(item: (behind ? "moving-relight-behind" : "moving-no-relight-cycle"));
                 }
             }
-        } else if (!moving && m_filling && (m_worker is { IsCompleted: false })) {
+        } else if (!moving && m_filling && TraceActive) {
             names.Add(item: "history-fill");
         } else if (!moving && m_historyOwed) {
             names.Add(item: "history-fill-owed");

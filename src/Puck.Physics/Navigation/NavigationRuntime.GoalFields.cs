@@ -118,7 +118,7 @@ public sealed partial class NavigationRuntime {
     }
 
     /// <summary>Starts deriving the goal field toward a walkable cell under a cost profile off the calling thread, as
-    /// resumable <see cref="Puck.Abstractions.Jobs.BackgroundClass.Bake"/> work on the runtime's job pool, unless it is
+    /// resumable <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> work on the runtime's job pool, unless it is
     /// resident and current or already requested, so the read that needs it (<see cref="GoalField"/>) finds it done or
     /// takes it back and finishes it. The request bakes every domain of the goal's network and joins them on the calling
     /// thread; the derivation reads only what the request froze. A runtime given no pool derives the frozen field at its
@@ -139,7 +139,7 @@ public sealed partial class NavigationRuntime {
 
         var job = Freeze(goalDomain: goalDomain, goalCell: goalCell, profile: key.Profile);
 
-        job.Ticket = m_jobs?.Submit(backgroundClass: Puck.Abstractions.Jobs.BackgroundClass.Bake, work: job);
+        job.Ticket = m_jobs?.Submit(jobClass: Puck.Abstractions.Jobs.JobClass.Bake, work: job);
         m_requestedGoalFields[key] = job;
         GoalFieldRequestsLast++;
         m_work.Add(amount: 1, kind: NavigationSearchWork.FieldRequests);

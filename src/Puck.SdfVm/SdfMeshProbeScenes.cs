@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Threading.Channels;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 

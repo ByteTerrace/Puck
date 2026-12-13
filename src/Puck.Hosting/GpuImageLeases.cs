@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 using Puck.Hosting.Jobs;
 

@@ -154,7 +154,7 @@ public sealed class NavigationRuntimeLawTests {
     // A pool that runs submitted work at once, each unit bound to a single tick, so every unit returns after the one cell
     // it must prove and the work resumes from where it stopped, unit after unit, until it finishes.
     private sealed class CellAtATimeJobs : IBackgroundJobs {
-        public IBackgroundTicket Submit(IBackgroundWork work, BackgroundClass backgroundClass) {
+        public IBackgroundTicket Submit(IBackgroundWork work, JobClass jobClass) {
             var ticket = new Ticket();
 
             while (!work.RunUnit(unit: new BackgroundUnit(boundTicks: 1L, started: System.Diagnostics.Stopwatch.GetTimestamp(), ticket: ticket))) { }

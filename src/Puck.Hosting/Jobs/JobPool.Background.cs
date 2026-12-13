@@ -75,12 +75,14 @@ public sealed partial class JobPool {
     /// <summary>Submits resumable work from below the host (<see cref="IBackgroundJobs"/>) as a job of the class's shared
     /// owner.</summary>
     /// <param name="work">The work.</param>
-    /// <param name="backgroundClass">The class it runs at.</param>
+    /// <param name="jobClass">The background class it runs at.</param>
     /// <returns>The work's ticket.</returns>
-    IBackgroundTicket IBackgroundJobs.Submit(IBackgroundWork work, BackgroundClass backgroundClass) {
+    IBackgroundTicket IBackgroundJobs.Submit(IBackgroundWork work, JobClass jobClass) {
+        ArgumentNullException.ThrowIfNull(argument: work);
+
         var job = new WorkJob(work: work);
 
-        Submit(channel: null, job: job, owner: SharedOwner(jobClass: ((backgroundClass == BackgroundClass.Lighting) ? JobClass.Lighting : JobClass.Bake)));
+        Submit(channel: null, job: job, owner: SharedOwner(jobClass: jobClass));
         return job;
     }
 

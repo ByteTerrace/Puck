@@ -26,7 +26,7 @@ public enum NavigationStatus : byte {
 /// static contact geometry its bodies collide with and an optional live-medium field. Reads no document; every
 /// domain's tuning arrives pre-compiled as a <see cref="NavigationDomainInput"/>.</summary>
 /// <remarks>A domain bakes its occupancy and static edges once (<see cref="NavigationDomainBake"/>), on whichever thread
-/// first needs it or ahead of that need as resumable <see cref="BackgroundClass.Bake"/> work on the host's job pool
+/// first needs it or ahead of that need as resumable <see cref="JobClass.Bake"/> work on the host's job pool
 /// (<see cref="BeginBakes"/>, <see cref="IBackgroundJobs"/>), a cell at a time in bounded units. The bake reads only the
 /// domain's tuning and its geometry, which never changes, and walks its cells in one order whoever runs which unit, so its
 /// result is the same whichever threads ran it and whenever: a caller that needs a bake still in flight takes it back
@@ -85,7 +85,7 @@ public sealed partial class NavigationRuntime {
     /// <see cref="NavigationAreaSet.None"/>. Each domain's <see cref="NavigationDomainInput.Area"/> must name a type of
     /// it or be -1.</param>
     /// <param name="jobs">The host's job pool, which runs bakes and goal fields asked for ahead of their read as
-    /// <see cref="BackgroundClass.Bake"/> work; <see langword="null"/> for a runtime with none, whose bakes and goal fields
+    /// <see cref="JobClass.Bake"/> work; <see langword="null"/> for a runtime with none, whose bakes and goal fields
     /// run on the thread that asks for them (<see cref="BeginBakes"/> bakes there and then).</param>
     /// <exception cref="InvalidOperationException"><paramref name="domains"/> is non-empty and
     /// <paramref name="geometry"/> is <see langword="null"/>.</exception>
@@ -337,7 +337,7 @@ public sealed partial class NavigationRuntime {
         // Submits a bake to the runtime's pool, or keeps it for the first read to run where the runtime has none.
         private void StartBake(BakeJob job) {
             m_pending = job;
-            m_ticket = m_jobs?.Submit(backgroundClass: BackgroundClass.Bake, work: job);
+            m_ticket = m_jobs?.Submit(jobClass: JobClass.Bake, work: job);
         }
         // Stops a bake in flight for a domain no runtime reads any more: a unit a worker holds returns at its next cell.
         internal void AbandonBake() {

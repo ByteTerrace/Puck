@@ -148,10 +148,11 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         public override void Unpin() { }
         protected override void Dispose(bool disposing) { }
     }
-    /// <summary>THE LAW: on the host loop's pump a lighting-converged frame waits only within its iteration's allowance.
-    /// With no allowance its drain spans iterations, a control phase before each, every frame returning Settling with
-    /// the drain's progress and its waits expiring on the pump through the wait door. A lighting change mid-drain stops
-    /// that pass. The probes the view gathers then agree with a fresh volume drained under the new lighting off the pump.</summary>
+    /// <summary>THE LAW: on the host loop's pump a lighting-converged frame drives its drain on its own thread only within
+    /// its iteration's allowance, and waits on no background job. With no allowance its drain spans iterations, a control
+    /// phase before each, every frame returning Settling with the drain's progress while the drain goes on on the job pool
+    /// between them, and no wait of the volume's expires on the pump. A lighting change mid-drain stops that pass. The
+    /// probes the view gathers then agree with a fresh volume drained under the new lighting off the pump.</summary>
     [Fact]
     public void AConvergedLightingFrameDrainsAcrossIterationsAndDiscardsAPassWhoseLightingChanged() {
         var frame = (Frame() with { ConvergesLighting = true });
@@ -204,7 +205,7 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         Assert.False(condition: volume.Settling);
         Assert.Equal(expected: SdfMeshConvergenceStage.None, actual: volume.Convergence.Stage);
         Assert.True(condition: (phases > 2), userMessage: $"phases={phases}");
-        Assert.Contains(collection: expired.AsSpan(start: 0, length: count).ToArray(), filter: static record => (record.Reason.Subsystem == SdfMeshIrradiance.SourceName) && record.OnPump && (record.BudgetTicks == 0L));
+        Assert.DoesNotContain(collection: expired.AsSpan(start: 0, length: count).ToArray(), filter: static record => (record.Reason.Subsystem == SdfMeshIrradiance.SourceName) && record.OnPump);
         AssertReadAlike(frame: dimmed, expected: (fresh, freshParameters, expected), actual: (volume, parameters, words));
     }
 }

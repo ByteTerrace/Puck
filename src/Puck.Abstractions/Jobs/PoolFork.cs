@@ -9,9 +9,14 @@ namespace Puck.Abstractions.Jobs;
 /// left and then waits only for the partitions other threads hold, so a pool busy with work queued before the fork never
 /// holds the caller behind it (a helper that starts after every partition is taken takes none and returns), and every
 /// partition runs before the lowest-numbered failing partition's exception is rethrown. Partition indices come from one
-/// counter, so which thread runs a partition varies and what a partition holds does not.
+/// counter, so which thread runs a partition varies and what a partition holds does not. A caller that names its pool
+/// and the class of its work itself (a frame thread's own lighting work, which no pool runs) forks through the overloads
+/// that take them (<see cref="Run(IForkPool, JobClass, IJobPartitions, int)"/>, <see cref="ForkTarget"/>).
 /// </summary>
 public static class PoolFork {
+    // The runs an explicit fork's items are cut into for each thread of its pool and its caller (For): about four each,
+    // so a thread that finishes early takes another.
+    private const int RunsPerThread = 4;
     // The pool the calling thread works for, named once by each of its workers as it starts (WorkFor).
     [ThreadStatic] private static IForkPool? Worker;
 
@@ -79,7 +84,7 @@ public static class PoolFork {
 
     /// <summary>Runs every partition of <paramref name="body"/> and returns once all have finished; the calling thread
     /// runs partitions too, and waits on an event, never spinning, for those other threads hold. On a pool's worker the
-    /// fork is the pool's (<see cref="IForkPool.Fork"/>), whose workers help as its cap allows.</summary>
+    /// fork is the pool's (<see cref="IForkPool.Fork(int, IJobPartitions)"/>), whose workers help as its cap allows.</summary>
     /// <param name="body">The partitions' work.</param>
     /// <param name="partitions">The partition count; zero or less runs nothing.</param>
     /// <param name="helpers">The most threads asked to help, or a negative count for every one that can (one fewer than
@@ -108,6 +113,53 @@ public static class PoolFork {
         }
         fork.Take();
         fork.Join();
+    }
+
+    /// <summary>Runs every partition of <paramref name="body"/> on <paramref name="pool"/> at <paramref name="jobClass"/>
+    /// (<see cref="IForkPool.Fork(JobClass, int, IJobPartitions)"/>): the fork of a caller that names its pool and the
+    /// class of its work itself (<see cref="ForkTarget"/>), such as a frame thread's own lighting work, which no pool runs.
+    /// With no pool every partition runs on the calling thread, in order. Either way every partition runs before the
+    /// lowest-numbered failing partition's exception is rethrown.</summary>
+    /// <param name="pool">The pool, or <see langword="null"/> to run every partition on the calling thread.</param>
+    /// <param name="jobClass">The class the partitions run at; a fork opened inside work the pool runs runs at that
+    /// work's class.</param>
+    /// <param name="body">The partitions' work.</param>
+    /// <param name="partitions">The partition count; zero or less runs nothing.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="body"/> is <see langword="null"/>.</exception>
+    public static void Run(IForkPool? pool, JobClass jobClass, IJobPartitions body, int partitions) {
+        ArgumentNullException.ThrowIfNull(argument: body);
+        if (partitions <= 0) { return; }
+        if (pool is null) {
+            RunInline(body: body, partitions: partitions);
+            return;
+        }
+        pool.Fork(body: body, jobClass: jobClass, partitions: partitions);
+    }
+    /// <summary>Runs <paramref name="body"/> for every item from zero below <paramref name="count"/> on
+    /// <paramref name="pool"/> at <paramref name="jobClass"/>, as <see cref="Run(IForkPool, JobClass, IJobPartitions, int)"/>
+    /// runs a fork: the items cut into contiguous runs of at least <paramref name="least"/>, about four for each thread
+    /// the pool has and the caller. A body that writes only its own items' results makes the same results however the
+    /// runs are cut and run.</summary>
+    /// <param name="pool">The pool, or <see langword="null"/> to run every item on the calling thread.</param>
+    /// <param name="jobClass">The class the runs run at.</param>
+    /// <param name="count">The item count; zero or less runs nothing.</param>
+    /// <param name="least">The fewest items a run holds; at least one is used.</param>
+    /// <param name="body">The work of one item, given its index.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="body"/> is <see langword="null"/>.</exception>
+    public static void For(IForkPool? pool, JobClass jobClass, int count, int least, Action<int> body) {
+        ArgumentNullException.ThrowIfNull(argument: body);
+        if (count <= 0) { return; }
+
+        var threads = (1L + (pool?.WorkerThreads ?? 0));
+        var run = (int)Math.Max(val1: Math.Max(val1: 1L, val2: least), val2: ((count + ((threads * RunsPerThread) - 1L)) / (threads * RunsPerThread)));
+        var partitions = (int)((count + (run - 1L)) / run);
+
+        Run(body: new DelegatedPartitions(body: partition => {
+            var start = (partition * run);
+            var end = (int)Math.Min(val1: count, val2: ((long)start + run));
+
+            for (var item = start; (item < end); item++) { body(obj: item); }
+        }), jobClass: jobClass, partitions: partitions, pool: pool);
     }
 
     /// <summary>Runs <paramref name="body"/> for every partition index, as <see cref="Run(IJobPartitions, int, int)"/>

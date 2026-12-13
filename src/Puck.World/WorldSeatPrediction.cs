@@ -62,7 +62,7 @@ namespace Puck.World;
 /// <param name="packageDocument">Returns the client's own whole copy of the document a documentId names, from the package it
 /// shipped with, or <see langword="null"/> when it holds none; a prediction then builds from the document delivered.</param>
 /// <param name="jobs">The host's pool, which builds a seat's private population as a
-/// <see cref="Puck.Hosting.Jobs.JobClass.Bake"/> job, or <see langword="null"/> for the process's offline pool.</param>
+/// <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> job, or <see langword="null"/> for the process's offline pool.</param>
 public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldDefinition?> packageDocument, Puck.Hosting.Jobs.JobPool? jobs = null) : IWorldSeatPrediction {
     /// <summary>The authority ticks a seat's predicted path keeps, oldest dropped first: a continuation further behind the
     /// path's tip than this is replayed from rather than checked against the path.</summary>

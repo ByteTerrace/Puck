@@ -12,7 +12,7 @@ namespace Puck.Shaders;
 /// package pass its package builds — and so do each device's region-copy pipeline (<see cref="GpuRegionCopyPass"/>) and
 /// the SDF engine's kernel pipelines, one entry a kernel variant.
 /// It is a <see cref="GpuBuildCache{TKey, T}"/>: the first lease on a key builds the pipeline as a
-/// <see cref="Puck.Hosting.Jobs.JobClass.Bake"/> job on the composition's pool (<see cref="Jobs"/>), a second node or a
+/// <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> job on the composition's pool (<see cref="Jobs"/>), a second node or a
 /// reinstall of the same graph joins it, and the pipeline is disposed when its last lease is released, so a reload of a
 /// changed shader makes a new entry while the replaced graph's lease keeps the old one until that graph retires after its
 /// submissions.

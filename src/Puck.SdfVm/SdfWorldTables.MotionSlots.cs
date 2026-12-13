@@ -175,7 +175,7 @@ public sealed partial class SdfWorldTables {
             var judges = (m_slotJudges ??= new SlotJudges(owner: this));
 
             judges.Count = count;
-            pool.Fork(body: judges, jobClass: Puck.Hosting.Jobs.JobClass.Frame, partitions: partitions);
+            pool.Fork(body: judges, jobClass: Puck.Abstractions.Jobs.JobClass.Frame, partitions: partitions);
         } else {
             for (var index = 0; (index < count); index++) { DecideMotionSlot(judgement: ref m_judgements[index]); }
         }

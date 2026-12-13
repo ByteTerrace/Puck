@@ -9,7 +9,7 @@ namespace Puck.SdfVm;
 /// (<c>{stem}.comp</c> plus the backend's extension) is ready at once, and each it carries as source
 /// (<c>{stem}.comp.hlsl</c>, named by <see cref="SdfKernelSet.StemOf"/>, which wins over bytecode beside it) compiles to
 /// the running backend's target alone. The load runs on its compiler's pool (<see cref="ShaderCompiler.Jobs"/>): one
-/// <see cref="Puck.Hosting.Jobs.JobClass.Bake"/> job reads and plans the carried sources, then submits each compile as a
+/// <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> job reads and plans the carried sources, then submits each compile as a
 /// job of its own (<see cref="ShaderCompiler.CompileOutputAsync"/>), shortest recorded compile first, so the pool's
 /// workers bound how many compile at once, the kernels that compile quickly are ready while the heavy ones still
 /// compile, and a reload installs each batch as it arrives (<see cref="TakeReady"/>). An unchanged source is a cache hit

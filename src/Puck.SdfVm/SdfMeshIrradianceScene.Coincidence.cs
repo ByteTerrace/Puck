@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.Maths;
 
 namespace Puck.SdfVm;
@@ -34,7 +35,7 @@ public sealed partial class SdfMeshIrradianceScene {
     /// <param name="cosine">The least cosine between the two surfaces' normals that counts as facing the same way.</param>
     /// <param name="spacing">The spacing, in metres, between samples on a triangle.</param>
     /// <param name="token">Cancels the scan.</param>
-    /// <param name="jobs">The pool the scan forks its draws across, at <see cref="Puck.Hosting.Jobs.JobClass.Lighting"/>, or
+    /// <param name="jobs">The pool the scan forks its draws across, at <see cref="JobClass.Lighting"/>, or
     /// <see langword="null"/> to scan them in order on the calling thread.</param>
     /// <returns>The pairs, the largest area first.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="tolerance"/> is negative or
@@ -53,7 +54,7 @@ public sealed partial class SdfMeshIrradianceScene {
 
         // Each draw is a partition's own; a cancelled scan's draws each stop at their next triangle, and the fork rethrows
         // the lowest draw's cancellation.
-        new SdfFork(Class: Puck.Hosting.Jobs.JobClass.Lighting, Pool: jobs).For(count: count, least: 1, body: from => {
+        new ForkTarget(Class: JobClass.Lighting, Pool: jobs).For(count: count, least: 1, body: from => {
             var local = new Dictionary<(int From, int To), (double Area, int Samples, Vector3 Witness, Vector3 Normal, (Vector3, Vector3, Vector3) Sampled, (Vector3, Vector3, Vector3) Found)>();
             ref readonly var instance = ref m_content.Instances[from];
             var geometry = instance.Geometry;
