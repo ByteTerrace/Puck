@@ -1107,6 +1107,16 @@ Values: `backgammonNames`, `backgammonBar`, `backgammonOff`, `backgammonStart`, 
 
 Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStationTrayColumn`, `backgammonStationSkin`, `backgammonStationLift`, `backgammonStationTop`, `backgammonStationEdge`, `backgammonStationRim`, `backgammonStationRadius`, `backgammonStationThick`, `backgammonStationTrayStep`, `backgammonStationDie`, `backgammonStationCube`, `backgammonStationDiceCell`, `backgammonStationCubeCell`, `backgammonStationExtras`, `backgammonStationSeats`, `backgammonStationLook`, `backgammonStationCheckerLooks`, `backgammonStationRings`, `backgammonStationLineTexts`, `backgammonStationQuarters`, `backgammonStationCubeFaces`, `backgammonHoloRows`, `backgammonOnStation`, `backgammonStationGame`.
 
+## games/board-computer.puck
+
+| Declaration | What it does |
+|---|---|
+| `boardComputerState(game, count, difficulty)` | Seat changes and rematches keep the setting. |
+| `boardComputerNotices(seed, games, moves, percent)` | Decide whether the player notices a tactic once for the whole decision. |
+| `boardComputerRank(score, seed, games, moves, candidate, level, unit)` | Rank a legal move with nonnegative value. |
+
+Values: `boardLevels`, `boardLevelIds`, `boardLevelNames`.
+
 ## games/board-door.puck
 
 | Declaration | What it does |
@@ -1124,6 +1134,9 @@ Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStatio
 | `boardStationLive(board, m)` | Whether station 'm' shows the game. |
 | `boardStationState(board, count, lines = [], picks = false, pointers = false, marks = false)` | The rows every chair keeps, keyed by its place at each of 'count' stations: its cursor and, as the game asks, the cell it has picked up ('picks', -1 for none), the pick cell its pointer last followed ('pointers') and the cell its cursor's mark was last put on ('marks'); each chair's seat; and the status line's last code and its lines, one a code. |
 | `boardStationComputers(board)` | The computer plays each seat whose chair stands empty ('<rows>Computer<seat>' 1), the rule resting until someone sits down or stands up. |
+| `boardStationDifficultyState(board, count)` | A score strip spells out the level, including the number the console uses. |
+| `boardStationDifficulty(board)` | A two-player board with strict grid picks can use its near and far score strips to cycle CPU difficulty. |
+| `boardStationDifficultyCommand(board, stations)` | A direct choice of CPU difficulty for one game at one station. |
 | `boardStationAskNew(board, m)` | The station menu's NEW GAME at station 'm' asks the game for a new game: '<rows>Ask' bumped, or the game's own 'ask' (a rule template taking the record 'board' and the station 'm'). |
 | `boardStationNew(board, ask = boardStationAskNew)` |  |
 | `boardStationStep(board)` | A step moves each chair's cursor in its own frame, to the cell 'board.step' names. |
@@ -1570,21 +1583,24 @@ Values: `cardTableFields`, `cardSeatFields`, `cardHandFields`.
 | `checkersToward(cell, d, reach)` | The square 'reach' steps from 'cell' along direction 'd', or -1 off the board. |
 | `checkersStartPiece(cell)` | The piece starting on each square, or -1. |
 | `checkersSideOf(piece)` | A piece's side, from its number. |
-| `checkersState(count, computers = [], pace = 30, playing = 1)` | Checkers' state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's board door and state as one row a field; each table's board, pieces, kings and each piece's moves (the directions it can jump and step along, which the rules keep counted); the steps and jumps from every square along every direction and each piece's side, which every table shares; and whether the computer plays side 1 or side 2 at a table ('computers', the sides it plays everywhere) and the ticks it waits before it moves ('pace'). |
+| `checkersState(count, computers = [], pace = 30, playing = 1, difficulty = boardLevels.normal)` | Checkers' state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's board door and state as one row a field; each table's board, pieces, kings and each piece's moves (the directions it can jump and step along, one bit per direction); the steps and jumps from every square along every direction and each piece's side, which every table shares; and whether the computer plays side 1 or side 2 at a table ('computers', the sides it plays everywhere) and the ticks it waits before it moves ('pace'). |
 | `checkersEnemy(piece, side)` | Whether the piece numbered 'piece' (-1 for none) is an enemy of side 'side'. |
 | `checkersMayGo(d, side, king)` | Whether a piece of side 'side', a king or not, may move along direction 'd'. |
 | `checkersCanJump(table, at, d, side)` | Whether the piece of side 'side' on square 'at' of table 'table' can jump along direction 'd': an enemy one step along it and the square beyond empty. |
 | `checkersCanStep(table, at, d)` | Whether the piece on square 'at' of table 'table' can step along direction 'd': the square one step along it empty. |
-| `checkersJumpers(table, side)` | How many of side 'side''s pieces on table 'table' can jump, as the tally keeps it, and how many can move at all. |
-| `checkersMovers(table, side)` |  |
+| `checkersJumpers(t, side)` | A side must jump if any piece can. |
+| `checkersWays(t, piece, jump)` |  |
+| `checkersStuck(t, side)` |  |
 | `checkersGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
-| `checkersExposed(table, at, to, side)` | What a move is worth to the computer, for a piece of side 'side' (a king or not) on table 'table' moving from the square 'at' to the square 'to': a capture most of all (captures are compulsory, so they are weighed only against one another), then crowning, then a step forward, a step less a heavy penalty where its landing square can be jumped at once, the square it leaves counting as empty. |
-| `checkersRises(to, side, king)` |  |
-| `checkersJumpWorth(to, side, king)` |  |
-| `checkersComputerWorth(table, p, d, side)` | What piece 'p' of side 'side' at table 'table' is worth moving along direction 'd': its jump's worth while it can jump, else while its side has no jump its step's, each packed with the direction and whether it jumps (worth * 8 + d * 2 + jump); -1 for no move, a captured piece, or a piece other than the one jumping again while a jump goes on. |
-| `checkersStepWorth(table, at, to, side, king)` |  |
-| `checkersThinks(table, side)` | Whether side 'side' may be choosing a move at the table under '$each' (or '$member', as 'table'): a computer playing it thinks while this holds. |
-| `checkersComputer()` | The computer's play at the sides 'checkersComputer1' and 'checkersComputer2' name, expanded at the world's top level after the game's rules. |
+| `checkersShift(bits, d)` | The four shifts follow checkersDirections. |
+| `checkersAdjacent(bit, side, king)` | Squares that a piece can reach in one step, before checking occupancy. |
+| `checkersTargets(pieces, kings, side, space)` | A jump crosses the square one step from the attacker and one step back from a vacant landing. |
+| `checkersPositionWorth(at, to, side, king, own, enemy, space)` | Hard preserves its home row in the opening. |
+| `checkersSafety(t, level, d, side, landing, own, enemy, kings, space)` | Easy sometimes spots an immediate reply along its path. |
+| `checkersStrategy(t, p, d, side, jump, level)` | Score the landing after removing the mover and any victim from their old squares. |
+| `checkersRank(t, candidate, side)` | The 48 candidates are the side's twelve pieces in four directions. |
+| `checkersThinks(t)` |  |
+| `checkersComputer()` | The paced fold owns the partial decision. |
 
 Values: `checkersNames`, `checkersDirections`, `checkersDarkSquares`, `checkersStartSquares`, `checkersFields`, `checkersQuietDraw`.
 
@@ -1606,7 +1622,7 @@ Values: `checkersNames`, `checkersDirections`, `checkersDarkSquares`, `checkersS
 | `checkersStationStep(m, side, cursor, ahead, right)` |  |
 | `checkersStationAim(x, z, seat)` |  |
 | `checkersStationState(stations)` | What the world holds for the stations' checkers, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board placement; each station's chairs, their selections and its status line (boardStationState); each dark square's ring code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; and the pool's rows. |
-| `checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz)` | A pick: it moves the cursor to the square. |
+| `checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz)` | Select a movable piece or try its destination. |
 | `checkersStationKept(m, chair, seat, picked)` | While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the man moved, was taken, or the game was set out again) is let go. |
 | `checkersStationCode(m)` | The status line: the side to move, one that must jump again, or the game's end. |
 | `checkersStationRules(game)` | The stations' checkers, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks and selections; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown on its king, and the glass. |
@@ -1924,16 +1940,22 @@ Values: `mancalaLook`, `mancalaPitch`, `mancalaRadius`, `mancalaHand`, `mancalaA
 
 | Declaration | What it does |
 |---|---|
-| `reversiOpening(p)` |  |
-| `reversiGrids(count, pitch = 1, origin = [0, 0, 0], band = 0)` |  |
-| `reversiState(count, playing = 1)` |  |
-| `reversiPatterns()` |  |
-| `reversiMoveRules(count)` |  |
-| `reversiMobility()` | Shift the moving side's discs along a direction, through at most six opponents, and onto empty cells. |
-| `reversiRules(count, physical = false)` |  |
-| `reversiSearch(name, index)` | Search one accepted move. |
+| `reversiOpening(p)` | Initial colour at a square numbered from zero along each row, with zero for an empty square. |
+| `reversiGrids(count, pitch = 1, origin = [0, 0, 0], band = 0)` | Give every board a non-wrapping square grid and a family index. |
+| `reversiState(count, playing = 1, computers = [], difficulty = boardLevels.normal)` | One table per board, with its own turn, result, rematch count and optional CPU seats. |
+| `reversiEnds(own, other, d)` | Slide from each adjacent opposing disc through the run up to its first blocker. |
+| `reversiLegal(own, other)` | Legal placements are the empty endpoints of the eight directional runs. |
+| `reversiFlips(bit, own, other)` | A ray flips only when its first non-opponent is friendly. |
+| `reversiRules(count)` | Process resets and drops, then resolve passes and score every changed position. |
+| `reversiNeighbours(bits)` | All squares one step from any bit in the set, including diagonal neighbours. |
+| `reversiWorth(bit, own, other, level, notice, lookAhead)` | Score a legal placement from the moving side's perspective. |
+| `reversiRank(t, p)` | The same strategy draw applies to every candidate in a decision. |
+| `reversiThinks(t)` | The CPU acts only on an active board with legal moves and no outstanding request. |
+| `reversiBoardReady(t)` | A board without physical discs is always ready for a request. |
+| `reversiSend(t, point)` | Submit a square directly to the rules on the next tick. |
+| `reversiComputer(ready = reversiBoardReady, put = reversiSend)` | Both a board of cells and the station use this decision. |
 
-Values: `reversiDirections`, `reversiCells`, `reversiCorners`.
+Values: `reversiNames`, `reversiDirections`, `reversiCells`, `reversiCorners`.
 
 ## games/reversi/station.puck
 
@@ -1952,12 +1974,14 @@ Values: `reversiDirections`, `reversiCells`, `reversiCorners`.
 | `reversiRingPaint(s, band, k, look)` |  |
 | `reversiScoreLine(s, chair, look)` |  |
 | `reversiStationWorld(stations, row, game, options)` |  |
-| `reversiPut(point)` |  |
+| `reversiGlassReady(t)` | Wait for all discs to settle before starting a decision at this station. |
+| `reversiPut(t, point)` | Start a physical drop and hold off judging it until the disc comes to rest. |
 | `reversiStationStep(m, side, cursor, ahead, right)` |  |
 | `reversiStationAim(x, z, seat)` |  |
 | `reversiStationPicked(m, chair, seat, cell, aimed, pointed, px, pz)` | A pick moves the cursor to the square, and on the chair's turn with the board settled puts a disc there, or counts a refusal on a square that holds one. |
 | `reversiStationCode(m)` |  |
 | `reversiStationPlay(stations, row, game, options)` |  |
+| `reversiCommands(stations)` | Expose the station's five CPU levels to the console. |
 | `reversiGame(look = reversiLook)` |  |
 
 Values: `reversiLook`, `reversiPitch`, `reversiEdge`, `reversiHalfDisc`, `reversiDiscRadius`, `reversiSettle`, `reversiHolo`, `reversiStatusLines`, `reversiStationGrid`, `reversiOnStation`, `reversiStationGame`.
@@ -2146,10 +2170,11 @@ Values: `sudokuStationCell`, `sudokuStationBoardBounds`, `sudokuStationPad`, `su
 | `ticTacToeLines(size, layers)` | Every line of the box, each a list of its 'size' cells from the end a direction starts at: a line starts at a cell whose step back leaves the box and whose 'size - 1' steps on stay in it. |
 | `ticTacToeThrough(lines, cell)` | The lines through each cell, padded with -1 to the most any cell lies on. |
 | `ticTacToeMostThrough(lines, cells)` |  |
-| `ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, playing = 1)` | Tic-tac-toe's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's board door and state as one row a field; each table's board and line counts; the lines' cells and the lines through each cell, which every table shares; and whether the computer plays X or O at a table ('ticTacToeComputer1' and 'ticTacToeComputer2'; 'computers', the marks it plays everywhere) and the ticks it waits before it moves ('pace'). |
+| `ticTacToeWorth(n, size, level)` | The signed count is positive for our own lines and negative for theirs. |
+| `ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, playing = 1, difficulty = boardLevels.normal)` | Tic-tac-toe's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's board door and state as one row a field; each table's board and line counts; the lines' cells and the lines through each cell, which every table shares; and whether the computer plays X or O at a table ('ticTacToeComputer1' and 'ticTacToeComputer2'; 'computers', the marks it plays everywhere) and the ticks it waits before it moves ('pace'). |
 | `ticTacToeGame(size = 3, layers = 1)` | The game's rules for boxes of 'size' and 'layers', once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
-| `ticTacToeWorth(own, other, size)` | What a line is worth to the computer playing 'mark' on a cell of it: a line both marks hold is worth nothing; a line only 'mark' holds is worth more the more it holds, most of all one cell from won; a line only the other mark holds is worth blocking, most of all one cell from lost, a little less than winning. |
-| `ticTacToeComputer(size = 3, layers = 1)` | The computer's play at the marks 'ticTacToeComputer1' and 'ticTacToeComputer2' name, expanded at the world's top level after the game's rules. |
+| `ticTacToeCornerTrap(t, mark)` | On the classic board a centre facing opposite corners needs a forcing edge reply to avoid a fork. |
+| `ticTacToeComputer(size = 3, layers = 1)` | Fold the shared cell numbers once per CPU turn. |
 
 Values: `ticTacToeNames`, `ticTacToeDirections`, `ticTacToeFields`.
 

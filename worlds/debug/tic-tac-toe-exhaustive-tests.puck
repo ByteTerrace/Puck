@@ -1,0 +1,87 @@
+// Every legal classic move, with X starting. Table c tries cell c. The other eight cells are the
+// eight base-three digits of the trial number. Independent masks judge both the input and the result.
+schema: "puck.world.definition.v1"
+documentId: "tic-tac-toe-exhaustive-tests"
+
+import "../standard/games/tic-tac-toe/rules"
+
+state {
+  world {
+    ticTacToeState(count: 9)
+    table trialCell capacity(9) ruleOwned = range(0, 9)
+    table expected capacity(9) = map(range(0, 9), c => -1)
+    slot trial = 0
+    slot checked = 0
+    slot mistakes = 0
+  }
+}
+
+function aligned(bits) = any([7, 56, 448, 73, 146, 292, 273, 84], mask => (bits & mask) == mask)
+
+// Settle the position before posting the trial move so successive trials share no winning line.
+rule "position" {
+  forEach: ticTacToeTable
+  local c = trialCell[$each]
+  when trial < 13122 and (trial % 2) == 0
+  mode: Level
+  ticTacToeWinner[$each] = 0
+  ticTacToeWonLine[$each] = -1
+  ticTacToeBoardOf[$each][c] = 0
+  for (power, i) in [1, 3, 9, 27, 81, 243, 729, 2187] {
+    ticTacToeBoardOf[$each][(c + i + 1) % 9] = floorDivide(trial, power * 2) % 3
+  }
+}
+rule "try-move" {
+  forEach: ticTacToeTable
+  local x = sum(range(0, 9), i => (ticTacToeBoardOf[$each][i] == 1) ? (1 << i) : 0)
+  local o = sum(range(0, 9), i => (ticTacToeBoardOf[$each][i] == 2) ? (1 << i) : 0)
+  local delta = setBitCount(x) - setBitCount(o)
+  local moves = setBitCount(x | o)
+  local c = trialCell[$each]
+  local valid = delta >= 0 and delta <= 1 and not aligned(x) and not aligned(o)
+  local win = aligned(((delta == 0) ? x : o) | (1 << c))
+  when trial < 13122 and (trial % 2) == 0
+  mode: Level
+  ticTacToeTable[$each] = valid ? 1 : 0
+  expected[$each] = valid ? (win ? (1 + delta) : ((moves == 8) ? 3 : 0)) : -1
+  ticTacToeMoves[$each] = moves
+  ticTacToeTurn[$each] = 1 + delta
+}
+rule "post" {
+  forEach: ticTacToeTable
+  when trial < 13122 and (trial % 2) == 1 and expected[$each] >= 0
+  mode: Level
+  ticTacToeMark[$each] = ticTacToeTurn[$each]
+  ticTacToeCell[$each] = trialCell[$each]
+  ticTacToeRequest[$each] += 1
+}
+ticTacToeGame()
+rule "judge" {
+  forEach: ticTacToeTable
+  when trial < 13122 and (trial % 2) == 1 and expected[$each] >= 0
+  mode: Level
+  checked += 1
+  if (ticTacToeWinner[$each] != expected[$each] or
+    ticTacToeResult[$each] != 1 or
+    ticTacToeBoardOf[$each][trialCell[$each]] != ticTacToeMark[$each] or
+    ticTacToeTurn[$each] == ticTacToeMark[$each]) {
+    mistakes += 1
+  }
+}
+rule "advance" {
+  when trial < 13122
+  mode: Level
+  trial += 1
+}
+test "all 16167 legal moves from the 4520 positions still in play" {
+  when {
+    ticks 13122
+  }
+  expect {
+    checked == 16167
+    mistakes == 0
+    sum(ticTacToeXWins) == 1834
+    sum(ticTacToeOWins) == 948
+    sum(ticTacToeDraws) == 80
+  }
+}

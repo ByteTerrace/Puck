@@ -10,6 +10,29 @@ state {
   }
 }
 reversiRules(count: 2)
+reversiComputer()
+
+grants [
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 4 }
+  { grantee: "seat1", capability: Edit, subject: "state:reversiDifficulty", budget: 4 }
+]
+
+test "Black opens with exactly four choices and cannot take an occupied square" {
+  given {
+    reversiMoveOf0.play = 27
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    reversiTurn[0] == 1
+    reversiPositionOf0.legal == ((1 << 19) | (1 << 26) | (1 << 37) | (1 << 44))
+    reversiPositionOf0.rejected == 1
+    reversiPositionOf0.moves == 0
+    reversiPositionOf0.passes == 0
+    reversiBoard0[27] == 2
+  }
+}
 
 test "black brackets the opening at the second table" {
   given {
@@ -23,7 +46,7 @@ test "black brackets the opening at the second table" {
     reversiBoard1[27] == 1
     reversiPositionOf1.black == 4
     reversiPositionOf1.white == 1
-    reversiTurn1 == 2
+    reversiTurn[1] == 2
     reversiBoard0[19] == 0
     reversiBoard0[27] == 2
   }
@@ -39,7 +62,7 @@ test "a non-bracketing move leaves the board alone" {
   expect {
     reversiPositionOf0.rejected == 1
     reversiBoard0[0] == 0
-    reversiTurn0 == 1
+    reversiTurn[0] == 1
   }
 }
 
@@ -74,5 +97,205 @@ test "the game ends on two forced passes even with empty squares" {
     reversiPositionOf0.black == 4
     reversiPositionOf0.white == 0
     reversiBoard0[0] == 0
+  }
+}
+
+test "all eight directions flip on the same placement" {
+  given {
+    reversiBoard0[27] = 0
+    reversiBoard0[9] = 1
+    reversiBoard0[11] = 1
+    reversiBoard0[13] = 1
+    reversiBoard0[25] = 1
+    reversiBoard0[29] = 1
+    reversiBoard0[41] = 1
+    reversiBoard0[43] = 1
+    reversiBoard0[45] = 1
+    reversiBoard0[18] = 2
+    reversiBoard0[19] = 2
+    reversiBoard0[20] = 2
+    reversiBoard0[26] = 2
+    reversiBoard0[28] = 2
+    reversiBoard0[34] = 2
+    reversiBoard0[35] = 2
+    reversiMoveOf0.play = 27
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    reversiPositionOf0.black == 17
+    reversiPositionOf0.white == 0
+    reversiPositionOf0.winner == 1
+    reversiWins1[0] == 1
+  }
+}
+
+test "a friendly disc stops a run and a flipped disc starts no further captures" {
+  given {
+    reversiBoard0[27] = 0
+    reversiBoard0[28] = 0
+    reversiBoard0[35] = 0
+    reversiBoard0[36] = 0
+    reversiBoard0[0] = 1
+    reversiBoard0[1] = 2
+    reversiBoard0[2] = 1
+    reversiBoard0[3] = 2
+    reversiBoard0[11] = 2
+    reversiBoard0[19] = 1
+    reversiMoveOf0.play = 4
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    reversiBoard0[3] == 1
+    reversiBoard0[1] == 2
+    reversiBoard0[11] == 2
+    reversiPositionOf0.white == 2
+  }
+}
+
+test "when White must pass Black gets the only remaining move" {
+  given {
+    reversiBoard0[27] = 0
+    reversiBoard0[28] = 0
+    reversiBoard0[35] = 0
+    reversiBoard0[36] = 0
+    reversiBoard0[0] = 1
+    reversiBoard0[1] = 2
+    reversiBoard0[3] = 1
+    reversiBoard0[4] = 2
+    reversiMoveOf0.play = 2
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    reversiPositionOf0.passes == 1
+    reversiPositionOf0.winner == 0
+    reversiPositionOf0.legal == (1 << 5)
+    reversiTurn[0] == 1
+  }
+}
+
+test "the CPU plays again after a forced pass and captures six discs to the last corner" {
+  given {
+    reversiBoard0[27] = 0
+    reversiBoard0[28] = 0
+    reversiBoard0[35] = 0
+    reversiBoard0[36] = 0
+    reversiBoard0[56] = 1
+    reversiBoard0[57] = 2
+    reversiBoard0[58] = 2
+    reversiBoard0[59] = 2
+    reversiBoard0[60] = 2
+    reversiBoard0[61] = 2
+    reversiBoard0[62] = 2
+    reversiTurn[0] = 2
+    reversiComputer1[0] = 1
+    reversiDifficulty[0] = 5
+  }
+  when {
+    ticks 5
+  }
+  expect {
+    reversiPositionOf0.last == 63
+    reversiPositionOf0.black == 8
+    reversiPositionOf0.winner == 1
+    reversiWins1[0] == 1
+    reversiPositionOf0.rejected == 0
+  }
+}
+
+test "an equal disc count with no legal moves is scored once as a draw" {
+  given {
+    reversiBoard0[27] = 0
+    reversiBoard0[28] = 0
+    reversiBoard0[35] = 0
+    reversiBoard0[36] = 0
+    reversiBoard0[7] = 1
+    reversiBoard0[8] = 2
+  }
+  when {
+    ticks 5
+  }
+  expect {
+    reversiPositionOf0.legal == 0
+    reversiPositionOf0.winner == 3
+    reversiDraws[0] == 1
+    reversiWins1[0] == 0
+    reversiWins2[0] == 0
+  }
+}
+
+test "a rematch cancels the pending drop and keeps the level and previous wins" {
+  given {
+    reversiBoard0[0] = 1
+    reversiWins2[0] = 1
+    reversiPositionOf0.winner = 2
+    reversiPositionOf0.reset = 1
+    reversiDifficulty[0] = 4
+    reversiMoveOf0.play = 19
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    reversiPositionOf0.moves == 0
+    reversiPositionOf0.winner == 0
+    reversiPositionOf0.black == 2
+    reversiPositionOf0.white == 2
+    reversiMoveOf0.play == -1
+    reversiDifficulty[0] == 4
+    reversiWins2[0] == 1
+    reversiGames[0] == 1
+  }
+}
+
+test "a level change restarts the decision at just one table" {
+  given {
+    reversiComputer1[0] = 1
+    reversiComputer1[1] = 1
+    // Both boards have eight legal moves. The unchanged table plays on tick nine.
+    reversiBoard0[19] = 2
+    reversiBoard0[20] = 2
+    reversiBoard0[43] = 2
+    reversiBoard0[44] = 2
+    reversiBoard1[19] = 2
+    reversiBoard1[20] = 2
+    reversiBoard1[43] = 2
+    reversiBoard1[44] = 2
+    reversiDifficulty[0] = 1
+  }
+  when {
+    ticks 3
+    seat1: world.state.cell.set reversiDifficulty 0 5
+    ticks 4
+  }
+  expect {
+    reversiThinkOf0.level == 5
+    reversiPositionOf0.moves == 0
+    reversiDifficulty[1] == 3
+    reversiPositionOf1.moves == 1
+  }
+}
+
+test "Hard prefers the corner over flipping a longer line" {
+  given {
+    reversiBoard0[1] = 2
+    reversiBoard0[2] = 1
+    reversiBoard0[19] = 2
+    reversiComputer1[0] = 1
+    reversiDifficulty[0] = 5
+  }
+  when {
+    ticks 16
+  }
+  expect {
+    reversiPositionOf0.last == 0
+    reversiBoard0[1] == 1
+    reversiBoard0[19] == 2
+    reversiTurn[0] == 2
   }
 }

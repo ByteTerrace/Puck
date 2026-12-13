@@ -1,0 +1,23 @@
+// CPU difficulty belongs to a game at a table. The levels share a scale, but each game decides
+// which tactics to teach and the value of a close choice in its own scoring units.
+let boardLevels = { beginner: 1, easy: 2, normal: 3, advanced: 4, hard: 5 }
+let boardLevelIds = range(boardLevels.beginner, boardLevels.hard + 1)
+let boardLevelNames = ["BEGINNER", "EASY", "NORMAL", "ADVANCED", "HARD"]
+
+// Seat changes and rematches keep the setting. Each table has an independent decision stream.
+template boardComputerState(game, count, difficulty) {
+  table $"{game.rows}Difficulty" capacity(count) bounds(1..5) = map(range(0, count), t => difficulty)
+  table $"{game.rows}Seed" capacity(count) ruleOwned = range(0, count)
+}
+
+// Decide whether the player notices a tactic once for the whole decision. The candidate-independent
+// draw keeps every alternative on the same footing across ticks, including during a paced fold.
+function boardComputerNotices(seed, games, moves, percent) = floorModulo(hash(seed, games, moves, -1), 100) < percent
+
+// Rank a legal move with nonnegative value. Each step below Hard allows one more unit of variation.
+// A lead greater than the allowance always wins. At Hard only exact ties can vary.
+// A game can reserve -1 for illegal moves, regardless of its scoring scale.
+function boardComputerRank(score, seed, games, moves, candidate, level, unit) = let allowance = (boardLevels.hard -
+  level) *
+  unit in
+score * 256 + (hash(seed, games, moves, candidate) & 255) * (allowance + 1)

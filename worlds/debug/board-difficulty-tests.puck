@@ -1,0 +1,89 @@
+// Every adjacent pair of CPU levels, with seats reversed and fresh tie breaks on each rematch.
+// A table advances at its own speed. Only the level follows the turn, as if two players chose
+// their levels independently. Run with puck test worlds/debug/board-difficulty-tests.puck --reproduce.
+schema: "puck.world.definition.v1"
+documentId: "board-difficulty-tests"
+
+import "../standard/games/tic-tac-toe/rules"
+import "../standard/games/checkers/rules"
+
+let lower = range(boardLevels.beginner, boardLevels.hard)
+let firstSeats = flatMap(lower, i => [i, i + 1])
+let secondSeats = flatMap(lower, i => [i + 1, i])
+let matches = length(firstSeats)
+let gridRounds = 100
+let draughtsRounds = 50
+
+state {
+  world {
+    slot refusedMoves = 0
+    slot inconsistentJumps = 0
+    table firstLevel capacity(matches) ruleOwned = firstSeats
+    table secondLevel capacity(matches) ruleOwned = secondSeats
+    ticTacToeState(count: matches, computers: [1, 2], pace: 0)
+    checkersState(count: matches, computers: [1, 2], pace: 0)
+  }
+}
+
+template matchLevels(game, rounds) {
+  rule $"{game.rules}-level" {
+    forEach: $"{game.rows}Table"
+    local want = ($"{game.rows}Turn"[$each] == 1) ? firstLevel[$each] : secondLevel[$each]
+    when $"{game.rows}Difficulty"[$each] != want
+    mode: Level
+    $"{game.rows}Difficulty"[$each] = want
+  }
+  rule $"{game.rules}-refused" {
+    forEach: $"{game.rows}Table"
+    when $"{game.rows}Result"[$each] < 0
+    mode: Edge
+    refusedMoves += 1
+  }
+  rule $"{game.rules}-rematch" {
+    forEach: $"{game.rows}Table"
+    when $"{game.rows}Winner"[$each] > 0 and $"{game.rows}Games"[$each] < (rounds - 1)
+    mode: Level
+    $"{game.rows}Ask"[$each] += 1
+  }
+}
+
+ticTacToeGame()
+matchLevels(game: ticTacToeNames, rounds: gridRounds)
+ticTacToeComputer()
+checkersGame()
+matchLevels(game: checkersNames, rounds: draughtsRounds)
+checkersComputer()
+
+// Compare the CPU's bit masks to the independent piece-by-piece jump rules throughout the matches.
+rule "compare-jumps" {
+  forEach: checkersTable
+  local red = checkersRed[$each]
+  local white = checkersWhite[$each]
+  local kings = checkersKings[$each]
+  local space = ~(red | white)
+  local redCan = (checkersTargets(red, kings, 1, space) & white) != 0
+  local whiteCan = (checkersTargets(white, kings, 2, space) & red) != 0
+  when redCan != (checkersJumpers1[$each] > 0) or whiteCan != (checkersJumpers2[$each] > 0)
+  mode: Edge
+  inconsistentJumps += 1
+}
+
+test "the next level wins more often across both seats" {
+  when {
+    ticks 70000
+  }
+  expect {
+    refusedMoves == 0
+    inconsistentJumps == 0
+    (sum(ticTacToeXWins) + sum(ticTacToeOWins) + sum(ticTacToeDraws)) == (matches * gridRounds)
+    (ticTacToeOWins[0] + ticTacToeXWins[1]) > (ticTacToeXWins[0] + ticTacToeOWins[1])
+    (ticTacToeOWins[2] + ticTacToeXWins[3]) > (ticTacToeXWins[2] + ticTacToeOWins[3])
+    (ticTacToeOWins[4] + ticTacToeXWins[5]) > (ticTacToeXWins[4] + ticTacToeOWins[5])
+    (ticTacToeOWins[6] + ticTacToeXWins[7]) > (ticTacToeXWins[6] + ticTacToeOWins[7])
+    (sum(checkersWins1) + sum(checkersWins2) + sum(checkersDraws)) == (matches * draughtsRounds)
+    (checkersWins2[0] + checkersWins1[1]) > (checkersWins1[0] + checkersWins2[1])
+    (checkersWins2[2] + checkersWins1[3]) > (checkersWins1[2] + checkersWins2[3])
+    (checkersWins2[4] + checkersWins1[5]) > (checkersWins1[4] + checkersWins2[5])
+    (checkersWins2[6] + checkersWins1[7]) > (checkersWins1[6] + checkersWins2[7])
+  }
+}

@@ -7,6 +7,7 @@
 //   ticTacToeGame()
 //   ticTacToeComputer()    // optional AI opponent
 import "../board-door"
+import "../board-computer"
 
 // The game's names, as the board door and a station name it.
 let ticTacToeNames = { rows: "ticTacToe", rules: "tic-tac-toe" }
@@ -57,6 +58,16 @@ function ticTacToeLines(size, layers) = flatMap(
 function ticTacToeThrough(lines, cell) = filter(range(0, length(lines)), l => contains(lines[l], cell))
 function ticTacToeMostThrough(lines, cells) = maximum(map(range(0, cells), c => length(ticTacToeThrough(lines, c))))
 
+// The signed count is positive for our own lines and negative for theirs. A mixed line or padding
+// has magnitude size + 1. One win outweighs even a cube's worth of blocks.
+// Every level finishes a line. Normal blocks consistently. Advanced builds threats and Hard
+// also values an opponent's open lines. Easy uses the Normal strip when it spots the threat.
+function ticTacToeWorth(n, size, level) = (absolute(n) > size) ? 0 : ((n == size - 1) ? 1000000 : ((level >=
+  boardLevels.normal and
+  n == 1 - size) ? 10000 : ((level == boardLevels.hard) ? (n * n * ((n > 0) ? 10 : 8) + 1) : ((level ==
+  boardLevels.advanced and
+  n >= 0) ? (n * n * 10 + 1) : 0))))
+
 // Each table's request and game, one row a field keyed by table, with the value a table starts at.
 let ticTacToeFields = [
   { name: "Mark", value: 0 }
@@ -74,22 +85,30 @@ let ticTacToeFields = [
   { name: "Draws", value: 0 }
   { name: "Clearing", value: 0 }
   { name: "PaceFrom", value: 0 }
-  { name: "Best", value: -1 }
-  { name: "Choice", value: -1 }
 ]
 
 // Tic-tac-toe's state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
 // unless `playing` is 0; each table's board door and state as one row a field; each table's board and line counts; the
 // lines' cells and the lines through each cell, which every table shares; and whether the computer plays X or O at a
 // table (`ticTacToeComputer1` and `ticTacToeComputer2`; `computers`, the marks it plays everywhere) and the ticks it waits
-// before it moves (`pace`).
-template ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, playing = 1) {
+// before it moves (`pace`). Set `difficulty` per table via ticTacToeDifficulty (boardLevels, 1 to 5).
+template ticTacToeState(
+  count,
+  size = 3,
+  layers = 1,
+  computers = [],
+  pace = 30,
+  playing = 1,
+  difficulty = boardLevels.normal
+) {
   let cells = size * size * layers
   let lines = ticTacToeLines(size, layers)
-  let most = ticTacToeMostThrough(lines, cells)
+  let through = map(range(0, cells), c => ticTacToeThrough(lines, c))
+  let most = maximum(map(through, entries => length(entries)))
 
   table ticTacToeTable capacity(count) = map(range(0, count), t => playing)
   boardDoorState(game: ticTacToeNames, count: count)
+  boardComputerState(game: ticTacToeNames, count: count, difficulty: difficulty)
   for field in ticTacToeFields {
     table $"ticTacToe{field.name}" capacity(count) = map(range(0, count), t => field.value)
   }
@@ -99,17 +118,21 @@ template ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, 
   table ticTacToePace capacity(count) = map(range(0, count), t => pace)
 
   table ticTacToeBoardOf[count] capacity(cells) = map(range(0, cells), c => 0)
-  table ticTacToeCellNo capacity(cells) = range(0, cells)
-  table ticTacToeLineOf[count] capacity(length(lines)) = range(0, length(lines))
-  table ticTacToeXOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
-  table ticTacToeOOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
+  table ticTacToeCellNo capacity(cells) ruleOwned = range(0, cells)
+  table ticTacToeLineNo capacity(length(lines)) ruleOwned = range(0, length(lines))
+  table ticTacToeLineOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
+  // One shared lookup for all difficulty levels, indexed from the middle of the level's strip.
+  table ticTacToeValue capacity(auto) ruleOwned = flatMap(
+    boardLevelIds,
+    level => map(range(0, 2 * size + 3), i => ticTacToeWorth(i - size - 1, size, level))
+  )
   for k in range(0, size) {
     table $"ticTacToeLineCell{k}" capacity(length(lines)) ruleOwned = map(lines, line => line[k])
   }
   for j in range(0, most) {
-    table $"ticTacToeThrough{j}" capacity(cells) = map(
-      range(0, cells),
-      c => (length(ticTacToeThrough(lines, c)) > j) ? ticTacToeThrough(lines, c)[j] : -1
+    table $"ticTacToeThrough{j}" capacity(cells) ruleOwned = map(
+      through,
+      entries => (length(entries) > j) ? entries[j] : -1
     )
   }
 }
@@ -126,6 +149,9 @@ template ticTacToeGame(size = 3, layers = 1) {
     mode: Level
     ticTacToeAnswered[$each] = ticTacToeAsk[$each]
     ticTacToeClearing[$each] = 1
+    if boardDoorAsked(ticTacToeNames, $each) {
+      boardDoorAnswer(game: ticTacToeNames, t: $each, result: -1)
+    }
   }
   rule "tic-tac-toe-clear" {
     forEach: ticTacToeBoardOf
@@ -169,27 +195,22 @@ template ticTacToeGame(size = 3, layers = 1) {
     boardDoorAnswer(game: ticTacToeNames, t: $each, result: legal ? 1 : -1)
   }
 
-  // Each line's X and O, counted again whenever one of its cells changes.
+  // Store one signed count per line. Once both marks appear, later moves cannot change its value.
   rule "tic-tac-toe-count" {
     forEach: ticTacToeLineOf
     local x = sum(range(0, size), k -> (ticTacToeBoardOf[$member][$"ticTacToeLineCell{k}"[$each]] == 1))
     local o = sum(range(0, size), k -> (ticTacToeBoardOf[$member][$"ticTacToeLineCell{k}"[$each]] == 2))
-    when ticTacToeXOf[$member][$each] != x or ticTacToeOOf[$member][$each] != o
+    local line = (x > 0 and o > 0) ? (size + 1) : (x - o)
+    when ticTacToeTable[$member] == 1 and ticTacToeLineOf[$member][$each] != line
     mode: Level
-    ticTacToeXOf[$member][$each] = x
-    ticTacToeOOf[$member][$each] = o
-  }
-
-  // A line one mark holds whole wins the game for that mark; a full board with no line won is a draw.
-  rule "tic-tac-toe-won" {
-    forEach: ticTacToeLineOf
-    local mark = (ticTacToeXOf[$member][$each] == size) ? 1 : ((ticTacToeOOf[$member][$each] == size) ? 2 : 0)
-    when ticTacToeTable[$member] == 1 and ticTacToeWinner[$member] == 0 and mark > 0
-    mode: Level
-    ticTacToeWinner[$member] = mark
-    ticTacToeWonLine[$member] = ticTacToeLineOf[$member][$each]
-    ticTacToeXWins[$member] += (mark == 1)
-    ticTacToeOWins[$member] += (mark == 2)
+    ticTacToeLineOf[$member][$each] = line
+    // Award the first completed line only, even if the last mark completes two at once.
+    if ticTacToeWinner[$member] == 0 and (x == size or o == size) {
+      ticTacToeWinner[$member] = (x == size) ? 1 : 2
+      ticTacToeWonLine[$member] = ticTacToeLineNo[$each]
+      ticTacToeXWins[$member] += (x == size)
+      ticTacToeOWins[$member] += (o == size)
+    }
   }
   rule "tic-tac-toe-drawn" {
     forEach: ticTacToeTable
@@ -200,76 +221,52 @@ template ticTacToeGame(size = 3, layers = 1) {
   }
 }
 
-// What a line is worth to the computer playing `mark` on a cell of it: a line both marks hold is worth nothing; a line
-// only `mark` holds is worth more the more it holds, most of all one cell from won; a line only the other mark holds is
-// worth blocking, most of all one cell from lost, a little less than winning.
-function ticTacToeWorth(own, other, size) = (own > 0 and other > 0) ? 0 : ((own == size - 1) ? 100000 : ((other ==
-  size - 1) ? 50000 : (own * own * 10 + other * other * 8 + 1)))
+// On the classic board a centre facing opposite corners needs a forcing edge reply to avoid a fork.
+function ticTacToeCornerTrap(t, mark) = ticTacToeMoves[t] == 3 and
+  ticTacToeBoardOf[t][4] == mark and
+  ((ticTacToeBoardOf[t][0] == 3 - mark and ticTacToeBoardOf[t][8] == 3 - mark) or
+    (ticTacToeBoardOf[t][2] == 3 - mark and ticTacToeBoardOf[t][6] == 3 - mark))
 
-// The computer's play at the marks `ticTacToeComputer1` and `ticTacToeComputer2` name, expanded at the world's top level
-// after the game's rules. Once the table's pace has passed on its turn, it weighs each empty cell by the lines through it
-// (ticTacToeWorth, read from the lines' counts) and claims the one worth most, the lowest cell on a tie, through the
-// table's mailbox as a player does.
+// Fold the shared cell numbers once per CPU turn. No per-cell clock gates or scratch writes.
 template ticTacToeComputer(size = 3, layers = 1) {
   let cells = size * size * layers
   let most = ticTacToeMostThrough(ticTacToeLines(size, layers), cells)
-
-  for mark in [1, 2] {
-    let plays = $"ticTacToeComputer{mark}"
-    let own = (mark == 1) ? "ticTacToeXOf" : "ticTacToeOOf"
-    let other = (mark == 1) ? "ticTacToeOOf" : "ticTacToeXOf"
-
-    rule $"tic-tac-toe-computer-reset-{mark}" {
-      forEach: ticTacToeTable
-      when (ticTacToeTable[$each] == 1 and
-        $"{plays}"[$each] == 1 and
-        ticTacToeWinner[$each] == 0 and
-        ticTacToeTurn[$each] == mark and
-        $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
-        boardDoorClear(ticTacToeNames, $each))
-      mode: Level
-      ticTacToeBest[$each] = -1
-      ticTacToeChoice[$each] = -1
-    }
-    rule $"tic-tac-toe-computer-weigh-{mark}" {
-      forEach: ticTacToeBoardOf
-      local worth = sum(
-        range(0, most),
-        j -> (
-          ($"ticTacToeThrough{j}"[$each] >= 0) *
-          ticTacToeWorth(
-            $"{own}"[$member][$"ticTacToeThrough{j}"[$each]] ?? 0,
-            $"{other}"[$member][$"ticTacToeThrough{j}"[$each]] ?? 0,
-            size
-          )
+  rule "tic-tac-toe-computer" {
+    forEach: ticTacToeTable
+    local mark = ticTacToeTurn[$each]
+    local level = ticTacToeDifficulty[$each]
+    local notices = (
+      level == boardLevels.easy and
+      boardComputerNotices(ticTacToeSeed[$each], ticTacToeGames[$each], ticTacToeMoves[$each], 50)
+    )
+    local strength = notices ? boardLevels.normal : level
+    local origin = (strength - 1) * (2 * size + 3) + size + 1
+    local sign = (mark == 1) ? 1 : -1
+    local edge = size == 3 and layers == 1 and level == boardLevels.hard and ticTacToeCornerTrap($each, mark)
+    when ticTacToeTable[$each] == 1 and ticTacToeWinner[$each] == 0 and (
+        (mark == 1) ? ticTacToeComputer1[$each] : ticTacToeComputer2[$each]
+      ) == 1 and $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and boardDoorClear(ticTacToeNames, $each)
+    mode: Level
+    ticTacToeMark[$each] = mark
+    ticTacToeCell[$each] = argmax(
+      ticTacToeCellNo,
+      c -> (ticTacToeBoardOf[$each][c] != 0) ? -1 :
+        boardComputerRank(
+          sum(
+            range(0, most),
+            j -> let n = ticTacToeLineOf[$each][$"ticTacToeThrough{j}"[c]] ??
+              (size + 1) in ticTacToeValue[origin + sign * n] ??
+              0
+          ) +
+            (edge ? (c % 2) * 100 : 0),
+          ticTacToeSeed[$each],
+          ticTacToeGames[$each],
+          ticTacToeMoves[$each],
+          c,
+          level,
+          4
         )
-      )
-      when (ticTacToeTable[$member] == 1 and
-        $"{plays}"[$member] == 1 and
-        ticTacToeWinner[$member] == 0 and
-        ticTacToeTurn[$member] == mark and
-        $tick >= (ticTacToePaceFrom[$member] + ticTacToePace[$member]) and
-        boardDoorClear(ticTacToeNames, $member) and
-        ticTacToeBoardOf[$member][$each] == 0 and
-        worth > ticTacToeBest[$member])
-      mode: Level
-      ticTacToeBest[$member] = worth
-      ticTacToeChoice[$member] = ticTacToeCellNo[$each]
-    }
-    rule $"tic-tac-toe-computer-move-{mark}" {
-      forEach: ticTacToeTable
-      when (ticTacToeTable[$each] == 1 and
-        $"{plays}"[$each] == 1 and
-        ticTacToeWinner[$each] == 0 and
-        ticTacToeTurn[$each] == mark and
-        $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
-        boardDoorClear(ticTacToeNames, $each) and
-        ticTacToeChoice[$each] >= 0)
-      mode: Level
-      ticTacToeMark[$each] = mark
-      ticTacToeCell[$each] = ticTacToeChoice[$each]
-      boardDoorSend(game: ticTacToeNames, t: $each)
-      ticTacToeChoice[$each] = -1
-    }
+    ) ?? -1
+    boardDoorSend(game: ticTacToeNames, t: $each)
   }
 }

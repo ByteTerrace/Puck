@@ -23,6 +23,7 @@ grants [
   { grantee: "seat1", capability: Edit, subject: "state:checkersFrom", budget: 64 }
   { grantee: "seat1", capability: Edit, subject: "state:checkersTo", budget: 64 }
   { grantee: "seat1", capability: Edit, subject: "state:checkersRequest", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:checkersDifficulty", budget: 64 }
   { grantee: "seat1", capability: Edit, subject: "state:checkersAsk", budget: 64 }
 ]
 
@@ -36,7 +37,7 @@ test "the board sets out twelve men a side" {
     checkersCellOf0[40] == 12
     checkersCellOf0[62] == 23
     checkersCellOf0[0] == -1
-    checkersStepsOf0[8] == 2
+    checkersStepsOf0[8] == 3
     checkersStepsOf0[0] == 0
     checkersTurn[0] == 1
     checkersWinner[0] == 0
@@ -210,7 +211,7 @@ test "the computer captures when it can" {
     checkersPieceCellOf0[18] = 26
   }
   when {
-    ticks 6
+    ticks 10
   }
   expect {
     checkersPieceCellOf0[18] == -1
@@ -249,7 +250,7 @@ test "the computer moves when every move is exposed" {
     checkersPieceCellOf0[11] = -1
   }
   when {
-    ticks 6
+    ticks 10
   }
   expect {
     checkersMoves[0] >= 1
@@ -257,14 +258,14 @@ test "the computer moves when every move is exposed" {
   }
 }
 
-// Two computers play a game through to its end.
+// Two computers play through to a single result. Each move now costs eight ticks of weighing.
 test "two computers play a game through" {
   given {
     checkersComputer1[0] = 1
     checkersComputer2[0] = 1
   }
   when {
-    ticks 900
+    ticks 1800
   }
   expect {
     checkersWinner[0] > 0
@@ -293,5 +294,305 @@ test "a new game sets the board out again" {
     checkersCellOf0[17] == 8
     checkersCellOf0[26] == -1
     checkersKingOf0[3] == 0
+  }
+}
+
+// Two kings go out and back twice. The position before the first step counts too.
+test "the third occurrence draws only that table" {
+  given {
+    checkersKingOf0[8] = 1
+    checkersKingOf0[15] = 1
+  }
+  when {
+    ticks 1
+    seat1: world.state.cell.set checkersMark 0 1
+    seat1: world.state.cell.set checkersFrom 0 17
+    seat1: world.state.cell.set checkersTo 0 24
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 2
+    seat1: world.state.cell.set checkersFrom 0 46
+    seat1: world.state.cell.set checkersTo 0 39
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 1
+    seat1: world.state.cell.set checkersFrom 0 24
+    seat1: world.state.cell.set checkersTo 0 17
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 2
+    seat1: world.state.cell.set checkersFrom 0 39
+    seat1: world.state.cell.set checkersTo 0 46
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 1
+    seat1: world.state.cell.set checkersFrom 0 17
+    seat1: world.state.cell.set checkersTo 0 24
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 2
+    seat1: world.state.cell.set checkersFrom 0 46
+    seat1: world.state.cell.set checkersTo 0 39
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 1
+    seat1: world.state.cell.set checkersFrom 0 24
+    seat1: world.state.cell.set checkersTo 0 17
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 2
+    seat1: world.state.cell.set checkersFrom 0 39
+    seat1: world.state.cell.set checkersTo 0 46
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    checkersMoves[0] == 8
+    checkersQuiet[0] == 8
+    checkersPosition[0] == 0
+    checkersRepetitions[0] == 3
+    checkersWinner[0] == 3
+    checkersDraws[0] == 1
+    checkersDraws[1] == 0
+    checkersRepetitions[1] == 1
+  }
+}
+
+test "the eightieth king step draws but a man moving resets the clock" {
+  given {
+    checkersQuiet[0] = 79
+    checkersKingOf0[8] = 1
+    checkersMark[0] = 1
+    checkersFrom[0] = 17
+    checkersTo[0] = 24
+    checkersRequest[0] = 1
+    checkersQuiet[1] = 79
+    checkersPosition[1] = 1
+    checkersRepetitions[1] = 2
+    checkersMark[1] = 1
+    checkersFrom[1] = 17
+    checkersTo[1] = 24
+    checkersRequest[1] = 1
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    checkersQuiet[0] == 80
+    checkersDraws[0] == 1
+    checkersWinner[0] == 3
+    checkersResult[1] == 1
+    checkersQuiet[1] == 0
+    checkersRepetitions[1] == 1
+    checkersPosition[1] == 0
+    checkersWinner[1] == 0
+  }
+}
+
+// After 40 x 58 there is a backward jump over 51 to 44. A newly crowned king must wait for its next turn.
+test "promotion by capture immediately ends the turn" {
+  given {
+    checkersCellOf0[17] = -1
+    checkersCellOf0[40] = 8
+    checkersPieceCellOf0[8] = 40
+    checkersPieceCellOf0[12] = -1
+    checkersCellOf0[58] = -1
+    checkersPieceCellOf0[21] = -1
+    checkersCellOf0[44] = -1
+    checkersPieceCellOf0[14] = -1
+  }
+  when {
+    ticks 2
+    seat1: world.state.cell.set checkersMark 0 1
+    seat1: world.state.cell.set checkersFrom 0 40
+    seat1: world.state.cell.set checkersTo 0 58
+    seat1: world.state.cell.set checkersRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    checkersResult[0] == 1
+    checkersCellOf0[49] == -1
+    checkersKingOf0[8] == 1
+    checkersJumpsOf0[8] > 0
+    checkersTurn[0] == 2
+    checkersChain[0] == -1
+  }
+}
+
+test "hard chooses a double jump and beginner still obeys compulsory capture" {
+  given {
+    checkersComputer1[0] = 1
+    checkersDifficulty[0] = 5
+    checkersCellOf0[53] = -1
+    checkersCellOf0[26] = 18
+    checkersPieceCellOf0[18] = 26
+    checkersComputer1[1] = 1
+    checkersDifficulty[1] = 1
+    checkersCellOf1[53] = -1
+    checkersCellOf1[26] = 18
+    checkersPieceCellOf1[18] = 26
+  }
+  when {
+    ticks 18
+  }
+  expect {
+    checkersCellOf0[53] == 8
+    checkersMoves[0] == 2
+    checkersTurn[0] == 2
+    checkersPieceCellOf1[18] == -1
+    checkersResult[1] == 1
+    checkersTurn[1] == 2
+  }
+}
+
+test "a new game cancels a pending move and keeps the level" {
+  given {
+    checkersMark[0] = 1
+    checkersFrom[0] = 17
+    checkersTo[0] = 24
+    checkersRequest[0] = 1
+    checkersAsk[0] = 1
+    checkersDifficulty[0] = 3
+    checkersQuiet[0] = 4
+    checkersRepetitions[0] = 2
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    checkersApplied[0] == 1
+    checkersResult[0] == -1
+    checkersMoves[0] == 0
+    checkersDifficulty[0] == 3
+    checkersRepetitions[0] == 1
+    checkersQuiet[0] == 0
+  }
+}
+
+// A preloaded request must respect the starting board even before any turn has been taken.
+test "a queued opening step cannot bypass a compulsory jump" {
+  given {
+    checkersCellOf0[53] = -1
+    checkersCellOf0[26] = 18
+    checkersPieceCellOf0[18] = 26
+    checkersMark[0] = 1
+    checkersFrom[0] = 21
+    checkersTo[0] = 30
+    checkersRequest[0] = 1
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    checkersResult[0] == -1
+    checkersApplied[0] == 1
+    checkersMoves[0] == 0
+    checkersJumpers1[0] == 2
+  }
+}
+
+test "a man cannot retreat and an off-board destination is refused" {
+  given {
+    checkersCellOf0[17] = -1
+    checkersCellOf0[26] = 8
+    checkersPieceCellOf0[8] = 26
+    checkersMark[0] = 1
+    checkersFrom[0] = 26
+    checkersTo[0] = 17
+    checkersRequest[0] = 1
+    checkersMark[1] = 1
+    checkersFrom[1] = 23
+    checkersTo[1] = -1
+    checkersRequest[1] = 1
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    checkersResult[0] == -1
+    checkersResult[1] == -1
+    sum(checkersMoves) == 0
+  }
+}
+
+// Two solid ranks of white men block every red step and every landing square beyond it.
+test "a blocked side loses with all twelve pieces still on the board" {
+  given {
+    checkersCellOf0[40] = -1
+    checkersCellOf0[24] = 12
+    checkersPieceCellOf0[12] = 24
+    checkersCellOf0[42] = -1
+    checkersCellOf0[26] = 13
+    checkersPieceCellOf0[13] = 26
+    checkersCellOf0[44] = -1
+    checkersCellOf0[28] = 14
+    checkersPieceCellOf0[14] = 28
+    checkersCellOf0[46] = -1
+    checkersCellOf0[30] = 15
+    checkersPieceCellOf0[15] = 30
+    checkersCellOf0[49] = -1
+    checkersCellOf0[33] = 16
+    checkersPieceCellOf0[16] = 33
+    checkersCellOf0[51] = -1
+    checkersCellOf0[35] = 17
+    checkersPieceCellOf0[17] = 35
+    checkersCellOf0[53] = -1
+    checkersCellOf0[37] = 18
+    checkersPieceCellOf0[18] = 37
+    checkersCellOf0[55] = -1
+    checkersCellOf0[39] = 19
+    checkersPieceCellOf0[19] = 39
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    checkersWinner[0] == 2
+    checkersWins2[0] == 1
+    checkersDraws[0] == 0
+    checkersWinner[1] == 0
+  }
+}
+
+// A move is weighed over eight ticks. Switching level halfway restarts that table alone.
+test "changing difficulty restarts only the affected CPU decision" {
+  given {
+    checkersComputer1[0] = 1
+    checkersComputer1[1] = 1
+    checkersDifficulty[0] = 1
+    checkersDifficulty[1] = 2
+  }
+  when {
+    ticks 4
+    seat1: world.state.cell.set checkersDifficulty 0 5
+    ticks 5
+  }
+  expect {
+    checkersDifficulty[0] == 5
+    checkersDifficulty[1] == 2
+    checkersRequest[0] == 0
+    checkersMoves[0] == 0
+    checkersMoves[1] == 1
+  }
+}
+
+test "a beginner takes an available crown" {
+  given {
+    checkersComputer1[0] = 1
+    checkersDifficulty[0] = 1
+    checkersCellOf0[17] = -1
+    checkersCellOf0[51] = 8
+    checkersPieceCellOf0[8] = 51
+    checkersPieceCellOf0[17] = -1
+    checkersCellOf0[60] = -1
+    checkersPieceCellOf0[22] = -1
+  }
+  when {
+    ticks 10
+  }
+  expect {
+    checkersMoves[0] == 1
+    checkersCellOf0[60] == 8
+    checkersKingOf0[8] == 1
   }
 }

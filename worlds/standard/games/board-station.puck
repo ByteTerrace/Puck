@@ -4,6 +4,7 @@
 // Setting `private: true` keeps each chair's cursor and highlights disclosed only to that player's seat.
 import "../game-station-set"
 import "board-door"
+import "board-computer"
 
 // Whether station `m` shows the game.
 function boardStationLive(board, m) = gameStationGame[m] == board.row
@@ -57,6 +58,60 @@ template boardStationComputers(board) {
       $"{board.rows}Computer{chair.seat}"[$member] = 1 - gameStationChairOf[$member][chair.place]
     }
   }
+}
+
+// A score strip spells out the level, including the number the console uses.
+template boardStationDifficultyState(board, count) {
+  table $"{board.rows}LevelNames": Text capacity(auto) ruleOwned = concat(
+    [""],
+    map(boardLevelIds, i => $"{i}/{boardLevels.hard} {boardLevelNames[i - 1]}")
+  )
+  table $"{board.rows}ShownLevel" capacity(count) = map(range(0, count), t => 0)
+  table $"{board.rows}LevelText": Text capacity(count) = map(range(0, count), t => "")
+}
+
+// A two-player board with strict grid picks can use its near and far score strips to cycle CPU difficulty.
+// Allow a finger's width around the lettering, always outside the playing squares.
+template boardStationDifficulty(board) {
+  rule $"{board.rules}-station-difficulty" {
+    forEach: $"{board.rows}CursorOf"
+    local edges = gameStationEdgesOf[$member][$each]
+    local point = gameStationPointerOf[$member][$each]
+    local strip = (
+      point >= 0 and
+      absolute(gameStationCellX(point)) <= gameStationLineRect.a1 and
+      absolute(gameStationCellZ(point)) >= gameStationLineRect.d0 - 0.05
+    )
+    when boardStationLive(board, $member) and ((edges & gameStationBits.cancel) != 0 or
+        ((edges & gameStationBits.pick) != 0 and strip))
+    mode: Edge
+    $"{board.rows}Difficulty"[$member] = ($"{board.rows}Difficulty"[$member] % boardLevels.hard) + 1
+  }
+  rule $"{board.rules}-station-level" {
+    forEach: $"{board.rows}Table"
+    when $"{board.rows}ShownLevel"[$each] != $"{board.rows}Difficulty"[$each]
+    mode: Level
+    $"{board.rows}ShownLevel"[$each] = $"{board.rows}Difficulty"[$each]
+    setState(
+      state: $"{board.rows}LevelText",
+      key: $each,
+      fromState: $"{board.rows}LevelNames",
+      fromKey: $"{board.rows}Difficulty"[$each]
+    )
+  }
+}
+
+// A direct choice of CPU difficulty for one game at one station.
+function boardStationDifficultyCommand(board, stations) = {
+  name: $"{board.rules}.difficulty"
+  help: "Set the station's CPU level (1 beginner, 2 easy, 3 normal, 4 advanced, 5 hard)."
+  parameters [
+    { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    { name: "level", kind: Choice, values: map(boardLevelIds, level => $"{level}") }
+  ]
+  lines [
+    $"world.state.cell.set {board.rows}Difficulty {{station}} {{level}}"
+  ]
 }
 
 // The station menu's NEW GAME at station `m` asks the game for a new game: `<rows>Ask` bumped, or the game's own `ask`

@@ -47,6 +47,99 @@ test "an unbracketed drop returns to the tray" {
     reversiPositionOf0.moves == 0
     reversiPositionOf0.rejected == 1
     reversiBoard0[0] == 0
-    reversiTurn0 == 1
+    reversiTurn[0] == 1
+  }
+}
+
+test "the opening shows legal targets around the near cursor" {
+  when {
+    seat1: body.press interact
+    ticks 160
+  }
+  expect {
+    reversiLevelText[0] == "3/5 NORMAL"
+    reversiRingOf0[19] == 1
+    reversiRingOf0[26] == 4
+    reversiRingOf0[37] == 4
+    reversiRingOf0[44] == 4
+    reversiRingOf0[0] == 0
+  }
+}
+
+test "tapping the score strip changes level without dropping a disc" {
+  when {
+    seat1: body.press interact
+    ticks 160
+    seat1: source.contact 1 down -0.3 3 -0.8 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.3 3 -0.8 0 -1 0
+    ticks 4
+  }
+  expect {
+    reversiDifficulty[0] == 4
+    reversiLevelText[0] == "4/5 ADVANCED"
+    reversiGlassOf0.pending == -1
+    reversiPositionOf0.moves == 0
+    reversiPositionOf0.rejected == 0
+  }
+}
+
+test "Cancel wraps Hard to Beginner" {
+  given {
+    reversiDifficulty[0] = 5
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press cancel
+    ticks 3
+  }
+  expect {
+    reversiDifficulty[0] == 1
+    reversiLevelText[0] == "1/5 BEGINNER"
+    reversiPositionOf0.moves == 0
+  }
+}
+
+test "the final position stays on display with a player seated" {
+  given {
+    reversiBoard0[27] = 1
+    reversiBoard0[36] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 300
+  }
+  expect {
+    reversiPositionOf0.winner == 1
+    gameStationStatus[0] == "BLACK WINS"
+    reversiShown[0] == 1
+    reversiGlassOf0.ready == 1
+  }
+}
+
+test "New Game restores the four centre discs and keeps the chosen level" {
+  given {
+    reversiDifficulty[0] = 4
+  }
+  when {
+    seat1: body.press interact
+    ticks 160
+    seat1: body.press confirm
+    ticks 180
+    seat1: source.contact 2 down -0.67 3 -0.91 0 -1 0
+    ticks 2
+    seat1: source.contact 2 up -0.67 3 -0.91 0 -1 0
+    ticks 160
+  }
+  expect {
+    reversiGames[0] == 1
+    reversiDifficulty[0] == 4
+    reversiPositionOf0.moves == 0
+    reversiPositionOf0.black == 2
+    reversiPositionOf0.white == 2
+    reversiDiscCellOf0[27] == 27
+    reversiDiscCellOf0[31] == -32
+    reversiGlassOf0.ready == 1
   }
 }

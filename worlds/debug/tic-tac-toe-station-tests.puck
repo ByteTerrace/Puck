@@ -19,8 +19,26 @@ test "the computer plays both empty chairs to the end" {
   }
   expect {
     ticTacToeTable[0] == 1
+    ticTacToeLevelText[0] == "3/5 NORMAL"
     ticTacToeWinner[0] > 0
     gameStationStatus[0] != "X TO MOVE"
+  }
+}
+
+test "the score strip changes CPU level without playing the cursor" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.3 3 -0.8 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.3 3 -0.8 0 -1 0
+    ticks 3
+  }
+  expect {
+    ticTacToeDifficulty[0] == 4
+    ticTacToeLevelText[0] == "4/5 ADVANCED"
+    ticTacToeMoves[0] == 0
+    ticTacToeBoardOf0[4] == 0
   }
 }
 
@@ -90,5 +108,22 @@ test "a pick on a decided game starts the next" {
     ticTacToeWinner[0] == 0
     ticTacToeTurn[0] == 2
     sum(ticTacToeBoardOf0) == 0
+  }
+}
+
+test "Cancel advances from Beginner to Easy and the label follows" {
+  given {
+    ticTacToeDifficulty[0] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press cancel
+    ticks 3
+  }
+  expect {
+    ticTacToeDifficulty[0] == 2
+    ticTacToeLevelText[0] == "2/5 EASY"
+    ticTacToeMoves[0] == 0
   }
 }

@@ -12,7 +12,7 @@
 // rival's colour), and a won line lights in the winner's colour. A score line lies inboard of each seated player's
 // console (gameStationPlaceLine).
 //
-// A pick on a cell claims it on the chair's turn, and with no pointer on the board claims the cursor's cell; the keys
+// A pick on a cell claims it on the chair's turn, and with no pointer on the glass claims the cursor's cell; the keys
 // step the cursor. Once the game is decided a pick starts the next, and NEW GAME starts one at any time; the mark that
 // did not start the last game starts the next.
 import "../../game-station-set"
@@ -80,7 +80,7 @@ function ticTacToeStationCellPaints(index, k, look) = [
     0.24
   ) with { inks [look.x, look.x, look.o] }
 ]
-function ticTacToeStationScore(index) = $"X  {{state.ticTacToeXWins.{index}}}        DRAWS  {{state.ticTacToeDraws.{index}}}        O  {{state.ticTacToeOWins.{index}}}"
+function ticTacToeStationScore(index) = $"X {{state.ticTacToeXWins.{index}}}   DRAWS {{state.ticTacToeDraws.{index}}}   O {{state.ticTacToeOWins.{index}}}    TAP CPU {{state.ticTacToeLevelText.{index}}}"
 
 // Station `index`'s board, `<id>-ticTacToe`, in the station's own frame: a panel a row of cells and one a score strip,
 // all a millimetre over the glass, and the grid standing over them.
@@ -255,6 +255,7 @@ let ticTacToeOnStation = {
   rules: "tic-tac-toe"
   chairs [{ place: "near", seat: 1, cursor: 4 }, { place: "far", seat: 2, cursor: 4 }]
   step: ticTacToeStationStep
+  strict: true
   aim: ticTacToeStationAim
 }
 
@@ -266,6 +267,7 @@ template ticTacToeStationState(stations) {
   let count = length(stations)
 
   ticTacToeState(count: count, pace: 40, playing: 0)
+  boardStationDifficultyState(board: ticTacToeOnStation, count: count)
   boardStationState(board: ticTacToeOnStation, count: count, lines: ticTacToeStationLineTexts)
   table ticTacToeFillCodeOf[count] capacity(9) = map(range(0, 9), k => ticTacToeStationFills.cell)
   table ticTacToeMarkCodeOf[count] capacity(9) = map(range(0, 9), k => 0)
@@ -300,6 +302,7 @@ template ticTacToeStationRules(game) {
   gameStationFollow(game: board, row: game)
   boardStationComputers(board: board)
   boardStationNew(board: board)
+  boardStationDifficulty(board: board)
   boardStationStep(board: board)
   boardStationPick(board: board, picked: ticTacToeStationPicked)
 
@@ -355,6 +358,7 @@ template ticTacToeStationRules(game) {
 
 // The console's commands over every station: `tic-tac-toe.move` claims a cell for a mark, `tic-tac-toe.new` starts a game.
 function ticTacToeCommands(stations) = [
+  boardStationDifficultyCommand(ticTacToeNames, stations)
   {
     name: "tic-tac-toe.move"
     help: "Claims a cell of a game station's tic-tac-toe for a mark on its turn: the station's number (0 for the world's first station), the mark (1 X, 2 O) and the cell (row * 3 + column from the near chair's top left)."
