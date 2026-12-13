@@ -13,8 +13,8 @@ public sealed class UndoRedoLawTests {
     private static WorldMutation Set(Principal principal, string row, long value) =>
         new WorldMutation.UpsertStateCell(principal, row, StateRow.SlotKey.Value, value, WorldDocumentWriteKind.Set);
 
-    private static CellValue Read(WorldFixture fixture, string row) {
-        Assert.True(WorldStateReadView.Of(reader: Principal.Console, server: fixture.Server).TryReadValue(row, StateRow.SlotKey.Value, out _, out var value));
+    private static CellValue Read(WorldFixture fixture, string row, string? key = null) {
+        Assert.True(WorldStateReadView.Of(reader: Principal.Console, server: fixture.Server).TryReadValue(row, (key ?? StateRow.SlotKey.Value), out _, out var value));
         return value;
     }
 
@@ -32,6 +32,35 @@ public sealed class UndoRedoLawTests {
         Assert.Equal(expected: ["$.state.world[name=\"b\"]"], actual: WorldDocumentWalker.ChangedRows(before: before, after: relisted));
     }
 
+    // A text cell an edit overwrote reads its earlier text again after the overwrite's undo: the exact characters,
+    // whatever storage the text took while it stood (State's native text storage) and whatever replaced it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUndoOfATextOverwriteRestoresTheExactEarlierText(bool keyed) {
+        const string Original = "Original line: «café» 🙂 tabs\tand  two spaces";
+        var key = (keyed ? "0" : StateRow.SlotKey.Value);
+        var row = (keyed
+            ? new WorldStateRow(Name: CellName.Parse(candidate: "menu"), Kind: CellKind.Text, Capacity: 4096, Cells: [new StateCell(Key: CellName.Parse(candidate: key), Value: CellValue.Text(value: ""))])
+            : StateFixtures.TextSlot("menu", ""));
+        using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument() with {
+            StateRaw = new WorldStateSection(World: [row]),
+        });
+        var verdicts = new List<WorldEditEcho>();
+
+        fixture.Server.EchoTap = echo => { if (echo.Kind == WorldEditEchoKind.Mutation) { verdicts.Add(echo); } };
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "menu", key, 0, WorldDocumentWriteKind.Set, Text: Original));
+        for (var step = 0; (step < 30); step++) { fixture.Step(); }
+        Assert.Equal(CellValue.Text(value: Original), Read(fixture, "menu", key));
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "menu", key, 0, WorldDocumentWriteKind.Set, Text: "replaced"));
+        fixture.Step();
+        Assert.Equal(CellValue.Text(value: "replaced"), Read(fixture, "menu", key));
+
+        fixture.Server.EnqueueUndo(count: 1, principal: Principal.Console);
+        fixture.Step();
+        Assert.False(verdicts[^1].Rejected, verdicts[^1].Message);
+        Assert.Equal(CellValue.Text(value: Original), Read(fixture, "menu", key));
+    }
     [Fact]
     public void AnUndoTakesBackOnlyItsPrincipalsEditAndARedoRestoresIt() {
         using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument() with {

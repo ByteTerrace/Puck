@@ -408,7 +408,7 @@ public sealed class WorldRigidDynamicsLawTests {
     /// <summary>A flat solid floor plus uniform downward gravity — a single rigid ball dropped, bounced, and rolling
     /// so its checkpoint residue (angular velocity, resting hold ticks, both restitution edge latches) is genuinely
     /// live, never zero by construction.</summary>
-    private static WorldDefinition FallingRigidBallDocument() {
+    internal static WorldDefinition FallingRigidBallDocument() {
         var source = Fixtures.BuildGradientUpDocument(gradientUp: false);
         var shape = new ShapeDocument(
             Id: 0,

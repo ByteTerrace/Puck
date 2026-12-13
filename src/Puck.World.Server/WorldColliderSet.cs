@@ -1380,14 +1380,22 @@ public sealed partial class WorldColliderSet : IContactField {
         var moving = m_attachedRows[row];
         var rest = new FixedNet(spec: facet.SpecAt(origin: moving.Origin, rotation: moving.Rotation, scale: (moving.FrameScale * scale)));
         var radius = ((FixedQ4816.FromDouble(value: facet.Strand) * moving.FrameScale) / FixedQ4816.FromInteger(value: 2));
-        var strands = new FixedStaticCollider[rest.FreeStrandCount];
-        var cells = new FixedStaticCollider[rest.CellCount];
+        // A moving net row poses afresh every tick it moves: its colliders are written into the refresh's scratch, which
+        // each recording copies out of before the next row reuses it.
+        var strands = NetScratch(count: rest.FreeStrandCount, scratch: ref m_netStrands);
+        var cells = NetScratch(count: rest.CellCount, scratch: ref m_netCells);
 
         rest.StrandColliders(destination: strands, radius: radius);
         rest.CellColliders(destination: cells, radius: radius);
         m_attachedNetRevisions[row] = 0;
         foreach (var collider in strands) { RecordAttachedCollider(attached: collider, holdable: false); }
         foreach (var collider in cells) { RecordAttachedCollider(attached: collider, contact: false); }
+    }
+    private FixedStaticCollider[] m_netStrands = [];
+    private FixedStaticCollider[] m_netCells = [];
+    private static Span<FixedStaticCollider> NetScratch(int count, ref FixedStaticCollider[] scratch) {
+        if (scratch.Length < count) { scratch = new FixedStaticCollider[Math.Max(val1: count, val2: (scratch.Length * 2))]; }
+        return scratch.AsSpan(start: 0, length: count);
     }
     private void FoldAttachedMoves(List<FixedStaticCollider> colliders, List<int> rows) {
         for (var index = 0; (index < colliders.Count); index++) {

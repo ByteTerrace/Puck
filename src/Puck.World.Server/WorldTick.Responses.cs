@@ -20,6 +20,8 @@ public sealed partial class WorldTick {
     private ulong[] m_responseWords = [];
     private readonly List<(int Row, WorldResponseHolding Holding)> m_responseSelection = [];
     private readonly List<Responder> m_responders = [];
+    // The responders an index rebuild may keep, by the response list each was derived from (IndexResponders).
+    private readonly Dictionary<IReadOnlyList<WorldPlacementResponse>, Responder> m_responderReuse = new(comparer: ReferenceEqualityComparer.Instance);
     private WorldDefinition? m_respondersOf;
 
     /// <summary>Describes every placement carrying a response trait: the prototype it shows, its authored one, and
@@ -232,21 +234,35 @@ public sealed partial class WorldTick {
     // The placements carrying a response trait in the installed definition, in placement order, each with what the
     // sweep derives from the definition alone: its resolved position and the arena rows its State entries read.
     // Rebuilt when the definition is replaced; a response or deal install replaces it.
+    // A responder whose placement kept its index, position and response list (a lift's step installs a definition a tick
+    // and moves only its own rows) is the same responder again, its rows derived once; it forgets what it observed, as a
+    // fresh one would.
     private void IndexResponders(WorldDefinition definition) {
         if (ReferenceEquals(objA: m_respondersOf, objB: definition)) { return; }
         m_respondersOf = definition;
+        m_responderReuse.Clear();
+        foreach (var held in m_responders) { m_responderReuse[held.Responses] = held; }
         m_responders.Clear();
         var placements = definition.Placements;
 
         foreach (var index in WorldPlacementIndex.Of(placements: placements).Responders) {
             var placement = placements[index];
+            var responses = placement.Respond!;
+            var position = FixedVector3.FromVector3(value: WorldDefinitionRows.ResolvedPosition(definition: definition, placement: placement));
 
+            if (m_responderReuse.TryGetValue(key: responses, value: out var kept) && (kept.Index == index) && (kept.Position == position)) {
+                kept.Forget();
+                m_responders.Add(item: kept);
+                continue;
+            }
             m_responders.Add(item: new Responder(
                 index: index,
-                position: FixedVector3.FromVector3(value: WorldDefinitionRows.ResolvedPosition(definition: definition, placement: placement)),
-                rows: ResponderRows(responses: placement.Respond!)
+                position: position,
+                responses: responses,
+                rows: ResponderRows(responses: responses)
             ));
         }
+        m_responderReuse.Clear();
     }
     // The rows every State entry reads (its primary and its comparand), or null when an entry is a Field condition or
     // reads a row no arena version can vouch for: one that does not resolve, or one whose value moves with time.
@@ -265,7 +281,8 @@ public sealed partial class WorldTick {
     // holding it confirmed. While the same arena and catalog hold every one of those rows at the same version, no row
     // it reads moved, so the value snapshot that evaluation recorded still matches and the sweep skips it unread. A row
     // with a value-over-time trait never vouches: its read moves with the clock while its version stands still.
-    private sealed class Responder(int index, FixedVector3 position, string[]? rows) {
+    private sealed class Responder(int index, FixedVector3 position, IReadOnlyList<WorldPlacementResponse> responses, string[]? rows) {
+        public IReadOnlyList<WorldPlacementResponse> Responses { get; } = responses;
         private readonly int[] m_ordinals = new int[(rows?.Length ?? 0)];
         private readonly ulong[] m_versions = new ulong[(rows?.Length ?? 0)];
         private StateArena? m_arena;

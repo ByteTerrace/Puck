@@ -33,6 +33,9 @@ public sealed partial class SdfMeshPathBake {
 
     // When the latest bake that baked or loaded a group started (a Stopwatch timestamp; zero before one).
     private long m_bakeStarted;
+    // When the residency's first such bake started, which no restart, resample or promotion moves: what the near groups'
+    // landing is read from, since a group that landed before the latest bake began would read as landing at its start.
+    private long m_firstBakeStarted;
     // The groups the latest bake began as bakes, its start line's and every joining restart's (SdfMeshBakeReport.Grow).
     private int m_bakingBegun;
     // The store loads the latest bake queued and finished, and when its first began and last ended.
@@ -1166,22 +1169,29 @@ public sealed partial class SdfMeshPathBake {
                 }
             }
 
-            string Since(long stamp, bool complete) => (!complete
-                ? "pending"
-                : ((start == 0) ? "-" : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Math.Max(val1: 0d, val2: Stopwatch.GetElapsedTime(endingTimestamp: stamp, startingTimestamp: start).TotalSeconds):0.000}s")));
+            // Seconds from `from` (the latest bake's start unless named) to the stamp.
+            string Since(long stamp, bool complete, long from = 0) {
+                var origin = ((from == 0) ? start : from);
+
+                return (!complete
+                    ? "pending"
+                    : ((origin == 0) ? "-" : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Math.Max(val1: 0d, val2: Stopwatch.GetElapsedTime(endingTimestamp: stamp, startingTimestamp: origin).TotalSeconds):0.000}s")));
+            }
 
             var line = new StringBuilder();
             var loadSpan = (((m_loadFirst != 0) && (m_loadLast != 0)) ? Stopwatch.GetElapsedTime(endingTimestamp: m_loadLast, startingTimestamp: m_loadFirst).TotalSeconds : 0d);
 
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} residency-id={ResidencyId} content={content.Value:x16} sketch={string.Join(separator: '.', values: sketch.Values.ToArray().Select(selector: static value => value.ToString(format: "x16", provider: CultureInfo.InvariantCulture)))} demand-points={Demand.Count} groups={groups} landed={landed} resident={resident} failed={failed} refused={refused} shape-refused={m_shapeRefusedProducts} placement-refused={m_placementRefusedProducts} all-landed={Since(complete: (landed == groups), stamp: lastLanded)} all-resident={Since(complete: (resident == groups), stamp: lastResident)}");
-            // When half and nine tenths of the near groups had landed, and which landed last.
+            // When half and nine tenths of the near groups had landed, and which landed last: read from the residency's
+            // first bake, since a restart since then began the latest bake after groups it kept had landed.
             nearStamps.Sort();
+            var first = m_firstBakeStarted;
             string Share(float share) {
                 var count = ((int)MathF.Ceiling(x: (share * near)));
 
-                return Since(complete: ((count > 0) && (count <= nearStamps.Count)), stamp: (((count > 0) && (count <= nearStamps.Count)) ? nearStamps[(count - 1)] : 0));
+                return Since(complete: ((count > 0) && (count <= nearStamps.Count)), from: first, stamp: (((count > 0) && (count <= nearStamps.Count)) ? nearStamps[(count - 1)] : 0));
             }
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" near-radius={radius:0.##}m near={near} near-landed={nearLanded} near-resident={nearResident} near-half-at={Share(share: 0.5f)} near-ninety-at={Share(share: 0.9f)} near-landed-at={Since(complete: (nearLanded == near), stamp: nearLastLanded)} near-resident-at={Since(complete: (nearResident == near), stamp: nearLastResident)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" near-radius={radius:0.##}m near={near} near-landed={nearLanded} near-resident={nearResident} near-half-at={Share(share: 0.5f)} near-ninety-at={Share(share: 0.9f)} near-landed-at={Since(complete: (nearLanded == near), from: first, stamp: nearLastLanded)} near-resident-at={Since(complete: (nearResident == near), from: first, stamp: nearLastResident)}");
             if (lastNear is not null) {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" near-last={lastNear.Selector}{(lastNear.Dynamic ? "/dynamic" : ((lastNear.Instances > 1) ? $"/union{lastNear.Instances}" : "/static"))}/{(lastNear.Mesh?.TriangleCount ?? 0)}tri");
             }

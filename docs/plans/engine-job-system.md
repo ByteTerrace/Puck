@@ -16,20 +16,26 @@ Read on the RTX 4070 (`puck benchmark --headless --route gallery`, 17,567 iterat
 - The step costs 0.90–1.12 ms an iteration by chapter, led by rules (0.33–0.40 ms), then motion, responses and delivery; motion is 0.13–0.29 ms.
 - No step reaches hundreds of milliseconds. The longest is 127 ms in "painting galleries and terrace", led by `TickPublish` (121 ms, with `TickResponses` 58 and `TickDelivery` 35 inside it); four more are 41–68 ms, each beside a gen0 and gen1 collection.
 - Collections still pause 30–37 ms in three chapters. From "toybox and barrier glass" on, responses, publish and delivery allocate 10–53 KB an iteration each (the process 51–138 KB), where the first chapter's process allocates 6 KB.
+- Each lift step allocates 15.5 MB (the RTX 2060 reads 15.5–17.4 MB and its longest step 171 ms beside a 37 ms pause). `puck host allocations` over the route names it: a lift's step installs a definition, and each install recompiled the whole presentation manifest, its instance paints read and their texts parsed again at every instance (`WorldPresentationManifest.Compile`, about 300 MiB of the route's 940); rebuilt the collider set for the responses (`WorldColliderSet.Build`, 70 MiB) and the responders' index (`WorldTick.IndexResponders`, 25 MiB); and a moving net row allocated its colliders afresh every tick (`WorldColliderSet.RecordNetColliders`).
+
+Read on the Steam Machine at ab71d8bd41 (perf-6), before the fair share's fix:
+- A cold bake of the official world takes 395 s; `bake-work` runs 344,765 units, 6.9% over bound (85% before the bake's bound), the longest 3.0 s; the `done` line allocates 2.72 GB (31.4 before) with 1.18 s of pauses (17.8). The near groups land half at 168.5 s, against 68.2 s before.
+- gallery-quick pauses no collection 20 ms or more (12 before); allocation runs 60–762 KB an iteration by chapter.
+- `puck bench world`: idle tick 0.41 ms, paced tick 1.46 ms, quiet-tick allocation 0 B, the shading edit's tick 33 ms allocating 13.1 MB.
+- `quit` and a window close mid-bake exit in 0.6 s; three `gpu.faults` losses each recover in one attempt in 2.3–2.4 s with the console answering; a minimized or off-screen window's control gap stays under 23 ms.
 
 ## Readings and calibration owed
 
-1. **The RTX 4070 under D3D12, windowed.** Produce parts within 5% of `produce-work` with GPU waits separate on the gallery route; `world.rates` `burst` and `host.frames` standing at `forecourt` and `gallery-arcade` under 16.7 ms; and the route's 30–37 ms collections gone once the responses' and publication's allocation is cut (Left to build, allocation).
-2. **The Steam Machine again, at the final commit.** A cold bake's `bake-work` over-bound share and longest unit and its `done` line's allocation and pauses, gallery-quick's collections and pauses after the allocation cuts, and `puck bench world`.
+1. **The RTX 4070 under D3D12, windowed.** Produce parts within 5% of `produce-work` with GPU waits separate on the gallery route; `world.rates` `burst` and `host.frames` standing at `forecourt` and `gallery-arcade` under 16.7 ms; and the lift steps' collections gone after their allocation's cut.
+2. **The Steam Machine's share calibration.** At the fair share's fix (7c3c84a6ff) the cold bake takes 324 s (395 at ab71d8bd41), nine tenths of the near groups land at 86 s and all at 101 s (194 and 224), its process allocates 1.69 GB with 0.54 s of pauses, and 24 of 104 joined groups are abandoned where none were. Those landings were read from the latest accounts' start, which a restart moves (a group landed before it read 0 s); they are read from the residency's first bake now. Owed: `AwaitedShare` 2 and 8, `ShareLeadUnits` 2 and 32, one cold bake each against these.
 3. **Calibrate** by measurement:
    - the wait budgets: `DirectXSurfaceCompositor.FrameLatencyWaitBudget`, Vulkan's `PresentWaitBudget` and `ReplacementWait`, `HostWaits.SlicedWakeLatency`, `GpuTeardown.Deadline`, `DeviceLossRecovery.ReacquireBackoff` and `ReacquireBudget`;
    - the pool's constants: the unit bound (2 ms) and its over-bound grace (`JobPool.UnitGraceMilliseconds`, 0.5 ms), the frame cap's hysteresis window (60 frames) and margin (1 ms), `JobPool.AwaitedShare` and `ShareLeadUnits`, and the workers' operating-system priority (`HostThreadClass.Forked`);
    - the bake's resumable work: its check intervals and chunk sizes.
-4. **Checks.**
-   - Waits: an armed `gpu.faults` device loss recovers across iterations with the console responsive; a minimized or occluded window keeps the control gap within the wait budget plus the pacer period; a teardown past its deadline prints no device-after-dispose errors.
-   - The pool: a cold bake's thread count is the workers plus three plus the dedicated I/O, audio and machine threads; `quit` mid-bake exits cleanly on both backends; the first visible group bakes before unseen ones.
-   - The parallel tick: a 40-seat fixture straddling a boundary matches its crossing log across worker counts; a 200-rigid-body and kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation; a multi-row silo fixture matches serial per-tick hashes across worker counts, and its master step tracks its longest row.
-   - Native state storage: `puck bench world` unregressed, and a rule text-cell overwrite then `world.undo` restores the exact text.
+4. **Checks.** Read on the Steam Machine at perf-6: device loss, a minimized or off-screen window, `quit` mid-bake on Vulkan, and `puck bench world`. Held by laws: two hundred rigid balls, and two hundred kit bodies running their producers, step to the same state hash every tick with no pool and at two and four workers, the pooled runs forking (`ParallelTickDeterminismLawTests`); a text cell's overwrite undoes to its exact earlier text, slot or keyed (`UndoRedoLawTests`). Still owed:
+   - Waits: a teardown past its deadline prints no device-after-dispose errors.
+   - The pool: `quit` mid-bake on D3D12; the first visible group bakes before unseen ones.
+   - The parallel tick: a 40-seat fixture straddling a boundary matches its crossing log across worker counts; the two hundred bodies' median tick allocation 0 B; a multi-row silo fixture matches serial per-tick hashes across worker counts, and its master step tracks its longest row.
    - GI: windowed wall-removal and draw-move stills against a full retrace, within capture noise.
    - The seat driver's body scale, which reads the client's own mirror: gallery-quick's chapter hashes against the commit before it.
 5. **One more stepped world's marginal cost**, once a live multi-world composition exists to read it on.
@@ -49,6 +55,8 @@ The concurrency design's cross-family review (Codex, read-only) left these; what
 - [medium] A full `JobChannel` parks settled jobs without bound (`m_parked`): a capacity-1 channel no one reads holds every result submitted to it. Give a channel outstanding-result credits at submission.
 - [medium] A worker joining its own nested `Tick` fork, or a `Lighting` fork, takes no higher class's work between partitions, and a slot-exhausted fork runs inline with no class check; `Inherited` also lets a `Frame` partition open a `Tick` fork (`IForkPool`). Check the higher classes at partition boundaries, or narrow the stated order.
 - [low] A peers' order that names no first excludes its whole group only when the class has no other candidate (`JobPeers`): an independent owner's runnable job suppresses the fallback. Resolve each group from one snapshot per selection.
+- [medium] An undo that installs whole re-derives the rows rules write as a load does, so an operator's write to such a row undoes to the rule's value; an undo that installs values (the state alone moved) keeps the replay's value. On the official world, `world.undo` of an overwrite of `menuBody` (which the menu's rule sets from `menuLineTexts`) reads `''` after a whole install early in a run and the earlier text later in it. Decide whether a whole install keeps the replay's values of rule-written rows.
+- [low] A cold bake's process runs 60 machine threads (one a screen machine of the official world's 24 + 24 + 12) beside the pool's workers.
 
 - [medium] On Vulkan under lockstep the control gap's tail during a lighting
   convergence is simulation and produce work, where D3D12 reads `simulate` at

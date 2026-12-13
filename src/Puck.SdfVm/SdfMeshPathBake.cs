@@ -2852,6 +2852,7 @@ public sealed partial class SdfMeshPathBake {
             m_reported = false;
             m_tally.Restart();
             m_bakeStarted = restarted;
+            if (m_firstBakeStarted == 0) { m_firstBakeStarted = restarted; }
             m_loadsQueued = started.Loading;
             m_loadsDone = 0;
             m_loadFirst = ((started.Loading > 0) ? restarted : 0);

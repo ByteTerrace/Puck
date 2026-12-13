@@ -441,6 +441,31 @@ public sealed class WorldPresentationManifest {
 
     private static readonly Puck.Abstractions.CodeDerivedTable<object, Part> Parts = new();
 
+    // What one paint reads at each instance a placement shows its prototype at: a function of the paint and the instance
+    // alone, both immutable, so a document compiled again after an install that kept the paint (a lift's step installs
+    // one a tick) replays its reads, where it resolved the paint's tokens and parsed its text's templates again at every
+    // instance.
+    private sealed class InstanceReads {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (StateBinding Binding, bool Number)[]> m_reads = new();
+
+        public (StateBinding Binding, bool Number)[] At(PalettePaintDocument paint, int instance) =>
+            m_reads.GetOrAdd(key: instance, valueFactory: static (at, read) => Recorded.Of(instance: at, paint: read), factoryArgument: paint);
+    }
+    // Records one paint's reads at one instance (WorldPaletteReads.ReadPaint), in order.
+    private sealed class Recorded : IWorldPaletteReader {
+        private readonly List<(StateBinding Binding, bool Number)> m_reads = [];
+
+        public static (StateBinding Binding, bool Number)[] Of(PalettePaintDocument paint, int instance) {
+            var recorded = new Recorded();
+
+            WorldPaletteReads.ReadPaint(instance: instance, paint: paint, reader: recorded);
+            return [.. recorded.m_reads];
+        }
+        void IWorldPaletteReader.Read(StateBinding binding, bool number) => m_reads.Add(item: (binding, number));
+        void IWorldPaletteReader.Paint(PalettePaintDocument paint) { }
+    }
+    private static readonly Puck.Abstractions.CodeDerivedTable<PalettePaintDocument, InstanceReads> PaintReads = new();
+
     private sealed class Builder : IWorldDocumentVisitor, IWorldPaletteReader {
         private readonly HashSet<WorldPresentationBinding> m_bodySeen = [];
         private readonly Stack<object?> m_owners = [];
@@ -537,9 +562,17 @@ public sealed class WorldPresentationManifest {
             if (m_instancePaints.Count == 0) { return; }
             foreach (var (prototype, instances) in WorldPlacementInstances.InstancesShowing(placements: placements)) {
                 if (!m_instancePaints.TryGetValue(key: prototype, value: out var paints)) { continue; }
+                var reads = new InstanceReads[paints.Count];
+
+                for (var at = 0; (at < paints.Count); at++) { reads[at] = PaintReads.GetValue(key: paints[at], derive: static _ => new InstanceReads()); }
+                // Instance by instance, each instance's paints in order, as a text's slot is its index in walk order.
                 foreach (var instance in instances) {
-                    foreach (var paint in paints) {
-                        WorldPaletteReads.ReadPaint(instance: instance, paint: paint, reader: this);
+                    for (var at = 0; (at < paints.Count); at++) {
+                        var paint = paints[at];
+
+                        foreach (var (binding, number) in reads[at].At(instance: instance, paint: paint)) {
+                            ((IWorldPaletteReader)this).Read(binding: binding, number: number);
+                        }
                         if (paint.Text is not null) { AddText(instance: instance, paint: paint); }
                     }
                 }

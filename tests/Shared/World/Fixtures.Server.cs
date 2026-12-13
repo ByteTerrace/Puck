@@ -210,7 +210,9 @@ internal static partial class Fixtures {
     /// <param name="catalogNarration">The hub the fixture's owned-world catalog narrates through, or <see langword="null"/> for none.</param>
     /// <param name="drawKeys">Authority sampler, or an isolated deterministic sampler for a law.</param>
     /// <param name="consoleNarration">Whether the server narrates to the console, or attaches no narration sink at all.</param>
-    public static WorldFixture FreshServer(WorldDefinition? definition = null, IEnumerable<Puck.Abstractions.Machines.IMachineEngine>? engines = null, WorldMachineCatalog? machineCatalog = null, string? documentPath = null, Func<int, string?>? landingRefusal = null, WorldOutputHub? catalogNarration = null, bool consoleNarration = true, WorldPrivateDrawKeys? drawKeys = null) {
+    /// <param name="jobs">The pool the server's partitioned tick phases fork on, or <see langword="null"/> to run them
+    /// serially.</param>
+    public static WorldFixture FreshServer(WorldDefinition? definition = null, IEnumerable<Puck.Abstractions.Machines.IMachineEngine>? engines = null, WorldMachineCatalog? machineCatalog = null, string? documentPath = null, Func<int, string?>? landingRefusal = null, WorldOutputHub? catalogNarration = null, bool consoleNarration = true, WorldPrivateDrawKeys? drawKeys = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         // The default document's BYTES are serialized once for the whole run. Each fixture still deserializes its
         // own graph — that is what keeps one test's mutation off the next test's document — but the serialize half
         // of the round trip is the same work every time and is not worth repeating seven hundred times.
@@ -258,7 +260,8 @@ internal static partial class Fixtures {
             envelope: new WorldRenderEnvelope(),
             machines: machines,
             narrationSink: (consoleNarration ? new WorldConsoleNarrationSink() : null),
-            landingRefusal: landingRefusal
+            landingRefusal: landingRefusal,
+            jobs: jobs
         );
 
         return new WorldFixture(
