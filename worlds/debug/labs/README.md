@@ -969,7 +969,7 @@ own, with no floor and no bodies, a player at seat 1 against three computers.
 It is the table the website runs in a browser tab
 ([`Puck.World.Browser`](../../../src/Puck.World.Browser/README.md#running-a-table))
 and a hosted authority runs for players on several machines
-([the web and phone plan](../../../docs/plans/web-and-phone.md)). Its header
+([the companion app plan](../../../docs/plans/companion-app.md)). Its header
 lists the inbox writes a player makes and the rows a player reads.
 
 ### Portals

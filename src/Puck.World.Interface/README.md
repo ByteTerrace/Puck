@@ -24,7 +24,7 @@ UI tree (the UI decisions), for one reader:
 
 The browser engine hosts it for a table world (`Puck.World.Browser`'s
 `TableFrame` and `TableActivate`); the desktop presentation is to share it
-([the web and phone plan](../../docs/plans/web-and-phone.md), step 2a).
+([the companion app plan](../../docs/plans/companion-app.md)).
 
 ## Documentation
 

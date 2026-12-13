@@ -534,7 +534,7 @@ reports its error without crashing the editor or overwriting stored data.
 
 `/play/<table>` plays one of the official build's table worlds
 (`official/tables/<table>`, Crazy Eights when the path names none) full screen,
-phone first ([the web and phone plan](../../docs/plans/web-and-phone.md)).
+phone first ([the companion app plan](../../docs/plans/companion-app.md)).
 `components/tables/TablePlay.tsx` loads the official build, boots the engine in
 a worker, opens the table's authority there for seat 1
 (`tables/tableSession.ts`), and steps it at the document's rate. Each step lays

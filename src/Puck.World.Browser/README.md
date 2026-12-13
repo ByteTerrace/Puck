@@ -189,8 +189,8 @@ engines and a fresh private draw secret, so a sealed draw is the table's alone.
 It is how the website plays a table world such as
 `worlds/debug/labs/card-table.puck` (one Crazy Eights table with a player at
 seat 1 and three computers) under the same rules, admission, grants and
-disclosure a hosted authority applies; [the web and phone
-plan](../../docs/plans/web-and-phone.md) builds the rest.
+disclosure a hosted authority applies; [the companion app
+plan](../../docs/plans/companion-app.md) builds the rest.
 
 - `TableStep` advances the authority by whole ticks at the document's rate.
 - `TableView` reads the named rows as the seat through
