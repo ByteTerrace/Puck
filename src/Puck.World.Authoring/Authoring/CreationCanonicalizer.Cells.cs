@@ -4,7 +4,7 @@ using Puck.SignedDistance;
 namespace Puck.World.Authoring;
 
 public static partial class CreationCanonicalizer {
-    private static void ValidateCells(CreationDocument document, ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateCells(CreationDocument document, ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.Cells is not { } cells) { return; }
         void Refuse(string field, string message) => errors.Add(item: new(
             Message: message,

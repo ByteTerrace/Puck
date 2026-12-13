@@ -120,7 +120,7 @@ public static partial class CreationCanonicalizer {
     }
     // No field-scope reasoning is needed here (unlike Panel/Trims): a bump is a point-warp instruction on the
     // shape's own chain, never a second composed shape.
-    private static void ValidateBumps(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateBumps(ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.Bumps is not { Count: > 0 } bumps) {
             return;
         }
@@ -161,7 +161,7 @@ public static partial class CreationCanonicalizer {
             }
         }
     }
-    private static void ValidateShear(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateShear(ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.Shear is not { } shear) {
             return;
         }

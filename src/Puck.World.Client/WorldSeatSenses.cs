@@ -471,7 +471,10 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
 
         return ((radius > FixedQ4816.Zero) ? radius : FixedQ4816.FromDouble(value: 0.35));
     }
-    // The body's live scale: the register the delivered document's bodies.scale names, read through the delivered state.
+    // The body's live scale: the register the delivered document's bodies.scale names, read through the delivered state:
+    // the client's own state mirror for the authority it observes, which its presentation already follows, rather than a
+    // second mirror over the same deliveries (WorldClient.StateMirrorFor), and the authority's followed mirror for any
+    // other.
     private float Scale(WorldAuthorityEndpoint endpoint, int bodyIndex) {
         var definition = endpoint.Definition;
 
@@ -482,7 +485,7 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
         var cache = EndpointOf(endpoint: endpoint);
         var reads = (cache.Scales ??= new WorldStateLease());
 
-        reads.Bind(bodyIndex: bodyIndex, mirror: endpoint.FollowState());
+        reads.Bind(bodyIndex: bodyIndex, mirror: client.StateMirrorFor(endpoint: endpoint));
         reads.Arrive(first: definition, second: null);
         return WorldGaitDrivers.LiveBodyScale(reads: reads, scaleRow: WorldBodyStateReads.BindingRow(slot: register));
     }

@@ -154,6 +154,42 @@ public sealed class DisclosureImageLawTests(ITestOutputHelper output) {
         jsonTypeInfo: WorldJsonContext.Default.WorldStateRow) + "|" +
         ((image.Observation is { } observation) ? JsonSerializer.Serialize(value: observation, jsonTypeInfo: WorldJsonContext.Default.For<WorldObservedRow>()) : "-");
 
+    // A delivery whose carrier names a row its stream may not read copies the rest into the rows' scratch. A whole
+    // delivery (a sink's first, a cut's, a whole-cells tick's) grows one to the world's cells; settled, it is kept for
+    // the next delivery that needs it, so the whole deliveries between a stream's few-cell ticks borrow it and allocate
+    // nothing, where a scratch let go once a delivery filled little of it was grown again by the next whole one.
+    [Fact]
+    public void AWholeDeliveryAfterAFewCellTickBorrowsItsScratchWithoutAllocating() {
+        const int Whole = 4096;
+        const int Tick = 8;
+        var definition = Table();
+        var arena = Fixtures.Store(definition: definition);
+        var images = new WorldDisclosureImages();
+        var view = View(definition: definition, arena: arena, images: images, seat: 2);
+        var cursor = new WorldDeliveryCursor();
+        var (score, hand) = (Row(arena: arena, name: "score"), Row(arena: arena, name: "hand"));
+        var whole = new DocumentCellDelta[(Whole + 1)];
+        var tick = new DocumentCellDelta[(Tick + 1)];
+        var rows = new WorldDeliveryRows();
+
+        Assert.NotNull(@object: cursor.DeliverDefinition(view: view));
+        Assert.Single(collection: view.Advance(cursor: cursor, rows: []));
+        for (var index = 0; (index < Whole); index++) { whole[index] = new DocumentCellDelta(Row: score, Cell: (index % 2), Raw: index); }
+        whole[Whole] = new DocumentCellDelta(Row: hand, Cell: 0);
+        whole.AsSpan(start: 0, length: Tick).CopyTo(destination: tick);
+        tick[Tick] = whole[Whole];
+        void Deliver(DocumentCellDelta[] cells) {
+            if (rows.Advance(view: view, cursor: cursor, changes: cells, rows: true).Length != (cells.Length - 1)) { throw new InvalidOperationException(message: "The stream was not delivered the cells it reads whole."); }
+            rows.Settle();
+        }
+        void WholeThenTick() {
+            Deliver(cells: whole);
+            Deliver(cells: tick);
+        }
+
+        WholeThenTick();
+        Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: WholeThenTick));
+    }
     // A tick that writes a row its stream reads whole and a cell its stream may not read moves the stream's document
     // identity and builds nothing: no image, no export, no pin. The row a stream reads whole is digested once from the
     // store, and the hidden write is proven to leave the stream's reading of the hand as it was.
