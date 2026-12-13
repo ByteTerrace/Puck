@@ -76,7 +76,7 @@ What remains of the case:
 - The remaining reversals are measured on both the unturned and turned wedge
   and on the boots. The weld holds the closing-line vertices as it holds the
   vertices of a crease.
-- Closing in the lattice, as `SdfSampledLattice.CloseSheets` closes a thin
+- Closing in the lattice, as `SdfSampledLattice.CloseSheetsSteps` closes a thin
   sheet, was measured and does not help: the closing line still contours as
   teeth, because the crossings beside it keep the field's planes, and a ball
   on a slab regresses to uncovered crossings and non-manifold edges.

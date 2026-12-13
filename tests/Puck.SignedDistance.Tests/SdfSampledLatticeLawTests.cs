@@ -118,6 +118,43 @@ public sealed class SdfSampledLatticeLawTests {
         return triangles;
     }
 
+    // The thin disc's lattice refined and every round of its fine samples answered, its surface rows not yet listed.
+    private static SdfSampledLattice Refined() {
+        var count = ((Samples * Samples) * Samples);
+        var values = new float[count];
+
+        for (var index = 0; (index < count); index++) {
+            values[index] = Field(point: (Origin + (new Vector3(x: (index % Samples), y: ((index / Samples) % Samples), z: (index / (Samples * Samples))) * Cell)));
+        }
+
+        var lattice = new SdfSampledLattice(cell: new Vector3(value: Cell), materials: new int[count], origin: Origin, samplesX: Samples, samplesY: Samples, samplesZ: Samples, values: values);
+
+        for (var fine = Xyz(points: lattice.Refine(factor: Factor)); (fine.Length > 0); fine = Xyz(points: lattice.RefineNear())) {
+            lattice.AnswerRefinement(first: 0, materials: new int[fine.Length], values: [.. fine.Select(selector: Field)]);
+        }
+
+        return lattice;
+    }
+
+    [Fact]
+    public void SurfaceRowsListedAcrossResumePointsAreTheOneShotListing() {
+        // The listing a bake stage runs across its units (BeginSurfaceRows) stops at every resume point under a budget
+        // spent from its start, and still lists the rows the one-shot call does, bit for bit, in their order.
+        var (expectedRows, expectedEdges) = Refined().SurfaceRows();
+        var stepped = Refined();
+        var steps = 1;
+
+        using (var listing = stepped.BeginSurfaceRows()) {
+            while (!listing.Advance(budget: Puck.Abstractions.Jobs.WorkBudget.Until(deadline: 1L))) { steps++; }
+        }
+
+        var (rows, edges) = stepped.ListedSurfaceRows;
+
+        Assert.True(condition: (steps > 10), userMessage: $"the listing took {steps} steps");
+        Assert.True(condition: (expectedRows.Length > 100), userMessage: $"only {expectedRows.Length} rows were listed");
+        Assert.Equal(expected: expectedRows.ToArray(), actual: rows.ToArray());
+        Assert.Equal(expected: expectedEdges.ToArray(), actual: edges.ToArray());
+    }
     [Fact]
     public void ThinDiscRefinesIntoAClosedTwoManifold() {
         var contour = Bake(refine: true);

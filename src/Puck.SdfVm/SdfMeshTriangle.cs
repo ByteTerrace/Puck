@@ -53,48 +53,85 @@ internal static class SdfMeshTriangle {
 // it was built from. The buckets are one flat run of triangle numbers with each occupied cell's start, found through one
 // open-addressed map from the cell's index in the mesh's cell box, all rented storage the grid returns when disposed: the
 // trace judge builds two for every floor it checks, and a list per cell made most of a bake's small-object garbage.
-// Within a cell its triangles stand in ascending order, so a query visits what a list per cell gave it.
+// Within a cell its triangles stand in ascending order, so a query visits what a list per cell gave it. A grid is built in
+// steps (Build), each given the mesh's planes and a budget, so the trace judge on a pool worker stops near its unit's bound
+// (SdfMeshTraceJudge.Judging); a grid built with one unbounded call is the same grid, cell for cell and run for run.
 internal sealed class SdfMeshTriangleGrid : IDisposable {
+    // The cell visits a build's step makes between readings of its budget: a visit is a map probe and a count or a write.
+    private const int VisitsPerCheck = 4096;
+
     private readonly float m_cellSize;
-    private readonly (int X, int Y, int Z) m_low;
-    private readonly (int X, int Y, int Z) m_high;
-    private readonly long m_spanX;
-    private readonly long m_spanY;
+    private readonly int m_triangleCount;
+    private (int X, int Y, int Z) m_low;
+    private (int X, int Y, int Z) m_high;
+    private long m_spanX;
+    private long m_spanY;
     private readonly OwnedLongMap<int> m_cells;
     // Each occupied cell's first triangle in m_triangles, by the slot m_cells maps the cell to, then the run's end.
     private readonly OwnedBuffer<int> m_starts = new(allocator: null);
     private readonly OwnedBuffer<int> m_triangles = new(allocator: null);
+    // The build: its phase, the triangle (or slot) its pass stands at, the mesh's box so far, and the first pass's counts,
+    // which the starts phase turns into each run's next place for the second.
+    private BuildPhase m_phase;
+    private int m_cursor;
+    private Vector3 m_boxLow;
+    private Vector3 m_boxHigh;
+    private OwnedBuffer<int>? m_counts;
+    private int m_occupied;
+    private int m_total;
+    private int m_at;
 
-    public SdfMeshTriangleGrid(ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float cellSize) {
+    private enum BuildPhase { Box, Count, Starts, Lay, Built }
+
+    // Builds the grid of a mesh's triangles at once.
+    public SdfMeshTriangleGrid(ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float cellSize) : this(cellSize: cellSize, triangleCount: (indices.Length / 3)) {
+        _ = Build(budget: Puck.Abstractions.Jobs.WorkBudget.Unbounded, indices: indices, positions: positions);
+    }
+    // An empty grid of a mesh of `triangleCount` triangles, which Build fills.
+    public SdfMeshTriangleGrid(float cellSize, int triangleCount) {
         m_cellSize = cellSize;
-
-        var triangleCount = (indices.Length / 3);
-        var low = Vector3.Zero;
-        var high = Vector3.Zero;
-
-        for (var triangle = 0; (triangle < triangleCount); triangle++) {
-            var (a, b, c) = SdfMeshTriangle.Corners(indices: indices, positions: positions, triangle: triangle);
-            var cornerLow = Vector3.Min(value1: a, value2: Vector3.Min(value1: b, value2: c));
-            var cornerHigh = Vector3.Max(value1: a, value2: Vector3.Max(value1: b, value2: c));
-
-            low = ((triangle == 0) ? cornerLow : Vector3.Min(value1: low, value2: cornerLow));
-            high = ((triangle == 0) ? cornerHigh : Vector3.Max(value1: high, value2: cornerHigh));
-        }
-        m_low = Cell(point: low);
-        m_high = Cell(point: high);
-        m_spanX = (((long)m_high.X - m_low.X) + 1L);
-        m_spanY = (((long)m_high.Y - m_low.Y) + 1L);
+        m_triangleCount = triangleCount;
         m_cells = new OwnedLongMap<int>(allocator: null, capacity: triangleCount);
+    }
 
-        // The first pass numbers each occupied cell in the order a triangle first reaches it and counts its triangles;
-        // the counts become the runs' starts, and the second pass lays each triangle into its cells' runs.
-        var counts = new OwnedBuffer<int>(allocator: null, capacity: Math.Max(val1: 16, val2: triangleCount));
-        var occupied = 0;
-        var total = 0;
+    // Builds the grid on from where the last step stopped, over the planes every step is given (the mesh it was made for),
+    // until it is built or the budget is spent between triangles; true once built. The first pass finds the mesh's box,
+    // the second numbers each occupied cell in the order a triangle first reaches it and counts its triangles, the counts
+    // become the runs' starts, and the third lays each triangle into its cells' runs.
+    public bool Build(ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, Puck.Abstractions.Jobs.WorkBudget budget) {
+        var visits = 0;
 
-        try {
-            for (var triangle = 0; (triangle < triangleCount); triangle++) {
-                var (cellLow, cellHigh) = CellsOf(indices: indices, positions: positions, triangle: triangle);
+        // Whether the step stops after an item that made `cells` visits, before the next of `left` items: the budget is
+        // read once each VisitsPerCheck visits, never before the step's first item.
+        bool Stops(int cells, bool left) {
+            visits += cells;
+            if (!left || (visits < VisitsPerCheck)) { return false; }
+            visits = 0;
+            return budget.Spent;
+        }
+
+        if (m_phase == BuildPhase.Box) {
+            while (m_cursor < m_triangleCount) {
+                var (a, b, c) = SdfMeshTriangle.Corners(indices: indices, positions: positions, triangle: m_cursor);
+                var cornerLow = Vector3.Min(value1: a, value2: Vector3.Min(value1: b, value2: c));
+                var cornerHigh = Vector3.Max(value1: a, value2: Vector3.Max(value1: b, value2: c));
+
+                m_boxLow = ((m_cursor == 0) ? cornerLow : Vector3.Min(value1: m_boxLow, value2: cornerLow));
+                m_boxHigh = ((m_cursor == 0) ? cornerHigh : Vector3.Max(value1: m_boxHigh, value2: cornerHigh));
+                if (Stops(cells: 1, left: (++m_cursor < m_triangleCount))) { return false; }
+            }
+            m_low = Cell(point: m_boxLow);
+            m_high = Cell(point: m_boxHigh);
+            m_spanX = (((long)m_high.X - m_low.X) + 1L);
+            m_spanY = (((long)m_high.Y - m_low.Y) + 1L);
+            m_counts = new OwnedBuffer<int>(allocator: null, capacity: Math.Max(val1: 16, val2: m_triangleCount));
+            (m_phase, m_cursor) = (BuildPhase.Count, 0);
+        }
+        if (m_phase == BuildPhase.Count) {
+            var counts = m_counts!;
+
+            while (m_cursor < m_triangleCount) {
+                var (cellLow, cellHigh) = CellsOf(indices: indices, positions: positions, triangle: m_cursor);
 
                 for (var z = cellLow.Z; (z <= cellHigh.Z); z++) {
                     for (var y = cellLow.Y; (y <= cellHigh.Y); y++) {
@@ -102,44 +139,58 @@ internal sealed class SdfMeshTriangleGrid : IDisposable {
                             var key = Key(x: x, y: y, z: z);
 
                             if (!m_cells.TryGetValue(key: key, value: out var slot)) {
-                                slot = occupied++;
+                                slot = m_occupied++;
                                 m_cells.Add(key: key, value: slot);
                                 counts.Add(item: 0);
                             }
                             counts[slot]++;
-                            total = checked(total + 1);
+                            m_total = checked(m_total + 1);
                         }
                     }
                 }
+                if (Stops(cells: VisitsOf(high: cellHigh, low: cellLow), left: (++m_cursor < m_triangleCount))) { return false; }
             }
+            m_starts.Resize(clear: false, length: (m_occupied + 1));
+            m_triangles.Resize(clear: false, length: m_total);
+            (m_phase, m_cursor, m_at) = (BuildPhase.Starts, 0, 0);
+        }
+        if (m_phase == BuildPhase.Starts) {
+            var counts = m_counts!;
 
-            m_starts.Resize(clear: false, length: (occupied + 1));
-            m_triangles.Resize(clear: false, length: total);
-
-            var at = 0;
-
-            for (var slot = 0; (slot < occupied); slot++) {
-                m_starts[slot] = at;
-                at += counts[slot];
-                counts[slot] = m_starts[slot];
+            while (m_cursor < m_occupied) {
+                m_starts[m_cursor] = m_at;
+                m_at += counts[m_cursor];
+                counts[m_cursor] = m_starts[m_cursor];
+                if (Stops(cells: 1, left: (++m_cursor < m_occupied))) { return false; }
             }
-            m_starts[occupied] = at;
-            for (var triangle = 0; (triangle < triangleCount); triangle++) {
-                var (cellLow, cellHigh) = CellsOf(indices: indices, positions: positions, triangle: triangle);
+            m_starts[m_occupied] = m_at;
+            (m_phase, m_cursor) = (BuildPhase.Lay, 0);
+        }
+        if (m_phase == BuildPhase.Lay) {
+            var counts = m_counts!;
+
+            while (m_cursor < m_triangleCount) {
+                var (cellLow, cellHigh) = CellsOf(indices: indices, positions: positions, triangle: m_cursor);
 
                 for (var z = cellLow.Z; (z <= cellHigh.Z); z++) {
                     for (var y = cellLow.Y; (y <= cellHigh.Y); y++) {
                         for (var x = cellLow.X; (x <= cellHigh.X); x++) {
                             _ = m_cells.TryGetValue(key: Key(x: x, y: y, z: z), value: out var slot);
-                            m_triangles[counts[slot]++] = triangle;
+                            m_triangles[counts[slot]++] = m_cursor;
                         }
                     }
                 }
+                if (Stops(cells: VisitsOf(high: cellHigh, low: cellLow), left: (++m_cursor < m_triangleCount))) { return false; }
             }
-        } finally {
-            counts.Dispose();
+            m_counts!.Dispose();
+            m_counts = null;
+            m_phase = BuildPhase.Built;
         }
+        return true;
     }
+    // The cells of a triangle's box, at least one: the visits a pass over it makes.
+    private static int VisitsOf((int X, int Y, int Z) low, (int X, int Y, int Z) high) =>
+        (int)Math.Min(val1: int.MaxValue, val2: ((((long)high.X - low.X) + 1L) * (((long)high.Y - low.Y) + 1L) * (((long)high.Z - low.Z) + 1L)));
 
     // The distance to the nearest triangle within the reach, or the reach when none lies within it.
     public float Nearest(Vector3 point, float reach, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices) {
@@ -164,8 +215,10 @@ internal sealed class SdfMeshTriangleGrid : IDisposable {
         return nearest;
     }
 
-    // Frees the grid's native storage.
+    // Frees the grid's native storage, a build's unfinished counts included.
     public void Dispose() {
+        m_counts?.Dispose();
+        m_counts = null;
         m_cells.Dispose();
         m_starts.Dispose();
         m_triangles.Dispose();
