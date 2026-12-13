@@ -209,7 +209,7 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
                 IReadOnlyList<SdfMeshCoincidence> pairs;
 
                 try {
-                    pairs = scene.Coincidences(cosine: CoincidentCosine, spacing: CoincidentSpacing, token: cancel.Token, tolerance: tolerance);
+                    pairs = scene.Coincidences(cosine: CoincidentCosine, jobs: residency.MeshIrradiance.Jobs, spacing: CoincidentSpacing, token: cancel.Token, tolerance: tolerance);
                 } catch (OperationCanceledException) {
                     return new Evaluation(Unfinished(view, snapshot, tick, instance, revision, "TextAnswerDeadline reached while scanning the drawn meshes"), static _ => false);
                 }

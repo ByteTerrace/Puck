@@ -1,4 +1,3 @@
-using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SignedDistance;
 using System.Diagnostics.CodeAnalysis;
@@ -289,9 +288,16 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     /// materials) take their storage from, or <see langword="null"/> to keep them in the managed heap.</param>
     /// <param name="emits">The test of whether a program material emits light the volume samples as an emitter
     /// (<see cref="Emitters"/>), or <see langword="null"/> to gather none.</param>
+    /// <param name="jobs">The pool the build's independent parts fork across (its geometries, their triangles' pieces and
+    /// the halves of a large hierarchy), or <see langword="null"/> to build every part in order on the calling thread.</param>
+    /// <param name="jobClass">The class those forks run at: <see cref="JobClass.Lighting"/> for a volume's background
+    /// build, <see cref="JobClass.Frame"/> for a lighting-converged frame's own. A build that runs inside background work
+    /// forks at that work's class whatever is named.</param>
     /// <exception cref="ArgumentNullException"><paramref name="draws"/> is <see langword="null"/>.</exception>
-    public static SdfMeshIrradianceScene Build(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous = null, WorkCounterSet? counters = null, float traceError = 0f, IAllocator? allocator = null, Func<int, bool>? emits = null) {
+    public static SdfMeshIrradianceScene Build(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous = null, WorkCounterSet? counters = null, float traceError = 0f, IAllocator? allocator = null, Func<int, bool>? emits = null, JobPool? jobs = null, JobClass jobClass = JobClass.Lighting) {
         ArgumentNullException.ThrowIfNull(argument: draws);
+
+        var fork = new SdfFork(Class: jobClass, Pool: jobs);
 
         var geometries = new Dictionary<GeometryKey, Geometry>();
         var pending = new List<(GeometryKey Key, SdfMesh Mesh)>();
@@ -332,7 +338,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         try {
             // The largest first, so one long build does not start last.
             pending.Sort(comparison: static (a, b) => b.Mesh.TriangleCount.CompareTo(value: a.Mesh.TriangleCount));
-            PoolFork.Run(partitions: pending.Count, body: index => built[index] = Geometry.Build(key: pending[index].Key, mesh: pending[index].Mesh, workspace: workspace, allocator: allocator));
+            fork.Run(partitions: pending.Count, body: index => built[index] = Geometry.Build(key: pending[index].Key, mesh: pending[index].Mesh, workspace: workspace, allocator: allocator, fork: fork));
 
             var trianglesBuilt = 0L;
             var geometriesBuilt = 0;
@@ -378,6 +384,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 content: content, workspace: workspace,
                 geometries: geometries,
                 draws: draws,
+                fork: fork,
                 geometriesBuilt: geometriesBuilt,
                 retained: Retain(geometries: geometries, previous: previous),
                 trianglesBuilt: trianglesBuilt
@@ -399,7 +406,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     public int[] Materials { get; private init; } = [];
 
     // Takes the content, whose draws Build filled, and fills its entries and nodes; Build releases it if this throws.
-    private SdfMeshIrradianceScene(Content content, MemoryAccount.Owner workspace, Dictionary<GeometryKey, Geometry> geometries, IReadOnlyList<SdfMeshDraw> draws, List<KeyValuePair<GeometryKey, Geometry>> retained, int geometriesBuilt, long trianglesBuilt) {
+    private SdfMeshIrradianceScene(Content content, MemoryAccount.Owner workspace, Dictionary<GeometryKey, Geometry> geometries, IReadOnlyList<SdfMeshDraw> draws, List<KeyValuePair<GeometryKey, Geometry>> retained, int geometriesBuilt, long trianglesBuilt, SdfFork fork) {
         var instances = content.Instances.AsSpan(start: 0, length: content.InstanceCount);
         var count = 0;
         var triangles = 0L;
@@ -437,7 +444,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             content.NodeStorage = content.Native.RentList<Node>();
             content.EntryStorage = content.Native.Buffer<Entry>(length: count);
             if (count > 0) {
-                var (nodeCount, order, topDepth, topMedians) = Hierarchy.Build(braid: 0, count: count, highs: highs, leaf: 1, lows: lows, name: "mesh GI static scene", nodes: content.NodeStorage, workspace: workspace);
+                var (nodeCount, order, topDepth, topMedians) = Hierarchy.Build(braid: 0, count: count, highs: highs, leaf: 1, lows: lows, name: "mesh GI static scene", nodes: content.NodeStorage, workspace: workspace, fork: fork);
 
                 using (order) {
                     var ordered = order.GetSpan();
@@ -1016,12 +1023,12 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         // Null when the mesh's traced level reads as nothing: a level the collapse emptied, or a mesh whose store could
         // not restore its planes (SdfMesh.Lost), which reads empty through its hold and whose group bakes again. Such a
         // mesh occludes nothing in this build, and the scene leaves its draws out.
-        public static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, IAllocator? allocator) {
+        public static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, IAllocator? allocator, SdfFork fork) {
             var storage = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
             var copies = new RentedScope(owner: storage, allocator: allocator);
             Geometry? geometry;
 
-            try { geometry = Build(key, mesh, workspace, storage, copies); }
+            try { geometry = Build(key, mesh, workspace, storage, copies, fork); }
             catch {
                 copies.Dispose();
                 ReleaseStorage(storage);
@@ -1034,7 +1041,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             return geometry;
         }
 
-        private static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, MemoryAccount.Owner storage, RentedScope copies) {
+        private static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, MemoryAccount.Owner storage, RentedScope copies, SdfFork fork) {
             var level = key.Level;
             var first = 0;
 
@@ -1055,7 +1062,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
             try {
                 // Each chunk's pieces in triangle order, joined in chunk order, so a geometry builds alike on every run.
-                Chunked(count: count, body: (start, end) => {
+                Chunked(count: count, fork: fork, body: (start, end) => {
                     var positions = compact.Span;
                     var indices = traced.Span;
                     var own = pieces[(start / ParallelPrimitives)] = new Pieces(capacity: (end - start), workspace: workspace);
@@ -1077,7 +1084,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
                 foreach (var piece in pieces) { at += piece!.MoveTo(at: at, highs: highs.GetSpan(), lows: lows.GetSpan(), owners: owners.GetSpan()); }
 
-                var (nodes, frames, order, braids, depth, medians) = Hierarchy.BuildPacked(workspace: workspace, copies: copies, braid: BraidTriangles, count: total, highs: highs, leaf: LeafTriangles, lows: lows, name: $"mesh GI geometry ({count} triangles)");
+                var (nodes, frames, order, braids, depth, medians) = Hierarchy.BuildPacked(workspace: workspace, copies: copies, braid: BraidTriangles, count: total, highs: highs, leaf: LeafTriangles, lows: lows, name: $"mesh GI geometry ({count} triangles)", fork: fork);
 
                 using (order) {
                     var triangles = copies.Buffer<int>(length: total);
@@ -1098,12 +1105,12 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             }
         }
 
-        private static void Chunked(int count, Action<int, int> body) {
+        private static void Chunked(int count, SdfFork fork, Action<int, int> body) {
             if (count < ParallelPrimitives) {
                 body(arg1: 0, arg2: count);
                 return;
             }
-            PoolFork.Run(partitions: count.CeilingDivide(divisor: ParallelPrimitives), body: chunk => body(arg1: (chunk * ParallelPrimitives), arg2: Math.Min(val1: count, val2: ((chunk + 1) * ParallelPrimitives))));
+            fork.Run(partitions: count.CeilingDivide(divisor: ParallelPrimitives), body: chunk => body(arg1: (chunk * ParallelPrimitives), arg2: Math.Min(val1: count, val2: ((chunk + 1) * ParallelPrimitives))));
         }
 
         // The boxes a run of triangles enters the hierarchy as, each with the triangle it bounds a piece of: a triangle
@@ -1212,9 +1219,12 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         private string m_name = "";
 
         private readonly IAllocationObserver? m_workspace;
+        // Where the two halves of a node over ParallelPrimitives fork (BuildChildrenInParallel).
+        private readonly SdfFork m_fork;
 
-        private Hierarchy(IAllocationObserver? workspace, OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid) {
+        private Hierarchy(IAllocationObserver? workspace, OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, SdfFork fork) {
             m_workspace = workspace;
+            m_fork = fork;
             m_lows = lows;
             m_highs = highs;
             m_leaf = leaf;
@@ -1242,21 +1252,21 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
         // The nodes, root first, written into `nodes`, whose length becomes their count; the primitive each of the first
         // count leaf positions holds, in a buffer the caller disposes; over the first count primitives of the bounds.
-        public static (int NodeCount, OwnedBuffer<int> Order, int Depth, int MedianSplits) Build(OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name, OwnedBuffer<Node> nodes, IAllocationObserver? workspace = null) =>
-            Build(braid: braid, count: count, highs: highs, leaf: leaf, lows: lows, name: name, workspace: workspace, take: hierarchy => hierarchy.CopyNodes(into: nodes));
+        public static (int NodeCount, OwnedBuffer<int> Order, int Depth, int MedianSplits) Build(OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name, OwnedBuffer<Node> nodes, IAllocationObserver? workspace = null, SdfFork fork = default) =>
+            Build(braid: braid, count: count, highs: highs, leaf: leaf, lows: lows, name: name, workspace: workspace, fork: fork, take: hierarchy => hierarchy.CopyNodes(into: nodes));
         // As Build, with each braid's subtree packed in that braid's frame straight from the build's chunks, and the braids'
         // root nodes in the order of their first leaf positions: the nodes, frames and braids are buffers of `copies`.
-        public static (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Order, OwnedBuffer<int> Braids, int Depth, int MedianSplits) BuildPacked(IAllocationObserver workspace, RentedScope copies, OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name) {
+        public static (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Order, OwnedBuffer<int> Braids, int Depth, int MedianSplits) BuildPacked(IAllocationObserver workspace, RentedScope copies, OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name, SdfFork fork) {
             (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Braids) packed = default;
-            var (_, order, depth, medians) = Build(braid: braid, count: count, highs: highs, leaf: leaf, lows: lows, name: name, workspace: workspace, take: hierarchy => packed = hierarchy.Pack(copies: copies));
+            var (_, order, depth, medians) = Build(braid: braid, count: count, highs: highs, leaf: leaf, lows: lows, name: name, workspace: workspace, fork: fork, take: hierarchy => packed = hierarchy.Pack(copies: copies));
 
             return (packed.Nodes!, packed.Frames!, order, packed.Braids!, depth, medians);
         }
-        private static (int NodeCount, OwnedBuffer<int> Order, int Depth, int MedianSplits) Build(OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name, IAllocationObserver? workspace, Action<Hierarchy> take) {
+        private static (int NodeCount, OwnedBuffer<int> Order, int Depth, int MedianSplits) Build(OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name, IAllocationObserver? workspace, SdfFork fork, Action<Hierarchy> take) {
             ArgumentOutOfRangeException.ThrowIfGreaterThan(value: leaf, other: Node.MaxCount);
             ArgumentOutOfRangeException.ThrowIfGreaterThan(value: count, other: Math.Min(val1: lows.Length, val2: highs.Length));
 
-            var hierarchy = new Hierarchy(workspace: workspace, braid: braid, count: count, highs: highs, leaf: leaf, lows: lows) { m_name = name };
+            var hierarchy = new Hierarchy(workspace: workspace, braid: braid, count: count, fork: fork, highs: highs, leaf: leaf, lows: lows) { m_name = name };
             var handed = false;
 
             try {
@@ -1407,9 +1417,13 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         private int BuildChildrenInParallel(int child, int first, int count, int mid, bool wide, int depth) {
             var left = 0;
             var right = 0;
-            Parallel.Invoke(
-                () => left = BuildNode(count: (mid - first), first: first, node: child, wide: wide, depth: depth),
-                () => right = BuildNode(count: ((first + count) - mid), first: mid, node: (child + 1), wide: wide, depth: depth));
+            m_fork.Run(partitions: 2, body: half => {
+                if (half == 0) {
+                    left = BuildNode(count: (mid - first), first: first, node: child, wide: wide, depth: depth);
+                } else {
+                    right = BuildNode(count: ((first + count) - mid), first: mid, node: (child + 1), wide: wide, depth: depth);
+                }
+            });
             return Math.Max(left, right);
         }
         // A binned surface-area split along the centroids' longest axis, which partitions the range in place; an even

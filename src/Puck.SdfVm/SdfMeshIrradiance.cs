@@ -9,6 +9,7 @@ using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
 using Puck.Abstractions;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.SignedDistance;
 
@@ -508,11 +509,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // sizeable share of a lab's window: the probe service still cuts it into jobs within the live allowance.
     private const int DrainBatchProbes = 8192;
 
-    // The trace's workers: a lighting-converged frame waits for its window traced to the end, so it traces on all but two of the
-    // machine's processors; a trace behind rendered frames takes a quarter of them, so the frame thread keeps a core of
-    // its own and the memory bandwidth it packs and uploads with.
-    private static readonly int DrainWorkers = Math.Max(val1: 1, val2: (Environment.ProcessorCount - 2));
-    private static readonly int BackgroundWorkers = Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4));
+    // The trace's parallel parts fork on the volume's pool (Pool): a lighting-converged frame waits for its window traced to
+    // the end, so its drain forks at the frame's class; a trace behind rendered frames forks at Lighting, which the pool
+    // runs behind the frame's and the tick's work and within the cap the frame loop leaves background work
+    // (JobPool.BeginFrameWork), so the frame thread keeps its workers and the memory bandwidth it packs and uploads with.
+    // The probes a fork's partition holds at least: a probe's placement or relight is a few microseconds of work, and a
+    // run of these pays for its partition (PartitionRuns.PayingTicks).
+    private const int ForkProbes = 16;
     // The least wall time between two scene builds of frames that do not converge lighting (ScenePendingDue), so the
     // trace measures what has landed without restarting on every arrival. Presentation only: the scene a frame lights by
     // is never simulation state.
@@ -1103,6 +1106,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // The writer is one delegate to a method of this instance, so a steady frame allocates nothing here.
         m_writeTables = tables;
         m_write ??= WriteToTables;
+        // The volume's CPU work runs on the pool the residency's frame was given.
+        if (tables.Jobs is { } jobs) { Jobs = jobs; }
         // A table the probe service retired since the last preparation stops being bound before anything stages.
         tables.SettleMeshIrradiance();
 
@@ -2647,7 +2652,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private SdfMeshIrradianceScene? TryBuildScene(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous, SdfAppearance? appearance = null, WorkCounterSet? counters = null) {
         Func<int, bool>? emits = ((appearance is null) ? null : material => SdfMeshIrradianceScene.Emits(appearance: appearance, material: material));
 
-        try { return SdfMeshIrradianceScene.Build(draws, previous, counters, traceError: TraceError, allocator: m_allocator, emits: emits); }
+        try { return SdfMeshIrradianceScene.Build(draws, previous, counters, traceError: TraceError, allocator: m_allocator, emits: emits, jobs: Pool, jobClass: JobClass.Lighting); }
         catch (Exception exception) when (HostMemoryRefusedException.Of(exception: exception) is not null) { return null; }
     }
     // A built scene waiting to replace the installed one: its input, its key, the meshes it left out for not standing
@@ -3124,7 +3129,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // cannot fund waits for the next grant), when a lighting-converged frame asks it to yield, or once nothing is left to
     // do.
     private void Work() {
-        var parallel = new ParallelOptions { MaxDegreeOfParallelism = BackgroundWorkers };
+        var fork = ForkAt(jobClass: JobClass.Lighting);
 
         while (true) {
             lock (m_gate) {
@@ -3219,7 +3224,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             // The list's relights go to the device several batches ahead of their landing (Batch), and every one waiting
             // lands before the worker lists again or leaves (FinishAhead).
-            try { leave = WorkList(candidates: candidates, parallel: parallel, snapshot: in snapshot); } catch {
+            try { leave = WorkList(candidates: candidates, fork: fork, snapshot: in snapshot); } catch {
                 faulted = true;
                 throw;
             } finally {
@@ -3233,7 +3238,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Works through the worker's list a batch at a time while the frames' budget grants it (Work). Answers whether the
     // worker leaves: it yields, or what is left waits for the next grant; false when the list is done or no longer stands,
     // so the worker lists again.
-    private bool WorkList(List<Candidate> candidates, ParallelOptions parallel, in Snapshot snapshot) {
+    private bool WorkList(List<Candidate> candidates, SdfFork fork, in Snapshot snapshot) {
         while (true) {
             Lighting lighting;
             int index;
@@ -3291,7 +3296,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var began = Stopwatch.GetTimestamp();
 
             // A relight batch publishes the relight cursor as it lands (EndBatch), so the views stay owed what has not.
-            Batch(ahead: !trace, candidates: candidates, count: take, first: index, lighting: lighting, parallel: parallel, pass: -1, seen: !trace, snapshot: in snapshot);
+            Batch(ahead: !trace, candidates: candidates, count: take, first: index, lighting: lighting, fork: fork, pass: -1, seen: !trace, snapshot: in snapshot);
             if (trace) {
                 m_listTraceCursor += take;
                 m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
@@ -3367,7 +3372,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private void Drain() {
         if (TakeSnapshot() is not { } snapshot) { return; }
         using var sceneBorrow = snapshot.Scene;
-        var parallel = new ParallelOptions { MaxDegreeOfParallelism = DrainWorkers };
+        var fork = ForkAt(jobClass: JobClass.Frame);
         var candidates = m_candidates;
 
         m_listed = false;
@@ -3410,7 +3415,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         if (!DrainStands(snapshot: in snapshot)) { return; }
                         m_drainDone = index;
                     }
-                    Batch(ahead: true, candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, parallel: parallel, pass: pass, snapshot: in snapshot);
+                    Batch(ahead: true, candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, fork: fork, pass: pass, snapshot: in snapshot);
                 }
             } catch {
                 faulted = true;
@@ -3720,7 +3725,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // after exactly the calls begun before it (SdfMeshProbeGpuWork.Begin). So within a drain's pass a batch reads the
     // steps of the batches that had landed when it was begun, the same ones in every run.
     // With `seen`, the batch's end moves the relight cursor of the probes the views are owed (m_seenRelightCursor) past it.
-    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
+    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, SdfFork fork, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
         if (!ahead) { LandAhead(keep: 0); }
         // The words of blocks no reader can still reach go back to the pool before this batch rents its own.
         _ = m_blocks.Reclaim(release: static item => item.Reclaim());
@@ -3734,7 +3739,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         BeginUnit();
         batch.Hold = m_blocks.Enter();
         try {
-            deferred = BatchHeld(ahead: (ahead && (GpuTrace is not null)), batch: batch, lighting: lighting, parallel: parallel);
+            deferred = BatchHeld(ahead: (ahead && (GpuTrace is not null)), batch: batch, lighting: lighting, fork: fork);
         } finally {
             if (!deferred) { EndBatch(batch: batch); }
         }
@@ -3894,7 +3899,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Answers whether the batch's relight waits on the device for its landing (`ahead` granted and the batch traces
     // nothing); otherwise the batch has landed or been dropped.
-    private bool BatchHeld(BatchState batch, Lighting lighting, ParallelOptions parallel, bool ahead) {
+    private bool BatchHeld(BatchState batch, Lighting lighting, SdfFork fork, bool ahead) {
         var (candidates, first, count, pass) = (batch.Candidates!, batch.First, batch.Count, batch.Pass);
 
         if (batch.Results.Length < count) { batch.Results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)]; }
@@ -3918,7 +3923,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var rentedHits = (borrowed ? ProbeBlock.HitBuffer(allocator: m_allocator, count: blockProbes) : null);
 
         try {
-            return BatchTraced(ahead: (ahead && !traces), batch: batch, blockProbes: blockProbes, lighting: lighting, parallel: parallel, rentedHits: rentedHits, traces: traces);
+            return BatchTraced(ahead: (ahead && !traces), batch: batch, blockProbes: blockProbes, lighting: lighting, fork: fork, rentedHits: rentedHits, traces: traces);
         } finally {
             if (rentedHits is not null) {
                 batch.Hits?.ReleaseHits();
@@ -3926,7 +3931,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
         }
     }
-    private bool BatchTraced(BatchState batch, Lighting lighting, ParallelOptions parallel, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
+    private bool BatchTraced(BatchState batch, Lighting lighting, SdfFork fork, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
         var (candidates, first, count, pass, snapshot, results, hold) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Results, batch.Hold);
         var borrowed = (rentedHits is not null);
         var hits = batch.Hits = (traces ? new ProbeBlock(allocator: m_allocator, count: blockProbes, hits: rentedHits) : null);
@@ -3944,12 +3949,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         ArrayCapacity.EnsureScratch(ref m_gpuFresh, count);
         var fresh = m_gpuFresh;
-        var prepared = (traces ? PlaceBatch(block: hits!, candidates: candidates, count: count, first: first, fresh: fresh, geometry: geometry, layout: layout, lows: lows, parallel: parallel, scene: scene) : null);
+        var prepared = (traces ? PlaceBatch(block: hits!, candidates: candidates, count: count, first: first, fresh: fresh, geometry: geometry, layout: layout, lows: lows, fork: fork, scene: scene) : null);
 
         // A placed probe's fresh hit slot becomes its cell's only at Accept; the finally frees every one Accept did not
         // take (a refused cell, a refused batch, or a failure before it).
         try {
-            _ = Parallel.For(fromInclusive: 0, toExclusive: count, parallelOptions: parallel, body: index => {
+            fork.For(count: count, least: ForkProbes, body: index => {
                 var candidate = candidates[(first + index)];
 
                 results[index] = Process(candidate: candidate, changes: changes, feedback: feedback, geometry: geometry, hits: hits, index: index, layout: layout, lighting: lighting,
