@@ -283,6 +283,9 @@ public sealed partial class SdfMeshPathBake {
     internal abstract class BakeJob : BackgroundJob {
         // Whether the job ran to its end or was discarded: the one claim of its cleanup.
         private int m_ended;
+        // The clock its units' stages read their spans on (SdfMeshBakeReport.StageClock), so a stage a resume point carries
+        // across units, and so across workers, is accounted as its units' own work.
+        private readonly SdfMeshBakeReport.StageClock m_clock = new();
 
         private protected BakeJob(Kind kind) => JobKind = kind;
 
@@ -311,12 +314,14 @@ public sealed partial class SdfMeshPathBake {
         /// <inheritdoc/>
         protected sealed override JobStep RunUnit(JobUnit unit) {
             var step = JobStep.Done;
+            var outer = m_clock.Begin();
 
             try {
                 step = Run(unit: unit);
                 if (step == JobStep.Done) { Volatile.Write(location: ref m_ended, value: 1); }
             } finally {
-                Progressed();
+                m_clock.End(outer: outer);
+                BakeProgress.Advance();
             }
             return step;
         }
