@@ -204,6 +204,12 @@ internal readonly record struct WorldProductPlan(
     /// <summary>Returns this plan for a presentation install, which changes only what shading reads and keeps every
     /// product but the render envelope's fit (<see cref="WorldDocument.InstallKindOf"/>).</summary>
     /// <returns>The plan with only its envelope fit.</returns>
+    public WorldProductPlan ForField() => this with {
+        Population = WorldDocumentInputs.None,
+        Input = WorldDocumentInputs.None,
+        SolidsReachPopulation = false,
+    };
+
     public WorldProductPlan ForPresentation() => (this with {
         Addons = WorldDocumentInputs.None,
         Input = WorldDocumentInputs.None,

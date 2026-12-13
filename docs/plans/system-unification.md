@@ -21,12 +21,6 @@ This finite work list consolidates the remaining unbuilt unification work for in
 - **Touches:** `SdfMeshIrradiance`, `SdfWorldTables`, `SdfMeshIrradianceScene`.
 - **After:** bake-and-residency 24.
 
-### 3. Narrowed authority solid-field install and field-backed `IRegionalContactField.TryDifference`
-- **Delivers:** Authority edits produce an incremental `WorldSolidField` update over the affected region instead of `WorldInstallKind.Full`, keeping existing `WorldPopulation` bodies and `WorldInputRuntime` configuration intact while `WorldSolidField` / `FixedFieldContactSolver` implements `IRegionalContactField.TryDifference` for localized navigation rebakes.
-- **Done when:** Laws compare a partial navigation/contact rebake against a full rebuild across every construction-lab edit route with bit-identical contact answers and 0 population or input-runtime rebuilds on field-only edits.
-- **Touches:** `WorldDocument`, `WorldSolidField`, `WorldPopulation`, `WorldInputRuntime`, `FixedFieldContactSolver`, `IRegionalContactField`, `NavigationRuntime`.
-- **After:** 2.
-
 ## Stream 2: Shared demand, seeding, and cost fits
 
 ### 4. Scatter streams around residency demand points

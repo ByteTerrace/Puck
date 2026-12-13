@@ -43,7 +43,7 @@ public sealed partial class WorldDocument {
         m_pendingStateDelivery = true;
         if (!solidsMoved) { return; }
         if (RequiresSolidField(definition: definition)) {
-            if (!TryBuildSolids(definition, out var solids, out var reason)) { throw new InvalidOperationException(reason); }
+            if (!TryBuildSolids(definition, out var solids, out var reason, previous: m_solids)) { throw new InvalidOperationException(reason); }
             AdoptSolidField(solids);
         }
         Host.Population.InstallProjectedSolids(definition, m_solids);

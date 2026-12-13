@@ -122,6 +122,23 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     private readonly SdfFieldReading m_reading;
     private readonly ReadOnlyMemory<SdfProgram.RootFrame> m_rootFrames;
     private readonly UInt128? m_fieldKey;
+    private readonly int m_builtAt = Puck.Abstractions.CodeRevision.Current;
+
+    /// <summary>Links a contact snapshot, keeping the compiled instructions
+    /// whose graph inputs still match. Stream-wide certificates are derived
+    /// against the linked order, including when a new scope changes scale.</summary>
+    public SdfFieldEvaluator UpdateContact(SdfProgram previous, SdfProgram next) {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(next);
+        if (m_builtAt != Puck.Abstractions.CodeRevision.Current || m_reading != SdfFieldReading.Contact ||
+            m_fieldKey is not { } key || KeyOf(previous, m_reading, null, 0f, out _) != key ||
+            previous.PartKeys.Count < m_instructions.Length || next.PartKeys.Count < next.Instructions.Count ||
+            next.SampledFields.Count != 0 || previous.GlyphAtlas != next.GlyphAtlas) { return new(next); }
+        if (next.FieldKey == previous.FieldKey) { return this; }
+        return new SdfFieldEvaluator(next, SdfFieldReading.Contact, false, false, null, 0f, false, this, previous);
+    }
+
+    public int ReusedInstructions { get; }
     // What the evaluator reads its program as: the reading and the glyph atlas and cell a render reading binds.
     private readonly UInt128 m_readingKey;
     // The program's part keys (SdfProgram.PartKeys) and, for each instruction, the instance whose range holds it or -1,
@@ -187,7 +204,8 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     public SdfFieldEvaluator(SdfFieldProjection projection, SdfFieldReading reading, bool regional = false, bool recordsRegions = false, FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f)
         : this(source: (projection ?? throw new ArgumentNullException(paramName: nameof(projection))), reading: reading, regional: regional, recordsRegions: recordsRegions, glyphAtlas: glyphAtlas, glyphCell: glyphCell, keepsParts: false) { }
 
-    private SdfFieldEvaluator(ISdfFieldSource source, SdfFieldReading reading, bool regional, bool recordsRegions, FontAtlasImageData? glyphAtlas, float glyphCell, bool keepsParts) {
+    private SdfFieldEvaluator(ISdfFieldSource source, SdfFieldReading reading, bool regional, bool recordsRegions, FontAtlasImageData? glyphAtlas, float glyphCell, bool keepsParts,
+        SdfFieldEvaluator? prior = null, SdfProgram? previous = null) {
         if ((glyphAtlas is not null) && (source.GlyphAtlas != 0) && (glyphAtlas.ContentHash.Value != source.GlyphAtlas)) {
             throw new ArgumentException(message: "The glyph atlas differs from the atlas named by the program.", paramName: nameof(glyphAtlas));
         }
@@ -198,7 +216,8 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
         m_reading = reading;
         m_fieldKey = KeyOf(glyphAtlas: glyphAtlas, glyphCell: glyphCell, reading: reading, readingKey: out m_readingKey, source: source);
-        m_instructions = Compile(glyphAtlas: glyphAtlas, glyphCell: glyphCell, reading: reading, source: source);
+        m_instructions = Compile(source, reading, glyphAtlas, glyphCell, prior, previous, out var linked);
+        ReusedInstructions = linked;
         m_stepScale = CertifiedStepScale(compiled: m_instructions, source: source);
         m_marchIterations = SdfFieldMarch.IterationsFor(stepScale: m_stepScale);
         var reaches = BuildShapeReaches(compiled: m_instructions, source: source);
@@ -303,13 +322,29 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
     // Validates and converts a field's instruction stream ONCE — see the type remarks' excluded-ops rule for what
     // throws and why.
-    private static CompiledInstruction[] Compile(ISdfFieldSource source, SdfFieldReading reading, FontAtlasImageData? glyphAtlas, float glyphCell) {
+    private static CompiledInstruction[] Compile(ISdfFieldSource source, SdfFieldReading reading, FontAtlasImageData? glyphAtlas, float glyphCell,
+        SdfFieldEvaluator? prior, SdfProgram? previous, out int linked) {
+        linked = 0;
         var instructions = source.InstructionsSpan;
         var compiled = new CompiledInstruction[instructions.Length];
         var deferred = DeferredScopes(instructions: instructions, reading: reading);
 
         for (var index = 0; (index < instructions.Length); index++) {
             var instruction = instructions[index];
+            if (previous is not null && prior is not null && source is SdfProgram current &&
+                instruction.Op != SdfOp.PopField) {
+                var old = index;
+                if ((uint)old >= (uint)prior.m_instructions.Length || previous.PartKeys[old] != current.PartKeys[index]) {
+                    old += prior.m_instructions.Length - instructions.Length;
+                }
+                if ((uint)old < (uint)prior.m_instructions.Length && previous.PartKeys[old] == current.PartKeys[index] &&
+                    previous.Instructions[old] == instruction &&
+                    (instruction.Op != SdfOp.ShapeBlend || ((ISdfFieldSource)previous).ShapeStepScaleAt(old) == source.ShapeStepScaleAt(index))) {
+                    compiled[index] = prior.m_instructions[old];
+                    linked++;
+                    continue;
+                }
+            }
 
             if (
                 (reading == SdfFieldReading.Contact) &&

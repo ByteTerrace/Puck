@@ -171,6 +171,7 @@ public sealed partial class NavigationRuntime {
                             m_walkable[node] = false;
                             m_ground[node] = FixedQ4816.Zero;
                         }
+                        m_work.Cells++;
                         if (domain.TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, scratch: m_scratch, work: ref m_work)) {
                             m_ground[node] = routeY;
                             m_walkable[node] = true;
@@ -278,7 +279,7 @@ public sealed partial class NavigationRuntime {
                     walkable: m_walkable,
                     work: new NavigationBakeWork(
                         AllocatedBytes: allocated,
-                        Cells: domain.CellCount,
+                        Cells: m_work.Cells,
                         EdgeProofs: m_work.EdgeProofs,
                         Edges: m_work.Edges,
                         Grounds: m_work.Grounds,
@@ -316,6 +317,7 @@ public sealed partial class NavigationRuntime {
         }
 
         private struct BakeCounts {
+            public long Cells;
             public long Walkable;
             public long Grounds;
             public long Occupancies;

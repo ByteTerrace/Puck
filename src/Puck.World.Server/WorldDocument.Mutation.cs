@@ -53,9 +53,9 @@ public sealed partial class WorldDocument {
         if (mutation is WorldMutation.SetViewDefaults or WorldMutation.SetViewSeatRig or WorldMutation.SetViewSeatControl or WorldMutation.SetViewPost) {
             return TryStageDocument(m_definition, mutation, tick, engineTick, out stage, out evictedKey, out reason);
         }
-        if (EditsShadingAlone(mutation, m_definition)) {
+        if (mutation is WorldMutation.Stroke or WorldMutation.Attach or WorldMutation.UpsertPlacement or WorldMutation.RemovePlacement || EditsShadingAlone(mutation, m_definition)) {
             if (!TryStageDocument(m_definition, mutation, tick, engineTick, out stage, out evictedKey, out reason)) { return false; }
-            if (stage.Kind == WorldInstallKind.Presentation) { return true; }
+            if (stage.Kind is WorldInstallKind.Presentation or WorldInstallKind.Field) { return true; }
             stage.Dispose();
         }
         return TryStageDocument(Host.MaterializeArena(), mutation, tick, engineTick, out stage, out evictedKey, out reason);
@@ -196,6 +196,7 @@ public sealed partial class WorldDocument {
         // composed over: the candidate holds the installed declaration of every state row it did not name, so only the
         // parts the mutation changed read as changed.
         var products = kind switch {
+            WorldInstallKind.Field => PlanProducts(previous: m_definition, candidate: candidate).ForField(),
             WorldInstallKind.Full => PlanProducts(previous: m_definition, candidate: candidate),
             WorldInstallKind.Presentation => PlanProducts(previous: m_definition, candidate: candidate).ForPresentation(),
             _ => default(WorldProductPlan),
@@ -356,6 +357,7 @@ public sealed partial class WorldDocument {
             return WorldInstallKind.Value;
         }
 
+        if (FieldEdit(mutation, previous, candidate)) { return WorldInstallKind.Field; }
         return ((
             ReferenceEquals(objA: candidate.StateCatalog, objB: previous.StateCatalog) &&
             (mutation is WorldMutation.UpsertCreation upsert) &&
@@ -369,6 +371,32 @@ public sealed partial class WorldDocument {
     // Whether a creation upsert replaces an installed row with one that differs from it only in what shading reads
     // (WorldPrototype.DiffersInShadingAlone): the submitted row itself before composition, or the composed one after.
     // A row whose values are still unresolved references is not judged before composition resolves it.
+    internal static bool FieldEdit(WorldMutation? mutation, WorldDefinition previous, WorldDefinition candidate) {
+        if (!ReferenceEquals(candidate.StateCatalog, previous.StateCatalog)) { return false; }
+        var changed = WorldDocumentInputs.Changed(previous, candidate);
+        if (mutation is WorldMutation.Stroke stroke) {
+            return changed == WorldDocumentInputs.Of(WorldDocumentInput.Prototypes) &&
+                !previous.Placements.Any(row => row.PrototypeId == stroke.Creation && row.Inhabit is not null);
+        }
+        var id = mutation switch {
+            WorldMutation.Attach attach => attach.Placement.Id,
+            WorldMutation.UpsertPlacement put => put.Placement.Id,
+            WorldMutation.RemovePlacement take => take.Id,
+            _ => null,
+        };
+        if (id is null || changed != WorldDocumentInputs.Of(WorldDocumentInput.PlacementRows)) { return false; }
+        var before = WorldDefinitionRows.FindPlacement(previous.Placements, id);
+        var after = WorldDefinitionRows.FindPlacement(candidate.Placements, id);
+        return (before is not null || after is not null) && Simple(before) && Simple(after) &&
+            !candidate.Placements.Any(row => row.Parent == id && !Simple(row));
+
+        static bool Simple(WorldPlacement? row) => row is null or {
+            Solid: not null, Inhabit: null, FaceSources: null, Region: null, Attach: null, Contribution: null,
+            Respond: null, Board: null, Deal: null, DealSlot: null, Spatial: null, Pointer: null, Turn: null,
+            Net: null, Shift: null, Scatter: null, Surface: null,
+        };
+    }
+
     private static bool EditsShadingAlone(WorldMutation mutation, WorldDefinition previous, WorldPrototype? replacement = null) {
         if (
             (mutation is not WorldMutation.UpsertCreation upsert) ||
@@ -402,6 +430,8 @@ public enum WorldInstallKind {
     /// <summary>Only what presentation reads changed: the definition is adopted and delivered, and the arena, every
     /// compiled product and the population stay.</summary>
     Presentation,
+    /// <summary>Only static solid geometry changes. Rebind the contact and navigation consumers.</summary>
+    Field,
     /// <summary>The rules, the arena, the fields, the screens and, when the mutation reaches them, the population are
     /// rebuilt against the candidate.</summary>
     Full,

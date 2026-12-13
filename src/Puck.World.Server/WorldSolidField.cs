@@ -45,7 +45,28 @@ namespace Puck.World.Server;
 /// constructor throw at install time. Every moving body's step is proved clear of the solids by a certified sweep over
 /// the evaluator's bounds before the contact solve runs.</para>
 /// </remarks>
-public sealed class WorldSolidField : IContactField {
+public sealed class WorldSolidField : IRegionalContactField {
+    // Keep the description of one snapshot. Navigation may still hold a bake
+    // several generations behind, so compare those two programs directly.
+    private sealed record Snapshot(SdfProgram Program, FixedWorldCollision Tuning, FixedQ4816 KitReach) : IFieldSnapshot {
+        public bool TryDifference(IFieldSnapshot previous, out FixedAabb changed) {
+            changed = FixedAabb.Everywhere;
+            if (previous is not Snapshot source || source.Tuning != Tuning || source.KitReach != KitReach) { return false; }
+            var gradient = Tuning.GradientProbe > FixedQ4816.Zero ? Tuning.GradientProbe : FixedColliderField.DefaultGradientStep;
+            changed = SdfEditReach.Between(source.Program, Program, KitReach + Tuning.ContactSkin + gradient);
+            return !changed.IsEverywhere;
+        }
+    }
+
+    public IContactField Within(in FixedAabb region) => this;
+
+    public bool TryDifference(IContactField other, out FixedAabb changed) {
+        changed = FixedAabb.Everywhere;
+        return other is WorldSolidField previous && m_regions.Count == 0 && previous.m_regions.Count == 0 &&
+            !MovingSolids.HasLiveGeometry && !previous.MovingSolids.HasLiveGeometry &&
+            ((IRegionalContactField)StaticField).TryDifference(previous.StaticField, out changed);
+    }
+
     // The same float-safety margin the client stamper adds around a placement's render reach, in world units.
     private const float InstanceBoundMargin = 0.4f;
 
@@ -67,6 +88,20 @@ public sealed class WorldSolidField : IContactField {
     // scale, in world units; the contact skin is added per tuning.
     private readonly FixedQ4816 m_kitReach;
     private readonly IReadOnlyList<WorldFieldRegion> m_regions;
+    private sealed record RowEmission(WorldPrototype Prototype, CompiledPlacementStamp Stamp, WorldSolid Solid,
+        SdfProgramBuilder.Emission Emission, long Shapes) {
+        public bool Matches(WorldPrototype creation, CompiledPlacementStamp stamp, WorldSolid solid) =>
+            Solid == solid && (ReferenceEquals(Prototype.EngineDocument, creation.EngineDocument) ||
+                (Prototype.CanonicalHash == creation.CanonicalHash && !WorldStateDocumentValues.HasReference(creation.Document))) &&
+            (ReferenceEquals(Stamp, stamp) || Stamp.FixedRotation == stamp.FixedRotation &&
+                Stamp.Frame.FixedScale == stamp.Frame.FixedScale && Stamp.Instances.SequenceEqual(stamp.Instances));
+    }
+    private IReadOnlyDictionary<string, RowEmission> m_emissions = new Dictionary<string, RowEmission>();
+
+    /// <summary>Rows linked from the preceding snapshot without running the stamp emitter.</summary>
+    public int ReusedEmissions { get; private init; }
+    public int EmissionCount => m_emissions.Count;
+    public int ReusedInstructions => m_evaluator.ReusedInstructions;
     private readonly SdfProgram m_program;
     private readonly IWorldQuery m_query;
     private readonly IFieldEvaluator m_queryField;
@@ -204,7 +239,7 @@ public sealed class WorldSolidField : IContactField {
             bounds: baseBounds,
             sweepBoundsQueryBudget: FixedFieldContactSolver.DefaultSweepBoundsQueryBudget,
             sweepWork: FixedContactSweepWork.Process
-        );
+        ) { Snapshot = extraFields.Count == 0 ? new Snapshot(program, tuning, kitReach) : null };
     }
 
     /// <summary>Gets the authored solids alone as a contact field, without the field lattice's columns or the moving
@@ -422,6 +457,8 @@ public sealed class WorldSolidField : IContactField {
         var tuning = FixedWorldCollision.Compile(collision: definition.Collision);
         var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
         var builder = new SdfProgramBuilder();
+        var emissions = new Dictionary<string, RowEmission>(StringComparer.Ordinal);
+        var reused = 0;
         var placementShapeCount = 0L;
         var spaces = WorldPlacementFrameCompilation.MovingSpaces(definition: definition);
         var local = new Dictionary<string, (SdfProgramBuilder Builder, List<int> Materials)>(comparer: StringComparer.Ordinal);
@@ -521,6 +558,9 @@ public sealed class WorldSolidField : IContactField {
                 (target, materialMap) = entry;
                 stamp = stamp.RelativeTo(parent: frames[root]);
             }
+            // The stamp includes the resolved parent frame, projection, seed
+            // and copies. A row reused by name alone could be at a new pose.
+            var retained = materialMap is null ? previous?.m_emissions.GetValueOrDefault(placement.Id) : null;
             var fixedRotation = stamp.FixedRotation;
             var scale = stamp.Frame.FixedScale;
 
@@ -533,6 +573,17 @@ public sealed class WorldSolidField : IContactField {
                 material = id;
             }
 
+            if (retained is { } priorRow && priorRow.Matches(creation, stamp, solid) &&
+                target.CanAppendEmission(priorRow.Emission, material)) {
+                target.AppendEmission(priorRow.Emission, material);
+                placementShapeCount += priorRow.Shapes;
+                emissions.Add(placement.Id, priorRow);
+                reused++;
+                continue;
+            }
+            var mark = target.MarkEmission();
+            var firstShape = placementShapeCount;
+            var firstExtra = extraFields.Count;
             stamp.ForEachFixed(visitor: instance => EmitCopy(target: target, creation: creation, material: material, reach: reach, solid: solid,
                 transform: new FixedCreationStampTransform(
                     Origin: instance.Origin,
@@ -540,6 +591,9 @@ public sealed class WorldSolidField : IContactField {
                     Scale: scale,
                     ReflectionNormal: instance.ReflectionNormal
                 )));
+            if (materialMap is null && firstExtra == extraFields.Count) {
+                emissions.Add(placement.Id, new(creation, stamp, solid, target.RetainEmission(mark, material), placementShapeCount - firstShape));
+            }
         }
         foreach (var pose in (posed ?? [])) {
             if ((pose.Placement.Solid is not { } solid) || !CreationStampEmitter.EmitsContact(document: pose.Creation.EngineDocument)) {
@@ -598,7 +652,8 @@ public sealed class WorldSolidField : IContactField {
         var program = builder.Build(replaces: previous?.m_program);
 
         WorldBootWork.Count(kind: WorldBootWork.ShapeBuilds);
-        var evaluator = new SdfFieldEvaluator(program: program);
+        var evaluator = previous is null ? new SdfFieldEvaluator(program) :
+            previous.m_evaluator.UpdateContact(previous.m_program, program);
 
         var moving = WorldColliderSet.Build(definition, movingOnly: true);
         var contactSpaces = new List<WorldContactSpace>(capacity: local.Count);
@@ -636,7 +691,7 @@ public sealed class WorldSolidField : IContactField {
             tuning: tuning,
             extraFields: extraFields,
             extraBounds: extraBounds
-        );
+        ) { m_emissions = emissions, ReusedEmissions = reused };
 
         return true;
     }
@@ -701,7 +756,7 @@ public sealed class WorldSolidField : IContactField {
             program: m_program, evaluator: m_evaluator, grid: m_banded?.Grid, kitReach: m_kitReach, regions: regions,
             placementShapeCount: PlacementShapeCount, census: Census, tuning: tuning, holdableMaterials: m_holdableMaterials,
             holdableGrantedByOverride: m_holdableGrantedByOverride, defaultGrip: m_defaultGrip, movingSolids: (movingSolids ?? MovingSolids),
-            extraFields: m_extraFields, extraBounds: m_extraBounds) { BuiltFrom = BuiltFrom };
+            extraFields: m_extraFields, extraBounds: m_extraBounds) { BuiltFrom = BuiltFrom, m_emissions = m_emissions, ReusedEmissions = ReusedEmissions };
 
     /// <summary>Re-wraps this field's already-compiled program with fresh solver scalars, reusing the wrapped
     /// <see cref="SdfFieldEvaluator"/> (safe to share by reference — it holds only an immutable instruction array) and
@@ -734,5 +789,5 @@ public sealed class WorldSolidField : IContactField {
             tuning: tuning,
             extraFields: m_extraFields,
             extraBounds: m_extraBounds
-        ) { BuiltFrom = BuiltFrom };
+        ) { BuiltFrom = BuiltFrom, m_emissions = m_emissions, ReusedEmissions = ReusedEmissions };
 }

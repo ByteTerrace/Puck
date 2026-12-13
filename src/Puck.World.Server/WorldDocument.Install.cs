@@ -270,6 +270,19 @@ public sealed partial class WorldDocument {
                     stage.Authority.Install();
                     InstallRuntimeStateValue(definition: candidate, mutation: request.Mutation!, arena: request.Arena);
                     break;
+                case WorldInstallKind.Field:
+                    stage.Authority.Install();
+                    if (Host.TryKeepRuleReceipt(candidate)) {
+                        Host.AdoptBound(candidate);
+                    } else {
+                        _ = Host.RecompileRules(arena: Host.Arena, compilation: request.Compilation,
+                            continuity: WorldArenaContinuity.Edit, definition: candidate);
+                    }
+                    Host.Population.InstallProjectedSolids(m_definition, stage.Solids);
+                    MarkDefinitionDeliveryPending();
+                    timings.Install = Lap(started: ref started);
+                    NarrateProducts(plan: request.Products, population: false, timings: timings);
+                    break;
                 case WorldInstallKind.Presentation:
                     stage.Authority.Install();
                     InstallPresentation(definition: candidate);

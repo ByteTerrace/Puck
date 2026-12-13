@@ -45,7 +45,22 @@ public sealed class FixedFieldContactSolver(
     IFieldBounds? bounds,
     int sweepBoundsQueryBudget,
     FixedContactSweepWork sweepWork
-) : IContactField {
+) : IRegionalContactField {
+    /// <summary>Immutable provenance for the static field. A live evaluator
+    /// without this proof requires a fresh navigation bake.</summary>
+    public IFieldSnapshot? Snapshot { get; init; }
+
+    public IContactField Within(in FixedAabb region) => this;
+
+    public bool TryDifference(IContactField other, out FixedAabb changed) {
+        changed = FixedAabb.Everywhere;
+        return other is FixedFieldContactSolver solver &&
+            m_skin == solver.m_skin && m_gradientProbe == solver.m_gradientProbe && m_gradientUp == solver.m_gradientUp &&
+            m_groundedThreshold == solver.m_groundedThreshold && m_iterations == solver.m_iterations &&
+            m_sweepBudget == solver.m_sweepBudget && Snapshot is { } current && solver.Snapshot is { } previous &&
+            current.TryDifference(previous, out changed);
+    }
+
     /// <summary>The bounds queries a host's solver lets one core sphere's certified sweep spend: enough for an
     /// ordinary tick's motion along a floor in steps of the core's clearance, so a sweep that runs out has met
     /// geometry its budget cannot resolve, and the body stops at the ground it proved.</summary>
@@ -542,4 +557,10 @@ public sealed class FixedFieldContactSolver(
 
         return false;
     }
+}
+
+/// <summary>Bounds a change between immutable samples of a collision field.
+/// Unknown provenance or an unbounded change requires a whole bake.</summary>
+public interface IFieldSnapshot {
+    bool TryDifference(IFieldSnapshot previous, out FixedAabb changed);
 }

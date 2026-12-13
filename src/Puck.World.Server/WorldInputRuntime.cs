@@ -78,6 +78,9 @@ public sealed partial class WorldInputRuntime {
     /// install that changes none of them, and keeps the population whose input catalog the owners read, leaves the
     /// owners as they are.</summary>
     public WorldDocumentInputs BuiltFrom { get; private set; }
+
+    /// <summary>Number of installed input reconfigurations since boot.</summary>
+    public int ConfigurationRevision { get; private set; }
     /// <summary>The open processing interval, with its original rate's exact engine coordinates.</summary>
     public WorldInputInterval Interval { get; private set; }
     /// <summary>Number of admitted owners, including local script and simulation observation sessions.</summary>
@@ -273,6 +276,7 @@ public sealed partial class WorldInputRuntime {
     /// <param name="definition">The installed definition.</param>
     /// <exception cref="ArgumentException">An owner cannot synchronize with <paramref name="definition"/>.</exception>
     public void Reconfigure(WorldDefinition definition) {
+        ConfigurationRevision++;
         var recording = WorldDocumentReads.Begin();
 
         try {

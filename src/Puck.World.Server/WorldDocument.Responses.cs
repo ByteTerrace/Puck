@@ -43,6 +43,7 @@ public sealed partial class WorldDocument {
             _ = TryBuildSolids(
                 definition: definition,
                 reason: out _,
+                previous: m_solids,
                 solids: out var solids
             );
             AdoptSolidField(solids: solids);

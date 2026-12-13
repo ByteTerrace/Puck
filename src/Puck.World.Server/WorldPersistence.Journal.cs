@@ -197,6 +197,28 @@ public sealed partial class WorldPersistence {
         }
 
         // Every unit the replayed document holds differently from the live one is judged, once.
+        // Replay establishes the value of the toggled row. Project only
+        // that row into the live definition so newer holdings and arena
+        // values survive the undo. The same staging and clearance checks
+        // run in both directions before either snapshot becomes visible.
+        if (toggled.Count == 1 && journal[toggled[0]].MutationOrNone is { } edit &&
+            WorldDocument.FieldEdit(edit, redo ? prefix : with, redo ? with : prefix) &&
+            RestoreFieldRow(live, candidate, edit) is { } field && WorldDocument.FieldEdit(edit, live, field)) {
+            if (!WorldDefinitionValidator.TryValidateChange(before: live, after: field, compilation: out var compilation, reason: out var refused) ||
+                !Host.Document.TryStageInstall(new WorldDocument.InstallRequest(field, live, WorldInstallKind.Field,
+                    Host.Document.PlanProducts(live, field).ForField(), principal) { Arena = Host.Arena, Compilation = compilation },
+                    out var narrow, out refused)) {
+                return RefuseUndo(connectionId: connectionId, correlationId: correlationId, refusal: $"{verb} refused: {refused}");
+            }
+            if (!Host.Document.TryKeepClear(field, [(edit, redo)], out var blocked)) {
+                narrow.Dispose();
+                return RefuseUndo(connectionId: connectionId, correlationId: correlationId, refusal: $"{verb} refused: {blocked}");
+            }
+            Host.Document.CommitInstall(narrow);
+            WorldBootWork.Count(kind: WorldBootWork.UndoNarrowInstalls);
+            return AcceptUndo(connectionId: connectionId, correlationId: correlationId, detail: (", field install" + changed),
+                named: named, journal: next, principal: principal, stage: narrow);
+        }
         if (!WorldDefinitionValidator.TryValidateChange(before: live, after: candidate, compilation: out _, reason: out var invalid)) {
             return RefuseUndo(connectionId: connectionId, correlationId: correlationId, refusal: $"{verb} refused: the replayed document is invalid — {invalid}");
         }
@@ -237,6 +259,32 @@ public sealed partial class WorldPersistence {
     }
 
     // Whether `document` already holds the value `restore` writes into its state cell.
+    private static WorldDefinition? RestoreFieldRow(WorldDefinition live, WorldDefinition candidate, WorldMutation edit) {
+        if (edit is WorldMutation.Stroke stroke) {
+            if (WorldDefinitionRows.FindCreation(candidate.Creations, stroke.Creation) is not { } replayed ||
+                !WorldRowKeys.Creations.IndexOf(live.Creations).TryGetPosition(stroke.Creation, out var index)) { return null; }
+            var rows = live.Creations.ToArray();
+            rows[index] = replayed;
+            return live with { CreationsRaw = rows };
+        }
+        var id = edit switch {
+            WorldMutation.Attach attach => attach.Placement.Id,
+            WorldMutation.UpsertPlacement update => update.Placement.Id,
+            WorldMutation.RemovePlacement take => take.Id,
+            _ => null,
+        };
+        if (id is null) { return null; }
+        var held = WorldPlacementIndex.ById(live.Placements);
+        var placements = new WorldPlacement[candidate.Placements.Count];
+        for (var row = 0; row < placements.Length; row++) {
+            var replay = candidate.Placements[row];
+            if (replay.Id == id) { placements[row] = replay; }
+            else if (held.TryGetValue(replay.Id, out var standing)) { placements[row] = standing; }
+            else { return null; }
+        }
+        return live with { PlacementRowsRaw = placements };
+    }
+
     private static bool Holds(WorldDefinition document, WorldMutation restore) {
         if ((restore is not WorldMutation.UpsertStateCell set) || (WorldDefinitionRows.FindStateRow(name: set.Row, rows: document.StateRaw?.World) is not { } row)) {
             return false;

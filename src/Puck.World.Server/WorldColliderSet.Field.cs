@@ -7,6 +7,7 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldColliderSet {
     private IReadOnlyList<WorldContactSpace> m_contactSpaces = [];
+    internal bool HasLiveGeometry => m_contactSpaces.Count != 0 || m_attachedRows.Count != 0;
     internal IReadOnlyList<WorldContactSpace> ContactSpaces => m_contactSpaces;
     internal void PlaceSpaces(IReadOnlyList<WorldContactSpace> spaces, WorldDefinition definition) {
         m_contactSpaces = spaces;
