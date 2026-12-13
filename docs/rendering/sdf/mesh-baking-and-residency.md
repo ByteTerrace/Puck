@@ -35,7 +35,7 @@ Each background GPU batch runs two primary kernels: an instance-mask builder (`s
 
 Standard Marching Cubes places mesh vertices strictly on grid edges, which inevitably bevels sharp corners and hard mechanical creases. Puck instead uses **manifold dual contouring**: inside every cell whose eight corners straddle the zero surface, Puck solves the tangent planes of its edge crossings with a quadratic error function (QEF) to place one vertex per surface patch directly onto sharp edges and corners, then emits one quad per sign-changing grid edge linking the four surrounding cells.
 
-Each group goes through five stages on the CPU thread pool between GPU sampling rounds:
+Each group goes through five stages on the engine's job pool, as background `Bake` jobs ranked by the group's demand, between GPU sampling rounds:
 
 1. **Coarse-to-fine lattice:** A coarse bounding lattice tightens the group's surface box, then builds a final grid of up to **65 samples per axis** (no finer than **1.5 cm** before refinement). Creations can specify an authored `finestDetail` spacing (default **2 mm**, clamped to 1–50 mm) for thin plates, bevels, and relief; folded shapes emit per-copy bounds so thin rails cannot slip between coarse samples.
 2. **Adaptive refinement:** Coarse cells subdivide down to **5 mm** (up to 4× per axis, or 8× inside declared detail regions) wherever a cell holds multiple surface patches or an edge crosses a thin sheet or narrow gap measured relative to the field's local slope. Ordinary sharp box corners stay unrefined so they remain crisp, transition cells contour smoothly without T-junctions, and thin sub-cell sheets close before contouring so knife-edge rims never fray into holes.
@@ -61,6 +61,20 @@ Every finished group is keyed by a 128-bit geometry hash covering its instructio
 
 - **In-memory library (`SdfMeshLibrary`):** Shared across every residency in the process so portal worlds and returning bodies reuse meshes instantly, remapping only triangle materials when palette IDs differ.
 - **Persistent disk store (`SdfMeshStore`):** An 8 GiB LRU cache keyed by geometry hash plus the build's bake identity (shader bytecode and IL/type-layout closure of the baking code). Unchanged worlds reboot straight from disk on the thread pool with zero baking, and corrupt entries are deleted and re-baked automatically.
+
+### Which cells the surface can enter
+
+The coarse search narrows a group's box to the samples the surface can lie within half the finest spacing of (`SdfMeshPathBake.Refine`), and a final lattice refines the region cells the surface can enter, those whose nearest corner lies within half the cell's diagonal $R$ of it (`SdfSampledLattice.Plan`). A corner within $R$ of the surface reads no more than the field's **local modulus** over the cell at $R$: the most the field can change between two points of the cell $R$ apart. A unit-Lipschitz field's is $R$, but a creation scope that applies a trailing relief or smooth blends across warped shapes is clamped at its pop by its worst bound $L_{\text{scope}}$, so its field changes by far less than $R$ across most cells.
+
+For a static group, both refine paths read one `SdfLatticeAdmission`, built from each instance's `SdfAdmissionProfile` (`SdfProgram.AdmissionOf`). For a scope whose shapes compose to the bound $L_0$, carrying a relief of slope $L_g$ and amplitude ceiling $A$, a cell's threshold is
+
+$$\frac{L_0 R + \min(L_g R,\ 2A)}{L_{\text{scope}}}$$
+
+A coarse cell beside a relieved wall therefore admits by the relief's true swing $2A$, not by its slope across the whole cell. The profile composes this per instance exactly as `SdfProgram.AnalyzeLipschitz` composes bounds, then takes the greatest value over the instances whose bounds meet the cell:
+
+- A relief counts only where its masks can be nonzero: within a ball about its mask regions, when its chain maps the regions to world space by a similarity.
+- A source tile's closing box counts only in cells that meet the box's boundary.
+- A cell that no instance's bound meets, and every cell of a dynamic, world, clamped, glyph, sampled or operand group, keeps the unit-Lipschitz threshold $R$.
 
 ### A region cell in two rounds
 
@@ -150,7 +164,7 @@ During live frame rendering, views never evaluate the SDF for normals; they inte
 - **`sdf-mesh-bake-gradient`:** Walks the field in forward-mode dual arithmetic (`SdfDual`, `SdfDual2`, `SdfDual3`) generated from the same formulas as the plain evaluator. Piecewise branches (`min`, `max`, `clamp`, `select`) forward the winning branch's derivative, preserving exact crease normals.
 - **`sdf-mesh-bake-surface`:** Runs the shared edge-root search directly on the GPU, returning each edge crossing's exact position and analytic gradient in one round trip.
 
-Primitives evaluated through side tables, atlases, or inner searches (`RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion`, and bulging/multi-strand `Sweep` searches) take **four local tetrahedral taps of that single primitive alone** and transform the local slope through the walk's Jacobian without re-evaluating the rest of the program. Only three GPU cases clear dual coverage and fall back to four full-field tetrahedral taps at the call site: **`WallpaperFold`**, **`LaneErode`**, and **masked `NoiseDisplace`** (where mask rows stay constant on the GPU to preserve RADV register occupancy). The bake start log reports any stencil-forcing opcodes via `stencil-ops=[…]`.
+Primitives evaluated through side tables, atlases, or inner searches (`ConvexPolygon`, `Path`, `Glyph`, `SampledRegion`, and bulging/multi-strand `Sweep` searches) take **four local tetrahedral taps of that single primitive alone** and transform the local slope through the walk's Jacobian without re-evaluating the rest of the program. A **masked `NoiseDisplace`** takes the same four local taps of its mask weight alone (`sdfMaskProductDual`), since a dual mask walk costs RADV a third of the kernel's occupancy. `RegularPolygon`, `Star` and `RepeatPolar` (over the dihedral reflection fold), `WallpaperFold`, `LogSphere`, `CellJitter`, and `LaneErode` are shared formulas whose generated duals carry the Jacobian and the erosion's slope. An op whose arm keeps no derivatives falls back to four full-field tetrahedral taps at the call site; the bake start log reports any such opcodes via `stencil-ops=[…]`.
 
 ## The CPU's gradients
 
@@ -158,9 +172,9 @@ Every CPU consumer that needs a bake gradient—offline mesh audits (`puck mesh 
 
 | Primitive or operation | CPU gradient strategy |
 |---|---|
-| Formula-backed shapes, warps, blends, reliefs, and masked reliefs | Single forward-mode fixed-point dual pass (including analytic mask-weight slopes); hard branches propagate the winning face. |
+| Formula-backed shapes (`RegularPolygon`, `Star` and `Polyhedron` over their reflection folds among them), warps, folds (`RepeatPolar`, `WallpaperFold`, `LogSphere`, `CellJitter`), lane erosion, blends, reliefs, and masked reliefs | Single forward-mode fixed-point dual pass (including analytic mask-weight slopes); hard branches propagate the winning face. |
 | `Ellipse`, `CellDisplace`, `Sweep` | Analytic projection, winning Voronoi feature/bisector, or winning curve sphere normal. |
-| `RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion` | Four local tetrahedral taps of that primitive alone at the lattice spacing, pulled back through the point's Jacobian. |
+| `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion` | Four local tetrahedral taps of that primitive alone at the lattice spacing, pulled back through the point's Jacobian. |
 | Operations without a fixed-point dual | Full-field four-tap stencil fallback clamped to at least `ResolutionSpacing`. |
 
 > [!IMPORTANT]

@@ -128,10 +128,12 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
     /// <param name="placements">The mesh placements the export's instance records address.</param>
     /// <param name="placementVersion">The placements' version.</param>
     /// <param name="rooted">Called on the frame thread once the upload's root words have landed.</param>
+    /// <param name="jobs">The pool and owner the upload's cut runs its jobs under: the claimant's irradiance volume's
+    /// (<see cref="SdfMeshIrradiance.UploadJobs"/>).</param>
     /// <returns>The upload, which the claimant publishes (<see cref="Publish"/>) or withdraws (<see cref="Withdraw"/>),
     /// then disposes.</returns>
-    internal Upload Begin(object claimant, SdfMeshIrradianceScene scene, IReadOnlyDictionary<SdfMesh, SdfMeshRegionMesh> placements, long placementVersion, Action rooted) {
-        var upload = new Upload(store: this, claimant: claimant, scene: scene, placements: placements, placementVersion: placementVersion, rooted: rooted);
+    internal Upload Begin(object claimant, SdfMeshIrradianceScene scene, IReadOnlyDictionary<SdfMesh, SdfMeshRegionMesh> placements, long placementVersion, Action rooted, (JobPool Pool, JobOwner Owner) jobs) {
+        var upload = new Upload(store: this, claimant: claimant, jobs: jobs, scene: scene, placements: placements, placementVersion: placementVersion, rooted: rooted);
 
         lock (m_gate) {
             m_uploads.Add(item: upload);
@@ -442,21 +444,43 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         }
     }
 
-    /// <summary>One claimant's scene on its way into the store: its export, created by a worker, the chunks that worker
-    /// cuts from the words the arena does not hold yet, and its root words last.</summary>
+    /// <summary>One claimant's scene on its way into the store: its export, created by its cut, the chunks the cut makes
+    /// of the words the arena does not hold yet, and its root words last. The cut runs as background jobs of its
+    /// claimant's irradiance volume (<see cref="CutJob"/>, <see cref="JobClass.Lighting"/>), a unit at a time, and hands
+    /// its chunks over through a bounded channel the store's take drains; a cut that finds the channel full parks, holding
+    /// no worker, and the take that makes room submits it again.</summary>
     internal sealed class Upload : IDisposable {
+        private const int ChunkCapacity = (SdfGpuWork.MostUploadJobBytes / SdfGpuWork.UploadChunkBytes);
+        // Whether a cut job owns the cut (Owned: queued or running, the one writer of the cut's state) or none does
+        // (Parked: the channel was full), so exactly one side wakes a parked cut: the take that makes room, or the
+        // cancellation that ends it.
+        private const int Owned = 0;
+        private const int Parked = 1;
+
         private readonly SdfMeshProbeScenes m_store;
         private readonly Action m_rooted;
         // Bounded at the chunks one residency's upload may take (RecordOwed's most, at most SdfGpuWork.MostUploadJobBytes),
-        // so the worker has cut a whole upload's worth ahead of each take.
-        private readonly Channel<Chunk> m_chunks = Channel.CreateBounded<Chunk>(new BoundedChannelOptions(SdfGpuWork.MostUploadJobBytes / SdfGpuWork.UploadChunkBytes) { SingleReader = true, SingleWriter = true });
+        // so the cut has made a whole upload's worth ahead of each take.
+        private readonly Channel<Chunk> m_chunks = Channel.CreateBounded<Chunk>(new BoundedChannelOptions(ChunkCapacity) { SingleReader = true, SingleWriter = true });
         private readonly CancellationTokenSource m_cancel = new();
+        private readonly JobPool m_pool;
+        private readonly JobOwner m_owner;
+        // Completes as the cut ends: with every chunk and the root handed over, cancelled, or with the fault that ended it.
+        private readonly TaskCompletionSource m_work = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         private Chunk? m_root;
-        private Task? m_work;
+        // The cut's state, the owning job's alone: the run of the export's changed words it cuts next, the word within it,
+        // and a chunk made that the full channel did not take yet.
+        private int m_run;
+        private int m_offset;
+        private Chunk? m_pending;
+        private int m_cut = Owned;
+        // The job that owns the cut or last did, which a cancellation cancels.
+        private CutJob? m_job;
 
-        internal Upload(SdfMeshProbeScenes store, object claimant, SdfMeshIrradianceScene scene, IReadOnlyDictionary<SdfMesh, SdfMeshRegionMesh> placements, long placementVersion, Action rooted) {
+        internal Upload(SdfMeshProbeScenes store, object claimant, SdfMeshIrradianceScene scene, IReadOnlyDictionary<SdfMesh, SdfMeshRegionMesh> placements, long placementVersion, Action rooted, (JobPool Pool, JobOwner Owner) jobs) {
             m_store = store;
             m_rooted = rooted;
+            (m_pool, m_owner) = jobs;
             Claimant = claimant;
             Scene = scene.Acquire();
             PlacementVersion = placementVersion;
@@ -475,51 +499,143 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         /// <summary>Gets whether the upload's root words have landed: the claimant may publish it.</summary>
         internal bool Rooted { get => Volatile.Read(ref m_rootedFlag); set => Volatile.Write(ref m_rootedFlag, value); }
         private bool m_rootedFlag;
-        internal Task Work => m_work!;
+        internal Task Work => m_work.Task;
         internal bool Cancelled => m_cancel.IsCancellationRequested;
         // Whether a chunk or the root is ready to take, under the store's gate.
-        internal bool Ready => (m_chunks.Reader.Count > 0) || (m_work is { IsCompletedSuccessfully: true } && m_chunks.Reader.Completion.IsCompleted && (Volatile.Read(ref m_root) is not null));
-        // Whether the worker is still cutting the scene with nothing handed over to take: the upload waits on host work,
-        // not on a residency's upload to carry it. A moment's state, read from any thread.
-        internal bool Cutting => ((Volatile.Read(ref m_work) is { IsCompleted: false }) && !Ready);
+        internal bool Ready => (m_chunks.Reader.Count > 0) || (m_work.Task.IsCompletedSuccessfully && m_chunks.Reader.Completion.IsCompleted && (Volatile.Read(ref m_root) is not null));
+        // Whether the cut is still making the scene's chunks with nothing handed over to take: the upload waits on host
+        // work, not on a residency's upload to carry it. A moment's state, read from any thread.
+        internal bool Cutting => (!m_work.Task.IsCompleted && !Ready);
 
-        internal void Start() => m_work = Task.Run(async () => {
-            var export = m_store.CreateExport(upload: this);
+        // Submits the cut's first job: it creates the export, then cuts.
+        internal void Start() => Resume();
 
-            Export = export;
-            foreach (var (word, count) in export.Changed) {
-                for (var offset = 0; offset < count;) {
-                    m_cancel.Token.ThrowIfCancellationRequested();
-                    var take = Math.Min(count - offset, SdfGpuWork.UploadChunkBytes / sizeof(uint));
-                    var chunk = new Chunk(upload: this, word: word + offset, words: OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: take));
-                    try {
-                        export.Read(word + offset, chunk.Written);
-                        await m_chunks.Writer.WriteAsync(chunk, m_cancel.Token).ConfigureAwait(false);
-                    } catch { chunk.Dispose(); throw; }
-                    offset += take;
+        // One unit of the cut, on a pool worker, by the job that owns it: the export first, then chunks until the unit's
+        // bound has passed, the channel is full (the cut parks) or every chunk and the root are handed over.
+        private JobStep Cut(JobUnit unit) {
+            try {
+                m_cancel.Token.ThrowIfCancellationRequested();
+                if (Export is null) {
+                    Export = m_store.CreateExport(upload: this);
+                    if (unit.Spent) { return JobStep.Continue; }
                 }
-            }
-            Volatile.Write(ref m_root, new Chunk(upload: this, word: export.Prefix, root: [export.Root, export.Instances]));
-            m_chunks.Writer.Complete();
-        }, m_cancel.Token);
 
-        // Takes the next chunk, then the root once the worker has handed over every chunk. Under the store's gate.
+                var export = Export;
+
+                while (true) {
+                    m_cancel.Token.ThrowIfCancellationRequested();
+                    if (m_pending is { } pending) {
+                        if (!m_chunks.Writer.TryWrite(item: pending)) { return Park(); }
+                        m_pending = null;
+                    }
+                    if (m_run == export.Changed.Count) {
+                        Volatile.Write(ref m_root, new Chunk(upload: this, word: export.Prefix, root: [export.Root, export.Instances]));
+                        m_chunks.Writer.Complete();
+                        _ = m_work.TrySetResult();
+                        return JobStep.Done;
+                    }
+                    if (unit.Spent) { return JobStep.Continue; }
+
+                    var (word, count) = export.Changed[m_run];
+                    var take = Math.Min(count - m_offset, SdfGpuWork.UploadChunkBytes / sizeof(uint));
+                    var chunk = new Chunk(upload: this, word: word + m_offset, words: OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: take));
+
+                    try {
+                        export.Read(word + m_offset, chunk.Written);
+                    } catch {
+                        chunk.Dispose();
+                        throw;
+                    }
+                    m_pending = chunk;
+                    m_offset += take;
+                    if (m_offset >= count) {
+                        m_run++;
+                        m_offset = 0;
+                    }
+                }
+            } catch (OperationCanceledException cancelled) when (cancelled.CancellationToken == m_cancel.Token) {
+                End(fault: null);
+                return JobStep.Done;
+            } catch (Exception exception) {
+                End(fault: exception);
+                return JobStep.Done;
+            }
+        }
+        // Parks the cut behind a full channel: no job owns it until a take makes room and wakes it (Woken) or a cancellation
+        // ends it (Cancel), unless either came as it parked, when this job keeps it and its next unit goes on or ends.
+        // Answers the unit's step.
+        private JobStep Park() {
+            _ = Interlocked.Exchange(location1: ref m_cut, value: Parked);
+            if (((m_chunks.Reader.Count < ChunkCapacity) || m_cancel.IsCancellationRequested) && (Interlocked.CompareExchange(location1: ref m_cut, value: Owned, comparand: Parked) == Parked)) {
+                return JobStep.Continue;
+            }
+            return JobStep.Done;
+        }
+        // Submits a job that owns the cut: its first, or the one a parked cut wakes with. A pool or owner that no longer
+        // takes jobs ends the cut cancelled.
+        private void Resume() {
+            var job = new CutJob(upload: this);
+
+            Volatile.Write(location: ref m_job, value: job);
+            try {
+                m_pool.Submit(channel: null, job: job, owner: m_owner);
+            } catch (ObjectDisposedException) {
+                End(fault: null);
+                return;
+            }
+            // A pool that settles cancels a job submitted to it at once, and it runs no unit.
+            if (job.Status == JobStatus.Cancelled) { End(fault: null); }
+        }
+        // Ends the cut, cancelled or with a fault: the chunk it held goes, and the work completes.
+        private void End(Exception? fault) {
+            Interlocked.Exchange(ref m_pending, null)?.Dispose();
+            _ = ((fault is null) ? m_work.TrySetCanceled(cancellationToken: m_cancel.Token) : m_work.TrySetException(exception: fault));
+        }
+        // Wakes a cut parked behind the full channel once a take has made room.
+        private void Woken() {
+            if (Interlocked.CompareExchange(location1: ref m_cut, value: Owned, comparand: Parked) == Parked) { Resume(); }
+        }
+
+        // Takes the next chunk, then the root once the cut has handed over every chunk. Under the store's gate.
         internal bool TryTake([NotNullWhen(true)] out Chunk? chunk) {
-            if (m_chunks.Reader.TryRead(out chunk)) { return true; }
-            // Worker completion alone can race an empty TryRead: the writer may have queued its last item since it.
-            chunk = ((m_work is { IsCompletedSuccessfully: true } && m_chunks.Reader.Completion.IsCompleted) ? Interlocked.Exchange(ref m_root, null) : null);
+            if (m_chunks.Reader.TryRead(out chunk)) {
+                Woken();
+                return true;
+            }
+            // The cut's completion alone can race an empty TryRead: the writer may have queued its last item since it.
+            chunk = ((m_work.Task.IsCompletedSuccessfully && m_chunks.Reader.Completion.IsCompleted) ? Interlocked.Exchange(ref m_root, null) : null);
             return chunk is not null;
         }
         internal void Wake() => m_rooted();
-        internal void Cancel() => m_cancel.Cancel();
+        // Cancels the cut: a parked one ends here; one whose job no worker has taken ends as the pool settles that job,
+        // which then runs no unit; one a worker runs ends at its next chunk.
+        internal void Cancel() {
+            m_cancel.Cancel();
+            if (Interlocked.CompareExchange(location1: ref m_cut, value: Owned, comparand: Parked) == Parked) {
+                End(fault: null);
+                return;
+            }
+            if (Volatile.Read(location: ref m_job) is { } job) {
+                job.Cancel();
+                if (job.IsSettled && (Volatile.Read(location: ref m_job) == job)) { End(fault: null); }
+            }
+        }
+
+        // One job of the cut, in its volume's order at the upload's rank: each unit is the cut's (Cut).
+        private sealed class CutJob(Upload upload) : BackgroundJob, ISdfRankedJob {
+            public int Rank => SdfMeshIrradiance.UploadRank;
+
+            protected override JobStep RunUnit(JobUnit unit) => upload.Cut(unit: unit);
+        }
 
         public void Dispose() {
             Cancel();
-            try { m_work?.GetAwaiter().GetResult(); }
+            try { m_work.Task.GetAwaiter().GetResult(); }
             catch (OperationCanceledException) { }
-            catch when (m_work?.IsFaulted ?? false) { } // The claimant reports a packing fault; teardown still releases.
+            catch when (m_work.Task.IsFaulted) { } // The claimant reports a packing fault; teardown still releases.
             finally {
                 while (m_chunks.Reader.TryRead(out var chunk)) { chunk.Dispose(); }
+                Interlocked.Exchange(ref m_pending, null)?.Dispose();
                 Interlocked.Exchange(ref m_root, null)?.Dispose();
                 Scene.Dispose();
                 m_cancel.Dispose();

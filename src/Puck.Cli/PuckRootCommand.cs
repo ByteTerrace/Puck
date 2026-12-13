@@ -14,7 +14,6 @@ using Puck.Cli.Channel;
 using Puck.Cli.Counters;
 using Puck.Cli.Deps;
 using Puck.Cli.Docs;
-using Puck.Cli.Evals;
 using Puck.Cli.Firmware;
 using Puck.Cli.Format;
 using Puck.Cli.Gate;

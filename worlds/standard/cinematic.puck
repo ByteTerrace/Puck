@@ -1,5 +1,6 @@
-// A cinematic shot, a library: a seat's camera leaves its own view for an authored move, a dolly of the eye and a pan of
-// the look that start at rest, carry through the middle and settle, and hands the view back.
+// Smooth cubic-Bezier camera shots for cutscenes and automated captures (library module).
+// Fits smooth eye and look-target paths to world-space keyframes, holding the start/end poses cleanly while smoothing
+// middle keyframes so camera motion has no abrupt corners. `<command>` plays the shot; `<command>.stop` hands control back.
 //
 //   import "../../standard/cinematic"
 //   cinematicShot(name: "dolly", command: "lab.dolly", keys: [
@@ -7,43 +8,13 @@
 //     { eye: [0.9, 1.7, -0.2], target: null }
 //     { eye: [2.4, 1.7, -0.1], target: [2.3, 1.68, 0.9] }
 //   ])
-//
-// `keys` are eye and look-target points in world coordinates, in order. The first and last are the shot's start and end
-// and are held exactly. The keys between are a rough of the path and the pan, never points the shot passes through: the
-// eye moves along one cubic Bézier from the first eye to the last, and the look target along another from the first
-// target to the last, each fitted to the middle keys by least squares (paths.puck's `cubicFit`), so a stutter in the
-// rough does not reach the move. A middle key whose look was not recorded writes `target: null` and shapes the path
-// alone. Each middle key is placed along the move by its share of the eyes' chord length. `stiffness` pulls the two
-// inner control points toward the straight line between the ends, evenly spaced, which keeps the curve low in curvature
-// and its speed even; with no middle keys the move is that straight line, so a stiffness above zero is needed.
-//
-// The move runs on one clock: the shot holds the first key for `hold` seconds, moves for `move` and holds the last key
-// for `settle`, every time in seconds. The fraction along both curves eases in and out over the move (the keyed value's
-// `Smooth` ease, `t² (3 − 2t)`), so the dolly and the pan leave from rest, carry through the middle and settle, both
-// continuous in position and speed. The clock is a state clock over the `<name>Time` row, which advances one turn every
-// `hold + move + settle` seconds and is clamped just under a turn, so a finished shot holds its last key rather than
-// starting again.
-//
-// The shot is a seat framing (`views.framings`) held while the `<name>Shown` row is 1, so a seat's camera eases onto it
-// and back as it does onto any framing, on the chase rig's response unless `ease` names a `dynamics` row of the shot's
-// own. In first person the framing hides the seat's body while the eye stands within its head (the chase camera's hide
-// radius), and `near` (metres) clips what stands nearer the eye than that. `fieldOfView` (radians, vertical) is the
-// shot's lens; the standard chase camera's is 0.96, so a shot that starts from a seat's own first-person view reads as
-// continuous with it. `command` starts it from the first key (`<command>`, which writes the time to zero before it
-// shows the framing) and `<command>.stop` hands the view back. A route plays it with the same two writes as `line`
-// steps, granting its seat Edit over both rows.
-//
-// How the curves are carried: the camera program `<name>` is de Casteljau's construction written in the camera
-// program's own `blend` op. Four programs stand at the curves' control points (`<name>-0-0` to `<name>-0-3`, each an
-// eye and a target), three blend neighbouring pairs by the eased fraction, two blend those, and the last blends the two,
-// so the eye and the target it resolves are the two cubic Béziers at that fraction exactly, the field of view held.
 
 import "paths"
 
-// The name of the program at `level` of the shot's construction: the control points' four at level 0, the shot itself at
-// level 3.
+// Returns the camera-program name at de Casteljau blend depth `level` (`name` at final level 3).
 function shotLevel(name, level, index) = (level == 3) ? name : $"{name}-{level}-{index}"
 
+// Declares a timeline-driven smooth cubic-Bezier camera framing and `<command>` / `<command>.stop` triggers.
 template cinematicShot(
   name,
   command,

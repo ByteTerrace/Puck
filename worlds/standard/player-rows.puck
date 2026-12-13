@@ -1,23 +1,12 @@
-// Rows keyed by the bodies players hold. A module library: it hands its importers a template and emits no document.
-//
-// A player's own state (the menu a body has open, the lens it looks through, the line a terminal shows it) is one cell
-// of a world row under the body's index. The row declares no cell and no capacity: a rule that sweeps `$players`
-// reads `row[$each] ?? <resting value>` and writes `row[$each]`, and the write is what gives the body its cell, so
-// the row holds exactly the bodies that have changed it, whether a local seat holds the body or a visitor does, and no
-// document names how many players a world can hold. The row grows as cells are added, and a cell stays where it is
-// when a body is released, so a later player on that body starts from what the last one left unless a rule restores
-// its resting value on release. A pool of things players carry (a handheld, a torch) is not a player row: it is sized
-// by the things it stocks, and each rides whichever body holds it through its attach facet's `state` cell
-// (visitors.puck; the gallery's `rentalLoan` in building/rentals.puck).
+// Dynamically allocated per-player state tables keyed by body index (library module; emits no world rows on its own).
+// Cells are created lazily on first write (`row[$each] = ...`) and read with defaults (`row[$each] ?? fallback`), so
+// worlds work with any number of local seats or remote visitors without hardcoding a player cap.
+// Note: an Int table needs no helper (`table name`), while Fixed/Text/Bool or eased tables use `playerRow`.
 //
 //   import "../standard/player-rows"
 //   playerRow(name: "lensFov", kind: "Fixed", ease: "lens-zoom")
-//
-// An Int row is `table name` alone (an empty `table` is a keyed row of Int cells); this template spells the rows whose
-// kind or easing an empty table cannot carry.
 
-// The row `name` of cells of `kind` ("Fixed", "Text" or "Bool"), keyed by body, easing on the response row `ease`
-// (`dynamics`) when it names one and readable by `visibility` (a row visibility, null for every reader).
+// Declares a per-player state table of `kind` ("Fixed", "Text", or "Bool"), optional dynamics easing, and visibility.
 template playerRow(name, kind, ease = null, visibility = null) {
   state {
     world {

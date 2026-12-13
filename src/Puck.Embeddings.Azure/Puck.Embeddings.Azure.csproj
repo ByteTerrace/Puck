@@ -6,6 +6,7 @@
         <AssemblyName>Puck.Embeddings.Azure</AssemblyName>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <PuckProvider>Azure</PuckProvider>
         <RootNamespace>Puck.Embeddings.Azure</RootNamespace>
     </PropertyGroup>

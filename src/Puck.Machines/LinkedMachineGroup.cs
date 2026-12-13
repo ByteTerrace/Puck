@@ -38,6 +38,7 @@ public sealed class LinkedMachineGroup : IMachineLink, IMachineCoreLender {
     private readonly QueuedWorkerLifecycle<GroupWorkItem> m_lifecycle;
     private readonly IMachineRuntime[] m_machines;
     private readonly int m_maximumPendingSteps;
+    private static readonly WaitReason SeverWait = new(Subsystem: "machines", WaitsFor: "a concurrent sever's teardown");
     private readonly TaskCompletionSource m_severed = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly MachineTimeTravel<MachinePads> m_timeTravel;
     private readonly string m_workerName;
@@ -304,7 +305,8 @@ public sealed class LinkedMachineGroup : IMachineLink, IMachineCoreLender {
             value: 1
         )) {
             SeverWaiting?.Invoke();
-            m_severed.Task.Wait();
+            // The first caller's teardown cannot be abandoned once begun: the wait settles through the door.
+            HostWaits.Settle(reason: in SeverWait, source: "Puck.Machines", task: m_severed.Task);
 
             return;
         }

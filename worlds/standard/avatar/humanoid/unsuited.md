@@ -1,14 +1,6 @@
 # The unsuited form
 
-[unsuited.puck](unsuited.puck) is the humanoid outside any power suit: the 1.68 m figure of the
-[concept pack](../../../../docs/game/art/moth-concept-pack/README.md)'s
-[off-suit turnaround](../../../../docs/game/art/moth-concept-pack/04-offsuit-turnaround.png) (sheet 04), a grounded,
-athletic working woman, never sexualized. The form wears a charcoal work undersuit with full sleeves and a high collar,
-straight-cut work trousers, soft knee and elbow pads, a contact harness with an ochre plate between the shoulder blades,
-small lavender shoulder patches, a belt with an ochre buckle and flat ankle boots. The hands are bare, four fingers and
-a thumb each, so they hold the 75 × 133 mm handheld of
-[sheet 06](../../../../docs/game/art/moth-concept-pack/06-handheld-scale.png) at true scale. Sheet 04 draws gloves;
-whether the form wears them is an open look call for the owner, with no ruling recorded.
+The unsuited form ([`unsuited.puck`](unsuited.puck)) models a 1.68 m grounded working figure outside any power suit. It wears a charcoal undersuit with full sleeves and a high collar, straight-cut work trousers, soft knee and elbow pads, a contact harness with an ochre back plate, muted lavender shoulder patches, a belted waist, flat ankle boots, and bare hands sized to hold the 75 × 133 mm handheld at true scale.
 
 The head is the humanoid's ([the head](../README.md#the-head)) at `unsuitedHeadScale`, a little smaller than a suit's
 `wearerHeadScale` and about 0.26 m from crown to chin, placed at `unsuitedHeadAt` so the eyes sit 1.527 m up: a power
@@ -66,11 +58,7 @@ cartridge and two blue cells read through the orange; the dark lens, the picture
 red power light sit on its face. A frame poses each shape it names and not the shapes riding it, so the hold frame poses
 every part of the brick with the shell.
 
-What sets the cell is the world's. In the prior-art debug world, engaging the real brick set it through
-[devices.puck](../../../../experimental/debug-world/devices.puck)'s `brick-pick-up` rule, and the device's screen `carry`
-put its live picture on `brickPicture` in the hands
-([prior-art devices guide](../../../../experimental/debug-world/devices.md)). Setting the cell by hand holds the brick
-the same way:
+A world enables the held pose by setting `holdingHandheld` for a body (and binding `screens[*].carry` to `brickPicture` when driving a live screen on it). From the console:
 
 ```text
 world.state.cell.set holdingHandheld 0 1

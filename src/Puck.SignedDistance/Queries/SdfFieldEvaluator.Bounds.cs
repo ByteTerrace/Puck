@@ -10,11 +10,15 @@ namespace Puck.SignedDistance.Queries;
 // each step here encloses that exact expression over the box with outward rounding, so the box's interval holds every
 // TryDistance answer inside it: by induction over the stream, each point value lies in its interval, and a faithful
 // rounding of a value inside a grid-ended interval stays inside it. Where the point code branches, the interval takes
-// every branch the box can reach and joins them. Each rule mirrors its TryDistance or EvaluateShape step; a step changed
-// there is a rule changed here, and SdfFieldBoundsLawTests holds every op, shape and blend's point answers inside these
-// bounds. Two rules enclose rather than mirror: Sweep encloses whatever parameter its point search picks, and a
-// Superellipsoid of any exponent but two raises through the interval power. A shape with no rule answers the unbounded
-// interval, never an approximation, so it can only shrink the frame.
+// every branch the box can reach and joins them. A shape, fold, field edit or warp whose formula the interval reader
+// lowers (SdfFormula's interval reader; SdfShapeIntervalAction.Lowered and its siblings) reads that lowering
+// (EvaluateShapeInterval, MapPointInterval, EditFieldInterval), so a formula changed is its bound changed; the rules
+// still written here mirror their TryDistance or EvaluateShape step where the formula reads a node the lowering has no
+// rule for (a power, a noise, the ellipse's root, a side table) or where the lowering would read an operand twice and
+// enclose more loosely (Elongate, the trapezoid's profile). SdfFieldBoundsLawTests holds every op, shape and blend's point
+// answers inside these bounds. Two rules enclose rather than mirror: Sweep encloses whatever parameter its point search
+// picks, and a Superellipsoid of any exponent but two raises through the interval power. A shape with no rule answers the
+// unbounded interval, never an approximation, so it can only shrink the frame.
 //
 // Every rule reads an instruction's parameters as their enclosures (CompiledInstruction's THE PARAMETER ENCLOSURES), so
 // under the render reading a bound also holds the field whose parameters are the packed floats the kernels evaluate:
@@ -495,13 +499,15 @@ public sealed partial class SdfFieldEvaluator {
                 case SdfIntervalAction.Warp: {
                         directional?.UnknownPoint();
                         local = WarpBounds(distanceScale: ref distanceScale, instruction: in instruction, local: local);
-                        if (affine) { affineLocal = Lift(box: local); }
+                        // A warp whose formula has an affine overload keeps the box's symbols through it; any other's
+                        // overload answers the unbounded point, and the meet lifts the interval as fresh noise.
+                        if (affine) { affineLocal = Meet(box: ref local, point: AffineMapPoint(instruction: in instruction, p: affineLocal)); }
                         break;
                     }
                 case SdfIntervalAction.RenderWarp: {
                         directional?.UnknownPoint();
                         local = RenderWarpBounds(distanceScale: ref distanceScale, instruction: in instruction, local: local);
-                        if (affine) { affineLocal = Lift(box: local); }
+                        if (affine) { affineLocal = Meet(box: ref local, point: AffineMapPoint(instruction: in instruction, p: affineLocal)); }
                         break;
                     }
                 case SdfIntervalAction.LaneErode: {
@@ -715,39 +721,14 @@ public sealed partial class SdfFieldEvaluator {
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static IntervalVector3 FoldBounds(in CompiledInstruction instruction, IntervalVector3 local) {
         switch (SdfFieldOps.IntervalFoldOf(value: instruction.Op)) {
-            case SdfIntervalFoldAction.Repeat: {
-                    var spacing = instruction.BoundsVector;
-                    var inverseSpacing = instruction.BoundsVector1;
-
-                    return new(
-                        X: (local.X - (spacing.X * FixedInterval.Round(value: (local.X * inverseSpacing.X)))),
-                        Y: (local.Y - (spacing.Y * FixedInterval.Round(value: (local.Y * inverseSpacing.Y)))),
-                        Z: (local.Z - (spacing.Z * FixedInterval.Round(value: (local.Z * inverseSpacing.Z))))
-                    );
-                }
-            case SdfIntervalFoldAction.RepeatLimited: {
-                    var spacing = instruction.BoundsVector;
-                    var start = RepeatStart(instruction);
-                    var stop = RepeatStop(instruction);
-
-                    return new(
-                        X: RepeatRangeBounds(local.X, spacing.X, start.X, stop.X),
-                        Y: RepeatRangeBounds(local.Y, spacing.Y, start.Y, stop.Y),
-                        Z: RepeatRangeBounds(local.Z, spacing.Z, start.Z, stop.Z)
-                    );
-                }
-            case SdfIntervalFoldAction.SymmetryPlane: {
-                    var normal = instruction.BoundsVector;
-                    var t = (Dot(left: local, right: normal) + instruction.Bounds0W);
-                    var twiceMin = (FixedInterval.Min(first: t, second: Point(value: FixedQ4816.Zero)) * Point(value: Two));
-
-                    return new(
-                        X: (local.X - (normal.X * twiceMin)),
-                        Y: (local.Y - (normal.Y * twiceMin)),
-                        Z: (local.Z - (normal.Z * twiceMin))
-                    );
+            case SdfIntervalFoldAction.Lowered: {
+                    // The fold's own formula over intervals (Repeat, RepeatLimited, SymmetryPlane), every operand read
+                    // once, so the lowering is the rule this switch held, step for step.
+                    return MapPointInterval(instruction: in instruction, p: local);
                 }
             case SdfIntervalFoldAction.Elongate: {
+                    // Elongate keeps its own rule: the formula's p − clamp(p, −e, e) reads p twice, where the rule below
+                    // takes the exact extremes at the box's corners.
                     var extents = instruction.BoundsVector;
 
                     return new(
@@ -762,54 +743,32 @@ public sealed partial class SdfFieldEvaluator {
                 throw new InvalidOperationException(message: "Invalid IntervalFold action.");
         }
     }
-    private static FixedInterval RepeatRangeBounds(FixedInterval local, FixedInterval spacing, FixedQ4816 start, FixedQ4816 stop) =>
-        local - spacing * FixedInterval.Clamp(value: FixedInterval.Round(value: local / spacing), minimum: Point(start), maximum: Point(stop));
-    // The box field edits (Onion, CellDisplace, Dilate), kept out of WalkBounds with the folds.
+    // The box field edits, kept out of WalkBounds with the folds: Onion's and Dilate's own formulas over intervals, and
+    // CellDisplace's rule, since its cell noise has no interval lowering.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static FixedInterval EditFieldBounds(in CompiledInstruction instruction, IntervalVector3 local, FixedInterval result) => SdfFieldOps.IntervalFieldEditOf(value: instruction.Op) switch {
-        SdfIntervalFieldEditAction.Onion => (FixedInterval.Abs(value: result) - instruction.Bounds0X),
+        SdfIntervalFieldEditAction.Lowered => EditFieldInterval(distance: result, instruction: in instruction, p: local),
         SdfIntervalFieldEditAction.CellDisplace => (result + (instruction.Bounds0Y * (CellBounds(
             mode: ((SdfCellMode)instruction.Blend),
             point: (local * instruction.Bounds0X),
             randomness: instruction.Bounds0Z,
             seed: instruction.Shape
         ) - Point(value: Half)))),
-        SdfIntervalFieldEditAction.Dilate => (result - instruction.Bounds0X),
         SdfIntervalFieldEditAction.Unsupported => throw new InvalidOperationException(message: "The point walk selected an unsupported field edit."),
         _ => throw new InvalidOperationException(message: "Invalid IntervalFieldEdit action."),
     };
-    // The flare's and the twist's point maps over a box, enclosing what their formulas (SdfFieldFormulas.AxialProfilePoint,
-    // RotatePlanePoint) answer at every point of it. AxialProfile divides the two other axes by an s
-    // of at least FlareMinScale, so each lies between zero and its range over FlareMinScale. RotatePlane uses directed
-    // interval trigonometry: the enclosure shrinks with the query box, so a contact solve can certify its surface.
+    // The flare's and the twist's point maps over a box: their own formulas over intervals (SdfFieldFormulas'
+    // AxialProfilePoint and RotatePlanePoint, lowered with directed interval trigonometry), so the enclosure shrinks with
+    // the query box and a contact solve can certify its surface. The flare's other two axes are divided by its profile's
+    // scale over the box, which stands at least FlareMinScale, never by the whole range down to it; its distance factor is
+    // the builder's correction, a lane.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static IntervalVector3 WarpBounds(in CompiledInstruction instruction, IntervalVector3 local, ref FixedInterval distanceScale) {
         if (instruction.Op == SdfOp.AxialProfile) {
-            var axis = ((int)instruction.Shape);
-            var shrink = new FixedInterval(lower: FixedQ4816.Zero, upper: (FixedQ4816.One / FlareMinScale));
-
             distanceScale *= instruction.Bounds1X;
-
-            return new IntervalVector3(
-                X: ((axis == 0) ? local.X : (local.X * shrink)),
-                Y: ((axis == 1) ? local.Y : (local.Y * shrink)),
-                Z: ((axis == 2) ? local.Z : (local.Z * shrink))
-            );
         }
 
-        var (u, v) = PlaneAxes(plane: instruction.Shape);
-        var angle = (instruction.Bounds0X * (local[((int)instruction.Blend)] - instruction.Bounds0Y));
-        var (sin, cos) = FixedInterval.SinCos(angle: angle);
-        var pu = local[u];
-        var pv = local[v];
-        var turnedU = ((cos * pu) + (sin * pv));
-        var turnedV = ((cos * pv) - (sin * pu));
-
-        return new IntervalVector3(
-            X: ((u == 0) ? turnedU : ((v == 0) ? turnedV : local.X)),
-            Y: ((u == 1) ? turnedU : ((v == 1) ? turnedV : local.Y)),
-            Z: ((u == 2) ? turnedU : ((v == 2) ? turnedV : local.Z))
-        );
+        return MapPointInterval(instruction: in instruction, p: local);
     }
     [DoesNotReturn]
     private static void ThrowNoInclusionRule(SdfOp op) =>
@@ -840,8 +799,6 @@ public sealed partial class SdfFieldEvaluator {
 
     private static FixedInterval Point(FixedQ4816 value) =>
         FixedInterval.FromPoint(value: value);
-    private static FixedInterval Dot(IntervalVector3 left, IntervalVector3 right) =>
-        (((left.X * right.X) + (left.Y * right.Y)) + (left.Z * right.Z));
     // x − clamp(x, −e, e) is x − e above e, x + e below −e and zero between: monotone in x, and for each x monotone in e
     // (falling for x above zero, rising below it), so its extremes over the box of x and e lie at its corners, each exact.
     // The builder admits no negative extent (Elongate), so an enclosure reaching below zero folds at zero there, the
@@ -1248,23 +1205,12 @@ public sealed partial class SdfFieldEvaluator {
     }
     private static FixedInterval ShapeBounds(in CompiledInstruction instruction, IntervalVector3 p) {
         return instruction.ShapeIntervalAction switch {
-            SdfShapeIntervalAction.Sphere => SphereBounds(p: p, radius: instruction.Bounds0X),
-            SdfShapeIntervalAction.Box => BoxBounds(p: p, halfExtents: instruction.BoundsVector, cornerRadius: instruction.Bounds0W),
-            SdfShapeIntervalAction.Torus => TorusBounds(p: p, majorRadius: instruction.Bounds0X, minorRadius: instruction.Bounds0Y),
-            SdfShapeIntervalAction.Plane => PlaneBounds(p: p, normal: instruction.BoundsVector, offset: instruction.Bounds0W),
-            SdfShapeIntervalAction.RoundCone => RoundConeBounds(p: p, lowerRadius: instruction.Bounds0X, upperRadius: instruction.Bounds0Y, height: instruction.Bounds0Z, b: instruction.Bounds0W, a: instruction.Bounds1Y),
-            SdfShapeIntervalAction.Capsule => CapsuleBounds(p: p, endpoint: instruction.BoundsVector, radius: instruction.Bounds0W),
-            SdfShapeIntervalAction.Cylinder => (Extrude2DBounds(distance2D: (FixedInterval.Magnitude(x: p.X, y: p.Z) - instruction.Bounds0X), z: p.Y, halfDepth: instruction.Bounds0Y) - instruction.Bounds1W),
-            SdfShapeIntervalAction.Vesica => VesicaBounds(p: p, r: instruction.Bounds0X, d: instruction.Bounds0Y, b: instruction.Bounds0Z),
+            // The shape's own formula over intervals (SdfFormula's interval lowering, EvaluateShapeInterval).
+            SdfShapeIntervalAction.Lowered => EvaluateShapeInterval(instruction: in instruction, p: p),
             SdfShapeIntervalAction.LiftedWithCap or SdfShapeIntervalAction.Trapezoid or SdfShapeIntervalAction.ConvexPolygon => (LiftedBounds(
                 p: p,
                 instruction: instruction,
                 capChamfer: instruction.Bounds1Z
-            ) - instruction.Bounds1W),
-            SdfShapeIntervalAction.ChamferedRectangle => (LiftedBounds(
-                p: p,
-                instruction: instruction,
-                capChamfer: instruction.Bounds0Z
             ) - instruction.Bounds1W),
             SdfShapeIntervalAction.Superellipsoid => SuperellipsoidBounds(p: p, radii: instruction.BoundsVector, exponent: instruction.Bounds0W),
             SdfShapeIntervalAction.Sweep => SweepBounds(p: p, curve: (instruction.SweepCurve ?? throw new UnreachableException(message: "Compile always attaches a SweepCurve to a Sweep instruction.")), strandOffset: instruction.Bounds0W, inexact: instruction.TableInexact),
@@ -1284,32 +1230,6 @@ public sealed partial class SdfFieldEvaluator {
     // carrier rounding in the sector fold or atlas lookup, including at the profile's origin.
     private static FixedInterval EscapeMagnitude(FixedInterval magnitude) =>
         (magnitude + magnitude + Point(FixedQ4816.Epsilon)).SymmetricHull();
-    private static FixedInterval BoxBounds(IntervalVector3 p, IntervalVector3 halfExtents, FixedInterval cornerRadius) {
-        var absolute = p.Abs();
-        var q = new IntervalVector3(X: (absolute.X - (halfExtents.X - cornerRadius)),
-            Y: (absolute.Y - (halfExtents.Y - cornerRadius)), Z: (absolute.Z - (halfExtents.Z - cornerRadius)));
-        var zero = Point(value: FixedQ4816.Zero);
-        var outside = new IntervalVector3(
-            X: FixedInterval.Max(first: q.X, second: zero),
-            Y: FixedInterval.Max(first: q.Y, second: zero),
-            Z: FixedInterval.Max(first: q.Z, second: zero)
-        ).Length;
-        var inside = FixedInterval.Min(first: FixedInterval.Max(first: q.X, second: FixedInterval.Max(first: q.Y, second: q.Z)), second: zero);
-
-        return ((outside + inside) - cornerRadius);
-    }
-    // The shared interval parameter takes the exact quotient at its extreme corners for an endpoint on the grid. Squaring
-    // the endpoint into a Q48.16 interval first would lose tiny segments to a divisor containing zero, or overflow on large
-    // ones; an endpoint off the grid takes that quotient, and the whole parameter range where it fails.
-    private static FixedInterval CapsuleBounds(IntervalVector3 p, IntervalVector3 endpoint, FixedInterval radius) {
-        var h = FixedInterval.SegmentParameter(x: p.X, y: p.Y, z: p.Z, segmentX: endpoint.X, segmentY: endpoint.Y, segmentZ: endpoint.Z);
-
-        return (new IntervalVector3(
-            X: (p.X - (endpoint.X * h)),
-            Y: (p.Y - (endpoint.Y * h)),
-            Z: (p.Z - (endpoint.Z * h))
-        ).Length - radius);
-    }
     // SdfSuperellipsoid over a box. The point side scales each ratio q_i/m into [0, 1] (each q_i is at most the largest,
     // m), raises it, sums, and roots the sum; the largest axis's ratio is exactly one and so is its power, so the sum is
     // at least one, which keeps the lower bound the gauge's own m − min(r), each ratio scaled by min(r) as the point side
@@ -1318,7 +1238,8 @@ public sealed partial class SdfFieldEvaluator {
     private static FixedInterval SuperellipsoidBounds(IntervalVector3 p, IntervalVector3 radii, FixedInterval exponent) {
         var gauge = SuperellipsoidGaugeBounds(exponent: exponent, p: p, radii: radii);
 
-        return (gauge.IsUnbounded ? gauge : FixedInterval.Max(first: gauge, second: BoxBounds(cornerRadius: Point(value: FixedQ4816.Zero), halfExtents: radii, p: p)));
+        // The box arm is the formula's own (SdfFieldFormulas' sdfBoxDistance over |p| − radii), lowered to intervals.
+        return (gauge.IsUnbounded ? gauge : FixedInterval.Max(first: gauge, second: SdfBoxDistance(q: (p.Abs() - radii))));
     }
     private static FixedInterval SuperellipsoidGaugeBounds(IntervalVector3 p, IntervalVector3 radii, FixedInterval exponent) {
         var minimumRadius = FixedInterval.Min(first: radii.X, second: FixedInterval.Min(first: radii.Y, second: radii.Z));
@@ -1441,62 +1362,11 @@ public sealed partial class SdfFieldEvaluator {
 
         return new(X: Axis(a: a.X, b: b.X, c: c.X), Y: Axis(a: a.Y, b: b.Y, c: c.Y), Z: Axis(a: a.Z, b: b.Z, c: c.Z));
     }
-    private static FixedInterval SphereBounds(IntervalVector3 p, FixedInterval radius) => (p.Length - radius);
-    private static FixedInterval TorusBounds(IntervalVector3 p, FixedInterval majorRadius, FixedInterval minorRadius) =>
-        (FixedInterval.Magnitude(x: (FixedInterval.Magnitude(x: p.X, y: p.Z) - majorRadius), y: p.Y) - minorRadius);
-    private static FixedInterval PlaneBounds(IntervalVector3 p, IntervalVector3 normal, FixedInterval offset) =>
-        ((((p.X * normal.X) + (p.Y * normal.Y)) + (p.Z * normal.Z)) + offset);
-    // The point side tests k against zero and against a·height, the two rounded once each; over the enclosures every
-    // branch a test's interval reaches joins.
-    private static FixedInterval RoundConeBounds(IntervalVector3 p, FixedInterval lowerRadius, FixedInterval upperRadius, FixedInterval height, FixedInterval b, FixedInterval a) {
-        var qx = FixedInterval.Magnitude(x: p.X, y: p.Z);
-        var qy = p.Y;
-        var k = ((qx * (-b)) + (qy * a));
-        var top = (a * height);
-        FixedInterval? joined = null;
-
-        // Joining branch results cannot certify a predicate whose point arithmetic may have wrapped.
-        if (k.IsUnbounded || top.IsUnbounded) {
-            return FixedInterval.Entire;
-        }
-
-        if (k.Lower < FixedQ4816.Zero) {
-            joined = Join(joined: joined, next: (FixedInterval.Magnitude(x: qx, y: qy) - lowerRadius));
-        }
-
-        if (k.Upper > top.Lower) {
-            joined = Join(joined: joined, next: (FixedInterval.Magnitude(x: qx, y: (qy - height)) - upperRadius));
-        }
-
-        if ((k.Upper >= FixedQ4816.Zero) && (k.Lower <= top.Upper)) {
-            joined = Join(joined: joined, next: (((qx * a) + (qy * b)) - lowerRadius));
-        }
-
-        return joined!.Value;
-    }
-    private static FixedInterval VesicaBounds(IntervalVector3 p, FixedInterval r, FixedInterval d, FixedInterval b) {
-        var qx = FixedInterval.Magnitude(x: p.X, y: p.Z);
-        var qy = FixedInterval.Abs(value: p.Y);
-        var test = (((qy - b) * d) - (qx * b));
-        var cap = FixedInterval.Magnitude(x: qx, y: (qy - b));
-        var body = (FixedInterval.Magnitude(x: (qx + d), y: qy) - r);
-
-        if (test.IsUnbounded) {
-            return FixedInterval.Entire;
-        }
-
-        // The point test compares two separately rounded products; their difference's interval decides it wherever it
-        // keeps one sign.
-        return ((test.Lower > FixedQ4816.Zero)
-            ? cap
-            : ((test.Upper <= FixedQ4816.Zero)
-                ? body
-                : FixedInterval.Union(first: cap, second: body)));
-    }
-    // The lifted formulas (SdfFieldFormulas.Lifted) over intervals: an extruded profile (lift above one half) or a revolved one.
-    // The profile is chosen by a switch on the instruction's shape rather than a delegate, so a bounds walk, which a
-    // moving body's certified sweep runs every tick, allocates nothing.
-    // The lift (Data1.y) chooses extrusion above one half; an enclosure straddling that test joins both readings.
+    // The lifted formulas (SdfFieldFormulas.Lifted) over intervals, for a profile whose formula has no interval lowering:
+    // the lift's extrusion and revolution are the formulas' own (sdfExtrudeChamfer2D, sdfRevolve2D, lowered to intervals),
+    // and the profile is chosen by a switch on the instruction's shape rather than a delegate, so a bounds walk, which a
+    // moving body's certified sweep runs every tick, allocates nothing. The lift (Data1.y) chooses extrusion above one
+    // half; an enclosure straddling that test joins both readings.
     private static FixedInterval LiftedBounds(IntervalVector3 p, in CompiledInstruction instruction, FixedInterval capChamfer) {
         var (liftAmount, lift) = (instruction.Bounds0W, instruction.Bounds1Y);
         var extruded = (lift.IsUnbounded || (lift.Upper > Half));
@@ -1504,57 +1374,24 @@ public sealed partial class SdfFieldEvaluator {
         FixedInterval? joined = null;
 
         if (extruded) {
-            joined = ExtrudeChamfer2DBounds(distance2D: ProfileBounds(instruction: instruction, p: new(X: p.X, Y: p.Y)), z: p.Z, halfDepth: liftAmount, c: capChamfer, sqrtHalf: Point(value: SqrtHalf));
+            joined = SdfExtrudeChamfer2D(c: capChamfer, d: ProfileBounds(instruction: instruction, p: new(X: p.X, Y: p.Y)), h: liftAmount, pz: p.Z);
         }
 
         if (revolved) {
-            joined = Join(joined: joined, next: ProfileBounds(instruction: instruction, p: new(X: (FixedInterval.Magnitude(x: p.X, y: p.Z) - liftAmount), Y: p.Y)));
+            joined = Join(joined: joined, next: ProfileBounds(instruction: instruction, p: SdfRevolve2D(o: liftAmount, p: p)));
         }
 
         return joined!.Value;
     }
     private static FixedInterval ProfileBounds(in CompiledInstruction instruction, IntervalVector2 p) => SdfFieldShapes.ProfileIntervalOf(value: ((SdfShapeType)instruction.Shape)) switch {
-        SdfProfileIntervalAction.RoundedRectangle => RoundedRectangle2DBounds(p: p, halfWidth: instruction.Bounds0X, halfHeight: instruction.Bounds0Y, cornerRadius: instruction.Bounds0Z),
         SdfProfileIntervalAction.Ellipse => (Ellipse2DBounds(p: p, semiX: instruction.Data0X, semiY: instruction.Data0Y) + ParameterSlack(first: instruction.Bounds0X, second: instruction.Bounds0Y)),
         SdfProfileIntervalAction.Trapezoid => Trapezoid2DBounds(p: p, r1: instruction.Bounds0X, r2: instruction.Bounds0Y, halfHeight: instruction.Bounds0Z),
-        SdfProfileIntervalAction.ChamferedRectangle => ChamferBox2DBounds(p: p, halfWidth: instruction.Bounds0X, halfHeight: instruction.Bounds0Y, chamfer: instruction.Bounds0Z, sqrtHalf: Point(value: SqrtHalf)),
         SdfProfileIntervalAction.ConvexPolygon => (ConvexPolygon2DBounds(p: p, vertices: (instruction.ConvexPolygonVertices ?? [])) + TableReach(inexact: instruction.TableInexact)),
         SdfProfileIntervalAction.Unsupported => throw new NotSupportedException(message: $"The bounds interpreter has no profile for shape {((SdfShapeType)instruction.Shape)}."),
         _ => throw new InvalidOperationException(message: "Invalid ProfileInterval action."),
     };
-    private static FixedInterval Extrude2DBounds(FixedInterval distance2D, FixedInterval z, FixedInterval halfDepth) {
-        var wy = (FixedInterval.Abs(value: z) - halfDepth);
-        var zero = Point(value: FixedQ4816.Zero);
-        var inside = FixedInterval.Min(first: FixedInterval.Max(first: distance2D, second: wy), second: zero);
-        var outside = FixedInterval.Magnitude(x: FixedInterval.Max(first: distance2D, second: zero), y: FixedInterval.Max(first: wy, second: zero));
-
-        return (inside + outside);
-    }
-    private static FixedInterval ExtrudeChamfer2DBounds(FixedInterval distance2D, FixedInterval z, FixedInterval halfDepth, FixedInterval c, FixedInterval sqrtHalf) {
-        var wy = (FixedInterval.Abs(value: z) - halfDepth);
-        var plain = Extrude2DBounds(distance2D: distance2D, halfDepth: halfDepth, z: z);
-        var bevel = (((distance2D + wy) + c) * sqrtHalf);
-
-        return FixedInterval.Max(first: plain, second: bevel);
-    }
-    private static FixedInterval RoundedRectangle2DBounds(IntervalVector2 p, FixedInterval halfWidth, FixedInterval halfHeight, FixedInterval cornerRadius) {
-        var qx = ((FixedInterval.Abs(value: p.X) - halfWidth) + cornerRadius);
-        var qy = ((FixedInterval.Abs(value: p.Y) - halfHeight) + cornerRadius);
-        var zero = Point(value: FixedQ4816.Zero);
-        var outside = FixedInterval.Magnitude(x: FixedInterval.Max(first: qx, second: zero), y: FixedInterval.Max(first: qy, second: zero));
-        var inside = FixedInterval.Min(first: FixedInterval.Max(first: qx, second: qy), second: zero);
-
-        return ((inside + outside) - cornerRadius);
-    }
-    private static FixedInterval ChamferBox2DBounds(IntervalVector2 p, FixedInterval halfWidth, FixedInterval halfHeight, FixedInterval chamfer, FixedInterval sqrtHalf) {
-        var qx = (FixedInterval.Abs(value: p.X) - halfWidth);
-        var qy = (FixedInterval.Abs(value: p.Y) - halfHeight);
-        var zero = Point(value: FixedQ4816.Zero);
-        var box = (FixedInterval.Min(first: FixedInterval.Max(first: qx, second: qy), second: zero) + FixedInterval.Magnitude(x: FixedInterval.Max(first: qx, second: zero), y: FixedInterval.Max(first: qy, second: zero)));
-        var bevel = (((qx + qy) + chamfer) * sqrtHalf);
-
-        return FixedInterval.Max(first: box, second: bevel);
-    }
+    // The trapezoid keeps its own rule: the formula's px − min(px, r) reads px twice, which over an interval spans the
+    // whole difference, where max(px − r, 0), the same value, reads it once.
     // The shared interval parameter encloses the point side's exact quotient without a carrier-rounded squared length; the
     // slant (r2 − r1, 2h) is the point side's exact difference and doubling, over the enclosures.
     private static FixedInterval Trapezoid2DBounds(IntervalVector2 p, FixedInterval r1, FixedInterval r2, FixedInterval halfHeight) {
@@ -1668,11 +1505,63 @@ public sealed partial class SdfFieldEvaluator {
     private static FixedAffineForm3 AffineMapPoint(in CompiledInstruction instruction, FixedAffineForm3 p) =>
         (instruction.Exact ? MapPoint(instruction: in instruction, p: p) : MapPointEnclosed(instruction: in instruction, p: p));
 
+    // === The interval lowering's carriers and decisions (SdfFormula's interval reader) =================================
+    // Every point of a box takes the unbounded point: what an op without an interval overload answers.
+    private static readonly IntervalVector3 IntervalEntirePoint = new(X: FixedInterval.Entire, Y: FixedInterval.Entire, Z: FixedInterval.Entire);
+
+    // A selection over intervals: the one value a decided truth picks, else both joined.
+    private static FixedInterval IntervalSelect(FixedAffineTruth truth, FixedInterval whenTrue, FixedInterval whenFalse) => truth switch {
+        FixedAffineTruth.True => whenTrue,
+        FixedAffineTruth.False => whenFalse,
+        _ => FixedInterval.Union(first: whenTrue, second: whenFalse),
+    };
+    // A comparison of computed values: its truth over the intervals, and a mark, where either side is unbounded, that the
+    // point reader may have compared a wrapped value, so the overload answers the unbounded interval (IntervalAnswer).
+    private static FixedAffineTruth IntervalLess(FixedInterval left, FixedInterval right, ref bool unbounded) {
+        unbounded |= (left.IsUnbounded || right.IsUnbounded);
+
+        return FixedInterval.Less(left: left, right: right);
+    }
+    private static FixedAffineTruth IntervalLessEqual(FixedInterval left, FixedInterval right, ref bool unbounded) {
+        unbounded |= (left.IsUnbounded || right.IsUnbounded);
+
+        return FixedInterval.LessEqual(left: left, right: right);
+    }
+    private static FixedAffineTruth IntervalEqual(FixedInterval left, FixedInterval right, ref bool unbounded) {
+        unbounded |= (left.IsUnbounded || right.IsUnbounded);
+
+        return FixedInterval.Equal(left: left, right: right);
+    }
+    // An overload's answer, unbounded where one of its comparisons read an unbounded computed value.
+    private static FixedInterval IntervalAnswer(FixedInterval value, bool unbounded) => (unbounded ? FixedInterval.Entire : value);
+    private static IntervalVector2 IntervalAnswer(IntervalVector2 value, bool unbounded) => (unbounded ? new IntervalVector2(X: FixedInterval.Entire, Y: FixedInterval.Entire) : value);
+    private static IntervalVector3 IntervalAnswer(IntervalVector3 value, bool unbounded) => (unbounded ? IntervalEntirePoint : value);
+
     // The point a box walk carries and its root frame restores: the box's interval and its affine forms together.
     private readonly record struct BoxPoint(IntervalVector3 Box, FixedAffineForm3 Affine);
-    // A box of points: one interval per axis.
+    // A box of points: one interval per axis. Its operations are the fixed carrier's componentwise, each component's
+    // enclosed by FixedInterval's rule, which is what lets the interval lowering read a formula's vectors.
     private readonly record struct IntervalVector3(FixedInterval X, FixedInterval Y, FixedInterval Z) {
         public FixedInterval Length => FixedInterval.Magnitude(x: X, y: Y, z: Z);
+
+        public static IntervalVector3 FromPoint(FixedVector3 value) => new(X: FixedInterval.FromPoint(value: value.X), Y: FixedInterval.FromPoint(value: value.Y), Z: FixedInterval.FromPoint(value: value.Z));
+        public static FixedInterval Dot(IntervalVector3 left, IntervalVector3 right) => (((left.X * right.X) + (left.Y * right.Y)) + (left.Z * right.Z));
+        // The carriers' widening projection onto the segment from the origin, its exact quotient held to [0, 1].
+        public static FixedInterval SegmentParameter(IntervalVector3 point, IntervalVector3 segment) =>
+            FixedInterval.SegmentParameter(x: point.X, y: point.Y, z: point.Z, segmentX: segment.X, segmentY: segment.Y, segmentZ: segment.Z);
+        public static IntervalVector3 Clamp(IntervalVector3 value, IntervalVector3 minimum, IntervalVector3 maximum) => new(
+            X: FixedInterval.Clamp(value: value.X, minimum: minimum.X, maximum: maximum.X),
+            Y: FixedInterval.Clamp(value: value.Y, minimum: minimum.Y, maximum: maximum.Y),
+            Z: FixedInterval.Clamp(value: value.Z, minimum: minimum.Z, maximum: maximum.Z)
+        );
+        public static IntervalVector3 MultiplyComponents(IntervalVector3 left, IntervalVector3 right) => new(X: (left.X * right.X), Y: (left.Y * right.Y), Z: (left.Z * right.Z));
+        public static IntervalVector3 DivideComponents(IntervalVector3 left, IntervalVector3 right) => new(X: (left.X / right.X), Y: (left.Y / right.Y), Z: (left.Z / right.Z));
+        public IntervalVector3 Round() => new(X: FixedInterval.Round(value: X), Y: FixedInterval.Round(value: Y), Z: FixedInterval.Round(value: Z));
+
+        public static IntervalVector3 operator +(IntervalVector3 left, IntervalVector3 right) => new(X: (left.X + right.X), Y: (left.Y + right.Y), Z: (left.Z + right.Z));
+        public static IntervalVector3 operator -(IntervalVector3 left, IntervalVector3 right) => new(X: (left.X - right.X), Y: (left.Y - right.Y), Z: (left.Z - right.Z));
+        public static IntervalVector3 operator -(IntervalVector3 value) => new(X: -value.X, Y: -value.Y, Z: -value.Z);
+        public static IntervalVector3 operator /(IntervalVector3 left, FixedInterval right) => new(X: (left.X / right), Y: (left.Y / right), Z: (left.Z / right));
 
         public FixedInterval this[int axis] => axis switch {
             0 => X,
@@ -1704,7 +1593,27 @@ public sealed partial class SdfFieldEvaluator {
             Z: (left.Z * right)
         );
     }
-    private readonly record struct IntervalVector2(FixedInterval X, FixedInterval Y);
+    private readonly record struct IntervalVector2(FixedInterval X, FixedInterval Y) {
+        public FixedInterval Length => FixedInterval.Magnitude(x: X, y: Y);
+
+        public static FixedInterval Dot(IntervalVector2 left, IntervalVector2 right) => ((left.X * right.X) + (left.Y * right.Y));
+        // The carriers' widening projection onto the segment from the origin, its exact quotient held to [0, 1].
+        public static FixedInterval SegmentParameter(IntervalVector2 point, IntervalVector2 segment) =>
+            FixedInterval.SegmentParameter(x: point.X, y: point.Y, segmentX: segment.X, segmentY: segment.Y);
+        // The sine and the cosine of an angle, the sine first, as the carriers' SinCos pairs them.
+        public static IntervalVector2 SinCos(FixedInterval angle) {
+            var (sin, cos) = FixedInterval.SinCos(angle: angle);
+
+            return new(X: sin, Y: cos);
+        }
+        public IntervalVector2 Abs() => new(X: FixedInterval.Abs(value: X), Y: FixedInterval.Abs(value: Y));
+
+        public static IntervalVector2 operator +(IntervalVector2 left, IntervalVector2 right) => new(X: (left.X + right.X), Y: (left.Y + right.Y));
+        public static IntervalVector2 operator -(IntervalVector2 left, IntervalVector2 right) => new(X: (left.X - right.X), Y: (left.Y - right.Y));
+        public static IntervalVector2 operator -(IntervalVector2 value) => new(X: -value.X, Y: -value.Y);
+        public static IntervalVector2 operator *(IntervalVector2 left, FixedInterval right) => new(X: (left.X * right), Y: (left.Y * right));
+        public static IntervalVector2 operator /(IntervalVector2 left, FixedInterval right) => new(X: (left.X / right), Y: (left.Y / right));
+    }
     // The nearest cullable instance a box walk may evaluate ahead of its place, and its bounds once walked.
     private struct BoxPrimer {
         public static BoxPrimer None => new() { Bound = -1, Candidate = -1 };

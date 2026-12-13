@@ -27,10 +27,12 @@ public struct HostFrameSample {
     public long Present;
     /// <summary>The pacer's wait for the next slot.</summary>
     public long Wait;
-    /// <summary>The part of <see cref="Produce"/> the frame thread spent blocked on submission fences.</summary>
+    /// <summary>The part of <see cref="Produce"/> the frame thread spent blocked waiting for the device (GPU fence
+    /// waits).</summary>
     public long ProduceBlocked;
-    /// <summary>The part of the iteration outside the pacer's wait that the frame thread spent blocked on submission
-    /// fences, <see cref="ProduceBlocked"/> included: a GPU-bound frame's wait, whichever phase it lands in.</summary>
+    /// <summary>The part of the iteration outside the pacer's wait that the frame thread spent blocked waiting for the
+    /// device (every GPU fence wait through the wait door, the presentation ring's included), <see cref="ProduceBlocked"/>
+    /// included: a GPU-bound frame's wait, whichever phase it lands in.</summary>
     public long Blocked;
     /// <summary>Exclusive work at the named render and tick boundaries, in stopwatch ticks.</summary>
     public HostFrameWorkTimes Parts;
@@ -38,6 +40,10 @@ public struct HostFrameSample {
     public HostFrameWorkTimes PartBytes;
     /// <summary>The number of scheduled render nodes.</summary>
     public int ScheduledRenders;
+    /// <summary>The residency captures produce ran, by cause.</summary>
+    public HostPrepareCounts Captures;
+    /// <summary>The residency preparations produce began, by cause.</summary>
+    public HostPrepareCounts Prepares;
     internal int FirstWorld;
     internal int WorldCount;
     /// <summary>The garbage collector's pause time inside the iteration.</summary>
@@ -225,6 +231,39 @@ public sealed class HostFrameRecording {
         if (remaining is { } other) { result["other"] = other; }
 
         return result;
+    }
+    /// <summary>Writes counts by cause as a JSON object, the form every report of produce's captures and preparations
+    /// shares: one member per cause that counted any, by its spelling (<see cref="HostFrameWork.Spell"/>).</summary>
+    /// <param name="counts">The counts.</param>
+    /// <returns>The object.</returns>
+    public static JsonObject DescribeCauses(in HostPrepareCounts counts) {
+        var result = new JsonObject();
+
+        for (var cause = 0; (cause < (int)HostPrepareCause.Count); cause++) {
+            if (counts[cause] != 0) { result[HostFrameWork.Spell(cause: (HostPrepareCause)cause)] = counts[cause]; }
+        }
+
+        return result;
+    }
+    /// <summary>Appends, in cause order, each cause that counted any as its spelling and count, the one spelling every
+    /// per-iteration reading of produce's captures and preparations shares.</summary>
+    /// <param name="builder">The builder appended to.</param>
+    /// <param name="counts">The counts.</param>
+    /// <param name="separator">What goes between two causes.</param>
+    /// <returns>Whether any cause was named.</returns>
+    public static bool AppendCauses(System.Text.StringBuilder builder, in HostPrepareCounts counts, string separator) {
+        ArgumentNullException.ThrowIfNull(argument: builder);
+
+        var named = false;
+
+        for (var cause = 0; (cause < (int)HostPrepareCause.Count); cause++) {
+            if (counts[cause] == 0) { continue; }
+            if (named) { builder.Append(value: separator); }
+            builder.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{HostFrameWork.Spell(cause: (HostPrepareCause)cause)} {counts[cause]}");
+            named = true;
+        }
+
+        return named;
     }
     /// <summary>The least a part takes in one iteration for <see cref="AppendNamedParts"/> to name it.</summary>
     public const double NamedPartMilliseconds = 0.5;

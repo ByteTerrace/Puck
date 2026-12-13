@@ -290,9 +290,7 @@ public sealed partial class HgdApu : ISnapshotable {
         m_pulseOne.Step = ((byte)((m_pulseOne.Step + RunTimer(timer: ref m_pulseOne.Timer, reload: m_pulseOne.Period, clocks: pulseClocks)) & 7));
         m_pulseTwo.Step = ((byte)((m_pulseTwo.Step + RunTimer(timer: ref m_pulseTwo.Timer, reload: m_pulseTwo.Period, clocks: pulseClocks)) & 7));
         _ = RunTimer(timer: ref m_triangle.Timer, reload: m_triangle.Period, clocks: cycles);
-        for (var shifts = RunTimer(timer: ref m_noise.Timer, reload: (m_noise.Period - 1), clocks: cycles); (shifts != 0); --shifts) {
-            m_noise.Shift = ((ushort)((m_noise.Shift >> 1) | (((m_noise.Shift ^ (m_noise.Shift >> (m_noise.ShortMode ? 6 : 1))) & 1) << 14)));
-        }
+        m_noise.AdvanceShifts(count: RunTimer(timer: ref m_noise.Timer, reload: (m_noise.Period - 1), clocks: cycles));
         m_dmc.Timer = ((ushort)(m_dmc.Timer - cycles));
         m_evenCycle ^= ((cycles & 1) != 0);
         m_frameCycle += cycles;

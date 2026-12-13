@@ -224,9 +224,7 @@ public static class CacheRetention {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: directory);
         ArgumentNullException.ThrowIfNull(argument: isEntry);
 
-        var key = Path.GetFullPath(path: directory);
-
-        return OnWrite(bound: bound, key: key, newUnit: true, written: inUse, enforce: () => EnforceFiles(bound: bound, directory: key, inUse: inUse, isEntry: isEntry, search: search, trimTo: bound.LowWater, usedSinceUtc: null));
+        return OnWrite(bound: bound, key: Path.GetFullPath(path: directory), request: new WriteEnforcement(InUse: inUse, IsEntry: isEntry, Relieve: 0L, Search: search, Sets: false));
     }
     /// <summary>Holds a directory whose entries come in sets to <paramref name="bound"/>, a set at a time: each
     /// subdirectory is one set, its entries the files <paramref name="isEntry"/> accepts anywhere beneath it, its bytes
@@ -257,7 +255,10 @@ public static class CacheRetention {
     /// <summary>Holds a directory of sets to <paramref name="bound"/> after a write (<see cref="EnforceSets"/>), listing
     /// it only when this process's tally of it may have passed the bound or <see cref="EnforceInterval"/> has gone by
     /// since its last listing, and trimming a cache over its bound to <see cref="CacheBound.LowWater"/> a set at a time:
-    /// what an owner whose entries come in sets calls after each write.</summary>
+    /// what an owner whose entries come in sets calls after each write. A listing is incremental: a set whose directory
+    /// has not changed since this process last walked it counts at that walk's total, and such sets are walked again only
+    /// when the totals pass the bound, so the evictions are ordered by every set's stamps as they are now. The sets are
+    /// written whole (an <see cref="AtomicFile"/> rename), so an unchanged directory holds what was walked.</summary>
     /// <param name="directory">The cache directory.</param>
     /// <param name="bound">The bound.</param>
     /// <param name="isEntry">Which files are entries, judged by file name; never offered a temporary.</param>
@@ -273,22 +274,23 @@ public static class CacheRetention {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: directory);
         ArgumentNullException.ThrowIfNull(argument: isEntry);
 
-        var key = Path.GetFullPath(path: directory);
-
-        return OnWrite(bound: bound, force: (relieve > 0L), key: key, newUnit: false, written: inUse, enforce: () => EnforceSetsCore(bound: bound, directory: key, inUse: inUse, isEntry: isEntry, relieve: relieve, trimTo: bound.LowWater));
+        return OnWrite(bound: bound, key: Path.GetFullPath(path: directory), request: new WriteEnforcement(InUse: inUse, IsEntry: isEntry, Relieve: relieve, Search: SearchOption.AllDirectories, Sets: true));
     }
 
     // Counts a write into the directory's tally and lists the directory when the tally may have passed the bound, the
-    // interval has gone by, this process never listed it, or the caller forces it; the listing resets the tally to what
+    // interval has gone by, this process never listed it, or the caller relieves it; the listing resets the tally to what
     // it kept. A written unit is a new entry (flat) or, for sets, a set the last listing did not hold. Holding the
     // tally's lock across the listing keeps one process's writers from listing twice for one overflow; an overestimate
     // (a rewritten entry counted again) only lists earlier. A listing can keep more than the bound (its entries in use,
     // pinned or within CacheBound.MinEntries), which listing again cannot trim, so the tally then lists once it has
-    // grown by the bound's trim margin over what the listing kept, never on every write.
-    private static bool OnWrite(string key, CacheBound bound, string? written, bool newUnit, Func<Listing> enforce, bool force = false) {
+    // grown by the bound's trim margin over what the listing kept, never on every write. A directory of sets is listed
+    // incrementally: the tally keeps what its last listing read of each set, and the next listing walks again only the
+    // sets that changed since (EnforceSetsCore). A write that lists nothing allocates nothing but the written entry's
+    // size, and a set's name only when the set is new to the tally.
+    private static bool OnWrite(string key, CacheBound bound, WriteEnforcement request) {
         var tally = Tallies.GetOrAdd(key: key, valueFactory: static _ => new Tally());
         var bytes = 0L;
-        var path = ((written is null) ? null : Path.GetFullPath(path: written));
+        var path = ((request.InUse is null) ? null : Path.GetFullPath(path: request.InUse));
 
         if (path is not null) {
             try {
@@ -303,22 +305,26 @@ public static class CacheRetention {
 
             tally.Bytes += bytes;
             if (path is not null) {
-                if (newUnit) {
+                if (!request.Sets) {
                     tally.Units++;
-                } else if ((tally.Sets is { } sets) && sets.Add(item: SetOf(path: path, root: key))) {
+                } else if ((tally.Sets is { } sets) && AddSet(name: SetNameOf(path: path, root: key), sets: sets)) {
                     tally.Units++;
                 }
             }
-            if (!force && tally.Listed && (tally.Bytes <= Math.Max(val1: bound.MaxBytes, val2: tally.ListAboveBytes)) && (tally.Units <= Math.Max(val1: bound.MaxEntries, val2: tally.ListAboveUnits)) && ((now - tally.ListedAt) < ((long)EnforceInterval.TotalMilliseconds))) {
+            if ((request.Relieve <= 0L) && tally.Listed && (tally.Bytes <= Math.Max(val1: bound.MaxBytes, val2: tally.ListAboveBytes)) && (tally.Units <= Math.Max(val1: bound.MaxEntries, val2: tally.ListAboveUnits)) && ((now - tally.ListedAt) < ((long)EnforceInterval.TotalMilliseconds))) {
                 return false;
             }
 
-            var listing = enforce();
+            // The sets the last listing read stand for themselves only under the entry test that read them.
+            var listing = (request.Sets
+                ? EnforceSetsCore(bound: bound, directory: key, incremental: true, inUse: request.InUse, isEntry: request.IsEntry, known: (Equals(objA: tally.IsEntry, objB: request.IsEntry) ? tally.Sets : null), relieve: request.Relieve, trimTo: bound.LowWater)
+                : EnforceFiles(bound: bound, directory: key, inUse: request.InUse, isEntry: request.IsEntry, search: request.Search, trimTo: bound.LowWater, usedSinceUtc: null));
             var low = bound.LowWater;
 
             tally.Bytes = listing.Result.KeptBytes;
             tally.Units = listing.KeptUnits;
             tally.Sets = listing.KeptSets;
+            tally.IsEntry = request.IsEntry;
             tally.ListAboveBytes = (tally.Bytes + (bound.MaxBytes - low.MaxBytes));
             tally.ListAboveUnits = (tally.Units + (bound.MaxEntries - low.MaxEntries));
             tally.ListedAt = Environment.TickCount64;
@@ -365,44 +371,31 @@ public static class CacheRetention {
     // Lists a directory of sets, then removes sets (and, when the set in use alone is over a bound that keeps no set
     // whatever its bytes, that set's own entries) down to trimTo when the listing is over bound, or down to `relieve`
     // bytes under the listing where that is lower. When bound and trimTo are one bound this is the ordinary enforcement.
-    private static Listing EnforceSetsCore(string directory, CacheBound bound, CacheBound trimTo, Func<string, bool> isEntry, string? inUse, long relieve = 0L) {
+    // An incremental listing (a writer's tally) takes, for a set unchanged since the last listing read it (`known`, see
+    // SetSummary), that reading's total in place of walking it again; only when the totals pass the bound are those sets
+    // walked again, so an eviction orders every set by its stamps as they are now.
+    private static Listing EnforceSetsCore(string directory, CacheBound bound, CacheBound trimTo, Func<string, bool> isEntry, string? inUse, long relieve = 0L, bool incremental = false, Dictionary<string, SetSummary>? known = null) {
         var root = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: directory));
         var used = ((inUse is null) ? null : Path.GetFullPath(path: inUse));
         // The set the written entry falls in, which alone keeps its entries' paths from the listing: a store of sets holds
         // tens of thousands of entries, listed at least once a minute while it is written, and every other set is
         // judged by its total and last use, its entries spelled again only if it is evicted (EntriesOf).
-        var usedSet = ((used is null) ? null : SetOf(path: used, root: root));
+        var usedSet = ((used is null) ? null : SetNameOf(path: used, root: root).ToString());
         var sets = new List<SetListing>();
         using var held = TryOpen(directory: root);
 
-        if (held is null) { return new Listing(KeptSets: new HashSet<string>(comparer: PuckPaths.Comparer), KeptUnits: 0, Result: default); }
+        if (held is null) { return new Listing(KeptSets: new Dictionary<string, SetSummary>(comparer: PuckPaths.Comparer), KeptUnits: 0, Result: default); }
         try {
             foreach (var entry in held.Entries()) {
                 try {
-                    var path = PathOf(relativePath: entry.Name, root: root);
-
                     if (entry.Kind == ConfinedEntryKind.Directory) {
-                        using var child = held.Child(name: entry.Name);
+                        var isUsed = string.Equals(a: entry.Name, b: usedSet, comparisonType: PuckPaths.Comparison);
 
-                        if (child is null) { continue; }
-                        var entries = (string.Equals(a: path, b: usedSet, comparisonType: PuckPaths.Comparison) ? new List<CacheEntry>() : null);
-                        var bytes = 0L;
-                        var count = 0;
-                        var lastUsed = DateTime.MinValue;
-
-                        foreach (var item in ListFiles(directory: child, recursive: true)) {
-                            if (isEntry(arg: item.Entry.Name)) {
-                                bytes += item.Entry.Length;
-                                count++;
-                                if (item.Entry.LastWriteTimeUtc > lastUsed) { lastUsed = item.Entry.LastWriteTimeUtc; }
-                                entries?.Add(item: new CacheEntry(Bytes: item.Entry.Length, LastUsedUtc: item.Entry.LastWriteTimeUtc, Path: PathOf(relativePath: $"{entry.Name}/{item.Path}", root: root)));
-                            }
-                        }
-                        sets.Add(item: new SetListing(Count: count, Entries: entries, IsDirectory: true, ListedBytes: bytes, Set: new CacheEntry(Bytes: bytes, LastUsedUtc: ((count == 0) ? entry.LastWriteTimeUtc : lastUsed), Path: path)));
+                        if (ListSet(entry: entry, held: held, incremental: incremental, isEntry: isEntry, isUsed: isUsed, known: (isUsed ? null : known), root: root) is { } listed) { sets.Add(item: listed); }
                     } else if ((entry.Kind == ConfinedEntryKind.File) && !Abandon(directory: held, entry: entry) && isEntry(arg: entry.Name)) {
-                        var file = new CacheEntry(Bytes: entry.Length, LastUsedUtc: entry.LastWriteTimeUtc, Path: path);
+                        var file = new CacheEntry(Bytes: entry.Length, LastUsedUtc: entry.LastWriteTimeUtc, Path: PathOf(relativePath: entry.Name, root: root));
 
-                        sets.Add(item: new SetListing(Count: 1, Entries: [file], IsDirectory: false, ListedBytes: file.Bytes, Set: file));
+                        sets.Add(item: new SetListing(Count: 1, Entries: [file], Entry: entry, IsDirectory: false, ListedBytes: file.Bytes, Set: file, Stale: false, Summary: new SetSummary(Bytes: file.Bytes, Changed: default, Count: 1, LastUsedUtc: file.LastUsedUtc, Path: file.Path, Reusable: false)));
                     }
                 } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                     // One unavailable child must not prevent counting the remaining sets.
@@ -415,8 +408,27 @@ public static class CacheRetention {
         var removed = 0;
         var removedBytes = 0L;
         var gone = new HashSet<string>(comparer: PuckPaths.Comparer);
-        var totalBytes = sets.Sum(selector: static set => set.Set.Bytes);
+        var totalBytes = TotalBytes(sets: sets);
 
+        // Past the bound, the sets taken from the last listing are walked now, as a full listing walks them: their stamps
+        // order the evictions, and a set gone since, or one that cannot be listed now, is not counted.
+        if (((relieve > 0L) || (sets.Count > bound.MaxEntries) || (totalBytes > bound.MaxBytes)) && sets.Exists(match: static set => set.Stale)) {
+            var walked = new List<SetListing>(capacity: sets.Count);
+
+            foreach (var set in sets) {
+                if (!set.Stale) {
+                    walked.Add(item: set);
+                    continue;
+                }
+                try {
+                    if (ListSet(entry: set.Entry, held: held, incremental: incremental, isEntry: isEntry, isUsed: false, known: null, root: root) is { } listed) { walked.Add(item: listed); }
+                } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+                    // As in the listing: one unavailable child must not prevent counting the remaining sets.
+                }
+            }
+            sets = walked;
+            totalBytes = TotalBytes(sets: sets);
+        }
         if (relieve > 0L) { trimTo = (trimTo with { MaxBytes = Math.Min(val1: trimTo.MaxBytes, val2: Math.Max(val1: 0L, val2: (totalBytes - relieve))) }); }
         if ((relieve > 0L) || (sets.Count > bound.MaxEntries) || (totalBytes > bound.MaxBytes)) {
             var inUseSet = ((used is null) ? -1 : sets.FindIndex(match: set => (set.Entries?.Any(predicate: entry => IsInUse(entry: entry, inUse: used)) ?? false)));
@@ -469,20 +481,109 @@ public static class CacheRetention {
             }
         }
 
-        var total = sets.Sum(selector: static set => set.Count);
-        var keptSets = new HashSet<string>(collection: sets.Select(selector: static set => set.Set.Path).Where(predicate: path => !gone.Contains(item: path)), comparer: PuckPaths.Comparer);
+        var total = 0;
+        var listedBytes = 0L;
+        var keptSets = new Dictionary<string, SetSummary>(capacity: sets.Count, comparer: PuckPaths.Comparer);
+
+        foreach (var set in sets) {
+            total += set.Count;
+            listedBytes += set.ListedBytes;
+            if (!gone.Contains(item: set.Set.Path)) { keptSets[set.Entry.Name] = set.Summary; }
+        }
+
         var result = new CacheRetentionResult(
             Kept: (total - removed),
-            KeptBytes: (sets.Sum(selector: static set => set.ListedBytes) - removedBytes),
+            KeptBytes: (listedBytes - removedBytes),
             Removed: removed,
             RemovedBytes: removedBytes
         );
 
         return new Listing(KeptSets: keptSets, KeptUnits: keptSets.Count, Result: result);
     }
-    // One listed set: its total and last use, the entries and bytes the listing found in it, whether it is a directory,
-    // and its entries' paths when the listing kept them (the written entry's set, or a file directly in the root).
-    private readonly record struct SetListing(CacheEntry Set, List<CacheEntry>? Entries, bool IsDirectory, int Count, long ListedBytes);
+    private static long TotalBytes(List<SetListing> sets) {
+        var bytes = 0L;
+
+        foreach (var set in sets) { bytes += set.Set.Bytes; }
+        return bytes;
+    }
+    // Lists one set directory below the held root: its total and last use as a walk reads them now, or, in an incremental
+    // listing whose last reading of it still holds (`known`, SetSummary), that reading, marked stale. Null when the
+    // directory is gone.
+    private static SetListing? ListSet(ConfinedDirectory held, string root, ConfinedEntry entry, Func<string, bool> isEntry, bool isUsed, bool incremental, Dictionary<string, SetSummary>? known) {
+        using var child = held.Child(name: entry.Name);
+
+        if (child is null) { return null; }
+
+        // The clock is read before the directory's stamp, so a change after the stamp's reading lands later than the
+        // clock by at least SettledChange whenever the reading is kept (SetSummary.Reusable).
+        var readAt = (incremental ? DateTime.UtcNow : default);
+        var changed = (incremental ? child.LastWriteTimeUtc : default);
+
+        if ((known is not null) && known.TryGetValue(key: entry.Name, value: out var summary) && summary.Reusable && (summary.Changed == changed)) {
+            return new SetListing(Count: summary.Count, Entries: null, Entry: entry, IsDirectory: true, ListedBytes: summary.Bytes, Set: new CacheEntry(Bytes: summary.Bytes, LastUsedUtc: summary.LastUsedUtc, Path: summary.Path), Stale: true, Summary: summary);
+        }
+
+        var path = PathOf(relativePath: entry.Name, root: root);
+        var entries = (isUsed ? new List<CacheEntry>() : null);
+        var bytes = 0L;
+        var count = 0;
+        var lastUsed = DateTime.MinValue;
+        // A set read whole by its own directory's stamp: nothing below a subdirectory (whose changes move only that
+        // subdirectory's stamp) and no temporary (which a later listing may find abandoned and remove).
+        var flat = true;
+
+        foreach (var item in child.Walk()) {
+            if (item.Entry.Kind != ConfinedEntryKind.File) {
+                flat &= (item.Entry.Kind != ConfinedEntryKind.Directory);
+                continue;
+            }
+            if (Abandon(directory: item.Directory, entry: item.Entry)) {
+                flat = false;
+                continue;
+            }
+            if (isEntry(arg: item.Entry.Name)) {
+                bytes += item.Entry.Length;
+                count++;
+                if (item.Entry.LastWriteTimeUtc > lastUsed) { lastUsed = item.Entry.LastWriteTimeUtc; }
+                entries?.Add(item: new CacheEntry(Bytes: item.Entry.Length, LastUsedUtc: item.Entry.LastWriteTimeUtc, Path: PathOf(relativePath: $"{entry.Name}/{item.Path}", root: root)));
+            }
+        }
+
+        var set = new CacheEntry(Bytes: bytes, LastUsedUtc: ((count == 0) ? entry.LastWriteTimeUtc : lastUsed), Path: path);
+
+        return new SetListing(
+            Count: count,
+            Entries: entries,
+            Entry: entry,
+            IsDirectory: true,
+            ListedBytes: bytes,
+            Set: set,
+            Stale: false,
+            Summary: new SetSummary(Bytes: bytes, Changed: changed, Count: count, LastUsedUtc: set.LastUsedUtc, Path: path, Reusable: (incremental && flat && ((readAt - changed) >= SettledChange)))
+        );
+    }
+    // One listed set: its total and last use, the entries and bytes the listing found in it, the root's entry for it,
+    // whether it is a directory, its entries' paths when the listing kept them (the written entry's set, or a file directly
+    // in the root), whether its total is the last listing's rather than a walk's (Stale), and what a later listing keeps of
+    // it.
+    private readonly record struct SetListing(CacheEntry Set, List<CacheEntry>? Entries, ConfinedEntry Entry, bool IsDirectory, int Count, long ListedBytes, bool Stale, SetSummary Summary);
+    // What a listing read of one set, kept by its writer's tally so that the next listing walks only the sets that changed:
+    // the set's path, its directory's own stamp when read (Changed), its entries' count, bytes and last use, and whether
+    // a later listing may take the reading in place of a walk. A directory's own stamp moves whenever an entry is created
+    // in it, renamed into or out of it or removed, and the stores of sets write their entries whole (an atomic rename), so
+    // while the stamp is unchanged the set holds what was read: the count and bytes exactly; the entries' stamps may have
+    // moved since (a read's Stamp moves no directory's), which is why a listing past its bound walks such sets again
+    // before it orders them. A reading is kept only for a set with no subdirectory and no temporary, read at least
+    // SettledChange after its directory last changed, so no later change can carry the same stamp.
+    private readonly record struct SetSummary(string Path, DateTime Changed, long Bytes, int Count, DateTime LastUsedUtc, bool Reusable);
+    // How long after a set directory's last change its reading is kept (SetSummary): far beyond any file system's stamp
+    // resolution on a local volume, so a change after the reading moves the stamp.
+    private static readonly TimeSpan SettledChange = TimeSpan.FromSeconds(seconds: 2);
+    // Adds the set a written entry falls in to a tally's sets, answering whether it is new: the name is spelled as a string
+    // only when the set is.
+    private static bool AddSet(Dictionary<string, SetSummary> sets, ReadOnlySpan<char> name) => (sets.TryGetAlternateLookup<ReadOnlySpan<char>>(lookup: out var lookup)
+        ? lookup.TryAdd(key: name, value: default)
+        : sets.TryAdd(key: name.ToString(), value: default));
     // A set directory's entries, listed again for an eviction: the listing that judged it kept only its total.
     private static List<CacheEntry> EntriesOf(ConfinedDirectory held, string root, string name, Func<string, bool> isEntry) {
         var entries = new List<CacheEntry>();
@@ -501,13 +602,18 @@ public static class CacheRetention {
         }
         return entries;
     }
-    // The set a written path belongs to: the top-level subdirectory of root holding it, or the file itself directly in root.
-    private static string SetOf(string root, string path) {
-        var relative = Path.GetRelativePath(path: path, relativeTo: root);
-        var separator = relative.IndexOfAny(anyOf: [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+    // The name of the set a full path belongs to, as root's listing names it: the top-level subdirectory of root holding
+    // it, or the file itself directly in root. Borrowed from the path where the path lies below root.
+    private static ReadOnlySpan<char> SetNameOf(string root, string path) {
+        var parent = Path.TrimEndingDirectorySeparator(path: root.AsSpan());
+        var below = (((path.Length > (parent.Length + 1)) && IsSeparator(character: path[parent.Length]) && path.AsSpan(start: 0, length: parent.Length).Equals(comparisonType: PuckPaths.Comparison, other: parent))
+            ? path.AsSpan(start: (parent.Length + 1))
+            : Path.GetRelativePath(path: path, relativeTo: root).AsSpan());
+        var separator = below.IndexOfAny(value0: Path.DirectorySeparatorChar, value1: Path.AltDirectorySeparatorChar);
 
-        return ((separator < 0) ? path : Path.Combine(path1: root, path2: relative[..separator]));
+        return ((separator < 0) ? below : below[..separator]);
     }
+    private static bool IsSeparator(char character) => ((character == Path.DirectorySeparatorChar) || (character == Path.AltDirectorySeparatorChar));
     // Holds a cache directory: the caller's root, resolved as the operating system resolves it. Everything below is
     // reached through its handle and never through a link, so no enforcement lists or deletes outside it. A directory
     // that is missing or cannot be opened, or a platform confined access does not support, holds nothing to remove.
@@ -555,17 +661,25 @@ public static class CacheRetention {
         ((inUse is not null) && string.Equals(a: entry.Path, b: inUse, comparisonType: PuckPaths.Comparison));
 
     // What one listing kept: the result, the units it counts against the bound's entries (entries, or sets), and for a
-    // directory of sets the sets it kept, so a later write can tell a new set from a kept one.
-    private readonly record struct Listing(CacheRetentionResult Result, long KeptUnits, HashSet<string>? KeptSets);
+    // directory of sets the sets it kept by name with what it read of each, so a later write can tell a new set from a
+    // kept one and a later listing can skip the sets unchanged since.
+    private readonly record struct Listing(CacheRetentionResult Result, long KeptUnits, Dictionary<string, SetSummary>? KeptSets);
+    // How an owner's write enforces its bound: its entry test, the written entry, whether entries come in sets (and the
+    // bytes to give back), or else how deep the flat directory's entries lie.
+    private readonly record struct WriteEnforcement(Func<string, bool> IsEntry, string? InUse, bool Sets, long Relieve, SearchOption Search);
     // A process's tally of one directory since its last listing.
     private sealed class Tally {
         public long Bytes;
+        // The entry test the last listing read the sets under.
+        public Func<string, bool>? IsEntry;
         // What the tally must pass before the next listing where the last one kept more than the bound.
         public long ListAboveBytes;
         public long ListAboveUnits;
         public bool Listed;
         public long ListedAt;
-        public HashSet<string>? Sets;
+        // The sets the last listing kept, by name, with its reading of each, and the sets written since; a written set
+        // carries no reading (its default is never reused).
+        public Dictionary<string, SetSummary>? Sets;
         public long Units;
     }
 }

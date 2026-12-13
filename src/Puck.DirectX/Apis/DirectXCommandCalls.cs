@@ -539,11 +539,15 @@ public static unsafe partial class DirectXCommandCalls {
     /// (<c>WAIT_FAILED</c>: a closed or invalid handle) throws rather than reading as a slice that passed, which would
     /// spin the wait unslept.</summary>
     /// <param name="fenceEvent">The event slept on.</param>
-    /// <param name="slice">The longest the call may block; rounded up to a whole millisecond, at least one.</param>
+    /// <param name="slice">The longest the call may block; rounded up to a whole millisecond, at least one, except that
+    /// a zero slice (the wait door's first try) polls.</param>
     /// <exception cref="DirectXException"><c>WaitForSingleObject</c> failed, naming the Win32 error as its
     /// <c>HRESULT</c>.</exception>
+    [WaitBinding]
     internal static void Sleep(HANDLE fenceEvent, TimeSpan slice) {
-        if (PInvoke.WaitForSingleObject(dwMilliseconds: ((uint)Math.Max(val1: 1.0, val2: Math.Ceiling(a: slice.TotalMilliseconds))), hHandle: fenceEvent) == WAIT_EVENT.WAIT_FAILED) {
+        var milliseconds = ((slice <= TimeSpan.Zero) ? 0U : ((uint)Math.Max(val1: 1.0, val2: Math.Ceiling(a: slice.TotalMilliseconds))));
+
+        if (PInvoke.WaitForSingleObject(dwMilliseconds: milliseconds, hHandle: fenceEvent) == WAIT_EVENT.WAIT_FAILED) {
             throw new DirectXException(
                 operation: "WaitForSingleObject",
                 result: Marshal.GetHRForLastWin32Error()

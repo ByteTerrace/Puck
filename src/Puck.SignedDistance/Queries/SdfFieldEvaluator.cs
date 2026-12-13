@@ -35,8 +35,9 @@ namespace Puck.SignedDistance.Queries;
 // draws rather than clearance (the baked-mesh audit, the CPU bake): a non-uniform Scale reads as mapCore's minimum-axis
 // lower bound, a Sweep takes every strand, and every op in RenderWarpOps is interpreted: the warps and the sine relief
 // through their shared formulas (the generated MapPoint, MapDistance and EditField, which the kernels' cases are
-// generated from too), the folds that stride materials and the lane erosion through SdfFieldEvaluator.RenderOps.cs,
-// whose mapCore cases are a sync pair with this evaluator; WarpBounds and RenderWarpBounds bound each over a box. A
+// generated from too), the wallpaper fold, the log sphere, the cell jitter and the lane erosion through their formulas'
+// per-op functions with the walk state each sets (SdfFieldEvaluator.RenderOps.cs), and the polar fold through its
+// hand-written reader, a sync pair with its mapCore case; WarpBounds and RenderWarpBounds bound each over a box. A
 // LaneErode reads every lane as zero, the value a static placement's bake reads. A contact
 // reading admits RotatePlane through the same point and interval rules; the remaining RenderWarpOps stay render-only.
 // Its point walk reads each parameter as the nearest raw, as the contact reading does, but its box walk, certificates
@@ -807,7 +808,6 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
     private static FixedQ4816 EvaluateShapeEscape(in CompiledInstruction instruction, FixedVector3 p) {
         return instruction.ShapePointAction switch {
-            SdfShapePointAction.PolygonStar => SdfPolygonStar(instruction: in instruction, p: p),
             SdfShapePointAction.ConvexPolygon => (SdfConvexPolygonSolid(
             p: p,
             vertices: (instruction.ConvexPolygonVertices ?? []),

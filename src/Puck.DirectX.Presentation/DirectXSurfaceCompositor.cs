@@ -57,7 +57,11 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
     // (GetFrameStatistics has no vblank sync point at sync interval 0).
     private const uint DxgiSwapChainFlagFrameLatencyWaitableObject = 0x00000040; // DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
     private const uint MaximumFrameLatency = 2;
-    private const uint FrameLatencyWaitTimeoutMilliseconds = 100; // bound so a stalled/occluded present pipeline can never hang the pump
+    // The wait budget of one wait on the frame-latency waitable, so a stalled or occluded present pipeline can never hang
+    // the pump: a hundred milliseconds, six refreshes at 60 Hz. A default awaiting measurement on a minimized and an
+    // occluded window: the shortest bound a presenting display never reaches.
+    private static readonly TimeSpan FrameLatencyWaitBudget = TimeSpan.FromMilliseconds(value: 100);
+    private static readonly WaitReason FrameAcceptedReason = new(Subsystem: "directx", WaitsFor: "the swap chain to accept a frame");
     // The name the encode's pool and block are admitted and named under.
     private const string EncodeOwner = "display-encode";
 
@@ -641,30 +645,30 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
     // (TryWaitForFrame): it services the pump thread's registered work while it sleeps, until `serviceFor` from now
     // (HostWaits.PaceOn), so background GPU work that completes or is offered while the display holds the next frame back
     // is taken up then, not at the next frame's pump, and none of it runs past the refresh the host expects the frame on.
-    // A wait inside an iteration (BeginFrame) services nothing.
+    // A wait inside an iteration (BeginFrame) services nothing, and is a slice deadline wait through the door: on the pump
+    // thread the iteration's allowance clips it, so a display that stops accepting frames (an occluded or minimized
+    // window) holds the pump for no more than what the allowance has left, and the control phase is read again within one
+    // wait budget.
     private bool WaitForFrameAccepted(TimeSpan serviceFor = default) {
-        if (m_frameLatencyWaitable.IsNull) {
+        if (m_frameLatencyWaitHandle is not { } handle) {
             return false;
         }
 
-        if ((serviceFor > TimeSpan.Zero) && (m_frameLatencyWaitHandle is { } handle)) {
+        if (serviceFor > TimeSpan.Zero) {
             var now = Stopwatch.GetTimestamp();
 
             m_frameAccepted = HostWaits.PaceOn(
-                deadlineTimestamp: (now + ((FrameLatencyWaitTimeoutMilliseconds * Stopwatch.Frequency) / 1000L)),
+                deadlineTimestamp: (now + WaitDeadline.TicksOf(budget: FrameLatencyWaitBudget)),
                 handle: handle,
                 serviceDeadlineTimestamp: (now + ((long)(serviceFor.TotalSeconds * Stopwatch.Frequency))),
                 time: TimeProvider.System
             );
         } else {
-            var wait = PInvoke.WaitForSingleObject(
-                dwMilliseconds: FrameLatencyWaitTimeoutMilliseconds,
-                hHandle: m_frameLatencyWaitable
-            );
-
-            // WAIT_OBJECT_0 == 0: the waitable was signaled (a present retired). Compared numerically to avoid taking a
-            // dependency on the WAIT_EVENT enum's namespace, which this project does not surface from its CsWin32 reference.
-            m_frameAccepted = (((uint)wait) == 0u);
+            m_frameAccepted = (HostWaits.Wait(
+                deadline: WaitDeadline.In(budget: FrameLatencyWaitBudget),
+                handle: handle,
+                reason: in FrameAcceptedReason
+            ) == WaitOutcome.Completed);
         }
 
         if (TimesFromWaitable) {

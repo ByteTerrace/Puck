@@ -6,33 +6,47 @@ using Puck.Maths;
 namespace Puck.Hosting.Jobs;
 
 /// <summary>
-/// The engine's worker threads and the fork that runs a set of fixed partitions across them: the forking thread
-/// takes partitions itself, beside every worker, until none is left, then waits for the partitions other threads
-/// still hold. Partition indices come from one counter per fork, so which thread runs a partition varies and which
-/// elements a partition holds does not.
+/// The engine's one scheduler for CPU work: worker threads sized from the machine, the fork that runs a set of fixed
+/// partitions across them, and the background jobs that run beside the frame one bounded unit at a time. A forking thread
+/// takes partitions itself, beside every worker, until none is left, then waits for the partitions other threads still
+/// hold. Partition indices come from one counter per fork, so which thread runs a partition varies and which elements a
+/// partition holds does not.
 /// </summary>
-/// <remarks>The pool holds <see cref="JobWorkers.Count"/> less one threads, in <see cref="WorkerClass"/>; a forking
-/// thread is the remaining one. Idle workers block on an operating-system semaphore and a forking thread on its fork's event,
-/// so nothing spins. Each <see cref="JobClass"/> holds up to <see cref="ForksPerClass"/> forks across the workers at
-/// once, so the frame thread's fork and a tick thread's fork run side by side, and so does a fork opened inside
-/// another's partition (a parallel wave's tick forking its population): a worker takes its next partition from the
-/// highest class with partitions left, and within a class from the fork opened last, which is the deepest a running
-/// partition waits on. A fork whose class has every slot in flight, a fork of one partition, and every fork of a
-/// serial pool run on the calling thread in partition order. Every fork, wherever it runs, runs every partition and
-/// then rethrows the lowest-numbered failing partition's exception, so what a fork completes never depends on the
-/// worker count or on which path it took.
+/// <remarks>The pool holds <see cref="JobWorkers.Count"/> less one threads, and at least one, in <see cref="WorkerClass"/>;
+/// a forking thread is the remaining one, and a serial pool's one thread runs background work alone. Idle workers block on
+/// an operating-system semaphore and a forking thread on its fork's event, so nothing spins. Work is taken in strict class
+/// order (<see cref="JobClass"/>): a worker takes its next partition or unit from the highest class with work left. Each
+/// class holds up to <see cref="ForksPerClass"/> forks across the workers at once, so the frame thread's fork and a tick
+/// thread's fork run side by side, and so does a fork opened inside another's partition (a parallel wave's tick forking its
+/// population): within a class a worker takes from the fork opened last, which is the deepest a running partition waits
+/// on. A fork whose class has every slot in flight, a fork of one partition, and every fork of a serial pool run on the
+/// calling thread in partition order. Every fork, wherever it runs, runs every partition and then rethrows the
+/// lowest-numbered failing partition's exception, so what a fork completes never depends on the worker count or on which
+/// path it took.
 /// <para>A fork's owner waits only once every partition of its fork is taken, so every partition it waits for is
 /// running on some thread, and every partition not yet taken belongs to a fork whose owner is still taking them: a
-/// nested fork can never leave the pool waiting with work no thread will take.</para></remarks>
-public sealed class JobPool : IDisposable {
+/// nested fork can never leave the pool waiting with work no thread will take. A fork opened inside background work runs
+/// at that work's class, and one a foreground partition opens at a background class runs at the partition's class, so
+/// nested work inherits its parent's class and the frame never waits on background work.</para>
+/// <para>Background work (<see cref="JobClass.Bake"/>, <see cref="JobClass.Lighting"/>) is jobs (<see cref="BackgroundJob"/>)
+/// queued under owners (<see cref="CreateOwner"/>), with run-after edges, admissions from the byte account and result
+/// channels (<see cref="Submit{TJob}"/>), and the frame loop caps how many workers it takes while the frame thread works
+/// (<see cref="BeginFrameWork"/>). At shutdown the host settles it (<see cref="Settle()"/>) before it disposes what the
+/// jobs' results reach.</para></remarks>
+public sealed partial class JobPool : IDisposable, IForkPool {
     /// <summary>The dependency of a pending fork.</summary>
     public static readonly WaitReason JoinWait = new("jobs", "fork partitions");
     private static readonly WaitReason IdleWait = new("jobs", "ready partitions");
-    private static readonly JobClass[] Classes = Enum.GetValues<JobClass>();
+    private static readonly WaitReason StopWait = new("jobs", "a worker to end");
+    private static readonly int ClassCount = Enum.GetValues<JobClass>().Length;
+    // The rank of the first background class: ranks below it are the foreground's.
+    private const int FirstBackground = (int)JobClass.Bake;
     /// <summary>The scheduling class of the pool's workers (<see cref="HostThreadClass.Forked"/>): ahead of the
-    /// background work (bakes, decodes, loads), so a partition the frame or a tick forks and then joins is never queued
-    /// behind that work on a loaded machine, and behind the frame thread. A worker with no partition waits on the pool's
-    /// semaphore, so the class takes no time from other programs while the pool is idle.</summary>
+    /// threads that run outside the pool (decodes, loads), so a partition the frame or a tick forks and then joins is never
+    /// queued behind that work on a loaded machine, and behind the frame thread. A worker with no work waits on the pool's
+    /// semaphore, so the class takes no time from other programs while the pool is idle. Background jobs run on the same
+    /// workers; what keeps them from the frame is the class order, the bounded unit and the cap, not the thread's
+    /// priority.</summary>
     public const HostThreadClass WorkerClass = HostThreadClass.Forked;
     /// <summary>How many forks of one class may run across the workers at once: one per thread that can be forking at
     /// a time, with room for a fork nested in a partition of another. A fork past it runs inline.</summary>
@@ -53,27 +67,37 @@ public sealed class JobPool : IDisposable {
     private readonly int[] m_held;
 
     // Wake signals released to the semaphore that no worker has taken yet, and the workers counted idle: a worker
-    // counts itself idle before its last look for partitions and stops counting once it wakes. A wake signals at most
-    // the idle workers no pending signal already serves, so the pending signals never exceed the worker count.
+    // counts itself idle before its last look for work and stops counting once it wakes. A wake signals at most the idle
+    // workers no pending signal already serves, so the pending signals never exceed the worker count.
     private int m_pendingWakes;
     private int m_idleWorkers;
+    // The workers running a foreground partition (the foreground's width, which the cap leaves them), and the workers
+    // holding a background permit (a job's unit or a background fork's partition).
+    private int m_foregroundRunning;
+    private int m_backgroundRunning;
     private volatile bool m_stopping;
+    private int m_disposed;
 
     /// <summary>Initializes a new instance of the <see cref="JobPool"/> class with one thread less than the host's
-    /// worker count, a forking thread being the last.</summary>
+    /// worker count, a forking thread being the last, and at least one, for background work.</summary>
     /// <param name="workers">The host's worker-count setting.</param>
     /// <exception cref="ArgumentNullException"><paramref name="workers"/> is <see langword="null"/>.</exception>
     public JobPool(JobWorkers workers) {
         ArgumentNullException.ThrowIfNull(argument: workers);
 
         Workers = workers;
-        m_slots = new ForkSlot?[Classes.Length][];
-        m_held = new int[Classes.Length];
+        m_slots = new ForkSlot?[ClassCount][];
+        m_held = new int[ClassCount];
+        m_owners = new List<JobOwner>[ClassCount];
         for (var index = 0; (index < m_slots.Length); index++) {
             m_slots[index] = new ForkSlot?[ForksPerClass];
+            m_owners[index] = [];
         }
-        m_threads = new Thread[(workers.Count - 1)];
+        m_threads = new Thread[Math.Max(val1: 1, val2: (workers.Count - 1))];
         m_workerHeld = new long[m_threads.Length];
+        m_records[0].Cap = m_threads.Length;
+        m_records[1].Cap = m_threads.Length;
+        m_frameCap = m_threads.Length;
         for (var index = 0; (index < m_threads.Length); index++) {
             var workerIndex = index;
             m_threads[index] = HostThreads.Start(start: () => Work(workerIndex), name: $"Puck job worker {index}", threadClass: WorkerClass);
@@ -82,8 +106,10 @@ public sealed class JobPool : IDisposable {
 
     /// <summary>Gets the worker-count setting the pool was sized from.</summary>
     public JobWorkers Workers { get; }
+    /// <summary>Gets the worker threads: the most workers background work can hold at once.</summary>
+    public int WorkerThreads => m_threads.Length;
     /// <summary>Gets whether every fork runs inline on the calling thread.</summary>
-    public bool Serial => (m_threads.Length == 0);
+    public bool Serial => Workers.Serial;
     /// <summary>Gets whether the calling thread is running a partition of a fork, of any pool: a worker's, or the
     /// forking thread's own share. State a fork's partitions read without a lock is written only where this is
     /// <see langword="false"/>, on the thread that forks, so nothing writes it while a fork runs.</summary>
@@ -91,6 +117,11 @@ public sealed class JobPool : IDisposable {
 
     // How many partition bodies the calling thread is inside: a partition may fork again, inline.
     [ThreadStatic] private static int PartitionDepth;
+    // The class the calling thread's partition or background unit runs at, one more than its rank; zero outside any.
+    [ThreadStatic] private static int RunningRank;
+    // The pool whose worker the calling thread is, and its index there.
+    [ThreadStatic] private static JobPool? WorkerOf;
+    [ThreadStatic] private static int WorkerIndex;
     /// <summary>Gets the wake signals issued to idle workers that no worker has taken yet: at most the pool's worker
     /// thread count however many forks have run, so an idle worker never wakes for a fork that has finished more
     /// than that many times.</summary>
@@ -114,6 +145,26 @@ public sealed class JobPool : IDisposable {
 
         if (Fork(jobClass, partitions, body, ref fork, WaitDeadline.Synchronous()) == WaitOutcome.DeadlinePassed) {
             JoinReporting(fork: ref fork);
+        }
+    }
+    /// <summary>Runs a fork for code below the host (<see cref="PoolFork"/>), as
+    /// <see cref="Fork(JobClass, int, IJobPartitions)"/> does at the class of the partition or background unit the calling
+    /// thread runs, and at <see cref="JobClass.Bake"/> on a thread that runs neither.</summary>
+    /// <param name="partitions">The partition count; zero or less runs nothing.</param>
+    /// <param name="body">The partitions' work.</param>
+    void IForkPool.Fork(int partitions, IJobPartitions body) => Fork(body: body, jobClass: JobClass.Bake, partitions: partitions);
+    /// <summary>Gets whether a worker waits for work with no wake on its way, so a fork the calling thread opened now
+    /// would have a helper: for a caller in a background unit or on no pool's work, only while the background cap leaves
+    /// a permit, which its partitions take.</summary>
+    public bool HelpersIdle {
+        get {
+            if ((Volatile.Read(location: ref m_idleWorkers) - Volatile.Read(location: ref m_pendingWakes)) <= 0) {
+                return false;
+            }
+
+            var running = (RunningRank - 1);
+
+            return (((running >= 0) && !((JobClass)running).IsBackground()) || (BackgroundRoom() > 0));
         }
     }
     /// <summary>Joins a fork <see cref="Open"/> or a sliced <see cref="Fork(JobClass, int, IJobPartitions, ref ForkOperation, WaitDeadline)"/>
@@ -157,12 +208,12 @@ public sealed class JobPool : IDisposable {
         if (fork.Pool is not null) {
             var resumed = Owned(fork: in fork);
 
-            if ((resumed.Class != jobClass) || !ReferenceEquals(body, resumed.Slot.Body) || (partitions != resumed.Slot.Count)) {
+            if (((resumed.Class != jobClass) && (resumed.Class != Inherited(jobClass: jobClass))) || !ReferenceEquals(body, resumed.Slot.Body) || (partitions != resumed.Slot.Count)) {
                 throw new InvalidOperationException("The fork operation no longer owns these partitions.");
             }
             return JoinSlot(resumed.Slot, ref fork, deadline);
         }
-        return (Start(body: body, drains: true, fork: ref fork, jobClass: jobClass, partitions: partitions) is { } slot)
+        return (Start(body: body, drains: true, fork: ref fork, jobClass: Inherited(jobClass: jobClass), partitions: partitions) is { } slot)
             ? JoinSlot(slot, ref fork, deadline)
             : WaitOutcome.Completed;
     }
@@ -184,7 +235,7 @@ public sealed class JobPool : IDisposable {
         if (fork.Pool is not null) {
             throw new InvalidOperationException("The fork operation holds a fork already.");
         }
-        _ = Start(body: body, drains: false, fork: ref fork, jobClass: jobClass, partitions: partitions);
+        _ = Start(body: body, drains: false, fork: ref fork, jobClass: Inherited(jobClass: jobClass), partitions: partitions);
     }
 
     /// <summary>Joins a fork <see cref="Open"/> or a sliced <see cref="Fork(JobClass, int, IJobPartitions, ref ForkOperation, WaitDeadline)"/>
@@ -204,13 +255,29 @@ public sealed class JobPool : IDisposable {
     /// <returns><see langword="true"/> when the fork has settled, rethrowing the lowest-numbered failing partition's
     /// exception; <see langword="false"/> while any partition is untaken or running.</returns>
     /// <exception cref="InvalidOperationException"><paramref name="fork"/> no longer owns its partitions.</exception>
+    /// <remarks>Once the pool is disposed, whose workers have ended, the poll runs what is left of the fork itself.</remarks>
     public bool TryJoinFinished(ref ForkOperation fork) {
         if (fork.Pool is null) { return true; }
         var slot = Owned(fork: in fork).Slot;
 
+        if (m_stopping) {
+            return (JoinSlot(slot, ref fork, WaitDeadline.Synchronous()) == WaitOutcome.Completed);
+        }
         // The worker that runs the last partition sets Done once; a caller that takes none never meets the joiner's
         // own last decrement, so Done is the whole answer.
-        return (slot.Done.WaitOne(millisecondsTimeout: 0) && (Settle(slot, ref fork) == WaitOutcome.Completed));
+        return (slot.Done.WaitOne(millisecondsTimeout: 0) && (SettleFork(slot, ref fork) == WaitOutcome.Completed));
+    }
+
+    // The class a fork opened on the calling thread runs at: inside background work, that work's class whatever is named,
+    // and inside a foreground partition, the partition's class where a background class is named; as named otherwise.
+    private static JobClass Inherited(JobClass jobClass) {
+        var running = (RunningRank - 1);
+
+        if (running < 0) { return jobClass; }
+
+        var parent = (JobClass)running;
+
+        return ((parent.IsBackground() || jobClass.IsBackground()) ? parent : jobClass);
     }
 
     // The slot an operation holds, refused when the operation no longer owns it.
@@ -240,7 +307,7 @@ public sealed class JobPool : IDisposable {
             var fault = default(PartitionFault);
 
             for (var partition = 0; (partition < partitions); partition++) {
-                fault.Run(body: body, partition: partition);
+                fault.Run(body: body, partition: partition, rank: rank);
             }
             fault.Rethrow();
             return null;
@@ -264,7 +331,11 @@ public sealed class JobPool : IDisposable {
         Volatile.Write(location: ref slot.Remaining, value: partitions);
         _ = Interlocked.Exchange(location1: ref slot.State, value: PackedIntPair.Pack(high: generation, low: 0));
         fork = new ForkOperation(this, jobClass, index, generation);
-        Wake(wanted: (drains ? (partitions - 1) : partitions));
+        // A background fork's partitions are taken only within the cap, so its wake is sized by the workers the cap
+        // leaves it.
+        var wanted = (drains ? (partitions - 1) : partitions);
+
+        Wake(wanted: ((rank < FirstBackground) ? wanted : Math.Min(val1: wanted, val2: BackgroundRoom())));
         return slot;
     }
 
@@ -287,12 +358,19 @@ public sealed class JobPool : IDisposable {
     }
 
     // The owner takes every partition of its own fork no thread has taken before it waits, so every partition it waits
-    // for is running; it drains only its own fork, so its join never waits behind another fork's partition.
-    private static WaitOutcome JoinSlot(ForkSlot slot, ref ForkOperation fork, WaitDeadline deadline) {
+    // for is running; it drains only its own fork, so its join never waits behind another fork's partition. A worker
+    // joining a background fork runs the foreground's untaken partitions between its own, so a frame or tick fork waits
+    // for that worker no longer than one of its partitions.
+    private WaitOutcome JoinSlot(ForkSlot slot, ref ForkOperation fork, WaitDeadline deadline) {
+        var preempts = ((slot.Rank >= FirstBackground) && ReferenceEquals(WorkerOf, this));
+
         while (slot.TryTake(body: out var taken, partition: out var partition)) {
             slot.Run(body: taken, partition: partition);
             if (Interlocked.Decrement(ref slot.Remaining) == 0) {
-                return Settle(slot, ref fork);
+                return SettleFork(slot, ref fork);
+            }
+            if (preempts) {
+                while (RunForeground(workerIndex: WorkerIndex)) { }
             }
         }
 
@@ -300,10 +378,10 @@ public sealed class JobPool : IDisposable {
         if (outcome == WaitOutcome.DeadlinePassed) {
             return outcome;
         }
-        return Settle(slot, ref fork);
+        return SettleFork(slot, ref fork);
     }
 
-    private static WaitOutcome Settle(ForkSlot slot, ref ForkOperation fork) {
+    private static WaitOutcome SettleFork(ForkSlot slot, ref ForkOperation fork) {
         var pool = fork.Pool!;
 
         try {
@@ -343,29 +421,36 @@ public sealed class JobPool : IDisposable {
         internal int Slot { get; }
         internal int Generation { get; }
     }
-    /// <summary>Stops and joins every worker thread. A fork in flight on another thread must have returned first.</summary>
+    /// <summary>Settles the pool and stops it: the background work still in it settles (<see cref="Settle()"/>, on the
+    /// calling thread, which a host does on its frame thread before this), every fork partition not yet taken runs, and
+    /// every worker thread ends and is joined. A fork whose owner has not yet joined it keeps its handle, which a join
+    /// still settles.</summary>
+    /// <remarks>Each <see cref="WaitDeadline.SynchronousBudget"/> a worker outlasts with a partition or a unit still
+    /// running is written to the diagnostics, and the wait goes on: what a partition works on is its owner's, so the pool
+    /// never leaves it running under a disposal.</remarks>
     public void Dispose() {
-        if (m_stopping) {
+        if (Interlocked.Exchange(location1: ref m_disposed, value: 1) != 0) {
             return;
         }
 
+        Settle();
         m_stopping = true;
-        if (m_threads.Length > 0) {
-            _ = m_wake.Release(releaseCount: m_threads.Length);
-        }
-        for (var rank = 0; (rank < m_held.Length); rank++) {
-            if (Volatile.Read(ref m_held[rank]) != 0) {
-                EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine("[jobs: leaving the active fork and its handles with the retiring workers]");
-                return;
+        _ = m_wake.Release(releaseCount: m_threads.Length);
+        foreach (var thread in m_threads) {
+            while (HostWaits.Join(deadline: WaitDeadline.Synchronous(), reason: in StopWait, thread: thread) == WaitOutcome.DeadlinePassed) {
+                EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: $"[jobs: '{thread.Name}' has run {WaitDeadline.SynchronousBudget.TotalSeconds:0} s more past the pool's disposal; waiting on]");
             }
         }
-        foreach (var thread in m_threads) {
-            thread.Join();
-        }
         m_wake.Dispose();
-        foreach (var slots in m_slots) {
-            foreach (var slot in slots) {
-                slot?.Done.Dispose();
+        m_quiet.Dispose();
+        for (var rank = 0; (rank < m_slots.Length); rank++) {
+            var held = Volatile.Read(location: ref m_held[rank]);
+
+            for (var index = 0; (index < ForksPerClass); index++) {
+                // A slot whose fork has not been joined keeps its event for the join that settles it.
+                if ((held & (1 << index)) == 0) {
+                    m_slots[rank][index]?.Done.Dispose();
+                }
             }
         }
     }
@@ -388,20 +473,60 @@ public sealed class JobPool : IDisposable {
             }
         }
     }
-    // Runs partitions until no fork has one left, each taken from the highest class that has, and within it from the
-    // fork that holds the highest slot; the worker that completes a fork's last partition signals its owner.
+    // Runs work until there is none this worker may take: after every partition and every unit it looks at the
+    // foreground first, so the frame's and a tick's forks wait at most one unit for it.
     private void Drain(int workerIndex) {
-        while (TryTakeAny(slot: out var slot, body: out var body, partition: out var partition)) {
-            Volatile.Write(ref m_workerHeld[workerIndex], PackedIntPair.Pack(high: (slot.Rank + 1), low: (partition + 1)));
-            slot.Run(body: body, partition: partition);
-            Volatile.Write(ref m_workerHeld[workerIndex], 0L);
-            if (Interlocked.Decrement(ref slot.Remaining) == 0) {
-                _ = slot.Done.Set();
+        while (RunForeground(workerIndex: workerIndex) || TryRunBackground(workerIndex: workerIndex)) { }
+    }
+    // Runs one foreground partition, taken from the highest class that has one and within it from the fork that holds the
+    // highest slot; answers whether one ran.
+    private bool RunForeground(int workerIndex) {
+        if (!TryTake(firstRank: 0, endRank: FirstBackground, slot: out var slot, body: out var body, partition: out var partition)) {
+            return false;
+        }
+        _ = Interlocked.Increment(location: ref m_foregroundRunning);
+        try {
+            RunPartition(workerIndex: workerIndex, slot: slot, body: body, partition: partition);
+        } finally {
+            _ = Interlocked.Decrement(location: ref m_foregroundRunning);
+        }
+        return true;
+    }
+    // Runs one background partition or one background unit within the cap (a permit), the classes in order and a running
+    // job's fork partitions before another job's unit; answers whether either ran.
+    private bool TryRunBackground(int workerIndex) {
+        if (!TryAcquirePermit()) {
+            return false;
+        }
+        try {
+            for (var rank = FirstBackground; (rank < ClassCount); rank++) {
+                if (TryTake(firstRank: rank, endRank: (rank + 1), slot: out var slot, body: out var body, partition: out var partition)) {
+                    RunPartition(workerIndex: workerIndex, slot: slot, body: body, partition: partition);
+                    return true;
+                }
+                if (TryRunJob(rank: rank)) {
+                    return true;
+                }
             }
+            return false;
+        } finally {
+            _ = Interlocked.Decrement(location: ref m_backgroundRunning);
         }
     }
-    private bool TryTakeAny(out ForkSlot slot, out IJobPartitions body, out int partition) {
-        for (var rank = 0; (rank < m_slots.Length); rank++) {
+    // A worker runs a partition it took; the one that completes a fork's last partition signals its owner. A worker that
+    // joins a fork of its own between partitions keeps what it held named once the nested one ends.
+    private void RunPartition(int workerIndex, ForkSlot slot, IJobPartitions body, int partition) {
+        var held = Volatile.Read(location: ref m_workerHeld[workerIndex]);
+
+        Volatile.Write(ref m_workerHeld[workerIndex], PackedIntPair.Pack(high: (slot.Rank + 1), low: (partition + 1)));
+        slot.Run(body: body, partition: partition);
+        Volatile.Write(ref m_workerHeld[workerIndex], held);
+        if (Interlocked.Decrement(ref slot.Remaining) == 0) {
+            _ = slot.Done.Set();
+        }
+    }
+    private bool TryTake(int firstRank, int endRank, out ForkSlot slot, out IJobPartitions body, out int partition) {
+        for (var rank = firstRank; (rank < endRank); rank++) {
             for (var held = Volatile.Read(location: ref m_held[rank]); (held != 0);) {
                 var index = (31 - System.Numerics.BitOperations.LeadingZeroCount(value: (uint)held));
 
@@ -417,29 +542,49 @@ public sealed class JobPool : IDisposable {
         partition = -1;
         return false;
     }
-    // A worker counts itself idle and only then looks for partitions once more before it waits. A fork publishes its
-    // partitions and only then reads the idle count (both through interlocked operations, which order them), so either
-    // the fork counts this worker and signals it or this look finds the fork's partitions: no fork's wake is lost. A
-    // signal sent to a worker that found work anyway stays pending and wakes it, or another idle worker, once more.
-    // A worker waits through the account (MemoryAccount.WaitIdle), which gives back the free pages its own native heap
-    // holds, which no other thread's collection reaches: the partitions it ran freed their workspace there.
+    // A worker counts itself idle and only then looks for work once more before it waits. A fork publishes its
+    // partitions, a submission its job and the frame loop its cap, and only then reads the idle count (each through an
+    // interlocked operation, which orders them), so either the publisher counts this worker and signals it or this look
+    // finds the work: no wake is lost. A signal sent to a worker that found work anyway stays pending and wakes it, or
+    // another idle worker, once more. A worker waits through the account (MemoryAccount.WaitIdle), which gives back the
+    // free pages its own native heap holds, which no other thread's collection reaches: the work it ran freed its
+    // workspace there. A worker never waits for the account's room (MemoryAccount.NeverWaitOnThisThread): a job's
+    // storage is admitted before it runs (JobAdmission), and a unit waiting for room would hold a worker the work that
+    // gives room back needs. A fork the work opens below the host runs on this pool (PoolFork.WorkFor).
     private void Work(int workerIndex) {
+        WorkerOf = this;
+        WorkerIndex = workerIndex;
+        PoolFork.WorkFor(pool: this);
+        MemoryAccount.NeverWaitOnThisThread();
+
         var consumer = HostWaits.ClaimConsumer(IdleWait);
+
         while (true) {
             _ = Interlocked.Increment(location: ref m_idleWorkers);
-            if (!m_stopping && !HasUntaken()) {
-                _ = MemoryAccount.Shared.WaitIdle(state: (m_wake, consumer), wait: static (idle, timeout) => HostWaits.Idle(consumer: idle.consumer, handle: idle.m_wake, timeout: timeout));
+            if (!m_stopping && !HasUntaken(firstRank: 0, endRank: FirstBackground) && !HasBackgroundWork() && Idle(consumer: consumer)) {
                 _ = Interlocked.Decrement(location: ref m_pendingWakes);
             }
             _ = Interlocked.Decrement(location: ref m_idleWorkers);
-            if (m_stopping) {
+            if (m_stopping && !HasUntaken(firstRank: 0, endRank: ClassCount)) {
                 return;
             }
             Drain(workerIndex);
         }
     }
-    private bool HasUntaken() {
-        for (var rank = 0; (rank < m_slots.Length); rank++) {
+    // Waits idle for a wake; answers whether a wake ended it. While a job waits for the byte account's room, which wakes
+    // no worker when it comes, one idle worker asks again every RoomSlice.
+    private bool Idle(WaitConsumer consumer) {
+        if ((Volatile.Read(location: ref m_deferredOwners) > 0) && (Interlocked.CompareExchange(location1: ref m_roomPoller, value: 1, comparand: 0) == 0)) {
+            try {
+                return HostWaits.Idle(consumer: consumer, handle: m_wake, timeout: MemoryAccount.RoomSlice);
+            } finally {
+                Volatile.Write(location: ref m_roomPoller, value: 0);
+            }
+        }
+        return MemoryAccount.Shared.WaitIdle(state: (m_wake, consumer), wait: static (idle, timeout) => HostWaits.Idle(consumer: idle.consumer, handle: idle.m_wake, timeout: timeout));
+    }
+    private bool HasUntaken(int firstRank, int endRank) {
+        for (var rank = firstRank; (rank < endRank); rank++) {
             for (var held = Volatile.Read(location: ref m_held[rank]); (held != 0); held &= (held - 1)) {
                 var index = System.Numerics.BitOperations.TrailingZeroCount(value: held);
 
@@ -494,7 +639,7 @@ public sealed class JobPool : IDisposable {
             }
         }
         public void Run(IJobPartitions body, int partition) {
-            if (!PartitionFault.TryRun(body: body, error: out var error, partition: partition)) {
+            if (!PartitionFault.TryRun(body: body, error: out var error, partition: partition, rank: Rank)) {
                 lock (m_faultGate) {
                     Fault.Record(error: error!, partition: partition);
                 }
@@ -507,8 +652,11 @@ public sealed class JobPool : IDisposable {
     private struct PartitionFault {
         private PartitionFailure m_failure;
 
-        public static bool TryRun(IJobPartitions body, int partition, out Exception? error) {
+        public static bool TryRun(IJobPartitions body, int partition, int rank, out Exception? error) {
+            var running = RunningRank;
+
             PartitionDepth++;
+            RunningRank = (rank + 1);
             try {
                 body.Run(partition: partition);
                 error = null;
@@ -518,10 +666,11 @@ public sealed class JobPool : IDisposable {
                 return false;
             } finally {
                 PartitionDepth--;
+                RunningRank = running;
             }
         }
-        public void Run(IJobPartitions body, int partition) {
-            if (!TryRun(body: body, error: out var error, partition: partition)) {
+        public void Run(IJobPartitions body, int partition, int rank) {
+            if (!TryRun(body: body, error: out var error, partition: partition, rank: rank)) {
                 Record(error: error!, partition: partition);
             }
         }

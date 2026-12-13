@@ -1894,9 +1894,11 @@ public sealed class WorldPeerHost : IDisposable {
                     ).ConfigureAwait(continueOnCapturedContext: false);
                 }
 
-                // Taken under the authority gate on this connection's own thread, as a forwarded arm in the same process
-                // takes it. Waiting for the tick thread here would take one batch a tick, the rate batches are made, so
-                // a stall would leave a backlog that never drains. The credential and the source authority's live
+                // Taken under the authority gate on this connection's own thread, which waits for a held or prepared
+                // tick's boundary (a forwarded arm in the same process cannot: its caller is another row's tick thread,
+                // so its intent crosses this row's mailbox instead). Waiting for the tick thread here would take one
+                // batch a tick, the rate batches are made, so a stall would leave a backlog that never drains. The
+                // credential and the source authority's live
                 // admission are checked inside the same gated operation as the publish, for every batch: the gate
                 // serializes them with the tick that installs an admission change, so a batch is never published
                 // under a policy that install has already revoked.

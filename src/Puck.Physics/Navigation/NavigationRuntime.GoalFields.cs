@@ -1,4 +1,5 @@
 using Puck.Abstractions.Collections;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Physics.Navigation;
 
@@ -61,6 +62,8 @@ public sealed class NavigationGoalField {
 }
 
 public sealed partial class NavigationRuntime {
+    private static readonly WaitReason GoalFieldWait = new(Subsystem: "navigation", WaitsFor: "a requested goal field's derivation");
+
     // Keyed by the goal's runtime node and the profile, which compares by its costs.
     private readonly Dictionary<(int Node, NavigationCostProfile Profile), NavigationGoalField> m_goalFields = [];
     // The derivations requested ahead of their read (RequestGoalField), running off the thread that owns the runtime
@@ -111,7 +114,10 @@ public sealed partial class NavigationRuntime {
         }
         foreach (var key in m_landedGoalFields) {
             _ = m_requestedGoalFields.Remove(key: key, value: out var job);
-            Install(field: job!.Task!.GetAwaiter().GetResult());
+            // Only a derivation already landed is collected here: reading it never waits.
+            var landed = job!.Task!;
+
+            Install(field: (landed.IsCompleted ? landed.GetAwaiter().GetResult() : throw new InvalidOperationException(message: "A goal field collected as landed has not finished.")));
         }
         m_landedGoalFields.Clear();
     }
@@ -163,7 +169,9 @@ public sealed partial class NavigationRuntime {
                 GoalFieldWaitsLast++;
                 m_work.Add(amount: 1, kind: NavigationSearchWork.FieldWaits);
             }
-            field = requested.Task.GetAwaiter().GetResult();
+            // The step needs the field now and the derivation cannot be abandoned: the wait settles through the door,
+            // named each budget it outlasts.
+            field = HostWaits.SettleResult(reason: in GoalFieldWait, source: "Puck.Physics", task: requested.Task);
             // A medium that moved while the derivation ran leaves it describing water that is gone.
             if (!IsCurrent(field: field)) { field = null; }
         }

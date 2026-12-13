@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Puck.AdvancedGamingBrick;
@@ -309,21 +309,33 @@ public sealed partial class AgbCartridge {
 
         ++m_romBurstPage;
 
-        return ReadRomHalfword(offset: romAddr);
+        return ((ushort)ReadRom(offset: romAddr, width: 2));
     }
 
-    // Fetch both bytes together for ordinary mask ROM. Keep the byte path at sensor overlays and image edges:
-    // those reads may have side effects, return open bus, or span one ROM byte and one out-of-range byte.
-    internal ushort ReadRomHalfword(uint offset) {
+    // Ordinary mask ROM supports one little-endian load. At image edges and sensor overlays resolve
+    // each lane in order: even one word can mix ROM with live pins or the out-of-range address pattern.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal uint ReadRom(uint offset, int width) {
+        var last = (((ulong)offset) + ((uint)(width - 1)));
+
         if (
-            ((((ulong)offset) + 1u) < ((uint)m_rom.Length)) &&
-            !(m_hasGpio && (offset >= 0xC3u) && (offset <= 0xC9u)) &&
-            !(m_hasTilt && (offset >= 0x81FFu) && (offset <= 0x8500u))
+            (last < ((uint)m_rom.Length)) &&
+            !(m_hasGpio && (last >= 0xC4u) && (offset <= 0xC9u)) &&
+            !(m_hasTilt && (last >= 0x8200u) && (offset <= 0x8500u))
         ) {
-            return BinaryPrimitives.ReadUInt16LittleEndian(source: m_rom.AsSpan(start: ((int)offset)));
+            return AgbArrayAccess.Read(array: m_rom, index: offset, width: width);
         }
 
-        return ((ushort)(ReadRom(offset: offset) | (ReadRom(offset: (offset + 1u)) << 8)));
+        return ReadRomBytes(offset: offset, width: width);
+    }
+    private uint ReadRomBytes(uint offset, int width) {
+        var value = 0u;
+
+        for (var lane = 0; (lane < width); ++lane) {
+            value |= ((uint)ReadRom(offset: (offset + ((uint)lane)))) << (8 * lane);
+        }
+
+        return value;
     }
 
     /// <summary>Reads a ROM byte at <paramref name="offset"/>, or the open-bus pattern beyond the image.</summary>

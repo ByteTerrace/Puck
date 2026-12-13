@@ -1,5 +1,6 @@
 using System.Text;
 
+using Puck.Abstractions.Waiting;
 using Puck.Assets;
 
 using Module = Wasmtime.Module;
@@ -16,6 +17,7 @@ public sealed class WasmModuleLoader {
     private const int DefaultMaxCachedModules = 64;
 
     private static readonly SemaphoreSlim CompilationSlots = new(initialCount: AddonModuleLimits.ConcurrentCompilations);
+    private static readonly WaitReason CompilationSlotWait = new(Subsystem: "scripting", WaitsFor: "an addon module compilation slot");
 
     private readonly Lock m_cacheGate = new();
     private readonly IAssetSource m_assetSource;
@@ -127,9 +129,15 @@ public sealed class WasmModuleLoader {
     /// Concurrent loads wait for the process-wide compilation semaphore.</exception>
     /// <exception cref="AddonModuleLoadException">The source hash or declared memory resources are refused before compilation.</exception>
     /// <exception cref="Wasmtime.WasmtimeException">The bytes are not valid wasm/WAT.</exception>
+    /// <exception cref="TimeoutException">No compilation slot came free within the synchronous budget
+    /// (<see cref="WaitDeadline.SynchronousBudget"/>).</exception>
     /// <param name="source">Pinned checkpoint bytes, or null to read from the configured asset source.</param>
     public ScriptingModuleInfo Load(string path, string? expectedHash = null, ReadOnlyMemory<byte>? source = null) {
-        CompilationSlots.Wait();
+        // A synchronous door: the load cannot be resumed later, so it takes a compilation slot within the synchronous
+        // budget or throws naming the wait, rather than queue behind other compiles without bound.
+        if (HostWaits.Acquire(deadline: WaitDeadline.Synchronous(), reason: in CompilationSlotWait, semaphore: CompilationSlots) != WaitOutcome.Completed) {
+            HostWaits.ThrowIfPending(pending: CompilationSlotWait);
+        }
         try {
             return LoadAdmitted(expectedHash: expectedHash, path: path, source: source);
         } finally {

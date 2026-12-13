@@ -1,4 +1,5 @@
 using Puck.Abstractions.Memory;
+using Puck.Abstractions.Waiting;
 using Puck.Maths;
 
 namespace Puck.Physics.Navigation;
@@ -218,6 +219,7 @@ public sealed partial class NavigationRuntime {
         private const int SpaceDiagonalCost = 1_732;
 
         private static readonly FixedQ4816 SquareRootTwo = FixedQ4816.FromDouble(value: 1.4142135623730951);
+        private static readonly WaitReason BakeWait = new(Subsystem: "navigation", WaitsFor: "a domain's bake in flight");
 
         // The path searches' workspaces: a search rents one and returns it, so searches on several threads at once each
         // hold their own, and a domain no search reaches allocates none.
@@ -349,8 +351,9 @@ public sealed partial class NavigationRuntime {
                 return;
             }
             ThrowIfReadOnly();
+            // A bake in flight is the caller's own work on the pool, which it cannot abandon: it settles through the door.
             Adopt(bake: ((m_pending is { } pending)
-                ? pending.GetAwaiter().GetResult()
+                ? HostWaits.SettleResult(reason: in BakeWait, source: "Puck.Physics", task: pending)
                 : Bake(cancellation: CancellationToken.None, geometry: m_geometry)));
         }
         // Adopt is the one door a bake enters the domain through, so a read-only runtime refuses every adoption, whichever

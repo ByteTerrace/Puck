@@ -15,11 +15,12 @@ public interface ISwapChainPacing {
 
     /// <summary>Selects the display refreshes each following present waits for, then blocks until the swap chain's
     /// present queue has room, or a bound a stalled or occluded display cannot exceed has passed. The wait is the host's
-    /// pacer wait, so a backend whose present queue signals an operating-system handle services the calling thread's
-    /// registered work while it waits (<see cref="Waiting.HostWaits.PaceOn"/>): Direct3D 12's frame-latency waitable does.
-    /// Vulkan's present wait has no such handle, and its host takes that work up at the next frame's pump. Services run
-    /// only within <paramref name="serviceFor"/>, the time until the host expects the swap chain to accept the frame, so
-    /// none holds the frame past its refresh.</summary>
+    /// pacer wait, through the wait door, and services the calling thread's registered work while it waits: Direct3D 12
+    /// sleeps on its frame-latency waitable beside the thread's wake
+    /// (<see cref="Waiting.HostWaits.PaceOn(WaitHandle, long, long, TimeProvider)"/>), and Vulkan, whose present wait has
+    /// no handle, blocks on <c>vkWaitForPresentKHR</c> in short slices and reads the wake between them
+    /// (<see cref="Waiting.HostWaits.PaceOn{TSlices}"/>). Services run only within <paramref name="serviceFor"/>, the time
+    /// until the host expects the swap chain to accept the frame, so none holds the frame past its refresh.</summary>
     /// <param name="refreshesPerPresent">The refreshes each present waits for: 1 presents on every vertical blank, 2 on
     /// every other one, at most <see cref="MaxRefreshesPerPresent"/>. Zero asks for no pacing: presents wait for one
     /// refresh, and the call returns <see langword="false"/> without waiting.</param>

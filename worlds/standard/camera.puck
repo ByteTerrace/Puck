@@ -1,46 +1,16 @@
-// The standard camera, a library. `cameraFeel()` authors the shared input feel, the `camera-boom` response and the
-// interactive zoom bounds and step; `standard.puck` expands it, so every world importing the standard has them.
-// `chaseCamera(...)` authors a seated body's third-person chase camera: the seat control (pitch limits, automatic first
-// person, the boom), the rig, and the player's clearance preference. The player module (player/player.puck) expands it
-// with the worn form's body offsets; an author seating a body without the module expands it directly:
+// Standard cameras (library module): chase camera, overhead/fixed cameras, group framing, and grid layouts.
+// `standard.puck` expands `cameraFeel()` automatically; players use `chaseCamera(...)` via `player/player.puck` or call
+// it directly:
 //
 //   import "../../standard/camera"
-//   chaseCamera(
-//     rig: "my-camera",
-//     pivotOffset: [0, 0.9, 0],
-//     fadeCloseTarget: [0, 1.5, 0],
-//     cutawayCloseTarget: [0, 1.35, 0],
-//     eyePoint: [0, 1.6, 0.2]
-//   )
-//
-// How the eye meets a room narrower than its boom is the `clearance` camera-program operation, and the feel is
-// authored here as two cases of the rig: `<rig>-fade` keeps the room and fades the body, `<rig>-cutaway` keeps the
-// body solid and cuts the walls away. The seat rig selects between them by the `cameraClearance` state row, the
-// player's preference (Fade or Cutaway): `camera.clearance Cutaway` switches it live, and `clearance: 1` starts a world
-// on cutaway. The defaults are the chase-camera decision's values (docs/decisions/play.md, "The chase camera"): a 4.2 m
-// boom at 0.3 rad, the waist-to-head target shift, automatic first person off. Distances are full-size metres, angles
-// radians. Each case has its own rise ceiling above the rig's elevation (`fadeMaxRise`, `cutawayMaxRise`) and close
-// target (`fadeCloseTarget`, `cutawayCloseTarget`): the boom rises only when no level pull-in keeps the eye out past
-// the fade's minimum boom, or past the body in cutaway. `eyeRadius` is the sphere the eye keeps clear of geometry (and
-// the body, in cutaway), `surfaceSkin` the nearest the eased eye's centre comes to geometry along the boom,
-// `nearMargin` how far short of the body cutaway's near plane stops, `retractionSkin` how far short of a hit the probe
-// reports the room, and `obstructedTargetSkin` how far out cutaway's sweep starts when the target is inside geometry
-// (a portal frame round the pivot).
-//
-// `wall` adds a second framing for a body that holds a face it cannot stand on (a climber): `wallFraming(...)` pulls
-// the eye back and looks up the face. Each case then blends its ground framing with its wall framing by the
-// `cameraOnWall` row, which a rule sets to 1 while the body's `HoldingUnwalkable` fact holds and which eases on the
-// `camera-wall` response, so the camera drifts out as she takes a wall and back as she lets go or pulls up over the top.
-// A player's zoom keeps both framings in proportion. `faceFrame: Body` makes movement on a face the body's own: forward
-// climbs and sideways traverses wherever the camera orbits.
+//   chaseCamera(rig: "my-camera", pivotOffset: [0, 0.9, 0], fadeCloseTarget: [0, 1.5, 0], cutawayCloseTarget: [0, 1.35, 0], eyePoint: [0, 1.6, 0.2])
 
 import "player-rows"
 
-// The interactive boom's zoom: the nearest and farthest requested distance and the distance one input unit moves.
+// Interactive zoom limits (1.5 m min, 12 m max, 0.6 m per input step).
 let cameraBoom = { minimum: 1.5, maximum: 12, step: 0.6 }
 
-// A fixed camera row for a `cameras` section: `eye` looking at `target`, `fov` radians wide, focused `focusDistance`
-// metres out and rendered `width` by `height` pixels.
+// Builds a fixed camera row looking from `eye` toward `target` with vertical FOV `fov` (radians).
 function lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, height = 900) = {
   name: name
   renderHeight: height
@@ -56,8 +26,7 @@ function lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, hei
   }
 }
 
-// An elevated overview camera over `origin`: the standard framing for a world with no local seat or session camera,
-// which a world wires as `views { defaultCamera: "overview" }` and places in `cameras`.
+// Builds an elevated overview camera centered on `origin` for scenes with no local player camera.
 function overviewCamera(
   name = "overview",
   origin = [0, 0, 0],
@@ -77,23 +46,7 @@ function overviewCamera(
   height: height
 )
 
-// A camera row that rides one thing in the world and frames another, as a camera operator does, for a `cameras` section.
-// `rides` is the subject the eye stands on, read every frame where the frame draws it: `entity(index:)` a body by its
-// population index (a vehicle, another player), `seat()` the viewing seat's own body, or
-// `placement(placementId:, shapeId:)` a placed thing (one a body carries, a lift car, the tip of a turning arm), which
-// for an inhabited placement is its inhabitant's body wherever the census seats it (a companion flying under its own
-// program). `eyeOffset` is the eye's place in that subject's own axes: a body faces -Z, so +Z stands behind it. `frames` is the
-// subject the camera aims at and `aim` the aim's offset from it in world axes; with no `frames` the camera looks along
-// the ridden thing's facing, `focusDistance` metres out. `response` names a `dynamics` row the eye's boom from its aim
-// eases on, so the shot trails a quick move and settles as a hand-held camera does (`cameraOperatorResponse()` authors
-// one); with none the eye holds rigid on what it rides. `clock` is the clock that ease runs on: `World`, the world's
-// presentation time, stops with the world when it pauses and moves as every other view of the world does; `Wall` keeps
-// easing while the world is paused, for a camera that stands outside the world. `fov` is the vertical field of view in
-// radians, and `width` by `height` the pixels a screen or a HUD frame showing the camera renders.
-//
-// An operator in the world is a body that moves under its own program: the standard's companion (companion.puck)
-// follows its owner everywhere, so `ridingCamera(rides: placement(placementId: "companion0"), frames: seat(),
-// aim: [0, 1.2, 0], response: "camera-operator")` films its owner from wherever it flies.
+// Builds a tracking camera mounted on `rides` and optionally aimed at `frames` (supports `dynamics` smoothing).
 function ridingCamera(
   name,
   rides,
@@ -125,21 +78,7 @@ function ridingCamera(
   }
 }
 
-// A shared-screen camera row for a `cameras` section: one view that holds every body of a group, for fighters on one
-// screen. It rides the smoothed centroid of the bodies `indices` names (null for every live body), a fixed `yaw`
-// radians round and `pitch` radians above it, so the screen's directions stay put for every player, and looks at the
-// centroid lifted `aim` metres. `fitGroup` then stands the eye back along that line by exactly the distance at which
-// each body's whole collision volume, with `margin` metres to spare, lies inside the frame at the view's own aspect:
-//
-// - `centre` slides the aim point to the middle of the group's extent, so one body far from three clustered ones is
-//   framed with them rather than at the edge, at the anchor's `smoothRate`;
-// - `nearest` and `farthest` bound the distance, in metres; past `farthest` the lens opens up to `widest` radians of
-//   vertical field of view (null keeps the lens at `fov`) before a body can leave the frame;
-// - `closeRate` is the fraction of its size the frame may shed each second, so it does not pump as bodies pass one
-//   another; it opens at once, so no body waits outside.
-//
-// `distance` is the orbit's own, which the fit replaces; it only has to be positive. `width` by `height` are the pixels
-// a screen or a HUD frame showing the camera renders.
+// Builds a shared-screen camera that automatically orbits and zooms to keep all `indices` bodies inside the frame.
 function groupCamera(
   name,
   indices = null,
@@ -182,11 +121,10 @@ function groupCamera(
   }
 }
 
-// A HUD panel, for a `hud` section's `panels`, showing the camera `camera` in the window's top-right corner beside the
-// player's own view: a riding camera's shot of what it films, say. `id` is the panel's, and `visible` the predicate it
-// shows under, or null to show always.
+// Builds a top-right picture-in-picture HUD panel displaying `camera`, optionally gated by `visible`.
 function cameraFeedPanel(id, camera, visible = null) = (visible == null) ? cameraFeedFrame(id, camera) :
   cameraFeedFrame(id, camera) with { visible: visible }
+// Inner HUD panel template backing `cameraFeedPanel`.
 function cameraFeedFrame(id, camera) = {
   id: id
   rect { x: 0.74, y: 0.04, width: 0.24, height: 0.24 }
@@ -204,9 +142,7 @@ function cameraFeedFrame(id, camera) = {
   ]
 }
 
-// A camera pod's creation, the look of a camera a thing carries (a body's shoulder pod, a companion's crown): a dark
-// rounded body with its lens on its forward (-Z) face, 10 cm across, 8 cm tall and 14 cm long at `size` 1. The
-// prototype is `name`; a world expands this once per size it carries.
+// Defines a dark rounded camera-pod prototype (10×8×14 cm at `size: 1`) for physical in-world camera carriers.
 template cameraPod(name = "camera-pod", size = 1) {
   prototypes {
     prototype $"{name}" {
@@ -234,17 +170,14 @@ template cameraPod(name = "camera-pod", size = 1) {
   }
 }
 
-// The `camera-operator` response a `ridingCamera` eases on: a filming hand's lag, slower than the chase camera's boom
-// and a little under-damped, so the shot trails a turn and settles just past it. `frequency` is in hertz and `damping` a
-// ratio (1 never overshoots). Expand it in the document whose cameras name it.
+// Declares the `camera-operator` smoothing dynamics used by `ridingCamera`.
 template cameraOperatorResponse(frequency = 1.4, damping = 0.8) {
   dynamics [
     { name: "camera-operator", f: frequency, r: 0, zeta: damping }
   ]
 }
 
-// A `views` layout that shows one fixed camera of a `cameras` section across the whole window, for inspecting a creation
-// or framing a place from the same eye every time: `name` is the layout's, `camera` the camera's (the same by default).
+// Declares a full-window view layout displaying a single fixed `camera`.
 template cameraLayout(name, camera = name) {
   layout name {
     seatCount: 0
@@ -260,9 +193,7 @@ template cameraLayout(name, camera = name) {
   }
 }
 
-// A `views` layout that tiles cameras of a `cameras` section `columns` across, in reading order (left to right, then
-// top to bottom), each tile an equal share of the view, for judging one subject from several sides at once; two
-// columns of four cameras is the two-by-two quad.
+// Declares a multi-pane grid view layout tiling `cameras` across `columns` columns.
 template cameraGridLayout(name, cameras, columns = 2) {
   let rows = ceiling(length(cameras) / columns)
   layout name {
@@ -280,9 +211,7 @@ template cameraGridLayout(name, cameras, columns = 2) {
   }
 }
 
-// A chase camera's framing of a body on a face it cannot stand on, for `chaseCamera(wall:)`: `distance` metres of boom
-// at `pitch` radians of elevation (negative looks up from below the pivot) about `pivotOffset` in the body's frame, and
-// the response the blend eases on: `frequency` hertz, `damping` ratio (1 never overshoots).
+// Configures climb/wall camera pull-back framing and transition smoothing for `chaseCamera(wall:)`.
 function wallFraming(distance = 5.4, pitch = -0.12, pivotOffset = [0, 1.8, 0], frequency = 1, damping = 1) = {
   distance: distance
   pitch: pitch
@@ -291,13 +220,7 @@ function wallFraming(distance = 5.4, pitch = -0.12, pivotOffset = [0, 1.8, 0], f
   damping: damping
 }
 
-// A chase camera's framing of something a body holds before it to read (a screen on its arm, a map in its hands), for
-// `chaseCamera(focus:)`: `distance` metres of boom at `pitch` radians of elevation about `pivotOffset` in the body's
-// frame (+X the body's right, as a creation's frame has it), whose x leans toward the body's left (negative); the same
-// framing mirrored leans toward its right. The camera eases toward
-// the left framing by the `left` row and toward the right one by the `right` row (keyed by body: 0 the ordinary
-// framing, 1 the focus), each eased by its row's own dynamics; a body holds one thing at a time, so one of them is 0
-// (the menu's `menuRaiseLeft` and `menuRaiseRight`).
+// Configures held-object reading framing (`chaseCamera(focus:)`) leaning toward `left` or `right` hand holds.
 function focusFraming(left, right, distance = 1.9, pitch = 0.45, pivotOffset = [-0.2, 1.35, -0.3]) = {
   left: left
   right: right
@@ -306,7 +229,7 @@ function focusFraming(left, right, distance = 1.9, pitch = 0.45, pivotOffset = [
   pivotOffset: pivotOffset
 }
 
-// The shared look feel and the `camera-boom` response a chase rig eases on.
+// Declares shared stick/mouse/gyro sensitivity settings and the `camera-boom` dynamics curve.
 template cameraResponse() {
   export binding `camera-boom`
 
@@ -336,7 +259,7 @@ template cameraResponse() {
   ]
 }
 
-// The shared feel and the zoom the interactive boom answers. A world or avatar may refine these rows by id.
+// Declares shared camera feel, zoom bounds (`cameraBoom`), portal warming lead, and layout transition envelope.
 template cameraFeel() {
   cameraResponse()
 
@@ -355,17 +278,7 @@ template cameraFeel() {
   }
 }
 
-// A seated body's chase camera. `pivotOffset` is the rest look target at full boom length, `fadeCloseTarget` and
-// `cutawayCloseTarget` the targets the look migrates to, in each case, as geometry shortens the boom from
-// `closeTargetStart` to `closeTargetFull` of its length, and `eyePoint` the first-person eye, each in the body's frame.
-// The fade case dissolves the body from `fadeStart` to `fadeEnd` metres of boom and keeps at least `minimumBoom` where
-// the room allows it; first person hides the body inside `hideRadius` and eases in over `transitionSeconds`. Automatic
-// first person, when enabled, enters after the room behind the head stays under `autoEntryDistance` for
-// `autoEntrySeconds` and leaves once it stays over `autoExitDistance` for `autoExitSeconds`. `clearance` is the
-// preference row's starting value: 0 fade, 1 cutaway. `focus` (`focusFraming(...)`) adds a framing the camera eases
-// toward while the body reads something it holds, leaning to that thing's side. `jump` is what the camera does when the
-// body is posed, teleported or arrives in another world: "Keep" its place around the body, turning with it as a turned
-// door turns it, or "Recenter" behind it.
+// Declares a seated third-person chase camera with `Fade`/`Cutaway` room-clearance modes, optional wall/focus blends, and `camera.clearance` command.
 template chaseCamera(
   rig,
   pivotOffset = [0, 1, 0],

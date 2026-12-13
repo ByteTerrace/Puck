@@ -6,6 +6,7 @@
         <PackageTags>attestation;networking;peer;quic;wire</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Shared substrate</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <PuckWireSource>true</PuckWireSource>
         <RootNamespace>Puck.Networking</RootNamespace>
     </PropertyGroup>

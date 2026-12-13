@@ -1,9 +1,5 @@
-// Mintstitch: a palm-sized quilted felt flier with one eye in a brass housing, four wings and a scalloped ruff
-// (docs/game/art/companion-concept-pack/build-spec.md, "Mintstitch"). A library: it hands its importers the creation
-// and emits no document.
-//
-// The creation's frame is the engine's (+Y up, -Z its front, +X its right). Every point is written in the build
-// specification's centimetres from the body's rig pivot and placed by `companionPoint` (parts.puck).
+// Mintstitch companion creation (`mintstitchCreature`): quilted teal felt flier with a brass-housed eye, four wings,
+// and scalloped ruff. Points are specified in centimetres relative to the companion rig pivot (`companionPoint`).
 import "../rig"
 import "../companion-expression"
 import "parts"

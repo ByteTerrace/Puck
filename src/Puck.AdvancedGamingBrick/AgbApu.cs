@@ -38,9 +38,13 @@ public sealed partial class AgbApu : IAgbApu {
     private StereoSampleRing m_output;
     private int m_sampleRate;
     private RationalRateAccumulator m_samplePhase;
+    // Already committed instruction boundaries strictly before the next sample and sequencer clock.
+    // Direct Sound FIFO clocks and requests are independent of the PSG generators and still run live.
+    private int m_deferredCycles;
 
     /// <inheritdoc/>
     public void ConfigureOutput(int sampleRate) {
+        Settle();
         m_sampleRate = Math.Max(
             val1: sampleRate,
             val2: 0
@@ -65,13 +69,34 @@ public sealed partial class AgbApu : IAgbApu {
                 )
                 : long.MaxValue
             )
-        );
+        ) - m_deferredCycles;
+
+    // Test the rational sample deadline by multiplication. Within this interval the channels compose:
+    // advancing by a then b has the same effect as advancing by a+b, until a register access intervenes.
+    internal bool TryDefer(long cycles) {
+        var elapsed = (m_deferredCycles + cycles);
+
+        if ((cycles < 0) || (elapsed >= m_frameSequencerTimer) ||
+            ((m_sampleRate > 0) && ((m_samplePhase.Phase + (elapsed * m_sampleRate)) >= MasterClock))) {
+            return false;
+        }
+
+        m_deferredCycles = ((int)elapsed);
+        return true;
+    }
+    private void Settle() {
+        if (m_deferredCycles != 0) {
+            Step(cycles: 0);
+        }
+    }
 
     /// <inheritdoc/>
     public int DrainSamples(Span<short> destination) =>
         m_output.Read(destination: destination);
     /// <inheritdoc/>
     public void Step(int cycles) {
+        cycles += m_deferredCycles;
+        m_deferredCycles = 0;
         m_pulse1.Step(cycles: cycles);
         m_pulse2.Step(cycles: cycles);
         m_wave.Step(cycles: cycles);
@@ -149,6 +174,7 @@ public sealed partial class AgbApu : IAgbApu {
     }
     /// <inheritdoc/>
     public ushort ReadRegister(uint offset) {
+        Settle();
         return offset switch {
             0x60u => m_pulse1.ReadSweep(),
             0x62u => ((ushort)(m_pulse1.ReadDutyLength() | (m_pulse1.ReadEnvelope() << 8))),
@@ -186,6 +212,7 @@ public sealed partial class AgbApu : IAgbApu {
     }
     /// <inheritdoc/>
     public void WriteRegister(uint offset, ushort value) {
+        Settle();
         // Sound is fully writable only while the master enable is set, except for the master enable (0x84) and
         // SOUNDBIAS (0x88), which are always accessible (they sit outside the gated PSG/FIFO control block).
         if (

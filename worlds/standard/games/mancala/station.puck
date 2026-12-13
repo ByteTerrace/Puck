@@ -1,3 +1,6 @@
+// Mancala (`mancalaStationGame`) on `game-station.puck`: two-player stone-sowing game using a wooden carved board and a
+// holodeck pool of 48 animated seeds that arc between pits and stores.
+
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"

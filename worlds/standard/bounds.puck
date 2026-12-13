@@ -1,15 +1,11 @@
-// Boxes given their bounds, for shells, furniture and frames built from boxes, and for regions. A module library: it
-// hands its importers functions and templates and emits no document.
+// Bounding-box geometry and wall/floor layout helpers (`{ x0, x1, y0, y1, z0, z1 }`, library module).
 
-// The centre and the half-extents of a box given its bounds `{ x0, x1, y0, y1, z0, z1 }`, as a region's placement
-// position and its `halfExtents` spell it.
+// Returns the `[x, y, z]` center of a bounding box `{ x0, x1, y0, y1, z0, z1 }`.
 function boundsCentre(box) = [((box.x0 + box.x1) / 2), ((box.y0 + box.y1) / 2), ((box.z0 + box.z1) / 2)]
+// Returns the `[halfX, halfY, halfZ]` half-extents of a bounding box `{ x0, x1, y0, y1, z0, z1 }`.
 function boundsHalf(box) = [((box.x1 - box.x0) / 2), ((box.y1 - box.y0) / 2), ((box.z1 - box.z0) / 2)]
 
-// The plan of a box `{ id, x0, x1, z0, z1 }` with an opening `{ x0, x1, z0, z1 }` cut through it, as the boxes left
-// round the opening: the full-width strips south and north of it and the pieces west and east of it between them, each
-// keeping the box's other members and its id with a side's suffix. A box the opening misses is kept whole.
-// `boundsCutAll` cuts every opening of a list through every box of a list, for a slab holed by stairwells and shafts.
+// Subtracts an opening rectangle `hole` from a floor slab `box`, returning up to 4 surrounding boxes.
 function boundsCut(box, hole) = (((hole.x0 >= box.x1) or
   (hole.x1 <= box.x0) or
   (hole.z0 >= box.z1) or
@@ -23,11 +19,10 @@ function boundsCut(box, hole) = (((hole.x0 >= box.x1) or
     (box with { id: $"{box.id}-e", x0: hole.x1, z0: maximum(box.z0, hole.z0), z1: minimum(box.z1, hole.z1) })
   ] : [])
 ))
+// Cuts all `holes` out of all `boxes` (useful for floors pierced by stairwells or shafts).
 function boundsCutAll(boxes, holes) = reduce(holes, boxes, (kept, hole) => flatMap(kept, box => boundsCut(box, hole)))
 
-// A floor on its own: the solid placement `id` at `at`, whose creation (the prototype `id`) is one slab `halfX` by
-// `halfZ` metres either way and `thickness` deep, its top at the placement's height, in `material`. `shape` names the
-// slab's box (unnamed by default).
+// Places a solid floor slab whose top sits at `at.y`, spanning ±`halfX` by ±`halfZ` metres.
 template floorSlab(
   id,
   halfX,
@@ -59,9 +54,7 @@ template floorSlab(
   }
 }
 
-// One box given its bounds in the creation's frame, which are world bounds for a creation standing at the origin with
-// no yaw. `bevel` chamfers its edges and `rounding` rounds them, for a thick shell's soft corners; give one at most (0
-// leaves the box's own fillet).
+// Emits a `Box` SDF shape spanning `x0..x1`, `y0..y1`, `z0..z1` with optional `bevel` chamfer or edge `rounding`.
 template boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0) {
   shape Box $"{label}" {
     material: slot
@@ -76,15 +69,11 @@ template boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0)
   }
 }
 
-// One storey of wall from `a0` to `a1` along its run and `y0` to `y1` up it, as the pieces left round its openings,
-// each `{ name, a0, a1, y0, y1 }`: each opening `{ a0, a1, y0, y1 }` spans `a0 .. a1` along the wall from `y0` to `y1`
-// above the storey's base, the openings in ascending order and clear of one another. A pier stands before each opening
-// that does not meet its neighbour, a sill under each that starts above the base, a head over each that stops short of
-// the top, and an end piece after the last that stops short of the wall's end. `wallClear` is where the run stands
-// clear before each opening and after the last (`a0`, then each opening's `a1`), and `wallRun` a piece from there to the
-// next opening, or none where the two meet.
+// Collects segment start coordinates (`a0` plus each opening's `a1`) for `wallPieces`.
 function wallClear(a0, openings) = concat([a0], map(openings, open => open.a1))
+// Emits a `[name, a0, a1, y0, y1]` wall piece record when span exceeds 1 mm.
 function wallRun(name, from, to, y0, y1) = (to - from > 0.001) ? [{ name: name, a0: from, a1: to, y0: y0, y1: y1 }] : []
+// Splits a wall run `a0..a1` × `y0..y1` into piers, sills, and headers around sorted `openings`.
 function wallPieces(a0, a1, y0, y1, openings) = concat(
   flatMap(
     openings,
@@ -96,7 +85,7 @@ function wallPieces(a0, a1, y0, y1, openings) = concat(
   ),
   wallRun("end", wallClear(a0, openings)[length(openings)], a1, y0, y1)
 )
-// That wall running along x between `z0` and `z1`, from `x0` to `x1`, its openings spanning `a0 .. a1` along x.
+// Builds a wall running along the X axis (`z0..z1`) with rectangular openings punched out.
 template wallAlongX(label, x0, x1, y0, y1, z0, z1, openings, slot) {
   for piece in wallPieces(x0, x1, y0, y1, openings) {
     boundsBox(
@@ -111,7 +100,7 @@ template wallAlongX(label, x0, x1, y0, y1, z0, z1, openings, slot) {
     )
   }
 }
-// The same wall running along z between `x0` and `x1`, its openings spanning `a0 .. a1` along z.
+// Builds a wall running along the Z axis (`x0..x1`) with rectangular openings punched out.
 template wallAlongZ(label, x0, x1, y0, y1, z0, z1, openings, slot) {
   for piece in wallPieces(z0, z1, y0, y1, openings) {
     boundsBox(
@@ -127,10 +116,7 @@ template wallAlongZ(label, x0, x1, y0, y1, z0, z1, openings, slot) {
   }
 }
 
-// A room's shell, `wall` thick round the inside `x0 .. x1` by `z0 .. z1`, `height` tall, with a roof over the whole:
-// each side's wall holed by its openings (`south` the +z wall and `east` the +x one, each a list `wallAlongX` or
-// `wallAlongZ` takes), and the sides `open` names (`"south"`, say) left out. The walls take palette slot `wallSlot` and
-// the roof `roofSlot`.
+// Builds an enclosed rectangular room (`x0..x1`, `z0..z1`, `height`) with optional open sides and wall openings.
 template roomShell(
   x0,
   x1,
@@ -210,9 +196,7 @@ template roomShell(
   )
 }
 
-// Three bars (left, right and top, as a viewer facing the canvas sees them) round a canvas of half-width `ix` facing its
-// creation's front (-Z), from `y0` up to `y1` and out by `w`, standing `depth` proud of the wall; the floor closes the
-// fourth side.
+// Emits a 3-sided trim frame (left, right, top) around a wall-mounted canvas facing -Z.
 template barRing(label, ix, y0, y1, w, depth, slot) {
   boundsBox(label: $"{label}-left", x0: ix, x1: (ix + w), y0: y0, y1: (y1 + w), z0: (0 - depth), z1: 0, slot: slot)
   boundsBox(
@@ -228,8 +212,7 @@ template barRing(label, ix, y0, y1, w, depth, slot) {
   boundsBox(label: $"{label}-top", x0: (0 - ix), x1: ix, y0: y1, y1: (y1 + w), z0: (0 - depth), z1: 0, slot: slot)
 }
 
-// Four bars lying flat round a square canvas of half-extent `ix`, `w` wide, from height `y0` to `y1`: north at -z, south
-// at +z, east at -x and west at +x.
+// Emits a 4-sided horizontal trim frame around a flat square opening of half-extent `ix`.
 template flatRing(label, ix, w, y0, y1, slot) {
   boundsBox(
     label: $"{label}-north",

@@ -3,6 +3,7 @@
         <IsAotCompatible>true</IsAotCompatible>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <!-- The world's own vocabulary on top of the language core: lowering to puck.world.definition.v1, decompiling

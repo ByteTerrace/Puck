@@ -26,6 +26,26 @@ public readonly record struct FixedRigidScales(int InverseMass, int InverseInert
     );
 }
 /// <summary>
+/// What one island of a rigid step counted as it solved (<see cref="FixedRigidWorld.SolveIsland"/>): its constraint
+/// slots, its manifolds the step left quiescent and its kernel refusals. Each is a sum over manifolds and kernel calls, so
+/// the islands' tallies added in any order are the counts one <see cref="FixedRigidWorld.Step"/> over every island
+/// makes.
+/// </summary>
+/// <param name="Constraints">The constraint slots the island solved.</param>
+/// <param name="QuiescentManifolds">The island's manifolds whose largest applied-impulse change the step left at or
+/// below <see cref="FixedRigidSolverOptions.ConvergenceToleranceRaw"/>.</param>
+/// <param name="Refusals">The kernel refusals the island's solve counted.</param>
+public readonly record struct FixedRigidStepTally(int Constraints, int QuiescentManifolds, int Refusals) {
+    /// <summary>Returns this tally with another island's added.</summary>
+    /// <param name="other">The other island's tally.</param>
+    /// <returns>The sum of the two.</returns>
+    public FixedRigidStepTally Add(FixedRigidStepTally other) => new(
+        Constraints: (Constraints + other.Constraints),
+        QuiescentManifolds: (QuiescentManifolds + other.QuiescentManifolds),
+        Refusals: (Refusals + other.Refusals)
+    );
+}
+/// <summary>
 /// The rigid solver's controls: the step's rate and substep sequence, the contact softness and the carrier placement.
 /// Friction and restitution are per contact pair (<see cref="FixedRigidManifold"/>), and a body's acceleration is its own
 /// (<see cref="FixedRigidBody.Acceleration"/>), so neither is a world-wide option.

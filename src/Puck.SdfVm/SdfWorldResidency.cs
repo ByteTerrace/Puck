@@ -715,6 +715,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_tables?.BeginShadowFrame();
         m_frameSeconds = Math.Max(val1: frameSeconds, val2: 0);
         m_captured = false;
+        m_captureCause = HostPrepareCause.Other;
         m_capturePacking = default;
         m_pack = PackStage.None;
         m_packFrame = null;
@@ -840,9 +841,29 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // Before any view of the frame binds the World set: shared lighting reduced from a withdrawn source binds neutral.
         m_tables.SettleLightingPublications(latch: (context.Latch.IsLatched ? context.Latch : DeliveryLatch.Capture()));
         m_pack = PackStage.Begun;
+        NotePrepared();
         marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: BeginPackSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long begin");
         return true;
+    }
+    // The door whose ask opened this frame's capture (HostFrameWork.CurrentCause at the capture), which a preparation no
+    // door names (the frame's packing round, SdfWorldPasses.ReadsPrepared) counts under; Other before any capture.
+    private HostPrepareCause m_captureCause;
+
+    // Counts a capture opened past the film gate under the door that asked for it, in the iteration produce measures and
+    // process-wide (SdfCaptureWork.Opened).
+    private void NoteOpened() {
+        HostFrameWork.NoteCapture(cause: m_captureCause);
+        SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.Opened(cause: m_captureCause));
+    }
+    // Counts a preparation begun under the door that asked for it, or the cause of the frame's capture when none names
+    // itself (SdfCaptureWork.Prepared).
+    private void NotePrepared() {
+        var cause = HostFrameWork.CurrentCause;
+
+        if (cause == HostPrepareCause.Other) { cause = m_captureCause; }
+        HostFrameWork.NotePrepare(cause: cause);
+        SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.Prepared(cause: cause));
     }
 
     // The steps a long preparation's diagnostic line names, in the order BeginPack runs them: publishing the uploads
@@ -1248,7 +1269,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <exception cref="ObjectDisposedException">The residency is released.</exception>
     public bool StageLate(in FrameContext context) {
         if (m_submitted) { return true; }
-        if (!Stage(context: in context)) { return false; }
+        using (HostFrameWork.Attribute(cause: HostPrepareCause.Late)) {
+            if (!Stage(context: in context)) { return false; }
+        }
         LateStagings++;
         return true;
     }
@@ -1532,9 +1555,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
     private bool OpenCapture(in FrameContext context) {
         if (m_captured) { return false; }
         m_captured = true;
+        m_captureCause = HostFrameWork.CurrentCause;
         if (!(m_film?.Invoke(arg: context) ?? true)) {
             return false;
         }
+        NoteOpened();
         // The source's capture may write what the frames these tables hold borrow.
         m_tables?.ForgetViewInputs();
         return true;

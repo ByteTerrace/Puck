@@ -7,9 +7,9 @@ using Puck.World.Authoring;
 namespace Puck.World.Client;
 
 public sealed partial class WorldRigidAssets {
+    // A static template: its palette and retained emission are the catalogue's (m_retained), held by the asset.
     private sealed class StaticAsset(WorldPrototype creation) {
         public readonly WorldPrototype Creation = creation;
-        public readonly TemplateScratch Scratch = new(creation: creation);
         public readonly int MaxMaterialOffset = ComputeMaxMaterialOffset(document: creation.EngineDocument);
 
         public SdfMeshTemplateRange Range;
@@ -504,38 +504,36 @@ public sealed partial class WorldRigidAssets {
         foreach (var asset in m_staticAssets) {
             var creation = asset.Creation;
             var document = creation.EngineDocument;
-            var scratch = asset.Scratch;
             var first = builder.InstanceCount;
             // No old range may bind another template when isolation removes all of this one's shapes.
             asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: 0);
             var hidden = isolation?.HiddenFor(creation.Id, document);
 
             if ((hidden is not null) && (Array.IndexOf(array: hidden, value: false) < 0)) { continue; }
-            var length = WorldPlacementStamper.PaletteLength(document: document);
+            var palette = m_retained.Ids(creation: creation, kind: StaticPalette);
 
-            if (scratch.Palette.Length != length) { scratch.Palette = new int[length]; }
-            WorldPlacementStamper.FillPalette(builder, colors, document, null, scratch.Palette, hidden: hidden);
-            picks.Materials(creation.Id, scratch.Palette);
-            if ((scratch.Emission is { } held) && ReferenceEquals(objA: scratch.Hidden, objB: hidden) && ReferenceEquals(objA: scratch.Text, objB: text) && builder.CanAppendEmission(emission: held)) {
-                builder.AppendEmission(emission: held);
-            } else {
+            WorldPlacementStamper.FillPalette(builder, colors, document, null, palette, hidden: hidden);
+            picks.Materials(creation.Id, palette);
+            // The palette just registered runs to the builder's material count, and the template's emission moves with it.
+            var paletteBase = (builder.MaterialCount - palette.Length);
+            var key = WorldStaticPalettes.EmissionKey.Template(creation: creation, hidden: hidden, slot: -1, text: text);
+
+            if (!m_retained.TryReplay(builder: builder, held: out _, key: key, owner: asset, paletteBase: paletteBase)) {
                 var mark = builder.MarkEmission();
                 // The existing static visitor owns every shape bound, detail, union partition and warped split.
-                WorldPlacementStamper.EmitPlacement(builder, document, m_staticDefinition!, scratch.Palette,
+                WorldPlacementStamper.EmitPlacement(builder, document, m_staticDefinition!, palette,
                     new WorldPlacement(string.Empty, creation.Id, Vector3.Zero, 0f, 1f),
                     textCatalog: text, worldSeed: m_staticSeed, volumes: null, mesh: null, meshMaterial: 0,
                     meshDraws: null, meshScope: null, firstMesh: 0, hidden: hidden,
                     frameOverride: new CompiledPlacementFrame(Vector3.Zero, 0f));
-                scratch.Emission = builder.RetainEmission(mark: mark);
-                scratch.Hidden = hidden;
-                scratch.Text = text;
+                m_retained.Retain(owner: asset, emission: new WorldStaticPalettes.PlacedEmission(Draws: [], Key: key, Program: builder.RetainEmission(mark: mark, paletteBase: paletteBase), Volumes: []));
             }
             asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: (builder.InstanceCount - first)) {
                 Bend = document.Behavior?.FlowBend is { Distance: > 0f } bend
-                    ? new SdfMeshBend(Material: scratch.Palette[bend.Slot], Height: bend.Height, Distance: bend.Distance)
+                    ? new SdfMeshBend(Material: palette[bend.Slot], Height: bend.Height, Distance: bend.Distance)
                     : default,
             };
-            picks.Instances(first, builder.InstanceCount, scratch.Target);
+            picks.Instances(first, builder.InstanceCount, TemplateTarget(creation: creation));
             WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.StaticTemplates);
         }
         m_emittedStaticAssets.Clear();

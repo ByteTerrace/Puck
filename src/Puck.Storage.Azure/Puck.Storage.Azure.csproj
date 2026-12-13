@@ -6,6 +6,7 @@
         <IsAotCompatible>false</IsAotCompatible>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Leaf contracts and data</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <PuckProvider>Azure</PuckProvider>
     </PropertyGroup>
     <ItemGroup>

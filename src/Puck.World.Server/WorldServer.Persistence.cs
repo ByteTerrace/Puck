@@ -10,7 +10,7 @@ public sealed partial class WorldServer {
 
     /// <inheritdoc cref="WorldPersistence.FromCheckpoint"/>
     [Replaces(root: typeof(StateArena))]
-    public static (WorldServer Server, WorldPopulation Population) FromCheckpoint(WorldAuthorityCheckpoint checkpoint, WorldOwnedWorlds profiles, IWorldMachineHost machines, string instanceIdentity, IWorldAdjacencySource? adjacencies = null, string? documentDirectory = null, bool bindHomeSeats = true, string? authorityIdentity = null, WorldPrivateDrawKeys? drawKeys = null) =>
+    public static (WorldServer Server, WorldPopulation Population) FromCheckpoint(WorldAuthorityCheckpoint checkpoint, WorldOwnedWorlds profiles, IWorldMachineHost machines, string instanceIdentity, IWorldAdjacencySource? adjacencies = null, string? documentDirectory = null, bool bindHomeSeats = true, string? authorityIdentity = null, WorldPrivateDrawKeys? drawKeys = null, Puck.Hosting.Jobs.JobPool? jobs = null) =>
         WorldPersistence.FromCheckpoint(
             drawKeys: drawKeys,
             adjacencies: adjacencies,
@@ -18,6 +18,7 @@ public sealed partial class WorldServer {
             checkpoint: checkpoint,
             documentDirectory: documentDirectory,
             instanceIdentity: instanceIdentity,
+            jobs: jobs,
             machines: machines,
             profiles: profiles,
             bindHomeSeats: bindHomeSeats

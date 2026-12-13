@@ -1,29 +1,15 @@
-// The overhead seat, a library: a seat that plays as a camera over the ground, with no character of its own, as a
-// strategy game, a city builder or a map table plays. `overheadSeat(...)` authors the seat's body, camera and zoom, and
-// `overheadControls(...)` its controls; a world expands the first once and lists the second in `bindingOverlays` with
-// the buttons its own game adds:
+// Overhead RTS/tactics camera and focus-gliding seat (no avatar body; library module).
+// Glides an invisible focus point over the ground while keeping the cursor free for pointer board/grid selection:
 //
 //   import "../standard/overhead"
 //   overheadSeat(distance: 30, pitch: 0.95)
 //   bindingOverlays [overheadControls(actions: [{ channel: "confirm", id: "confirm", scale: 1, sources ["mouse.button1"] }])]
-//
-// The seat's body is its focus: a point that hovers where it is left and glides over the ground as the seat pushes it,
-// along the way the camera looks. It has no collider, so nothing stops it, and no weight. It wears a bead too small to
-// draw from its own camera's distance. The camera orbits the focus at `pitch` above the horizon from `distance` away,
-// turns about it as the seat looks, tilts between `minPitch` and `maxPitch`, and zooms between `nearest` and `farthest`
-// in steps of `zoomStep`. A narrow `fieldOfView` flattens the picture toward an isometric drawing.
-//
-// The seat's pointer stays free: the view is not a first-person eye, so a mouse casts its ray from the cursor, and a
-// world's rules read the cell it meets on a board (`board(pointer, <row>, <seat>)`). A seat with no mouse aims with the
-// view itself: `board(cellOf, <row>, body, <index>)` is the cell under the focus of the seat whose body that is.
-//
-// Angles are radians and distances metres. A world keeps the focus over its own ground with a rule of its own (a
-// `pose` back inside its bounds), since only the world knows them.
 
 import "kits"
 import "motion"
 import "camera"
 
+// Declares an invisible focus body, orbit/zoom overhead camera rig, and default `play` view layout.
 template overheadSeat(
   rig = "overhead-camera",
   kit = "overhead-focus",
@@ -166,10 +152,7 @@ template overheadSeat(
   }
 }
 
-// The overhead seat's controls, a binding overlay row: the resting page of the default group. The movement keys, the
-// d-pad and the left stick glide the focus the way the camera looks (Left Shift runs); the right stick, or a drag with
-// the middle mouse button, turns and tilts the camera about it; the wheel zooms. `actions` are the entries the world's
-// own game adds, which take the mouse's left and right buttons and the pad's face buttons.
+// Builds the `overhead` binding overlay (camera-relative pan, middle-mouse/stick orbit, wheel zoom) plus game `actions`.
 function overheadControls(actions = []) = {
   id: "overhead"
   document {

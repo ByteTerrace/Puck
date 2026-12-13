@@ -25,6 +25,23 @@ the existing per-cycle path for unsettled state and custom controllers.
 No charge crosses a scheduled event, including an event at its final cycle.
 The readiness cache adds no snapshot fields.
 
+On the native bus, `Arm7Tdmi.RunToEvent` starts with an ordinary step and
+executes further instructions up to the earlier of the next event and the
+caller's deadline. Every instruction still advances the pipeline, samples
+IRQ and performs all bus transactions. Bus charges service events that fall
+inside an instruction, including events newly scheduled by a write. HALT,
+a due event or an audio deadline ends the run. A substituted CPU or a
+decorated bus keeps the single-step path.
+
+The bus can commit several instruction boundaries before the next host
+sample or PSG sequencer clock. The APU counts those cycles and applies
+them before the next sound register access, output reconfiguration,
+capture or full audio step. The last instruction's cycles remain due at
+the following boundary, as in single stepping. Direct Sound timer and
+FIFO requests still run on the bus clock. The PSG counts timer reloads
+by quotient and remainder. The noise channel computes up to fourteen
+feedback bits per XOR, or six when it also writes feedback to bit 6.
+
 A halted CPU step checks for a wake interrupt, then advances one idle cycle
 and pending DMA if it remains asleep. It returns control so the next host
 input or linked peer can produce the wake interrupt. `RunCycles` counts these
@@ -48,14 +65,21 @@ Text backgrounds without horizontal mosaic resolve one tile-map entry and
 read one packed tile row for up to eight pixels. These bytes are used only
 within the current scanline callback, so CPU and DMA writes before the next
 line are visible without maintaining a persistent graphics cache. Horizontal
-mosaic retains the scalar pixel sampler. The layer compositor and raster
-event schedule are unchanged.
+mosaic retains the scalar pixel sampler.
+
+On lines without windows or possible colour effects, `AgbPpu` can resolve
+the top layer with a vectorized unsigned minimum. Each pixel carries priority
+above tie order (OBJ, then BG0 through BG3) above the raw 16-bit colour.
+Each layer contributes at most one candidate, so colour cannot break a tie.
+Transparency is all ones and loses to the backdrop. A semi-transparent OBJ
+can still require the second layer when the selected effect is off, so an
+enabled OBJ layer with any second targets keeps the full compositor.
+Both paths finish the line in the same HBlank callback, before green swap.
 
 Further architectural opportunities have different benefits and boundaries:
 
 | Direction | Intended benefit | Required boundary |
 |---|---|---|
-| Execute CPU blocks up to the next observable event | Reduce repeated execution and timing work | Account for scheduler events, timer overflow, IRQ synchronization, DMA, fetch/prefetch effects, and the caller's budget. Preserve already fetched words when code changes. |
 | Retain decoded graphics across scanlines | Avoid repeated decoding of unchanged graphics | Invalidate affected data on CPU and DMA writes to VRAM, palettes, and OAM; preserve register-write timing and rebuild derived caches after restore. |
 | Prepare immutable cartridge data once per shared image | Reduce machine construction and fleet startup cost | Share ROM identity and save/sensor classification while keeping saves, RTC, GPIO, and other mutable state per machine. Establish image ownership before caching metadata. |
 
@@ -114,12 +138,13 @@ comparison: [mGBA timing.c](https://github.com/mgba-emu/mgba/blob/master/src/cor
 
 ## Memory access
 
-Bus access is a likely profiling target because every instruction reaches it.
-A software fast-memory path may map side-effect-free RAM and ROM regions directly
-while routing I/O, contention, timing, prefetch, and unmapped accesses through the
-full bus path. Prefer managed representations until benchmarks show that pinned or
-unsafe buffers improve the real workload; modern .NET often removes bounds checks
-from simple indexed loops.
+ARM and Thumb share one fetch transaction. Ordinary cartridge reads use a
+single little-endian load for the requested width. At image edges or GPIO
+and tilt overlays the cartridge resolves each byte in order. DMA retains
+its own burst counter and EEPROM routing. On-chip WRAM fetches read the
+live array, so CPU and DMA edits affect future fetches without changing
+words already in the pipeline. Both regions drive the raw bus value before
+the clock charge and the pipeline latch afterwards.
 
 OS page-fault-based fast memory is unsuitable. Fault delivery is difficult to
 integrate safely with managed code and adds platform-specific behavior that is not

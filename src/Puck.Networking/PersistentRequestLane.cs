@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
@@ -115,6 +116,7 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
     private readonly Action<Exception>? m_onUnavailable;
     private readonly ILaneProtocol<TRequestKind, TResponseKind> m_protocol;
     private readonly TimeSpan m_requestTimeout;
+    private static readonly WaitReason WorkerJoinWait = new(Subsystem: "networking", WaitsFor: "a request lane's worker to stop");
     private readonly Func<LaneRoute> m_route;
     private readonly string m_sourceAuthority;
     private readonly TimeProvider m_timeProvider;
@@ -557,10 +559,10 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
         _ = m_queue.Writer.TryComplete();
         Drop();
 
-        try {
-            _ = m_worker.Wait(timeout: (m_requestTimeout + TimeSpan.FromSeconds(value: 1)));
-        } catch (AggregateException) {
-            // The lane is being torn down; whatever its worker's last error was is not a caller's answer.
+        // A deadline wait through the door; a worker's fault counts as finished, and whatever its last error was is not a
+        // caller's answer. A join that outlasts the bound is abandoned, recorded as the door's expired wait.
+        if (HostWaits.Wait(deadline: WaitDeadline.Synchronous(budget: (m_requestTimeout + TimeSpan.FromSeconds(value: 1))), reason: in WorkerJoinWait, task: m_worker) == WaitOutcome.DeadlinePassed) {
+            EngineDiagnostics.For(source: "Puck.Networking")?.WriteLine(value: $"[networking: a request lane's worker outlasted its {(m_requestTimeout.TotalSeconds + 1.0):0.#} s join on dispose; it is abandoned]");
         }
 
         Drop();

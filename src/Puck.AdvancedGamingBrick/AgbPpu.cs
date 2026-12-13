@@ -1,3 +1,6 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
 namespace Puck.AdvancedGamingBrick;
 
 /// <summary>
@@ -35,12 +38,12 @@ public sealed partial class AgbPpu : IAgbPpu {
     private readonly byte[] m_oam = new byte[0x400];
     private readonly ushort[] m_registers = new ushort[0x30];
     private readonly uint[] m_framebuffer = new uint[(ScreenWidth * ScreenHeight)];
-    // Per-layer scanline buffers (15-bit BGR555 colour, or -1 transparent) feeding the window/priority/blend
-    // compositor: one per background plus the sprite layer, with the sprite's priority, semi-transparent flag,
-    // and object-window mask alongside.
+    // The low half holds the raw palette or bitmap word, -1 marks transparency. OBJ priority varies by pixel,
+    // so store it above the colour in the same position used by the scanline compositor.
+    private const int LayerOrderShift = 16;
+    private const int PriorityShift = (LayerOrderShift + 3);
     private readonly int[][] m_backgroundLine = { new int[ScreenWidth], new int[ScreenWidth], new int[ScreenWidth], new int[ScreenWidth] };
     private readonly int[] m_spriteLine = new int[ScreenWidth];
-    private readonly int[] m_spritePriority = new int[ScreenWidth];
     private readonly bool[] m_spriteSemiTransparent = new bool[ScreenWidth];
     private readonly bool[] m_spriteWindow = new bool[ScreenWidth];
     // Internal affine reference points (BG2, BG3), latched from BG2X/Y and BG3X/Y at the start of each frame.
@@ -455,11 +458,8 @@ public sealed partial class AgbPpu : IAgbPpu {
 
         if (objectsEnabled) {
             RenderSprites(line: line);
-        } else {
-            Array.Fill(
-                array: m_spriteLine,
-                value: -1
-            );
+        } else if ((m_registers[0] & 0x8000u) != 0u) {
+            // Only the OBJ window can consult sprite scratch when colour objects are disabled.
             Array.Clear(array: m_spriteWindow);
         }
 
@@ -480,6 +480,21 @@ public sealed partial class AgbPpu : IAgbPpu {
         var firstTargets = blendControl & 0x3Fu;
         var secondTargets = (blendControl >> 8) & 0x3Fu;
         var backdrop = ((int)PaletteColor(index: 0));
+
+        // A semi-transparent OBJ can blend with a second target even when the selected effect is off.
+        if (!windowsActive && ((effect == 0) || (firstTargets == 0)) && (!objectsEnabled || (secondTargets == 0))) {
+            if ((activeBackgrounds == 0) && !objectsEnabled) {
+                m_framebuffer.AsSpan(start: rowBase, length: ScreenWidth).Fill(value: Color(bgr555: ((ushort)backdrop)));
+
+                return;
+            }
+            if (Vector.IsHardwareAccelerated && ((ScreenWidth % Vector<uint>.Count) == 0)) {
+                CompositeTopLayer(rowBase: rowBase, activeBackgrounds: activeBackgrounds, objectsEnabled: objectsEnabled, backdrop: backdrop);
+
+                return;
+            }
+        }
+
         Span<int> backgrounds = stackalloc int[4];
         var backgroundCount = 0;
 
@@ -561,8 +576,8 @@ public sealed partial class AgbPpu : IAgbPpu {
                 ((enableMask & 0x10u) != 0u)
             ) {
                 Consider(
-                    color: m_spriteLine[x],
-                    priority: m_spritePriority[x],
+                    color: (m_spriteLine[x] & 0xFFFF),
+                    priority: (m_spriteLine[x] >> PriorityShift),
                     order: 0,
                     id: 4,
                     top: ref top,
@@ -604,6 +619,49 @@ public sealed partial class AgbPpu : IAgbPpu {
             }
 
             m_framebuffer[(rowBase + x)] = Color(bgr555: ((ushort)result));
+        }
+    }
+    // With a single visible winner per pixel, the layer comparison is an unsigned minimum. From high to
+    // low the key is priority, tie order (OBJ 0, BGs 1..4), then the untouched 16-bit colour. Each layer
+    // contributes at most once, so colour never breaks a tie. OR leaves transparent pixels at uint.MaxValue.
+    private void CompositeTopLayer(int rowBase, int activeBackgrounds, bool objectsEnabled, int backdrop) {
+        var row = m_framebuffer.AsSpan(start: rowBase, length: ScreenWidth);
+        var winners = MemoryMarshal.Cast<uint, Vector<uint>>(span: row);
+        var bottom = new Vector<uint>(value: ((uint)((4 << PriorityShift) | backdrop)));
+
+        if (objectsEnabled) {
+            var sprites = MemoryMarshal.Cast<int, Vector<uint>>(span: m_spriteLine.AsSpan());
+
+            for (var i = 0; (i < winners.Length); ++i) {
+                winners[i] = Vector.Min(left: bottom, right: sprites[i]);
+            }
+        } else {
+            winners.Fill(value: bottom);
+        }
+
+        for (var background = 0; (background < 4); ++background) {
+            if ((activeBackgrounds & (1 << background)) == 0) {
+                continue;
+            }
+
+            var priority = m_registers[(4 + background)] & 3;
+            var key = new Vector<uint>(value: ((uint)((priority << PriorityShift) | ((background + 1) << LayerOrderShift))));
+            var colors = MemoryMarshal.Cast<int, Vector<uint>>(span: m_backgroundLine[background].AsSpan());
+
+            for (var i = 0; (i < winners.Length); ++i) {
+                winners[i] = Vector.Min(left: winners[i], right: (key | colors[i]));
+            }
+        }
+
+        // Move the three five-bit channels to the high bits of their output bytes, then replicate their
+        // top three bits together, exactly as Color does. The masks discard bit 15 and all ordering bits.
+        for (var i = 0; (i < winners.Length); ++i) {
+            var color = winners[i];
+            var rgb = ((color & new Vector<uint>(value: 0x001Fu)) << 19)
+                | ((color & new Vector<uint>(value: 0x03E0u)) << 6)
+                | ((color & new Vector<uint>(value: 0x7C00u)) >> 7);
+
+            winners[i] = new Vector<uint>(value: 0xFF000000u) | rgb | ((rgb >> 5) & new Vector<uint>(value: 0x070707u));
         }
     }
     private static void Consider(int color, int priority, int order, int id, ref Layer top, ref Layer second) {
@@ -921,8 +979,7 @@ public sealed partial class AgbPpu : IAgbPpu {
                 if (windowSprite) {
                     m_spriteWindow[screenX] = true;
                 } else {
-                    m_spriteLine[screenX] = PaletteColor(index: (256 + colorIndex));
-                    m_spritePriority[screenX] = priority;
+                    m_spriteLine[screenX] = (priority << PriorityShift) | PaletteColor(index: (256 + colorIndex));
                     m_spriteSemiTransparent[screenX] = (objectMode == 1);
                 }
             }

@@ -6,6 +6,7 @@
         <PackageTags>determinism;emulation;nes;6502</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.HumbleGamingDeck</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

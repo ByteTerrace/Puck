@@ -1,23 +1,11 @@
-// The standard's wind-instrument controls, a library. `instrumentPlay(...)` authors the channels, the binding page and the
-// rule that raises and lowers the instrument, and judges the seat's vents against the world's beat with the standard's
-// rhythm judge. `instrumentFamily(...)` is the input family a world lists in its `inputModes`. Neither names a body shape:
-// the avatar, its look and its pose are an importing world's.
+// Wind-instrument controls library: provides `instrumentPlay(...)` and `instrumentFamily(...)` built on `rhythmJudge`.
+// Holding both triggers opens the instrument binding chord (breath + four vent buttons). Squeezing breath past 0.5 sets
+// `breathing` to 1 and exposes `vent1..vent4`, which are graded against the world's musical score.
 //
-// Breath is an analog channel and fingering is four buttons, one a vent. Squeezing both triggers opens the instrument
-// page, which the standard leaves blank (a modifier page holds no binds) and a world binds with `breathSources` and
-// `ventSources`: unbound, the breath and the four vents are pressed through the console (`body.press breath`,
-// `body.press vent1`). Past half a breath the seat's `breathing` register is 1
-// and the `instrument` input family offers the vents; letting go lowers it and the vents are offered no more, which
-// releases any that were held. The binding page only decides what a press means to the host: the register decides what the
-// simulation accepts, so a vent press that arrives with the instrument down is dropped, never judged.
-//
+// Usage:
 //   import "../standard/instrument"
 //   inputModes { global [], families [instrumentFamily()] }
 //   instrumentPlay(music: score)
-//
-// An importing world refines everything below by id: the channels, the `instrument` binding overlay and the judge's rows.
-// The two trigger pages the standard's controls author (View on the left trigger, Debug on the right) own each trigger
-// alone, so the instrument takes the squeeze of both, which no page holds.
 
 import "pad-kit"
 import "rhythm"

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -15,20 +16,21 @@ namespace Puck.Vulkan;
 /// </summary>
 public sealed class VulkanFramePresenter : IVulkanFramePresenter {
     private const ulong FrameAcquireTimeoutNanoseconds = 0;
-    private const ulong FrameFenceWaitTimeoutNanoseconds = 0;
     // How long a frame that must replace what the display shows waits for its fence and for an image, each, before it
     // skips: long enough for a presenting display to return an image at any refresh rate it runs, short enough that a
     // display taking none (a hidden FIFO surface never releases one) cannot hold the pump. A skip leaves the replacement
-    // owed, and the next frame waits again.
+    // owed, and the next frame waits again. A wait budget awaiting measurement on a hidden and an occluded window.
     private const ulong ReplacementWaitNanoseconds = 100_000_000UL;
+    private static readonly TimeSpan ReplacementWait = TimeSpan.FromTicks(value: (long)(ReplacementWaitNanoseconds / 100UL));
     // vkWaitForPresentKHR takes the swapchain under external synchronization, so it cannot move off the pump thread that
-    // presents. The pump therefore bounds it: the queue wait gives one present at most this long, the timing sample only
-    // polls, and after PresentWaitMissLimit queue waits in a row time out (a present that never displays: an occluded or
-    // remoted window, a capture layer) the queue wait only polls too and the pacer's timer paces, until a poll sees a
-    // present displayed again.
+    // presents. The pump therefore bounds it: the queue wait gives one present at most PresentWaitBudget, the timing
+    // sample only polls, and after PresentWaitMissLimit queue waits in a row time out (a present that never displays: an
+    // occluded or remoted window, a capture layer) the queue wait only polls too and the pacer's timer paces, until a
+    // poll sees a present displayed again. The budget is a wait budget awaiting measurement: the longest a FIFO present
+    // takes to display at the slowest refresh a display runs, three refreshes at 60 Hz.
     private const int PresentWaitMissLimit = 4;
     private const ulong PresentWaitPollNanoseconds = 0UL;
-    private const ulong PresentWaitTimeoutNanoseconds = 50_000_000UL;
+    private static readonly TimeSpan PresentWaitBudget = TimeSpan.FromMilliseconds(value: 50);
 
     private readonly IVulkanFramePresentationApi m_framePresentationApi;
 
@@ -126,8 +128,9 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         ArgumentNullException.ThrowIfNull(recordAcquiredImage);
         ArgumentNullException.ThrowIfNull(swapchain);
 
-        var waitResult = frameSynchronization.WaitForInFlightFence(
-            timeout: (waits ? ReplacementWaitNanoseconds : FrameFenceWaitTimeoutNanoseconds)
+        var waitResult = (waits
+            ? frameSynchronization.WaitForInFlightFence(deadline: WaitDeadline.In(budget: ReplacementWait))
+            : frameSynchronization.PollInFlightFence()
         );
 
         if (IsFrameUnavailable(result: waitResult)) {
@@ -279,7 +282,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
     }
     /// <inheritdoc/>
     /// <exception cref="ArgumentNullException"><paramref name="logicalDevice"/> or <paramref name="swapchain"/> is <see langword="null"/>.</exception>
-    public bool TryWaitForPresentQueue(VulkanLogicalDevice logicalDevice, VulkanSwapchain swapchain) {
+    public bool TryWaitForPresentQueue(VulkanLogicalDevice logicalDevice, VulkanSwapchain swapchain, TimeSpan serviceFor) {
         ArgumentNullException.ThrowIfNull(logicalDevice);
         ArgumentNullException.ThrowIfNull(swapchain);
 
@@ -300,12 +303,28 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         m_lastWaitedPresentId = presentId;
 
         var fellBack = (m_presentWaitMisses >= PresentWaitMissLimit);
-        var waitResult = m_framePresentationApi.WaitForPresent(
+        var wait = new PresentSlices(
+            api: m_framePresentationApi,
             device: logicalDevice.Commands,
             presentId: presentId,
-            swapchainHandle: swapchain.Handle,
-            timeoutNanoseconds: (fellBack ? PresentWaitPollNanoseconds : PresentWaitTimeoutNanoseconds)
+            swapchainHandle: swapchain.Handle
         );
+
+        // The bounded wait is the host's pacer wait, through the wait door: it services the pump's registered work while the
+        // display holds the present back, as Direct3D 12's wait on its frame-latency waitable does. A fallen-back wait
+        // only polls.
+        if (fellBack) {
+            _ = wait.WaitSlice(slice: TimeSpan.Zero);
+        } else {
+            _ = HostWaits.PaceOn(
+                budget: PresentWaitBudget,
+                serviceFor: serviceFor,
+                slices: ref wait,
+                time: TimeProvider.System
+            );
+        }
+
+        var waitResult = wait.Result;
 
         if (waitResult == VkResult.Success) {
             if (fellBack) {
@@ -318,7 +337,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         }
 
         if (!fellBack && (waitResult == VkResult.Timeout) && (PresentWaitMissLimit == ++m_presentWaitMisses)) {
-            EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[present-timing] {PresentWaitMissLimit} presents in a row did not display within {PresentWaitTimeoutNanoseconds / 1_000_000UL} ms; the pacer paces the pump until one does.");
+            EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[present-timing] {PresentWaitMissLimit} presents in a row did not display within {PresentWaitBudget.TotalMilliseconds:0} ms; the pacer paces the pump until one does.");
         }
 
         DisableOnHardError(device: logicalDevice.Commands, result: waitResult);
@@ -340,5 +359,22 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         ArgumentNullException.ThrowIfNull(framePresentationApi);
 
         m_framePresentationApi = framePresentationApi;
+    }
+
+    // One present wait's slices for the wait door: vkWaitForPresentKHR bounded by the slice. Every answer but VK_TIMEOUT
+    // ends the wait and is kept for the caller.
+    private struct PresentSlices(IVulkanFramePresentationApi api, VulkanDeviceCommands device, nint swapchainHandle, ulong presentId) : IWaitSlices {
+        public VkResult Result = VkResult.Timeout;
+
+        public bool WaitSlice(TimeSpan slice) {
+            Result = api.WaitForPresent(
+                device: device,
+                presentId: presentId,
+                swapchainHandle: swapchainHandle,
+                timeoutNanoseconds: ((ulong)Math.Max(val1: 0L, val2: (slice.Ticks * 100L)))
+            );
+
+            return (Result != VkResult.Timeout);
+        }
     }
 }

@@ -1,38 +1,6 @@
-// Gems and the powered form: stones that lie at set places, are taken by whoever reaches one first, are knocked loose by a
-// hit, and change a fighter that holds enough of them into a powered form for a time. A module library: it hands its
-// importers a template and emits no document; the importing document composes ../place.puck for the reaches' carrier. It
-// reads the match's rows (match.puck: `combatPhase`, `combatEpoch`, `downOn`) and writes none of them, and adds its
-// powered form's damage to the fighting kit's `fightBonus` register (../fighting/), taking it back when the form ends.
-//
-// A gem is a body of a holodeck pool (../holodeck.puck): standing while it lies at its pad, released while a fighter
-// holds it, so a taken stone leaves the pad and a knocked-loose one is seen to come back. Each pad's reach
-// (../reach.puck) sweeps the bodies standing in it; the first fighter of the sweep takes the stone (a firing's writes
-// are seen by the firings after it, so a stone taken closes its own gate and the second fighter in the same reach finds
-// it gone). A hit on a fighter holding stones knocks the one it took last back onto its pad. A fighter that holds `need`
-// stones at once spends them all and wears its powered form for `seconds`: its `suit` register, the register the standard
-// player module's kit and look selectors read (../player/player.puck), steps from the form it wears to the form `powered`
-// names for it, so the kit that grants the powered move and the look that plays the form transition follow the same tick.
-// When the time is up the register steps back and the stones stay spent until the next round puts every one back on its
-// pad.
-//
-//   import "../standard/combat/gems"
-//   combatGems(
-//     fighters: 4,
-//     pads: [{ id: "gem-0", at: [0, 0, 0] }],
-//     prototype: "lantern-gem",
-//     base: [0, 2, 3, 4],
-//     powered: [1, 5, 6, 7]
-//   )
-//
-// The rows, keyed by the fighter's body index unless they say another:
-//
-//   gemCount[b]        stones held
-//   gemTop[b]          the pad index of the stone taken last, -1 for none, and `gemUnder[b]` the one before it
-//   gemLive[id]        per stone: 1 while it lies at its pad (the holodeck pool's own row)
-//   gemTaken[id]       per stone: the fighter that took it this tick, -1 for none, which the pool's door reads
-//   powerFormOn[b]     1 while the fighter wears its powered form; `powerFormUntil[b]` is the tick it ends
-//   powerFormLeft[b]   whole seconds of it left, counted down once a second, for a screen to show
-//   powerFormBonus[b]  damage the form adds to every hit, held while it is worn
+// Arena power-up gems (`combatGems`): collectible pad stones (`holodeck` pool) knocked loose on hit that transform a
+// fighter holding `need` gems into their `powered` suit form with bonus hit damage (`fightBonus`) for `seconds`.
+// Key state rows: `gemCount`, `gemTop`, `gemUnder`, `gemLive`, `gemTaken`, `powerFormOn`, `powerFormLeft`, `powerFormBonus`.
 
 import "../timers"
 import "../holodeck"

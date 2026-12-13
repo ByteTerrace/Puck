@@ -3,6 +3,7 @@
         <OutputType>Exe</OutputType>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Composition roots</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <!-- The engine reports the content identity of the world schema it was built with (Version's schemaIdentity), and
              the studio boots it only against a schema bundle that carries the same identity (Directory.Build.targets,
              PuckStampWorldSchemaIdentity, which reads src/Puck.World.Schema/Schemas/puck.world.definition.v1.identity). -->

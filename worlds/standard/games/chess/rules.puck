@@ -1,15 +1,8 @@
-// The rules of chess as a library: the board's game state, the settled-board judge (captures, promotion, castling, en
-// passant, check, the 75-move rule and repetition), the move door (`chessInputOf`, which the console's and a replay's
-// moves and a seated player's put-downs share) and a one-ply computer opponent searching the same rules. It needs nothing
-// else: no pieces (pieces.puck is the standard's set, imported beside it by a world that stands them) and no table (a
-// game station's chess, station.puck, is one presentation of it). One set of rules plays every game of a world at once,
-// as the solitaire games do (../cards/klondike.puck): a game is its place in the world's list of games (`$member` in every rule),
-// each rule sweeps the games (`forEach: chessGameOf`, one cell a game) or every game's pieces
-// (`forEach: chessPieceCodeOf`, `$each` a piece), and each game's state is the member at its place of a family of rows
-// (`chessTurn[$member]`, `chessMoveOf[$member].from`, `chessBoard[$member]`), so a move at one game wakes and costs that
-// game's bindings alone, and each game's computer search judges its own game's bindings alone (`chessSearch`,
-// `member:`). A world imports it and expands each template where its rows belong (the rules run in document order):
+// Authoritative Chess rules library (`chessGameState`, `chessJudge`, `chessSearch`, `chessComputer`, `chessMoveDoor`):
+// supports full FIDE rules (captures, promotion, castling, en passant, check/checkmate, 75-move, repetition) over either
+// physical settled-body boards or cell-only `digital: true` boards, plus a 1-ply lookahead AI search.
 //
+// Usage:
 //   import "../standard/games/chess/rules"
 //   state {
 //     chessBoardGrids(count: 1, cellSize: 0.2, origin: [-0.8, 1.25, -0.8], band: 0.3)
@@ -23,16 +16,6 @@
 //   chessPutDown(settleTicks: 9)
 //   chessPutJudged()
 //   chessPutSettled()
-//
-// A world whose board is drawn rather than stood with pieces passes `digital: true` to the judge: its
-// pieces are their cells alone and the board is always at rest. A world whose pieces are bodies (a game station's
-// holodeck, station.puck) leaves the judge physical: each piece's cell is read from where its body settled, once
-// the board has rested and nothing holds the game (`chessHold`). Either may start its pieces on their squares
-// (`chessGameState(placed: true)`), and pass `restoresCells: true` to the put-down's judgement, so an arrangement judged
-// illegal is put back by writing its cells (a holodeck then stands its bodies where the cells say). Either may also
-// expand `chessFreshGame()`, the door (`chessFreshOf[$member].request`) that sets every piece back and starts the game
-// afresh. Each game's search job is its own (`chessSearch`), named by the world.
-//
 // A world of physical pieces owns everything physical: each game's 32 piece placements, named by the keys it gives its
 // game's pieces (`chessGameState(keys:)`, piece n starting on `initialPieceCodes[n]`'s square), their bodies and looks,
 // each game's board placement whose `board` block anchors its topology (`occupancy` and `topology` both

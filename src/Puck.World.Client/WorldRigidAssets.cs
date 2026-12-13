@@ -27,23 +27,21 @@ public sealed partial class WorldRigidAssets {
     // The largest scale any live body of each asset draws at, zero for an asset no body draws (PackTemplates writes it
     // into the asset's template rows).
     private readonly List<float> m_drawnScales = [];
-    // Templates borrow the builder only during emission; retained instructions and profiles are immutable.
-    private readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, TemplateScratch> m_templates = new();
+    // The templates' palettes and retained emissions, in the one cache the static stamper keeps its rows' in
+    // (WorldStaticPalettes): a rigid template's held by its creation, a static template's by its asset. Templates borrow
+    // the builder only during emission; retained instructions and profiles are immutable. A template's emission is
+    // retained with its own palette, so it replays wherever that palette is registered: a template or palette before it
+    // coming or going (one avatar joining) re-emits no other template.
+    private readonly WorldStaticPalettes m_retained = new();
+    // The palette kinds the catalogue keeps of a creation (WorldStaticPalettes.Ids): a rigid template's, posed at its
+    // root slot, and a static template's.
+    private const int RigidPalette = -2;
+    private const int StaticPalette = -3;
+    // Each template's pick target, derived from its creation alone.
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, WorldPickTarget> TemplateTargets = new();
 
-    private sealed class TemplateScratch {
-        public int[] Palette = [];
-        public SdfProgramBuilder.Emission? Emission;
-        public PackedFontAtlasCatalog? Text;
-        public bool[]? Hidden;
-        public int Slot;
-        public int Surfaces;
-
-        public readonly WorldPickTarget Target;
-
-        public TemplateScratch(WorldPrototype creation) {
-            Target = new WorldPickTarget(BodyIndex: null, Placement: null) { Prototype = creation.Id };
-        }
-    }
+    private static WorldPickTarget TemplateTarget(WorldPrototype creation) =>
+        TemplateTargets.GetValue(key: creation, derive: static creation => new WorldPickTarget(BodyIndex: null, Placement: null) { Prototype = creation.Id });
 
     // The catalogue's template slots (SdfSlotSeats): each asset keeps a seat, by creation id, from the reconcile that
     // first uses it to the one that drops it or changes its slot count, so an asset coming or going moves no other
@@ -540,33 +538,29 @@ public sealed partial class WorldRigidAssets {
             var document = creation.EngineDocument;
             var slot = m_offsets[index];
             var isolated = isolation?.HiddenFor(creation.Id, document);
-            var scratch = m_templates.GetValue(creation, static creation => new TemplateScratch(creation: creation));
-            var paletteLength = WorldPlacementStamper.PaletteLength(document: document);
-
-            if (scratch.Palette.Length != paletteLength) { scratch.Palette = new int[paletteLength]; }
-            var palette = scratch.Palette;
+            var palette = m_retained.Ids(creation: creation, kind: RigidPalette);
 
             WorldPlacementStamper.FillPalette(builder, colors, document, tint: null, ids: palette, pool: (slot, 1f), hidden: isolated);
 
             m_materials.Add(item: palette[Math.Clamp((creation.Mesh?.Material ?? 0), 0, (palette.Length - 1))]);
             picks.Materials(creation.Id, palette);
             var first = builder.InstanceCount;
+            // The palette just registered runs to the builder's material count.
+            var paletteBase = (builder.MaterialCount - palette.Length);
 
-            if ((scratch.Emission is { } held) && (scratch.Slot == slot) && ReferenceEquals(objA: scratch.Text, objB: text) && ReferenceEquals(objA: scratch.Hidden, objB: isolated) && builder.CanAppendEmission(emission: held)) {
-                builder.AppendEmission(emission: held);
-                for (var surface = 0; (surface < scratch.Surfaces); surface++) { m_slots.Add(item: (slot + surface)); }
+            if (m_retained.TryReplay(builder: builder, held: out var held, key: WorldStaticPalettes.EmissionKey.Template(creation: creation, hidden: isolated, slot: slot, text: text), owner: creation, paletteBase: paletteBase)) {
+                for (var surface = 0; (surface < held.Surfaces); surface++) { m_slots.Add(item: (slot + surface)); }
             } else {
-                EmitTemplate(builder: builder, colors: colors, creation: creation, isolated: isolated, scratch: scratch, slot: slot, text: text);
+                EmitTemplate(builder: builder, colors: colors, creation: creation, isolated: isolated, palette: palette, paletteBase: paletteBase, slot: slot, text: text);
             }
-            picks.Instances(first, builder.InstanceCount, scratch.Target);
+            picks.Instances(first, builder.InstanceCount, TemplateTarget(creation: creation));
         }
         EmitStaticAssets(builder: builder, colors: colors, isolation: isolation, picks: picks, text: text);
     }
 
     // Keep the closure-bearing rebuild out of the retained-template path.
-    private void EmitTemplate(SdfProgramBuilder builder, WorldBakedColors colors, PackedFontAtlasCatalog? text, TemplateScratch scratch, WorldPrototype creation, int slot, bool[]? isolated) {
+    private void EmitTemplate(SdfProgramBuilder builder, WorldBakedColors colors, PackedFontAtlasCatalog? text, int[] palette, int paletteBase, WorldPrototype creation, int slot, bool[]? isolated) {
         var document = creation.EngineDocument;
-        var palette = scratch.Palette;
         var mark = builder.MarkEmission();
         var firstSurface = m_slots.Count;
         var materials = new Dictionary<(int Shape, int Material), int>();
@@ -587,11 +581,9 @@ public sealed partial class WorldRigidAssets {
         if (mixed) { EmitSurface((slot + 1), hidden: shapes.Select(selector: (shape, index) => (!document.IsGlassShape(shape: shape) || (isolated?[index] ?? false))).ToArray(), textRuns: false); }
         // A per-shape material registers more palette rows. Such a template stays on the normal emission path;
         // the retained-emission contract deliberately names only materials registered before its mark.
-        scratch.Emission = ((builder.MaterialCount == mark.Materials) ? builder.RetainEmission(mark: mark) : null);
-        scratch.Slot = slot;
-        scratch.Text = text;
-        scratch.Hidden = isolated;
-        scratch.Surfaces = (m_slots.Count - firstSurface);
+        m_retained.Retain(owner: creation, emission: ((builder.MaterialCount == mark.Materials)
+            ? new WorldStaticPalettes.PlacedEmission(Draws: [], Key: WorldStaticPalettes.EmissionKey.Template(creation: creation, hidden: isolated, slot: slot, text: text), Program: builder.RetainEmission(mark: mark, paletteBase: paletteBase), Surfaces: (m_slots.Count - firstSurface), Volumes: [])
+            : null));
         void EmitSurface(int surfaceSlot, bool[]? hidden, bool textRuns) {
             m_slots.Add(item: surfaceSlot);
             WorldPlacementStamper.EmitRootSurface(builder, document, surfaceSlot, hidden, textRuns, text, MaterialFor,

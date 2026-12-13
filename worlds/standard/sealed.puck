@@ -1,24 +1,14 @@
-// Sealed inboxes: how a seat hands the world's rules a value no other seat may read (a sealed bid, a hidden vote, a
-// whisper, an order to a unit in the fog). It is a library: import it
+// Per-seat private inboxes for sealed bids, hidden votes, whispers, or fog-of-war orders (library module).
+// Only the owning seat and world rules can read each inbox, preventing other clients from peeking over the wire.
 //
 //   import "../standard/sealed"
+//   // Inside state { world { ... } }:
+//   sealedInbox(name: "auctionIn", seats: 4, fields: ["bid"])
 //
-// and expand `sealedInbox(name: "auctionIn", seats: 4, fields: ["bid"])` inside the world's `state { world { } }`
-// block. Seat `s` gets the row `<name><s>`, which only `seat<s>` and the world's own rules read: one Int cell per field,
-// starting at `empty`, and `taken`, which counts the values the rules have collected. Naming `texts` adds a `Text` row
-// beside it, `<name>Text<s>`, under the same policy, one cell per text field, starting empty.
-//
-// A seat writes its own row (`world.state.cell.set auctionIn2 bid 45`) and reads its own receipt there. A rule of the
-// game collects it: it reads the field, moves the value where the game keeps it (a row only the authority reads, or one
-// the game's audience widens later), puts the field back to `empty` and adds one to `taken`, in one firing
-// (`collectSealed`, used by ../games/auction.puck's `auction-collect-<s>` rules). What the move learns (whether there was
-// a value, when it arrived, what it was) stays in the rows the rules write, under the policy those rows declare. A
-// writer never writes a row it cannot read whole, so its write has no outcome that depends on a cell it may not read.
+// A seat writes via `world.state.cell.set auctionIn2 bid 45`; a rule collects it using `collectSealed`, or acknowledges
+// and drops invalid submissions with `receiveSealed`.
 
-// One seat's inbox at each of `count` tables, a family whose member `t` is the inbox at table t: its readers are whoever
-// the audience row `<audience><t>` names (a keyed Text row, as a chair writes the principal who holds it), so the seat's
-// player changes with who sits there. The fields are those of `sealedInbox`, and the rules collect them alike, the
-// member selected by the table (`<name>[$each].bid`).
+// Declares a family of private per-table inboxes whose readers follow `<audience><t>` for table index `t`.
 template sealedInboxes(name, count, audience, fields, empty = 0) {
   table name[count] as t: Int capacity(length(fields) + 1) visibility(readersFrom: $"{audience}{t}") {
     for field in fields {
@@ -28,6 +18,7 @@ template sealedInboxes(name, count, audience, fields, empty = 0) {
   }
 }
 
+// Declares `seats` private per-seat Int tables (`<name><s>`) plus optional Text tables (`<name>Text<s>`).
 template sealedInbox(name, seats, fields, empty = 0, texts = []) {
   for s in range(1, seats + 1) {
     table $"{name}{s}": Int capacity(length(fields) + 1) visibility(readers: [$"seat{s}"]) {
@@ -47,12 +38,13 @@ template sealedInbox(name, seats, fields, empty = 0, texts = []) {
   }
 }
 
-// The game's rule chooses when an offer is valid and where it goes. Collection and the receipt share one firing;
-// the destination's policy decides who learns the offer. Refused offers can acknowledge with receiveSealed alone.
+// Clears a sealed inbox field and increments its `taken` counter in one firing (also used to acknowledge refused input).
 rule template receiveSealed(inbox, field = "bid", empty = 0) {
   $"{inbox}"[$"{field}"] = empty
   $"{inbox}".taken += 1
 }
+
+// Copies a sealed inbox field to `destination[key]` and clears the inbox via `receiveSealed`.
 
 rule template collectSealed(inbox, destination, key, field = "bid", empty = 0) {
   $"{destination}"[$"{key}"] = $"{inbox}"[$"{field}"]

@@ -941,6 +941,9 @@ public sealed class WorldProjectionPending {
 
     /// <summary>Gets whether the composition has finished, composed or failed.</summary>
     public bool IsCompleted => m_task.IsCompleted;
-    // The composition, or the exception it failed with, unwrapped.
-    internal Composed Result => m_task.GetAwaiter().GetResult();
+    // The composition, or the exception it failed with, unwrapped. Read only once complete (Adopt refuses an incomplete
+    // one), so it never waits.
+    internal Composed Result => (m_task.IsCompleted
+        ? m_task.GetAwaiter().GetResult()
+        : throw new InvalidOperationException(message: "A pending composition is read only once it completes."));
 }

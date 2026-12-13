@@ -746,6 +746,17 @@ friction and restitution, and a `FixedPairManifoldSlotTable` whose slots carry
 the warm-start impulses from step to step. The caller owns each manifold for as
 long as its pair touches, so the slots are continuation state it checkpoints.
 
+A step can also be solved island by island. A manifold writes only its own
+slots and its dynamic bodies' velocities, and a static side is only read, so
+manifolds that share no dynamic body never read each other's writes.
+`FixedRigidIslands` splits a step by the dynamic sides of its manifolds,
+numbering islands by their lowest body and keeping each island's bodies and
+manifolds in the step's order, filtered. The caller opens the step with
+`BeginStep` over everything, solves each island with `SolveIsland` (on any
+thread, since one island writes nothing another reads), and closes it with
+`EndStep` over the islands' `FixedRigidStepTally`s added. Every body and
+manifold ends bit-identical to one `Step` over all of them.
+
 Contact geometry enters once a step. `FixedRigidContacts` turns one contact a
 geometry query found into manifold candidates (`FixedTwoBodyContact`): a body
 against a surface takes every support point of its face toward the surface
@@ -1163,8 +1174,9 @@ thread-safe**.
   `IFixedContactStep`, `FixedStepUpResult`.
 - **Surface-attach query**—`FixedSurfaceQuery`, `FixedSurfaceAttachCandidate`,
   `FixedSurfaceColliderSource`.
-- **Rigid solver**—`FixedRigidWorld`, `FixedRigidManifold`, `FixedRigidContacts`,
-  `FixedTwoBodyContact`, `FixedPairManifoldSlotTable`, `FixedTwoBodyKernel`.
+- **Rigid solver**—`FixedRigidWorld`, `FixedRigidIslands`, `FixedRigidStepTally`,
+  `FixedRigidManifold`, `FixedRigidContacts`, `FixedTwoBodyContact`,
+  `FixedPairManifoldSlotTable`, `FixedTwoBodyKernel`.
 - **Navigation kernel**—`NavigationRuntime`, `NavigationRuntime.Domain`,
   `NavigationDomainInput`, `NavigationCapacity`, `NavigationGoalField`,
   `INavigationMediumField`, `NavigationStatus`, `NavigationSearchWork`,

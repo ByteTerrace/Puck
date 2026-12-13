@@ -80,13 +80,18 @@ The fetcher runs every 2 M-cycles (8 T-cycles) to load the next 8 pixels:
 1. **Get Tile Index**: Reads tile number from background map (`0x9800` or `0x9C00`).
 2. **Get Tile Data Low**: Reads the low bitplane byte from VRAM tile pattern table.
 3. **Get Tile Data High**: Reads the high bitplane byte from VRAM tile pattern table.
-4. **Sleep / Push**: Waits until the FIFO has 8 or fewer pixels, then unpacks the two bitplanes into 8 color indices (0–3) and enqueues them.
+4. **Sleep / Push** waits for the eight-slot background FIFO to empty. Puck expands each latched plane into eight bytes, combines the planes into colour indices 0–3 and rotates the result to the FIFO head. Each pixel still pops on its own dot.
 
 ### Sprite mixing and priority
 When an active sprite reaches the current X coordinate, the fetcher stalls to load sprite tile patterns into the `Sprite FIFO`. The `Pixel Mixer` outputs the winning color:
 - If a sprite pixel has non-zero color and priority over the background (or background pixel is color 0), the sprite pixel is rendered.
 - Otherwise, the background/window pixel is rendered.
 - On DMG, ties between overlapping sprites are broken by lowest X coordinate (or lowest OAM index if X is identical). On CGB, ties are strictly broken by OAM index order.
+
+Puck tracks the smallest pending X from the scan's latched positions. The
+fetcher can skip the search until that position arrives. Equal-X sprites
+can stall the same pixel in succession. Restoring a snapshot invalidates
+the bound so the next search uses the saved slots and fetch flags.
 
 ---
 

@@ -1,7 +1,6 @@
-// The standard semantic input vocabulary. Modules consume names; each shared action is declared here once, and the
-// standard's controls bind them. A module that owns an action declares it beside its use (the `noclip` channel is
-// noclip.puck's), and a world declares its own beside these in its own documents (the debug world's suit switch is its
-// ../debug/suit.puck's).
+// Standard semantic input channels (`forward`, `strafe`, `turn`, `jump`, `run`, `interact`, `confirm`, `cancel`, etc.).
+// Shared actions live here once and are bound by `controls.puck` and `contexts/`; module-specific actions (like `noclip`)
+// live in their own modules, and world-specific actions belong in the importing world.
 schema: "puck.world.definition.v1"
 
 // Each owner's retained input, sized for a pad played as a player plays it: both sticks moving every tick are four axis

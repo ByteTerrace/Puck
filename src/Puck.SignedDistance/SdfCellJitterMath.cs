@@ -14,7 +14,8 @@ public static class SdfCellJitterMath {
     private static readonly FixedQ4816 Three = FixedQ4816.FromInteger(value: 3L);
 
     /// <summary>Computes the per-cell jitter offset (within the cell center frame), tumble quaternion, and material
-    /// hash sample for integer cell <c>(<paramref name="cellX"/>, <paramref name="cellY"/>, <paramref name="cellZ"/>)</c>.</summary>
+    /// hash sample for integer cell <c>(<paramref name="cellX"/>, <paramref name="cellY"/>, <paramref name="cellZ"/>)</c>:
+    /// <see cref="CenterOffset"/>, <see cref="Tumble"/> and <see cref="MaterialHash"/> of the one cell.</summary>
     public static void CellTransform(
         long cellX,
         long cellY,
@@ -27,11 +28,22 @@ public static class SdfCellJitterMath {
         out FixedQuaternion rotation,
         out uint materialHash
     ) {
-        var uxCell = unchecked((uint)cellX);
-        var uyCell = unchecked((uint)cellY);
-        var uzCell = unchecked((uint)cellZ);
-
-        var (seedX, seedY, seedZ) = (seed, unchecked((seed * Pcg3dLatticeNoise.HashStreamA)), unchecked((seed * Pcg3dLatticeNoise.HashStreamB)));
+        centerOffset = CenterOffset(amount: amount, cellX: cellX, cellY: cellY, cellZ: cellZ, flavor: flavor, seed: seed);
+        rotation = Tumble(cellX: cellX, cellY: cellY, cellZ: cellZ, seed: seed, tumble: tumble);
+        materialHash = MaterialHash(cellX: cellX, cellY: cellY, cellZ: cellZ, seed: seed);
+    }
+    /// <summary>Computes a cell's jitter offset within its center frame, <c>(r₀ − ½)·amount</c>, with <c>r₀</c> in
+    /// <c>[0, 1)</c> on each axis distributed as <paramref name="flavor"/> says.</summary>
+    /// <param name="cellX">The cell's X index.</param>
+    /// <param name="cellY">The cell's Y index.</param>
+    /// <param name="cellZ">The cell's Z index.</param>
+    /// <param name="amount">The jitter, peak to peak.</param>
+    /// <param name="seed">The fold's seed.</param>
+    /// <param name="flavor">How the offset is distributed.</param>
+    /// <returns>The offset.</returns>
+    public static FixedVector3 CenterOffset(long cellX, long cellY, long cellZ, FixedQ4816 amount, uint seed, SdfNoiseFlavor flavor) {
+        var (uxCell, uyCell, uzCell) = Cell(cellX: cellX, cellY: cellY, cellZ: cellZ);
+        var (seedX, seedY, seedZ) = Seeds(seed: seed);
         var (keyX, keyY, keyZ) = (uxCell ^ seedX, uyCell ^ seedY, uzCell ^ seedZ);
         var h0 = Pcg3dLatticeNoise.Pcg3d(x: keyX, y: keyY, z: keyZ);
         FixedVector3 r0;
@@ -66,23 +78,51 @@ public static class SdfCellJitterMath {
 
         var half = new FixedVector3(X: Half, Y: Half, Z: Half);
 
-        centerOffset = ((r0 - half) * amount);
-
-        if (tumble > FixedQ4816.Zero) {
-            var h1 = Pcg3dLatticeNoise.Pcg3d(x: keyX ^ Pcg3dLatticeNoise.HashTumble, y: keyY ^ Pcg3dLatticeNoise.HashTumble, z: keyZ ^ Pcg3dLatticeNoise.HashTumble);
-            var zz = ((Two * Fraction(hash: h1.X)) - FixedQ4816.One);
-            var rr = FixedQ4816.Sqrt(value: FixedQ4816.Max(x: FixedQ4816.Zero, y: (FixedQ4816.One - (zz * zz))));
-
-            var (sinPhi, cosPhi) = FixedQ4816.SinCos(angle: (FixedQ4816.Tau * Fraction(hash: h1.Y)));
-            var (sinHalf, cosHalf) = FixedQ4816.SinCos(angle: (Half * ((Fraction(hash: h1.Z) * tumble) * FixedQ4816.Pi)));
-
-            rotation = new FixedQuaternion(W: cosHalf, X: ((rr * cosPhi) * sinHalf), Y: ((rr * sinPhi) * sinHalf), Z: (zz * sinHalf));
-        } else {
-            rotation = FixedQuaternion.Identity;
+        return ((r0 - half) * amount);
+    }
+    /// <summary>Computes a cell's tumble: a turn by <c>r·tumble·π</c>, <c>r</c> in <c>[0, 1)</c>, about a hashed axis
+    /// uniform on the sphere; the identity where <paramref name="tumble"/> is not positive.</summary>
+    /// <param name="cellX">The cell's X index.</param>
+    /// <param name="cellY">The cell's Y index.</param>
+    /// <param name="cellZ">The cell's Z index.</param>
+    /// <param name="seed">The fold's seed.</param>
+    /// <param name="tumble">The tumble, in <c>[0, 1]</c>.</param>
+    /// <returns>The turn.</returns>
+    public static FixedQuaternion Tumble(long cellX, long cellY, long cellZ, uint seed, FixedQ4816 tumble) {
+        if (tumble <= FixedQ4816.Zero) {
+            return FixedQuaternion.Identity;
         }
 
-        materialHash = h0.Z;
+        var (uxCell, uyCell, uzCell) = Cell(cellX: cellX, cellY: cellY, cellZ: cellZ);
+        var (seedX, seedY, seedZ) = Seeds(seed: seed);
+        var (keyX, keyY, keyZ) = (uxCell ^ seedX, uyCell ^ seedY, uzCell ^ seedZ);
+        var h1 = Pcg3dLatticeNoise.Pcg3d(x: keyX ^ Pcg3dLatticeNoise.HashTumble, y: keyY ^ Pcg3dLatticeNoise.HashTumble, z: keyZ ^ Pcg3dLatticeNoise.HashTumble);
+        var zz = ((Two * Fraction(hash: h1.X)) - FixedQ4816.One);
+        var rr = FixedQ4816.Sqrt(value: FixedQ4816.Max(x: FixedQ4816.Zero, y: (FixedQ4816.One - (zz * zz))));
+
+        var (sinPhi, cosPhi) = FixedQ4816.SinCos(angle: (FixedQ4816.Tau * Fraction(hash: h1.Y)));
+        var (sinHalf, cosHalf) = FixedQ4816.SinCos(angle: (Half * ((Fraction(hash: h1.Z) * tumble) * FixedQ4816.Pi)));
+
+        return new FixedQuaternion(W: cosHalf, X: ((rr * cosPhi) * sinHalf), Y: ((rr * sinPhi) * sinHalf), Z: (zz * sinHalf));
     }
+    /// <summary>Computes the hash a cell's material variant is chosen by: the third lane of its first hash, which a
+    /// variant count takes modulo.</summary>
+    /// <param name="cellX">The cell's X index.</param>
+    /// <param name="cellY">The cell's Y index.</param>
+    /// <param name="cellZ">The cell's Z index.</param>
+    /// <param name="seed">The fold's seed.</param>
+    /// <returns>The hash.</returns>
+    public static uint MaterialHash(long cellX, long cellY, long cellZ, uint seed) {
+        var (uxCell, uyCell, uzCell) = Cell(cellX: cellX, cellY: cellY, cellZ: cellZ);
+        var (seedX, seedY, seedZ) = Seeds(seed: seed);
+
+        return Pcg3dLatticeNoise.Pcg3d(x: (uxCell ^ seedX), y: (uyCell ^ seedY), z: (uzCell ^ seedZ)).Z;
+    }
+
+    // A cell's indices as the two's-complement words the hashes key on.
+    private static (uint X, uint Y, uint Z) Cell(long cellX, long cellY, long cellZ) => (unchecked((uint)cellX), unchecked((uint)cellY), unchecked((uint)cellZ));
+    // The three hash streams one seed keys a cell's hashes with.
+    private static (uint X, uint Y, uint Z) Seeds(uint seed) => (seed, unchecked((seed * Pcg3dLatticeNoise.HashStreamA)), unchecked((seed * Pcg3dLatticeNoise.HashStreamB)));
 
     // A hash's value in [0, 1): its top sixteen bits as Q48.16 ticks, matching GPU (float)hash * 2^-32 on the grid.
     private static FixedQ4816 Fraction(uint hash) => FixedQ4816.FromRawBits(value: ((long)(hash >> 16)));

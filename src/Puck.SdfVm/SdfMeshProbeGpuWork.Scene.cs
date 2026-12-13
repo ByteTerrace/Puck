@@ -18,7 +18,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
     // root word base other than the published one. Under the gate.
     private void BeginSceneUpload(SdfMeshIrradianceScene scene, IReadOnlyDictionary<SdfMesh, SdfMeshRegionMesh> placements, long version) {
         if ((m_sceneStore ??= m_tables.ProbeScenes) is not { } store) { return; }
-        m_sceneUpload = store.Begin(claimant: this, placementVersion: version, placements: placements, rooted: m_tables.GpuWork.Wake, scene: scene);
+        m_sceneUpload = store.Begin(claimant: this, jobs: m_volume.UploadJobs(), placementVersion: version, placements: placements, rooted: m_tables.GpuWork.Wake, scene: scene);
         (m_uploadProgress, m_uploadProgressAt) = (store.Progress, m_volume.Time.GetTimestamp());
     }
     // The store's progress (SdfMeshProbeScenes.Progress) as the upload under way last saw it move, and when.

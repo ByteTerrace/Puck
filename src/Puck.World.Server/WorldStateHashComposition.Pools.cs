@@ -42,7 +42,7 @@ public static partial class WorldStateHashComposition {
 
     private sealed class IdentityRecordHash {
         public IdentityRecordHash(WorldStateSection section) {
-            var arena = new StateArena(catalog: StateCatalog.Compile(section: section), section: section, time: ArenaTime.Origin);
+            using var arena = new StateArena(catalog: StateCatalog.Compile(section: section), section: section, time: ArenaTime.Origin);
             var hash = ProbeHash.Create();
 
             hash.Add(value: arena.ComputeHash());

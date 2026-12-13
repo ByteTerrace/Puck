@@ -6,6 +6,7 @@
         <PackageTags>hlsl;interface;render-graph;shaders</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Shared substrate</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Shaders</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

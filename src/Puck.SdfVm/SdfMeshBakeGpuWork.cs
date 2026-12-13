@@ -338,9 +338,11 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         if (masked) { m_bake.NoteMaskReused(); }
     }
     /// <inheritdoc/>
-    /// <remarks>Reads the samples on a reader of their own (<see cref="Readers"/>), never behind the bake's pool,
-    /// releases the slot as soon as they are copied, and decodes the batch there, each lattice's answer queued on the
-    /// bake's pool ahead of its stages; a batch whose samples could not be read goes back to its groups.</remarks>
+    /// <remarks>Hands the readback over whole to a job of the bake's own on the engine's pool (<see cref="ReadJob"/>),
+    /// its one holder from here: the frame's thread neither reads nor releases it again. The job ranks ahead of every
+    /// stage of its bake; its first unit copies the samples out and releases the slot, and its later units decode the
+    /// batch, each lattice's answer queued on the pool ahead of the bake's stages; a batch whose samples could not be read
+    /// goes back to its groups.</remarks>
     public void Complete(object job, SdfGpuWorkReadback readback) {
         var taken = Forget(job: job);
 
@@ -354,19 +356,20 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             NoteKernels(batch: DispatchOf(job), readback: readback);
         }
 
-        Readers.Enqueue(item: () => {
-            // The job's price and its timestamps as the service holds them (SdfGpuWorkReadback), off the recording thread,
-            // since the line walks the job's fields for their operations. The take names its program without a claim, and
-            // a program a reload replaced may be freed by now, so the line takes one, and is not written once it is gone.
-            if ((taken is { } note) && note.Field.TryAcquire()) {
-                try {
-                    SdfMeshBakeReport.Job(batch: DispatchOf(job), estimate: readback.EstimatedSeconds, gpu: (readback.Measured ? readback.GpuSeconds : null), pricedFromPrior: note.PricedFromPrior, program: note.Field, residencyId: m_bake.ResidencyId);
-                } finally {
-                    note.Field.Release();
-                }
-            }
-            Read(job, readback);
-        });
+        var read = new ReadJob(job: job, owner: this, readback: readback, taken: taken);
+
+        lock (m_readsGate) { _ = m_reads.Add(item: read); }
+        m_bake.SubmitJob(job: read);
+    }
+    /// <inheritdoc/>
+    /// <remarks>Cancels the readbacks no worker has begun to copy: each releases its slot and hands its batch back to its
+    /// groups on the calling thread, so the service's wait for its slots' readbacks waits only for the copies a worker
+    /// holds.</remarks>
+    public void Stop() {
+        ReadJob[] reads;
+
+        lock (m_readsGate) { reads = [.. m_reads]; }
+        foreach (var read in reads) { read.CancelUnread(); }
     }
 
     // The done line's account of the dispatches (the residency's SdfMeshPathBake.DispatchReport): the jobs' work, then the
@@ -548,11 +551,26 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     // SdfEdgeRoot.GroupRows rows (passes/sdf-mesh-bake-stage.hlsli).
     internal static uint SurfaceGroups(uint groups) => ((uint)((groups * 64UL).CeilingDivide(divisor: (ulong)SdfEdgeRoot.GroupRows)));
 
-    // The readers that copy completed batches out of their slots, at most one a slot, on the host's pool: a slot frees as
-    // soon as its fence signals and a reader copies it, while every bake worker is busy contouring.
-    private static readonly BoundedWorkQueue<Action> Readers = new(concurrency: SdfGpuWork.SlotCount, run: static read => read());
+    // The readbacks handed to the pool and not yet ended (ReadJob), which a stop cancels where no worker has begun them.
+    private readonly Lock m_readsGate = new();
+    private readonly HashSet<ReadJob> m_reads = new(comparer: ReferenceEqualityComparer.Instance);
 
-    private void Read(object job, SdfGpuWorkReadback readback) {
+    // Copies a completed job's samples out of its slot and releases the slot, on the read's worker: a whole batch's into
+    // storage inside the bake's readback window, which it returns for the batch's answers; a window's into its lattice's
+    // storage, which answers the lattice once its last window has (Sampling.Answer), returning null. A batch whose samples
+    // could not be read goes back to its groups, returning null.
+    private SdfMeshPathBake.AnsweredSamples? ReadOff(object job, SdfGpuWorkReadback readback, Taken? taken) {
+        // The job's price and its timestamps as the service holds them (SdfGpuWorkReadback), off the recording thread,
+        // since the line walks the job's fields for their operations. The take names its program without a claim, and a
+        // program a reload replaced may be freed by now, so the line takes one, and is not written once it is gone.
+        if ((taken is { } note) && note.Field.TryAcquire()) {
+            try {
+                SdfMeshBakeReport.Job(batch: DispatchOf(job), estimate: readback.EstimatedSeconds, gpu: (readback.Measured ? readback.GpuSeconds : null), pricedFromPrior: note.PricedFromPrior, program: note.Field, residencyId: m_bake.ResidencyId);
+            } finally {
+                note.Field.Release();
+            }
+        }
+
         var batch = DispatchOf(job);
         var window = job as BakeWindow;
         // Whether a window's settling is still this reader's: Answer settles it from the moment it is called.
@@ -587,13 +605,96 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
                 if (window is not null) { m_tables.GpuWork.Wake(); }
                 readback.Release();
             }
-            if (samples is not null) { m_bake.Complete(batch: batch, samples: samples); }
+            return samples;
         } catch (Exception exception) {
+            samples?.Release();
             if (window is null) { m_bake.Abandon(batch: batch, sampled: true); }
             SdfMeshBakeReport.WorkFailed(exception: exception);
+            return null;
+        }
+    }
+    // Hands back a job whose readback the pool discarded before a worker copied it: its slot is released and its batch
+    // (or window) goes back to its groups unanswered, its samples counted discarded.
+    private void DropUnread(object job, SdfGpuWorkReadback readback) {
+        var batch = DispatchOf(job);
+
+        try {
+            AbandonCapture(batch: batch);
+            if (job is BakeWindow window) {
+                window.Owner.Fail(m_bake);
+                m_tables.GpuWork.Wake();
+            } else {
+                m_bake.Abandon(batch: batch, sampled: true);
+            }
         } finally {
-            samples?.Release();
-            SdfMeshPathBake.Progressed();
+            readback.Release();
+        }
+    }
+    private void EndRead(ReadJob read) {
+        lock (m_readsGate) { _ = m_reads.Remove(item: read); }
+    }
+
+    // A completed job's readback on its way off its slot, a job of the bake's owner on the engine's pool: from the frame's
+    // completion (Complete) it is the readback's one holder, the hand-over the transfer of the whole value. It ranks ahead
+    // of every stage of its bake (SdfMeshPathBake's JobOrder), so a slot frees within a unit of a worker coming free, while
+    // the bake's workers contour. Its first unit copies the samples out of the slot and releases it (ReadOff); its later
+    // units answer a whole batch's lattices, as many as the unit's bound allows (SdfMeshPathBake.CompleteFrom). A read the
+    // pool discards (the bake retired, the client stopped, the host settling the pool) releases the slot if it holds it
+    // still and hands back what it has not answered.
+    private sealed class ReadJob(SdfMeshBakeGpuWork owner, object job, SdfGpuWorkReadback readback, Taken? taken) : SdfMeshPathBake.BakeJob(kind: SdfMeshPathBake.BakeJob.Kind.Readback) {
+        // Whether a worker has begun the copy, after which the readback is released whatever becomes of the job.
+        private int m_read;
+        private SdfMeshPathBake.AnsweredSamples? m_samples;
+        private int m_next;
+
+        // Cancels the read while no worker has begun it (SdfMeshBakeGpuWork.Stop); one begun runs on.
+        public void CancelUnread() {
+            if (Volatile.Read(location: ref m_read) == 0) { Cancel(); }
+        }
+
+        protected override JobStep Run(JobUnit unit) {
+            var batch = DispatchOf(job);
+
+            try {
+                if (Interlocked.Exchange(location1: ref m_read, value: 1) == 0) {
+                    m_samples = owner.ReadOff(job: job, readback: readback, taken: taken);
+                    if (m_samples is null) { return End(); }
+                }
+                try {
+                    m_next = owner.m_bake.CompleteFrom(batch: batch, first: m_next, samples: m_samples!, started: unit.Started);
+                } catch (Exception exception) {
+                    m_next = batch.Lattices.Length;
+                    owner.m_bake.Abandon(batch: batch, sampled: true);
+                    SdfMeshBakeReport.WorkFailed(exception: exception);
+                }
+                return ((m_next < batch.Lattices.Length) ? JobStep.Continue : End());
+            } finally {
+                // The copy and the answers freed their workspace into this worker's own heap, which only it gives back.
+                owner.m_bake.HostAccount.ReturnThreadMemory();
+            }
+        }
+        protected override void Drop() {
+            try {
+                if (Volatile.Read(location: ref m_read) == 0) {
+                    owner.DropUnread(job: job, readback: readback);
+                } else if (m_samples is { } samples) {
+                    m_samples = null;
+                    try {
+                        owner.m_bake.Abandon(batch: DispatchOf(job), sampled: true);
+                    } finally {
+                        samples.Release();
+                    }
+                }
+            } finally {
+                owner.EndRead(read: this);
+            }
+        }
+
+        private JobStep End() {
+            m_samples?.Release();
+            m_samples = null;
+            owner.EndRead(read: this);
+            return JobStep.Done;
         }
     }
     /// <inheritdoc/>

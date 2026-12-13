@@ -1,14 +1,7 @@
-// Architectural pieces in the canyon-workshop building language (docs/game/art/canyon-workshop-pack): thick cream and
-// ochre shells with rounded corners over darker teal recesses, brass trim and small functional lights. A module library:
-// it hands its importers palettes and templates and emits no document. Each template takes `base`, the palette slot of
-// its palette's first entry, so a creation appends the palette after its own slots and passes where it starts; a light
-// fitting that carries its own light (`hangingBulb`) is instead a whole prototype, expanded beside a world's others.
-//
-// Every piece is a creation, so it faces out along its front (-Z). The constants and arguments that name a point on a
-// piece (`at`, the plinth's console, a stair's flights, the cabinet's picture) are written for the piece facing +Z, a half
-// turn about up from its creation: each shape carries those points in with `* [-1, 1, -1]` and its turn conjugated by the
-// half turn, and a world places the piece's points (a picture, a console face) with the same turn. A shape given as
-// literal numbers (the window bay's, the banner's) is already in the creation's own frame.
+// Architectural building kit library: reusable rounded architectural shells, stairs, windows, arcades, lamps, cabinets,
+// television sets, and doorways parameterized by palette base index `base`. Every piece is exported as shapes/templates
+// (no document emitted) using `-Z` front orientation unless noted, with world-space placement helpers (`+Z` inputs
+// converted via `[-1, 1, -1]` mirroring inside templates).
 import "rig"
 import "shading"
 import "displays"
@@ -80,14 +73,7 @@ let consoleLook = {
   scan: "#1E5961"
 }
 
-// A paint on a display's glass, as a static placement draws its paints, in the world's frame: `at` is the world point on
-// the glass it is centred on, `rotation` the quaternion carrying a box's +Z onto the glass's outward normal (its +X then
-// runs across the glass and its +Y up it), and `half` its half extents across and up. `faceFill` fills the rectangle in
-// `color`, its corners rounded by `round`; `faceText` letters `template` (literal text and `{state.<row>.<key>}`
-// placeholders) in `ink` at an em of `em`, shrunk to fit the rectangle, `wrap` breaking lines at its width, `markup`
-// reading colour tags and `spacing` the line spacing. The box reaches `depth` either side of the glass, past any
-// rounding, so only the glass that wears the paint's palette slot takes it. The floor's consoles (../debug/shapes.puck) and the
-// game station (game-station.puck) draw their interfaces with these two.
+// Creates a filled rectangular paint primitive for a static glass display face (`at`, `rotation`, `half`, `color`).
 function faceFill(at, rotation, half, color, round = 0, depth = 0.03) = {
   type: "Box"
   position: at
@@ -96,6 +82,7 @@ function faceFill(at, rotation, half, color, round = 0, depth = 0.03) = {
   rounding: round
   color: color
 }
+// Creates a text paint primitive on a glass display face (`template` supports `{state.<row>.<key>}` bindings).
 function faceText(
   at,
   rotation,
@@ -154,14 +141,10 @@ function faceLettering(template, em, align, wrap, markup, spacing, anchor) = ((a
   anchor: anchor
 })
 
-// A display plinth that faces -Z (docs/game/art/gallery-kit-pack/display-plinth.png): a deep-teal foot, an ochre body
-// clad in panels with dark joints between them, a thick bevelled cream cap whose top stands 0.75 m up with a glowing
-// turntable ring set in it, and a cream console tilted back across the whole front, its face one glass screen in a cream
-// bezel, which a terminal's interface glows on. About 1.8 m wide and 1.6 m deep with its console; what it shows stands
-// on the cap from y 0.75. Every shape is a union, so a creation that holds it keeps panels and trims.
+// Display plinth cap elevation (0.75 m) and half-extents ([0.9, 0.68] m).
 let plinthCapTop = 0.75
-// The cap's half-extents across (x) and front to back (z), the plinth's widest.
 let plinthCapHalf = [0.9, 0.68]
+// Builds a -Z-facing display plinth with a 0.75 m tall pedestal cap, glowing turntable ring, and tilted front console.
 template displayPlinth(base) {
   shape Box "plinth-foot" {
     material: (base + plinthTeal)
@@ -243,19 +226,10 @@ let structurePalette = [
 ]
 let structureAcross = [0.7071, 0, 0, 0.7071]
 
-// A teal branched pier that faces -Z (docs/game/art/gallery-kit-pack/branched-pier-and-arcade.png): a splayed foot that
-// narrows to a chamfered shaft, which splits into two arches springing toward ±X, cut by two circles so the haunch above
-// the shaft curves out to a band along the ceiling.
-// It stands from the floor (y 0) to `height`; each arch reaches `span` metres out from the shaft's centre, where the next
-// pier's arch meets it, so piers `2 × span` apart join into an arcade. The foot and the shaft are what a body meets: the
-// haunch and the arches are `detail`, so a pier collides as its two boxes. `foot`, when given, is the foot's
-// exact half width and half depth where it meets the floor, unchamfered so its edge meets the floor there, and the foot
-// tapers on all four sides toward the shaft;
-// by default it splays from the shaft, tapering on its sides only.
-// The height of a pier's plinth (branchedPier), matched to a wall's skirting so the skirting runs into it.
+// Teal branched pier facing -Z: splayed chamfered foot tapering into a shaft that splits into twin ±X arches (`span` half-reach each).
+// Foot and shaft collide cleanly while the upper haunch/arches are marked `detail`.
 let pierPlinthHeight = 0.34
-// `reach` [-x, +x] is how far the haunch runs each way along the arcade (span both ways by default); a pier against an end
-// wall stops that side inside the wall, and a side shorter than the span takes no arch.
+// Builds a branched pier reaching `height` with arches spanning `span` metres horizontally (`reach` clamps end walls).
 template branchedPier(base, height, span, depth = 0.4, shaft = 0.42, foot = null, reach = null) {
   if foot != null {
     shape Prism "pier-foot" {
@@ -387,11 +361,9 @@ template windowSurround(base, width, height, sill, wall, jamb = 0.22, overhang =
     }
   }
 }
-// A window bay that faces -Z, the outside (docs/game/art/gallery-kit-pack/window-bay.png): the surround
-// (windowSurround); a teal frame set in the opening with a centre mullion, two transoms and two short lower mullions;
-// one pane of glass; and the short bracket a fan shade's hub stands on, at the low transom's crossing. Every shape is a
-// box joined by union, so the bay collides as drawn and glass holds a body in.
+// Computes the vertical height of a window bay's fan-shade hub bracket from its sill and opening height.
 function windowHubHeight(height, sill) = (sill + (height * 0.36))
+// Builds a -Z-facing glazed window bay with mullions, transoms, solid glass pane, and a fan-shade hub bracket.
 template windowBay(base, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3, jamb = 0.22, overhang = 0.04) {
   windowSurround(base: base, width: width, height: height, sill: sill, wall: wall, jamb: jamb, overhang: overhang)
   for side in [-1, 1] {
@@ -549,11 +521,12 @@ template fanShade(base, signal, dynamics, radius = 1.9, leaves = 6, spread = 150
 // handrail caps it, and against a wall or a pier's foot half of it is engaged. An end another length or a doorway's
 // post carries on from takes none. Lengths laid end to end along +X each close their -X end and only the last its +X
 // end, so every post of a run of any number of lengths stands one bay from the next and none is doubled.
-// `balustradeSpans` gives the bays a length takes. Each post stands on a foot bracket reaching `footDepth` either side
-// of the line. Boxes joined by union, so it collides as drawn.
+// Standard balustrade bay spacing (1.3 m) and end-post cap thickness.
 let balustradeBay = 1.3
 let balustradeCap = 0.04
+// Computes the nearest whole number of balustrade bays for a given railing `length`.
 function balustradeSpans(length) = maximum(1, round((length / balustradeBay)))
+// Builds a segmented +X balustrade railing with repeated posts, rails, foot brackets, and configurable end posts.
 template balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1], footDepth = 0.075) {
   let pitch = (length / spans)
   let pivot = floor((spans / 2))
@@ -1486,13 +1459,12 @@ let setPad = 5
 let setButton = 6
 let setLamp = 7
 
-// A toy television that faces +Z, its foot's centre at `at`: a chunky rounded case 1.6 m wide and 1.56 m tall with a
-// tube's hump behind it, a picture in a dark bezel, two knobs and a power lamp on its chin, and rabbit-ear antennas on
-// a dome on top. The picture is a screen row of the world's: `televisionPicture` is its front face's centre in the
-// television's frame, 3 mm proud of the bezel, and `televisionPictureHalf` the largest half-extents the bezel frames.
+// Screen centre offset and maximum frame half-extents for `television` displays (`televisionPictureHalves` fits aspect).
 let televisionPicture = [0, 0.9, 0.433]
 let televisionPictureHalf = [0.6, 0.48]
+// Computes fitted `[halfWidth, halfHeight]` inside `televisionPictureHalf` for a given `aspect` ratio.
 function televisionPictureHalves(aspect) = pictureHalvesIn(televisionPictureHalf, aspect)
+// Builds a +Z-facing retro television with rounded cabinet, bezel, knobs, power lamp, and rabbit-ear antennas at `at`.
 template television(base, at) {
   shape Box "television-case" {
     material: (base + setCase)
@@ -1575,10 +1547,9 @@ template lowStand(base, at, width = 0.95, height = 0.42, depth = 0.45) {
   }
 }
 
-// A toy top-loading console that faces +Z, its foot's centre at `at`: a 0.64 m shell with a slot on top holding a
-// cartridge, a power and a reset key, a power lamp, and two controller ports in its face (`consolePort`, in the
-// console's frame), which a pad's cable plugs into.
+// Returns the local `[x, y, z]` front-panel port position for controller index `p` (0 or 1) on `deckConsole`.
 function consolePort(p) = [((p == 0) ? -0.12 : 0.12), 0.06, 0.249]
+// Builds a +Z-facing top-loading game console with cartridge slot, power/reset keys, lamp, and two front controller ports.
 template deckConsole(base, at) {
   shape Box "console-shell" {
     material: (base + setConsole)
@@ -1622,10 +1593,9 @@ template deckConsole(base, at) {
   }
 }
 
-// A toy pad lying flat at `at` (its foot's centre), its cable leaving its edge toward -Z (`padCableEnd`, in the pad's
-// frame): a rounded shell 0.32 m long, a d-pad on +X and two buttons on -X, so a player sitting on its +Z side facing -Z
-// holds the d-pad in the left hand, and start and select keys between them. Visual only: a body walks over it.
+// Cable exit point in a `gamePad` creation's local frame.
 let padCableEnd = [0, 0.022, -0.07]
+// Builds a detail-only gamepad prop flat on the floor at `at` with D-pad, face buttons, and Start/Select keys.
 template gamePad(base, at, label) {
   shape Box $"{label}-shell" {
     detail: true
@@ -1700,8 +1670,9 @@ let setStandHeight = 0.42
 let setTelevisionAt = [0, setStandHeight, -0.05]
 let setConsoleAt = [0, 0.08, 0.05]
 let televisionSetPicture = (setTelevisionAt + televisionPicture)
-// Each pad lies on its own port's side (consolePort: player 0 on -X), so the cables run apart.
+// Floor pad coordinates in front of a two-player `televisionSet`.
 let setPads = [[-0.45, 0.012, 1.25], [0.45, 0.012, 1.25]]
+// Builds a complete living-room television ensemble (-Z-facing stand, TV, top-loading console, and cabled gamepads).
 template televisionSet(base, players = 2) {
   lowStand(base: base, at: [0, 0, 0], height: setStandHeight)
   television(base: base, at: setTelevisionAt)
@@ -2058,11 +2029,9 @@ let pendantGlow = 2
 let pendantShadeHeight = 0.22
 function pendantGlowAt(at, drop) = (at + [0, (0 - (drop + 0.02)), 0])
 function pendantGlowArea(glow = 0.17) = (pi * glow * glow)
-// The light a downward glowing face of `luminance` nits and `area` square metres gives as a spot opening to a
-// hemisphere (angle 90deg), in lumens: such a spot's intensity is its power over 2 pi, and the face's own along its axis
-// is its luminance times its area, so the two agree straight below it and the light reads as the face it stands at.
-// Rounded to whole lumens, since a state cell carrying it is an integer.
+// Converts a downward-facing luminous disc (`luminance` nits, `area` m^2) into hemisphere spot lumens (rounded to integer).
 function glowSpotPower(luminance, area) = round(2 * pi * luminance * area)
+// Builds a ceiling-mounted pendant lamp (detail-only rose, cord, shade, and glowing diffuser disc) hanging `drop` metres at `at`.
 template pendantLamp(base, at, drop, shade = 0.2, glow = 0.17) {
   let cord = ((drop - pendantShadeHeight) - 0.03)
   shape Cylinder "pendant-rose" {
@@ -2140,13 +2109,9 @@ template hangingBulb(
   }
 }
 
-// A doorway where a walkway meets a balcony's edge (the kit's palette): two teal posts `width` apart in X with brass
-// caps and a brass inlay down each face, a lintel over the opening with a shallow arched soffit, and a brass threshold
-// plate across the floor, all standing on y 0 and facing ±Z. Posts and lintel collide; the inlays, caps and the plate's
-// bevel are drawn only. `height` is the opening's clear height under the lintel's crown, and `trim` scales the brass
-// (the inlays, caps and plate) and the lintel's rounding with a doorway drawn smaller than a person's.
-// The radius of an arch spanning `width` that rises `rise` at its middle.
+// Computes the circular arch radius for an opening of `width` rising `rise` at its centre.
 function doorArchRadius(width, rise) = ((((width / 2) * (width / 2)) + (rise * rise)) / (2 * rise))
+// Builds a solid ±Z-facing doorway (`width` x `height` opening) with chamfered posts, brass inlays/threshold, and arched lintel.
 template edgeDoorway(base, width = 1.6, height = 2.7, post = 0.22, lintel = 0.32, depth = 0.3, trim = 1) {
   shape Box "door-lintel" {
     material: (base + kitTeal)
@@ -2192,16 +2157,12 @@ template edgeDoorway(base, width = 1.6, height = 2.7, post = 0.22, lintel = 0.32
   }
 }
 
-// A doorway only a small enough body passes: edgeDoorway's frame round an opening just large enough for a body whose
-// collider is `radius` metres round and `tall` metres high at its full size, once it stands at `admits` of that size or
-// less, with `room` to spare each way. A body any larger meets the frame or the wall round it and stays outside, so a
-// door sized at a size field's small end (a mouse door) is a passage being small opens. The frame, posts and lintel
-// scale with the opening; the wall the doorway stands in is the caller's, leaving the opening `sizedDoorwayWidth` across
-// and `sizedDoorwayHeight` high, framed `sizedDoorwayPost` either side and `sizedDoorwayLintel` above.
+// Computes clear opening width, clear height, post width, and lintel height for a scale-gated `sizedDoorway`.
 function sizedDoorwayWidth(radius, admits, room = 1.4) = (2 * radius * admits * room)
 function sizedDoorwayHeight(tall, admits, room = 1.4) = (tall * admits * room)
 function sizedDoorwayPost(tall, admits) = (0.11 * tall * admits)
 function sizedDoorwayLintel(tall, admits) = (0.15 * tall * admits)
+// Builds a scaled `edgeDoorway` whose opening admits bodies at or below `admits` scale (`radius`, `tall`, `room` margin).
 template sizedDoorway(base, radius, tall, admits, room = 1.4, depth = 0.08) {
   edgeDoorway(
     base: base,

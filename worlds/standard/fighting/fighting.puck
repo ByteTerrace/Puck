@@ -1,30 +1,10 @@
-// The fighting kit's rules: what a blow does when it meets a fighter, how a guard is graded against it, and how a grab
-// becomes a throw. A module library: it hands its importers the `fighting` template, which a world calls once beside its
-// fighters, whose forms list moves.puck's moves (`fighterForm`); it declares the fighting channels, the fighter's
-// registers and the tuning below, each of which a world overrides by id, as it overrides any rule here by name.
+// Melee/prop fighting rules library (`fighting`): resolves strike meetings into evaded, parried, blocked, or full hits
+// (damage, directional knockback, and timed hitstop), plus grab/carry/throw handling via `carryBody` and `releaseCarried`.
 //
+// Usage:
 //   import "../standard/fighting/fighting"
-//   fighting()                                                  // the light and heavy strikes
+//   fighting()
 //   fighting(blows: concat(fightingBlows(), [fightingBlow(name: "thrown", damage: 12, push: 6, stopsStriker: false)]))
-//
-// A blow is any strike that wounds (`fightingBlow`): a kit's strike (moves.puck's light and heavy) or a rigid body's
-// flight (../kits.puck's `pieceKit` with a `strike`, a prop thrown or knocked flying, whose thrower is the meeting's
-// striker). Every rule reads the strike stage's meetings (`forEach: strikes()`, the engine's), before any rule writes, so
-// two fighters striking each other on one tick trade. For each meeting of a blow:
-//
-//   evaded   the struck fighter is in its evade's first moments (`fightEvading`): nothing lands
-//   parried  its guard is held and was pressed no earlier than `fightParryTicks` before the contact, graded from the two
-//            times the engine keeps, the meeting's (strike(each, tick|time)) and the guard press's
-//            (fired(<fighter>, guard, tick|time)), both inside their ticks: a striker in reach is held in hitstop instead
-//   blocked  its guard is held but was pressed earlier than that: chip damage and a short push
-//   hit      no guard: the blow's damage and the striker's `fightBonus`, a push along the striker's facing (away from it
-//            whichever way the struck fighter faces), and hitstop, the body's own clock (`bodies.localTimeRate:
-//            fightTime`) held at `fightHitstopRate` for the blow's ticks, on the struck fighter and on a striker in reach
-//
-// The grade, the guard's lead in ticks and the contact's tick are kept on the struck fighter (`fightGrade`,
-// `fightGradeLead`, `fightGradeTick`). A grab's meeting picks up the fighter or prop it meets (`carryBody`), and the
-// holder's throw releases and launches it in one operation (`releaseCarried`); what a fighter holds is the carry itself
-// (`carry(each, carrying)`), never a register.
 
 import "moves"
 

@@ -8,6 +8,7 @@
         <PackageTags>determinism;negamax;search;simulation;state</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.State</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

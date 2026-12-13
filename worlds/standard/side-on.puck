@@ -1,8 +1,5 @@
-// The side-on seat, a library: a seat whose body is seen from the side and moves along one lane, as a platformer or a
-// side-scrolling exploration game plays. It hands its importers templates and functions and emits no document.
-//
-// A world seats its player through the player module with the chase camera left out, and expands the side-on camera
-// and inputs in its place:
+// Side-scrolling (2.5D platformer) camera, planar constraint, and controls (library module).
+// Use with `player(avatar: ..., chase: false)` so movement runs along world X (Y up, perspective camera at +Z looking -Z):
 //
 //   import "../standard/player/player"
 //   import "../standard/side-on"
@@ -10,28 +7,13 @@
 //   sideOnInputs()
 //   sideOnCamera(distance: 14, bounds: { x0: 0, x1: 120, y0: 0, y1: 40 })
 //   bindingOverlays [sideOnControls()]
-//
-// The lane runs along world X with Y up, and the camera stands on +Z looking down -Z, so +X is the picture's right. The
-// move pair is camera-framed (../inputs.puck), so the controls bind only `strafe`: a push right runs the body along +X,
-// and nothing drives it across the lane. A world's own platforming (a form's jump, wall slide and glide) is its
-// avatar's action list (player/actions.puck).
-//
-// Nothing drives a body across the lane, and `sideOnPlane` makes it so that nothing can carry it there either: a form
-// whose `motion` holds it (`motion: { plane: sideOnPlane() }`) moves only in the lane's plane, whatever pushes it.
-//
-// The camera is a perspective one, so scenery at other depths than the lane's moves against it as the camera travels:
-// what stands `d` metres behind the lane crosses the picture at `distance / (distance + d)` of the lane's pace, and
-// what stands in front of it faster. A wider `fieldOfView` from nearer strengthens that; a narrow one from far flattens
-// it.
 
 import "player-rows"
 
-// The lane's plane as a form's motion plane: every point whose depth is `plane`, the world Z the lane stands at (the
-// camera's `plane`).
+// Constrains a form's motion (`motion: { plane: sideOnPlane() }`) to world Z = `plane`.
 function sideOnPlane(plane = 0) = { normal [0, 0, 1], offset: plane }
 
-// The channels a side-on seat adds to the standard's (../inputs.puck): `up` and `down`, held, which a world's rules
-// and actions read beside `jump` and `interact` (a look up, a drop through a platform, a door).
+// Declares `up` and `down` binary input channels used by side-on games and platformers.
 template sideOnInputs() {
   channels [
     { name: "up", shape: Binary, composition: true }
@@ -39,17 +21,7 @@ template sideOnInputs() {
   ]
 }
 
-// The side-on camera: the seat's rig, a fixed view (it reaches no orbit op, so no look input turns it) that frames a
-// focus the rules keep for each player.
-//
-// The focus stands `height` metres above the body's feet and leads it by `lead` metres the way it was last pushed, the
-// lead swinging round at `leadSpeed` metres a second when the push reverses, so the picture opens ahead of a run
-// without snapping. `bounds` ({ x0, x1, y0, y1 }, metres in the lane) keeps the focus inside a rectangle, so the
-// picture stops at the edge of the place instead of showing what lies past it; null leaves it free. The focus eases
-// between ticks on its own response rows: `frequency` and `damping` along the lane, `rise` and `riseDamping` up and
-// down, which a softer value lets a jump play out inside the picture. The eye stands `distance` metres in front of
-// the lane `plane` (the lane's world Z), looking square onto it with a `fieldOfView` radians tall. `rateHz` is the
-// world's `simulation.rateHz`, which the lead's swing is stepped by.
+// Declares a bounded, smooth look-ahead side-scrolling camera rig looking square onto the X-Y lane at Z = `plane`.
 template sideOnCamera(
   rig = "side-on-camera",
   distance = 14,
@@ -121,9 +93,7 @@ template sideOnCamera(
   }
 }
 
-// The side-on seat's controls, a binding overlay row: the resting page of the default group. A and D, the d-pad and
-// the left stick run the body along the lane; W and S, the d-pad and the stick hold `up` and `down`; Space or the
-// pad's South jumps; E or the pad's North is the context button. `actions` are the entries a world's own game adds.
+// Builds the `side-on` binding overlay (left/right movement, `up`/`down`, jump/glide, and `interact`) plus custom `actions`.
 function sideOnControls(actions = []) = {
   id: "side-on"
   document {

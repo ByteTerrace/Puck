@@ -368,6 +368,9 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(value: $"[memory.guard] exit: {guard.Verify()} quarantined native blocks unwritten since their free");
         Console.Error.WriteLine(value: "[memory.guard] native allocations are guarded: double frees, overruns and writes after free end the run");
     }
+    // Before anything builds a state arena: its native columns, journal and scratch are charged to one account row. The
+    // owner is play storage that cannot give way, so an arena's growth inside a write is counted and never refused.
+    Puck.State.ArenaMemory.Account = Puck.Hosting.Jobs.MemoryAccount.Shared.CreateOwner(name: "state-arenas");
     var connectTarget = parseResult.GetValue(option: connectOption);
     var authorityNamespace = parseResult.GetValue(option: authorityNamespaceOption);
 

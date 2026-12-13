@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Confinement;
 
 namespace Puck.Storage;
@@ -8,7 +9,24 @@ namespace Puck.Storage;
 internal sealed class DirectoryObjectBlobStoreBackend : IObjectBlobStoreBackend {
     private const string LockName = ".puck-lock";
 
+    // How long a storage call waits for another process's hold on the directory lock: a wait budget awaiting measurement
+    // of the longest conditional write a holder makes.
     private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(seconds: 5);
+    private static readonly WaitReason LockReason = new(Subsystem: "storage", WaitsFor: "another holder's directory lock");
+
+    // Takes the directory's lock through the wait door: a lock another process may hold, polled until LockWait passes.
+    // A storage call is a synchronous door (it completes or throws), so the deadline is synchronous; cancellation is read
+    // before each try.
+    private static FileStream Lock(ConfinedDirectory directory, CancellationToken cancellationToken) =>
+        (HostWaits.Lock(
+            deadline: WaitDeadline.Synchronous(budget: LockWait),
+            open: () => {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                return directory.TryAcquireLock(name: LockName);
+            },
+            reason: in LockReason
+        ) ?? throw new IOException(message: $"'{LockName}' stayed locked by another holder for {LockWait.TotalSeconds:0.#} s."));
 
     /// <summary>Gets the one backend every directory target shares; it holds no state.</summary>
     internal static DirectoryObjectBlobStoreBackend Instance { get; } = new();
@@ -43,7 +61,7 @@ internal sealed class DirectoryObjectBlobStoreBackend : IObjectBlobStoreBackend 
         var (parent, name) = Resolve(local, address);
         using var directory = ConfinedDirectory.Open(parent, create: false);
         if (directory is null) { return ValueTask.FromResult(false); }
-        using var gate = directory.AcquireLock(LockName, LockWait, cancellationToken);
+        using var gate = Lock(cancellationToken: cancellationToken, directory: directory);
         return ValueTask.FromResult(directory.DeleteFile(name));
     }
     private static void Walk(ConfinedDirectory directory, string path, string prefix, List<string> keys, ref int remaining,
@@ -144,7 +162,7 @@ internal sealed class DirectoryObjectBlobStoreBackend : IObjectBlobStoreBackend 
         );
 
         if (directory is null) { return ValueTask.FromResult<ObjectBlobContent?>(result: null); }
-        using var gate = directory.AcquireLock(cancellationToken: cancellationToken, name: LockName, timeout: LockWait);
+        using var gate = Lock(cancellationToken: cancellationToken, directory: directory);
 
         return ValueTask.FromResult(result: Read(
             directory,
@@ -185,7 +203,7 @@ internal sealed class DirectoryObjectBlobStoreBackend : IObjectBlobStoreBackend 
             parent,
             create: true
         )!;
-        using var gate = directory.AcquireLock(cancellationToken: cancellationToken, name: LockName, timeout: LockWait);
+        using var gate = Lock(cancellationToken: cancellationToken, directory: directory);
         var current = Read(
             directory,
             name,

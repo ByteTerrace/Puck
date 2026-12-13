@@ -29,6 +29,13 @@ namespace Puck.Abstractions.Waiting;
 /// and the next control phase.
 /// </para>
 /// <para>
+/// A native wait whose own call takes a timeout (a Win32 handle wait, a GPU fence's or a swap chain's present wait) passes
+/// the door as slices (<see cref="IWaitSlices"/>): the door hands each slice no more than the wait's deadline leaves. A
+/// wait for a device to finish work submitted to it (<see cref="OnDevice{TSlices}"/>) is, like a delegated wait, neither
+/// clipped nor charged, and the door counts the time it blocked apart (<see cref="DeviceBlocked"/>), so a host reading
+/// its frame tells work from waiting on the device.
+/// </para>
+/// <para>
 /// The door keeps each thread's standing deadline wait and the latest expired ones (<see cref="Standing"/>,
 /// <see cref="Expired"/>). A wait whose object is already complete returns before any of that and allocates nothing.
 /// Waits read the host's monotonic clock (<see cref="Stopwatch"/>); none of this is simulation state.
@@ -36,6 +43,10 @@ namespace Puck.Abstractions.Waiting;
 /// </summary>
 public static class HostWaits {
     private const int ExpiredCapacity = 16;
+    // A device wait at least this long records where it blocked (TakeLongestDeviceWait): rare, so the stack walk it costs
+    // lands only on a stall. The frames kept are the nearest outside this assembly, innermost first.
+    private const int DeviceSiteFrames = 4;
+    private static readonly long DeviceSiteTicks = (Stopwatch.Frequency / 50L);
 
     private static readonly Lock RegistryGate = new();
     private static readonly Lock ExpiredGate = new();
@@ -55,6 +66,11 @@ public static class HostWaits {
     /// platform's high-resolution timer's own granularity. A service that asks for less is run again no sooner, so a
     /// serviced wait sleeps between runs and never spins.</summary>
     public static readonly TimeSpan LeastServiceDelay = TimeSpan.FromMilliseconds(value: 0.5);
+    /// <summary>The longest a serviced wait on slices (<see cref="PaceOn{TSlices}"/>) blocks on them before it reads the
+    /// thread's wake: one millisecond. A slice ends the moment what it waits on completes, so the latency is only that of a
+    /// service woken meanwhile. A default awaiting measurement: a longer slice wakes the pump less often while it waits
+    /// for the display, a shorter one takes a completed fence's work up sooner.</summary>
+    public static readonly TimeSpan SlicedWakeLatency = TimeSpan.FromMilliseconds(value: 1.0);
 
     /// <summary>Gets the pump allowance the calling thread has left, or <see langword="null"/> when it is not the
     /// registered pump.</summary>
@@ -199,6 +215,164 @@ public static class HostWaits {
 
         return Run(deadline: deadline, reason: in reason, wait: ref wait);
     }
+    /// <summary>Waits for <paramref name="slices"/> to end, a slice at a time: a native wait whose own call takes a
+    /// timeout (<see cref="IWaitSlices"/>). It is held as every deadline wait is: on the pump thread a slice deadline is
+    /// clipped to the iteration's allowance and the time it blocked is charged to it.</summary>
+    /// <typeparam name="TSlices">The native wait's slices.</typeparam>
+    /// <param name="slices">The wait; what it keeps (a native result) is written back to it, whichever way the wait
+    /// ended.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="deadline">When the wait gives up.</param>
+    /// <returns>Whether the wait ended before the deadline.</returns>
+    public static WaitOutcome Wait<TSlices>(ref TSlices slices, in WaitReason reason, WaitDeadline deadline) where TSlices : struct, IWaitSlices {
+        var wait = new SlicesWait<TSlices>(slices: slices);
+
+        try {
+            return Run(deadline: deadline, reason: in reason, wait: ref wait);
+        } finally {
+            slices = wait.Slices;
+        }
+    }
+    /// <summary>Waits for a device to finish work submitted to it, a slice at a time (<see cref="IWaitSlices"/>): a GPU
+    /// fence's wait. A device runs the work its waiters submitted, so, like <see cref="OnDelegatedWork"/>, the wait is for
+    /// the waiter's own work on another processor rather than another subsystem's progress: on the pump thread it is
+    /// neither clipped to the iteration's allowance nor charged to it, and only the device, never the time the wait took,
+    /// ends it early (its slices read the device's removal). The time it blocked is counted apart on the calling thread
+    /// (<see cref="DeviceBlocked"/>, <see cref="TakeLongestDeviceWait"/>), so a reading of the thread's frame tells the work
+    /// it did from the time it waited for the device.</summary>
+    /// <typeparam name="TSlices">The device wait's slices.</typeparam>
+    /// <param name="slices">The wait; what it keeps (a native result) is written back to it, whichever way the wait
+    /// ended.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="deadline">When the wait gives up: a stall report's interval, or a teardown's deadline.</param>
+    /// <returns>Whether the wait ended before the deadline.</returns>
+    public static WaitOutcome OnDevice<TSlices>(ref TSlices slices, in WaitReason reason, WaitDeadline deadline) where TSlices : struct, IWaitSlices {
+        var wait = new SlicesWait<TSlices>(slices: slices);
+
+        try {
+            return Run(charged: false, deadline: deadline, device: true, reason: in reason, wait: ref wait);
+        } finally {
+            slices = wait.Slices;
+        }
+    }
+    /// <summary>Waits for <paramref name="signal"/> to be set however long it takes: the end of work its waiter cannot
+    /// abandon, such as an item a worker thread runs for the caller, which only the worker's completion or its fault
+    /// ends. The wait passes the door in synchronous rounds (<see cref="WaitDeadline.Synchronous()"/>: charged, never
+    /// clipped), so it stands in <c>world.wait</c> under its reason; each round it outlasts is recorded as expired and
+    /// named on <paramref name="source"/>'s diagnostics, and the wait goes on.</summary>
+    /// <param name="signal">The event the work sets when it settles.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(ManualResetEventSlim signal, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: signal);
+
+        var wait = new SignalWait(signal: signal);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Waits for <paramref name="task"/> to finish however long it takes, as
+    /// <see cref="Settle(ManualResetEventSlim, in WaitReason, string)"/> does: a faulted or canceled task counts as
+    /// finished, and the caller reads its result or exception afterwards.</summary>
+    /// <param name="task">The task.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(Task task, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: task);
+
+        var wait = new TaskWait(task: task);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Waits for <paramref name="task"/> to finish however long it takes, as
+    /// <see cref="Settle(Task, in WaitReason, string)"/> does, and answers its result, rethrowing its failure as
+    /// <see cref="System.Runtime.CompilerServices.TaskAwaiter{TResult}.GetResult"/> does: a synchronous caller of its own
+    /// work on the pool, which nothing can abandon once it runs.</summary>
+    /// <typeparam name="T">The task's result.</typeparam>
+    /// <param name="task">The task.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    /// <returns>The task's result.</returns>
+    public static T SettleResult<T>(Task<T> task, in WaitReason reason, string source) {
+        Settle(reason: in reason, source: source, task: task);
+
+        return task.GetAwaiter().GetResult();
+    }
+    /// <summary>Waits for <paramref name="handle"/> to signal however long it takes, as
+    /// <see cref="Settle(ManualResetEventSlim, in WaitReason, string)"/> does. A signal taken is consumed, as
+    /// <see cref="WaitHandle.WaitOne()"/> consumes it.</summary>
+    /// <param name="handle">The handle the work signals when it settles.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(WaitHandle handle, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: handle);
+
+        var wait = new HandleWait(handle: handle);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Waits for <paramref name="thread"/> to exit however long it takes, as
+    /// <see cref="Settle(ManualResetEventSlim, in WaitReason, string)"/> does: the join of a thread already told to stop,
+    /// which only its exit ends.</summary>
+    /// <param name="thread">The started thread.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="source">The diagnostics source a stalled round is named on.</param>
+    public static void Settle(Thread thread, in WaitReason reason, string source) {
+        ArgumentNullException.ThrowIfNull(argument: thread);
+
+        var wait = new JoinWait(thread: thread);
+
+        Settle(reason: in reason, source: source, wait: ref wait);
+    }
+    /// <summary>Takes a lock another holder (another process) may have, polling <paramref name="open"/>, which answers
+    /// <see langword="null"/> while another holder has it, with a backoff that doubles from one millisecond to fifty, until
+    /// it answers a held lock or <paramref name="deadline"/> passes. An exception <paramref name="open"/> throws (a lock
+    /// file that cannot be opened, a canceled caller) ends the wait at once.</summary>
+    /// <param name="open">Tries the lock without waiting.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="deadline">When the wait gives up.</param>
+    /// <returns>The held lock, which the caller disposes to release; or <see langword="null"/> when the deadline passed
+    /// first.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="open"/> is <see langword="null"/>.</exception>
+    public static FileStream? Lock(Func<FileStream?> open, in WaitReason reason, WaitDeadline deadline) {
+        ArgumentNullException.ThrowIfNull(argument: open);
+
+        var wait = new LockWait(open: open);
+
+        return ((Run(deadline: deadline, reason: in reason, wait: ref wait) == WaitOutcome.Completed) ? wait.Held : null);
+    }
+    /// <summary>Sleeps until <paramref name="deadline"/>: a poll's backoff, for a condition nothing signals (a lost
+    /// device's adapter returning), which the thread tests again afterwards. It is held as a deadline wait is (it stands
+    /// while it sleeps; on the pump thread a slice deadline is clipped to the iteration's allowance and the sleep is
+    /// charged to it), but its deadline passing is its purpose, so it records no expiry.</summary>
+    /// <param name="reason">What the thread backs off from.</param>
+    /// <param name="deadline">When the sleep ends.</param>
+    public static void Backoff(in WaitReason reason, WaitDeadline deadline) {
+        var wait = new SleepWait();
+
+        // The sleep never completes, so its one answer is its deadline passing: what a backoff waits for.
+        if (Run(deadline: deadline, reason: in reason, recordsExpiry: false, wait: ref wait) != WaitOutcome.DeadlinePassed) {
+            throw new InvalidOperationException(message: $"A backoff's sleep ({reason}) completed before its deadline.");
+        }
+    }
+    /// <summary>Gets the calling thread's total time blocked in device waits (<see cref="OnDevice{TSlices}"/>) so far, in
+    /// <see cref="Stopwatch"/> timestamp ticks. Per thread: a reader takes two readings on the thread whose waits it
+    /// attributes and differences them.</summary>
+    public static long DeviceBlocked => (CurrentSlot?.DeviceBlockedTicks ?? 0L);
+    /// <summary>Takes the calling thread's longest device wait (<see cref="OnDevice{TSlices}"/>) of at least 20 ms since the
+    /// last take, and the methods it blocked under (the nearest frames outside the door's own assembly, innermost first),
+    /// then forgets it.</summary>
+    /// <returns>The wait in <see cref="Stopwatch"/> timestamp ticks and its site, or zero and <see langword="null"/> when no
+    /// device wait reached 20 ms.</returns>
+    public static (long Ticks, string? Site) TakeLongestDeviceWait() {
+        if (CurrentSlot is not { } slot) {
+            return (0L, null);
+        }
+
+        var taken = (slot.LongestDeviceTicks, slot.LongestDeviceSite);
+
+        (slot.LongestDeviceTicks, slot.LongestDeviceSite) = (0L, null);
+        return taken;
+    }
     /// <summary>Sleeps until <paramref name="time"/> reads <paramref name="deadlineTimestamp"/>: the pacer's own wait, on
     /// the host loop's clock. It sleeps on the precision waiter for the whole remainder, or a millisecond at a time where
     /// the host offers none, and re-reads the clock after each sleep, so one that wakes early sleeps again and one that
@@ -308,6 +482,83 @@ public static class HostWaits {
             return handle.WaitOne(timeout: TimeSpan.FromSeconds(value: (Math.Max(val1: 0L, val2: left) / ((double)frequency))));
         }
         return Serviced(deadlineTimestamp: deadlineTimestamp, handle: handle, precisionWaiter: null, ready: null, served: served, serviceDeadlineTimestamp: Math.Min(val1: serviceDeadlineTimestamp, val2: deadlineTimestamp), time: time);
+    }
+    /// <summary>Waits for <paramref name="slices"/> to end, for at most <paramref name="budget"/>, servicing the calling
+    /// thread's registered work (<see cref="Serve"/>) meanwhile: the pacer's wait on a swap chain's present queue where the
+    /// queue offers no handle to sleep on beside the thread's wake (Vulkan's present wait). As
+    /// <see cref="PaceOn(WaitHandle, long, long, TimeProvider)"/> does, it runs the services as the wait begins and again
+    /// whenever the thread's wake is set or the time a service asked for comes, only within <paramref name="serviceFor"/>,
+    /// and polls the wait before each run. Between runs it blocks on the wait itself, at most
+    /// <see cref="SlicedWakeLatency"/> at a time, and reads the wake after each slice, so the wait ends the moment what it
+    /// waits on completes and a service woken meanwhile runs within that latency. Past the service time it blocks on the
+    /// wait alone, one slice for what the budget has left; with nothing registered, or no service time, the wait is one
+    /// slice of the whole budget. It is not charged to the pump allowance: the budget bounds it.</summary>
+    /// <typeparam name="TSlices">The present wait's slices.</typeparam>
+    /// <param name="slices">The wait; what it keeps (a native result) is written back to it.</param>
+    /// <param name="budget">The longest the wait lasts.</param>
+    /// <param name="serviceFor">The time, from the call, within which the wait may run the calling thread's registered
+    /// work: when the host expects the swap chain to accept its next frame. Zero or less runs none.</param>
+    /// <param name="time">The host loop's clock.</param>
+    /// <returns><see langword="true"/> when the wait ended within the budget.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="time"/> is <see langword="null"/>.</exception>
+    public static bool PaceOn<TSlices>(ref TSlices slices, TimeSpan budget, TimeSpan serviceFor, TimeProvider time) where TSlices : struct, IWaitSlices {
+        ArgumentNullException.ThrowIfNull(argument: time);
+
+        var served = CurrentSlot?.Served;
+
+        if ((served is null) || (served.Count == 0) || (serviceFor <= TimeSpan.Zero)) {
+            return slices.WaitSlice(slice: ((budget > TimeSpan.Zero) ? budget : TimeSpan.Zero));
+        }
+
+        var frequency = (double)time.TimestampFrequency;
+        var start = time.GetTimestamp();
+        var deadlineTimestamp = start.AddSaturating(right: (long)(budget.TotalSeconds * frequency));
+        var serviceEnd = Math.Min(val1: start.AddSaturating(right: (long)(serviceFor.TotalSeconds * frequency)), val2: deadlineTimestamp);
+        // The Stopwatch timestamp a service asked to run again by, and whether the services are due: at once as the wait
+        // begins, since only a run tells when a service next wants one.
+        var due = long.MaxValue;
+        var serve = true;
+
+        while (true) {
+            var now = time.GetTimestamp();
+            var remaining = (deadlineTimestamp - now);
+
+            if (remaining <= 0L) {
+                return slices.WaitSlice(slice: TimeSpan.Zero);
+            }
+            // Past the service time the wait is the slices' alone.
+            if (now >= serviceEnd) {
+                return slices.WaitSlice(slice: TimeSpan.FromSeconds(value: (remaining / frequency)));
+            }
+            if (serve) {
+                if (slices.WaitSlice(slice: TimeSpan.Zero)) { return true; }
+                due = served.Run(deadlineTimestamp: serviceEnd, signaled: out _, time: time, until: null);
+                serve = false;
+
+                continue;
+            }
+
+            var sleep = TimeSpan.FromSeconds(value: (Math.Min(val1: remaining, val2: (serviceEnd - now)) / frequency));
+
+            if (sleep > SlicedWakeLatency) {
+                sleep = SlicedWakeLatency;
+            }
+            if (due != long.MaxValue) {
+                var until = Stopwatch.GetElapsedTime(startingTimestamp: Stopwatch.GetTimestamp(), endingTimestamp: due);
+
+                if (until <= TimeSpan.Zero) {
+                    serve = true;
+
+                    continue;
+                }
+                if (until < sleep) {
+                    sleep = until;
+                }
+            }
+            if (slices.WaitSlice(slice: sleep)) { return true; }
+
+            serve = (served.Wake.WaitOne(millisecondsTimeout: 0) || ((due != long.MaxValue) && (Stopwatch.GetTimestamp() >= due)));
+        }
     }
     /// <summary>Gets the time, in <see cref="Stopwatch"/> ticks, the calling thread has spent running its registered
     /// services inside its serviced waits (<see cref="Pace"/>, <see cref="PaceOn"/>),
@@ -564,8 +815,9 @@ public static class HostWaits {
         return (CurrentSlot = slot);
     }
     // A charged wait on the pump thread is clipped to the iteration's allowance (unless synchronous) and spends it; an
-    // uncharged one (OnDelegatedWork) does neither.
-    private static WaitOutcome Run<TWait>(ref TWait wait, in WaitReason reason, WaitDeadline deadline, bool charged = true) where TWait : struct, IBlockingWait {
+    // uncharged one (OnDelegatedWork, OnDevice) does neither. A device wait's blocked time is counted apart
+    // (DeviceBlocked). A wait whose deadline passing is its purpose (Backoff) records no expiry.
+    private static WaitOutcome Run<TWait>(ref TWait wait, in WaitReason reason, WaitDeadline deadline, bool charged = true, bool device = false, bool recordsExpiry = true) where TWait : struct, IBlockingWait {
         if (wait.TryNow()) {
             return WaitOutcome.Completed;
         }
@@ -610,12 +862,18 @@ public static class HostWaits {
             lock (slot.Gate) {
                 slot.Standing = false;
             }
+
+            var blocked = (Stopwatch.GetTimestamp() - start);
+
             if (charged && slot.IsPump) {
-                slot.AllowanceTicks = Math.Max(val1: 0L, val2: (slot.AllowanceTicks - (Stopwatch.GetTimestamp() - start)));
+                slot.AllowanceTicks = Math.Max(val1: 0L, val2: (slot.AllowanceTicks - blocked));
+            }
+            if (device) {
+                NoteDeviceWait(slot: slot, ticks: blocked);
             }
         }
 
-        if (outcome == WaitOutcome.DeadlinePassed) {
+        if (recordsExpiry && (outcome == WaitOutcome.DeadlinePassed)) {
             lock (ExpiredGate) {
                 ExpiredRing[ExpiredNext] = record;
                 ExpiredNext = ((ExpiredNext + 1) % ExpiredCapacity);
@@ -631,6 +889,42 @@ public static class HostWaits {
 
         return ((milliseconds >= (int.MaxValue - 1)) ? (int.MaxValue - 1) : Math.Max(val1: 1, val2: (int)milliseconds));
     }
+    // Waits in synchronous rounds until the wait completes, naming each round it outlasts.
+    private static void Settle<TWait>(ref TWait wait, in WaitReason reason, string source) where TWait : struct, IBlockingWait {
+        ArgumentNullException.ThrowIfNull(argument: source);
+
+        var began = Stopwatch.GetTimestamp();
+
+        while (Run(deadline: WaitDeadline.Synchronous(), reason: in reason, wait: ref wait) == WaitOutcome.DeadlinePassed) {
+            EngineDiagnostics.For(source: source)?.WriteLine(value: $"[{reason.Subsystem}: a wait has stood {Stopwatch.GetElapsedTime(startingTimestamp: began).TotalSeconds:0} s for {reason.WaitsFor}; its work cannot be abandoned, so the wait goes on]");
+        }
+    }
+    // Adds a device wait's blocked time to its thread's count, and keeps where the longest of at least DeviceSiteTicks
+    // since the last take blocked. Only the slot's own thread reads or writes these.
+    private static void NoteDeviceWait(ThreadSlot slot, long ticks) {
+        slot.DeviceBlockedTicks += ticks;
+        if ((ticks >= DeviceSiteTicks) && (ticks > slot.LongestDeviceTicks)) {
+            (slot.LongestDeviceTicks, slot.LongestDeviceSite) = (ticks, SiteOutsideTheDoor(limit: DeviceSiteFrames));
+        }
+    }
+    // The nearest methods on the calling thread's stack outside the door's own assembly (where the waits' wrappers, the
+    // fence and the door itself live), innermost first, joined by " < ".
+    private static string SiteOutsideTheDoor(int limit) {
+        try {
+            var door = typeof(HostWaits).Assembly;
+            var names = new List<string>(capacity: limit);
+
+            foreach (var frame in new StackTrace(fNeedFileInfo: false).GetFrames()) {
+                if ((frame.GetMethod() is not { DeclaringType: { } type } method) || (type.Assembly == door)) { continue; }
+                names.Add(item: $"{type.Name}.{method.Name}");
+                if (names.Count == limit) { break; }
+            }
+            return string.Join(separator: " < ", values: names);
+        } catch (Exception) {
+            // Missing stack metadata must never interrupt a wait's accounting.
+            return "unavailable";
+        }
+    }
 
     private sealed class ThreadSlot(Thread owner) {
         public readonly Lock Gate = new();
@@ -638,7 +932,10 @@ public static class HostWaits {
 
         public long AllowanceTicks;
         public WaitConsumer? Consumer;
+        public long DeviceBlockedTicks;
         public bool IsPump;
+        public long LongestDeviceTicks;
+        public string? LongestDeviceSite;
         public WaitRecord Record;
         public ServedThread? Served;
         public bool Standing;
@@ -777,5 +1074,37 @@ public static class HostWaits {
     private readonly struct JoinWait(Thread thread) : IBlockingWait {
         public bool TryNow() => thread.Join(millisecondsTimeout: 0);
         public bool Block(int milliseconds) => thread.Join(millisecondsTimeout: milliseconds);
+    }
+    // Holds the caller's slices by value for the wait; the caller copies them back, so what they keep reaches it.
+    private struct SlicesWait<TSlices>(TSlices slices) : IBlockingWait where TSlices : struct, IWaitSlices {
+        public TSlices Slices = slices;
+
+        public bool TryNow() => Slices.WaitSlice(slice: TimeSpan.Zero);
+        public bool Block(int milliseconds) => Slices.WaitSlice(slice: TimeSpan.FromMilliseconds(value: milliseconds));
+    }
+    // Polls a lock opener, sleeping a backoff that doubles from a millisecond to fifty (never past the time the door
+    // allows) between tries.
+    private struct LockWait(Func<FileStream?> open) : IBlockingWait {
+        private const int MostDelayMilliseconds = 50;
+
+        private int m_delay = 1;
+
+        public FileStream? Held;
+
+        public bool TryNow() => ((Held = open()) is not null);
+        public bool Block(int milliseconds) {
+            Thread.Sleep(millisecondsTimeout: Math.Min(val1: milliseconds, val2: m_delay));
+            m_delay = Math.Min(val1: (m_delay * 2), val2: MostDelayMilliseconds);
+
+            return TryNow();
+        }
+    }
+    private readonly struct SleepWait : IBlockingWait {
+        public bool TryNow() => false;
+        public bool Block(int milliseconds) {
+            Thread.Sleep(millisecondsTimeout: milliseconds);
+
+            return false;
+        }
     }
 }

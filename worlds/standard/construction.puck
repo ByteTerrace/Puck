@@ -1,25 +1,7 @@
-// Construction: the modules a body attaches in play, the plates they attach to, and the brushes it digs with. A library:
-// it hands its importers lets, functions and templates and emits no document. The tool a seat builds with is
-// contexts/construction.puck's.
+// In-world construction kit: modular snap sockets (`socket`, `mountLattice`), build plates (`buildPlate`), and diggable
+// terrain volumes (`diggable`) that commit through the world's undoable mutation path (`world.undo`).
 //
-// The mechanism is the engine's, and every choice is authored here:
-//
-//   a socket    `socket(...)`: a frame on a creation where another attaches. `kind` is the kind the socket plugs in as,
-//               which makes the creation a module a seat can hold; `accepts` the kinds it takes; `turns` the headings
-//               a module may face round its up axis; `cells` a lattice of mounting points (`mountLattice(...)`); and `clear`
-//               whether a module that would close onto a body is refused. The engine's defaults take nothing, turn
-//               once, mount at one point and refuse no body.
-//   a module    a creation with a plug. `build.place` sends which socket, cell, plug and turn the seat chose; the
-//               authority derives where the module stands, in fixed point, and a placement written with a `mount`
-//               facet in a document is posed the same way, so an author writes an attachment and never its pose. A
-//               socket cell holds one module.
-//   a dig       `diggable(...)`: a creation that takes strokes. `build.cut` and `build.fill` send a brush and a cell of
-//               the creation's quantum lattice; the authority appends the brush after the creation's own shapes, a
-//               subtraction or a union in the dig's material, and never past its bounds or its stroke count.
-//
-// Every edit goes through the authority's mutation path, so `world.undo` takes it back and a refused edit leaves nothing
-// to undo. A world lets its visitors build with `builderGrants(...)` on their admission row.
-//
+// Usage:
 //   import "../standard/construction"
 //   buildPlate(id: "plate", columns: 6, rows: 4, position: [0, 0, -4])
 //   blockKit()

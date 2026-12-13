@@ -1,5 +1,6 @@
 using Puck.Abstractions.Machines;
 using Puck.Abstractions.Sources;
+using Puck.Abstractions.Waiting;
 using Puck.Maths;
 
 namespace Puck.Machines;
@@ -43,7 +44,12 @@ public static class QueuedHostContractProbe {
     // What a frame write must leave in the region's header.
     private const byte HeaderSentinel = 0xA5;
 
+    // The probe's startup rendezvous budget: how long a helper thread it starts may take to begin. A default awaiting
+    // measurement on the slowest probe host.
     private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(value: 15);
+    private const string DiagnosticsSource = "Puck.Machines";
+    private static readonly WaitReason RendezvousWait = new(Subsystem: "machines", WaitsFor: "a probe's helper thread to begin");
+    private static readonly WaitReason ProbeThreadExit = new(Subsystem: "machines", WaitsFor: "a probe's helper thread to exit");
 
     private static void DriveOrderedPokeSchedule<THost>(THost host, int steps, ulong budget, in MachinePadState input, int scratchAddress)
         where THost : QueuedMachineHost, IQueuedMachineRuntime, IMachineMemoryPeek {
@@ -158,7 +164,7 @@ public static class QueuedHostContractProbe {
 
         try {
             if (
-                !started.Wait(timeout: OperationTimeout) ||
+                (HostWaits.Wait(deadline: WaitDeadline.Synchronous(budget: OperationTimeout), reason: in RendezvousWait, signal: started) != WaitOutcome.Completed) ||
                 (Volatile.Read(location: ref submitted) == 0L)
             ) {
                 return QueuedHostProbeResult.Fail(detail: $"the concurrent step producer never submitted work: {producerFault}");
@@ -179,7 +185,7 @@ public static class QueuedHostContractProbe {
             }
         } finally {
             stop.Set();
-            producer.Join();
+            HostWaits.Settle(reason: in ProbeThreadExit, source: DiagnosticsSource, thread: producer);
         }
 
         if (producerFault is not null) {
@@ -345,7 +351,7 @@ public static class QueuedHostContractProbe {
             peekThread.Start();
 
             try {
-                if (!started.Wait(timeout: OperationTimeout)) {
+                if (HostWaits.Wait(deadline: WaitDeadline.Synchronous(budget: OperationTimeout), reason: in RendezvousWait, signal: started) != WaitOutcome.Completed) {
                     return QueuedHostProbeResult.Fail(detail: "the concurrent peek worker never began reading");
                 }
                 for (var step = 0; (step < steps); ++step) {
@@ -357,7 +363,7 @@ public static class QueuedHostContractProbe {
             } finally {
                 // A step failure must release the peek worker before the host and its queue are disposed.
                 stop.Set();
-                peekThread.Join();
+                HostWaits.Settle(reason: in ProbeThreadExit, source: DiagnosticsSource, thread: peekThread);
             }
 
             if (peekFault is not null) {
@@ -432,13 +438,13 @@ public static class QueuedHostContractProbe {
             writes++;
 
             if (sequence < previous) {
-                stepping.Join();
+                HostWaits.Settle(reason: in ProbeThreadExit, source: DiagnosticsSource, thread: stepping);
 
                 return QueuedHostProbeResult.Fail(detail: $"a frame write returned sequence {sequence} after {previous}");
             }
 
             if (!HeaderIntact(region: region)) {
-                stepping.Join();
+                HostWaits.Settle(reason: in ProbeThreadExit, source: DiagnosticsSource, thread: stepping);
 
                 return QueuedHostProbeResult.Fail(detail: "a frame write changed the region's header");
             }
@@ -448,7 +454,7 @@ public static class QueuedHostContractProbe {
                 value: out var earlier
             )) {
                 if (!earlier.AsSpan().SequenceEqual(other: region)) {
-                    stepping.Join();
+                    HostWaits.Settle(reason: in ProbeThreadExit, source: DiagnosticsSource, thread: stepping);
 
                     return QueuedHostProbeResult.Fail(detail: $"two writes of frame {sequence} differ: a write tore a frame");
                 }

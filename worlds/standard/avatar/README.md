@@ -1,13 +1,6 @@
 # Avatar
 
-The avatar kit is the standard's humanoid: one head, one unsuited form, the rig rows every form reads, and the wearer a
-power suit takes, all built from one record that says what a character is. `default/` is the standard's default
-character, which the gallery and the labs seat. The kit imports nothing from a world, so any world can seat a character
-built on it; the power suits it wears are the [equipment kit](../equipment/README.md)'s.
-
-The [concept pack](../../../docs/game/art/moth-concept-pack/README.md) holds the visual target for the humanoid and its
-suits. The [humanoid lab](../../debug/labs/README.md#humanoid) is where its look, motion and camera are judged and edited
-live.
+The avatar kit is the standard's humanoid: one shared head, an unsuited form, common animation rig rows, and the power-suit wearer assembly. `default/` provides the standard `defaultCharacter` and `defaultAvatar` used by the gallery and labs. The kit imports nothing from any specific world, so any world can seat characters built on it; power suits come from the [equipment kit](../equipment/README.md).
 
 | Word | What it is |
 |---|---|

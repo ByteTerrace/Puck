@@ -97,4 +97,10 @@ public static class SdfDerivedLanes {
     /// <param name="sides">The side or point count.</param>
     /// <returns>The half-sector angle.</returns>
     public static float HalfSector(int sides) => (MathF.PI / sides);
+    /// <summary>Returns the bounding radius a polyhedron packs, <c>|vertex| + rounding</c>: every vertex is an image of
+    /// the chamber's under an isometry, and the rounding offsets the eroded solid back out.</summary>
+    /// <param name="vertex">The eroded vertex in the group's chamber.</param>
+    /// <param name="rounding">The edge-rounding radius.</param>
+    /// <returns>The bounding radius.</returns>
+    public static float PolyhedronReach(Vector3 vertex, float rounding) => (vertex.Length() + rounding);
 }

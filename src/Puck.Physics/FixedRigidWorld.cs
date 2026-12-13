@@ -22,6 +22,13 @@ namespace Puck.Physics;
 /// caller lists them. Within a manifold, the points' common mode (equal increments at every point, one impulse at their
 /// centroid) is solved exactly first, then each point in turn, in ascending slot order in the biased pass and descending
 /// order in the relax pass. The caller supplies a canonical order; nothing here reads a hash container.</para>
+/// <para><b>Islands.</b> A manifold writes only its own slots and its dynamic bodies' velocities, and a static body is
+/// only read, so manifolds that share no dynamic body never read what the other wrote. A step can therefore be solved
+/// island by island (<see cref="FixedRigidIslands"/>): <see cref="BeginStep"/> over every body and manifold, then
+/// <see cref="SolveIsland"/> once per island, each with its bodies and manifolds in the order the whole step lists them,
+/// on any thread and in any order, then <see cref="EndStep"/> with the islands' tallies added. Each island's operations
+/// are the whole step's filtered to it, in the same order, and no other island's touch its state, so every body and
+/// manifold ends bit-identical to one <see cref="Step"/>.</para>
 /// <para><b>Rounding.</b> Every mixed-scale product goes through the refusing face of the fused kernels, so a result that
 /// leaves its carrier is declined and counted (<see cref="RefusalCount"/>) rather than wrapped into an ordinary
 /// answer.</para>
@@ -101,6 +108,16 @@ public sealed class FixedRigidWorld {
     /// <param name="manifolds">The manifolds to solve, in canonical order; each names both its bodies.</param>
     /// <exception cref="ArgumentException">A manifold is missing a body.</exception>
     public void Step(ReadOnlySpan<FixedRigidBody> bodies, Span<FixedRigidManifold> manifolds) {
+        BeginStep(bodies: bodies, manifolds: manifolds);
+        EndStep(tally: SolveIsland(bodies: bodies, manifolds: manifolds));
+    }
+    /// <summary>Opens a step solved island by island: checks that every manifold names both its bodies, clears each
+    /// manifold's movement reading and resets every body's step accumulators, static bodies included. It runs on one
+    /// thread before any <see cref="SolveIsland"/>, so no island resets a body another island reads.</summary>
+    /// <param name="bodies">Every body the step integrates, in any order.</param>
+    /// <param name="manifolds">Every manifold the step solves, in any order.</param>
+    /// <exception cref="ArgumentException">A manifold is missing a body.</exception>
+    public void BeginStep(ReadOnlySpan<FixedRigidBody> bodies, Span<FixedRigidManifold> manifolds) {
         foreach (ref var manifold in manifolds) {
             if ((manifold.BodyA is null) || (manifold.BodyB is null)) {
                 throw new ArgumentException(message: "every manifold names both of its bodies.", paramName: nameof(manifolds));
@@ -112,8 +129,19 @@ public sealed class FixedRigidWorld {
         foreach (var body in bodies) {
             body.ResetStepAccumulators();
         }
-
-        Prepare(manifolds: manifolds);
+    }
+    /// <summary>Solves one island of a step <see cref="BeginStep"/> opened: the substep sequence over the island's
+    /// bodies and manifolds, then its restitution and stored friction. It reads only the world's configuration and the
+    /// island's bodies and manifolds (and the static bodies they name, which nothing writes), and writes only the
+    /// island's dynamic bodies, its manifolds and the tally it returns, so islands that share no dynamic body solve on
+    /// any threads at once.</summary>
+    /// <param name="bodies">The island's bodies, in the order the whole step lists them.</param>
+    /// <param name="manifolds">The island's manifolds, in the order the whole step lists them; none names a dynamic
+    /// body outside the island.</param>
+    /// <returns>What the island's solve counted, for <see cref="EndStep"/>.</returns>
+    public FixedRigidStepTally SolveIsland(ReadOnlySpan<FixedRigidBody> bodies, Span<FixedRigidManifold> manifolds) {
+        var refusals = 0;
+        var constraints = Prepare(manifolds: manifolds, refusals: ref refusals);
 
         for (var substep = 0; (substep < m_options.SubstepCount); ++substep) {
             foreach (var body in bodies) {
@@ -122,11 +150,12 @@ public sealed class FixedRigidWorld {
                 }
             }
 
-            WarmStart(manifolds: manifolds);
+            WarmStart(manifolds: manifolds, refusals: ref refusals);
 
             for (var iteration = 0; (iteration < m_options.SolveIterations); ++iteration) {
                 SolveOnce(
                     manifolds: manifolds,
+                    refusals: ref refusals,
                     useBias: true
                 );
             }
@@ -141,12 +170,13 @@ public sealed class FixedRigidWorld {
             for (var iteration = 0; (iteration < m_options.RelaxIterations); ++iteration) {
                 SolveOnce(
                     manifolds: manifolds,
+                    refusals: ref refusals,
                     useBias: false
                 );
             }
         }
 
-        ApplyRestitution(manifolds: manifolds);
+        ApplyRestitution(manifolds: manifolds, refusals: ref refusals);
         StoreFriction(manifolds: manifolds);
 
         var quiescent = 0;
@@ -157,12 +187,17 @@ public sealed class FixedRigidWorld {
             }
         }
 
-        LastStepQuiescentManifoldCount = quiescent;
+        return new FixedRigidStepTally(Constraints: constraints, QuiescentManifolds: quiescent, Refusals: refusals);
+    }
+    /// <summary>Closes a step solved island by island: publishes what its islands counted, their tallies added.</summary>
+    /// <param name="tally">The sum of every island's <see cref="SolveIsland"/> tally.</param>
+    public void EndStep(FixedRigidStepTally tally) {
+        LastStepConstraintCount = tally.Constraints;
+        LastStepQuiescentManifoldCount = tally.QuiescentManifolds;
+        RefusalCount += tally.Refusals;
     }
 
-    private void ApplyImpulse(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, FixedVector3 direction, long impulseRaw) {
-        var refusals = 0;
-
+    private void ApplyImpulse(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, FixedVector3 direction, long impulseRaw, ref int refusals) =>
         FixedTwoBodyKernel.ApplyImpulse(
             bodyA: manifold.BodyA!,
             anchorA: slot.AnchorA,
@@ -173,11 +208,7 @@ public sealed class FixedRigidWorld {
             scales: m_options.Scales,
             refusals: ref refusals
         );
-        RefusalCount += refusals;
-    }
-    private void ApplyAngularImpulse(ref FixedRigidManifold manifold, FixedVector3 axis, long impulseRaw) {
-        var refusals = 0;
-
+    private void ApplyAngularImpulse(ref FixedRigidManifold manifold, FixedVector3 axis, long impulseRaw, ref int refusals) =>
         FixedTwoBodyKernel.ApplyAngularImpulse(
             axis: axis,
             bodyA: manifold.BodyA!,
@@ -186,11 +217,9 @@ public sealed class FixedRigidWorld {
             refusals: ref refusals,
             scales: m_options.Scales
         );
-        RefusalCount += refusals;
-    }
     // Restitution reflects each closing slot's pre-solve normal speed, solved like the normal rows (SolveOnce): the
     // common mode of a face whose every point restitutes first, then each point in turn.
-    private void ApplyRestitution(Span<FixedRigidManifold> manifolds) {
+    private void ApplyRestitution(Span<FixedRigidManifold> manifolds, ref int refusals) {
         for (var iteration = 0; (iteration < m_options.RestitutionIterations); ++iteration) {
             foreach (ref var manifold in manifolds) {
                 if (manifold.Restitution <= FixedQ4816.Zero) {
@@ -223,13 +252,13 @@ public sealed class FixedRigidWorld {
                 }
 
                 if (everyPoint) {
-                    var share = (-ToImpulse(value: FixedQ4816.FromRawBits(value: (targetSum / count)), factorRaw: manifold.CommonModeMassRaw) / count);
+                    var share = (-ToImpulse(value: FixedQ4816.FromRawBits(value: (targetSum / count)), factorRaw: manifold.CommonModeMassRaw, refusals: ref refusals) / count);
 
                     for (var index = 0; (index < FixedPairManifoldSlotTable.Capacity); ++index) {
                         ref var slot = ref manifold.Slots[index];
 
                         if (Restitutes(slot: in slot)) {
-                            AccumulateNormal(deltaRaw: share, manifold: ref manifold, slot: ref slot);
+                            AccumulateNormal(deltaRaw: share, manifold: ref manifold, refusals: ref refusals, slot: ref slot);
                         }
                     }
                 }
@@ -239,8 +268,9 @@ public sealed class FixedRigidWorld {
 
                     if (Restitutes(slot: in slot)) {
                         AccumulateNormal(
-                            deltaRaw: -ToImpulse(value: RestitutionTarget(manifold: ref manifold, slot: in slot), factorRaw: slot.NormalMassRaw),
+                            deltaRaw: -ToImpulse(value: RestitutionTarget(manifold: ref manifold, slot: in slot), factorRaw: slot.NormalMassRaw, refusals: ref refusals),
                             manifold: ref manifold,
+                            refusals: ref refusals,
                             slot: ref slot
                         );
                     }
@@ -257,9 +287,7 @@ public sealed class FixedRigidWorld {
         (slot.NormalMassRaw > 0L) &&
         (slot.MaxNormalImpulseRaw > 0L) &&
         (slot.RelativeVelocity <= (-m_options.RestitutionThreshold)));
-    private long EffectiveMass(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, FixedVector3 direction) {
-        var refusals = 0;
-
+    private long EffectiveMass(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, FixedVector3 direction, ref int refusals) {
         _ = FixedTwoBodyKernel.TryEffectiveMass(
             bodyA: manifold.BodyA!,
             anchorA: slot.AnchorA,
@@ -270,13 +298,10 @@ public sealed class FixedRigidWorld {
             normalMassRaw: out var mass,
             refusals: ref refusals
         );
-        RefusalCount += refusals;
 
         return mass;
     }
-    private long AngularMass(ref FixedRigidManifold manifold, FixedVector3 axis) {
-        var refusals = 0;
-
+    private long AngularMass(ref FixedRigidManifold manifold, FixedVector3 axis, ref int refusals) {
         _ = FixedTwoBodyKernel.TryAngularMass(
             angularMassRaw: out var mass,
             axis: axis,
@@ -285,13 +310,12 @@ public sealed class FixedRigidWorld {
             refusals: ref refusals,
             scales: m_options.Scales
         );
-        RefusalCount += refusals;
 
         return mass;
     }
     // The effective mass at the solved points' centroid along their shared normal, or zero when fewer than two points
     // are solved or any two normals differ.
-    private long CommonModeMass(ref FixedRigidManifold manifold) {
+    private long CommonModeMass(ref FixedRigidManifold manifold, ref int refusals) {
         var anchorA = FixedVector3.Zero;
         var anchorB = FixedVector3.Zero;
         var normal = FixedVector3.Zero;
@@ -324,9 +348,10 @@ public sealed class FixedRigidWorld {
         var divisor = FixedQ4816.FromInteger(value: count);
         var centroid = new FixedPairManifoldSlot { AnchorA = (anchorA / divisor), AnchorB = (anchorB / divisor) };
 
-        return EffectiveMass(direction: normal, manifold: ref manifold, slot: in centroid);
+        return EffectiveMass(direction: normal, manifold: ref manifold, refusals: ref refusals, slot: in centroid);
     }
-    private void Prepare(Span<FixedRigidManifold> manifolds) {
+    // Forms every constraint slot's masses, basis and pre-solve speed; answers how many constraint slots there are.
+    private int Prepare(Span<FixedRigidManifold> manifolds, ref int refusals) {
         var constraints = 0;
 
         foreach (ref var manifold in manifolds) {
@@ -351,6 +376,7 @@ public sealed class FixedRigidWorld {
                 slot.NormalMassRaw = EffectiveMass(
                     direction: slot.Normal,
                     manifold: ref manifold,
+                    refusals: ref refusals,
                     slot: in slot
                 );
                 slot.RelativeVelocity = RelativeVelocity(
@@ -368,11 +394,13 @@ public sealed class FixedRigidWorld {
                     slot.TangentMass1Raw = EffectiveMass(
                         direction: slot.Tangent1,
                         manifold: ref manifold,
+                        refusals: ref refusals,
                         slot: in slot
                     );
                     slot.TangentMass2Raw = EffectiveMass(
                         direction: slot.Tangent2,
                         manifold: ref manifold,
+                        refusals: ref refusals,
                         slot: in slot
                     );
                 } else {
@@ -403,12 +431,12 @@ public sealed class FixedRigidWorld {
                 slot.RollingImpulse2Raw = 0L;
                 slot.TorsionalImpulseRaw = 0L;
                 slot.TorsionalMassRaw = ((manifold.RollingResistance > FixedQ4816.Zero)
-                    ? AngularMass(axis: slot.Normal, manifold: ref manifold)
+                    ? AngularMass(axis: slot.Normal, manifold: ref manifold, refusals: ref refusals)
                     : 0L);
 
                 if (manifold.RollingResistance > FixedQ4816.Zero) {
-                    slot.RollingMass1Raw = AngularMass(axis: slot.Tangent1, manifold: ref manifold);
-                    slot.RollingMass2Raw = AngularMass(axis: slot.Tangent2, manifold: ref manifold);
+                    slot.RollingMass1Raw = AngularMass(axis: slot.Tangent1, manifold: ref manifold, refusals: ref refusals);
+                    slot.RollingMass2Raw = AngularMass(axis: slot.Tangent2, manifold: ref manifold, refusals: ref refusals);
                 }
 
                 if ((manifold.RollingResistance <= FixedQ4816.Zero) || (slot.RollingMass1Raw <= 0L) || (slot.RollingMass2Raw <= 0L)) {
@@ -417,10 +445,10 @@ public sealed class FixedRigidWorld {
                 }
             }
 
-            manifold.CommonModeMassRaw = CommonModeMass(manifold: ref manifold);
+            manifold.CommonModeMassRaw = CommonModeMass(manifold: ref manifold, refusals: ref refusals);
         }
 
-        LastStepConstraintCount = constraints;
+        return constraints;
     }
     private static FixedQ4816 RelativeVelocity(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, FixedVector3 direction) =>
         FixedTwoBodyKernel.RelativeNormalVelocity(
@@ -432,7 +460,7 @@ public sealed class FixedRigidWorld {
         );
     // a·b, each read at its own placement, rounded once to the requested one; a product past the carrier is refused and
     // counted, reading zero.
-    private long Product(long aRaw, int aBits, long bRaw, int bBits, int outBits) {
+    private static long Product(long aRaw, int aBits, long bRaw, int bBits, int outBits, ref int refusals) {
         if (!FusedArithmetic.TryMixedScaleProduct(
             a: aRaw,
             b: bRaw,
@@ -441,7 +469,7 @@ public sealed class FixedRigidWorld {
             fractionBitsOut: outBits,
             result: out var product
         )) {
-            ++RefusalCount;
+            ++refusals;
 
             return 0L;
         }
@@ -449,24 +477,26 @@ public sealed class FixedRigidWorld {
         return product;
     }
     // A velocity times an effective mass: the impulse raw that changes the velocity by that much.
-    private long ToImpulse(FixedQ4816 value, long factorRaw) => Product(
+    private long ToImpulse(FixedQ4816 value, long factorRaw, ref int refusals) => Product(
         aBits: FixedQ4816.FractionBitCount,
         aRaw: value.Value,
         bBits: m_options.Scales.EffectiveMass,
         bRaw: factorRaw,
-        outBits: m_options.Scales.Impulse
+        outBits: m_options.Scales.Impulse,
+        refusals: ref refusals
     );
     // A Q48.16 coefficient times an impulse raw, at the impulse placement.
-    private long ScaleImpulse(FixedQ4816 coefficient, long impulseRaw) => Product(
+    private long ScaleImpulse(FixedQ4816 coefficient, long impulseRaw, ref int refusals) => Product(
         aBits: FixedQ4816.FractionBitCount,
         aRaw: coefficient.Value,
         bBits: m_options.Scales.Impulse,
         bRaw: impulseRaw,
-        outBits: m_options.Scales.Impulse
+        outBits: m_options.Scales.Impulse,
+        refusals: ref refusals
     );
     // massScale · biasRate · separation, with the two softness operands read at their own finer scale and the whole
     // triple product rounded once.
-    private FixedQ4816 SoftScale(in FixedSoftConstraint softness, FixedQ4816 value) {
+    private static FixedQ4816 SoftScale(in FixedSoftConstraint softness, FixedQ4816 value, ref int refusals) {
         if (!FusedArithmetic.TryMixedScaleProduct(
             a: softness.MassScaleRaw,
             fractionBitsA: softness.FractionBitCount,
@@ -477,7 +507,7 @@ public sealed class FixedRigidWorld {
             fractionBitsOut: FixedQ4816.FractionBitCount,
             result: out var product
         )) {
-            ++RefusalCount;
+            ++refusals;
 
             return FixedQ4816.Zero;
         }
@@ -486,7 +516,7 @@ public sealed class FixedRigidWorld {
     }
     // The tangential impulse along both friction directions, each driven through its own effective mass, then the
     // accumulated pair shortened toward zero onto the Coulomb limit friction · (the normal impulse this pass just left).
-    private void SolveFriction(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot) {
+    private void SolveFriction(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot, ref int refusals) {
         var velocity1 = RelativeVelocity(
             direction: slot.Tangent1,
             manifold: ref manifold,
@@ -497,9 +527,9 @@ public sealed class FixedRigidWorld {
             manifold: ref manifold,
             slot: in slot
         );
-        var delta1 = -ToImpulse(factorRaw: slot.TangentMass1Raw, value: velocity1);
-        var delta2 = -ToImpulse(factorRaw: slot.TangentMass2Raw, value: velocity2);
-        var maximum = ScaleImpulse(coefficient: manifold.Friction, impulseRaw: slot.NormalImpulseRaw);
+        var delta1 = -ToImpulse(factorRaw: slot.TangentMass1Raw, refusals: ref refusals, value: velocity1);
+        var delta2 = -ToImpulse(factorRaw: slot.TangentMass2Raw, refusals: ref refusals, value: velocity2);
+        var maximum = ScaleImpulse(coefficient: manifold.Friction, impulseRaw: slot.NormalImpulseRaw, refusals: ref refusals);
         // The pair's raws sit at the impulse placement; the clamp compares and rescales raws exactly, so it reads them
         // at any placement.
         var accumulated = new FixedVector2(
@@ -517,6 +547,7 @@ public sealed class FixedRigidWorld {
                 direction: slot.Tangent1,
                 impulseRaw: applied1,
                 manifold: ref manifold,
+                refusals: ref refusals,
                 slot: in slot
             );
         }
@@ -526,6 +557,7 @@ public sealed class FixedRigidWorld {
                 direction: slot.Tangent2,
                 impulseRaw: applied2,
                 manifold: ref manifold,
+                refusals: ref refusals,
                 slot: in slot
             );
         }
@@ -533,16 +565,18 @@ public sealed class FixedRigidWorld {
     // The angular impulse about both tangent axes that stops the bodies' relative rolling at this point, the
     // accumulated pair shortened toward zero onto rollingResistance · (the normal impulse this pass just left): a
     // rolling contact does no work on its own, so without this a body rocking on a curved point never loses energy.
-    private void SolveRolling(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot) {
+    private void SolveRolling(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot, ref int refusals) {
         var delta1 = -ToImpulse(
             factorRaw: slot.RollingMass1Raw,
+            refusals: ref refusals,
             value: FixedTwoBodyKernel.RelativeAngularVelocity(axis: slot.Tangent1, bodyA: manifold.BodyA!, bodyB: manifold.BodyB!)
         );
         var delta2 = -ToImpulse(
             factorRaw: slot.RollingMass2Raw,
+            refusals: ref refusals,
             value: FixedTwoBodyKernel.RelativeAngularVelocity(axis: slot.Tangent2, bodyA: manifold.BodyA!, bodyB: manifold.BodyB!)
         );
-        var maximum = ScaleImpulse(coefficient: manifold.RollingResistance, impulseRaw: slot.NormalImpulseRaw);
+        var maximum = ScaleImpulse(coefficient: manifold.RollingResistance, impulseRaw: slot.NormalImpulseRaw, refusals: ref refusals);
         var accumulated = new FixedVector2(
             X: FixedQ4816.FromRawBits(value: (slot.RollingImpulse1Raw + delta1)),
             Y: FixedQ4816.FromRawBits(value: (slot.RollingImpulse2Raw + delta2))
@@ -552,26 +586,26 @@ public sealed class FixedRigidWorld {
 
         slot.RollingImpulse1Raw = accumulated.X.Value;
         slot.RollingImpulse2Raw = accumulated.Y.Value;
-        ApplyAngularImpulse(axis: slot.Tangent1, impulseRaw: applied1, manifold: ref manifold);
-        ApplyAngularImpulse(axis: slot.Tangent2, impulseRaw: applied2, manifold: ref manifold);
+        ApplyAngularImpulse(axis: slot.Tangent1, impulseRaw: applied1, manifold: ref manifold, refusals: ref refusals);
+        ApplyAngularImpulse(axis: slot.Tangent2, impulseRaw: applied2, manifold: ref manifold, refusals: ref refusals);
     }
     // The same authored lever is the contact patch radius for spin about the normal: angular impulse is bounded by
     // radius times normal impulse. With no load or no patch, a free spin loses nothing.
-    private void SolveTorsion(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot) {
-        var delta = -ToImpulse(factorRaw: slot.TorsionalMassRaw,
+    private void SolveTorsion(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot, ref int refusals) {
+        var delta = -ToImpulse(factorRaw: slot.TorsionalMassRaw, refusals: ref refusals,
             value: FixedTwoBodyKernel.RelativeAngularVelocity(axis: slot.Normal, bodyA: manifold.BodyA!, bodyB: manifold.BodyB!));
-        var maximum = ScaleImpulse(coefficient: manifold.RollingResistance, impulseRaw: slot.NormalImpulseRaw);
+        var maximum = ScaleImpulse(coefficient: manifold.RollingResistance, impulseRaw: slot.NormalImpulseRaw, refusals: ref refusals);
         var accumulated = Math.Clamp(max: maximum, min: -maximum, value: (slot.TorsionalImpulseRaw + delta));
         var applied = (accumulated - slot.TorsionalImpulseRaw);
 
         slot.TorsionalImpulseRaw = accumulated;
-        ApplyAngularImpulse(axis: slot.Normal, impulseRaw: applied, manifold: ref manifold);
+        ApplyAngularImpulse(axis: slot.Normal, impulseRaw: applied, manifold: ref manifold, refusals: ref refusals);
     }
     // What a slot asks for this pass, from the bodies' current velocities and displacement: the velocity its impulse
     // must remove (the speculative bias while the slot lies above the rest band, the soft bias in the biased pass once
     // it overlaps, each aiming at the rest offset, a plain non-penetration constraint inside the band) and the impulse
     // raw the softness relaxes from what the slot has accumulated.
-    private (FixedQ4816 Driven, long Relaxed) NormalAsk(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, in FixedSoftConstraint softness, bool useBias) {
+    private (FixedQ4816 Driven, long Relaxed) NormalAsk(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, in FixedSoftConstraint softness, bool useBias, ref int refusals) {
         var bodyA = manifold.BodyA!;
         var bodyB = manifold.BodyB!;
         // A round side is followed by its core, not by the material point at the contact: rolling turns that point up
@@ -599,6 +633,7 @@ public sealed class FixedRigidWorld {
         } else if (useBias && (separation < FixedQ4816.Zero)) {
             velocityBias = FixedQ4816.Max(
                 x: SoftScale(
+                    refusals: ref refusals,
                     softness: in softness,
                     value: (separation - m_options.RestOffset)
                 ),
@@ -620,7 +655,8 @@ public sealed class FixedRigidWorld {
             aRaw: normalVelocity.Value,
             bBits: massScaleBits,
             bRaw: massScaleRaw,
-            outBits: FixedQ4816.FractionBitCount
+            outBits: FixedQ4816.FractionBitCount,
+            refusals: ref refusals
         )) + velocityBias);
 
         return (driven, Product(
@@ -628,17 +664,18 @@ public sealed class FixedRigidWorld {
             aRaw: slot.NormalImpulseRaw,
             bBits: impulseScaleBits,
             bRaw: impulseScaleRaw,
-            outBits: m_options.Scales.Impulse
+            outBits: m_options.Scales.Impulse,
+            refusals: ref refusals
         ));
     }
     // The normal impulse raw a slot asks for this pass on its own.
-    private long NormalDelta(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, in FixedSoftConstraint softness, bool useBias) {
-        var (driven, relaxed) = NormalAsk(manifold: ref manifold, slot: in slot, softness: in softness, useBias: useBias);
+    private long NormalDelta(ref FixedRigidManifold manifold, in FixedPairManifoldSlot slot, in FixedSoftConstraint softness, bool useBias, ref int refusals) {
+        var (driven, relaxed) = NormalAsk(manifold: ref manifold, refusals: ref refusals, slot: in slot, softness: in softness, useBias: useBias);
 
-        return (-ToImpulse(factorRaw: slot.NormalMassRaw, value: driven) - relaxed);
+        return (-ToImpulse(factorRaw: slot.NormalMassRaw, refusals: ref refusals, value: driven) - relaxed);
     }
     // Adds a normal impulse raw to a slot's accumulated impulse, clamped at zero, and applies what the clamp let through.
-    private void AccumulateNormal(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot, long deltaRaw) {
+    private void AccumulateNormal(ref FixedRigidManifold manifold, ref FixedPairManifoldSlot slot, long deltaRaw, ref int refusals) {
         var accumulated = Math.Max(val1: (slot.NormalImpulseRaw + deltaRaw), val2: 0L);
         var applied = (accumulated - slot.NormalImpulseRaw);
 
@@ -651,6 +688,7 @@ public sealed class FixedRigidWorld {
                 direction: slot.Normal,
                 impulseRaw: applied,
                 manifold: ref manifold,
+                refusals: ref refusals,
                 slot: in slot
             );
         }
@@ -660,7 +698,7 @@ public sealed class FixedRigidWorld {
     // that direction, so an impact or a warm start's excess shared by a face is removed in one pass without the torque a
     // point-by-point sweep would hand the body, and a body at rest (every ask zero) asks for nothing. It runs only while
     // every point takes part (carries load or asks to push); a point still apart leaves the points to the sweep alone.
-    private void SolveCommonMode(ref FixedRigidManifold manifold, in FixedSoftConstraint softness, bool useBias) {
+    private void SolveCommonMode(ref FixedRigidManifold manifold, in FixedSoftConstraint softness, bool useBias, ref int refusals) {
         if (manifold.CommonModeMassRaw <= 0L) {
             return;
         }
@@ -679,9 +717,9 @@ public sealed class FixedRigidWorld {
                 continue;
             }
 
-            var (driven, relaxed) = NormalAsk(manifold: ref manifold, slot: in slot, softness: in softness, useBias: useBias);
+            var (driven, relaxed) = NormalAsk(manifold: ref manifold, refusals: ref refusals, slot: in slot, softness: in softness, useBias: useBias);
 
-            if ((slot.NormalImpulseRaw <= 0L) && ((-ToImpulse(factorRaw: slot.NormalMassRaw, value: driven) - relaxed) <= 0L)) {
+            if ((slot.NormalImpulseRaw <= 0L) && ((-ToImpulse(factorRaw: slot.NormalMassRaw, refusals: ref refusals, value: driven) - relaxed) <= 0L)) {
                 return;
             }
 
@@ -690,7 +728,7 @@ public sealed class FixedRigidWorld {
             ++count;
         }
 
-        var share = ((-ToImpulse(value: FixedQ4816.FromRawBits(value: (drivenSum / count)), factorRaw: manifold.CommonModeMassRaw) - relaxedSum) / count);
+        var share = ((-ToImpulse(value: FixedQ4816.FromRawBits(value: (drivenSum / count)), factorRaw: manifold.CommonModeMassRaw, refusals: ref refusals) - relaxedSum) / count);
 
         for (var index = 0; (index < FixedPairManifoldSlotTable.Capacity); ++index) {
             ref var slot = ref manifold.Slots[index];
@@ -699,20 +737,20 @@ public sealed class FixedRigidWorld {
                 (slot.Disposition == FixedPairManifoldSlotDisposition.Constraint) &&
                 (slot.NormalMassRaw > 0L)
             ) {
-                AccumulateNormal(deltaRaw: share, manifold: ref manifold, slot: ref slot);
+                AccumulateNormal(deltaRaw: share, manifold: ref manifold, refusals: ref refusals, slot: ref slot);
             }
         }
     }
     // Every iteration of the budget runs unconditionally: an early break driven by a tolerance would make the
     // measurement change the trajectory it measures.
-    private void SolveOnce(Span<FixedRigidManifold> manifolds, bool useBias) {
+    private void SolveOnce(Span<FixedRigidManifold> manifolds, bool useBias, ref int refusals) {
         foreach (ref var manifold in manifolds) {
             var softness = ((manifold.BodyA!.IsDynamic && manifold.BodyB!.IsDynamic)
                 ? m_dynamicSoftness
                 : m_staticSoftness
             );
 
-            SolveCommonMode(manifold: ref manifold, softness: in softness, useBias: useBias);
+            SolveCommonMode(manifold: ref manifold, refusals: ref refusals, softness: in softness, useBias: useBias);
 
             // Each point then reads the velocities the points before it left and applies its impulse at once. The
             // biased pass visits a manifold's points in ascending slot order and the relax pass in descending order, so
@@ -729,8 +767,9 @@ public sealed class FixedRigidWorld {
                 }
 
                 AccumulateNormal(
-                    deltaRaw: NormalDelta(manifold: ref manifold, slot: in slot, softness: in softness, useBias: useBias),
+                    deltaRaw: NormalDelta(manifold: ref manifold, refusals: ref refusals, slot: in slot, softness: in softness, useBias: useBias),
                     manifold: ref manifold,
+                    refusals: ref refusals,
                     slot: ref slot
                 );
             }
@@ -750,6 +789,7 @@ public sealed class FixedRigidWorld {
                 ) {
                     SolveFriction(
                         manifold: ref manifold,
+                        refusals: ref refusals,
                         slot: ref slot
                     );
                 }
@@ -761,12 +801,13 @@ public sealed class FixedRigidWorld {
                 ) {
                     SolveRolling(
                         manifold: ref manifold,
+                        refusals: ref refusals,
                         slot: ref slot
                     );
                 }
                 if ((slot.Disposition == FixedPairManifoldSlotDisposition.Constraint) &&
                     (slot.NormalMassRaw > 0L) && (slot.TorsionalMassRaw > 0L)) {
-                    SolveTorsion(manifold: ref manifold, slot: ref slot);
+                    SolveTorsion(manifold: ref manifold, refusals: ref refusals, slot: ref slot);
                 }
             }
         }
@@ -798,7 +839,7 @@ public sealed class FixedRigidWorld {
             value: fractionBitCount
         );
     }
-    private void WarmStart(Span<FixedRigidManifold> manifolds) {
+    private void WarmStart(Span<FixedRigidManifold> manifolds, ref int refusals) {
         if (!m_options.WarmStart) {
             return;
         }
@@ -816,6 +857,7 @@ public sealed class FixedRigidWorld {
                         direction: slot.Normal,
                         impulseRaw: slot.NormalImpulseRaw,
                         manifold: ref manifold,
+                        refusals: ref refusals,
                         slot: in slot
                     );
                 }
@@ -825,6 +867,7 @@ public sealed class FixedRigidWorld {
                         direction: slot.Tangent1,
                         impulseRaw: slot.TangentImpulse1Raw,
                         manifold: ref manifold,
+                        refusals: ref refusals,
                         slot: in slot
                     );
                 }
@@ -834,13 +877,14 @@ public sealed class FixedRigidWorld {
                         direction: slot.Tangent2,
                         impulseRaw: slot.TangentImpulse2Raw,
                         manifold: ref manifold,
+                        refusals: ref refusals,
                         slot: in slot
                     );
                 }
 
-                ApplyAngularImpulse(axis: slot.Tangent1, impulseRaw: slot.RollingImpulse1Raw, manifold: ref manifold);
-                ApplyAngularImpulse(axis: slot.Tangent2, impulseRaw: slot.RollingImpulse2Raw, manifold: ref manifold);
-                ApplyAngularImpulse(axis: slot.Normal, impulseRaw: slot.TorsionalImpulseRaw, manifold: ref manifold);
+                ApplyAngularImpulse(axis: slot.Tangent1, impulseRaw: slot.RollingImpulse1Raw, manifold: ref manifold, refusals: ref refusals);
+                ApplyAngularImpulse(axis: slot.Tangent2, impulseRaw: slot.RollingImpulse2Raw, manifold: ref manifold, refusals: ref refusals);
+                ApplyAngularImpulse(axis: slot.Normal, impulseRaw: slot.TorsionalImpulseRaw, manifold: ref manifold, refusals: ref refusals);
             }
         }
     }

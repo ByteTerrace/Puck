@@ -9,6 +9,7 @@
         <PackageTags>authoring;cgb;determinism;dmg;homebrew;rom;sm83</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.HumbleGamingBrick.Forge</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

@@ -1,28 +1,6 @@
-// The worn screen: the menu (menu.puck) shown on a screen worn on a body part, as an avatar's or a suit's creation
-// carries it. A library: it hands its importers functions and templates and emits no document. Everything about the
-// screen is here (its geometry, its cover, its glass, how the arm raises it and how the camera focuses on it), so an
-// avatar or a suit carries it by naming a mount and a few of its own palette slots, and a restyle changes this file alone.
-//
-// A mount is { part, at, shoulder, elbow }, in the creation's frame for the body's left side (the right mirrors it, as
-// mirror.puck's helpers do): `part` the limb shape the screen rides (its side's name is `<part>-<side>`), `at` the point
-// on its outer face the screen's bezel stands on, a face whose outward normal is -X while the arm hangs at the body's
-// side, and `shoulder` and `elbow` the points the arm's raise turns about. Which side wears the open screen is the
-// player's: the menu's `wornScreenSide` body register (0 left, 1 right), so a suit that carries a screen on both sides
-// opens the one the player chose and keeps the other's cover shut.
-//
-// Inside the creation's document, an avatar writes, for each side:
-//
-//   wornScreen(
-//     mount: myMount,
-//     side: side,
-//     isRight: isRight,
-//     ids: [<three free shape ids>],
-//     materials: { bezel, cover, screen }
-//   )
-//
-// lists `wornScreenGlass(...)` as the glass's palette slot (one slot a side), splices `wornScreenSwings(...)` into its
-// upper arm's and forearm's swings, and lists `wornScreenDrivers` among its drivers. Its chase camera takes
-// `focus: wornScreenFocus()`.
+// Forearm-mounted worn screen: geometry, hinged cover, glass paints, arm-raise rig swings, and camera focus for `menu.puck`.
+// Avatars mount a `{ part, at, shoulder, elbow }` descriptor per side (`wornScreen`, `wornScreenGlass`, `wornScreenSwings`,
+// `wornScreenDrivers`, and `wornScreenFocus()`); whichever side `wornScreenSide` selects opens while the opposite cover stays shut.
 import "camera"
 import "displays"
 import "mirror"

@@ -280,7 +280,13 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfPointAction.Fold: {
-                        localPosition = FoldPoint(instruction: in instruction, point: localPosition, key: out _);
+                        localPosition = FoldPoint(instruction: in instruction, point: localPosition, key: out var key);
+
+                        // A polar repeat's stride recolors by sector in either reading, as mapCore's does.
+                        if ((instruction.Op == SdfOp.RepeatPolar) && (instruction.Material != 0)) {
+                            ApplyCellMaterial(key: ((int)key.X), materialDelta: ref materialDelta, stride: instruction.Material);
+                        }
+
                         break;
                     }
                 case SdfPointAction.MapScaled: {
@@ -293,10 +299,9 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfPointAction.LaneErode: {
-                        var amount = LaneErodeAmount(instruction: in instruction, localPosition: localPosition);
-
-                        laneErodeSkip = (amount is null);
-                        laneErodeAmount = (amount ?? FixedQ4816.Zero);
+                        // Every lane reads zero here, the value a static placement's bake reads (SdfFieldFormulas.LaneErodeAmount).
+                        laneErodeSkip = LaneErodeSkip(instruction: in instruction);
+                        laneErodeAmount = LaneErodeField(instruction: in instruction, p: localPosition);
                         break;
                     }
                 case SdfPointAction.EditField: {

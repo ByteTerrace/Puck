@@ -4,7 +4,12 @@ public sealed partial class HgdCpu<TBus> {
     private ushort StackAddress => ((ushort)(0x100 | m_s));
     private ushort ProvisionalAddress => ((ushort)((m_baseAddress & 0xFF00) | (m_address & 0xFF)));
 
-    private Access NextAccess() {
+    // Every sequence starts with two reads at the current PC, including the discarded reads of
+    // interrupts, implied instructions and reset. JAM keeps its entry step but drives its own address.
+    private Access NextAccess() =>
+        (((m_step < 2) && !IsJammed) ? new Access(Address: m_pc) : LaterAccess());
+
+    private Access LaterAccess() {
         if (m_sequence == Sequence.Reset) {
             return new(Address: m_step switch {
                 2 or 3 or 4 => StackAddress,
@@ -18,9 +23,6 @@ public sealed partial class HgdCpu<TBus> {
                 JamPhase.FirstLowRead or JamPhase.SecondLowRead => 0xFFFE,
                 _ => 0xFFFF,
             });
-        }
-        if (m_step == 0) {
-            return new(Address: m_pc);
         }
         if (CurrentMode == AddressMode.Special) {
             return SpecialAccess();
@@ -39,34 +41,30 @@ public sealed partial class HgdCpu<TBus> {
                     _ => m_pc,
                 });
             case AddressMode.ZeroPage:
-                return ((m_step == 1) ? new(Address: m_pc) : TargetAccess(firstStep: 2));
+                return TargetAccess(firstStep: 2);
             case AddressMode.ZeroPageX:
             case AddressMode.ZeroPageY:
                 return m_step switch {
-                    1 => new(Address: m_pc),
                     2 => new(Address: m_baseAddress),
                     _ => TargetAccess(firstStep: 3),
                 };
             case AddressMode.Absolute:
-                return ((m_step <= 2) ? new(Address: m_pc) : TargetAccess(firstStep: 3));
+                return ((m_step == 2) ? new(Address: m_pc) : TargetAccess(firstStep: 3));
             case AddressMode.AbsoluteX:
             case AddressMode.AbsoluteY:
                 return m_step switch {
-                    1 or 2 => new(Address: m_pc),
+                    2 => new(Address: m_pc),
                     3 => new(Address: ProvisionalAddress),
                     _ => TargetAccess(firstStep: 4),
                 };
             case AddressMode.IndirectX:
                 return m_step switch {
-                    1 => new(Address: m_pc),
-                    2 => new(Address: m_pointer),
-                    3 => new(Address: m_pointer),
+                    2 or 3 => new(Address: m_pointer),
                     4 => new(Address: ((byte)(m_pointer + 1))),
                     _ => TargetAccess(firstStep: 5),
                 };
             case AddressMode.IndirectY:
                 return m_step switch {
-                    1 => new(Address: m_pc),
                     2 => new(Address: m_pointer),
                     3 => new(Address: ((byte)(m_pointer + 1))),
                     4 => new(Address: ProvisionalAddress),
@@ -103,14 +101,14 @@ public sealed partial class HgdCpu<TBus> {
                 };
             case Operation.Pha:
             case Operation.Php:
-                return ((m_step == 1) ? new(Address: m_pc) : new(Address: StackAddress,
-                    Value: ((CurrentOperation == Operation.Pha) ? m_a : (byte)(m_p | 0x30)), Write: true));
+                return new(Address: StackAddress,
+                    Value: ((CurrentOperation == Operation.Pha) ? m_a : (byte)(m_p | 0x30)), Write: true);
             case Operation.Pla:
             case Operation.Plp:
             case Operation.Rti:
-                return new(Address: ((m_step == 1) ? m_pc : StackAddress));
+                return new(Address: StackAddress);
             case Operation.Rts:
-                return new(Address: ((m_step is 1 or 5) ? m_pc : StackAddress));
+                return new(Address: ((m_step == 5) ? m_pc : StackAddress));
             case Operation.Jam:
                 return new(Address: m_pc);
             default:

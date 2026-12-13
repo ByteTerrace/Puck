@@ -453,7 +453,7 @@ public sealed partial class SdfMeshPathBake {
     private void WriteFill(Group group, SdfMeshStore disk, SdfMesh mesh, int[] materials) {
         if (!group.QueueWork()) { mesh.Release(); return; }
         group.Contouring = true;
-        EnqueueStage(group, urgent: true, work: () => {
+        EnqueueStage(group, urgent: true, dropped: () => mesh.Release(), work: () => {
             try {
                 var key = group.Dynamic ? SdfMeshLibrary.FormGeometry(group.Form) : group.Sealed;
                 var written = !group.Retired && StageCodeCurrent(group) && disk.Write(group.Identity, key, mesh, materials);

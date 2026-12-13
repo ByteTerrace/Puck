@@ -1,34 +1,9 @@
-// The companion: a small flying character that belongs to a player, follows them everywhere, and marks what matters
-// in the world, as a guiding fairy does (docs/decisions/play.md, "The companion is a diegetic marker"). A module
-// library: it hands its importers templates and emits no document.
+// Flying companion character library: follows a player, reacts to world events, and guides toward points of interest or markers.
+// Driven in three layers: world data (`companionInterests`, `companionThreat`, `companionSound`), authored rules (`companion`),
+// and the flight driver addon (`addons/companion.wat`) reading `companionSense<owner>`.
 //
-// A companion has three layers, and an author works in the first two without touching the third:
-//
-//   data      what the world offers the companion: its interests (points worth a look, `companionInterests`) and the
-//             world events it senses (a swing at it, `companionThreat`; a sound, `companionSound`).
-//   rules     its authored behaviour (`companion`): what it notices, where a guide sends it, how it glows. They
-//             project everything into the owner's sense row, `companionSense<owner>`, every tick.
-//   driver    the pinned addon (addons/companion.wat) that flies the body: following its owner along their route,
-//             idling, evading, and flying to the guide point when one is set, facing the way it flies. It reads only
-//             the sense row and the two poses its grants name, so the same driver serves every world and every owner.
-//
-// The guide is the companion's priority input: a point, a body or a place (a place is its point), with a mode.
-// Quests, lock-on and a player's marks write it (quests.puck's `companionQuest`, lockon.puck's `companionLock`, marks.puck's
-// `companionMarks`), and it outranks curiosity:
-//
-//   companionGuide<owner>     Fixed: x, y, z, the point guided to when no body is.
-//   companionGuiding<owner>   Int: mode (0 none, 1 hover over it, 2 hover and pulse, 3 lead the owner toward it), body
-//                             (the body guided to, or -1 for the point), ping (1 while the guide is a short-lived mark)
-//                             and until (the tick a ping lapses at).
-//
-// The console writes it with `companion.guide`, `companion.guide.body`, `companion.ping` and `companion.guide.clear`;
-// a world's rule writes the same cells.
-//
-// One companion serves each owner, keyed by the owner's local seat: seat n drives body n, so `owner` is both. Its body
-// holds the standard's `companion` role (companions.puck) and follows that seat, so it crosses into another world when
-// its owner does, under the destination's role declaration (docs/decisions/companions.md). What a companion has
-// learned or been given lives on its owner's identity, not on the companion (`companionUnlocks`), so it persists and
-// every world the owner visits reads it.
+// Priority guide state (`companionGuide<owner>`, `companionGuiding<owner>`) lets quests, lock-on, or pings override idle curiosity
+// with modes: 0 = none, 1 = hover, 2 = hover and pulse, 3 = lead ahead of player. Each companion follows local seat `owner` across portals.
 
 import "kits"
 import "rig"
@@ -556,16 +531,7 @@ template companion(owner, position, attention = 4, lead = 3, ping = 6s, roster =
   ]
 }
 
-// What a companion has been given or has learned belongs to its owner, so it lives on the owner's identity as a fact:
-// an identity travels with its player into every world it enters, and a world that declares the `identity` lane (a
-// keyed Int row of that name in `state.world`) loads its facts there, so a fact one world writes is read by the next.
-// A world grants one by splicing `companionUnlock` into its own rule, naming the owner's seat; any world reads one with
-// `identity(body, <owner>, <fact>)`. `companionSight` is the standard's own unlock built this way. A seat playing under
-// no identity has nowhere to keep a fact, so the grant refuses for it by name and it keeps the companion's defaults.
-//
-// The facts sit on the identity's own facts row (WorldIdentityFacts), which no package namespace scopes yet, so the
-// standard's facts carry the `companion` prefix. When identity records gain package namespaces, an unlock becomes a
-// record field in the standard package's namespace, and only these templates change.
+// Grants a persistent identity fact on the player's account (used for cross-world companion unlocks such as `companionSight`).
 rule template companionUnlock(fact, owner, value = 1) {
   setIdentityFact(key: owner, fact: fact, expression: value)
 }

@@ -55,6 +55,205 @@ precise float sdfDilateField(float distance, float amount) {
     return (distance - amount);
 }
 
+precise float2 sdfWallpaperHexIndex(float2 q, float2 inversePitch) {
+    precise float axialB = (q.y * inversePitch.y);
+    precise float axialA = ((q.x * inversePitch.x) - (0.5 * axialB));
+    precise float axialC = (-(axialA + axialB));
+    precise float roundedA = round(axialA);
+    precise float roundedB = round(axialB);
+    precise float roundedC = round(axialC);
+    precise float errorA = abs((roundedA - axialA));
+    precise float errorB = abs((roundedB - axialB));
+    precise float errorC = abs((roundedC - axialC));
+    bool restoreA = ((errorA > errorB) && (errorA > errorC));
+    return float2((restoreA ? (-(roundedB + roundedC)) : roundedA), (restoreA ? roundedB : ((errorB > errorC) ? (-(roundedA + roundedC)) : roundedB)));
+}
+
+precise float2 sdfWallpaperHexFold(float2 q, uint group, float pitch, float2 inversePitch) {
+    precise float2 index = sdfWallpaperHexIndex(q, inversePitch);
+    precise float rx = (q.x - ((index.x + (0.5 * index.y)) * pitch));
+    precise float ry = (q.y - ((index.y * 0.8660254037844386) * pitch));
+    bool edges = (group == SDF_WPG_P6M);
+    precise float y1 = ((edges && (ry < 0.0)) ? (-ry) : ry);
+    precise float x1 = abs(rx);
+    bool edgeTurn = (edges && (((x1 * (-0.8660254037844386)) + (y1 * 0.5)) > 0.0));
+    precise float x2 = (edgeTurn ? ((-(0.5 * x1)) + (0.8660254037844386 * y1)) : x1);
+    precise float y2 = (edgeTurn ? ((0.8660254037844386 * x1) + (0.5 * y1)) : y1);
+    precise float y3 = ((edges && (y2 < 0.0)) ? (-y2) : y2);
+    bool cornerTurn = (((x2 * (-0.5)) + (y3 * 0.8660254037844386)) < 0.0);
+    precise float x4 = (cornerTurn ? ((0.5 * x2) + (0.8660254037844386 * y3)) : x2);
+    precise float y4 = (cornerTurn ? ((0.8660254037844386 * x2) - (0.5 * y3)) : y3);
+    return float2(abs(x4), y4);
+}
+
+precise float2 sdfWallpaperHexPoint(float2 q) {
+    return float2(clamp(q.x, (-SDF_WALLPAPER_HEX_COORDINATE_MAX), SDF_WALLPAPER_HEX_COORDINATE_MAX), clamp(q.y, (-SDF_WALLPAPER_HEX_COORDINATE_MAX), SDF_WALLPAPER_HEX_COORDINATE_MAX));
+}
+
+precise float2 sdfWallpaperSquareIndex(float2 q, float2 inverseCell, float2 limit) {
+    return float2(clamp(round((q.x * inverseCell.x)), (-limit.x), limit.x), clamp(round((q.y * inverseCell.y)), (-limit.y), limit.y));
+}
+
+precise float sdfWallpaperParity(float index) {
+    return (index - (2.0 * floor((index * 0.5))));
+}
+
+precise float2 sdfWallpaperSquareFold(float2 q, uint group, float2 cell, float2 inverseCell, float2 limit) {
+    precise float2 index = sdfWallpaperSquareIndex(q, inverseCell, limit);
+    precise float rx = (q.x - (cell.x * index.x));
+    precise float ry = (q.y - (cell.y * index.y));
+    if ((group == SDF_WPG_PMM)) { return float2(abs(rx), abs(ry)); }
+    precise float parityX = sdfWallpaperParity(index.x);
+    precise float parityY = sdfWallpaperParity(index.y);
+    bool halfTurn = (parityX > 0.5);
+    bool quarterTurn = (abs((parityX - parityY)) > 0.5);
+    precise float hx = (halfTurn ? (-rx) : rx);
+    precise float hy = (halfTurn ? (-ry) : ry);
+    precise float tx = (quarterTurn ? (-hy) : hx);
+    precise float ty = (quarterTurn ? hx : hy);
+    bool mirrored = (ty > tx);
+    return float2((mirrored ? ty : tx), (mirrored ? tx : ty));
+}
+
+precise float2 sdfWallpaperFoldPlane(float2 q, uint group, float2 cell, float2 inverseCell, float2 limit) {
+    if ((group >= SDF_WPG_P3)) { return sdfWallpaperHexFold(sdfWallpaperHexPoint(q), group, cell.x, inverseCell); }
+    return sdfWallpaperSquareFold(q, group, cell, inverseCell, limit);
+}
+
+precise float3 sdfWallpaperFoldPoint(float3 p, uint u, uint v, uint group, float cellX, float cellY, float inverseCellX, float inverseCellY, float limitX, float limitY) {
+    precise float2 q = float2(puckComponent(p, u), puckComponent(p, v));
+    precise float2 folded = sdfWallpaperFoldPlane(q, group, float2(cellX, cellY), float2(inverseCellX, inverseCellY), float2(limitX, limitY));
+    return puckWithComponent(puckWithComponent(p, u, folded.x), v, folded.y);
+}
+
+precise float sdfWallpaperHexKey(float2 index) {
+    precise float difference = (index.x - index.y);
+    return (difference - (3.0 * floor((difference / 3.0))));
+}
+
+precise float sdfWallpaperFoldKey(float3 p, uint u, uint v, uint group, float cellX, float cellY, float inverseCellX, float inverseCellY, float limitX, float limitY) {
+    precise float2 q = float2(puckComponent(p, u), puckComponent(p, v));
+    if ((group >= SDF_WPG_P3)) { return sdfWallpaperHexKey(sdfWallpaperHexIndex(sdfWallpaperHexPoint(q), float2(inverseCellX, inverseCellY))); }
+    precise float2 index = sdfWallpaperSquareIndex(q, float2(inverseCellX, inverseCellY), float2(limitX, limitY));
+    return abs((sdfWallpaperParity(index.x) - sdfWallpaperParity(index.y)));
+}
+
+precise float sdfLogSphereShell(float radius, float density) {
+    return round(((log2(max(radius, SDF_LOGSPHERE_MIN_RADIUS)) * 0.6931471805599453) * density));
+}
+
+precise float sdfLogSphereScale(float shell, float logCell) {
+    return exp2(((shell * logCell) * 1.4426950408889634));
+}
+
+precise float3 sdfLogSpherePoint(float3 p, float logCell, float twist, float density) {
+    precise float shell = sdfLogSphereShell(length(p), density);
+    precise float3 folded = (p / sdfLogSphereScale(shell, logCell));
+    precise float2 spin = sdfSinCos((shell * twist));
+    return float3(((spin.y * folded.x) - (spin.x * folded.y)), ((spin.x * folded.x) + (spin.y * folded.y)), folded.z);
+}
+
+precise float sdfLogSphereDistance(float distanceScale, float3 p, float logCell, float density) {
+    return (distanceScale * sdfLogSphereScale(sdfLogSphereShell(length(p), density), logCell));
+}
+
+precise float3 sdfCellJitterPoint(float3 p, float3 spacing, float3 inverseSpacing, float amount, float tumble, uint seed, uint flavor) {
+    precise float3 cell = sdfRepeatCell(p, inverseSpacing);
+    precise float3 jittered = (sdfRepeatResidual(p, spacing, cell) - sdfCellJitterOffset(cell, seed, flavor, amount));
+    if ((tumble <= 0.0)) { return jittered; }
+    return rotatePointByInverseQuaternion(jittered, sdfCellJitterTumble(cell, seed, tumble));
+}
+
+precise float3 sdfPolarFold2D(float2 p, float count) {
+    precise float2 q0 = float2(abs(p.x), p.y);
+    precise float turn0 = ((p.x < 0.0) ? (-0.25) : 0.25);
+    if ((count <= 1.0)) { return float3(q0.x, q0.y, turn0); }
+    precise float kept1 = floor(((count + 1.0) * 0.5));
+    precise float2 mirror1 = sdfSinCos(((SDF_PI * kept1) / count));
+    precise float2 normal1 = float2(mirror1.y, (-mirror1.x));
+    precise float side1 = dot(q0, normal1);
+    precise float2 q1 = (q0 - (normal1 * (2.0 * max(side1, 0.0))));
+    precise float turn1 = ((side1 > 0.0) ? ((2.0 * kept1) - turn0) : turn0);
+    if ((kept1 <= 1.0)) { return float3(q1.x, q1.y, turn1); }
+    precise float kept2 = floor(((kept1 + 1.0) * 0.5));
+    precise float2 mirror2 = sdfSinCos(((SDF_PI * kept2) / count));
+    precise float2 normal2 = float2(mirror2.y, (-mirror2.x));
+    precise float side2 = dot(q1, normal2);
+    precise float2 q2 = (q1 - (normal2 * (2.0 * max(side2, 0.0))));
+    precise float turn2 = ((side2 > 0.0) ? ((2.0 * kept2) - turn1) : turn1);
+    if ((kept2 <= 1.0)) { return float3(q2.x, q2.y, turn2); }
+    precise float kept3 = floor(((kept2 + 1.0) * 0.5));
+    precise float2 mirror3 = sdfSinCos(((SDF_PI * kept3) / count));
+    precise float2 normal3 = float2(mirror3.y, (-mirror3.x));
+    precise float side3 = dot(q2, normal3);
+    precise float2 q3 = (q2 - (normal3 * (2.0 * max(side3, 0.0))));
+    precise float turn3 = ((side3 > 0.0) ? ((2.0 * kept3) - turn2) : turn2);
+    if ((kept3 <= 1.0)) { return float3(q3.x, q3.y, turn3); }
+    precise float kept4 = floor(((kept3 + 1.0) * 0.5));
+    precise float2 mirror4 = sdfSinCos(((SDF_PI * kept4) / count));
+    precise float2 normal4 = float2(mirror4.y, (-mirror4.x));
+    precise float side4 = dot(q3, normal4);
+    precise float2 q4 = (q3 - (normal4 * (2.0 * max(side4, 0.0))));
+    precise float turn4 = ((side4 > 0.0) ? ((2.0 * kept4) - turn3) : turn3);
+    if ((kept4 <= 1.0)) { return float3(q4.x, q4.y, turn4); }
+    precise float kept5 = floor(((kept4 + 1.0) * 0.5));
+    precise float2 mirror5 = sdfSinCos(((SDF_PI * kept5) / count));
+    precise float2 normal5 = float2(mirror5.y, (-mirror5.x));
+    precise float side5 = dot(q4, normal5);
+    precise float2 q5 = (q4 - (normal5 * (2.0 * max(side5, 0.0))));
+    precise float turn5 = ((side5 > 0.0) ? ((2.0 * kept5) - turn4) : turn4);
+    if ((kept5 <= 1.0)) { return float3(q5.x, q5.y, turn5); }
+    precise float kept6 = floor(((kept5 + 1.0) * 0.5));
+    precise float2 mirror6 = sdfSinCos(((SDF_PI * kept6) / count));
+    precise float2 normal6 = float2(mirror6.y, (-mirror6.x));
+    precise float side6 = dot(q5, normal6);
+    precise float2 q6 = (q5 - (normal6 * (2.0 * max(side6, 0.0))));
+    precise float turn6 = ((side6 > 0.0) ? ((2.0 * kept6) - turn5) : turn5);
+    if ((kept6 <= 1.0)) { return float3(q6.x, q6.y, turn6); }
+    precise float kept7 = floor(((kept6 + 1.0) * 0.5));
+    precise float2 mirror7 = sdfSinCos(((SDF_PI * kept7) / count));
+    precise float2 normal7 = float2(mirror7.y, (-mirror7.x));
+    precise float side7 = dot(q6, normal7);
+    precise float2 q7 = (q6 - (normal7 * (2.0 * max(side7, 0.0))));
+    precise float turn7 = ((side7 > 0.0) ? ((2.0 * kept7) - turn6) : turn6);
+    if ((kept7 <= 1.0)) { return float3(q7.x, q7.y, turn7); }
+    precise float kept8 = floor(((kept7 + 1.0) * 0.5));
+    precise float2 mirror8 = sdfSinCos(((SDF_PI * kept8) / count));
+    precise float2 normal8 = float2(mirror8.y, (-mirror8.x));
+    precise float side8 = dot(q7, normal8);
+    precise float2 q8 = (q7 - (normal8 * (2.0 * max(side8, 0.0))));
+    precise float turn8 = ((side8 > 0.0) ? ((2.0 * kept8) - turn7) : turn7);
+    if ((kept8 <= 1.0)) { return float3(q8.x, q8.y, turn8); }
+    precise float kept9 = floor(((kept8 + 1.0) * 0.5));
+    precise float2 mirror9 = sdfSinCos(((SDF_PI * kept9) / count));
+    precise float2 normal9 = float2(mirror9.y, (-mirror9.x));
+    precise float side9 = dot(q8, normal9);
+    precise float2 q9 = (q8 - (normal9 * (2.0 * max(side9, 0.0))));
+    precise float turn9 = ((side9 > 0.0) ? ((2.0 * kept9) - turn8) : turn8);
+    if ((kept9 <= 1.0)) { return float3(q9.x, q9.y, turn9); }
+    precise float kept10 = floor(((kept9 + 1.0) * 0.5));
+    precise float2 mirror10 = sdfSinCos(((SDF_PI * kept10) / count));
+    precise float2 normal10 = float2(mirror10.y, (-mirror10.x));
+    precise float side10 = dot(q9, normal10);
+    precise float2 q10 = (q9 - (normal10 * (2.0 * max(side10, 0.0))));
+    precise float turn10 = ((side10 > 0.0) ? ((2.0 * kept10) - turn9) : turn9);
+    return float3(q10.x, q10.y, turn10);
+}
+
+precise float3 sdfRepeatPolarPoint(float3 p, uint u, uint v, float count, float mirror) {
+    precise float3 folded = sdfPolarFold2D(float2(puckComponent(p, v), puckComponent(p, u)), count);
+    precise float turn = folded.z;
+    precise float across = (((mirror < 0.5) && ((turn - round(turn)) < 0.0)) ? (-folded.x) : folded.x);
+    return puckWithComponent(puckWithComponent(p, u, folded.y), v, across);
+}
+
+precise float sdfRepeatPolarKey(float3 p, uint u, uint v, float count) {
+    precise float turn = sdfPolarFold2D(float2(puckComponent(p, v), puckComponent(p, u)), count).z;
+    precise float steps = round(turn);
+    precise float sector = (((turn > steps) ? (-steps) : steps) * 0.5);
+    return (sector - (count * floor((sector / count))));
+}
+
 precise float sdfDisplaceField(float distance, float3 p, float3 frequency, float amplitude) {
     return (distance + (amplitude * ((sin((frequency.x * p.x)) * sin((frequency.y * p.y))) * sin((frequency.z * p.z)))));
 }
@@ -100,6 +299,21 @@ precise float3 sdfShearPoint(float3 p, uint target, uint driver, float3 coeffici
 precise float3 sdfGaussianPushPoint(float3 p, float3 centre, float3 radii, float3 push) {
     precise float3 offset = ((p - centre) / radii);
     return (p - (push * exp2((-(dot(offset, offset) * 1.4426950408889634)))));
+}
+
+precise float sdfLaneErodeFraction(float lane, float from, float to) {
+    return clamp(((lane - from) / (to - from)), 0.0, 1.0);
+}
+
+precise float sdfLaneErodeAmount(float3 p, float lane, float from, float to, float frequency, float reach) {
+    precise float t = sdfLaneErodeFraction(lane, from, to);
+    if ((t >= 1.0)) { return 0.0; }
+    precise float front = (0.5 + (0.5 * sdfValueNoise3((p * frequency), uint3(SDF_HASH_STREAM_A, SDF_HASH_STREAM_B, SDF_HASH_TUMBLE))));
+    return (clamp((t + (((front - 0.5) * SDF_LANE_ERODE_RAGGED_AMOUNT) * ((4.0 * t) * (1.0 - t)))), 0.0, 1.0) * reach);
+}
+
+bool sdfLaneErodeSkips(float lane, float from, float to) {
+    return (sdfLaneErodeFraction(lane, from, to) >= 1.0);
 }
 
 precise float sdfCellDisplaceField(float distance, float3 p, float frequency, float amplitude, float jitter, uint seed, uint mode) {

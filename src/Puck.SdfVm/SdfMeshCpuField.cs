@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
@@ -35,8 +36,8 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
     /// <summary>Answers one bake lattice on the CPU as the bake kernel answers it: every sample's distance and material,
     /// for a points lattice that asks for gradients each sample's gradient by this field's one rule, and for a surface
     /// lattice each row's search (<see cref="SdfMeshBakeRequest.Search"/>), written in the kernel's output layout
-    /// (<see cref="SdfMeshBakeRequest.WriteSample"/>). Samples are answered in parallel, one shared evaluator for all
-    /// workers.</summary>
+    /// (<see cref="SdfMeshBakeRequest.WriteSample"/>). Samples are answered in fixed runs forked on the engine's job pool
+    /// (the calling worker's, else the one the field was given), one shared evaluator for all workers.</summary>
     /// <param name="lattice">The lattice.</param>
     /// <param name="output">The buffer the answer is written into.</param>
     /// <param name="offset">The byte offset of the lattice's output in <paramref name="output"/>; its
@@ -70,12 +71,15 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
 
         Work.Add(amount: lattice.Samples, kind: (gradients ? GradientSamples : ValueSamples));
         var count = 0;
+        var (partitions, run) = PoolFork.Runs(count: lattice.Samples, least: Serial);
 
-        _ = Parallel.For(
-            fromInclusive: 0,
-            toExclusive: lattice.Samples,
-            localInit: static () => 0,
-            body: (local, _, workerTapped) => {
+        // Each partition answers its own run of samples, each written at its own place in the output, and adds the taps
+        // it counted once.
+        Forks.Fork(partitions: partitions, body: new DelegatedPartitions(body: partition => {
+            var end = (int)Math.Min(val1: lattice.Samples, val2: (((long)partition * run) + run));
+            var taps = 0;
+
+            for (var local = (partition * run); (local < end); local++) {
                 var position = lattice.SampleAt(local: local);
                 var value = m_reader.Value(material: out var material, point: position);
                 var gradient = Vector3.Zero;
@@ -83,15 +87,14 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
                 if (gradients) {
                     gradient = m_reader.Gradient(point: position, spacing: lattice.TapSpacing, tapped: out var took);
                     if (took) {
-                        workerTapped++;
+                        taps++;
                         if (!tapped.IsEmpty) { tapped.Span[local] = 1; }
                     }
                 }
                 lattice.WriteSample(output.AsSpan(start: offset, length: lattice.OutputBytes), local, value, material, gradient);
-                return workerTapped;
-            },
-            localFinally: workerTapped => Interlocked.Add(location1: ref count, value: workerTapped)
-        );
+            }
+            _ = Interlocked.Add(location1: ref count, value: taps);
+        }));
         Work.Add(amount: count, kind: Tapped);
 
         return count;
@@ -116,19 +119,29 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
     /// <see cref="SdfQueryWork.ProcessWork"/>).</summary>
     public static WorkCounterSet Work { get; } = new(name: "sdf.mesh-cpu", kinds: [Lattices, ValueSamples, GradientSamples, SurfaceRows, SearchedRows, SurfaceProbes, Tapped]);
 
+    // The fewest samples or points a partition of an answer's fork holds, and the fewest points a read forks at all.
     private const int Serial = 256;
 
     private readonly Reader m_reader;
+    private readonly IForkPool? m_jobs;
 
     /// <summary>Initializes a new instance of the <see cref="SdfMeshCpuField"/> class over a projected render field, one
     /// shared evaluator with a bounded regional index.</summary>
     /// <param name="projection">The projected field, in the frame its answers are asked in.</param>
     /// <param name="glyphAtlas">The atlas bound for glyphs in the field.</param>
     /// <param name="glyphCell">The bake's minimum cell for lettering in metres.</param>
-    public SdfMeshCpuField(SdfFieldProjection projection, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
+    /// <param name="jobs">The job pool its answers fork their samples across from a thread no pool runs, or
+    /// <see langword="null"/> for the offline pool a bake no host composed runs on; on a pool's worker an answer forks on
+    /// that worker's pool (<see cref="PoolFork.Pool"/>).</param>
+    public SdfMeshCpuField(SdfFieldProjection projection, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f, IForkPool? jobs = null) {
         m_reader = new Reader(projection: projection, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
+        m_jobs = jobs;
         StepScale = ((float)((double)m_reader.Field.StepScale));
     }
+
+    // The pool an answer forks on: the one whose worker asks, so nested work stays on its pool, else the one given, else
+    // the offline pool.
+    private IForkPool Forks => (PoolFork.Pool ?? m_jobs ?? SdfMeshJobs.Offline);
 
     /// <inheritdoc/>
     public float StepScale { get; }
@@ -173,7 +186,13 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
         if (at.Length < Serial) {
             for (var index = 0; (index < at.Length); index++) { One(index: index); }
         } else {
-            _ = Parallel.For(0, at.Length, One);
+            var (partitions, run) = PoolFork.Runs(count: at.Length, least: Serial);
+
+            Forks.Fork(partitions: partitions, body: new DelegatedPartitions(body: partition => {
+                var end = (int)Math.Min(val1: at.Length, val2: (((long)partition * run) + run));
+
+                for (var index = (partition * run); (index < end); index++) { One(index: index); }
+            }));
         }
         answers.CopyTo(destination: values);
         found.CopyTo(destination: materials);

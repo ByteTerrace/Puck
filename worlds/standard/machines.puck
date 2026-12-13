@@ -1,10 +1,5 @@
-// Hosted machines: a row for each machine engine Puck ships, each engine's picture, and the pad and route a seat wears
-// to play one on a screen. A module library: it hands its importers lets and functions and emits no document, so a
-// world writes a machine as `brickMachine(name, content)` in its own `machines` and a screen's route as `deviceRoute`.
-//
-// A machine's paths (its content, its `contentFolders`) resolve beside the document that names them, so the calling
-// document spells each path from where it stands; an imported fragment's paths are carried to the importing world's
-// directory when it composes.
+// Hosted emulator machine definitions (`brickMachine`, `advancedBrickMachine`, `deckMachine`, `deviceRoute`, video specs).
+// Machine ROM/folder paths resolve relative to the importing document.
 import "kits"
 import "contexts/terminal"
 

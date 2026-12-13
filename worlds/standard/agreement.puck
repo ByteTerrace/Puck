@@ -1,37 +1,16 @@
-// An agreement between two worlds, each owning its half: one world offers, the other grants, and the agreement stands
-// only while both do. No world writes the other's state: each half publishes the row it owns, follows the other's
-// (a state row's `follows`), and decides by its own rules what the other's row means for it. A door onto another world
-// is one (the old debug world's moon doors, prior art in experimental/debug-world/moon-door.puck and moon.puck); so is a trade, a
-// duel's challenge or any handshake across worlds. A module library: it hands its importers templates and emits no
-// document.
-//
-// Both halves share the agreement's `name`, which prefixes every row and rule, so the rows that follow one another
-// carry one name in both worlds:
-//
-//   <name>Offer        the offer: 1 while it stands. The offering world's own; the granting world follows it.
-//   <name>Until        the tick the offer lapses at, unless offered again (offering world).
-//   <name>Pass         whom the agreement admits, keyed by body index: each party who made the offer (offering world).
-//   <name>Grant        the grant: 1 while it stands. The granting world's own; the offering world follows it.
-//   <name>GrantUntil   the tick the grant lapses at (granting world).
-//   <name>Refuses      the granting world's own say: while it reads 1, no offer is granted (granting world).
-//   <name>Open         1 while the offer and the grant both stand: what the agreement's effect reads, such as a door's
-//                      `portal.open` (offering world).
-//
-// Each lease runs on its own world's clock, so a half whose partner falls silent frees itself: a grant lapses though
-// the offer never withdraws, and an offer lapses though the grant never answers.
-//
-// A half reads the other only while something runs it: a follow starts no world. A door shut until the agreement opens
-// holds no session onto its partner, so an offering world whose partner nothing else runs gives the partner's
-// destinations row `starts: true`, and its follow of the grant starts the partner.
+// Cross-world agreement handshake (library module; emits no world rows on its own).
+// One world declares `agreementOffers` (publishing `<name>Offer`, `<name>Until`, `<name>Pass`, `<name>Open`), and the
+// partner world declares `agreementGrants` (publishing `<name>Grant`, `<name>GrantUntil`, `<name>Refuses`). Neither
+// writes the other's state: each follows the partner's row and expires independently on its own lease clock.
+// Note: if the partner is not kept running elsewhere, give its `destinations` row `starts: true` so following its grant
+// starts the partner world when needed.
 
-// The other half's row, 1 while it stands, which this world follows from `partner`.
+// Declares a boolean world slot mirroring `partner`'s matching row (`follows`).
 template agreementFollowed(name, partner) {
   slot name: Int = 0 bounds(0..1) follows(destination: partner)
 }
 
-// The offering world's half. `partner` is the destination the granting world is reached through; `admits` is how many
-// parties the agreement can admit at once (its `Pass` row's capacity). The offer itself is made by `offerAgreement`,
-// spliced into the importer's own rule, whose gate says who offers and when.
+// Declares the offering world's state rows and expiry rules against `partner`, admitting up to `admits` parties.
 template agreementOffers(name, partner, admits = 16) {
   state {
     world {
@@ -69,16 +48,14 @@ template agreementOffers(name, partner, admits = 16) {
   }
 }
 
-// The offer, made by the party a rule binds to `$each` (a sweep's binding, such as `forEach: region(step)`): it stands
-// for `lease` from this tick, offered afresh by each party who makes it, and admits that party.
+// Records an agreement offer and admits the triggering `$each` party for `lease` duration (splice inside a rule).
 rule template offerAgreement(name, lease) {
   $"{name}Offer" = 1
   $"{name}Pass"[$each] = 1
   schedule $"{name}Until" in lease
 }
 
-// The granting world's half. `partner` is the destination the offering world is reached through; `lease` is how long
-// this world grants an offer before its grant lapses on its own, offer or no offer.
+// Declares the granting world's state rows and lease-expiry rules for offers arriving from `partner`.
 template agreementGrants(name, partner, lease) {
   state {
     world {

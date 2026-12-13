@@ -1,21 +1,13 @@
-// The standard's sky presets, a library: each template lowers to the ordinary `render.sky` or `render.atmosphere` rows
-// it spells, so a look needs no runtime concept and a world overrides any field after applying one. The day cycle's
-// sun is a star of the standard's (stars.puck). Import the module and expand a sky preset inside a world's `sky` block,
-// which then holds the preset's layers, and its air inside the `atmosphere` block:
+// Sky and atmosphere presets (`clearDay`, `clearDayAir`, `gradientBackdrop`, `studioAir`, `waterAir`, `dayCycle`, etc.).
+// Templates expand inside a world's `render { sky { ... } atmosphere { ... } }` blocks so worlds can override individual
+// fields afterward. Luminance values are in nits (clear daylight uses 10,000 nits to match a 100,000-lux sun).
 //
+// Usage:
 //   import "../standard/skies"
 //   render {
 //     sky { clearDay(cloudiness: 0.4) }
 //     atmosphere { clearDayAir() }
 //   }
-//
-// A layer the presets name can be keyed like any authored layer. Omitted sky and atmosphere contribute no sky radiance
-// or fog. Call gradientBackdrop and studioAir for a simple gradient and uniform fog, and waterAir for the view under a
-// water surface.
-//
-// A layer's colours are in units of its `luminance`, in nits. Day presets use a clear day's 10,000 nits, so its pale
-// horizon shows about 7,000 and its sky stands beside a 100,000-lux sun as the real one does; a night preset passes its
-// own, a dark sky's few nits, for a world whose exposure adapts down to night.
 
 import "stars"
 

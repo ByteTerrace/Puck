@@ -157,16 +157,20 @@ public sealed partial class SdfMeshPathBake {
         });
         lattice.AnswerSurface(answers: rowAnswers, first: 0, values: rowValues);
 
+        // The contour's planes, its crease list and the crease split's are the level's stage products, native as the bake's
+        // are (Group.ContourProducts), and released once the cut below has built the mesh, whose own planes are managed:
+        // the level's mesh outlives this call. The cut is declared after them, so it is disposed first.
+        using var products = new RentedScope();
         SdfContour contour;
 
         try {
-            contour = lattice.Contour();
+            contour = lattice.Contour(products: products);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             return null;
         }
         if (contour.QuadCount == 0) { return null; }
 
-        var creases = CreaseVertices(allocator: null, contour: contour, workspace: null);
+        var creases = CreaseVertices(allocator: null, contour: contour, products: products, workspace: null);
 
         if (creases.Length > 0) {
             using var projection = new ContourProjection(contour: contour);

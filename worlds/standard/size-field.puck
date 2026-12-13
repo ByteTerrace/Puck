@@ -1,90 +1,12 @@
-// A size field: stretches of the world where a body's size is a function of where it stands. A module library: it
-// hands its importers one template and emits no document.
+// Size field library: spatial zones that smoothly scale a body's `size` register as it walks along paths, stairs, or arcs.
+// Because `bodies.scale` binds to that register, physics colliders, step height, speed, reach, and camera scale stay proportional.
 //
-// A field is a list of zones. Each zone runs along a path from `from` to `to`, two world points, and holds a body that
-// stands inside it: within `reach` metres of the path (a capsule), inside its `box` (an axis-aligned box in world
-// metres), or both. A body inside a zone whose foot projects onto the path at progress t (0 at `from`, 1 at `to`, held
-// to the path's two ends) is given the size
-//
-//   start * power(end / start, t)
-//
-// in its size register every tick: `start` at `from`, `end` at `to`, and the same factor over every equal step between.
-// That is the curve a flight of stairs into a small place needs: a body a sixth its size takes steps a sixth as long, so
-// each tread costs it the same share of its stride all the way up. A zone's `ease` bends that curve still at both ends:
-// the exponent is `sizeFieldEase(t, ease)`, t itself at 0 and smoothstep's 3t^2 - 2t^3 at 1, so a body's size starts and
-// stops changing gently instead of at once. A zone's `part` names the share [a, b] of one longer path it covers, so a
-// path that turns is one curve written as several zones (`sizeFieldPath`): each zone reads its progress as
-// `a + t (b - a)` of the whole before the curve, so a size eased along the whole path stands still only at the path's two
-// ends, not at every corner. Such a path turns on circular arcs (paths.puck's `roundedPath`): an `arc` zone reads a
-// body's progress by its angle about the arc's centre, so the progress, and the size, run on continuously through the
-// turn whichever line a body takes round it, where the nearest point of a bare corner would jump across its inner
-// bisector. A vertical path inside a box (from a storey's floor to the next one's, over a stair's well or a lift's
-// shaft) sizes a body by its height alone, whatever the stair's form, a switchback's flights and a spiral's helix
-// alike. A zone whose `from` and `to` meet (or that names neither) gives `start` throughout: a whole floor held at one
-// size.
-//
-// The first zone, in list order, that holds the body decides its size, so zones may overlap and the earlier wins: a
-// stair's well listed before the floor round it sizes a body on the stair by its height and one beside it by the floor.
-// Outside every zone the register keeps the size the body last took, so leaving a field at its small end leaves the
-// body small until a field (the same one walked back, or another) grows it again.
-//
-// `passes` names body registers (state.body): a body holding any of them nonzero is given the `passSize` size inside
-// every zone instead, so a pass a puzzle grants keeps a body its full size where the field would shrink it.
-//
-// `sizeHold` is a body register (size-hold.puck, which a world imports beside this) every field reads, for an escape
-// hatch such as a debug noclip: 2 while a source holds the body (the source writes it), when every field gives it
-// `passSize` wherever it stands, inside a zone or not; 1 once the source lets go, when it keeps that size inside the
-// zones until it stands outside every zone of the field, which clears it to 0. So turning the hatch off inside a small
-// place changes nothing until the body walks out.
-//
-// The size is the body's own register, fixed point, written by a world rule from its live position (bodyPosition), so
-// it is world truth: its collider, speeds, step height, jump, engage reach and gravity response follow it on the
-// authority (bodies.scale), and every observer, a window or another player or a spectator camera, reads the same
-// register and draws the body the size it is. Growth is held to the room about the body (WorldBody.SetScaleWithinClearance):
-// a body asked to grow under a low ceiling stays the largest size that fits, and grows on once it walks clear.
-//
-// A field stands in a frame (frame.puck), as the group it sizes does: its zones are written in the group's own
-// coordinates and carried into the world by `frame`, and its sizes are the group's, so they are multiplied by the frame's
-// scale. A body in a group stood at half size therefore takes half the size the field writes at full size, and its
-// collider, speeds, gravity, jump and reach follow (bodies.scale), so moving through the scaled group feels as moving
-// through the unscaled one does. A path and a capsule hold at any yaw; a box is the world box about the group's box
-// (frameBox), exact at a whole number of quarter turns.
-//
-// The field's sizes live in a world table, `sizeField-<name>`, keyed by the names `sizes` gives them, so a running World
-// is retuned without a reload:
-//
-//   world.state sizeField-<name>                        reads every named size
-//   world.state.cell.set sizeField-<name> <key> <size>  sets one; the field sizes bodies by it from the next tick
-//
-// or edit the template's arguments and let the watch reload. The sizes are a look and feel, the author's: the standard
-// sets no default for them.
-//
-// sizeField(
-//   name:     the field's name; names its rule `size-field-<name>` and its table `sizeField-<name>`
-//   zones:    the zones, first match wins, each { from, to, start, end, reach, box, ease, part }, in the frame's
-//             coordinates:
-//               from, to   the path's two points, [x, y, z] (both omitted: one size throughout)
-//               start, end keys of `sizes`: the size at `from` and at `to` (`end` omitted: `start` throughout)
-//               reach      how far either side of the path, in metres, the zone holds a body (omitted: no capsule)
-//               box        { x0, x1, y0, y1, z0, z1 }, metres, the box the zone holds a body in (omitted: none)
-//               ease       0 to 1, how still the curve stands at its ends (omitted: 0, the plain power curve)
-//               part       [a, b], the share of a longer path `from` to `to` covers (omitted: [0, 1])
-//               arc        { centre, radius, sweep, e1, e2 }: the zone is an arc of a path, not a segment
-//                          (paths.puck's arc pieces): it holds a body within `reach` of the arc and reads its
-//                          progress as its angle about `centre` from `e1` toward `e2`, over `sweep` radians
-//   sizes:    the named sizes, [{ key, value }], each a multiplier of the body's authored size in the frame
-//   register: the body register its size lives in; the one bodies.scale names
-//   passes:   body registers that, nonzero, give a body `passSize` inside every zone
-//   passSize: the key of `sizes` a pass holder takes (omitted: the first size)
-//   frame:    the frame the zones and sizes stand in (omitted: the world's own, frameIdentity)
-//   liveScale: { row, key }, the world cell holding the frame's scale while the World runs (omitted: fixed at
-//             `frame.scale`); the zones read a body's place in the scaled frame and give sizes at its scale
-//   keep:     boxes, { x0, x1, y0, y1, z0, z1 } in the frame's coordinates, that a live scale carries a body in without
-//             sizing it (omitted: none): a body a keep box holds, and no zone, keeps the size it last took, multiplied
-//             by each change of the live scale, so everyone inside a building grows and shrinks with it and a small body
-//             stays small. Each body's last applied scale is the body register `<name>SizeRatio`, which the field
-//             declares.
-// )
+// Each zone in `zones` defines `{ from, to, start, end, reach, box, ease, part, arc }`:
+//   - A body matching the zone (within `reach` metres of `from..to` or `arc`, or inside `box`) receives `sizeFieldAt(start, end, t, ease)`
+//     where `t` is progress along the segment/arc (first matching zone in list order wins; `pass` registers or `sizeHold` force `passSize`).
+//   - Outside all zones, the body keeps its last size. Clearance checks prevent growing larger than the headroom above the body.
+//   - All coordinates, boxes, and sizes operate in `frame` (`frameIdentity` by default) and scale live if `liveScale` changes.
+//   - Sizes live in world table `sizeField-<name>` (keyed by `sizes` entries) for runtime tuning without reloading.
 
 import "frame"
 import "paths"

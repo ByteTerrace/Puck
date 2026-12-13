@@ -10,6 +10,38 @@ namespace Puck.HumbleGamingDeck.Tests;
 /// ticks between events skipped, leaves the state, the picture and the sound that the reference stepping of every tick
 /// through <see cref="HgdMachine.StepMasterTick"/> leaves.</summary>
 public sealed class QuietTickEquivalenceLawTests {
+    /// <summary>With rendering off, a palette address drives the backdrop directly. A write to the
+    /// mask takes two dots to reach the pixels, while replacing the address takes effect immediately.</summary>
+    [Fact]
+    public void BackdropSpansStopAtPaletteAndMaskChanges() {
+        var ppu = new HgdPpu(
+            mapper: new HgdNrom(cartridge: HgdCartridge.Load(image: DeckTestCartridges.ColourBars())),
+            nametables: new HgdNametableRam()
+        );
+        const ulong FrameTicks = (HgdPpu.DotsPerFrame * 4UL);
+
+        // Finish the power-on frame so the PPU accepts writes, then start line 0 at dot 0.
+        ppu.CatchUp(throughTick: FrameTicks);
+        ppu.WriteRegister(register: 6, value: 0x3F);
+        ppu.WriteRegister(register: 6, value: 0);
+        ppu.WriteRegister(register: 7, value: 0x25);
+        ppu.WriteRegister(register: 7, value: 0x16);
+        ppu.WriteRegister(register: 6, value: 0x3F);
+        ppu.WriteRegister(register: 6, value: 1);
+        ppu.CatchUp(throughTick: (FrameTicks + (14 * 4))); // dots 0 through 13
+        ppu.WriteRegister(register: 1, value: 0x81);
+        ppu.CatchUp(throughTick: (FrameTicks + (32 * 4)));
+        ppu.WriteRegister(register: 6, value: 0x20);
+        ppu.WriteRegister(register: 6, value: 0);
+        ppu.CatchUp(throughTick: (2 * FrameTicks));
+
+        for (var x = 0; (x < HgdPpu.Width); ++x) {
+            var expected = ((x < 14) ? 0x16 : ((x < 31) ? 0x110 : 0x120));
+
+            Assert.Equal(expected: ((ushort)expected), actual: ppu.Frame[x]);
+        }
+    }
+
     /// <summary>Runs each cartridge at one CPU/PPU alignment both ways over budgets that end on every phase, changing
     /// the pads between budgets, and compares the whole serialized machine, the completed picture and the drained audio
     /// after each budget: the shipped test cartridges, and a stress cartridge for each banked board whose program moves

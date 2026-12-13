@@ -1,53 +1,13 @@
-// Time dilation fields (docs/decisions/play.md, "Time dilation fields"): a player casts a field that stays where it was
-// cast and slows the local time of what stands inside it. The first ability is a personal field: it forms round its
-// caster like a force field, and its caster keeps normal time inside it. A module library: it hands its importers
-// templates and functions and emits no document.
+// Time dilation fields: players cast localized spheres that slow local time (`timeLocal`) for bodies and named targets inside.
+// Each target keeps a closed-form local clock (`timeBase + (timeNow - timeAnchor) * timeRate`), updated only when fields start
+// or expire over it. A caster keeps normal time inside their own field and for any target owned by them (`timeOwner`).
 //
-// Local time is state, read in closed form: every target (a timer a world wants slowed: a floor button's rise, a device's
-// unlock) keeps the local time it had when its rate last changed (`timeBase`), the world second it changed at
-// (`timeAnchor`) and its rate (`timeRate`, local seconds a world second), so its local time now is
-//
-//   timeBase[t] + (timeNow - timeAnchor[t]) * timeRate[t]          (timeLocal(t), or timeLocal("name"))
-//
-// and a deadline in local seconds is a comparison against that. A rate changes only when a field starts or ends over a
-// target, so nothing counts while nothing changes. The rate inside fields is the least slowdown of the fields that cover
-// the target, eased toward one by the target's resistance: `1 - (1 - slowdown) * (1 - resist)`, so resist 1 keeps normal
-// time and resist 0 takes the field whole.
-//
+// Usage:
 //   import "../standard/time-field"
 //   timeFields(players: 12, targets: [
 //     timeTarget(name: "button", at: [3, 0, 4])
 //     timeTarget(name: "device", at: [9, 0, 2], duration: 900, reach: 4)
 //   ])
-//
-// Any player casts (the `timeField` channel), one field at a time, into one of the `fields` fields a world lets stand at
-// once (`timeFieldsStanding` unless the world says otherwise): a cast moves the caster's own standing field, else takes a
-// field standing nowhere, and casts nothing while every field stands. So the rules' work follows the fields, never the
-// players, however many the world admits.
-//
-// Every quantity is authored. The field's own (`timeFieldStandard`, overridden by `field`): its radius, slowdown,
-// duration, cooldown and the height of its centre over the caster's root. A target tunes any of them for a field cast at
-// it (one whose sphere holds the target when it is cast): its `slowdown` (the field takes the least any covered target
-// asks), its `duration` and `cooldown` (the longest), and its `reach` (how far from a field's centre it counts as inside,
-// in place of the field's radius); and it may `resist` in part or in full. A field covers what stands inside it when it is
-// cast, since it stays where it was cast and its targets stand still.
-//
-// The caster keeps normal time: a target owned by a body (`timeOwner`, -1 for none, which a world may write: a body's own
-// timer, a machine its body operates) is never slowed by that body's own field. Bodies sample the fields at their
-// current positions, and the same caster exemption applies to them.
-//
-// The rows:
-//
-//   timeNow                                    Fixed, world seconds, advancing by itself
-//   timeFieldOn/X/Y/Z, timeFieldSlow           keyed by field (0 to fields - 1): whether it stands, its centre (parked
-//   timeFieldOwner, timeFieldUntil             under the world, `timeFieldPark`, while it stands nowhere), its slowdown,
-//   timeFieldMask, timeFieldBoundary           the body that cast it (-1 for none), the tick it ends at, the
-//                                              targets it covers (bit i for the i-th target), and its radius squared
-//                                              less its centre's squared length, which a body's test compares against
-//   timeFieldReady                             keyed by caster's body: the tick it may cast again
-//   localTimeRate, timeFieldBy<k> (per body)   a body's rate, and the slowdown field k puts on it (1 outside it)
-//   timeRate, timeBase, timeAnchor             keyed by target: its clock
-//   timeBit, timeResist, timeOwner             keyed by target: its bit, its resistance, the body that owns it
 
 import "pad-kit"
 import "shading"
@@ -86,9 +46,7 @@ function timeInside(tx, ty, tz, reach, x, y, z) = ((((x - tx) * (x - tx)) +
   ((z - tz) * (z - tz))) <=
   (reach * reach))
 
-// The cast's input: the `timeField` channel, pressed through the console (`body.press timeField`), since the standard
-// binds none. A world whose `inputModes` families list their channels adds `timeField` where its players may cast (the
-// debug world's ../debug/input-modes.puck `controls`).
+// Declares the `timeField` binary channel; add `"timeField"` to your world's `inputModes` families where casting is allowed.
 template timeFieldControls() {
   channels [
     { name: "timeField", shape: Binary, composition: true }

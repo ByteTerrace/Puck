@@ -141,6 +141,10 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
         private WorldPickTarget? m_pickTarget;
 
+        // The palette's material ids the latest emission registered (WorldCreationInstances.EmitOne), refilled each
+        // emission and replaced only when the palette's length changes.
+        public int[] PaletteIds = [];
+
         public WorldPickTarget PickTarget => m_pickTarget ??= new WorldPickTarget(Placement: Row?.Id, BodyIndex: BodyIndex) { CreationSlots = Slots, Prototype = Creation.Id };
 
         // The rig the registration was made for: its tables are sized from it, and every pose read goes through it.

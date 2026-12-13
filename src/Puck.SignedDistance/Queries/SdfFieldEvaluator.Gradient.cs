@@ -13,9 +13,9 @@ namespace Puck.SignedDistance.Queries;
 // Every operation is integer arithmetic on raws: deterministic on every machine, like the point walk.
 //
 // Hand-written primitives (the target escapes) take their own duals (SdfFieldEvaluator.EscapeDuals.cs); a primitive
-// reads its tetrahedral stencil, composed with the point's Jacobian, only at a point its dual has no derivative at.
-// A walk that meets an op it cannot differentiate, such as a fold that strides materials, leaves the caller to sample
-// the whole field.
+// with none would read its tetrahedral stencil, composed with the point's Jacobian.
+// The render reading's folds and lane erosion are formulas, so the render reading's walk carries their slopes too. A walk
+// that meets an op it cannot differentiate, such as the polar fold, leaves the caller to sample the whole field.
 public sealed partial class SdfFieldEvaluator {
     // Set by the dispatch's fallback when the walk reached a formula without a fixed-point dual.
     [ThreadStatic]
@@ -30,9 +30,9 @@ public sealed partial class SdfFieldEvaluator {
         return default;
     }
 
-    // A hand-written shape's value is its point reading's; its slope is its dual's (SdfFieldEvaluator.EscapeDuals.cs),
-    // and only where that dual has no derivative (a star's centre) the shape's own tetrahedral stencil in local
-    // coordinates, composed with the point's Jacobian.
+    // A hand-written shape's value is its point reading's; its slope is its dual's (SdfFieldEvaluator.EscapeDuals.cs).
+    // A shape with no dual rule there (none today) reads its own tetrahedral stencil in local coordinates, composed with
+    // the point's Jacobian.
     private static FixedGradient EvaluateShapeEscape(in CompiledInstruction instruction, FixedGradient3 p, FixedQ4816 spacing) {
         if (instruction.ShapePointAction is SdfShapePointAction.Formula or SdfShapePointAction.Unsupported) { return DualUncovered(); }
 
@@ -121,6 +121,9 @@ public sealed partial class SdfFieldEvaluator {
         var result = (FixedGradient)FarDistance;
         var local = seeded;
         var distanceScale = FixedQ4816.One;
+        // A LaneErode's effect on the next shape (WalkPoints' laneErodeSkip and laneErodeAmount), the erosion with its slope.
+        var laneErodeSkip = false;
+        var laneErodeAmount = (FixedGradient)FixedQ4816.Zero;
         var powerWork = new PowerWork();
         Span<FixedGradient> scopes = stackalloc FixedGradient[SdfProgramBuilder.MaxFieldScopeDepth];
         var scopeDepth = 0;
@@ -147,6 +150,8 @@ public sealed partial class SdfFieldEvaluator {
                     case SdfPointAction.ResetPoint: {
                             local = seeded;
                             distanceScale = FixedQ4816.One;
+                            laneErodeSkip = false;
+                            laneErodeAmount = FixedQ4816.Zero;
                             break;
                         }
                     case SdfPointAction.Translate:
@@ -165,6 +170,19 @@ public sealed partial class SdfFieldEvaluator {
                             // The distance factor reads no point: it scales the candidates' slopes as their values.
                             local = MapPoint(instruction: in instruction, p: local);
                             distanceScale = MapDistance(distanceScale: distanceScale, instruction: in instruction);
+                            break;
+                        }
+                    case SdfPointAction.RenderWarp: {
+                            // A render fold's formula, and a log sphere's shell factor read at the point before the fold,
+                            // which is constant within the shell, so it scales the candidates' slopes as their values. A
+                            // fold without a formula (the polar fold) answers DualUncoveredPoint.
+                            distanceScale = RenderWarpDistance(distanceScale: distanceScale, instruction: in instruction, p: local.Value);
+                            local = MapPoint(instruction: in instruction, p: local);
+                            break;
+                        }
+                    case SdfPointAction.LaneErode: {
+                            laneErodeSkip = LaneErodeSkip(instruction: in instruction);
+                            laneErodeAmount = LaneErodeField(instruction: in instruction, p: local);
                             break;
                         }
                     case SdfPointAction.EditField: {
@@ -199,11 +217,19 @@ public sealed partial class SdfFieldEvaluator {
                             break;
                         }
                     case SdfPointAction.ShapeBlend: {
-                            if (instruction.Detail) {
+                            // A pending LaneErode is consumed first, as the point walk consumes it: a skipped shape is absent,
+                            // and an eroded one's candidate grows by the erosion, with its slope, after its distance scale.
+                            var erosion = laneErodeAmount;
+                            var skipped = laneErodeSkip;
+
+                            laneErodeSkip = false;
+                            laneErodeAmount = FixedQ4816.Zero;
+
+                            if (instruction.Detail || skipped) {
                                 break;
                             }
 
-                            var candidate = FixedGradients.Multiply(a: EvaluateShape(instruction: in instruction, p: local, spacing: spacing, powerWork: ref powerWork), b: distanceScale);
+                            var candidate = FixedGradients.Add(a: FixedGradients.Multiply(a: EvaluateShape(instruction: in instruction, p: local, spacing: spacing, powerWork: ref powerWork), b: distanceScale), b: erosion);
 
                             if (instruction.ScopeScale > 0L) { candidate = ScaleScope(candidate: candidate, scale: instruction.ScopeScale); }
                             // A union is the point walk's strict less-than: an equal candidate leaves the running answer.
@@ -233,7 +259,7 @@ public sealed partial class SdfFieldEvaluator {
 
     /// <summary>Reads the field's unnormalized gradient in one forward-mode walk, in field units per world unit.
     /// At a hard minimum or clamp it carries the branch chosen by the distance. A hand-written primitive takes its own
-    /// dual, and four taps of its own distance in local coordinates only where that dual has no derivative.</summary>
+    /// dual; one with none would read four taps of its own distance in local coordinates.</summary>
     /// <param name="position">The world-space point to evaluate.</param>
     /// <param name="gradient">The gradient on success; zero on failure.</param>
     /// <param name="localSpacing">The spacing of a primitive's local taps, or zero for the default of one millimetre.</param>

@@ -1,18 +1,5 @@
-// The power suit's assembler: `powerSuit` composes an equipment set (sets.puck) in a colourway (colourways.puck) on the
-// chassis (chassis.puck, chassis-shapes.puck) over a wearer into one creation prototype. Every set shares the chassis's
-// rig, bake groups, 32-slot palette map, IK effectors and worn screens, and every item declares the armour pieces a form
-// change sheds layer by layer and a body's armour damage takes off one by one. The palette and the items' paints name the
-// colourway's roles, and the suit declares its colourway as its named colours, so `powerSuitColourway` makes another
-// colourway an attachment of colours alone, which a look's `suitColourwayChoice` wears at runtime. The volumes the items
-// fire burn in the exhaust of the colourway the suit is built in.
-//
-// An item is a self-contained unit (items/<slot>/): it rides the chassis's bones by name, owns its shape ids and bake
-// groups, adds paints by palette role, and declares itself as a record of its slot, its shapes template, its paints and
-// its volumes, which a set (sets.puck) names for its slot. The prototype is emitted in the chassis's topological order:
-// the pelvis root and the legs, the torso with the chest and arms, the head and its hood, then the back item, which a set
-// may leave out.
-//
-// A document of nothing but a template: it emits no prototype itself.
+// Power suit assembler (`powerSuit`): composes a `sets.puck` equipment set and `colourways.puck` palette over a chassis
+// and wearer into a single creation prototype, keeping shared rig/IK/worn-screens and layering sheddable armour pieces.
 import "../../occlusion"
 import "../slots"
 import "chassis"

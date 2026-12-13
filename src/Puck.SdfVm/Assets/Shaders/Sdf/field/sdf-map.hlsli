@@ -4,14 +4,7 @@
 // Only the mesh bake sets this, sampling one instance group's field without the segments no instance owns.
 static bool sdfMapOmitWorldSegments = false;
 
-uint3 sdfIntegerCellKey(float3 cell) {
-    // The float's integer value reduced to the low 32 bits, even outside the signed int carrier's range.
-    precise float3 magnitude = abs(cell);
-    precise float3 low = magnitude - floor(magnitude * SDF_INV_2POW32) * 4294967296.0;
-    uint3 bits = (uint3)low;
-    return select(cell < 0.0, 0u - bits, bits);
-}
-
+// The folds' integer cell keys (sdfIntegerCellKey) are field/sdf-cells.hlsli's.
 float3 sdfFoldRepeat(float3 p, float3 spacing, float3 inverseSpacing, out uint3 key) {
     float3 cell = sdfRepeatCell(p, inverseSpacing);
     key = sdfIntegerCellKey(cell);
@@ -42,62 +35,14 @@ float3 sdfFoldSymmetry(float3 p, float4 plane, out int side) {
     return sdfSymmetryResidual(p, plane.xyz, projection);
 }
 
+// A fold's material stride: its cell key times the stride, which a later shape's material takes (sdfParityMaterial). A
+// wallpaper fold's key is its formula's (SdfFieldFormulas.WallpaperFoldKey, generated as sdfWallpaperFoldKey), a polar
+// repeat's its sector (SdfFieldFormulas.RepeatPolarKey, sdfRepeatPolarKey), a cell jitter's its hashed variant
+// (sdfCellJitterVariant); distances never depend on any of them.
 void sdfApplyCellMaterial(int key, uint stride, bool trackMaterial, inout int materialDelta) {
     if (trackMaterial && (stride != 0u)) {
         materialDelta = key * (int)stride;
     }
-}
-// SDF_OP_WALLPAPER_FOLD's point map, which the generic walk and a rigid leaf's fold run share. Header lanes: y = the
-// wallpaper group, z = the fold plane (0 = XZ, 1 = XY, 2 = YZ), w = the parity-material stride. The fold is an isometry,
-// so no distance factor changes. The stride recolors the shapes the fold repeats: the cell key strides their declared
-// material, so each lattice cell selects its own row of the palette; distances never depend on it.
-float3 sdfWallpaperFoldOp(float3 p, uint4 instructionHeader, float4 data0, float4 data1, bool trackMaterial, inout int parityMaterialDelta) {
-    uint group = SDF_INSTRUCTION_SHAPE(instructionHeader);
-    uint plane = SDF_INSTRUCTION_BLEND(instructionHeader);
-    uint axisA = ((plane == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X);
-    uint axisB = ((plane == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z);
-    int cellKey;
-    float2 cellPoint = float2(puckComponent(p, axisA), puckComponent(p, axisB));
-    float2 folded = sdfWallpaperFoldCell(cellPoint, group, data0.xy, data0.zw, data1.xy, cellKey);
-
-    puckSetComponent(p, axisA, folded.x);
-    puckSetComponent(p, axisB, folded.y);
-
-    sdfApplyCellMaterial(cellKey, SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
-
-    return p;
-}
-// SDF_OP_REPEAT_POLAR's point map, which the generic walk and a rigid leaf's fold run share. The header's shape lane is
-// the axis, its blend lane the mirror; data0 = (sector angle, 1/angle, count, 1/count). The point turns by -sector
-// sectors in the plane perpendicular to the axis, and a mirrored sector reflects across its bisector. sector and
-// signedAngle (the in-sector angle before the mirror) are what the gradient walk's Jacobian reads. The per-sector
-// material variant wraps the raw sector into [0, count) and strides the palette, the channel the wallpaper fold and
-// cell jitter recolor through.
-float3 sdfRepeatPolarOp(float3 p, uint4 instructionHeader, float4 data0, bool trackMaterial, inout int parityMaterialDelta, out int sector, out float signedAngle) {
-    uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
-    float2 pv;
-    if (polarAxis == SDF_AXIS_X) { pv = p.yz; }
-    else if (polarAxis == SDF_AXIS_Z) { pv = p.xy; }
-    else { pv = p.xz; }   // SDF_AXIS_Y (default): the XZ ground plane
-
-    float sectorAngle = data0.x;
-    float a = (atan2(pv.y, pv.x) + (0.5 * sectorAngle));
-    float r = length(pv);
-    sector = (int)floor(a * data0.y);
-    a = ((a - (sectorAngle * sector)) - (0.5 * sectorAngle));  // a in [-angle/2, angle/2)
-    signedAngle = a;
-    if (SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) { a = abs(a); }
-    pv = (float2(cos(a), sin(a)) * r);
-
-    if (polarAxis == SDF_AXIS_X) { p.yz = pv; }
-    else if (polarAxis == SDF_AXIS_Z) { p.xy = pv; }
-    else { p.xz = pv; }
-
-    int count = (int)data0.z;
-    int wrapped = (sector < 0) ? (sector + count) : ((sector >= count) ? (sector - count) : sector);
-    sdfApplyCellMaterial(wrapped, SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
-
-    return p;
 }
 // A shape's material once a fold's stride has recolored it: never a screen sentinel (the whole >= SDF_SCREEN_MATERIAL
 // range, not just the exact value: a screen-instance id must survive intact). The generic walk's shape and a rigid leaf
@@ -181,6 +126,31 @@ float sdfMaskProduct(uint firstRow, uint rowCount, float3 q, uint dataOffset) {
     }
     return weight;
 }
+#ifdef SDF_FIELD_DUAL
+// The gradient walk's mask weight: its value at q, as sdfMaskProduct answers it, and its slope from four tetrahedral taps
+// of the weight alone about q, sdfDualLocalSpacing apart at SDF_DUAL_LOCAL_TAPS' corners, turned through the walk's
+// Jacobian, as a hand-written primitive's dual takes its own. Every tap runs through the loop's one call site, so the
+// mask walk is inlined once. Tap 0 is q itself; taps 1 to 4 the corners (1, -1, -1), (-1, -1, 1), (-1, 1, -1) and
+// (1, 1, 1).
+SdfDual sdfMaskProductDual(uint firstRow, uint rowCount, float3 q, float3x3 jacobian, uint dataOffset) {
+    float value = 0.0;
+    float3 slope = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint tap = 0u; tap <= 4u; tap++) {
+        float3 corner = float3(
+            (((tap == 1u) || (tap == 4u)) ? 1.0 : -1.0),
+            (((tap == 3u) || (tap == 4u)) ? 1.0 : -1.0),
+            (((tap == 2u) || (tap == 4u)) ? 1.0 : -1.0));
+        float weight = sdfMaskProduct(firstRow, rowCount, (q + (corner * ((tap == 0u) ? 0.0 : sdfDualLocalSpacing))), dataOffset);
+        if (tap == 0u) {
+            value = weight;
+        } else {
+            slope += (corner * weight);
+        }
+    }
+    return sdfdMake(value, mul((slope * (0.25 / sdfDualLocalSpacing)), jacobian));
+}
+#endif
 float sdfFieldLane(int slot, uint lane) {
 #ifdef SDF_DYNAMIC_TRANSFORMS
     if (slot != SDF_TRANSFORM_SLOT_NONE) { return puckComponent(sdfDynamicTransformRow(3u * (uint)slot + 2u), lane); }
@@ -316,9 +286,13 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     uint rootDynamicIndex = 0u;
 #endif
     // SDF_OP_LANE_ERODE's pending effect on the NEXT SDF_OP_SHAPE_BLEND: a cheap early-out skip (no field cost) or,
-    // otherwise, a world-unit additive erosion. Consumed and cleared there; reset with the chain.
+    // otherwise, a world-unit additive erosion, which the gradient walk carries with its slope from the erosion's point.
+    // Consumed and cleared there; reset with the chain.
     bool laneErodeSkipShape = false;
     float laneErodeAmount = 0.0;
+#ifdef SDF_FIELD_DUAL
+    float3 laneErodeGradient = float3(0.0, 0.0, 0.0);
+#endif
     // The texturing half of an active wallpaper fold: the cell key times the fold's material stride, added to the
     // material id of later shape wins in the chain (never to the screen sentinel). Reset with the chain.
     int parityMaterialDelta = 0;
@@ -383,8 +357,11 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
         float3 shapePosition = localPosition;
         float shapeScale = 1.0;
         // -0.0 adds exactly nothing to every candidate, signed zeros included; a generic shape's pending lane erosion
-        // replaces it.
+        // replaces it, and in the gradient walk its slope.
         float shapeErosion = -0.0;
+#ifdef SDF_FIELD_DUAL
+        float3 shapeErosionGradient = float3(0.0, 0.0, 0.0);
+#endif
         float shapeStepScale = 0.0;
         bool composePending = false;
         float composeCandidate = SDF_FAR_DISTANCE;
@@ -718,7 +695,8 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 #ifdef SDF_FIELD_DUAL
             SdfDual shapeDual = evaluateShape(shapeType, sdfdMake(shapePosition, localJacobian), shapeData0, shapeData1);
             float candidate = ((shapeDual.v * shapeScale) + shapeErosion);
-            composeGradient = (shapeDual.d * (shapeScale * ((shapeStepScale > 0.0) ? shapeStepScale : 1.0)));
+            float candidateGradientScale = ((shapeStepScale > 0.0) ? shapeStepScale : 1.0);
+            composeGradient = ((shapeDual.d * (shapeScale * candidateGradientScale)) + (shapeErosionGradient * candidateGradientScale));
 #else
             float candidate = ((evaluateShape(shapeType, shapePosition, shapeData0, shapeData1) * shapeScale) + shapeErosion);
 #endif

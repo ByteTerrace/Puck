@@ -1,13 +1,7 @@
-// The character a seat drives under: the identity template every character an account mints starts as
-// (identity.puck), and the fact lane through which a world's rules read and write the character's facts
-// (`setIdentityFact`, `$identity:<body>:<fact>`). The lane holds one cell per seated body and fact, keyed
-// `<body>-<package>$<fact>`; a world reads only what a seat's character carries, and writes only its own package's facts.
-//
-// How a world admits the avatar a visiting character claims (the player module's exported avatars): it takes it as it
-// is, its kits held to a walk no slower than half a metre a second and no faster than eight, and its body no taller than
-// 2.5 m nor wider than half a metre in radius, which admits the standard's walker and anything near a person's size. An
-// avatar the world cannot take (one too large, or one reading rows the world lacks) is seated as the world's own avatar.
-// A world refines `admit` by its members, or lists `Restyle` with the look every visitor wears.
+// Character identity defaults and visiting-avatar admission rules.
+// Sets `identity.puck` as the base template for player identities, opens the `identity` fact table (where each world writes
+// its own namespaced package facts), and allows visiting avatars matching human-scale bounds (0.5..8 m/s walk speed,
+// <= 2.5 m tall, <= 0.5 m radius), substituting the world's own avatar if a visitor's cannot be admitted.
 
 seatDefaults {
   identityTemplate: "identity.puck"

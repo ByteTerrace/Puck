@@ -307,11 +307,19 @@ internal sealed class WorldBoundaryScan {
         var run = (m_run ??= new ScanRun(owner: this));
 
         run.Phase = phase;
+        WorldTickWork.Process.Add(amount: m_forked.Count, kind: WorldTickWork.ScanPartitions);
         if ((jobs is null) || jobs.Serial || (run.PlanByCost(jobs: (jobs.Workers.Count * JobsPerWorker)) <= 1)) {
             run.Jobs.Whole(partitions: m_forked.Count);
             run.Run(partition: 0);
+            WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.ScanSerial);
         } else {
             jobs.Fork(body: run, jobClass: JobClass.Tick, partitions: run.Jobs.Count);
+
+            var seats = 0L;
+
+            foreach (var partition in m_forked) { seats += partition.Count; }
+            WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.ScanForks);
+            WorldTickWork.Process.Add(amount: seats, kind: WorldTickWork.ScanForkedSeats);
         }
     }
     // One partition's share of the selection: whether each of its seats is visited, from what the seat's body, latches,

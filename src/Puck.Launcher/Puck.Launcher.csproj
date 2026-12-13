@@ -3,6 +3,7 @@
         <AssemblyName>Puck.Launcher</AssemblyName>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Launcher</RootNamespace>
     </PropertyGroup>
     <PropertyGroup>

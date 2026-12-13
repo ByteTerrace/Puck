@@ -25,7 +25,12 @@ internal sealed class CartridgeFetchStage : IPostStage<PostContext> {
                     }
                 }
 
-                var cartridge = new AgbCartridge(rom: rom);
+                using var instance = AgbMachineFactory.Create(configuration: new AgbMachineConfiguration(
+                    bios: context.BiosImage,
+                    rom: rom
+                ));
+                var cartridge = instance.GetRequiredService<AgbCartridge>();
+                var bus = ((AgbBus)instance.Machine.Bus);
 
                 cartridge.WriteGpio(
                     register: 0xC8u,
@@ -44,18 +49,34 @@ internal sealed class CartridgeFetchStage : IPostStage<PostContext> {
                     0x81FE, 0x8200, 0x8300, 0x8400, 0x8500, 0x8502, 0x1FFFC, 0x1FFFE, 0x20000, 0x20002])) {
                     var expected = ((ushort)(cartridge.ReadRom(offset: address)
                         | (cartridge.ReadRom(offset: (address + 1u)) << 8)));
-                    var actual = cartridge.ReadRomBurst(
+                    var burst = cartridge.ReadRomBurst(
                         address: address,
                         sequential: false
                     );
+                    var cpuAddress = (AdvancedGamingBrickMachine.CartridgeEntryPoint + address);
 
-                    if (actual != expected) {
-                        return PostStageOutcome.Fail(detail: $"{gameCode}, length={length:X}, address={address:X}: {actual:X4} != {expected:X4}");
+                    if ((burst != expected) ||
+                        (bus.ReadCode16(address: cpuAddress, access: BusAccessType.NonSequential) != expected) ||
+                        (bus.Read16(address: cpuAddress, access: BusAccessType.NonSequential) != expected) ||
+                        (bus.DebugRead16(address: cpuAddress) != expected)) {
+                        return PostStageOutcome.Fail(detail: $"{gameCode}, length={length:X}, address={address:X}: halfword differs from {expected:X4}");
+                    }
+
+                    var aligned = address & ~3u;
+                    var word = 0u;
+
+                    for (var lane = 0; (lane < 4); ++lane) {
+                        word |= ((uint)cartridge.ReadRom(offset: (aligned + ((uint)lane)))) << (8 * lane);
+                    }
+                    if ((bus.ReadCode32(address: cpuAddress, access: BusAccessType.NonSequential) != word) ||
+                        (bus.Read32(address: cpuAddress, access: BusAccessType.NonSequential) != word) ||
+                        (bus.DebugRead32(address: cpuAddress) != word)) {
+                        return PostStageOutcome.Fail(detail: $"{gameCode}, length={length:X}, address={address:X}: aligned word differs from {word:X8}");
                     }
                 }
             }
         }
 
-        return PostStageOutcome.Pass(detail: "240 halfwords matched byte reads across empty/odd ROM images, GPIO/tilt overlays and 128 KiB page boundaries");
+        return PostStageOutcome.Pass(detail: "Code, data, peek and burst reads matched individual ROM bytes at 240 addresses across empty/odd images, GPIO/tilt overlays and 128 KiB page boundaries");
     }
 }

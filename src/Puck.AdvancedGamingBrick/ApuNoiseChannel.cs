@@ -31,17 +31,30 @@ public sealed partial class ApuNoiseChannel {
     public void Step(int cycles) {
         m_frequencyTimer -= cycles;
 
-        while (m_frequencyTimer <= 0) {
-            m_frequencyTimer += ((Divisors[m_divisorCode] << m_shiftClock) * 4); // ×4 for the AGB master clock
-
-            var feedback = (m_lfsr ^ (m_lfsr >> 1)) & 1;
-
-            m_lfsr = ((ushort)((m_lfsr >> 1) | (feedback << 14)));
-
-            if (m_widthMode) {
-                m_lfsr = ((ushort)((m_lfsr & ~0x40) | (feedback << 6)));
-            }
+        if (m_frequencyTimer > 0) {
+            return;
         }
+
+        var steps = ApuFrequencyTimer.Reload(timer: ref m_frequencyTimer, period: ((Divisors[m_divisorCode] << m_shiftClock) * 4));
+        var bits = (int)m_lfsr;
+
+        // The low 14 bits of bits XOR (bits >> 1) are the next 14 feedback bits in order.
+        // In narrow mode the additional insertion at bit 6 reaches the tap after only six steps.
+        while (steps > 0) {
+            var count = Math.Min(val1: steps, val2: (m_widthMode ? 6 : 14));
+            var mask = ((1 << count) - 1);
+            var feedback = (bits ^ (bits >> 1)) & mask;
+
+            bits = ((bits | (feedback << 15)) >> count);
+            if (m_widthMode) {
+                // Overwrite the inserted bits while preserving the upper stages for later width changes.
+                var shift = (7 - count);
+
+                bits = (bits & ~(mask << shift)) | (feedback << shift);
+            }
+            steps -= count;
+        }
+        m_lfsr = ((ushort)bits);
     }
     /// <summary>Reads back the envelope register (NR42): initial volume, direction, and period.</summary>
     public byte ReadEnvelope() =>

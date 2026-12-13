@@ -1,43 +1,10 @@
-// A control panel: a console on a pedestal whose glass lists a set of entries, one of them chosen, the way a display
-// station's console browses its catalog (architecture.puck's console language: the ochre elbow and bar, cream and teal
-// buttons, the chosen row lit amber). A library: it hands its importers the panel's creations, placements, state, rules,
-// cameras, spawn points and terminals as templates and functions, and emits no document. What a panel's choice does is
-// its importer's: a portal routes by it (portal.puck), a lift calls its car by it.
+// Control panel library: a pedestal screen displaying a paginated list of selectable items (`{ title, note }`).
+// Worlds build panels via `panelSet(panels)` and pass that set to `panelPrototypes`, `panelPlacements`, `panelState`,
+// `panelRules`, `panelCameras`, `panelSpawns`, and `panelTerminals` (e.g. to switch portal destinations or call lifts).
 //
-// A panel is `{ id, title, entries, choice, site, x, y, z, yaw, parent }`: `id` names its placements (`<id>-panel`, the
-// stand, and `<id>-panel-screen`, its glass) and keys its cells; `entries` is its list, each `{ title, note }`; `choice`
-// the entry it boots on; `[x, y, z]` its foot in the frame of `parent` (a placement id, or null for the world), which
-// stands in the world where the frame `site` puts it (frame.puck: the parent's position, yaw and scale); and `yaw` turns
-// its glass's front the way a placement's yaw turns it (0 faces -z, 180 faces +z). Its glass's points are given facing
-// +Z, as architecture.puck's pieces are, and placed with `facingWorld`; its glass's paints stand in the world's frame,
-// so they take the site's turn and scale too.
-//
-// A player uses a panel as a terminal (contexts/terminal.puck): within its reach the context button engages it, the
-// seat's camera eases to the panel's desk view, and a tap on a row of its list chooses that entry. PREV and NEXT turn
-// the list a page when it holds more entries than a page shows; each page is a screen creation of its own that the glass
-// responds with, so a page's titles are paints and only the inks follow state. A world gathers every panel's terminals
-// with its other terminals into its one `terminalPlay` (`panelTerminals`), since that template is a world's singleton.
-//
-// A world's panels are one set (`panelSet`), which every template here takes whole: the set numbers every panel's
-// entries in one run, so one rule over all the panels writes any panel's cells, and a panel costs the world its glass's
-// own contact sweep and nothing more a tick. A world declares the set's state once (`panelState`) and its rules once
-// (`panelRules`).
-//
-// The state, keyed by panel:
-//
-//   panelChoice   the chosen entry's index: the lit row, and what an importer reads (a door's routes read it whole)
-//   panelPick     the last entry a tap chose, plus one: a mailbox an importer that acts on every tap clears to 0
-//   panelPage     the page the list shows
-//   panelTitle    the chosen entry's title and note, which the glass's detail shows
-//   panelNote
-//   panelShownAt  the choice the title, note and inks were last written for
-//   panelTap      the glass's last lift, as its contact sweep posts it: a row plus one, -1 for NEXT, -2 for PREV
-//   panelBase     where the panel's entries start in the set's run, panelCount how many it has and panelLast its last
-//                 page
-//
-// and, keyed by an entry's place in the set's run, `panelInk` (each row's ink, the chosen one lit) and `panelTitles` and
-// `panelNotes`, each entry's copy, which the detail is written from. A rule or a console write to `panelChoice` moves the
-// glass as a tap does.
+// Each panel record `{ id, title, entries, choice, site, x, y, z, yaw, parent }` creates placements `<id>-panel` and
+// `<id>-panel-screen`, tracks selection in `panelChoice[<id>]` and tap events in `panelPick[<id>]`, and automatically
+// updates detail text, highlight ink, and page state across all observers when any item or page button is tapped.
 import "architecture"
 import "contexts/terminal"
 import "frame"

@@ -256,11 +256,9 @@ uint sdfInstanceCountClamped() {
 // drives it non-positive still yields a finite warp rather than a divide-by-zero or a sign flip.
 // SDF_LANE_ERODE_RAGGED_AMOUNT is SDF_OP_LANE_ERODE's ragged-front noise weight: how far the noise sample (centered,
 // [-0.5, 0.5]) perturbs the saturated lane fraction before it scales the target shape's reach — 0 would erode a
-// uniform, noise-free front.
-// The hash-stream triple SDF_OP_LANE_ERODE folds into sdfValueNoise3 — the op carries no seed lane of its own
-// (data0/data1 are fully spent on lane index/from/to/noiseScale/reach), so every erode instruction shares one fixed,
-// still-decorrelated-per-axis stream (reusing the existing hash-stream separators, never a fresh magic constant).
-#define SDF_LANE_ERODE_SEED uint3(SDF_HASH_STREAM_A, SDF_HASH_STREAM_B, SDF_HASH_TUMBLE)
+// uniform, noise-free front. The op carries no seed lane of its own (data0/data1 are fully spent on lane
+// index/from/to/noiseScale/reach), so its formula (SdfFieldFormulas.LaneErodeAmount) reads the noise at the hash-stream
+// triple (SDF_HASH_STREAM_A, SDF_HASH_STREAM_B, SDF_HASH_TUMBLE) every erode instruction shares.
 
 // The scene's directional sun, PRE-NORMALIZED to the exact float32 triple that DXC's DXIL backend constant-folds
 // normalize(float3(0.55, 0.85, 0.35)) into (bits 0x3F03708B / 0x3F4B224B / 0x3EA7496B). DXC's SPIR-V backend does NOT

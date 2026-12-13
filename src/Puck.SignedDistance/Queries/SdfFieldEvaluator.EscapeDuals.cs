@@ -4,24 +4,23 @@ using Puck.Maths;
 namespace Puck.SignedDistance.Queries;
 
 // THE ESCAPES' DUALS: the forward-mode reading of each hand-written shape the point walk reads through EvaluateShapeEscape
-// (a star or polygon fold, a convex polygon, a path's fill or stroke, a glyph and a sampled region), so the gradient walk
+// (a convex polygon, a path's fill or stroke, a glyph and a sampled region), so the gradient walk
 // (SdfFieldEvaluator.Gradient.cs) takes such a shape's slope as it takes a formula's: one walk carrying the point's world
 // Jacobian, where a tetrahedral stencil read the shape's distance at four more points. Each rule mirrors its point
 // reading step for step (ShapeEscapes.cs, Path.cs, SdfConvexPolygonSolid) and decides every branch (the nearest edge,
-// a clamp, a fold's sector, an atlas texel or a voxel) by the values as that reading does, so at a crease it answers the
-// face the point reads. The value the walk keeps is the point reading's own; these answer the slope. The one point a rule
-// has no derivative at, a star's centre, where its fold's angle is undefined, falls back to the stencil. Every operation
-// is integer arithmetic on raws, deterministic on every machine.
+// a clamp, an atlas texel or a voxel) by the values as that reading does, so at a crease it answers the face the point
+// reads. The value the walk keeps is the point reading's own; these answer the slope. The star and regular polygon are a
+// shared formula (SdfFieldFormulas.PolygonStar) whose dual the generator lowers with the rest. Every operation is integer
+// arithmetic on raws, deterministic on every machine.
 public sealed partial class SdfFieldEvaluator {
-    // An escape's slope at a dual point (its gradient along the world axes), or false where its rule has no derivative.
+    // An escape's slope at a dual point (its gradient along the world axes), or false for a shape with no dual rule here.
     private static bool TryEscapeSlope(in CompiledInstruction instruction, FixedGradient3 p, out FixedVector3 slope) {
         var dual = instruction.ShapePointAction switch {
-            SdfShapePointAction.PolygonStar => DualPolygonStar(instruction: in instruction, p: p),
             SdfShapePointAction.ConvexPolygon => DualConvexPolygonSolid(instruction: in instruction, p: p),
             SdfShapePointAction.Path => DualPathSolid(instruction: in instruction, p: p),
             SdfShapePointAction.SampledRegion => ((instruction.SampledRegion is { } region) ? DualSampledRegion(p: p, region: region) : FarDistance),
             SdfShapePointAction.Glyph => DualGlyph(instruction: in instruction, p: p),
-            _ => null,
+            _ => (FixedGradient?)null,
         };
 
         slope = (dual?.Gradient ?? FixedVector3.Zero);
@@ -128,57 +127,6 @@ public sealed partial class SdfFieldEvaluator {
             : DualPolygon2D(edges: edges, p: DualRevolve2D(o: instruction.Data0W, p: p)));
 
         return FixedGradients.Subtract(a: solid, b: instruction.Data1W);
-    }
-    // SdfPolygonStar over a dual point. The sector fold turns the profile by a whole number of sectors and mirrors its
-    // second axis on a sector's lower half: an isometry, constant within the sector the point reads, so its Jacobian is
-    // that turn and mirror, found from the profile's own angle and the folded one. The point reading takes the angle from
-    // the profile with its axes swapped (Atan2 of (x, y)), so the turn is applied to the swapped profile. A profile at the
-    // origin has no angle, and no derivative.
-    private static FixedGradient? DualPolygonStar(in CompiledInstruction instruction, FixedGradient3 p) {
-        var extruded = (instruction.Data1Y > Half);
-        var profile = (extruded ? FixedGradients.Vec2(x: p.X, y: p.Y) : DualRevolve2D(o: instruction.Data0W, p: p));
-        var at = profile.Value;
-        var length = at.Length;
-
-        if (length <= FixedQ4816.Zero) {
-            return null;
-        }
-
-        var radius = instruction.Data0X;
-        var sector = FixedQ4816.Max(x: instruction.Data0Y, y: FixedQ4816.Epsilon);
-        var edge = new FixedVector2(X: instruction.Data0Z, Y: instruction.Data1Z);
-        var (sectorSin, sectorCos) = FixedQ4816.SinCos(angle: sector);
-        var folded = (FixedQ4816.FromRawBits(value: FixedQ4816.Atan2(x: at.Y, y: at.X).Value.FloorModulo(modulus: (sector + sector).Value)) - sector);
-        var (foldSin, foldCos) = FixedQ4816.SinCos(angle: folded);
-        // The profile's own angle β, from its swapped axes: cos β = y / |p|, sin β = x / |p|; the turn θ = φ − β.
-        var cosBeta = (at.Y / length);
-        var sinBeta = (at.X / length);
-        var cosTurn = ((foldCos * cosBeta) + (foldSin * sinBeta));
-        var sinTurn = ((foldSin * cosBeta) - (foldCos * sinBeta));
-        var mirror = ((foldSin < FixedQ4816.Zero) ? -FixedQ4816.One : FixedQ4816.One);
-        var turned = FixedGradients.Vec2(
-            x: FixedGradients.Subtract(a: FixedGradients.Multiply(a: profile.Y, b: cosTurn), b: FixedGradients.Multiply(a: profile.X, b: sinTurn)),
-            y: FixedGradients.Multiply(a: FixedGradients.Add(a: FixedGradients.Multiply(a: profile.Y, b: sinTurn), b: FixedGradients.Multiply(a: profile.X, b: cosTurn)), b: mirror)
-        );
-        var q = FixedGradients.Subtract(a: turned, b: (new FixedVector2(X: sectorCos, Y: sectorSin) * radius));
-        var along = FixedGradients.Clamp(
-            a: FixedGradients.Negate(a: FixedGradients.Dot(a: q, b: edge)),
-            high: FusedArithmetic.MultiplyDivide(divisor: FixedQ4816.Max(x: edge.Y, y: FixedQ4816.Epsilon), multiplicand: radius, multiplier: sectorSin),
-            low: FixedQ4816.Zero
-        );
-
-        q = FixedGradients.Add(a: q, b: FixedGradients.Multiply(a: edge, b: along));
-
-        var side = q.X.Value;
-        var distance = ((side < FixedQ4816.Zero)
-            ? FixedGradients.Negate(a: FixedGradients.Length(a: q))
-            : ((side > FixedQ4816.Zero) ? FixedGradients.Length(a: q) : FixedQ4816.Zero));
-
-        if (extruded) {
-            distance = DualExtrudeChamfer2D(c: FixedQ4816.Zero, d: distance, h: instruction.Data0W, pz: p.Z);
-        }
-
-        return FixedGradients.Subtract(a: distance, b: instruction.Data1W);
     }
     // SdfGlyph over a dual point: the atlas letter's bilinear field inside its band, met with its quad, extruded; the
     // quad alone for a glyph read without an atlas.

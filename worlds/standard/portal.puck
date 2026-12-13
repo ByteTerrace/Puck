@@ -1,22 +1,11 @@
-// A portal: a framed canvas that is a door. Walk into its glass and you pass through it into another world, or another
-// place in this one; while you stand outside, its glass is a window onto where it leads, rippling like an event horizon.
-// A library: it hands its importers the portal's creation, its face, its placements, the panel that points it, and its
-// library's rows as templates and functions, and emits no document. Where each portal stands, how its frame looks and
-// where it leads are the importing world's: one portal is a row, and a world places any number from its layout.
+// Portals: framed doorways that act as live windows and crossings to other worlds, or back into this room as a mirror.
+// Provides templates for portal creations, placements, route panels, and world references/destinations.
 //
-// A portal leads nowhere until a world wires it, and a portal wired to nothing is a mirror (the owner's ruling): its
-// glass shows the room it stands in, reflected through the glass, and walking into it steps you back out of the same
-// portal, turned about, into that room. It is never a wall, a dead end or a fall. A portal whose chosen destination
-// cannot be reached (unresolved, refused) falls back to the mirror too. Wiring is two things, both the world's own:
+// An unwired portal (or one whose destination is unreachable) falls back to a mirror showing the current room and stepping
+// you back out turned around. Wire portals using a `portalEntry` library (`portalsPlaced`) and optionally add a control
+// panel (`portalPanels` passed to `panelSet`) so players can switch destinations in-world.
 //
-//   the library   one list of the destinations the world's portals may lead to, each a `portalEntry`: the
-//                 destination's name, the world document it opens, the face a traveller steps out of there (its
-//                 arrival), and the title and note a panel shows. The library's `references` and `destinations` rows
-//                 are `portalReferences` and `portalDestinations` of it, and a world starts no destination its library
-//                 does not name.
-//   each portal   which entry it starts on (`route`, its place in the library), or none (`route: null`, a mirror).
-//
-// Wiring portal 3 to the garden:
+// Example:
 //
 //   let library = [portalEntry(destination: "garden", document: "garden", title: "THE GARDEN", note: "A sunset plot.")]
 //   let portals = [
@@ -24,42 +13,9 @@
 //   ]
 //   portalsPlaced(portals: portals, library: library)
 //
-// which writes the library's rows, the portals' creations and placements and their route cells (each piece is also a
-// template or function of its own: `portalReferences`, `portalPrototypes`, `portalState` and so on). A portal with a
-// library stands its panel (panel.puck) at its right, a console listing the library and, last, MIRROR, so a player
-// points the portal at any entry or at nothing, as a display station browses its catalog; the world adds
-// `portalPanels(portals)` to its panel set. `to: entry` wires a portal to one entry for good, with no panel (a painting
-// on a wall). One entry leads to no fixed world: the way back (`portalOrigin`), which sends each traveller out of the
-// door it came through, so a world any number of worlds link stands one door home for all their visitors.
-//
-// A portal is a row (`portalOf` writes one with its defaults):
-//
-//   id          its placement's and its prototype's id, and its panel's; a crossing names `<id>/glass` as its counterpart
-//   x, y, z     its foot, on the glass's plane, in the frame of `parent` (a placement id, or null for the world), which
-//   site        stands in the world where the frame `site` puts it (frame.puck: the parent's position, yaw and scale)
-//   yaw         the way its glass faces, as a placement's yaw turns it (0 faces -z, 180 faces +z)
-//   look        its frame (`portalStanding`, or a world's own: the canvas's `proud` and its `rings`, below)
-//   library     the entries it may lead to, in the world's order; empty for an unconnected portal
-//   route       the entry it starts on, or null for the mirror
-//   panel       whether it stands a panel (only with a library)
-//   plaque      `{ title, note }` lettered on a plaque beside it (a wall or a post, as its look says), or null
-//   title       the text lettered on a board over its lintel, in the look's title style (`portalTitleStyle`): the given
-//               `title`, else the title of the entry a `to` portal is wired to when it has no plaque, else none (a
-//               portal with a panel or a plaque already names where it leads there)
-//
-// The portal's face routes by one cell (the engine's `WorldFaceRoutes`): its panel's `panelChoice` at the portal's id, or
-// its own `portalRoute-<id>` slot for a portal with no panel (`portalState`). The authority's door scan reads the cell and
-// decides both where the door leads and what its glass shows, and everyone sees the same; a cell naming no entry takes
-// the mirror, the routes' fallback.
-//
-// A library is one list. An entry is a single destination today; a federated portal group (the worlds of a hub's
-// federation, each member a destination every member's portals list) is to be an entry of the same list, expanding to
-// its current members (docs/decisions/play.md, "Portals and their panels").
-//
-// A portal's glass is a window drawn at the share of the screen it covers and only while it is seen (the engine's portal
-// visibility), and it holds a session only while its door is open, one route at a time. A mirror holds a session onto
-// the world it stands in, which shares that world's one image (no second stream, no second residency), and draws as one
-// more view of the world's own frame, reflected: the module adds no work of its own that grows with where it leads.
+// Each `portalOf` row defines `id`, `[x, y, z]` foot position in `parent`'s frame (`site`), `yaw` (0 faces -Z, 180 faces +Z),
+// frame `look` (`portalStanding`), `library`, initial `route` index (`null` = mirror), `panel` flag, `plaque` text, and lintel `title`.
+// Routes are driven by state (`panelChoice` or `portalRoute-<id>`), and `portalOrigin` creates a dynamic "way back" return door.
 import "bounds"
 import "panel"
 import "frame"
@@ -117,8 +73,7 @@ function portalTitleStyle(em = 0.26, board = portalTitleBoardRow, ink = portalTi
 }
 function portalTitleOf(look) = (look.title ?? portalTitleStyle())
 
-// A freestanding look: posts and a lintel `post` metres thick round the canvas in one palette row, standing as far behind
-// the glass as before it, a plaque on a post at the right, and titles lettered in `title`.
+// Standard freestanding frame style: posts and lintel of thickness `post` in one colour, with a post plaque and lintel title.
 function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, title = portalTitleStyle()) = {
   proud: 0
   rings [{ width: (2 * post), front: 0.08, back: 0.08, row { color: color, roughness: roughness, specular: specular } }]
@@ -260,11 +215,7 @@ template portalRing(label, inset, ring, slot) {
   )
 }
 
-// A portal's creation, named `label`: face 0, the canvas's rim, names the glass, which shows through the opening carved
-// out of it and stands `look.proud` before the creation's plane; then the look's rings, and the plaque, lettered with
-// `plaque` when it is not null, and the board over its lintel lettered with `title` when that is not null. Its palette is
-// the canvas's black, a row a ring, then the plaque's board, ink and post, then the title's board and ink
-// (`portalSlots`).
+// Builds the portal creation with the subtracted glass opening, frame rings, optional plaque, and lintel title.
 template portalCreation(label, look, plaque = null, title = null) {
   let slots = portalSlots(look)
   let outer = portalOuter(look)
@@ -418,13 +369,7 @@ function portalDoor(destination, counterpart, open = null, gate = null, otherwis
     fallback { destination: otherwise.destination, counterpart: otherwise.counterpart }
   }))
 
-// The glass face a portal wears: a door onto `destination` and a window showing what lies past it, rippling with every
-// body that touches or passes through; the way back's window is the mirror. `routes`, when not null, points the door and
-// the window at one of a list of destinations by a state cell (`portalRoutes`); `destination`, `counterpart` and
-// `fallback` are then the route it shows before the authority first reads the cell. `otherwise` is where the way back
-// sends a traveller with none (`portalOrigin`). `farBelow`, when not null, is the display pixels under which the window
-// draws its destination's far product instead of the destination itself, so a door seen small from afar holds none of
-// the world it shows; null always draws the destination.
+// Configures the live window/mirror and doorway crossing behaviour on the portal's `"glass"` face.
 template portalFace(
   destination,
   counterpart,
@@ -480,10 +425,7 @@ template portalState(portals) {
   }
 }
 
-// A world's portals whole: the creations, placements and route cells of `portals`, and the `references` and
-// `destinations` of the `library` they lead into (by default the entries the portals themselves name). A world with
-// panels or rows of its own beside them writes those in its own sections, which compose with these. A crossing a full
-// destination refuses asks again on each of the next eight ticks before the door turns it back.
+// Expands a world's portals as a complete set: prototypes, placements, state cells, references, and destinations.
 template portalsPlaced(portals, library = portalLibraryOf(portals)) {
   portals {
     portalDefaults {

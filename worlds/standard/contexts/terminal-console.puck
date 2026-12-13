@@ -1,33 +1,7 @@
-// A terminal's console: a hidden command line a desk-view terminal's own screen turns into, which runs one of the
-// commands that terminal offers. A library: `terminalPlay(console: ...)` (terminal.puck) expands its template, and a
-// world lists `terminalConsoleFamily()` in its `inputModes`. It names no place, command or look: what each command does
-// is the importing world's rules, which terminals offer it is the world's data, and the screen that shows it is the
-// world's own creation, which reads the console's rows below (`terminalConsoleScreen` writes its text templates).
-//
-// The console is diegetic and shared (the owner's rulings, docs/decisions/play.md "In-world consoles"): it is world
-// state shown on the terminal's own screen, never a panel in one seat's view, so everyone looking at that screen sees
-// the line appear as it is typed and the replies it draws, and a player learns it by watching another. Its state is
-// keyed by the terminal, not by the body typing.
-//
-// Engaged at a terminal, the console key (the backtick, `toggleSources`) opens the terminal's console; it closes it
-// again (as do any `closeSources`), and the console closes when the body that has it open steps back from the
-// terminal. Escape is not among them: it opens the menu (../menu.puck), which the console's controls do not offer.
-// While the console is open, every seat engaged at that terminal works it: its controls are the console's alone, every
-// character its keyboard commits is typed into the terminal's line, Enter runs it, Backspace erases its last character,
-// and nothing the seat presses moves its body or its camera. The console key itself is never typed. A letter is typed
-// in lower case, so a line matches without case. The console key reaches the console rather than the host's developer
-// console because the host's always-active plane answers only a source the seat's active page leaves unbound.
-//
-// A line runs only when it is one of the console's command lines, written in lower case, and the terminal offers it.
-// Running a command posts its `action` and `value` to that terminal's mailbox (`terminalAction` and `terminalValue`),
-// and the world's own rules take it from there as they take a press on the terminal's screen, through the same state;
-// the console shows the command's `reply`. Any other line shows the console's `unknown` reply and changes nothing.
-//
-// The console is a trust boundary its rules enforce, not its look: typed text reaches the simulation only as Text events
-// on `terminalText`, which the authority admits only while the seat's body works an open console (the
-// `terminal-console` input family), and the only thing that reads them is the key rule below. It writes only the line of
-// the terminal the body is engaged with, read from the authority's own `terminalAt` cell, and the run rule writes only
-// that terminal's mailbox, never anything the text names. A line reaches no console verb, grant or other terminal.
+// In-world terminal command line (`terminalConsoleFamily`, expanded via `terminalPlay(console: ...)`).
+// Renders typed input and command replies directly onto the engaged terminal's world screen (`terminalConsoleScreen`),
+// keyed by terminal so nearby players watch the same output. Sandboxed to the terminal's declared commands: typed lines
+// only trigger pre-authored `{ line, action, value, reply, terminals }` records and never touch host console verbs or grants.
 //
 // A command is { line, action, value, reply, terminals }: `line` the text that runs it, `action` a whole number the
 // world's rules read (0, the default, only replies), `value` the number posted beside it, `reply` up to

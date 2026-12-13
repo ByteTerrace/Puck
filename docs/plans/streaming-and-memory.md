@@ -1298,15 +1298,13 @@ hides as much of another's promise (the per-region payer is
 
 **What remains of the step.**
 
-- *Waits the door does not service.* Vulkan's present wait
-  (`VulkanRenderer.TryWaitForPresentQueue`, which has no handle) and a present
-  that blocks in the driver are not ended by the work; Direct3D 12's swap
-  chain wait is (`HostWaits.PaceOn` on its frame latency waitable). A Vulkan
-  host the swap chain paces steps the work at its pumps alone: a job taken at
-  a pump reaches the queue with the frame's batch and is answered at the next
-  pump, so each round trip costs about a frame. The
-  [control plane's step C0.6](engine-job-system.md#build-order) owns the Vulkan
-  half; the reading below says how much is lost until then.
+- *Waits the door does not service.* A present that blocks in the driver is
+  not ended by the work. Both swap chain waits are serviced: Direct3D 12's
+  (`HostWaits.PaceOn` on its frame latency waitable) and Vulkan's
+  (`VulkanRenderer.TryWaitForPresentQueue`, which has no handle, so the door
+  blocks on `vkWaitForPresentKHR` in slices of at most
+  `HostWaits.SlicedWakeLatency` and reads the wake between them). Whether the
+  Vulkan round trip now matches Direct3D 12's is the reading below's to say.
 - *A frame that never waits.* A frame bound by its own CPU or GPU work past
   its period has no pacer wait, and steps the work at its two pumps.
 - *The workspace class's size.* Bake workspaces reserve against the host pool,

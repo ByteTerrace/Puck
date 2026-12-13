@@ -206,8 +206,12 @@ public sealed class AdvancedGamingBrickMachine : ISnapshotableMachine {
                 }
             }
 
-            m_cpu.Step();
-            ++steps;
+            if (m_cpu is Arm7Tdmi arm) {
+                steps += arm.RunToEvent(bus: m_concreteBus, target: target);
+            } else {
+                m_cpu.Step();
+                ++steps;
+            }
         }
 
         return steps;

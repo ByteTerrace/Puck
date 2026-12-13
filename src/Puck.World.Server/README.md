@@ -1195,10 +1195,15 @@ fixed-point step, `FixedWorldCollision.ContactReach`) and a rigid support
 probe's travel (`collision.bodyContacts.rigidSubstepMinimumTravel`), meets that
 box wake. The lattices' own step is settled right after `WorldTick.StepFields`
 (`ObserveFieldSteps`), so a tick ends with no sleeper behind its lattices. A
-response swap that rebuilds the analytic set wakes only the rigid bodies within
-that same reach of the changed rows' colliders (`InstallResponseSolids`, old and
-new colliders). Every other sleeper observes the new version without waking; a
-document install, a half-space or a change already owed wakes them all. Waking every rigid island on each change
+response swap (a door) that rebuilds the analytic set wakes, and clears the rest
+latch of, only the rigid bodies within that same reach of the changed rows'
+colliders (`InstallResponseSolids`, old and new colliders, and whatever the new
+set reports moved as it places its contact spaces), so only the bodies near the
+door probe again. A solid or line-of-sight field compiled beside the analytic
+set feeds no contact and does not widen it, and a change the sleepers already
+owed is settled first, on its own bound. Every other sleeper observes the new
+version without waking; a document install, a half-space, a projected surface's
+roots or a field contact provider wakes them all. Waking every rigid island on each change
 would cost the debug world about 550 rigid advances a tick against about 70
 idle: its hydrology lattice changes every eight ticks and a carrier moves on
 every ride. `world.counters
@@ -1477,10 +1482,22 @@ awake rigid body together through `Puck.Physics.FixedRigidWorld`
   across the step's `JobPool`; each partition owns its surfaces, candidates,
   manifolds, step log and the `ScratchContext` its bodies' contact queries
   borrow from (`WorldBody.BindScratch`), and the join opens their contacts and
-  replays their logs in roster order (`WorldPopulation.RigidPartitions.cs`). The body pairs'
-  manifolds, the `FixedRigidWorld` solve and the contact store stay serial: the
-  solve is one Gauss-Seidel sweep over every manifold, in which manifolds sharing
-  a body each read what the other wrote.
+  replays their logs in roster order (`WorldPopulation.RigidPartitions.cs`). The
+  `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`), the
+  islands forked the same way: an island is the bodies a chain of manifolds
+  through dynamic bodies joins (a static side, the floor or a kit body, joins
+  nothing), numbered by its lowest roster body, with its bodies in roster order
+  and its manifolds in the one sweep's order filtered to it, so each body and
+  manifold ends bit-identical to one sweep over all of them. A pile is one
+  island. The body pairs' manifolds, the solve's opening and close and the
+  contact store stay serial. `world.counters physics.bodies` counts the
+  partitions and islands run (`rigid-partitions`, `rigid-islands`), the phases
+  and solves forked and the bodies they held (`rigid-forks`,
+  `rigid-forked-bodies`, `rigid-island-forks`, `rigid-island-forked-bodies`),
+  those run on the stepping thread (`rigid-serial`, `rigid-island-serial`), the
+  solves that could not split (`rigid-island-whole`) and the largest island
+  (`rigid-island-peak`); `world.tick` counts the boundary scan's the same way
+  (`scan-partitions`, `scan-forks`, `scan-forked-seats`, `scan-serial`).
 
 `WorldBody.ScaleRigid` derives a scale-consistent copy of the compiled facet
 from the body's own live `Scale` (`WorldBody.Scale.cs`) on every read:
@@ -1850,10 +1867,17 @@ completion when the lane answers (`WorldRemoteAuthority.AnswerAsync`). Other
 submissions still wait for their answer, bounded by the same deadline.
 
 The route follows later transfers whether a hop is local or reached over QUIC.
-Each hop checks its own source-scoped credential before following the next route,
-and a local call releases its authority lock before entering another authority.
-Synchronous local traversal refuses after 64 hops, bounding stack use when a
-broken route forms a cycle. An accepted leave retires the traveled credentials
+Each hop checks its own source-scoped credential before following the next route.
+A forwarded intent never enters a local hop from its caller's thread, which is
+another row's tick thread draining that row's mailbox: it crosses the hop's own
+mailbox and is published at that row's next tick boundary
+(`WorldLocalForwardedAuthority.TryForwardIntent`), as a batch reaching a remote
+hop is published at that authority's boundary. The row admits it at the tick
+after the last one it completed, and a row whose tick is already prepared in the
+same wave is never reached. A local submission or route question releases its
+authority lock before entering another authority, and its synchronous traversal
+refuses after 64 hops, bounding stack use when a broken route forms a cycle. An
+accepted leave retires the traveled credentials
 and every retained branch for that incarnation in each forwarding host, without
 removing another traveler's routes. The final body still follows the world's
 authored reconnect-grace policy.

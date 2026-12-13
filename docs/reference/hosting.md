@@ -259,7 +259,10 @@ ends as soon as the display accepts the next frame. It runs services only
 until the refresh the host expects the swap chain to accept the next frame on,
 one render period after it accepted the last, and tries the waitable between
 services, so no service holds a frame past its refresh. Vulkan's present wait
-has no handle and is not serviced. `host.frames` prints how much of each
+has no handle, so the door blocks on `vkWaitForPresentKHR` in slices of at most
+`HostWaits.SlicedWakeLatency` and reads the wake between them
+(`HostWaits.PaceOn` over `IWaitSlices`), with the same service deadline.
+`host.frames` prints how much of each
 iteration's wait the services took (`serviced=` on a listed iteration, and the
 most in any wait and in a missed refresh on the header). On Direct3D 12,
 `world.counters` reads what the display showed from its frame statistics:
@@ -507,7 +510,11 @@ same frame context before it takes another step.
 
 Only the operating system or the driver declares a device lost, never the time
 a wait took. Every synchronous wait on a GPU fence (Direct3D 12, Vulkan, and a
-Direct3D 11 producer's completion) goes through `GpuFenceWait.Until`, which
+Direct3D 11 producer's completion) goes through `GpuFenceWait.Until`, a device
+wait through the wait door (`HostWaits.OnDevice`): it stands in `world.wait`,
+is neither clipped nor charged to the pump's allowance, and the time it blocks
+is the door's device-blocked count, which `host.frames` reads as the
+iteration's blocked time. It
 blocks a second at a time and then reads the device's removed state and the
 fence: a removed Direct3D device's fence reads `UINT64_MAX` and
 `GetDeviceRemovedReason` names the cause, and Vulkan answers
@@ -537,6 +544,18 @@ An `on-queue` job submitted before the waited value is the queue's own work
 standing ahead of it, a long submission; `allowance=unbounded` marks one a held
 frame took with no time limit. When every job reads `finished`, or none is
 named, while the fence stays unmoved, the queue is waiting on something else.
+
+A teardown cannot wait forever on a device hung without being removed, so its
+drain (`GpuTeardown.Drain`) bounds its own thread's fence waits by
+`GpuTeardown.Deadline` and ends in one of three outcomes
+(`GpuTeardownOutcome`): the device drained, or was proven lost, and what its
+work read is released; or neither by the deadline, and the device and
+everything its work may read are kept, unreleased, until the process exits
+(`GpuTeardown.Keep`), with one `[gpu: teardown keeps …]` line each. The hosts'
+teardown steps (`LauncherHostRun.DrainDevice`, `ReleaseUnlessKept`,
+`DrainRetirement`), the presenters' deactivation, the device contexts'
+disposal and the device-loss recovery's drain all take it; a recovery whose
+lost device is kept ends the run rather than rebuild over it.
 
 The queue itself says where it is when its device keeps breadcrumbs
 (`GpuQueueBreadcrumbs`). Every command scope a recorder opens
@@ -598,7 +617,7 @@ crashed, rather than the work the queue was stuck at, is a different tool; none
 is built.
 
 The synchronous job doors that wait on CPU work
-(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`, `StackLane.Run`) follow the same rule: they
+(`JobPool.Fork`, `JobPool.Join`, `JobPool.Settle`, `JobPool.Dispose`, `JobLane.Collect`, `StackLane.Run`) follow the same rule: they
 return only once the work has finished, writing a `[jobs: …; waiting on]` line
 each 30 seconds they wait. A device's release waits the same way for the
 creations holding the device (`ReleaseGate.Close`, under

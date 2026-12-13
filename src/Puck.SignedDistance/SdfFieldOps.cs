@@ -12,6 +12,11 @@ public static partial class SdfFieldOps {
         public virtual SdfFormula? Formula => null;
         // The formula for the factor a point op multiplies into the distance scale, where it has one.
         public virtual SdfFormula? DistanceFormula => null;
+        // The formula for the key a fold's material stride multiplies (a lattice cell's parity or colour), where the walk's
+        // material channel reads one from a formula.
+        public virtual SdfFormula? MaterialFormula => null;
+        // The condition under which an op skips the shape after it, where it has one.
+        public virtual SdfFormula? SkipFormula => null;
         public abstract SdfShaderAction Shader { get; }
         public abstract SdfShaderAction RigidShader { get; }
         public abstract SdfShaderAction PartShader { get; }
@@ -64,12 +69,26 @@ public static partial class SdfFieldOps {
         return resources;
     }
 
-    /// <summary>Returns whether an instruction changes the materials the shapes after it read: a render warp whose
-    /// material holds a stride it adds per cell (a polar repeat's, a wallpaper fold's or a cell jitter's).</summary>
+    /// <summary>Returns whether an instruction changes the materials the shapes after it read: a fold whose material
+    /// holds a stride it adds per cell (a polar repeat's, a wallpaper fold's or a cell jitter's).</summary>
     /// <param name="instruction">The instruction.</param>
     /// <returns><see langword="true"/> when a point read after the instruction can carry a material no shape holds.</returns>
     public static bool TexturesMaterials(SdfInstruction instruction) =>
-        ((PointOf(value: instruction.Op) == SdfPointAction.RenderWarp) && (instruction.Material != 0u));
+        (StridesMaterials(op: instruction.Op) && (instruction.Material != 0u));
+
+    // Whether an op's Material lane holds a per-cell stride rather than nothing: every render warp's, and the polar
+    // repeat's, which the contact reading also reads.
+    internal static bool StridesMaterials(SdfOp op) =>
+        ((PointOf(value: op) == SdfPointAction.RenderWarp) || (op == SdfOp.RepeatPolar));
+
+    // The statement a fold that strides materials runs ahead of its map, where the walk tracks materials and the fold
+    // strides them: the key its formula names at the point before the fold, into the walk's material channel
+    // (sdfApplyCellMaterial, which multiplies it by the stride).
+    private static string StrideMaterial(SdfFormula key, string point) => $$"""
+        if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+            sdfApplyCellMaterial((int){{key.Dispatch(shader: true, ("p", point))}}, SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
+        }
+        """;
 
     [SdfFieldEntry(0)]
     private sealed class ResetPoint : Entry {
@@ -86,6 +105,9 @@ public static partial class SdfFieldOps {
                 #endif
                 laneErodeSkipShape = false;
                 laneErodeAmount = 0.0;
+                #ifdef SDF_FIELD_DUAL
+                laneErodeGradient = float3(0.0, 0.0, 0.0);
+                #endif
                 if (trackMaterial) {
                     parityMaterialDelta = 0;
                 }
@@ -433,6 +455,10 @@ public static partial class SdfFieldOps {
                 float laneErosion = laneErodeAmount;
                 laneErodeSkipShape = false;
                 laneErodeAmount = 0.0;
+                #ifdef SDF_FIELD_DUAL
+                float3 laneErosionGradient = laneErodeGradient;
+                laneErodeGradient = float3(0.0, 0.0, 0.0);
+                #endif
 
                 if (laneEroded) {
                     break;
@@ -476,6 +502,9 @@ public static partial class SdfFieldOps {
                 shapePosition = localPosition;
                 shapeScale = distanceScale;
                 shapeErosion = laneErosion;
+                #ifdef SDF_FIELD_DUAL
+                shapeErosionGradient = laneErosionGradient;
+                #endif
                 shapeStepScale = asfloat(SDF_SHAPE_STEP_SCALE(shapeBoundMeta));
                 composeBlend = SDF_INSTRUCTION_BLEND(instructionHeader);
 
@@ -538,7 +567,7 @@ public static partial class SdfFieldOps {
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Fold;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
-        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Repeat;
+        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Lowered;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
@@ -583,7 +612,7 @@ public static partial class SdfFieldOps {
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Fold;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
-        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.RepeatLimited;
+        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Lowered;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
@@ -625,7 +654,7 @@ public static partial class SdfFieldOps {
         public override SdfPointAction Point => SdfPointAction.EditField;
         public override SdfIntervalAction Interval => SdfIntervalAction.EditField;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
-        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Onion;
+        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Lowered;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
@@ -666,7 +695,7 @@ public static partial class SdfFieldOps {
         public override SdfPointAction Point => SdfPointAction.EditField;
         public override SdfIntervalAction Interval => SdfIntervalAction.EditField;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
-        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Dilate;
+        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Lowered;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
@@ -696,10 +725,11 @@ public static partial class SdfFieldOps {
     }
 
     /// <summary>Folds the evaluation point's in-plane coordinates onto the fundamental cell of a wallpaper symmetry
-    /// group (all 17 IUC groups; square/rectangular lattices plus the equilateral hex lattice for P3 and up). The
-    /// lattice reduction is <see cref="RepeatLimited"/> restricted to two axes (P1 is bit-identical to it); the
-    /// per-cell stage composes mirrors/rotations keyed on the lattice parity. Every branch is an isometry, so
-    /// distances are preserved. Instruction lanes: Shape = <see cref="SdfWallpaperGroup"/>, Blend =
+    /// group: a program folds through the four groups whose every cell wall and in-cell seam is a mirror
+    /// (<see cref="SdfWallpaperFold.IsContinuous"/>: PMM, P4M on a square lattice, P3M1, P6M on the equilateral hex
+    /// lattice). The lattice reduction rounds to the nearest cell, clamped to the limit on a square lattice; the per-cell
+    /// stage composes reflections (a square cell's quarter-turns keyed on its parities, then its diagonal mirror). Every
+    /// branch is an isometry, so distances are preserved. Instruction lanes: Shape = <see cref="SdfWallpaperGroup"/>, Blend =
     /// <see cref="SdfPlane"/>, Material = the parity-material stride (the cell key — checker parity or hex
     /// 3-coloring — strides the material id of later shape wins in the chain; 0 keeps the fold purely geometric).
     /// Data0.xy = cell extents (hex: pitch = x), Data0.zw = their exact reciprocals (<see cref="SdfWallpaperFold.InverseCell"/>),
@@ -707,21 +737,13 @@ public static partial class SdfFieldOps {
     /// unbounded on a hex lattice); Data1.zw are unused.</summary>
     [SdfFieldEntry(12)]
     private sealed class WallpaperFold : Entry {
-        // One point map and recoloring for both readers (sdfWallpaperFoldOp in field/sdf-map.hlsli).
-        public override SdfShaderAction Shader => new(
-            Code: """
-                localPosition = sdfWallpaperFoldOp(localPosition, instructionHeader, data0, data1, trackMaterial, parityMaterialDelta);
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0 | SdfShaderOperands.Data1
-        );
-        public override SdfShaderAction RigidShader => new(
-            Code: """
-                p = sdfWallpaperFoldOp(p, instructionHeader, data0, data1, trackMaterial, parityMaterialDelta);
-                break;
-                """,
-            Operands: SdfShaderOperands.None
-        );
+        public override SdfFormula? Formula => SdfFieldFormulas.WallpaperFoldPoint;
+        public override SdfFormula? MaterialFormula => SdfFieldFormulas.WallpaperFoldKey;
+        // The fold's point map, which the gradient walk carries its Jacobian through, after the stride its cell key sets.
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
+            .After(operands: (SdfShaderOperands.Data0 | SdfShaderOperands.Data1), statements: StrideMaterial(key: MaterialFormula!, point: "localPosition"));
+        public override SdfShaderAction RigidShader => SdfShaderAction.Rigid(("p", Formula!))
+            .After(statements: StrideMaterial(key: MaterialFormula!, point: "p"));
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.RenderWarp;
@@ -769,44 +791,13 @@ public static partial class SdfFieldOps {
     /// content should respect the shell cell (radii within a factor of <c>shellRatio</c>).</summary>
     [SdfFieldEntry(13)]
     private sealed class LogSphere : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                float foldRadius = max(length(localPosition), SDF_LOGSPHERE_MIN_RADIUS);
-                float logRadius = log(foldRadius);
-                float shell = round(logRadius * data0.z);   // nearest shell index k
-                float shellScale = exp(shell * data0.x);    // exp(k*w) = the shell's Cartesian scale = r / rFolded
-
-                localPosition /= shellScale;                // fold every shell onto the prototype
-
-                // Optional Droste spiral: rotate each shell about Z by k*twist. UNCONDITIONAL (twist == 0 -> cos 0 = 1,
-                // sin 0 = 0, an exact identity on both backends) so no divergent branch re-rolls codegen. A rotation is
-                // an ISOMETRY: it neither touches distanceScale nor contributes to the Lipschitz factor. No atan2, so
-                // the Z axis is a plain rotation fixed line, NOT a polar-pinch singularity.
-                float spinAngle = (shell * data0.y);
-                float spinCos = cos(spinAngle);
-                float spinSin = sin(spinAngle);
-
-                localPosition.xy = float2(
-                    ((spinCos * localPosition.x) - (spinSin * localPosition.y)),
-                    ((spinSin * localPosition.x) + (spinCos * localPosition.y)));
-                #ifdef SDF_FIELD_DUAL
-                localJacobian /= shellScale;
-                localJacobian = float3x3(
-                    ((spinCos * localJacobian[0]) - (spinSin * localJacobian[1])),
-                    ((spinSin * localJacobian[0]) + (spinCos * localJacobian[1])),
-                    localJacobian[2]);
-                #endif
-
-                // The r/density metric correction: within a shell the fold is a similarity that shrank space by
-                // 1/shellScale, so evaluateShape(localPosition) UNDERESTIMATES true distance by 1/shellScale — multiply
-                // the candidate back by shellScale. This rides the SAME per-candidate distanceScale channel SDF_OP_SCALE
-                // writes (applied per candidate below), composing multiplicatively when a Scale is also on the chain.
-                // NEVER stepScale (that clamps the FINAL distance once, and cannot per-candidate-correct a mixed chain).
-                distanceScale *= shellScale;
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0
-        ) { Dual = true };
+        public override SdfFormula? Formula => SdfFieldFormulas.LogSpherePoint;
+        public override SdfFormula? DistanceFormula => SdfFieldFormulas.LogSphereDistance;
+        // The r/density metric correction first, read at the point before its fold: within a shell the fold is a
+        // similarity that shrank space by the shell's scale, so a shape read through it underestimates its distance by
+        // that scale, which rides the per-candidate distanceScale channel SDF_OP_SCALE writes (never the step scale, which
+        // clamps the final distance once). Then the fold, which the gradient walk carries the Jacobian through.
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("distanceScale", DistanceFormula!), ("p", Formula!));
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
@@ -859,76 +850,18 @@ public static partial class SdfFieldOps {
     /// keep the in-cell content clear of the <c>round()</c> boundary: jitter/2 + prototype radius ≤ min(spacing)/2.</summary>
     [SdfFieldEntry(14)]
     private sealed class CellJitter : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                uint3 cellKey;
-                localPosition = sdfFoldRepeat(localPosition, data0.xyz, data1.xyz, cellKey);
-                uint3 seed = uint3(SDF_INSTRUCTION_SHAPE(instructionHeader), (SDF_INSTRUCTION_SHAPE(instructionHeader) * SDF_HASH_STREAM_A), (SDF_INSTRUCTION_SHAPE(instructionHeader) * SDF_HASH_STREAM_B));
-                uint3 key = (cellKey ^ seed);
-                uint3 h0 = sdfPcg3d(key);   // still used by the material-variant apply below (every flavor)
-
-                // The POSITION offset r0, shaped by the Blend-lane noise flavor (KEEP IN SYNC with
-                // Puck.SignedDistance.SdfNoiseFlavor). Only r0 changes. Every flavor stays in [0, 1] per axis — CLOSED at 1,
-                // because (float)0xFFFFFFFFu rounds up to 2^32 — so (r0 - 0.5) * jitter holds within +-jitter/2 per
-                // axis (White's bound) and the AnalyzeLipschitz reach term is unchanged for all three.
-                uint noiseFlavor = SDF_INSTRUCTION_BLEND(instructionHeader);
-                float3 r0;
-                if (noiseFlavor == SDF_NOISE_BLUE) {
-                    // The R3 low-discrepancy lattice: alpha_i = round(2^32 / phi3^i) for phi3 = 1.2207440846057596
-                    // (the real root of x^4 = x + 1), as a fixed-point rank-1 lattice on the integer cell index. The uint
-                    // mul-add wraps mod 2^32 = the fractional part, so it is BIT-IDENTICAL across DXC's SPIR-V and DXIL
-                    // (a float frac would diverge). The three alphas are ROTATED across the axes so the offset components
-                    // decorrelate. "Blue-ish" low-discrepancy (de-clumped), NOT true isotropic blue noise. The seed folds
-                    // in ADDITIVELY (a lattice translation preserves low-discrepancy, unlike an xor), so the field varies
-                    // with seed AND a non-zero seed breaks the circulant's (1,1,1) main-diagonal degeneracy.
-                    uint3 uc = (cellKey + seed);
-                    uint bx = ((uc.x * SDF_R3_ALPHA1) + (uc.y * SDF_R3_ALPHA2) + (uc.z * SDF_R3_ALPHA3));
-                    uint by = ((uc.x * SDF_R3_ALPHA2) + (uc.y * SDF_R3_ALPHA3) + (uc.z * SDF_R3_ALPHA1));
-                    uint bz = ((uc.x * SDF_R3_ALPHA3) + (uc.y * SDF_R3_ALPHA1) + (uc.z * SDF_R3_ALPHA2));
-                    r0 = (float3(bx, by, bz) * SDF_INV_2POW32);
-                } else if (noiseFlavor == SDF_NOISE_GAUSSIAN) {
-                    // Central-limit: the mean of 3 decorrelated hashed uniforms per axis — a Bates(3) distribution, i.e.
-                    // bell-SHAPED and clustered toward the cell centre, not a true Gaussian (it has compact support, which
-                    // is exactly what keeps the +-jitter/2 bound). FLOAT-averaged, not uint-summed, to avoid 32-bit overflow.
-                    uint3 g1 = sdfPcg3d(key ^ SDF_HASH_STREAM_A);
-                    uint3 g2 = sdfPcg3d(key ^ SDF_HASH_STREAM_B);
-                    r0 = (((float3)h0 + (float3)g1 + (float3)g2) * (SDF_INV_2POW32 / 3.0));
-                } else {
-                    // SDF_NOISE_WHITE (0, the default): the plain independent PCG3D uniform.
-                    r0 = ((float3)h0 * SDF_INV_2POW32);
-                }
-
-                localPosition -= ((r0 - 0.5) * data0.w);           // per-cell position jitter (data0.w peak-to-peak)
-
-                // Tumble (an isometry): guarded by amplitude so a zeroed op stays an EXACT identity (no rotate, no
-                // divergent codegen). The hashed axis is uniform on the sphere; the angle is |r1.z| * tumble * pi.
-                if (data1.w > 0.0) {
-                    uint3 h1 = sdfPcg3d(key ^ SDF_HASH_TUMBLE);
-                    float3 r1 = ((float3)h1 * SDF_INV_2POW32);
-                    float zz = ((2.0 * r1.x) - 1.0);
-                    float rr = sqrt(max(0.0, (1.0 - (zz * zz))));
-                    float phi = (SDF_TAU * r1.y);
-                    float3 axis = float3((rr * cos(phi)), (rr * sin(phi)), zz);   // uniform on the unit sphere
-                    float angle = ((r1.z * data1.w) * SDF_PI);
-                    float ha = (0.5 * angle);
-                    float sa = sin(ha);
-                    float4 q = float4((axis * sa), cos(ha));       // (x,y,z,w) matches SDF_OP_ROTATE's layout
-                    localPosition = rotatePointByInverseQuaternion(localPosition, q);
-                    #ifdef SDF_FIELD_DUAL
-                    localJacobian = sdfdRotateJacobian(localJacobian, q);
-                    #endif
-                }
-
-                // Per-cell material variant (same channel WallpaperFold recolors through): a hashed palette row in
-                // 0..variants-1, added to a later shape's material by the SDF_OP_SHAPE_BLEND parityMaterialDelta apply.
+        public override SdfFormula? Formula => SdfFieldFormulas.CellJitterPoint;
+        // The fold, which the gradient walk carries the Jacobian through, after its material variant (the same channel
+        // WallpaperFold recolors through): a palette row in 0..variants-1 its cell's hash picks (sdfCellJitterVariant),
+        // added to a later shape's material by the SDF_OP_SHAPE_BLEND parityMaterialDelta apply.
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!)).After(
+            operands: SdfShaderOperands.Data1,
+            statements: """
                 if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
-                    sdfApplyCellMaterial((int)(h0.z % SDF_INSTRUCTION_MATERIAL(instructionHeader)), 1u, trackMaterial, parityMaterialDelta);
+                    sdfApplyCellMaterial((int)(sdfCellJitterVariant(sdfRepeatCell(localPosition, data1.xyz), SDF_INSTRUCTION_SHAPE(instructionHeader)) % SDF_INSTRUCTION_MATERIAL(instructionHeader)), 1u, trackMaterial, parityMaterialDelta);
                 }
-
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0 | SdfShaderOperands.Data1
-        ) { Dual = true };
+                """
+        );
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
@@ -936,7 +869,7 @@ public static partial class SdfFieldOps {
         public override SdfIntervalAction Interval => SdfIntervalAction.RenderWarp;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
-        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
+        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.CellJitter;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
         public override SdfDeferredScopeAction DeferredScope => SdfDeferredScopeAction.Ignore;
@@ -974,53 +907,32 @@ public static partial class SdfFieldOps {
     /// rotation axis), Blend = the mirror flag (0 = plain repeat, 1 = kaleidoscope), Material = the per-sector palette
     /// stride (the sector index 0..count-1 strides the material id of a later shape win; 0 keeps the fold purely
     /// geometric). Data0.x = the sector angle <c>2π/count</c> (host-baked), Data0.y = <c>count/(2π)</c> = 1/angle
-    /// (host-baked), Data0.z = count, Data0.w = 1/count (host-baked); Data1 is reserved. The fold uses <c>atan2</c>/
-    /// <c>floor</c> (floats), so a point exactly on a sector seam carries the usual ±1 LSB warp noise (geometry only;
-    /// the optional per-sector material can flip at a seam exactly as <see cref="WallpaperFold"/>'s can). Like
-    /// <see cref="Repeat"/>, keep the prototype clear of the sector walls (the two radial half-planes through the axis)
-    /// — content that overspills a wall is clipped by the neighbouring sector.</summary>
+    /// (host-baked), Data0.z = count, Data0.w = 1/count (host-baked); Data1 is reserved. The fold is the dihedral
+    /// reflection fold of the shared formula <c>SdfFieldFormulas.RepeatPolarPoint</c>: conditional reflections in the
+    /// sector bisectors and walls alone, no <c>atan2</c>, so every reader (the contact reading, both gradient readers and
+    /// the wide one) reads it. A point within rounding of a sector wall lands within rounding of one of the wall's two
+    /// images (geometry only; the optional per-sector material can flip at a seam exactly as
+    /// <see cref="WallpaperFold"/>'s can). Like <see cref="Repeat"/>, keep the prototype clear of the sector walls (the
+    /// two radial half-planes through the axis) — content that overspills a wall is clipped by the neighbouring
+    /// sector.</summary>
     [SdfFieldEntry(15)]
     private sealed class RepeatPolar : Entry {
-        // One point map and recoloring for both readers (sdfRepeatPolarOp in field/sdf-map.hlsli); the gradient walk
-        // also turns its Jacobian by the sector the map chose.
-        public override SdfShaderAction Shader => new(
-            Code: """
-                int sector;
-                float signedAngle;
-                localPosition = sdfRepeatPolarOp(localPosition, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
-                #ifdef SDF_FIELD_DUAL
-                // The fold turns the plane by -sector angles, then a mirrored sector reflects its second axis.
-                {
-                    uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
-                    float turnCos = cos(data0.x * sector), turnSin = sin(data0.x * sector);
-                    uint axisU = ((polarAxis == SDF_AXIS_X) ? SDF_AXIS_Y : SDF_AXIS_X);
-                    uint axisV = ((polarAxis == SDF_AXIS_Z) ? SDF_AXIS_Y : SDF_AXIS_Z);
-                    float3 rowU = puckComponent(localJacobian, axisU), rowV = puckComponent(localJacobian, axisV);
-                    float mirror = (((SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) && (signedAngle < 0.0)) ? -1.0 : 1.0);
-                    puckSetComponent(localJacobian, axisU, (turnCos * rowU) + (turnSin * rowV));
-                    puckSetComponent(localJacobian, axisV, ((turnCos * rowV) - (turnSin * rowU)) * mirror);
-                }
-                #endif
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0
-        ) { Dual = true };
-        public override SdfShaderAction RigidShader => new(
-            Code: """
-                int sector;
-                float signedAngle;
-                p = sdfRepeatPolarOp(p, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
-                break;
-                """,
-            Operands: SdfShaderOperands.None
-        );
+        public override SdfFormula? Formula => SdfFieldFormulas.RepeatPolarPoint;
+        public override SdfFormula? MaterialFormula => SdfFieldFormulas.RepeatPolarKey;
+        // The point map is the shared formula (its dual overload turns the gradient walk's Jacobian), after the stride its
+        // sector sets.
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
+            .After(operands: SdfShaderOperands.Data0, statements: StrideMaterial(key: MaterialFormula!, point: "localPosition"));
+        public override SdfShaderAction RigidShader => SdfShaderAction.Rigid(("p", Formula!))
+            .After(statements: StrideMaterial(key: MaterialFormula!, point: "p"));
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.RenderWarp;
+        public override SdfPointAction Point => SdfPointAction.Fold;
+        // The box keeps the radius rule (RenderWarpBounds), which encloses every turn and reflection of the plane.
         public override SdfIntervalAction Interval => SdfIntervalAction.RenderWarp;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
-        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.RepeatPolar;
+        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.RepeatPolar;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
         public override SdfDeferredScopeAction DeferredScope => SdfDeferredScopeAction.Ignore;
@@ -1042,8 +954,8 @@ public static partial class SdfFieldOps {
         public override SdfUnboundedFoldAction UnboundedFold => SdfUnboundedFoldAction.Bounded;
         public override bool ReadsPoint => true;
         public override bool PartPosePrefix => false;
-        public override bool Contact => false;
-        public override bool RenderOnly => true;
+        public override bool Contact => true;
+        public override bool RenderOnly => false;
         public override SdfOpRole Role => SdfOpRole.Point;
         public override SdfReliefStreamRole Stream => SdfReliefStreamRole.None;
         public override SdfFieldResource Resources => SdfFieldResource.None;
@@ -1178,7 +1090,7 @@ public static partial class SdfFieldOps {
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Fold;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
-        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.SymmetryPlane;
+        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Lowered;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
@@ -1355,11 +1267,12 @@ public static partial class SdfFieldOps {
             uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
             if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { SDF_WALK_FAIL }
             #ifdef SDF_FIELD_DUAL
-            // The masks' weight varies along the surface, and the kernels carry it as a constant: a masked relief's sample
-            // takes the stencil. (A dual mask walk inlined here costs the gradient kernel a third of its occupancy on RADV;
-            // the fixed-point reader's walk carries the weight's slope, SdfFieldEvaluator.Gradient.cs.)
-            SdfDual weight = sdfdLift((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
-            if (reliefRows != 0u) { SDF_FIELD_DUAL_UNCOVERED; }
+            // The masks' weight varies along the surface: its slope is four tetrahedral taps of the weight alone about the
+            // point, turned through the walk's Jacobian (sdfMaskProductDual), as a hand-written primitive takes its own. A
+            // dual mask walk inlined here cost the gradient kernel a third of its occupancy on RADV; the fixed-point
+            // reader's walk carries the weight's slope exactly (SdfFieldEvaluator.Gradient.cs).
+            SdfDual weight = sdfdLift(1.0);
+            if (reliefRows != 0u) { weight = sdfMaskProductDual((index - reliefRows), reliefRows, localPosition, localJacobian, dataOffset); }
             #else
             float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
             #endif
@@ -1554,26 +1467,22 @@ public static partial class SdfFieldOps {
     /// deterministic field contact.</summary>
     [SdfFieldEntry(25)]
     private sealed class LaneErode : Entry {
+        public override SdfFormula? Formula => SdfFieldFormulas.LaneErodeAmount;
+        public override SdfFormula? SkipFormula => SdfFieldFormulas.LaneErodeSkips;
+        // The pending effect on the next shape (consumed at SDF_OP_SHAPE_BLEND): a skip, or an erosion of its candidate,
+        // which the gradient walk carries with its slope from this point (laneErodeGradient).
         public override SdfShaderAction Shader => new(
-            Code: """
-                float lane = sdfFieldLane(currentSlot, (uint)data0.x);
-                float t = saturate((lane - data0.y) / (data0.z - data0.y));
-
-                if (t >= 1.0) {
-                    laneErodeSkipShape = true;
-                    laneErodeAmount = 0.0;
-                } else {
-                    float noiseSample = 0.5 + 0.5 * sdfValueNoise3((localPosition * data0.w), SDF_LANE_ERODE_SEED);
-                    float raggedT = saturate(t + ((noiseSample - 0.5) * SDF_LANE_ERODE_RAGGED_AMOUNT * (4.0 * t * (1.0 - t))));
-
-                    laneErodeSkipShape = false;
-                    laneErodeAmount = (raggedT * data1.x);
-                }
-
+            Code: $$"""
+                laneErodeSkipShape = {{SkipFormula!.Dispatch(shader: true)}};
+                #ifdef SDF_FIELD_DUAL
+                { SdfDual laneErosion = {{Formula!.Dispatch(shader: true, ("p", "sdfdMake(localPosition, localJacobian)"))}}; laneErodeAmount = laneErosion.v; laneErodeGradient = laneErosion.d; }
+                #else
+                laneErodeAmount = {{Formula!.Dispatch(shader: true, ("p", "localPosition"))}};
+                #endif
                 break;
                 """,
-            Operands: SdfShaderOperands.Data0 | SdfShaderOperands.Data1
-        );
+            Operands: (SdfShaderOperands.Data0 | SdfShaderOperands.Data1)
+        ) { Dual = true };
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;

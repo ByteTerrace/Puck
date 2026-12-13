@@ -5,6 +5,7 @@
         <IsAotCompatible>false</IsAotCompatible>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Optional extensions</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="Microsoft.Agents.AI.Harness" Version="[1.*,2.0)" />

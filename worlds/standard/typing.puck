@@ -1,41 +1,9 @@
-// The standard's typing play, a library. `typingPlay(...)` authors a typing game a seat plays from a keyboard: words come
-// down lanes toward the seat on the world's beat, the seat types one to clear it, and a word that arrives costs a life.
-// `typingFamily(...)` is the input family a world lists in its `inputModes`. Neither names a place, a look or a sound:
-// where the bench stands, what comes down its lanes, the panel that shows the words, the keys that light and the music
-// are the importing world's, which reads the rows below.
+// Beat-synced typing minigame library: words advance down lanes on the musical beat and players type letters to clear them.
+// Worlds supply a bench position, word tiers, and score via `typingPlay(...)`, and include `typingFamily()` in `inputModes`.
+// Exposes live game state (`typing`, `typingSeat`, `typingWord`, `typingShown`, `typingKeys`) and cues (`typing.hit`,
+// `typing.miss`, `typing.word`, `typing.land`, `typing.wave`, `typing.over`, `typing.record`) for visuals and audio.
 //
-// A seat standing within `radius` of `bench` presses the context button to sit, and the same press on the typing page
-// (`leaveSources`, since the context button's own key is a letter) stands it up. Seated, its body's `typing` register is
-// 1, the `typing` input family offers the `typed` text channel in place of movement, and every character the keyboard
-// commits arrives as one Text event at the time it was typed. Letters are judged without case; anything else is ignored.
-//
-// A typed letter that begins a live lane's word locks the seat onto that lane (the furthest along, when several begin
-// with it), and each following letter must be the word's next. A wrong letter is a miss: it ends the streak and the lock
-// holds. The word's last letter clears the lane, scores its length times ten plus two for each word of the streak (up to
-// `streakCap`), and lengthens the streak. Lanes step toward the seat every `stride` beats of `music`; one that takes its
-// `steps`th step lands, costing a life and the streak. `perWave` cleared words raise the wave: wave one runs one lane of
-// the first tier's words, wave two a second lane and the second tier, wave three every lane, the last tier and a shorter
-// stride. With no life left the run is over, the best score is kept, and sitting down again starts another.
-//
-// The state, for a world's panel, lamps and looks to read:
-//
-//   typing            phase (0 idle, 1 playing, 2 over), score, best, streak, wave, lives, cleared, target (the locked
-//                     lane, or -1), hits, misses, lands, records (new bests so far), stride, beat, and near (1 while
-//                     the seat stands in reach of the bench, not yet seated)
-//   typingSeat        1 while the seat sits at the bench
-//   typingWord        each lane's word index; typingTyped its letters typed; typingStep its steps taken; typingLive 1
-//                     while a word is on it
-//   typingShown       each lane's word as text ("" while empty), and typingStyle the name of the text effect a panel
-//                     draws it with: `restEffect` normally and `missEffect` for `missSeconds` after a wrong letter
-//                     while locked on it
-//   typingKeys        the characters a keyboard would light: next0 the letter to type now, next1 and next2 the two after
-//                     it, first<lane> each waiting word's first letter while the seat is locked on nothing, and last the
-//                     letter last typed correctly (0 where there is none)
-//
-// The cues a score or an `audio.cues` row may bind: `typing.start`, `typing.hit`, `typing.miss`, `typing.word`,
-// `typing.land`, `typing.wave`, `typing.over`, `typing.record`, `typing.stop` when a run ends either way, and
-// `typing.heat<n>` on every tick the streak is at least the nth of `heats`.
-//
+// Usage:
 //   import "../standard/typing"
 //   inputModes { global ["interact"], families [typingFamily()] }
 //   typingPlay(music: score, bench: [12, 0, 17], words: [["ash", "dusk"], ["lantern", "ribbon"]])

@@ -9,6 +9,7 @@
         <PackageTags>agb;arm7tdmi;authoring;determinism;gba;homebrew;rom;thumb</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.AdvancedGamingBrick.Forge</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

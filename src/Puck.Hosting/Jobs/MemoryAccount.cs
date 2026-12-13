@@ -51,8 +51,9 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// <see cref="Owner.TryReserve(long)"/>, a device reservation's <see cref="DeviceReservation.TryReserve"/>, and the
 /// device memory ledger's grant before each native allocation (<see cref="DeviceOwners"/>,
 /// <see cref="IGpuMemoryOwners.Admit"/>), which also holds the allocation to its segment's own limit. Three admissions
-/// pass a limit, and each is counted. Work needed to progress (the authoring pool's last runnable job or a play store
-/// read with no other promise standing, <see cref="MemoryAdmissionReading.Alone"/>) is admitted so work
+/// pass a limit, and each is counted. Work needed to progress (the authoring pool's last runnable job, a play store
+/// read with no other promise standing, or a job pool's job with nothing else of its owner admitted,
+/// <see cref="JobAdmission"/>; <see cref="MemoryAdmissionReading.Alone"/>) is admitted so work
 /// always settles; an authoring charge past its owner's slot (<see cref="MemoryAdmissionReading.Overrun"/>); and storage
 /// whose class cannot give way (<see cref="MemoryClasses.GivesWay"/>), since refusing it would end the presentation.
 /// </para>
@@ -1094,8 +1095,9 @@ public sealed class MemoryAccount {
         m_doorWaiting += (waiting ? 1 : -1);
     }
     // A slot is a lifetime admission. New work pays its whole peak. A continuation pays only the increase,
-    // and can use the progress room. With every other job waiting, no release can make the next stage fit.
-    private bool TakeSlotLocked(Owner owner, long peak, bool optional) {
+    // and can use the progress room. With every other job waiting, no release can make the next stage fit. A forced
+    // slot is work a scheduler admits for progress (Owner.ReserveForProgress): granted past the pool, and counted so.
+    private bool TakeSlotLocked(Owner owner, long peak, bool optional, bool force = false) {
         var room = SlotRoomLocked();
         var extra = peak - Math.Max(owner.HeldLocked, owner.ReservedLocked);
         var first = !owner.HasSlot;
@@ -1103,7 +1105,9 @@ public sealed class MemoryAccount {
         var reserve = first && (optional || active != 0) ? ProgressBytes : 0L;
 
         if (extra > 0 && extra > room - reserve) {
-            if (first) {
+            if (force) {
+                // Admitted past the pool whatever else waits.
+            } else if (first) {
                 // A readback window and one job must fit even on a machine below the working minimum.
                 if (optional || (owner.Standing ? m_slotsHeld != 0 : active != 0 || m_standing == 0)) { return false; }
             } else {
@@ -1637,6 +1641,8 @@ public sealed class MemoryAccount {
 
         /// <summary>Gets the allowance the owner's storage draws on.</summary>
         public MemoryAllowance Allowance => m_allowance;
+        // The account the owner reports to: a scheduler reads its room epoch to ask again for an admission it deferred.
+        internal MemoryAccount Account => m_account;
 
         // Under the account's lock.
         internal long HeldLocked => m_bytes;
@@ -1706,6 +1712,22 @@ public sealed class MemoryAccount {
         /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
         /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
         public bool TryReserve(long peak) => Reserve(peak, alone: false);
+        // Reserves the owner's simultaneous peak whatever the room says: the admission of a job pool's job with nothing
+        // else of its own owner admitted (JobAdmission), which must run for that owner's work to settle. Counted where the
+        // room would have refused it (MemoryAdmissionReading.Alone, and PastPool for an authoring slot).
+        internal void ReserveForProgress(long peak) {
+            ArgumentOutOfRangeException.ThrowIfNegative(peak);
+            if (!Pooled) {
+                _ = ReserveOnce(peak, alone: true);
+                return;
+            }
+            if (!m_account.m_authoringOnPlayBar) { m_account.CarveIfIdle(); }
+            m_account.RefreshAvailable();
+            lock (m_account.m_gate) {
+                ObjectDisposedException.ThrowIf(m_closed, this);
+                _ = m_account.TakeSlotLocked(this, peak, optional: false, force: true);
+            }
+        }
 
         private bool Pooled => m_allowance == MemoryAllowance.Authoring;
 

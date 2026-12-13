@@ -3,12 +3,12 @@ namespace Puck.Abstractions.Memory;
 /// <summary>
 /// The workspace of one build, charged to one owner and released together when the scope is disposed: a builder that
 /// holds many same-lifetime tables (a mesh simplifier's per-place and per-triangle tables) takes each through the scope
-/// instead of allocating it, so the owner is charged for exactly what the build holds. Buffers and lists
-/// (<see cref="Buffer{T}"/>, <see cref="RentList{T}"/>, <see cref="LongMap{TValue}"/>) are native storage, so a build's scratch never reaches the
-/// collector; an array (<see cref="Rent{T}"/>) comes from <see cref="RentedArrays"/>, for a caller that needs one (an
-/// element that holds references, an interface that takes an array).
+/// instead of allocating it, so the owner is charged for exactly what the build holds. Its buffers, lists and maps
+/// (<see cref="Buffer{T}"/>, <see cref="RentList{T}"/>, <see cref="LongMap{TValue}"/>) are native storage, so a build's
+/// tables never reach the collector; the scope leases no managed array. A buffer handed between owners, or one of
+/// elements that hold references, comes from <see cref="RentedArrays"/> instead.
 /// </summary>
-/// <param name="owner">The workspace owner charged for every array and buffer, or null for an unmetered scope.</param>
+/// <param name="owner">The workspace owner charged for every buffer, list and map, or null for an unmetered scope.</param>
 /// <param name="allocator">The native allocator the scope's buffers and lists take their storage from, or null for the
 /// process's (<see cref="ProcessAllocator.Current"/>).</param>
 public sealed class RentedScope(IAllocationObserver? owner = null, IAllocator? allocator = null) : IDisposable {
@@ -53,20 +53,6 @@ public sealed class RentedScope(IAllocationObserver? owner = null, IAllocator? a
         return child;
     }
 
-    /// <summary>Rents an array of at least <paramref name="minimumLength"/> elements that the scope returns when disposed.</summary>
-    /// <typeparam name="T">The element.</typeparam>
-    /// <param name="minimumLength">The fewest elements the array holds; it may hold more, and the caller reads only the
-    /// length it asked for.</param>
-    /// <param name="clear">Whether the first <paramref name="minimumLength"/> elements are zeroed; otherwise they are
-    /// unspecified.</param>
-    /// <returns>The array, valid until the scope is disposed.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="minimumLength"/> is negative.</exception>
-    public T[] Rent<T>(int minimumLength, bool clear = false) {
-        m_leases.Add(item: RentedArrays.Rent<T>(minimumLength: minimumLength, array: out var array, owner: owner));
-        if (clear) { array.AsSpan(start: 0, length: minimumLength).Clear(); }
-
-        return array;
-    }
     /// <summary>Creates a native buffer of exactly <paramref name="length"/> elements that the scope releases when
     /// disposed.</summary>
     /// <typeparam name="T">The unmanaged element.</typeparam>
@@ -106,7 +92,7 @@ public sealed class RentedScope(IAllocationObserver? owner = null, IAllocator? a
 
         return map;
     }
-    /// <summary>Returns every array the scope rented and releases every buffer and its charges.</summary>
+    /// <summary>Releases every buffer, list, map and child scope the scope holds, and their charges.</summary>
     public void Dispose() {
         foreach (var lease in m_leases) { lease.Dispose(); }
         m_leases.Clear();

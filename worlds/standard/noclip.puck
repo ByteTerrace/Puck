@@ -1,15 +1,6 @@
-// Noclip, an author's escape hatch for any avatar: a player's `noclip` channel switches their body's collision off and
-// on. No key is bound to it; `body.press noclip` from the console presses it. While it is on, the body runs the
-// `noclip` kit, which has no collider and overlaps every other body, so it passes through walls, floors, placements and
-// bodies and flies where the camera aims. Switching it off hands the body back the kit its world selects for it,
-// colliding again where it is; if that kit's collider finds it inside something, the engine steps it out to the
-// nearest free pose up or sideways, never down through the floor.
-//
-// The kit follows the body's `noclip` register through the kit assignment's `noclip` selector, which reads ahead of any
-// selector the world composes after it. A world whose player owns suits composes this before its player (the player
-// module's `form` selector picks a suit's kit), or folds the register into its own `form` selector. It imports the size
-// hold (size-hold.puck), so every size field gives a noclipping body its full size and speed. A module: the world that
-// imports it brings the `walk` body motion program its kit names (motion.puck, through its player or avatar).
+// Free-flight noclip mode toggled via console (`body.press noclip`).
+// Disables body collision, ignores gravity, and flies along camera aim at 5 m/s (10 m/s with `run`). Import before
+// `player(...)` so the `noclip` kit selector takes precedence over suits (requires `walk` motion program).
 import "inputs"
 import "kits"
 import "size-hold"

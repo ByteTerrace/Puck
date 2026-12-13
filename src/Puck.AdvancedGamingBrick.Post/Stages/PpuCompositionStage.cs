@@ -2,8 +2,22 @@ namespace Puck.AdvancedGamingBrick.Post;
 
 /// <summary>Checks layer ordering, transparency, window masks and effects against an independently sorted pixel model.</summary>
 internal sealed class PpuCompositionStage : IPostStage<PostContext> {
-    private static readonly ushort[] Colors = [0x001F, 0x03E0, 0x7C00, 0x7FFF, 0x4210, 0x2108];
-    private static readonly ushort[] Masks = [0x3F, 0x3E, 0x35, 0x2F, 0x1F, 0x22, 0x30, 0x20];
+    private static readonly ushort[] Colors = [0x801F, 0x03E0, 0x7C00, 0xFFFF, 0xC210, 0x2108];
+    // The first eight lines use WIN0. The rest exercise whole-line composition, including forced
+    // alpha with the selected effect off and a line with OBJ disabled after rendering sprites.
+    private static readonly (ushort Display, ushort Mask, int Effect, bool SemiTransparent)[] Lines = [
+        (0x3F00, 0x3F, 0, false),
+        (0x3F00, 0x3E, 1, true),
+        (0x3F00, 0x35, 2, false),
+        (0x3F00, 0x2F, 3, true),
+        (0x3F00, 0x1F, 0, false),
+        (0x3F00, 0x22, 1, true),
+        (0x3F00, 0x30, 2, false),
+        (0x3F00, 0x20, 3, true),
+        (0x1F00, 0x3F, 0, false),
+        (0x1F00, 0x3F, 0, true),
+        (0x0F00, 0x2F, 0, false),
+    ];
 
     /// <inheritdoc/>
     public bool IsConcurrent => true;
@@ -18,10 +32,6 @@ internal sealed class PpuCompositionStage : IPostStage<PostContext> {
             interrupts: new AgbInterruptController()
         );
 
-        ppu.WriteRegister(
-            offset: 0u,
-            value: 0x3F00
-        ); // Mode 0, all layers, WIN0.
         ppu.WriteRegister(
             offset: 0x40u,
             value: 240
@@ -61,11 +71,13 @@ internal sealed class PpuCompositionStage : IPostStage<PostContext> {
             );
 
             for (var tile = 0; (tile < 2); ++tile) {
-                ppu.WriteVideo(
-                    address: ((0x0600E000u + (((uint)background) * 0x800u)) + (((uint)tile) * 2u)),
-                    value: ((uint)((background << 12) | tile)),
-                    width: 2
-                );
+                for (var line = 0; (line < Lines.Length); line += 8) {
+                    ppu.WriteVideo(
+                        address: ((0x0600E000u + (((uint)background) * 0x800u)) + ((uint)(((line / 8) * 64) + (tile * 2)))),
+                        value: ((uint)((background << 12) | tile)),
+                        width: 2
+                    );
+                }
 
                 for (var y = 0; (y < 8); ++y) {
                     for (var x = 0; (x < 8); x += 4) {
@@ -162,17 +174,20 @@ internal sealed class PpuCompositionStage : IPostStage<PostContext> {
                     scheduler: scheduler
                 );
 
-                for (var variant = 0; (variant < Masks.Length); ++variant) {
-                    var effect = variant & 3;
-                    var semiTransparent = ((variant & 1) != 0);
+                for (var variant = 0; (variant < Lines.Length); ++variant) {
+                    var (display, mask, effect, semiTransparent) = Lines[variant];
 
                     ppu.WriteRegister(
+                        offset: 0u,
+                        value: display
+                    );
+                    ppu.WriteRegister(
                         offset: 0x48u,
-                        value: Masks[variant]
+                        value: mask
                     );
                     ppu.WriteRegister(
                         offset: 0x50u,
-                        value: ((ushort)(0x2A15 | (effect << 6)))
+                        value: ((ushort)(((effect != 0) || semiTransparent) ? (0x2A15 | (effect << 6)) : 0))
                     );
                     ppu.WriteVideo(
                         address: AgbAddresses.ObjectAttributeRam,
@@ -187,8 +202,8 @@ internal sealed class PpuCompositionStage : IPostStage<PostContext> {
                         var expected = ExpectedPixel(
                             priorities: priorities,
                             objectPriority: objectPriority,
-                            visible: (x | 0x10) & Masks[variant],
-                            effectsAllowed: ((Masks[variant] & 0x20) != 0),
+                            visible: (x | 0x10) & mask,
+                            effectsAllowed: ((mask & 0x20) != 0),
                             effect: effect,
                             semiTransparent: semiTransparent
                         );
@@ -203,6 +218,6 @@ internal sealed class PpuCompositionStage : IPostStage<PostContext> {
             }
         }
 
-        return PostStageOutcome.Pass(detail: "131072 pixels: all BG/OBJ priority combinations, BG transparency subsets, window masks, alpha/brightness and semi-transparent OBJ");
+        return PostStageOutcome.Pass(detail: "180224 pixels: all BG/OBJ priorities and BG transparency subsets with and without windows, alpha/brightness and semi-transparent OBJ");
     }
 }

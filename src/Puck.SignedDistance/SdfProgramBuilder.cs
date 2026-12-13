@@ -6,15 +6,17 @@ namespace Puck.SignedDistance;
 
 /// <summary>Builds an SDF program as an ordered stream of point transforms, field operations, shapes, and materials.</summary>
 public sealed partial class SdfProgramBuilder {
-    /// <summary>The largest <see cref="RepeatPolar"/> sector count this builder accepts: 2^24, the largest integer a
-    /// 32-bit float represents exactly. <c>RepeatPolar</c> bakes the sector count into the packed program as a float
-    /// (Data0.z) and the shader's per-sector material recolor re-derives the sector index from it via float wrap
-    /// arithmetic (<c>sector - count*floor(sector/count)</c>); past this bound the int-to-float conversion of the
-    /// count itself is inexact, so the shader's wrapped max can diverge from this builder's exact-integer
-    /// <c>sectors - 1</c> claim — the Build()-time recolor-window refusal would then be judging a maximum the shader
-    /// does not actually observe. Refusing the count outright keeps that claim honest without forking the shader's
-    /// float arithmetic onto the host.</summary>
-    public const int MaxExactFloatSectorCount = (1 << 24);
+    /// <summary>The largest <see cref="RepeatPolar"/> sector count this builder accepts: 2^10, the dihedral groups the
+    /// polar fold's unrolled reflections reach (one reflection, then <c>⌈log₂ count⌉</c> halvings of the half-plane it
+    /// leaves; <c>SdfFieldFormulas.PolarFoldSteps</c>). The count is a whole float every reader reads exactly, and
+    /// the per-sector material recolor wraps the fold's sector by it, so the recolor window's <c>sectors - 1</c> claim
+    /// is the shader's maximum too.</summary>
+    public const int MaxPolarSectors = (1 << SdfFieldFormulas.PolarFoldSteps);
+    /// <summary>The most sides a <see cref="RegularPolygon"/> and points a <see cref="Star"/> may have: 2^8, the
+    /// dihedral groups their fold's unrolled reflections reach (<c>SdfFieldFormulas.PolygonFoldSteps</c>). Each reader
+    /// reads the count back from the packed half-sector π/n, which the fixed-point grid holds to well within one
+    /// sector at this bound.</summary>
+    public const int MaxPolygonSides = (1 << SdfFieldFormulas.PolygonFoldSteps);
     /// <summary>The deepest a <see cref="PushField"/>/<see cref="PopField"/> scope may nest. Two levels allow a
     /// complete creation to own an engraved field while its groups retain independent cuts and field operations.
     /// Builder admission, CPU interpreters and generated shader stacks share this bound. Scope instructions retain
@@ -498,6 +500,12 @@ public sealed partial class SdfProgramBuilder {
     private static void RequireDefined(SdfLift value, string paramName) =>
         RequireDefined(
             maximum: SdfLift.Extrude,
+            paramName: paramName,
+            value: value
+        );
+    private static void RequireDefined(SdfPolyhedron value, string paramName) =>
+        RequireDefined(
+            maximum: SdfPolyhedron.Icosidodecahedron,
             paramName: paramName,
             value: value
         );

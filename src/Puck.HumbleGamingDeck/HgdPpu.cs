@@ -312,12 +312,16 @@ public sealed partial class HgdPpu : ISnapshotable {
             var span = 0;
 
             if (m_maskDelay == 0) {
-                if ((m_line < Height) && RenderingEnabled && (m_dot < LastDot)) {
+                if ((m_line < Height) && (m_dot < LastDot)) {
                     span = ((int)Math.Min(val1: count, val2: ((ulong)(LastDot - m_dot))));
-                    StepRenderedSpan(
-                        count: span,
-                        tick: tick
-                    );
+                    if (RenderingEnabled) {
+                        StepRenderedSpan(
+                            count: span,
+                            tick: tick
+                        );
+                    } else {
+                        StepBackdropSpan(count: span);
+                    }
                 } else if ((m_line >= Height) && (m_line < PreRenderLine)) {
                     span = SkipIdleDots(count: count);
                 }
@@ -374,7 +378,7 @@ public sealed partial class HgdPpu : ISnapshotable {
             if (RenderingEnabled) {
                 StepVisibleDot();
             } else if (((uint)(m_dot - 1)) < Width) {
-                EmitBackdrop(x: (m_dot - 1));
+                m_frame[((line * Width) + m_dot - 1)] = BackdropCode();
             }
         } else if (line == PreRenderLine) {
             if (RenderingEnabled) {

@@ -79,26 +79,36 @@ public sealed partial class SdfMeshIrradiance {
         // reserved table never stands unpublished with nothing to wake the upkeep. The volume gate is held.
         public bool Owes => (m_retainOwed || (m_table?.Older is not null) || (m_unlinkedFirst is not null) || HeadWanted(capacity: out _, entries: out _));
 
-        // A table of the size asked for: the spare, emptied, when it has that size; a spare of another size is freed. Takes
-        // no gate: the spare moves by exchange.
+        // A table of the size asked for: the spare, emptied and laid out at that size in the storage it already holds, which
+        // grows only where the size asks for more; a new table where the cache keeps none. Takes no gate: the spare moves by
+        // exchange.
         private Table NewTable(int capacity, int entries) {
-            var spare = Interlocked.Exchange(location1: ref m_spare, value: null);
-
-            if ((spare is not null) && (spare.Capacity == capacity) && (spare.Values.Capacity == entries)) {
-                spare.Reset();
+            if (Interlocked.Exchange(location1: ref m_spare, value: null) is { } spare) {
+                try {
+                    spare.Resize(capacity: capacity, entries: entries);
+                } catch {
+                    spare.Dispose();
+                    throw;
+                }
                 return spare;
             }
-            spare?.Dispose();
             return new Table(allocator: allocator, capacity: capacity, owner: this, entries: entries);
         }
-        // Keeps a table no reader can reach (handed back by the epochs, or never published) as the spare, freeing the spare
-        // it replaces, or frees it once the volume is released.
+        // Keeps a table no reader can reach (handed back by the epochs, or never published) as the spare, or frees it once
+        // the volume is released. Of it and the spare it would replace, the one holding the larger storage stays and the
+        // other is freed, so a cache that moves between sizes keeps the storage its largest needed.
         private void Recycle(Table table) {
             if (m_closed) {
                 table.Dispose();
                 return;
             }
-            Interlocked.Exchange(location1: ref m_spare, value: table)?.Dispose();
+            var replaced = Interlocked.Exchange(location1: ref m_spare, value: table);
+
+            if ((replaced is not null) && (replaced.Bytes > table.Bytes) && (Interlocked.CompareExchange(location1: ref m_spare, value: replaced, comparand: table) == table)) {
+                table.Dispose();
+                return;
+            }
+            replaced?.Dispose();
         }
         // Frees the spare and the reserved table, and every table the epochs hand back from now on; the volume's release
         // calls it under the gate after Clear and Settle.
@@ -214,9 +224,9 @@ public sealed partial class SdfMeshIrradiance {
 
             var room = Room(table: table);
 
-            if ((room >= (table.Values.Capacity / 4)) && (room >= m_demand)) { return false; }
+            if ((room >= (table.EntryCapacity / 4)) && (room >= m_demand)) { return false; }
             capacity = table.Capacity;
-            entries = table.Values.Capacity;
+            entries = table.EntryCapacity;
             // Twice the arena within half the hash table, and twice the hash table once a full arena would leave it more
             // than half full, until the new head holds what is asked of it.
             do {
@@ -225,7 +235,7 @@ public sealed partial class SdfMeshIrradiance {
             } while ((((long)entries) - table.Count) < Math.Max(val1: m_demand, val2: (entries / 4)));
             return true;
         }
-        private static bool Fits(Table? table, int capacity, int entries) => ((table is not null) && (table.Capacity >= capacity) && (table.Values.Capacity >= entries));
+        private static bool Fits(Table? table, int capacity, int entries) => ((table is not null) && (table.Capacity >= capacity) && (table.EntryCapacity >= entries));
         // Publishes the reserved table where a head is wanted and none drains: as the level's first table, or as the head
         // the standing one grows into, linked to it. A demand ends here and nowhere else: with the head that holds it, or
         // once the standing head, its drain done, is found to hold it. The volume gate is held.
@@ -274,7 +284,7 @@ public sealed partial class SdfMeshIrradiance {
         // here on (Shown); false, publishing nothing, when the retention is no longer due at that size and box. The volume
         // gate is held.
         private bool BeginRetain(Table table, KeepBox keep) {
-            if (!RetentionDue(capacity: out var capacity, entries: out var entries, high: out var high, low: out var low) || (table.Capacity != capacity) || (table.Values.Capacity != entries) ||
+            if (!RetentionDue(capacity: out var capacity, entries: out var entries, high: out var high, low: out var low) || (table.Capacity != capacity) || (table.EntryCapacity != entries) ||
                 (keep.Low != low) || (keep.High != high)) {
                 return false;
             }
@@ -290,7 +300,7 @@ public sealed partial class SdfMeshIrradiance {
         }
         // The head's entries no write or drain has taken: its free arena less what its older table may still move in.
         // The volume gate is held.
-        private static long Room(Table table) => ((((long)table.Values.Capacity) - table.Count) - ((table.Older is { } drained) ? Remaining(drained: drained) : 0L));
+        private static long Room(Table table) => ((((long)table.EntryCapacity) - table.Count) - ((table.Older is { } drained) ? Remaining(drained: drained) : 0L));
         // The most entries a drained table may still move into the head: its live entries the drain has not reached, and
         // for a retention at most the box's cells not already moved or replaced, the box holding one entry a cell.
         private static long Remaining(Table drained) => ((drained.Keep is null) ? drained.Ahead : Math.Min(val1: drained.Ahead, val2: drained.KeepLeft));
@@ -462,7 +472,7 @@ public sealed partial class SdfMeshIrradiance {
                     // here. Either test keeps the tables whole should its law be broken: the entry is left for the
                     // release, or the drain waits.
                     if (free < 0) {
-                        if ((newest.Count + 1) > newest.Values.Capacity) { break; }
+                        if ((newest.Count + 1) > newest.EntryCapacity) { break; }
                         newest.Values.Publish(entry: newest.Count, value: value);
                         Link(key: key, slot: ~free, table: newest);
                         Volatile.Write(location: ref table.Used[slot], value: Moved);
@@ -523,28 +533,37 @@ public sealed partial class SdfMeshIrradiance {
         // names the table or a reader that entered before its retirement may still read it, and freed (Dispose) only once
         // the epochs handed it back (Reclaim) and the cache keeps it no longer as its spare. The cursor, the drain's
         // counts and the links to the older table it drains and to the next unlinked table are the gate's.
+        // Its size (Capacity, EntryCapacity) is the one the cache asked for; its storage may be larger, kept from a size it
+        // was laid out at before (Resize), so a spare taken at another size allocates only where it must grow.
         private sealed class Table : Reclaimable, IDisposable {
             private readonly ProbeCache m_owner;
+            private readonly IAllocator m_allocator;
             private readonly OwnedBuffer<(int X, int Y, int Z)> m_keys;
             private readonly OwnedBuffer<int> m_used;
             private readonly OwnedBuffer<int> m_entries;
 
             public Table(IAllocator allocator, int capacity, ProbeCache owner, int entries) {
                 m_owner = owner;
+                m_allocator = allocator;
                 m_keys = OwnedBuffer<(int X, int Y, int Z)>.OfLength(allocator: allocator, clear: true, length: capacity);
                 m_used = OwnedBuffer<int>.OfLength(allocator: allocator, clear: true, length: capacity);
                 m_entries = OwnedBuffer<int>.OfLength(allocator: allocator, clear: true, length: capacity);
                 Values = new PublishArena<ProbeData>(allocator: allocator, capacity: entries);
                 Capacity = capacity;
+                EntryCapacity = entries;
             }
 
-            public int Capacity { get; }
+            // The hash table's slots, a power of two, and the entries the arena holds at most, as the cache sized them.
+            public int Capacity { get; private set; }
+            public int EntryCapacity { get; private set; }
             public Span<(int X, int Y, int Z)> Keys => m_keys.GetSpan();
             public Span<int> Used => m_used.GetSpan();
             public Span<int> Entries => m_entries.GetSpan();
-            public PublishArena<ProbeData> Values { get; }
-            // x64: table 56, three buffer owners 72, plus each key, used flag and dense-entry index, and the arena.
-            public long Bytes => ((128L + (((long)Capacity) * (System.Runtime.CompilerServices.Unsafe.SizeOf<(int, int, int)>() + (2 * sizeof(int))))) + Values.InlineStorageBytes);
+            // The arena, whose own capacity is at least EntryCapacity.
+            public PublishArena<ProbeData> Values { get; private set; }
+            // x64: table 64, three buffer owners 72, plus the storage each key, used flag and dense-entry index holds, and the
+            // arena.
+            public long Bytes => (((136L + (((long)m_keys.Capacity) * System.Runtime.CompilerServices.Unsafe.SizeOf<(int, int, int)>())) + ((((long)m_used.Capacity) + m_entries.Capacity) * sizeof(int))) + Values.InlineStorageBytes);
 
             public int Count;
             // The older table this one drains, which readers walk on to; null once every entry of it has been visited.
@@ -572,11 +591,24 @@ public sealed partial class SdfMeshIrradiance {
                 KeepLeft = (keep?.Cells ?? 0L);
                 Keep = keep;
             }
-            // Empties the table for its cache to publish again; no reader can reach it (it came back reclaimed, or was never
-            // published).
-            public void Reset() {
-                Used.Clear();
-                Values.Reset();
+            // Empties the table and lays it out at a size for its cache to publish again, in the storage it holds, which
+            // grows (keys, flags and indices; the arena, made again) only where the size asks for more than it holds; no
+            // reader can reach it (it came back reclaimed, or was never published). The arena is made before anything
+            // changes, so a refusal of its storage leaves the table as it was.
+            public void Resize(int capacity, int entries) {
+                if (entries > Values.Capacity) {
+                    var grown = new PublishArena<ProbeData>(allocator: m_allocator, capacity: entries);
+
+                    Values.Dispose();
+                    Values = grown;
+                } else {
+                    Values.Reset();
+                }
+                m_keys.Resize(clear: true, length: capacity, preserve: false);
+                m_used.Resize(clear: true, length: capacity, preserve: false);
+                m_entries.Resize(clear: true, length: capacity, preserve: false);
+                Capacity = capacity;
+                EntryCapacity = entries;
                 Count = 0;
                 Older = null;
                 NextUnlinked = null;

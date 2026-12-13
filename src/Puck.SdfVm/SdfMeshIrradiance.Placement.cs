@@ -23,7 +23,7 @@ public sealed partial class SdfMeshIrradiance {
     // The answer is the worker's placement scratch (PlacementScratch.Result), valid until its next batch: BatchTraced
     // reads it before it places another.
     private ProbeData[] PlaceBatch(List<Candidate> candidates, int first, int count, Layout layout, (int X, int Y, int Z)[] lows,
-        SdfMeshIrradianceScene scene, int geometry, ProbeBlock block, ParallelOptions parallel, uint[] fresh) {
+        SdfMeshIrradianceScene scene, int geometry, ProbeBlock block, SdfFork fork, uint[] fresh) {
         var scratch = (m_placement ??= new PlacementScratch());
 
         // Allocated before the first slot is taken: past the catch below nothing may fail, since the slots it frees would
@@ -96,9 +96,9 @@ public sealed partial class SdfMeshIrradiance {
 
         // A probe whose own trace leaves it clear stays at its centre. Any other asks the hierarchy once for the
         // nearest surface within its cell's reach, which places its pushed trial past that surface by the clearance and
-        // says whether any trial could free it; probes are independent, so they ask in parallel.
+        // says whether any trial could free it; probes are independent, so they ask in parallel, on the volume's pool.
         void Place() {
-            _ = Parallel.For(fromInclusive: 0, toExclusive: indices.Count, parallelOptions: parallel, body: j => {
+            fork.For(count: indices.Count, least: ForkProbes, body: j => {
                 var i = indices[j];
                 var hits = block.Hits(i);
 
@@ -154,7 +154,7 @@ public sealed partial class SdfMeshIrradiance {
                     SummarizeHits(block.Hits(i), block.Sky(i), out inside[i]);
                 }
             } else {
-                Parallel.For(0, indices.Count, parallel, j => {
+                fork.For(count: indices.Count, least: 1, body: j => {
                     var i = indices[j];
                     TraceHits(centres[i], layout, scene, block.Hits(i), block.Sky(i), out inside[i]);
                 });
@@ -166,7 +166,7 @@ public sealed partial class SdfMeshIrradiance {
         void TraceTrials() {
             if (trace is null) {
                 // One trial a probe a round: it traces straight into the probe's block, as the first trace did.
-                Parallel.For(0, trialProbes.Count, parallel, j => {
+                fork.For(count: trialProbes.Count, least: 1, body: j => {
                     var i = trialProbes[j];
                     offsets[i] = trialOffsets[j];
                     TraceHits(centres[i] + offsets[i], layout, scene, block.Hits(i), block.Sky(i), out inside[i]);

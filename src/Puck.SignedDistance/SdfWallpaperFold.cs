@@ -2,12 +2,13 @@ using System.Numerics;
 
 namespace Puck.SignedDistance;
 
-/// <summary>The CPU statement of the wallpaper fold the kernels run (<c>sdfWallpaperFoldCell</c> in
-/// <c>field/sdf-point.hlsli</c>): the lattice reduction to the nearest cell, then the group's in-cell isometry keyed on
-/// the cell. A program may fold only through a group whose fold is continuous (<see cref="IsContinuous"/>): such a
-/// fold is built from reflections alone, so it never lengthens a distance, and the folded field never reads past the
-/// nearest copy. A fold that jumps (a translation wall, a rotation seam) can read a cell's own copy while a
-/// neighbour's lies nearer, which lets a march step through it.</summary>
+/// <summary>The float statement of every wallpaper group's fold: the lattice reduction to the nearest cell, then the
+/// group's in-cell isometry keyed on the cell. A program may fold only through a group whose fold is continuous
+/// (<see cref="IsContinuous"/>): such a fold is built from reflections alone, so it never lengthens a distance, and the
+/// folded field never reads past the nearest copy. A fold that jumps (a translation wall, a rotation seam) can read a
+/// cell's own copy while a neighbour's lies nearer, which lets a march step through it. The kernels and the render
+/// reading fold the continuous groups through their shared formula (SdfFieldFormulas.WallpaperFoldPoint), which this
+/// statement answers as well for those groups.</summary>
 public static class SdfWallpaperFold {
     /// <summary>The limit a hex group's lattice takes on both axes: far past any authored reach, so no cell index is
     /// ever clamped. A square group's limit is a whole number, and this value is a whole number too.</summary>

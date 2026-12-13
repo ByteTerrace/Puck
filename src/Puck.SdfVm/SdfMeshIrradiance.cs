@@ -9,6 +9,7 @@ using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
 using Puck.Abstractions;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.SignedDistance;
 
@@ -201,26 +202,30 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
 
     /// <summary>Stops new work and returns at once; the last scene is released once the scene and trace jobs still
-    /// borrowing it finish, on the thread pool, so a caller on the frame thread never waits on background work.</summary>
+    /// borrowing it finish, on the thread that ends the last of them, so a caller on the frame thread never waits on
+    /// background work. The volume's queued jobs are cancelled, and a result one leaves for a staging is dropped, on this
+    /// thread, which must not be inside a staging of the volume.</summary>
     public void Dispose() {
-        Task[] jobs;
+        Task[] work;
 
         lock (m_gate) {
             if (m_disposed) { return; }
             m_disposed = true;
             if (m_trimListening) { Puck.Hosting.Jobs.MemoryAccount.Shared.TrimRequested -= TrimRetained; m_trimListening = false; }
             m_owed = m_traceOwed = m_refillOwed = m_captureWaiting = false;
-            // A scene waiting for a trace unit to end is dropped, so its build ends with the jobs below.
+            // A scene waiting for a trace unit to end is dropped.
             if (m_pendingInstall is { } install) {
                 m_pendingInstall = null;
                 install.Scene.Dispose();
-                install.Done.TrySetResult();
             }
-            jobs = new[] { m_build, m_refill, m_cacheUpkeep, m_worker, m_drawnBuild, m_volumeBuild, m_queryTask }.OfType<Task>().ToArray();
+            work = new[] { m_refill, m_cacheUpkeep, m_worker, m_queryTask }.OfType<Task>().ToArray();
         }
+
+        var jobs = RetireJobs();
+
         m_cacheOwner.Dispose();
-        if (jobs.Length == 0) { ReleaseScene(); return; }
-        _ = Task.WhenAll(jobs).ContinueWith(continuationAction: _ => ReleaseScene(), scheduler: TaskScheduler.Default);
+        if ((work.Length == 0) && jobs.IsCompleted) { ReleaseScene(); return; }
+        _ = Task.WhenAll([.. work, jobs]).ContinueWith(continuationAction: _ => ReleaseScene(), scheduler: TaskScheduler.Default);
     }
 
     private void ReleaseScene() {
@@ -508,11 +513,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // sizeable share of a lab's window: the probe service still cuts it into jobs within the live allowance.
     private const int DrainBatchProbes = 8192;
 
-    // The trace's workers: a lighting-converged frame waits for its window traced to the end, so it traces on all but two of the
-    // machine's processors; a trace behind rendered frames takes a quarter of them, so the frame thread keeps a core of
-    // its own and the memory bandwidth it packs and uploads with.
-    private static readonly int DrainWorkers = Math.Max(val1: 1, val2: (Environment.ProcessorCount - 2));
-    private static readonly int BackgroundWorkers = Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4));
+    // The trace's parallel parts fork on the volume's pool (Pool): a lighting-converged frame waits for its window traced to
+    // the end, so its drain forks at the frame's class; a trace behind rendered frames forks at Lighting, which the pool
+    // runs behind the frame's and the tick's work and within the cap the frame loop leaves background work
+    // (JobPool.BeginFrameWork), so the frame thread keeps its workers and the memory bandwidth it packs and uploads with.
+    // The probes a fork's partition holds at least: a probe's placement or relight is a few microseconds of work, and a
+    // run of these pays for its partition (PartitionRuns.PayingTicks).
+    private const int ForkProbes = 16;
     // The least wall time between two scene builds of frames that do not converge lighting (ScenePendingDue), so the
     // trace measures what has landed without restarting on every arrival. Presentation only: the scene a frame lights by
     // is never simulation state.
@@ -648,7 +655,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     /// <summary>Acquires an opaque static BVH of the supplied frame's exact drawn static meshes: the trace scene where it
     /// holds them, and otherwise, where the trace scene holds groups' floors in their place (<see cref="SdfMeshDraw.Trace"/>),
-    /// a scene of the drawn meshes this call builds on the thread pool and keeps while they stand.</summary>
+    /// a scene of the drawn meshes this call starts building as a job on the volume's pool, which a later staging installs
+    /// and the volume keeps while they stand.</summary>
     /// <param name="frame">The retained rendered frame.</param>
     /// <returns>The matching scene under a claim the caller disposes, or null while absent or building.</returns>
     public SdfMeshIrradianceScene? DiagnosticScene(SdfFrame frame) {
@@ -657,7 +665,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (m_disposed) { return null; }
             if (Draws(draws: m_diagnosticDraws, count: m_diagnosticCount, frame: frame)) { return m_scene?.Acquire(); }
             if ((m_drawnScene is { } drawn) && Draws(draws: m_drawnDraws, count: m_drawnDraws.Length, frame: frame)) { return drawn.Acquire(); }
-            if (m_drawnBuild is { IsCompleted: false } || WaitingForMemory(m_diagnosticRefusedAt)) { return null; }
+            if ((m_drawnBuild is not null) || WaitingForMemory(m_diagnosticRefusedAt)) { return null; }
 
             var rows = frame.DrawRows;
             var input = new List<SdfMeshDraw>();
@@ -668,24 +676,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             m_drawnClaims.Update(draws: input);
 
-            var previous = (m_drawnScene ?? m_scene)?.Acquire();
+            var job = (m_drawnBuild = new DrawnSceneJob(volume: this) { Input = input, Previous = (m_drawnScene ?? m_scene)?.Acquire() });
 
-            m_drawnBuild = Task.Run(action: () => {
-                SdfMeshIrradianceScene? scene;
-
-                using (previous) { scene = TryBuildScene(input, previous); }
-                lock (m_gate) {
-                    if (scene is null) {
-                        m_diagnosticRefusedAt = Time.GetTimestamp();
-                        m_drawnClaims.Update(draws: Array.Empty<SdfMeshDraw>());
-                        return;
-                    }
-                    m_diagnosticRefusedAt = null;
-                    if (m_disposed) { scene.Dispose(); return; }
-                    m_drawnScene?.Dispose();
-                    (m_drawnScene, m_drawnDraws) = (scene, [.. input]);
-                }
-            });
+            Submit(job: job);
             return null;
         }
     }
@@ -720,7 +713,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private SdfMeshIrradianceScene? m_drawnScene;
     private SdfMeshDraw[] m_drawnDraws = [];
     private readonly SdfMeshClaims m_drawnClaims = new();
-    private Task? m_drawnBuild;
+    private DrawnSceneJob? m_drawnBuild;
 
     // The static draws the installed scene was built from (the first m_diagnosticCount of the array), and the array the
     // next build's snapshot is written into, both rented. Builds run one at a time and swap the two as one installs, so
@@ -761,7 +754,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private readonly HashSet<int> m_staticRows = [];
     private readonly Puck.Abstractions.Gpu.GpuUploadRuns m_keyRuns = new(capacity: Puck.Abstractions.Gpu.GpuRegion.MaxCopyRuns);
 
-    private Task? m_build;
+    // The scene build in flight as a job of the volume's, until a staging lands it (LandScene) or the channel drops it, and
+    // the fault the last build settled with, until a staging reports it (ThrowIfBuildFaulted). Under the gate.
+    private SceneBuildJob? m_build;
+    private Exception? m_buildFault;
     private Lighting? m_lighting;
     private ulong m_lightingKey;
     // Whether the latest frame found the lighting changed from the capture's and left it waiting out the capture
@@ -957,7 +953,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         Term(holds: ((m_gpuCameraSampleTask is { IsFaulted: true }) || ((m_gpuCameraSampleTask is { IsCompleted: false }) && !(verdict && CameraSampleSteady))), term: SdfMeshSettling.CameraSample, name: Named(task: m_gpuCameraSampleTask, name: "camera-sample"));
         Term(holds: ((m_worker is { IsFaulted: true }) || ((m_worker is { IsCompleted: false }) && (m_owed || !m_filling))), term: SdfMeshSettling.Worker, name: Named(task: m_worker, name: ((names is not null) ? DescribeWorker() : "worker")));
-        Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.Build, name: Named(task: m_build, name: "build"));
+        Term(holds: (SceneBuilding || (m_buildFault is not null)), term: SdfMeshSettling.Build, name: (((names is not null) && (m_buildFault is { } buildFault)) ? $"build-faulted:{buildFault.GetBaseException().GetType().Name}:{buildFault.GetBaseException().Message}" : "build"));
         Term(holds: RecoveringFromFault, term: SdfMeshSettling.Recovering, name: ((names is null) ? "recovering" : $"recovering-from-{m_fault}"));
         Term(holds: ((m_scene is not null) && m_owed), term: SdfMeshSettling.Owed, name: "owed");
         Term(holds: m_refillOwed, term: SdfMeshSettling.Refill, name: "refill");
@@ -1006,8 +1002,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public bool HostWorking {
         get {
             lock (m_gate) {
-                return ((m_volumeBuild is { IsCompleted: false }) ||
-                    ((m_build is { IsCompleted: false }) && (m_pendingInstall is null)) ||
+                return ((m_volumeBuild is { IsSettled: false }) ||
+                    (m_build is { IsSettled: false }) ||
                     ((m_worker is { IsCompleted: false }) && !(m_gpuTrace?.AwaitsDevice ?? false)) ||
                     ((m_gpuCameraSampleTask is { IsCompleted: false }) && (m_gpuCameraSampleAnswer is { Answered: true })) ||
                     (m_gpuTrace?.CutsScene ?? false));
@@ -1060,7 +1056,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         Term(holds: m_volumeReplacementOwed, name: "volume-allocation");
         Term(holds: (m_worker is { IsFaulted: true }), name: "worker-faulted");
-        Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), name: "scene-build");
+        Term(holds: (SceneBuilding || (m_buildFault is not null)), name: "scene-build");
         Term(holds: ((m_scene is not null) && m_traceOwed), name: "trace-owed");
         Term(holds: m_refillOwed, name: "refill");
         Term(holds: (!m_readersFilled && Unwritten), name: "unwritten");
@@ -1103,6 +1099,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // The writer is one delegate to a method of this instance, so a steady frame allocates nothing here.
         m_writeTables = tables;
         m_write ??= WriteToTables;
+        // The volume's CPU work runs on the pool the residency's frame was given.
+        if (tables.Jobs is { } jobs) { Jobs = jobs; }
         // A table the probe service retired since the last preparation stops being bound before anything stages.
         tables.SettleMeshIrradiance();
 
@@ -1186,6 +1184,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         RayQueries = frame.RayQueries;
         using (EnterStaging()) {
+            // What the volume's jobs made since the last staging installs before anything of this one reads it.
+            LandJobs();
             if (m_gpuReattach) {
                 // A replaced device stops its jobs first. Let their coordinator unwind before resetting its allocations.
                 if ((m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false })) { return default; }
@@ -1203,9 +1203,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (demand.Observers.IsEmpty) { return m_published; }
         }
 
-        // A lighting-converged frame's own work (its scene, its windows' refill, the background trace's yield and the
-        // drain) runs on the thread pool, and the frame waits for each through the wait door under one deadline counted
-        // from the convergence's first wait. On the host loop's pump the door clips every wait to what the iteration's
+        // A lighting-converged frame builds its own scene and prepares its own volume on its own thread, forking their
+        // parts at the frame's class, and waits on no background job for them: one still running leaves the frame
+        // answering waiting (AwaitScene, AwaitVolume). The rest of its work (its windows' refill, the background trace's
+        // yield and the drain) runs beside it, and the frame waits for each through the wait door under one deadline
+        // counted from the convergence's first wait. On the host loop's pump the door clips every wait to what the iteration's
         // allowance has left, so a frame whose work outlasts it returns at once, Settling, and its residency answers
         // waiting with Convergence while the loop holds the tick; the next frame resumes the same work. Elsewhere the
         // frame waits for its work up to the deadline.
@@ -1213,7 +1215,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var deadline = (converging ? ConvergenceDeadline() : default);
 
         // A lighting-converged frame must trace its own scene, not whichever asynchronous build happened to land first.
-        if (converging && !bakePending && !AwaitScene(deadline: deadline, frame: frame)) {
+        if (converging && !bakePending && !AwaitScene(frame: frame)) {
             return Converging(stage: SdfMeshConvergenceStage.Scene);
         }
 
@@ -1222,7 +1224,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         bool skyOwed;
 
         // Its volume too: a replacement is prepared on the pool (TryReplaceVolume), which the frame waits for here.
-        if (converging && !AwaitVolume(deadline: deadline, layout: layout)) {
+        if (converging && !AwaitVolume(layout: layout)) {
             return Converging(stage: SdfMeshConvergenceStage.Refill);
         }
 
@@ -1238,9 +1240,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             if (!resizing && !relaid) {
                 m_volumeReplacementOwed = false;
-                if (m_preparedVolume is not null && m_volumeBuild is null or { IsCompleted: true }) { m_volumeBuild = Task.Run(action: PrepareVolume); }
+                if ((m_preparedVolume is not null) && (m_volumeBuild is null)) { _ = PrepareVolume(inline: false); }
             }
-            if (ScenePendingDue(bakePending: bakePending, frame: frame)) { _ = RefreshScene(bakePending: bakePending, frame: frame); }
+            if (ScenePendingDue(bakePending: bakePending, frame: frame)) { RefreshScene(bakePending: bakePending, frame: frame); }
             RefreshLighting(frame: frame, layout: layout, lights: (lights ?? frame.Lights), sky: sky);
             // A capture that started an era (StartEra) leaves words of the last one, which stage nothing more: the next
             // staging lays the era's own out (VolumeChangeOf), and until then the views read nothing.
@@ -1336,7 +1338,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // waited for takes to land.
         var stage = SdfMeshConvergenceStage.None;
 
-        if (converging && !AwaitRefill(deadline: deadline)) { stage = SdfMeshConvergenceStage.Refill; }
+        if (converging && !AwaitRefill()) { stage = SdfMeshConvergenceStage.Refill; }
         if (converging && skyOwed && (stage == SdfMeshConvergenceStage.None)) { stage = SdfMeshConvergenceStage.SkyReading; }
         if (drain && (stage == SdfMeshConvergenceStage.None) && !AwaitYield(deadline: deadline)) { stage = SdfMeshConvergenceStage.Yield; }
 
@@ -1486,13 +1488,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // Nothing reads a completed step again: it goes back for a later batch (StepOf).
         m_steps.Return(item: step);
     }
-    private Task? m_volumeBuild;
+    // The volume's preparation in flight as a job of the volume's, until a staging lands it (LandVolume) or the channel drops
+    // it. Under the gate.
+    private VolumePreparation? m_volumeBuild;
     private VolumeWords? m_preparedVolume;
     private int m_requestedVolumeWords;
     private bool m_volumeReplacementOwed;
     private long m_volumeRefusedAt;
-    // Under the gate. Allocation and zero fill run on the pool; staging exchanges only a complete buffer. Until then
-    // Converging returns the installed parameters, so the old table remains drawable. Only one build may run.
+    // Under the gate. Allocation and zero fill run as a job of the volume's (VolumePreparation); staging exchanges only a
+    // complete buffer. Until then Converging returns the installed parameters, so the old table remains drawable. Only one
+    // preparation runs at a time.
     private bool TryReplaceVolume(int words) {
         m_requestedVolumeWords = words;
         m_volumeReplacementOwed = true;
@@ -1503,7 +1508,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return true;
         }
         if (m_volumeRefusedAt != 0 && Time.GetElapsedTime(m_volumeRefusedAt) < SdfGpuWork.DeferralRetry) { return false; }
-        if (m_volumeBuild is null or { IsCompleted: true }) { m_volumeBuild = Task.Run(action: PrepareVolume); }
+        if (m_volumeBuild is null) { _ = PrepareVolume(inline: false); }
         return false;
     }
     // Under the gate: whether words prepared for a volume serve as its `words` words now: of that length, where the trace
@@ -1524,56 +1529,64 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return (resizing, (relaid && !deferred), deferred);
     }
-    // Whether the volume a lighting-converged frame lays out stands or is prepared, waiting for its preparation on the
-    // pool (TryReplaceVolume) as the frame waits for its scene; the staging that follows installs it. False past the
-    // deadline, or while the account refuses the words and the retry has not come round, so the frame answers waiting
-    // until they land.
-    private bool AwaitVolume(Layout layout, WaitDeadline deadline) {
+    // Whether the volume a lighting-converged frame lays out stands or is prepared; the staging that follows installs it.
+    // The frame waits on no background job: it prepares the words on its own thread, after a preparation no worker has
+    // taken is cancelled. False while a worker still runs one, or while the account refuses the words and the retry has
+    // not come round, so the frame answers waiting until they land.
+    private bool AwaitVolume(Layout layout) {
         var words = (layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords);
+        VolumePreparation? own;
 
-        while (true) {
-            Task build;
-
-            using (EnterStaging()) {
-                var (resizing, relaid, _) = VolumeChangeOf(layout: layout);
-
-                if ((!resizing && !relaid) || ((m_preparedVolume is { } ready) && Fits(volume: ready, words: words))) { return true; }
-                // No prepared volume matches, so this only starts its preparation, or leaves a refused one to its retry.
-                _ = TryReplaceVolume(words: words);
-                if (m_volumeBuild is not { IsCompleted: false } running) { return false; }
-                build = running;
-            }
-            if (HostWaits.Wait(deadline: deadline, reason: in VolumeWait, task: build) == WaitOutcome.DeadlinePassed) { return false; }
+        using (EnterStaging()) {
+            LandJobs();
+            if (VolumeReady(layout: layout, words: words)) { return true; }
+            // A queued job settles at once as it is cancelled, and is dropped here (VolumePreparation.Drop); one a worker
+            // runs lands.
+            if (m_volumeBuild is { Status: JobStatus.Queued } queued) { queued.Cancel(); }
+            if (m_volumeBuild is not null) { return false; }
+            m_requestedVolumeWords = words;
+            m_volumeReplacementOwed = true;
+            if ((m_volumeRefusedAt != 0) && (Time.GetElapsedTime(m_volumeRefusedAt) < SdfGpuWork.DeferralRetry)) { return false; }
+            if (PrepareVolume(inline: true) is not { } prepared) { return false; }
+            own = prepared;
+        }
+        try {
+            own.Prepare();
+        } catch {
+            using (EnterStaging()) { own.Drop(); }
+            throw;
+        }
+        using (EnterStaging()) {
+            LandVolume(fault: null, job: own);
+            return VolumeReady(layout: layout, words: words);
         }
     }
-    private void PrepareVolume() {
-        int words;
-        bool device;
-        int era;
-        bool needed;
-        VolumeWords? discarded;
-        lock (m_gate) {
-            if (m_disposed) { return; }
-            words = m_requestedVolumeWords;
-            device = GpuTrace is not null;
-            era = m_era;
-            needed = m_volumeReplacementOwed;
-            discarded = m_preparedVolume;
-            m_preparedVolume = null;
+    // Whether a staging laid out as `layout` keeps the volume's words, or finds words prepared that serve it. Under the gate.
+    private bool VolumeReady(Layout layout, int words) {
+        var (resizing, relaid, _) = VolumeChangeOf(layout: layout);
+
+        return ((!resizing && !relaid) || ((m_preparedVolume is { } ready) && Fits(volume: ready, words: words)));
+    }
+    // Starts preparing the words the volume asks for (m_requestedVolumeWords, while a replacement is owed), reclaiming
+    // words prepared before: as a job of the volume's, or, `inline`, for the caller to run on its own thread. Null for a
+    // disposed volume. Under the gate.
+    private VolumePreparation? PrepareVolume(bool inline) {
+        if (m_disposed) { return null; }
+
+        var job = new VolumePreparation(volume: this) {
+            Device = (GpuTrace is not null),
+            Discarded = m_preparedVolume,
+            Era = m_era,
+            Needed = m_volumeReplacementOwed,
+            Words = m_requestedVolumeWords,
+        };
+
+        m_preparedVolume = null;
+        if (!inline) {
+            m_volumeBuild = job;
+            Submit(job: job);
         }
-        discarded?.Reclaim();
-        if (!needed) { return; }
-        VolumeWords next;
-        try { next = new VolumeWords(allocator: m_allocator, owner: m_volumeOwner, words: words, device: device, era: era); }
-        catch (HostMemoryRefusedException) { lock (m_gate) { m_volumeRefusedAt = Time.GetTimestamp(); } return; }
-        lock (m_gate) {
-            m_volumeRefusedAt = 0;
-            if (!m_disposed && m_volumeReplacementOwed && (words == m_requestedVolumeWords) && Fits(volume: next, words: words)) {
-                m_preparedVolume = next;
-                return;
-            }
-        }
-        next.Reclaim();
+        return job;
     }
     // Under the gate: ends the publication and installs the next one's words, which hold no key and are the new
     // publication's alone, retiring the replaced ones to the reader epochs, so a reader that took them under a hold keeps
@@ -1592,9 +1605,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         try { if (drain) { Drain(); } else { Work(); } } catch (OperationCanceledException) when ((GpuTrace is not null)) { m_listed = false; }
     });
 
-    private static readonly WaitReason SceneWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's trace scene");
-    private static readonly WaitReason VolumeWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's volume");
-    private static readonly WaitReason RefillWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's window refill");
     private static readonly WaitReason YieldWait = new(Subsystem: SourceName, WaitsFor: "the background trace yielding to a converging frame");
     private static readonly WaitReason DrainWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's drain");
     // How long a lighting-converged frame's waits may take in all, counted from its convergence's first wait and never
@@ -1639,33 +1649,62 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (stage == SdfMeshConvergenceStage.None) { m_convergingSince = 0L; }
         return m_published;
     }
-    // Whether this frame's static draws are the installed scene, waiting for a build in flight. A build already in flight
-    // may belong to an older frame, so the frame resolves again after it lands until its own draws are installed; a build
-    // that faulted fails the frame as it resolves (RefreshScene).
-    private bool AwaitScene(SdfFrame frame, WaitDeadline deadline) {
-        while (true) {
-            Task? build;
+    // Whether this frame's static draws are the installed scene. A lighting-converged frame waits on no background job: it
+    // builds its own scene on its own thread, its parts forking at the frame's class, and installs it. A background build
+    // still in flight goes first: one no worker has taken is cancelled, and one a worker runs, or a scene it built that
+    // waits for the trace units to end, leaves this frame answering waiting, and a later frame resolves again. A build that
+    // faulted fails the frame as it resolves (ThrowIfBuildFaulted).
+    private bool AwaitScene(SdfFrame frame) {
+        SceneBuildJob? own;
 
-            lock (m_gate) {
-                if (m_disposed) { return true; }
-                build = RefreshScene(frame: frame);
-                // A converging frame traces the scene its draws name, so a mesh its scene left out while it lands holds the
-                // frame until it stands and the scene that holds it is built; a mesh the region refuses holds nothing.
-                if (build is null) { return (!WaitingForMemory(m_sceneRefusedAt) && !OmittedStands(landing: true)); }
-            }
-            if (HostWaits.Wait(deadline: deadline, reason: in SceneWait, task: build) == WaitOutcome.DeadlinePassed) { return false; }
+        using (EnterStaging()) {
+            if (m_disposed) { return true; }
+            LandJobs();
+            ThrowIfBuildFaulted();
+            // A queued job settles at once as it is cancelled, and is dropped here (DropScene); one a worker runs lands.
+            if (m_build is { Status: JobStatus.Queued } queued) { queued.Cancel(); }
+            if (SceneBuilding) { return false; }
+
+            var (key, draws) = StaticKey(frame: frame);
+
+            own = ((SceneStands(appearance: frame.Program.Appearance, key: key) || WaitingForMemory(m_sceneRefusedAt)) ? null : StartSceneBuild(draws: draws, frame: frame, inline: true, key: key));
+            // A converging frame traces the scene its draws name, so a mesh its scene left out while it lands holds the
+            // frame until it stands and the scene that holds it is built; a mesh the region refuses holds nothing.
+            if (own is null) { return (!WaitingForMemory(m_sceneRefusedAt) && !OmittedStands(landing: true)); }
+        }
+        try {
+            own.Build(jobClass: JobClass.Frame);
+        } catch {
+            using (EnterStaging()) { DropScene(job: own); }
+            throw;
+        }
+        using (EnterStaging()) {
+            // A scene that waits for the trace units running on the installed one is the frame's once the last ends
+            // (EndUnit), which a later frame finds.
+            LandScene(fault: null, job: own);
+            return (!SceneBuilding && !WaitingForMemory(m_sceneRefusedAt) && !OmittedStands(landing: true));
         }
     }
-    // Whether the windows' refill has landed, waiting for the one in flight. A refill that faulted leaves its refill
-    // owed, so Settling holds the frame and every converging frame fails with it here.
-    private bool AwaitRefill(WaitDeadline deadline) {
-        Task? refill;
-
-        lock (m_gate) { refill = (m_refillOwed ? m_refill : null); }
-        if (refill is null) { return true; }
-        if (HostWaits.Wait(deadline: deadline, reason: in RefillWait, task: refill) == WaitOutcome.DeadlinePassed) { return false; }
-        if (refill.IsFaulted) { throw new InvalidOperationException(message: "The irradiance volume's window refill failed.", innerException: refill.Exception); }
-        return true;
+    // Whether the windows' refill has landed. A lighting-converged frame waits on no background job: where no job of the
+    // refill runs it refills on its own thread, after one no worker has taken is cancelled, and one a worker runs leaves
+    // the frame answering waiting. A refill that faulted leaves its refill owed, so Settling holds the frame and every
+    // converging frame fails with it here.
+    private bool AwaitRefill() {
+        using (EnterStaging()) {
+            if (!m_refillOwed) { return true; }
+            if (m_refill is { IsFaulted: true } faulted) { throw new InvalidOperationException(message: "The irradiance volume's window refill failed.", innerException: faulted.Exception); }
+            // A queued job settles at once as it is cancelled, and is dropped here (UpkeepJob.Drop); one a worker runs ends
+            // its round.
+            if (m_refillJob is { Status: JobStatus.Queued } queued) { queued.Cancel(); }
+            if (m_refillRunning) { return false; }
+            m_refillRunning = true;
+        }
+        try {
+            _ = Refill(bounded: false, unit: default);
+        } catch (Exception exception) {
+            throw new InvalidOperationException(message: "The irradiance volume's window refill failed.", innerException: exception);
+        }
+        using (EnterStaging()) { return !m_refillOwed; }
     }
     // Whether no background trace runs, asking the one in flight to return at its next batch and waiting for it, so the
     // drain takes over whatever budgeted work it had left. A faulted worker is reported as any frame reports it.
@@ -1812,8 +1851,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // A level is first published once the device has shown a slot of it changed (NotePublished), so after a publication
     // ends nothing publishes until a publish step of the next one has run on the device.
     // A level the frame's views do not read (Layout.Measures) is withdrawn: its slots stay, and the views stop reading it.
+    // It is the volume's latest install point: what its jobs made while the staging ran lands first (LandJobs), so a result
+    // that settles before the staging publishes installs in this staging, as the staging's first install point lands what
+    // settled before it. Under the gate.
     private void Publish(Layout layout, Action<ReadOnlyMemory<uint>> write) {
         var copied = false;
+
+        LandJobs();
 
         foreach (var level in m_levels) {
             if (!layout.Measures(level: level.Index)) {
@@ -2383,37 +2427,42 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // half-landed draws. A lighting-converged frame builds its own scene (AwaitScene), and a build that faulted is always
     // due, so RefreshScene reports it.
     private bool ScenePendingDue(SdfFrame frame, bool bakePending) =>
-        ((m_build is { IsFaulted: true }) ||
-        (!frame.ConvergesLighting && (m_build is null or { IsCompleted: true }) && ((m_scene is null) || !m_traceOwed || m_sceneUnplaced || !bakePending || (m_tracedSinceScene >= m_layout.TotalCount)) &&
+        ((m_buildFault is not null) ||
+        (!frame.ConvergesLighting && !SceneBuilding && ((m_scene is null) || !m_traceOwed || m_sceneUnplaced || !bakePending || (m_tracedSinceScene >= m_layout.TotalCount)) &&
         ((m_sceneStartedAt == 0L) || !bakePending || (Time.GetElapsedTime(startingTimestamp: m_sceneStartedAt) >= PendingSceneInterval))));
     // The probes traced since the installed scene was (Install, Batch).
     private long m_tracedSinceScene;
-    // Rebuilds the scene on the thread pool when the static draws changed, from the scene it replaces so only geometry new
-    // to it builds; the old scene traces until the new one lands. While the bake still owes opaque static meshes, a frame
-    // with none landed builds nothing: an empty scene would measure open sky where the walls have yet to land.
-    // Returns the build to wait for before this frame can use its scene, or null when it is already installed. A build
-    // that faulted is reported here, the one door every build passes, so whichever frame resolves next fails with it,
-    // whatever its draws; until then Settling holds the frame, and the next frame builds again.
-    private Task? RefreshScene(SdfFrame frame, bool bakePending = false) {
-        if (m_build is { IsFaulted: true } faulted) {
-            (m_build, m_buildingKey) = (null, null);
-            throw new InvalidOperationException(message: "The irradiance volume's scene build failed.", innerException: faulted.Exception);
-        }
+    // Whether a scene build is under way: its job not yet landed, or a scene it built waiting for the trace units to end
+    // (m_pendingInstall). Under the gate.
+    private bool SceneBuilding => ((m_build is not null) || (m_pendingInstall is not null));
+    // Rebuilds the scene as a job of the volume's when the static draws changed, from the scene it replaces so only
+    // geometry new to it builds; the old scene traces until the new one lands, which only a staging installs (LandJobs), so
+    // no build replaces the scene a staging traces under it. While the bake still owes opaque static meshes, a frame with
+    // none landed builds nothing: an empty scene would measure open sky where the walls have yet to land. A build that
+    // faulted is reported here (ThrowIfBuildFaulted). Under the gate.
+    private void RefreshScene(SdfFrame frame, bool bakePending) {
+        ThrowIfBuildFaulted();
 
         var (key, draws) = StaticKey(frame: frame);
 
-        // Even a frame matching the installed scene waits for an older build: that build could otherwise replace
-        // the scene while this frame traces it. The lockstep caller resolves this frame again after it lands.
-        if (m_build is { IsCompleted: false }) { return m_build; }
-        // The draws' key alone does not decide: a scene the probe service could not bind (m_sceneUnplaced) is built again
-        // from the meshes that stand now, and so is one that left out a mesh that has come to stand since, or one whose
-        // materials emit otherwise under the frame's appearance than they did under its build's (EmittersStand).
-        if ((key == m_sceneKey) && !m_sceneUnplaced && !OmittedStands() && EmittersStand(appearance: frame.Program.Appearance)) { m_sceneRefusedAt = null; return null; }
-        if (WaitingForMemory(m_sceneRefusedAt)) { return null; }
-        if (key == m_buildingKey) { return m_build; }
-        if (bakePending && (draws == 0)) { return null; }
-
-        return StartSceneBuild(draws: draws, frame: frame, key: key);
+        if (SceneBuilding || SceneStands(appearance: frame.Program.Appearance, key: key) || WaitingForMemory(m_sceneRefusedAt) || (bakePending && (draws == 0))) { return; }
+        _ = StartSceneBuild(draws: draws, frame: frame, inline: false, key: key);
+    }
+    // Whether the installed scene is the one a frame's static draws ask for. The draws' key alone does not decide: a scene
+    // the probe service could not bind (m_sceneUnplaced) is built again from the meshes that stand now, and so is one that
+    // left out a mesh that has come to stand since, or one whose materials emit otherwise under the frame's appearance than
+    // they did under its build's (EmittersStand). A scene that stands ends a refusal's wait. Under the gate.
+    private bool SceneStands(MultisetDigest key, SdfAppearance appearance) {
+        if ((key != m_sceneKey) || m_sceneUnplaced || OmittedStands() || !EmittersStand(appearance: appearance)) { return false; }
+        m_sceneRefusedAt = null;
+        return true;
+    }
+    // Reports a build that faulted, the one door every frame's scene passes, so whichever frame resolves next fails with it,
+    // whatever its draws; until then Settling holds the frame, and the next frame builds again. Under the gate.
+    private void ThrowIfBuildFaulted() {
+        if (m_buildFault is not { } fault) { return; }
+        (m_buildFault, m_buildingKey) = (null, null);
+        throw new InvalidOperationException(message: "The irradiance volume's scene build failed.", innerException: fault);
     }
     // An order-independent multiset digest, updated only for cursor-named rows; packing leaves the scene standing.
     private (MultisetDigest Key, int Draws) StaticKey(SdfFrame frame) {
@@ -2551,10 +2600,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // list a build being started fills. Under the gate.
     private SdfMesh[] m_sceneOmitted = [];
     private readonly List<SdfMesh> m_omitting = [];
-    // Apart from RefreshScene, since the build's closure is made on entry to the method holding it, and nearly every frame
-    // matches the installed scene.
-    private Task StartSceneBuild(SdfFrame frame, MultisetDigest key, int draws) {
-        lock (m_gate) { if (m_disposed) { return Task.CompletedTask; } }
+    // Takes the frame's static draws as a scene build's input and starts the build: as a job of the volume's
+    // (SceneBuildJob), or, `inline`, for the caller to run on its own thread (a lighting-converged frame's, AwaitScene). One
+    // build is in flight at a time, so the spare array and the snapshot's claims are its alone. Null for a disposed volume.
+    // Under the gate.
+    private SceneBuildJob? StartSceneBuild(SdfFrame frame, MultisetDigest key, int draws, bool inline) {
+        if (m_disposed) { return null; }
         if (!m_trimListening) { Puck.Hosting.Jobs.MemoryAccount.Shared.TrimRequested += TrimRetained; m_trimListening = true; }
 
         // What the scene holds for the frame's static draws, its whole input, into the spare array (indexed: an interface
@@ -2580,81 +2631,45 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         snapshot.AsSpan(start: count).Clear();
         m_snapshotDraws = snapshot;
 
-        var input = new ArraySegment<SdfMeshDraw>(array: snapshot, count: count, offset: 0);
+        m_snapshotClaims.Update(draws: new ArraySegment<SdfMeshDraw>(array: snapshot, count: count, offset: 0));
 
-        m_snapshotClaims.Update(draws: input);
-
-        var previous = m_scene?.Acquire();
-        var appearance = frame.Program.Appearance;
-
-        var (previousDraws, previousCount) = (m_diagnosticDraws, m_diagnosticCount);
-        var hadScene = (m_scene is not null);
-        var since = ((m_sceneStartedAt == 0L) ? 0d : Time.GetElapsedTime(startingTimestamp: m_sceneStartedAt).TotalSeconds);
+        var job = new SceneBuildJob(volume: this) {
+            Appearance = frame.Program.Appearance,
+            Count = count,
+            Draws = snapshot,
+            Floors = floors,
+            HadScene = (m_scene is not null),
+            Key = key,
+            Omitted = omitted,
+            Previous = m_scene?.Acquire(),
+            PreviousCount = m_diagnosticCount,
+            PreviousDraws = m_diagnosticDraws,
+            Since = ((m_sceneStartedAt == 0L) ? 0d : Time.GetElapsedTime(startingTimestamp: m_sceneStartedAt).TotalSeconds),
+        };
 
         m_buildingKey = key;
         m_sceneStartedAt = Time.GetTimestamp();
-        m_build = Task.Run(function: async () => {
-            var clock = Stopwatch.StartNew();
-            SdfMeshIrradianceScene? scene;
-            ChangeTree? changed;
-
-            using (previous) {
-                scene = TryBuildScene(input, previous, appearance, Counters);
-                if (scene is null) {
-                    lock (m_gate) {
-                        m_sceneRefusedAt = Time.GetTimestamp();
-                        m_buildingKey = null;
-                        m_snapshotClaims.Update(draws: Array.Empty<SdfMeshDraw>());
-                        Array.Clear(snapshot);
-                    }
-                    return;
-                }
-                changed = (hadScene ? ChangedBoxes(after: snapshot.AsSpan(length: count, start: 0), before: previousDraws.AsSpan(length: previousCount, start: 0)) : null);
-            }
-            Counters.Count(kind: Scenes);
-            Counters.Add(amount: scene.GeometriesBuilt, kind: GeometriesBuilt);
-            Counters.Add(amount: scene.GeometriesReused, kind: GeometriesReused);
-            Counters.Add(amount: scene.TrianglesBuilt, kind: TrianglesBuilt);
-            Counters.Add(amount: scene.DrawCount, kind: StaticDraws);
-            Counters.Add(amount: scene.EntryCount, kind: Entries);
-            Counters.Raise(kind: PeakEntries, value: scene.EntryCount);
-
-            var install = new SceneInstall(Changed: changed, Count: count, Draws: snapshot, Key: key, Omitted: omitted, Scene: scene, Eligibility: EligibilityOf(appearance: appearance, materials: scene.Materials));
-            var held = false;
-
-            lock (m_gate) {
-                if (m_disposed) { scene.Dispose(); return; }
-                // A trace unit running on the installed scene lands first, then the scene changes (EndUnit).
-                if (m_units > 0) {
-                    m_pendingInstall = install;
-                    held = true;
-                } else {
-                    Install(install: install);
-                }
-            }
-            var built = clock.Elapsed.TotalSeconds;
-
-            if (held) { await install.Done.Task.ConfigureAwait(continueOnCapturedContext: false); }
-            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] scene draws={count} floors={floors} omitted={omitted.Length} triangles={scene.TriangleCount} geometries={scene.GeometryCount} built={scene.GeometriesBuilt} built-triangles={scene.TrianglesBuilt} reused={scene.GeometriesReused} retained-triangles={scene.TrianglesRetained} prefix-words={scene.PrefixWords} emitters={scene.Emitters.Length} changed={((changed is null) ? "all" : changed.Boxes.ToString(provider: CultureInfo.InvariantCulture))} change-nodes={(changed?.Nodes.Length ?? 0)} since={since:0.0} seconds={built:0.000} held={(clock.Elapsed.TotalSeconds - built):0.000}"));
-        });
-        return m_build;
+        if (!inline) {
+            // Named before it is submitted: a job the pool cancels at once is dropped inside Submit (DropScene).
+            m_build = job;
+            Submit(job: job);
+        }
+        return job;
     }
     private bool WaitingForMemory(long? refusedAt) => refusedAt is { } at && Time.GetElapsedTime(at) < PendingSceneInterval;
 
     // Parallel hierarchy workers can report several refusals together. Other build faults still reach the caller.
     // The trace scene gathers its emitters (SdfMeshIrradianceScene.Emitters) by the materials of the program its draws
-    // came from; a diagnostic scene, given no appearance, gathers none.
-    private SdfMeshIrradianceScene? TryBuildScene(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous, SdfAppearance? appearance = null, WorkCounterSet? counters = null) {
+    // came from; a diagnostic scene, given no appearance, gathers none. Its parallel parts fork at `jobClass`.
+    private SdfMeshIrradianceScene? TryBuildScene(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous, JobClass jobClass, SdfAppearance? appearance = null, WorkCounterSet? counters = null) {
         Func<int, bool>? emits = ((appearance is null) ? null : material => SdfMeshIrradianceScene.Emits(appearance: appearance, material: material));
 
-        try { return SdfMeshIrradianceScene.Build(draws, previous, counters, traceError: TraceError, allocator: m_allocator, emits: emits); }
+        try { return SdfMeshIrradianceScene.Build(draws, previous, counters, traceError: TraceError, allocator: m_allocator, emits: emits, jobs: Pool, jobClass: jobClass); }
         catch (Exception exception) when (HostMemoryRefusedException.Of(exception: exception) is not null) { return null; }
     }
     // A built scene waiting to replace the installed one: its input, its key, the meshes it left out for not standing
-    // and the change it makes; Done completes once it is installed, or dropped by a disposed volume.
-    private sealed record SceneInstall(SdfMeshIrradianceScene Scene, MultisetDigest Key, SdfMeshDraw[] Draws, int Count, SdfMesh[] Omitted, ChangeTree? Changed, ulong Eligibility) {
-        public TaskCompletionSource Done { get; } = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
-    }
+    // and the change it makes.
+    private sealed record SceneInstall(SdfMeshIrradianceScene Scene, MultisetDigest Key, SdfMeshDraw[] Draws, int Count, SdfMesh[] Omitted, ChangeTree? Changed, ulong Eligibility);
     // The trace units in flight (BeginUnit): a listing or a batch the worker runs on the snapshot it took. A scene built
     // while one runs waits in m_pendingInstall and replaces the installed scene once the last ends, so a rebuild never
     // drops a batch traced or relit against the scene it replaces, nor cancels its queued GPU jobs: the batch lands with
@@ -2671,7 +2686,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if ((m_units > 0) || (m_pendingInstall is not { } install)) { return; }
             m_pendingInstall = null;
             if (m_disposed) { install.Scene.Dispose(); } else { Install(install: install); }
-            install.Done.TrySetResult();
         }
     }
     // Installs a built scene as the one the probes trace: the one place the trace scene changes. Under the gate.
@@ -3124,7 +3138,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // cannot fund waits for the next grant), when a lighting-converged frame asks it to yield, or once nothing is left to
     // do.
     private void Work() {
-        var parallel = new ParallelOptions { MaxDegreeOfParallelism = BackgroundWorkers };
+        var fork = ForkAt(jobClass: JobClass.Lighting);
 
         while (true) {
             lock (m_gate) {
@@ -3219,7 +3233,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             // The list's relights go to the device several batches ahead of their landing (Batch), and every one waiting
             // lands before the worker lists again or leaves (FinishAhead).
-            try { leave = WorkList(candidates: candidates, parallel: parallel, snapshot: in snapshot); } catch {
+            try { leave = WorkList(candidates: candidates, fork: fork, snapshot: in snapshot); } catch {
                 faulted = true;
                 throw;
             } finally {
@@ -3233,7 +3247,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Works through the worker's list a batch at a time while the frames' budget grants it (Work). Answers whether the
     // worker leaves: it yields, or what is left waits for the next grant; false when the list is done or no longer stands,
     // so the worker lists again.
-    private bool WorkList(List<Candidate> candidates, ParallelOptions parallel, in Snapshot snapshot) {
+    private bool WorkList(List<Candidate> candidates, SdfFork fork, in Snapshot snapshot) {
         while (true) {
             Lighting lighting;
             int index;
@@ -3291,7 +3305,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var began = Stopwatch.GetTimestamp();
 
             // A relight batch publishes the relight cursor as it lands (EndBatch), so the views stay owed what has not.
-            Batch(ahead: !trace, candidates: candidates, count: take, first: index, lighting: lighting, parallel: parallel, pass: -1, seen: !trace, snapshot: in snapshot);
+            Batch(ahead: !trace, candidates: candidates, count: take, first: index, lighting: lighting, fork: fork, pass: -1, seen: !trace, snapshot: in snapshot);
             if (trace) {
                 m_listTraceCursor += take;
                 m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
@@ -3367,7 +3381,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private void Drain() {
         if (TakeSnapshot() is not { } snapshot) { return; }
         using var sceneBorrow = snapshot.Scene;
-        var parallel = new ParallelOptions { MaxDegreeOfParallelism = DrainWorkers };
+        var fork = ForkAt(jobClass: JobClass.Frame);
         var candidates = m_candidates;
 
         m_listed = false;
@@ -3410,7 +3424,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         if (!DrainStands(snapshot: in snapshot)) { return; }
                         m_drainDone = index;
                     }
-                    Batch(ahead: true, candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, parallel: parallel, pass: pass, snapshot: in snapshot);
+                    Batch(ahead: true, candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, fork: fork, pass: pass, snapshot: in snapshot);
                 }
             } catch {
                 faulted = true;
@@ -3720,7 +3734,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // after exactly the calls begun before it (SdfMeshProbeGpuWork.Begin). So within a drain's pass a batch reads the
     // steps of the batches that had landed when it was begun, the same ones in every run.
     // With `seen`, the batch's end moves the relight cursor of the probes the views are owed (m_seenRelightCursor) past it.
-    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
+    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, SdfFork fork, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
         if (!ahead) { LandAhead(keep: 0); }
         // The words of blocks no reader can still reach go back to the pool before this batch rents its own.
         _ = m_blocks.Reclaim(release: static item => item.Reclaim());
@@ -3734,7 +3748,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         BeginUnit();
         batch.Hold = m_blocks.Enter();
         try {
-            deferred = BatchHeld(ahead: (ahead && (GpuTrace is not null)), batch: batch, lighting: lighting, parallel: parallel);
+            deferred = BatchHeld(ahead: (ahead && (GpuTrace is not null)), batch: batch, lighting: lighting, fork: fork);
         } finally {
             if (!deferred) { EndBatch(batch: batch); }
         }
@@ -3894,7 +3908,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Answers whether the batch's relight waits on the device for its landing (`ahead` granted and the batch traces
     // nothing); otherwise the batch has landed or been dropped.
-    private bool BatchHeld(BatchState batch, Lighting lighting, ParallelOptions parallel, bool ahead) {
+    private bool BatchHeld(BatchState batch, Lighting lighting, SdfFork fork, bool ahead) {
         var (candidates, first, count, pass) = (batch.Candidates!, batch.First, batch.Count, batch.Pass);
 
         if (batch.Results.Length < count) { batch.Results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)]; }
@@ -3918,7 +3932,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var rentedHits = (borrowed ? ProbeBlock.HitBuffer(allocator: m_allocator, count: blockProbes) : null);
 
         try {
-            return BatchTraced(ahead: (ahead && !traces), batch: batch, blockProbes: blockProbes, lighting: lighting, parallel: parallel, rentedHits: rentedHits, traces: traces);
+            return BatchTraced(ahead: (ahead && !traces), batch: batch, blockProbes: blockProbes, lighting: lighting, fork: fork, rentedHits: rentedHits, traces: traces);
         } finally {
             if (rentedHits is not null) {
                 batch.Hits?.ReleaseHits();
@@ -3926,7 +3940,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
         }
     }
-    private bool BatchTraced(BatchState batch, Lighting lighting, ParallelOptions parallel, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
+    private bool BatchTraced(BatchState batch, Lighting lighting, SdfFork fork, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
         var (candidates, first, count, pass, snapshot, results, hold) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Results, batch.Hold);
         var borrowed = (rentedHits is not null);
         var hits = batch.Hits = (traces ? new ProbeBlock(allocator: m_allocator, count: blockProbes, hits: rentedHits) : null);
@@ -3944,12 +3958,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         ArrayCapacity.EnsureScratch(ref m_gpuFresh, count);
         var fresh = m_gpuFresh;
-        var prepared = (traces ? PlaceBatch(block: hits!, candidates: candidates, count: count, first: first, fresh: fresh, geometry: geometry, layout: layout, lows: lows, parallel: parallel, scene: scene) : null);
+        var prepared = (traces ? PlaceBatch(block: hits!, candidates: candidates, count: count, first: first, fresh: fresh, geometry: geometry, layout: layout, lows: lows, fork: fork, scene: scene) : null);
 
         // A placed probe's fresh hit slot becomes its cell's only at Accept; the finally frees every one Accept did not
         // take (a refused cell, a refused batch, or a failure before it).
         try {
-            _ = Parallel.For(fromInclusive: 0, toExclusive: count, parallelOptions: parallel, body: index => {
+            fork.For(count: count, least: ForkProbes, body: index => {
                 var candidate = candidates[(first + index)];
 
                 results[index] = Process(candidate: candidate, changes: changes, feedback: feedback, geometry: geometry, hits: hits, index: index, layout: layout, lighting: lighting,

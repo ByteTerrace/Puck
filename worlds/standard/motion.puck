@@ -1,13 +1,8 @@
-// The standard's body motion programs, which an avatar's kits name by `bodyMotionProgram`. `walk` turns the body toward
-// its planar intent, moves it at the kit's speed (backing at 0.7 of it and sidestepping at 0.85), runs its kit actions
-// and holds it to the ground or lets it fall. Every avatar that walks imports it (the standard walker, walker.puck, and
-// the standard's humanoid, avatar/humanoid/); a world refines a program by declaring a row of the same name in its
-// own body, and an avatar's speeds, holds and turn stay in its own kit.
+// Standard character walking program (`bodyMotionProgram: "walk"`) and timed-move helper.
+// Turns a body toward planar movement (or faces a rule-controlled `(faceAtX, faceAtZ)` point when `faceAt` == 1),
+// scales backward/strafe speeds, and triggers kit actions.
 
-// A walker faces where its intent asks, unless a rule turns it to face a point: while `faceAt` reads 1 it faces the
-// world point (`faceAtX`, `faceAtZ`) whatever it is pushed toward, so it can sidestep and backpedal about that point (a
-// lock-on's target, lockon.puck; a speaker it is talking to). The rule writes the three body counters with
-// `setBodyState`; the program only reads them.
+// Declares `faceAt` body counters and the shared `"walk"` `bodyMotionProgram`.
 template walkMotion() {
   state {
     body [
@@ -46,7 +41,7 @@ template walkMotion() {
   ]
 }
 
-// A kit action can use this in an effects list to ease the travel and turn in and out.
+// Builds a smoothstep-eased `timedMove` action effect (offsets and yaw over `duration` seconds).
 function easedTimedMove(duration, right = 0, forward = 0, yawDegrees = 0) = timedMove(
   right: right,
   forward: forward,

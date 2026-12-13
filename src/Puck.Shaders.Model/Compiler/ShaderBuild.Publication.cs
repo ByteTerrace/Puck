@@ -1,8 +1,8 @@
 using Puck.Assets;
 using Puck.Confinement;
-using System.Diagnostics;
 using System.Text;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Shaders;
 
@@ -12,7 +12,9 @@ public sealed partial class ShaderBuild {
 
     private const int Attempts = 20;
 
+    // How long a publication waits for another build's: a stall deadline awaiting measurement of the longest publication.
     private static readonly TimeSpan LockBudget = TimeSpan.FromMinutes(minutes: 5);
+    private static readonly WaitReason PublicationLockWait = new(Subsystem: "shaders", WaitsFor: "another build's shader publication lock");
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lock> PublicationGates = new(comparer: PuckPaths.Comparer);
 
@@ -42,13 +44,24 @@ public sealed partial class ShaderBuild {
             throw;
         }
     }
+    // Takes the publication lock through the wait door: another build's process may hold it, so it is polled until the
+    // budget passes (a synchronous door: the publication completes or throws), and the first refusal is logged once.
     private FileStream OpenLock() {
-        var clock = Stopwatch.StartNew();
+        var announced = false;
 
-        return (FileLock.Acquire(
-            expired: () => (clock.Elapsed >= LockBudget),
-            path: m_lockFile,
-            waiting: () => Log(line: $"Waiting for another build's shader publication to finish ('{m_lockFile}').")
+        return (HostWaits.Lock(
+            deadline: WaitDeadline.Synchronous(budget: LockBudget),
+            open: () => {
+                var held = FileLock.TryAcquire(path: m_lockFile);
+
+                if ((held is null) && !announced) {
+                    announced = true;
+                    Log(line: $"Waiting for another build's shader publication to finish ('{m_lockFile}').");
+                }
+
+                return held;
+            },
+            reason: in PublicationLockWait
         ) ?? throw new IOException(message: $"Another build's shader publication did not finish within {LockBudget.TotalMinutes:0} minutes ('{m_lockFile}')."));
     }
     // Publishes one pair under the held lock: the old sidecar goes first, the bytecode moves into place whole, and the new

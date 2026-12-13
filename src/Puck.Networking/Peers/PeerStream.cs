@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Puck.Abstractions.Waiting;
 using Puck.Maths;
 
 namespace Puck.Networking.Peers;
@@ -141,9 +142,18 @@ public sealed class PeerStream : Stream {
 
     /// <inheritdoc/>
     protected override void Dispose(bool disposing) {
-        if (disposing) { DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+        // A synchronous dispose waits for its own asynchronous close, which it cannot abandon: the wait settles through
+        // the door, and the close's failure is rethrown as it was.
+        if (disposing) {
+            var closing = DisposeAsync().AsTask();
+
+            HostWaits.Settle(reason: in DisposeWait, source: "Puck.Networking", task: closing);
+            if (closing.IsCompleted) { closing.GetAwaiter().GetResult(); }
+        }
         base.Dispose(disposing: disposing);
     }
+
+    private static readonly WaitReason DisposeWait = new(Subsystem: "networking", WaitsFor: "a peer stream's close");
 
     /// <summary>Completes this direction of the stream with an authenticated empty message. Reading the other
     /// direction remains possible. Later writes are refused. Ordinary zero-length writes do not complete it.</summary>

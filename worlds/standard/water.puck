@@ -1,11 +1,6 @@
-// Reusable water scenery, a library: it emits no document, and a world places what its templates expand to. The look is
-// the caller's: every colour, size and rate is a parameter, and the defaults are a plain turquoise and white. What moves
-// is bound to the gauges `hydrology.puck` writes, or to the clock, so the scenery shows the cycle and carries none of it.
-//
-// A piece's rows are written in a sector frame as the terrain library's are (terrain.puck's sectorPoint, sectorTurn and
-// sectorYaw): a placement of yaw sectorYaw(bearing) points the frame's +Z at compass `bearing` (0 is world +Z, 90 is
-// world +X). A stream segment's +Z is its flow, and a falls or glacier shares its wall's sector frame, where +Z points out
-// from the ring's centre and a wall faces -Z.
+// Water scenery library: waterfalls, pools, basins, lakes, and flowing streams bound to `hydrology.puck` gauges or clock.
+// Uses transmissive glass with depth-based turquoise scattering (`waterGlass`) and shore/obstacle contact foam.
+// Pieces are authored in the sector frame (`terrain.puck` `sectorPoint`/`sectorTurn`/`sectorYaw(bearing)`).
 
 // The standard's water is glass with a medium: its colour is the tint the light behind takes on through `depth`, its
 // `scatter` the turquoise a deep body shows under the light arriving at its surface, filling 1 - exp(-scattering * d) of

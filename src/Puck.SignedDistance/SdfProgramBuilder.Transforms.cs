@@ -572,10 +572,11 @@ public sealed partial class SdfProgramBuilder {
     /// sibling of the linear <see cref="Repeat"/> and the lattice <see cref="WallpaperFold"/>). The fold rotates the
     /// point into the base sector and, when <paramref name="mirror"/> is set, reflects each sector across its bisector
     /// for kaleidoscope symmetry: both are isometries, so the field stays 1-Lipschitz (factor 1, no step clamp — like
-    /// <see cref="Repeat"/>) and no cull bound changes. Like <see cref="Repeat"/>, keep the prototype clear of the
-    /// sector walls (the two radial half-planes through the axis) — content that overspills a wall is clipped by the
-    /// neighbouring sector. The sector angle and its reciprocals are host-baked. KEEP IN SYNC with SDF_OP_REPEAT_POLAR
-    /// in Assets/Shaders/Sdf/field/sdf-map.hlsli.</summary>
+    /// <see cref="Repeat"/>) and no cull bound changes. Every reader folds by reflections alone (the shared formula
+    /// <c>SdfFieldFormulas.RepeatPolarPoint</c>), so contact reads the fold as the renderer draws it. Like
+    /// <see cref="Repeat"/>, keep the prototype clear of the sector walls (the two radial half-planes through the axis)
+    /// — content that overspills a wall is clipped by the neighbouring sector. The sector angle and its reciprocals are
+    /// host-baked.</summary>
     /// <param name="count">The number of sectors around the axis (clamped to ≥ 1; 1 = a single full-circle no-op).</param>
     /// <param name="axis">The rotation axis — the fold acts in the plane perpendicular to it (default
     /// <see cref="SdfAxis.Y"/>, the XZ ground plane).</param>
@@ -585,7 +586,7 @@ public sealed partial class SdfProgramBuilder {
     /// material id of a later shape win, so each sector can select its own palette row. 0 (the default) keeps the fold
     /// purely geometric.</param>
     /// <exception cref="ArgumentException"><paramref name="materialStride"/> is negative, or <paramref name="count"/>
-    /// (after clamping to ≥ 1) exceeds <see cref="MaxExactFloatSectorCount"/>.</exception>
+    /// (after clamping to ≥ 1) exceeds <see cref="MaxPolarSectors"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis"/> is not a defined <see cref="SdfAxis"/>.</exception>
     public SdfProgramBuilder RepeatPolar(int count, SdfAxis axis = SdfAxis.Y, bool mirror = false, int materialStride = 0) {
         if (materialStride < 0) {
@@ -600,20 +601,18 @@ public sealed partial class SdfProgramBuilder {
             paramName: nameof(axis)
         );
 
-        // count and the sector angle's reciprocals are HOST-BAKED (Data0.yzw): shapes evaluate millions of times per
-        // frame, programs build once (KEEP IN SYNC with SDF_OP_REPEAT_POLAR in Assets/Shaders/Sdf/field/sdf-map.hlsli).
+        // count and the sector angle's reciprocals are HOST-BAKED (Data0.xyw): shapes evaluate millions of times per
+        // frame, programs build once.
         var sectors = Math.Max(
             val1: 1,
             val2: count
         );
 
-        // THE FLOAT-EXACT SECTOR CEILING (see MaxExactFloatSectorCount). Past 2^24, (float)sectors is no longer the
-        // exact count — the shader observes a ROUNDED count, so the recolor window's claimed max (sectors - 1, an
-        // exact host integer) is no longer honestly the shader's max. Refuse rather than let the Build()-time gate
-        // judge against a maximum the shader does not actually enforce.
-        if (sectors > MaxExactFloatSectorCount) {
+        // THE FOLD'S SECTOR CEILING (see MaxPolarSectors): past it the fold's unrolled reflections stop short of the
+        // chamber.
+        if (sectors > MaxPolarSectors) {
             throw new ArgumentException(
-                message: $"RepeatPolar count must be <= {MaxExactFloatSectorCount} (2^24, the largest integer a 32-bit float represents exactly) — the shader reads the packed sector count back as a float, and past this bound the host's exact sector-1 maximum can diverge from what the shader's float wrap arithmetic actually produces.",
+                message: $"RepeatPolar count must be <= {MaxPolarSectors}, the most sectors the polar fold's reflections reach.",
                 paramName: nameof(count)
             );
         }

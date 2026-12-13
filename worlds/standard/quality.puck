@@ -1,22 +1,7 @@
-// The standard's graphics presets: `world.quality low|medium|high` applies one, each writing its shadow tier and slot
-// policy, its distant shadow map, its ambient-occlusion switch, its temporal-reconstruction switch, its
-// dynamic-resolution switch (off in every preset), its share of the look's tolerances, its render-scale floor and its
-// sky tier (`world.sky-quality`) into the live render levers. No table names the grid its views shade, the cell a light
-// term serves, the taps a light term reads, the reflections it traces or the frames a held tile waits: each follows from
-// the tolerances at the table's scale. The
-// independently counted sky field stays Full at every tier; Half remains an authored option. The irradiance volume is
-// Medium at Low and Medium and High at High: its probes occlude the traced lights, the reflected sky and, in a view with no cascade, the sun, so no tier goes without it.
-// Every tier lets the volume's background rays take the ray hardware where the device has it (`world.rays`): the
-// software walk answers the same hits, so the row changes cost, not looks, and a device without ray queries ignores it.
-//
-// A world boots on its own render levers until its device opens; a device a profile below matches then runs that
-// profile's table from its first frames, and a lever command after it overrides it. Until initial development is done
-// every device runs the `high` look, the fullest render, along the path its own table chooses, and no machine drops to a
-// lower tier to meet its frame-rate bar; `low` and `medium` are what they are only until the tiers below the highest are
-// worked out on the machines that need them. `standard.puck` imports this table, so every world importing the standard
-// answers each tier, and a world without the standard imports it by name.
+// Graphics quality presets (`world.quality low|medium|high`) and GPU device profiles (`render.devices`).
+// Imported by `standard.puck`; worlds without `standard.puck` can import this directly.
 
-// Fraction of the display occupied by a nested image and the refresh it needs at that size.
+// Nested-view refresh cadence table (screen fraction -> refresh rate in Hz).
 let nestedCadence = [
   { share: 0.0028, hertz: 0 }
   { share: 0.014, hertz: 5 }
@@ -60,7 +45,7 @@ let nestedCadence = [
 // draws the kernel's whole ceiling, medium half and low an eighth, every tier at two pixels a texel until a device's
 // table measures one.
 //
-// Standard residency-parking timings: pressed/sight-let-go wait, idle wait, parked-lighting lifetime and wake hold.
+// Default view-residency parking timings (pressed wait, idle timeout, lighting retention, wake hold).
 let standardParking = {
   pressedSeconds: 2
   idleSeconds: 30
@@ -68,22 +53,13 @@ let standardParking = {
   wakeHoldSeconds: 1.5
 }
 
+// Reprojection detail and specular-lobe tolerance bounds for held view tiles.
 let standardViewsRate = {
   detail: 0.125
   lobe: 0.25
 }
 
-// How far the standard's look may stand from its reference, in the display's own units (`world.tolerance`): a surface
-// and a shading edge within half a pixel of their place, which is what a display resolves; a smooth light term (ambient
-// occlusion, a penumbra's blocker search, a glossy reflection) shared across a pixel either way, so one evaluation
-// serves a 2 by 2 cell; a pixel's light within one level of 255 of the reference's, the step a display can show, so a
-// sampled light term reads the taps that hold one level (32 occlusion rays, 32 shadow taps, 16 frost taps), a
-// reflection that could not move its pixel a level traces no ray, and a held pixel is shaded again once its light has
-// moved that far; and a standing pixel's shading waiting up to four frames, so a tile whose inputs stand shades one
-// frame in four. A table runs these as they are or scales them all together (`toleranceScale`): at a scale of two a
-// surface may sit a pixel out, the views shade half the display's width and height, a light term serves a 4 by 4 cell
-// and reads a quarter of its taps. A table may also replace a member: the tiers and devices below the high look widen
-// `value`, which is what a light term's taps cost them. `puck look --reference` measures a view against its tolerance.
+// Reference error tolerances (pixels, shading edges, light level steps, tile lag) used by `world.tolerance` and `puck look --reference`.
 let standardTolerance = {
   form: 0.5
   edges: 0.5

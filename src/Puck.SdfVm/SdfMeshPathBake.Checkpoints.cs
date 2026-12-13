@@ -216,12 +216,13 @@ public sealed partial class SdfMeshPathBake {
     }
     // Its own method, so a probe that returns early above allocates no closure.
     // The load is granted the lattice's output bytes of readback, as a dispatch of it would be (ReadbackBytes), which its
-    // read holds until it ends.
+    // read holds until it ends, or which it gives back unread should the pool discard it.
     private void QueueSampleLoad(Group group, in SdfMeshBakeRequest request, SampleKeys keys) {
         var pending = request;
+        var granted = request.OutputBytes;
 
-        GrantReadback(bytes: request.OutputBytes);
-        EnqueueStage(group: group, urgent: true, work: () => LoadSamples(group, pending, keys));
+        GrantReadback(bytes: granted);
+        EnqueueStage(dropped: () => ReleaseReadback(bytes: granted), group: group, urgent: true, work: () => LoadSamples(group, pending, keys));
     }
 
     // Keys a probed lattice's samples, reads them and answers the group with them, or hands the lattice back to the next

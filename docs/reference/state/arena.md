@@ -451,6 +451,12 @@ savepoint that brings the record back under the ceiling clears it.
 
 The journal's buffers grow to the largest scope the arena has run and are then
 reused, so a scalar write, scope, and rewind allocate nothing after warm-up.
+The record of overwritten positions holds no reference: each entry's column,
+index and number, the snapshotted vector components and the participants' words
+are native memory. An overwritten text, visibility, observation or placement
+goes into a managed log beside the record, in write order, and the entry names
+its place there. A commit or rewind cuts both at the same mark, and a rewind
+restores the exact reference the write replaced.
 
 ## Evaluate a candidate
 
@@ -884,6 +890,21 @@ happens, the fix is to raise the engine constant that was hit, instead of
 cutting one area to fit. [Limits and capacities](limits.md) lists every
 ceiling.
 
+### Where the bytes live
+
+Every column that holds no reference is native memory the collector never
+scans: numbers, member keys, presence bits, member links, clock fields,
+counters, cursors, lane slots and drawn masks. So are the journal's record and
+the arena's scratch leases of reference-free elements. Text, visibility and
+observation columns stay managed, and so do vector components, because a vector
+read lends the arena's own storage as memory to a value its reader may keep. A
+host charges the native storage to its memory account by setting
+`ArenaMemory.Account` before it builds an arena; Puck.World charges it to the
+`state-arenas` owner that `host.memory` lists. `StateArena.Dispose` frees the
+native storage at once. An arena dropped without it frees the same storage once
+the collector finds it unreachable, so a holder disposes an arena only when it
+drops it within one call, as a temporary.
+
 ## Serve only what an audience may read
 
 `ExchangeFence` installs an `ArenaFence`, the readers an evaluation plays for,
@@ -972,6 +993,7 @@ State and the authoring language: decisions.
 | `ArenaCapacity`, `ArenaOptions` | Puck.State | The arena's byte and journal ceilings, and its lane widths. |
 | `ArenaTime` | Puck.State | The tick pair and dynamics rows a live read or write evaluates against. |
 | `ArenaScratch` | Puck.State | Working buffers an evaluation borrows and returns. |
+| `ArenaMemory` | Puck.State | The memory account an arena's native columns, journal record and scratch leases are charged to. |
 | `StateReader` | Puck.State | The (row, key) → value computation over a document's rows. |
 | `IStateReader` | Puck.State | What every host answers during evaluation, including the arena and the tick pair. |
 

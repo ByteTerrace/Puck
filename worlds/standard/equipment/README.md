@@ -26,16 +26,10 @@ screens) and `moves`, and the rows of body state the suit's rig reads, which the
 
 Two sets stand in [sets.puck](power-suit/sets.puck), each item's header describing what it looks like:
 
-- `sweptWingSet`: the swept visor, the tiered pauldrons, the heel thrusters and the swept wing pods on the back.
-- `bellSet`: the round helmet, the stepped chest plates, the round heel nozzles and one central bell jetpack, the
-  [concept pack's suit B](../../../docs/game/art/moth-concept-pack/suit-b.png). The pack stands set back from the back
-  plates, so its collar clears the trailing thigh plate and the swinging hands
-  ([bell.puck](power-suit/items/back/bell.puck)'s header); judge that fit in a run seen from the side.
+- `sweptWingSet`: the swept visor, the tiered pauldrons, the heel thrusters, and the swept wing pods on the back.
+- `bellSet`: the round helmet, the stepped chest plates, the round heel nozzles, and one central bell jetpack. The pack stands set back from the back plates so its collar clears the trailing thigh plate and swinging hands ([bell.puck](power-suit/items/back/bell.puck)'s header); judge that fit in a run seen from the side.
 
-The colourways are `lavenderIvoryColourway` and `boneTealColourway`. The
-[concept pack](../../../docs/game/art/moth-concept-pack/README.md#canonical-armor)'s canonical armour turnarounds are the
-target the sets are built toward, and its [suit lineup](../../../docs/game/art/moth-concept-pack/suit-lineup.png) shows
-the jetpacks mounted.
+The default colourways are `lavenderIvoryColourway` and `boneTealColourway`.
 
 ## How the plates are built
 
@@ -45,9 +39,7 @@ Bake groups 6 to 9 are left to the wearer's head. Detail that is colour rather t
 paint (`palette[].paints`, added by each item's paints function), drawn crisp at the pixel and absent from the bake.
 The plates carry no wear: a suit look's lane 0, every weathering's default lane, only takes armour off.
 
-The colour-conversion path and the studio's light brighten and cool an authored colour, so judge a colourway change from
-a capture sampled against the concept pack's sheets, never from the hex alone. The lavender to match is the owner's
-dusty `#B186B6` as lit.
+The colour-conversion path and studio lighting brighten and cool an authored hex value, so judge a colourway change in a rendered capture rather than by hex alone—matching a lit dusty lavender around `#B186B6`.
 
 ## Armour pieces
 

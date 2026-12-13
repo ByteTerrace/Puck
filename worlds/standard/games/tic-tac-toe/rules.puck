@@ -1,27 +1,11 @@
-// Tic-tac-toe, as rules over a box of cells: `size` cells a side and `layers` deep, two players, X and O, taking turns to
-// claim an empty cell, the first to claim a whole line of `size` cells winning. A module library needing nothing else: a
-// world plays it as cells alone, or on a game station's glass (station.puck). The classic game is `size: 3` on one layer;
-// the cube game the prior art played is `size: 4` on four layers, where a line runs along any of thirteen directions.
+// N-dimensional Tic-Tac-Toe rules (`ticTacToeState`, `ticTacToeGame`, `ticTacToeComputer`): supports classic 3x3 (`size: 3`,
+// `layers: 1`) as well as 3D variants such as 4x4x4 across 13 line directions. Moves arrive via `board-door.puck`.
 //
+// Usage:
 //   import "../standard/games/tic-tac-toe/rules"
-//   state { world { ticTacToeState(count: n) } }           // size: 3, layers: 1 unless given, alike in all three
+//   state { world { ticTacToeState(count: n) } }
 //   ticTacToeGame()
-//   ticTacToeComputer()                                    // the computer at the marks it plays; optional
-//
-// One set of rules plays every table at once: each rule sweeps the tables (`forEach: ticTacToeTable`, keyed 0, 1, ... by
-// table), every table's cells (`forEach: ticTacToeBoardOf`) or every table's lines (`forEach: ticTacToeLineOf`), each
-// table's board and line counts its member of a family, so a move at one table wakes and costs that table alone.
-//
-// A cell is keyed layer * size * size + row * size + column and holds 0 empty, 1 X or 2 O. Every line of the box is
-// listed once when the world compiles (`ticTacToeLines`): a run of `size` cells along an axis, a diagonal of a plane, or
-// a diagonal of the cube, each crossing the whole box. A table counts each line's X and O (`ticTacToeXOf`,
-// `ticTacToeOOf`), so a line won is a count of `size` and the computer weighs a cell by the lines through it.
-//
-// A table is played through its mailbox: a request names the `mark` moving (1 X, 2 O) and the `cell` it claims, and bumps
-// `request`; the door answers `applied` and `result` (1 played, -1 refused). A move is refused once the game is decided,
-// out of turn, or on a claimed cell. Bumping `ask` starts a new game, the other mark moving first. `ticTacToeWinner` is 0
-// while the game goes on, 1 or 2 the mark that won (`ticTacToeWonLine` its line) and 3 a draw; each table counts X's
-// wins, O's and the draws. The mailbox is the standard's board door (../board-door.puck).
+//   ticTacToeComputer()    // optional AI opponent
 import "../board-door"
 
 // The game's names, as the board door and a station name it.

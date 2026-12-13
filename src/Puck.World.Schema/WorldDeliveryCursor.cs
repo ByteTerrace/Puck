@@ -105,7 +105,10 @@ public sealed class WorldDeliveryCursor {
     /// changes what the recipient's placements read, a dealt cell turning readable or a zone move among them; an
     /// authority transition moves it when it makes or unmakes the recipient an operator; a hidden-only change never
     /// does, so whether a value-only delivery carries the document is a function of the recipient's view
-    /// alone.</summary>
+    /// alone. The check follows what changed: the rows the store names as moved since the audience's frame was last
+    /// proven (nothing, once another stream of the same audience has asked this delivery), and a move of holdings alone
+    /// adopted into the audience's definition after the rows that moved since it was last brought current, never a
+    /// composition of the whole document.</summary>
     /// <param name="view">The stream's view.</param>
     /// <returns><see langword="true"/> when the stream owes a document for a value-only change.</returns>
     public bool FrameMoved(WorldRecipientView view) => view.Observes && (view.Ceiling == Puck.World.Protocol.WorldDisclosureTier.Replica) &&
@@ -173,8 +176,11 @@ public sealed class WorldDeliveryCursor {
     /// audience's own composition holds now that differ from those the stream was last handed
     /// (<see cref="WorldDisclosureImages.TryAdvancePlacements"/>). Every row and holding is read from the document the
     /// whole-document door would deliver, so a recipient is handed nothing that document withholds; the state rows
-    /// stay with the snapshots' cell channel, as for any value-only change. A stream owed a cut, an authority transition,
-    /// a frame that moved in another section, or placements that changed shape takes the whole document instead.</summary>
+    /// stay with the snapshots' cell channel, as for any value-only change. Only the ordinals the holding edits since the
+    /// stream was last handed its rows replaced are compared (<see cref="WorldDefinition.TryReadHoldingRows"/>), so a
+    /// door swap costs the rows it swapped; rows dealt afresh are compared whole. A stream owed a cut, an authority
+    /// transition, a frame that moved in another section, or placements that changed shape takes the whole document
+    /// instead.</summary>
     /// <param name="view">The stream's view.</param>
     /// <param name="rows">The rows owed, possibly none, when the method returns <see langword="true"/>.</param>
     /// <returns><see langword="true"/> when the rows bring the stream's reader to the disclosed document's frame.</returns>

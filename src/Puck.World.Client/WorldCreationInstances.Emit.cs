@@ -160,11 +160,21 @@ public sealed partial class WorldCreationInstances {
         // A restyled form (WorldCreationInstances.Restyles) keeps the motion plan of the creation it was registered with,
         // whose field it shares, and draws the palette of the creation it wears now.
         var palette = live.Creation.EngineDocument.Palette;
-        var paletteIds = WorldPlacementStamper.RegisterPalette(
+        var paletteDocument = (ReferenceEquals(objA: palette, objB: document.Palette) ? document : (document with { Palette = palette }));
+        // The registration keeps its palette's id array and refills it each emission: an avatar's materials allocate no
+        // array an emit. The ids are read only while this emission runs (the pick map copies them).
+        var paletteLength = WorldPlacementStamper.PaletteLength(document: paletteDocument);
+
+        if (live.PaletteIds.Length != paletteLength) { live.PaletteIds = new int[paletteLength]; }
+
+        var paletteIds = live.PaletteIds;
+
+        WorldPlacementStamper.FillPalette(
             builder: builder,
             colors: colors,
-            document: (ReferenceEquals(objA: palette, objB: document.Palette) ? document : (document with { Palette = palette })),
+            document: paletteDocument,
             hidden: hidden,
+            ids: paletteIds,
             motion: live.Motion,
             pool: (rootSlot, 1f),
             tint: null

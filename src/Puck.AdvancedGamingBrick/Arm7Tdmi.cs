@@ -155,6 +155,29 @@ public sealed partial class Arm7Tdmi : IArmCpu {
             }
         }
 
+        ExecuteInstruction();
+    }
+
+    // Start with the full boundary (also handles wake-up). Subsequent instructions share the housekeeping
+    // up to the next event. Every one still fetches, samples IRQ and charges the bus, including the last
+    // instruction which can cross the deadline. Keep single stepping for a decorated CPU bus.
+    internal int RunToEvent(AgbBus bus, long target) {
+        var end = Math.Min(val1: target, val2: bus.NextEvent);
+
+        Step();
+        var steps = 1;
+
+        if (ReferenceEquals(objA: bus, objB: m_bus)) {
+            while (bus.TryBeginInstruction(end: end)) {
+                ExecuteInstruction();
+                ++steps;
+            }
+        }
+
+        return steps;
+    }
+
+    private void ExecuteInstruction() {
         // ARM7TDMI instruction step: refill the pipeline if a branch/exception left it
         // stale (lazy — the refill is charged here, to the consuming instruction), slide one stage, then either
         // take a pre-empting IRQ or execute the instruction now in the execute slot.

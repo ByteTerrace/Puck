@@ -1,34 +1,8 @@
-// Utility grids: power, water, data or anything else that pools along links. A grid is ports joined by links; every port
-// a path of active links reaches shares one group, and each group pools its ports' supply and demand. A policy then
-// decides what each port is served. A module library: it hands its importers templates and emits no document.
-//
-// The importer owns the inputs, under names of its choosing, so it seeds them, grants their editing and saves them
-// (world.save.state):
-//
-//   ports           the ports: a keyed row whose keys are the ports' ids, positive whole numbers ("7"); the value is
-//                   free, so a row of the ports' models can be the ports row.
-//   from, to        each link's ends, port ids, under the link's own key ("pump-to-tank"). Links may come, go, repeat
-//                   or point at a port not yet built.
-//   supply, demand  each port's supply and demand, Int rows bounded inside 0..1000000.
-//   active          optional: each link's switch, on while positive (linkReach writes one). Without it every link
-//                   whose ends are both ports joins them.
-//
-// utilityGrid derives the rest, each row prefixed with the grid's `name`, every one written only by its rule:
-//
-//   <name>Group      each port's group: the least port id it reaches.
-//   <name>Available  each group's total supply, under its group id.
-//   <name>Needed     each group's total demand, under its group id.
-//   <name>Supplied   each port's supply as the totals beside it counted it.
-//   <name>Demanded   each port's demand, likewise.
-//   <name>Changed    the ports whose group, amounts or group totals moved, and the ports that left: what the policy
-//                    serves next. The policy removes each port it served.
-//   <name>Revision   the revision of the rules serving <name>Changed: a reload that edits the policy serves every port.
-//   <name>Served     what the policy serves each port.
-//
-// The grouping is the `components` transform (docs/reference/state/transforms.md), whose work follows what changed:
-// an idle grid costs nothing, a supply edit reaches only its own group, and a cut walks only the smaller side it
-// splits off. The policies below are two ordinary rules; a world replaces either with its own, which sweeps
-// <name>Changed the same way and removes each port it handled.
+// Utility grid library: computes connected components, pooled supply/demand, and serving policies over linked ports.
+// Importers supply keyed `ports`, link endpoints `from`/`to`, `supply`, `demand`, and optional `active` state;
+// `utilityGrid(name, ports, from, to, supply, demand, capacity)` maintains `<name>Group`, `<name>Available`, `<name>Needed`,
+// `<name>Supplied`, `<name>Demanded`, `<name>Changed`, and `<name>Served` incrementally via the engine `components` transform.
+// Pairs with `shareSupply` (proportional shortage) or `allOrNothingSupply` (binary cutoff) rules.
 
 // The grid's derived rows and the rule that keeps them. `capacity` is the ports row's capacity, which every derived row
 // matches.

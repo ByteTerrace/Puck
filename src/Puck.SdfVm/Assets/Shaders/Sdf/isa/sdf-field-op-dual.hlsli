@@ -43,6 +43,152 @@ SdfDual sdfDilateField(SdfDual distance, float amount) {
     return sdfdSubtract(distance, amount);
 }
 
+SdfDual2 sdfWallpaperHexFold(SdfDual2 q, uint group, float pitch, float2 inversePitch) {
+    float2 index = sdfWallpaperHexIndex(q.v, inversePitch);
+    SdfDual rx = sdfdSubtract(sdfdX(q), ((index.x + (0.5 * index.y)) * pitch));
+    SdfDual ry = sdfdSubtract(sdfdY(q), ((index.y * 0.8660254037844386) * pitch));
+    bool edges = (group == SDF_WPG_P6M);
+    SdfDual y1 = sdfdSelect((edges && (ry.v < 0.0)), sdfdNegate(ry), ry);
+    SdfDual x1 = sdfdAbs(rx);
+    bool edgeTurn = (edges && (sdfdAdd(sdfdMultiply(x1, (-0.8660254037844386)), sdfdMultiply(y1, 0.5)).v > 0.0));
+    SdfDual x2 = sdfdSelect(edgeTurn, sdfdAdd(sdfdNegate(sdfdMultiply(0.5, x1)), sdfdMultiply(0.8660254037844386, y1)), x1);
+    SdfDual y2 = sdfdSelect(edgeTurn, sdfdAdd(sdfdMultiply(0.8660254037844386, x1), sdfdMultiply(0.5, y1)), y1);
+    SdfDual y3 = sdfdSelect((edges && (y2.v < 0.0)), sdfdNegate(y2), y2);
+    bool cornerTurn = (sdfdAdd(sdfdMultiply(x2, (-0.5)), sdfdMultiply(y3, 0.8660254037844386)).v < 0.0);
+    SdfDual x4 = sdfdSelect(cornerTurn, sdfdAdd(sdfdMultiply(0.5, x2), sdfdMultiply(0.8660254037844386, y3)), x2);
+    SdfDual y4 = sdfdSelect(cornerTurn, sdfdSubtract(sdfdMultiply(0.8660254037844386, x2), sdfdMultiply(0.5, y3)), y3);
+    return sdfdVec2(sdfdAbs(x4), y4);
+}
+
+SdfDual2 sdfWallpaperHexPoint(SdfDual2 q) {
+    return sdfdVec2(sdfdClamp(sdfdX(q), (-SDF_WALLPAPER_HEX_COORDINATE_MAX), SDF_WALLPAPER_HEX_COORDINATE_MAX), sdfdClamp(sdfdY(q), (-SDF_WALLPAPER_HEX_COORDINATE_MAX), SDF_WALLPAPER_HEX_COORDINATE_MAX));
+}
+
+SdfDual2 sdfWallpaperSquareFold(SdfDual2 q, uint group, float2 cell, float2 inverseCell, float2 limit) {
+    float2 index = sdfWallpaperSquareIndex(q.v, inverseCell, limit);
+    SdfDual rx = sdfdSubtract(sdfdX(q), (cell.x * index.x));
+    SdfDual ry = sdfdSubtract(sdfdY(q), (cell.y * index.y));
+    if ((group == SDF_WPG_PMM)) { return sdfdVec2(sdfdAbs(rx), sdfdAbs(ry)); }
+    float parityX = sdfWallpaperParity(index.x);
+    float parityY = sdfWallpaperParity(index.y);
+    bool halfTurn = (parityX > 0.5);
+    bool quarterTurn = (abs((parityX - parityY)) > 0.5);
+    SdfDual hx = sdfdSelect(halfTurn, sdfdNegate(rx), rx);
+    SdfDual hy = sdfdSelect(halfTurn, sdfdNegate(ry), ry);
+    SdfDual tx = sdfdSelect(quarterTurn, sdfdNegate(hy), hx);
+    SdfDual ty = sdfdSelect(quarterTurn, hx, hy);
+    bool mirrored = (ty.v > tx.v);
+    return sdfdVec2(sdfdSelect(mirrored, ty, tx), sdfdSelect(mirrored, tx, ty));
+}
+
+SdfDual2 sdfWallpaperFoldPlane(SdfDual2 q, uint group, float2 cell, float2 inverseCell, float2 limit) {
+    if ((group >= SDF_WPG_P3)) { return sdfWallpaperHexFold(sdfWallpaperHexPoint(q), group, cell.x, inverseCell); }
+    return sdfWallpaperSquareFold(q, group, cell, inverseCell, limit);
+}
+
+SdfDual3 sdfWallpaperFoldPoint(SdfDual3 p, uint u, uint v, uint group, float cellX, float cellY, float inverseCellX, float inverseCellY, float limitX, float limitY) {
+    SdfDual2 q = sdfdVec2(sdfdComponent(p, u), sdfdComponent(p, v));
+    SdfDual2 folded = sdfWallpaperFoldPlane(q, group, float2(cellX, cellY), float2(inverseCellX, inverseCellY), float2(limitX, limitY));
+    return sdfdWithComponent(sdfdWithComponent(p, u, sdfdX(folded)), v, sdfdY(folded));
+}
+
+SdfDual3 sdfLogSpherePoint(SdfDual3 p, float logCell, float twist, float density) {
+    float shell = sdfLogSphereShell(length(p.v), density);
+    SdfDual3 folded = sdfdDivide(p, sdfLogSphereScale(shell, logCell));
+    float2 spin = sdfSinCos((shell * twist));
+    return sdfdVec3(sdfdSubtract(sdfdMultiply(spin.y, sdfdX(folded)), sdfdMultiply(spin.x, sdfdY(folded))), sdfdAdd(sdfdMultiply(spin.x, sdfdX(folded)), sdfdMultiply(spin.y, sdfdY(folded))), sdfdZ(folded));
+}
+
+SdfDual3 sdfCellJitterPoint(SdfDual3 p, float3 spacing, float3 inverseSpacing, float amount, float tumble, uint seed, uint flavor) {
+    float3 cell = sdfRepeatCell(p.v, inverseSpacing);
+    SdfDual3 jittered = sdfdSubtract(sdfRepeatResidual(p, spacing, cell), sdfCellJitterOffset(cell, seed, flavor, amount));
+    if ((tumble <= 0.0)) { return jittered; }
+    return sdfdRotateInverse(jittered, sdfCellJitterTumble(cell, seed, tumble));
+}
+
+SdfDual3 sdfPolarFold2D(SdfDual2 p, float count) {
+    SdfDual2 q0 = sdfdVec2(sdfdAbs(sdfdX(p)), sdfdY(p));
+    float turn0 = ((sdfdX(p).v < 0.0) ? (-0.25) : 0.25);
+    if ((count <= 1.0)) { return sdfdVec3(sdfdX(q0), sdfdY(q0), sdfdLift(turn0)); }
+    float kept1 = floor(((count + 1.0) * 0.5));
+    float2 mirror1 = sdfSinCos(((SDF_PI * kept1) / count));
+    float2 normal1 = float2(mirror1.y, (-mirror1.x));
+    SdfDual side1 = sdfdDot(q0, normal1);
+    SdfDual2 q1 = sdfdSubtract(q0, sdfdMultiply(normal1, sdfdMultiply(2.0, sdfdMax(side1, 0.0))));
+    float turn1 = ((side1.v > 0.0) ? ((2.0 * kept1) - turn0) : turn0);
+    if ((kept1 <= 1.0)) { return sdfdVec3(sdfdX(q1), sdfdY(q1), sdfdLift(turn1)); }
+    float kept2 = floor(((kept1 + 1.0) * 0.5));
+    float2 mirror2 = sdfSinCos(((SDF_PI * kept2) / count));
+    float2 normal2 = float2(mirror2.y, (-mirror2.x));
+    SdfDual side2 = sdfdDot(q1, normal2);
+    SdfDual2 q2 = sdfdSubtract(q1, sdfdMultiply(normal2, sdfdMultiply(2.0, sdfdMax(side2, 0.0))));
+    float turn2 = ((side2.v > 0.0) ? ((2.0 * kept2) - turn1) : turn1);
+    if ((kept2 <= 1.0)) { return sdfdVec3(sdfdX(q2), sdfdY(q2), sdfdLift(turn2)); }
+    float kept3 = floor(((kept2 + 1.0) * 0.5));
+    float2 mirror3 = sdfSinCos(((SDF_PI * kept3) / count));
+    float2 normal3 = float2(mirror3.y, (-mirror3.x));
+    SdfDual side3 = sdfdDot(q2, normal3);
+    SdfDual2 q3 = sdfdSubtract(q2, sdfdMultiply(normal3, sdfdMultiply(2.0, sdfdMax(side3, 0.0))));
+    float turn3 = ((side3.v > 0.0) ? ((2.0 * kept3) - turn2) : turn2);
+    if ((kept3 <= 1.0)) { return sdfdVec3(sdfdX(q3), sdfdY(q3), sdfdLift(turn3)); }
+    float kept4 = floor(((kept3 + 1.0) * 0.5));
+    float2 mirror4 = sdfSinCos(((SDF_PI * kept4) / count));
+    float2 normal4 = float2(mirror4.y, (-mirror4.x));
+    SdfDual side4 = sdfdDot(q3, normal4);
+    SdfDual2 q4 = sdfdSubtract(q3, sdfdMultiply(normal4, sdfdMultiply(2.0, sdfdMax(side4, 0.0))));
+    float turn4 = ((side4.v > 0.0) ? ((2.0 * kept4) - turn3) : turn3);
+    if ((kept4 <= 1.0)) { return sdfdVec3(sdfdX(q4), sdfdY(q4), sdfdLift(turn4)); }
+    float kept5 = floor(((kept4 + 1.0) * 0.5));
+    float2 mirror5 = sdfSinCos(((SDF_PI * kept5) / count));
+    float2 normal5 = float2(mirror5.y, (-mirror5.x));
+    SdfDual side5 = sdfdDot(q4, normal5);
+    SdfDual2 q5 = sdfdSubtract(q4, sdfdMultiply(normal5, sdfdMultiply(2.0, sdfdMax(side5, 0.0))));
+    float turn5 = ((side5.v > 0.0) ? ((2.0 * kept5) - turn4) : turn4);
+    if ((kept5 <= 1.0)) { return sdfdVec3(sdfdX(q5), sdfdY(q5), sdfdLift(turn5)); }
+    float kept6 = floor(((kept5 + 1.0) * 0.5));
+    float2 mirror6 = sdfSinCos(((SDF_PI * kept6) / count));
+    float2 normal6 = float2(mirror6.y, (-mirror6.x));
+    SdfDual side6 = sdfdDot(q5, normal6);
+    SdfDual2 q6 = sdfdSubtract(q5, sdfdMultiply(normal6, sdfdMultiply(2.0, sdfdMax(side6, 0.0))));
+    float turn6 = ((side6.v > 0.0) ? ((2.0 * kept6) - turn5) : turn5);
+    if ((kept6 <= 1.0)) { return sdfdVec3(sdfdX(q6), sdfdY(q6), sdfdLift(turn6)); }
+    float kept7 = floor(((kept6 + 1.0) * 0.5));
+    float2 mirror7 = sdfSinCos(((SDF_PI * kept7) / count));
+    float2 normal7 = float2(mirror7.y, (-mirror7.x));
+    SdfDual side7 = sdfdDot(q6, normal7);
+    SdfDual2 q7 = sdfdSubtract(q6, sdfdMultiply(normal7, sdfdMultiply(2.0, sdfdMax(side7, 0.0))));
+    float turn7 = ((side7.v > 0.0) ? ((2.0 * kept7) - turn6) : turn6);
+    if ((kept7 <= 1.0)) { return sdfdVec3(sdfdX(q7), sdfdY(q7), sdfdLift(turn7)); }
+    float kept8 = floor(((kept7 + 1.0) * 0.5));
+    float2 mirror8 = sdfSinCos(((SDF_PI * kept8) / count));
+    float2 normal8 = float2(mirror8.y, (-mirror8.x));
+    SdfDual side8 = sdfdDot(q7, normal8);
+    SdfDual2 q8 = sdfdSubtract(q7, sdfdMultiply(normal8, sdfdMultiply(2.0, sdfdMax(side8, 0.0))));
+    float turn8 = ((side8.v > 0.0) ? ((2.0 * kept8) - turn7) : turn7);
+    if ((kept8 <= 1.0)) { return sdfdVec3(sdfdX(q8), sdfdY(q8), sdfdLift(turn8)); }
+    float kept9 = floor(((kept8 + 1.0) * 0.5));
+    float2 mirror9 = sdfSinCos(((SDF_PI * kept9) / count));
+    float2 normal9 = float2(mirror9.y, (-mirror9.x));
+    SdfDual side9 = sdfdDot(q8, normal9);
+    SdfDual2 q9 = sdfdSubtract(q8, sdfdMultiply(normal9, sdfdMultiply(2.0, sdfdMax(side9, 0.0))));
+    float turn9 = ((side9.v > 0.0) ? ((2.0 * kept9) - turn8) : turn8);
+    if ((kept9 <= 1.0)) { return sdfdVec3(sdfdX(q9), sdfdY(q9), sdfdLift(turn9)); }
+    float kept10 = floor(((kept9 + 1.0) * 0.5));
+    float2 mirror10 = sdfSinCos(((SDF_PI * kept10) / count));
+    float2 normal10 = float2(mirror10.y, (-mirror10.x));
+    SdfDual side10 = sdfdDot(q9, normal10);
+    SdfDual2 q10 = sdfdSubtract(q9, sdfdMultiply(normal10, sdfdMultiply(2.0, sdfdMax(side10, 0.0))));
+    float turn10 = ((side10.v > 0.0) ? ((2.0 * kept10) - turn9) : turn9);
+    return sdfdVec3(sdfdX(q10), sdfdY(q10), sdfdLift(turn10));
+}
+
+SdfDual3 sdfRepeatPolarPoint(SdfDual3 p, uint u, uint v, float count, float mirror) {
+    SdfDual3 folded = sdfPolarFold2D(sdfdVec2(sdfdComponent(p, v), sdfdComponent(p, u)), count);
+    SdfDual turn = sdfdZ(folded);
+    SdfDual across = sdfdSelect(((mirror < 0.5) && (sdfdSubtract(turn, round(turn.v)).v < 0.0)), sdfdNegate(sdfdX(folded)), sdfdX(folded));
+    return sdfdWithComponent(sdfdWithComponent(p, u, sdfdY(folded)), v, across);
+}
+
 SdfDual sdfDisplaceField(SdfDual distance, SdfDual3 p, float3 frequency, float amplitude) {
     return sdfdAdd(distance, sdfdMultiply(amplitude, sdfdMultiply(sdfdMultiply(sdfdSin(sdfdMultiply(frequency.x, sdfdX(p))), sdfdSin(sdfdMultiply(frequency.y, sdfdY(p)))), sdfdSin(sdfdMultiply(frequency.z, sdfdZ(p))))));
 }
@@ -84,6 +230,13 @@ SdfDual3 sdfShearPoint(SdfDual3 p, uint target, uint driver, float3 coefficients
 SdfDual3 sdfGaussianPushPoint(SdfDual3 p, float3 centre, float3 radii, float3 push) {
     SdfDual3 offset = sdfdDivideComponents(sdfdSubtract(p, centre), radii);
     return sdfdSubtract(p, sdfdMultiply(push, sdfdExp2(sdfdNegate(sdfdMultiply(sdfdDot(offset, offset), 1.4426950408889634)))));
+}
+
+SdfDual sdfLaneErodeAmount(SdfDual3 p, float lane, float from, float to, float frequency, float reach) {
+    float t = sdfLaneErodeFraction(lane, from, to);
+    if ((t >= 1.0)) { return sdfdLift(0.0); }
+    SdfDual front = sdfdAdd(0.5, sdfdMultiply(0.5, sdfdValueNoise3(sdfdMultiply(p, frequency), uint3(SDF_HASH_STREAM_A, SDF_HASH_STREAM_B, SDF_HASH_TUMBLE))));
+    return sdfdMultiply(sdfdClamp(sdfdAdd(t, sdfdMultiply(sdfdMultiply(sdfdSubtract(front, 0.5), SDF_LANE_ERODE_RAGGED_AMOUNT), ((4.0 * t) * (1.0 - t)))), 0.0, 1.0), reach);
 }
 
 SdfDual sdfCellDisplaceField(SdfDual distance, SdfDual3 p, float frequency, float amplitude, float jitter, uint seed, uint mode) {

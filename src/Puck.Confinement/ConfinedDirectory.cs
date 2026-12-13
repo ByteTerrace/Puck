@@ -34,6 +34,14 @@ public sealed partial class ConfinedDirectory : IDisposable {
         ? Windows.Identity(handle: Handle)
         : Linux.Identity(stat: Linux.StatOf(handle: Handle)));
 
+    /// <summary>Gets when the held directory's own entries last changed, in UTC, read through its handle: an entry created
+    /// in it, renamed into or out of it, or removed moves it; a change to an entry's contents or stamp, or to anything
+    /// below a subdirectory, does not.</summary>
+    /// <exception cref="IOException">The directory's times cannot be read.</exception>
+    public DateTime LastWriteTimeUtc => (OperatingSystem.IsWindows()
+        ? Windows.LastWriteTimeUtc(handle: Handle)
+        : Linux.ModifiedUtc(stat: Linux.StatOf(handle: Handle)));
+
     private SafeFileHandle Handle => m_handles[^1];
 
     /// <summary>Opens a directory by walking every component from its volume root, refusing a link anywhere on the way,

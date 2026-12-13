@@ -9,7 +9,10 @@ public sealed partial class WorldPopulation {
     /// already had (a lit and an unlit floor), the contact field, the navigation runtime and every body stand as they
     /// are. Otherwise the solid consumers compile again (the contact field reusing every row that stands, the
     /// line-of-sight field, the navigation runtime carrying each body's route where its bake stands) and every live
-    /// body takes the new field. No kit, look, seat or body changes either way, so <see cref="Revision"/> stands.</summary>
+    /// body takes the new field. Under the analytic contact set only the bodies the changed rows' colliders can reach
+    /// take it as a change: a rigid body or sleeper elsewhere keeps its rest and its island, so a door swap re-probes
+    /// the bodies near the door. No kit, look, seat or body changes either way, so <see cref="Revision"/>
+    /// stands.</summary>
     /// <param name="previous">The definition the population last compiled its solid consumers over.</param>
     /// <param name="definition">The definition holding the changed rows.</param>
     /// <param name="rows">The indices of the rows whose shown creation moved.</param>
@@ -42,19 +45,21 @@ public sealed partial class WorldPopulation {
             return false;
         }
 
-        // An analytic set whose sleepers owe no earlier change can bound what the swap moves: the changed rows' colliders
-        // before it and after. Bodies outside that box keep resting; any other swap reaches every body.
+        // An analytic set bounds what the swap moves: the changed rows' colliders before it and after. A rigid body's probe
+        // and an idle sleeper's reach read only the contact field, the analytic set wrapped by the portal and seam views,
+        // so a solid field or a line-of-sight field compiled beside it moves none of their inputs. Bodies outside the box
+        // keep resting and the parked islands there stay parked; a field provider, or a swap that moves a projected
+        // surface's roots, reaches every body.
         var box = default(WorldColliderBox);
-        var local = (
-            (solids is null) &&
-            (m_targetField is null) &&
-            !movesProjectedSurfaces &&
-            m_sleepFieldTermsKnown &&
-            (m_sleepFieldVersion == ContactFieldVersion) &&
-            (m_baseContactField is WorldColliderSet)
-        );
+        var local = (!movesProjectedSurfaces && (m_baseContactField is WorldColliderSet));
 
-        if (local) { ((WorldColliderSet)m_baseContactField!).FoldRows(box: ref box, definition: previous, rows: rows); }
+        if (local) {
+            // A change the sleepers already owe (an attached row that moved since they observed, a restore behind) is
+            // settled first, on its own bound, as the next PrepareBodyStep would settle it, so the swap's box is all
+            // they have not observed.
+            if (!m_sleepFieldTermsKnown || (m_sleepFieldVersion != ContactFieldVersion)) { ObserveContactFieldChange(); }
+            ((WorldColliderSet)m_baseContactField!).FoldRows(box: ref box, definition: previous, rows: rows);
+        }
 
         var previousNavigation = m_navigation;
 
@@ -64,7 +69,14 @@ public sealed partial class WorldPopulation {
             previousNavigation: previousNavigation,
             solids: solids
         );
-        if (local && (m_baseContactField is WorldColliderSet rebuilt)) { rebuilt.FoldRows(box: ref box, definition: definition, rows: rows); }
+        if (local && (m_baseContactField is WorldColliderSet rebuilt)) {
+            rebuilt.FoldRows(box: ref box, definition: definition, rows: rows);
+            // What the new set reported moved as it was built (its contact spaces placed over the new solid field): the
+            // sleepers take the new set's revision as observed below, so its move is folded here or never.
+            var built = rebuilt.TakeAttachedChange();
+
+            if (built.Any) { box.Fold(box: built.Box); }
+        }
         RebindSolidConsumers(
             previousNavigation: previousNavigation,
             reach: ((local && !box.Unbounded && (m_baseContactField is WorldColliderSet)) ? (box, FieldWakeMargin()) : null)

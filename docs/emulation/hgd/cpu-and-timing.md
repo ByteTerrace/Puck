@@ -28,10 +28,17 @@ that can observe or change it:
 - the end of the budget.
 
 A caught-up PPU steps a line's tiles, sprite slots and prefetched tiles eight
-dots at a time and skips the idle lines after the picture as runs. A board
-receives M2's edges as closed forms of their counts and order
-(`HgdBoard.CatchUpM2`) when it observes an address or a write, rather than one
-call per edge, and the APU only counts the cycles on which no audible timer
+dots at a time and skips the idle lines after the picture as runs. Each tile
+retains the board-visible fetch ticks and four pairs of sprite evaluation
+or clearing dots. With rendering off, the PPU fills the visible part of a
+span with the backdrop code selected by the current address and mask.
+The fill stops at CPU accesses and line boundaries. Pending mask changes
+take effect through single-dot stepping.
+
+A board receives M2's edges when it observes an address or a write.
+`HgdBoard.CatchUpM2` counts one rise and one fall per complete period.
+It checks the remaining half ticks against each edge's distance from the
+starting phase, excluding the endpoint. The APU only counts the cycles on which no audible timer
 expires and the frame counter does not step, applying them when the next one
 does (`HgdApu.StepCpuCycle`). Each CPU cycle
 has equal internal φ1 and φ2 halves. The cartridge's M2 signal differs: on

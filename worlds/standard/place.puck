@@ -1,6 +1,4 @@
-// The carrier a place's region rides on: a creation that draws nothing. A world gives a named stretch of ground, or the
-// floor a press acts on (reach.puck), a placement of it with a `region`, so `body.place` names the places of whichever
-// world a body stands in and a rule sweeps the bodies standing there. Each world that has places imports it.
+// Invisible empty `place` prototype used as a carrier for trigger regions (`reach`, `fallDepths`, named zones).
 //
 //   import "../standard/place"
 exports {
