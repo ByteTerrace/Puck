@@ -111,6 +111,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         FrameSource = new SdfCompositionFrameSource(
             dresser: this,
             emitters: [m_emitter],
+            jobs: jobs,
             storage: SdfCompositionFrameSource.ProcessStorage
         );
         m_stamper = new WorldFrameStamper(read: () => (Mirror.Span, Mirror.Tick, Mirror.Revision), source: FrameSource);

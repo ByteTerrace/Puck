@@ -2066,8 +2066,9 @@ public sealed partial class SdfMeshPathBake {
         public (SdfProgram Program, SdfProgram? From, float FarDistance, DynamicTransform[] Transforms, List<Group> Groups)? Prepared;
     }
 
-    /// <summary>Plans a program's groups (<see cref="SdfMeshBakeGroup.Plan{T}"/>) as soon as a build finishes it, on the
-    /// build's thread, at the dynamic transforms it was emitted under, and takes from the library the meshes it holds of
+    /// <summary>Plans a program's groups (<see cref="SdfMeshBakeGroup.Plan{T}"/>) as soon as a build finishes it, as the
+    /// build's last step (a unit of the composition's build job on the pool, or an offline capture's own thread), at the
+    /// dynamic transforms it was emitted under, and takes from the library the meshes it holds of
     /// their geometry, renumbering any whose materials moved, so the frame that first draws the program restarts the bake
     /// without planning it or renumbering its meshes. That restart plans again at its own transforms only the groups it
     /// cannot keep from the program before whose box or geometry read a transform (<see cref="SdfMeshBakeGroup.Refresh{T}"/>).
