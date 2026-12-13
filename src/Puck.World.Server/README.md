@@ -1195,10 +1195,15 @@ fixed-point step, `FixedWorldCollision.ContactReach`) and a rigid support
 probe's travel (`collision.bodyContacts.rigidSubstepMinimumTravel`), meets that
 box wake. The lattices' own step is settled right after `WorldTick.StepFields`
 (`ObserveFieldSteps`), so a tick ends with no sleeper behind its lattices. A
-response swap that rebuilds the analytic set wakes only the rigid bodies within
-that same reach of the changed rows' colliders (`InstallResponseSolids`, old and
-new colliders). Every other sleeper observes the new version without waking; a
-document install, a half-space or a change already owed wakes them all. Waking every rigid island on each change
+response swap (a door) that rebuilds the analytic set wakes, and clears the rest
+latch of, only the rigid bodies within that same reach of the changed rows'
+colliders (`InstallResponseSolids`, old and new colliders, and whatever the new
+set reports moved as it places its contact spaces), so only the bodies near the
+door probe again. A solid or line-of-sight field compiled beside the analytic
+set feeds no contact and does not widen it, and a change the sleepers already
+owed is settled first, on its own bound. Every other sleeper observes the new
+version without waking; a document install, a half-space, a projected surface's
+roots or a field contact provider wakes them all. Waking every rigid island on each change
 would cost the debug world about 550 rigid advances a tick against about 70
 idle: its hydrology lattice changes every eight ticks and a carrier moves on
 every ride. `world.counters
