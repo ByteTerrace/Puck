@@ -267,15 +267,18 @@ public sealed class HostFrameRecording {
     }
     /// <summary>The least a part takes in one iteration for <see cref="AppendNamedParts"/> to name it.</summary>
     public const double NamedPartMilliseconds = 0.5;
-    /// <summary>Appends, in part order, each part of one iteration that took at least
-    /// <see cref="NamedPartMilliseconds"/> as its lower-case name and milliseconds, the one spelling every per-iteration
-    /// reading of frame-thread work shares (a slow iteration's line in host.frames, a row of a benchmark's
-    /// frames.csv).</summary>
+    /// <summary>Appends, in part order, each part of one iteration that took any time and at least
+    /// <paramref name="least"/> as its lower-case name and milliseconds, the one spelling every per-iteration reading of
+    /// frame-thread work shares: a slow iteration's line in host.frames names the parts of
+    /// <see cref="NamedPartMilliseconds"/> or more, and a row of a benchmark's frames.csv every part, so its parts sum
+    /// to the iteration's work as run.json's do.</summary>
     /// <param name="builder">The builder appended to.</param>
     /// <param name="parts">The iteration's parts, in stopwatch ticks.</param>
     /// <param name="separator">What goes between two named parts.</param>
+    /// <param name="least">The least milliseconds a part is named at; zero names every part that took any time.</param>
+    /// <param name="format">How a part's milliseconds are written.</param>
     /// <returns>Whether any part was named.</returns>
-    public static bool AppendNamedParts(System.Text.StringBuilder builder, in HostFrameWorkTimes parts, string separator) {
+    public static bool AppendNamedParts(System.Text.StringBuilder builder, in HostFrameWorkTimes parts, string separator, double least = NamedPartMilliseconds, string format = "0.00") {
         ArgumentNullException.ThrowIfNull(argument: builder);
 
         var named = false;
@@ -283,9 +286,9 @@ public sealed class HostFrameRecording {
         for (var part = 0; (part < (int)HostFrameWorkPart.Count); part++) {
             var milliseconds = WorkMilliseconds(ticks: parts[part]);
 
-            if (milliseconds < NamedPartMilliseconds) { continue; }
+            if ((parts[part] <= 0) || (milliseconds < least)) { continue; }
             if (named) { builder.Append(value: separator); }
-            builder.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{((HostFrameWorkPart)part).ToString().ToLowerInvariant()} {milliseconds:0.00}");
+            builder.Append(value: ((HostFrameWorkPart)part).ToString().ToLowerInvariant()).Append(value: ' ').Append(value: milliseconds.ToString(format: format, provider: System.Globalization.CultureInfo.InvariantCulture));
             named = true;
         }
 

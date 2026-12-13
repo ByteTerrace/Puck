@@ -725,7 +725,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             var inside = ((chapter < m_chapters.Count) && (m_chapters[chapter].BeginIndex >= 0) && (index >= m_chapters[chapter].BeginIndex));
 
             parts.Clear();
-            _ = HostFrameRecording.AppendNamedParts(builder: parts, parts: in sample.Parts, separator: ";");
+            _ = HostFrameRecording.AppendNamedParts(builder: parts, format: "0.###", least: 0, parts: in sample.Parts, separator: ";");
             writer.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{index},{(inside ? m_chapters[chapter].Loop : -1)},{(inside ? chapter : -1)},{sample.Tick},{Ms(sample.Start):0.###},{Ms(sample.Interval):0.###},{Ms(sample.Work):0.###},{Ms(sample.Input):0.###},{Ms(sample.Commands):0.###},{Ms(sample.Simulate):0.###},{Ms(sample.Begin):0.###},{Ms(sample.Produce):0.###},{Ms(sample.ProduceBlocked):0.###},{Ms(sample.Blocked):0.###},{Ms(sample.Present):0.###},{Ms(sample.Wait):0.###},{Ms(sample.Late):0.###},{sample.Steps},{sample.Gen0},{sample.Gen1},{sample.Gen2},{Ms(sample.Pause):0.###},{sample.Allocated},{sample.ThreadAllocated},{sample.Flags},{parts}"));
         }
     }
