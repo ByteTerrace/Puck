@@ -1,46 +1,9 @@
-// Motion watch: what a body's movement did, tick by tick, over windows a test chooses, for its `expect` lines to judge.
-// A test that reads a body only where it ends proves where it got to, not how: a climb that stumbles up a stair, a run
-// that stalls at every edge or a slope that speeds the body up all end in the right place. A module library: it hands
-// its importers one template and emits no document.
+// Test helper library (`motionWatch`): records per-tick movement metrics (min/max/mean speed, grounded ticks, step-ups,
+// airborne runs, edge-leave coordinates, and state register durations) over named time/box windows for `expect` assertions.
 //
+// Usage:
 //   import "../../standard/motion-watch"
 //   motionWatch(windows: [{ name: "flight", box: [[66.8, -1, -17.2], [69.2, 3, -14]] }], states: ["mantling"])
-//
-//   test "she walks up the stair" {
-//     when { … }
-//     expect {
-//       motionLeaves["flight"] == 0
-//       motionSpeedMin["flight"] >= 4.9
-//       mantlingTicks["flight"] == 0
-//     }
-//   }
-//
-// A window watches the ticks after `motionFrom[w]` through `motionTo[w]`, both counted on the world's own `$tick` (the
-// window's own `from` and `to`, which a test's `given` may move; with neither, the whole run), on which the body's foot
-// point stands inside the window's `box`, the corners of an axis-aligned box in world metres; a window with no box
-// watches wherever the body is. Each row below is keyed by window name. Speeds are the body's own kinematic witnesses
-// (`planarSpeed` and `riseSpeed`), metres a second over each step's own length, so a claim reads the same at any
-// simulation rate. Over the ticks a window watched:
-//
-//   motionTicks, motionGrounded   the ticks, and of them the ticks the body ended standing on ground
-//   motionSpeedMax/Min/Mean       how fast a grounded step moved the body across its up: the fastest, the slowest and
-//                                 the mean
-//   motionPathMax/Min             how fast a grounded step moved it along its path, across and along up together: the
-//                                 walk's own speed on a slope or a stair
-//   motionRiseMax, motionFallMax  the fastest a grounded step moved it up and down along its up, both positive
-//   motionShownPathMax/Min        how fast a grounded step moved where the body is drawn along its path (`shownRiseSpeed`
-//                                 with `planarSpeed`): on a stair, the walk along the flight's line, where the body
-//                                 itself climbs a riser at a time
-//   motionAirborne                the longest airborne run, in seconds, the window saw
-//   motionLeaves, motionLandings, motionStepUps, motionStepRefusals, motionSnaps, motionSlopeRefusals
-//                                 the body's kinematic counts the window's steps added
-//   motionTopY                    the highest the foot point stood, metres
-//   motionLeftX/Y/Z               where the foot point stood on the first watched tick the body had left the ground, so
-//                                 a claim reads how far past an edge it went before it fell; 0 until it leaves
-//   <state>Ticks                  for each of `states`, the ticks one of the body's state registers read above zero (a
-//                                 timer that runs while an action holds, such as a mantle)
-//
-// `bodyIndex` is the watched body's population index.
 
 template motionWatch(windows, bodyIndex = 0, states = []) {
   let names = map(windows, w => w.name)

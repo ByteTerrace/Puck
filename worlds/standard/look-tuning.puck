@@ -1,20 +1,9 @@
-// The standard look tool: a seat presses Tune (O, on every resting page) and steps through the values a world offers
-// for tuning, nudging each live with the arrow keys, until it presses Tune again. A world offers values by using the
-// module with the rows it lets a seat change:
+// Live look-tuning overlay (`lookTuning`): toggles with `O` to cycle exposed numeric world slots (`Left`/`Right`) and
+// adjust values (`Up`/`Down`) on the fly via undoable `editState` writes.
 //
+// Usage:
 //   import "../standard/look-tuning"
 //   use lookTuning(tunables: [{ row: "lampWarmth", label: "Warmth", min: 0, max: 1, step: 0.05 }])
-//
-// Each tunable names a numeric slot row the world declares and binds into its look, a render lane's value most often
-// (`render.lanes[].value: "state.lampWarmth"`), so a change shows on the next frame with nothing recompiled. Every nudge
-// is the seat's own edit (`editState`): the world's grants decide who may change which value (a Mutate over
-// `section:State` narrowed by `kindMask: "UpsertStateCell"` to writing cells, and an Edit over `state:<row>` for each
-// row a guest may write them in), `world.undo`
-// and `world.redo` (Z and Y) take nudges back and forth, and a `save` keeps them in the world's source. A seat without
-// the grant is refused by name and the value stays.
-//
-// The page: Left and Right step through the tunables, Up and Down nudge the one shown by its step within its range, and
-// the page's label reads the tunable's name and value.
 module lookTuning(tunables) {
   // How many seats' tools a world holds at once: one cell per row for each body that has tuned.
   let tuneSeats = 128

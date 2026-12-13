@@ -1,22 +1,6 @@
-// The standard build tool: a seat that presses Build (the `build` channel, on every resting page and the play wheel)
-// builds until it presses it again. Everything the tool does is authored here, as rules over the seat's own cells keyed
-// by its body: what it holds, its grid and snapping, its current placement and its reference. The engine supplies the
-// mechanisms the rules read and act through: the `build` aim (`aims`), which solves where what the seat holds would rest
-// along the aim its seat sends with its input, the aim's facts (`aim(build, each, …)`, `aimName(build, each, …)`), the
-// placement edits made as the seat's own (`aimPlace`, `aimRemove`, `aimMove`, which its `world.undo` takes back), and the
-// seat's marks (`marks`), which draw its lattice, cursor, selection ring and the ghost of what it holds every frame along
-// its live aim. The build page shows on the world's own bar (controls.puck's), in the resting page's place, its label
-// reading what the seat holds and how it snaps. `standard.puck` imports it; a world refines any row by id.
-//
-// The page: Play returns to play; G shows the grid, H steps where it draws (on the surfaces, on a plane following the
-// aimed surface, on a fixed plane), minus and equals halve and double its pitch; N snaps, held Alt snaps the other way,
-// C aligns the grid to the current placement (again to stop); X and V step through the creations the world places;
-// Enter places what the seat holds (holding nothing, a copy of its current placement); B picks the aimed placement's
-// creation as it stands; Backspace removes the aimed placement; T takes it (removes it and holds it, so placing moves
-// it); Tab selects it as the current placement. WASD, R and F nudge the current placement by whole grid steps (along
-// the reference's own axes while aligned); Q and E turn what the seat holds, else its current placement, by whole angle
-// steps; K and L scale it; Z and Y undo and redo the seat's edits, and a left drag scrubs the history row. While the
-// seat builds, its camera rides over its shoulder, so the aim through the middle of its view passes beside its body.
+// Standard in-world placement editor: toggles build mode via `build` and provides grid snapping, surface alignment,
+// prototype cycling, placement/removal/take, nudging, rotation, scaling, and undo/redo synced with `world.undo`.
+// Included automatically via `standard.puck`; worlds can override individual channels, icons, or bindings by id.
 
 let toggleSources = ["gamepad.back"]
 

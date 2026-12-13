@@ -1,10 +1,5 @@
-// How the standard's displays read, a library: the row of a fixed display (`fixedDisplay`, below), the share of the eye's adaptation a display's picture follows, which a
-// screen row takes as its `adaptation` and a display's glowing glass as its palette slot's `emissiveAdaptation`
-// (architecture.puck's `consoleGlass`), and the standard display peak luminance (`displayLuminance`, 200 nits). At one
-// adaptation a display reads the same by day and by night: its picture shows at display white under whatever exposure
-// the camera takes, as a monitor does to the eye that adapts to the room around it, and the light it casts keeps its
-// proportion to the picture. Below one a display brightens as the night darkens, picture and light together. Lamps,
-// signs and neon keep zero, so a lit sign still glows against a dark night.
+// Standard display brightness settings (`displayAdaptation`, `displayLuminance`) and `fixedDisplay` screen helper.
+// At `displayAdaptation = 1`, displays adjust with camera exposure like a real monitor; neon/signs use 0 to glow at night.
 let displayAdaptation = 1
 let displayLuminance = 200nit
 

@@ -1,56 +1,11 @@
-// A game station: a table whose top is one glass display that plays a catalog of games, one at a time, the way a display
-// station's turntable shows a catalog of shapes. A module library: it hands its importers the station's creations, its
-// placements, its state, its rules and its console commands as templates, and emits no document. Where a station
-// stands, which games its catalog holds and how each game's board is drawn are the importing world's.
+// Instanced multiplayer game table library: a four-seat holotable whose glass top acts as a game browser (choosing mode)
+// or active touch/pointer board (playing mode) across a catalog of games.
 //
-// A station is `{ id, at, yaw, parent }`: `id` names it in every cell keyed by station, `at` is the world point of its
-// placement, whose creation's floor lies `gameStationFloor` under it, so a station placed at a floor's height minus that
-// stands on the floor, `parent` (none when absent) is the placement its placement rides, and `yaw` (degrees, 0 when
-// absent) turns the whole station about its placement: its table, glass and lettering, its chairs, its pick grid and
-// every board and body its games stand on it. Everything below is written in the station's own frame: its near place is
-// at its -Z edge facing +Z, so +Z runs away from that player and +X to their left; the left place is at +X, the far
-// place at +Z and the right place at -X, each facing the middle; at a yaw of 180 the near place stands at the world's
-// +Z side. A catalog is a list of `{ id, title, description, emblem }`, one row a game: `title` names it on the glass,
-// `description` says in a sentence or two what it is, a line feed where its two lines break, and `emblem` is the
-// prototype of the hologram that stands for it (each game's station module hands one over with its prototypes); a game's
-// place in the list is its index.
+// Each station record `{ id, at, yaw, parent }` sits on the floor at `at.y + gameStationFloor` with local +Z facing away
+// from the near seat (`near` at -Z, `left` at +X, `far` at +Z, `right` at -X). Placements and prototypes are instanced
+// via `gameStationInstance` and state rows `station<i>-*`, allowing many tables to share one rule set and prototype pool.
 //
-// The table seats a player at each of its four edges, and each seated player has a console of their own along their edge,
-// framed in their place's colour and read from their chair; an empty place shows none. A station has two modes.
-// Choosing (the station shows no game, `gameStationGame` -1), it is a holotable: a projector ring glows at the middle of
-// the glass with a pip around it for each game, a beam rises from it, and over the beam the game being browsed turns as a
-// hologram. Each seated player's console holds ‹ at their left, PLAY <game> in the middle and › at their right; the
-// browsed game's description lies just inboard of it, and a SELECT A GAME plate hangs beyond the hologram leaning back to
-// face their chair. ‹ and › browse, and so do a swipe across the glass, a tap on a pip and the left and right keys; PLAY,
-// a tap on the ring or the pick key plays the game browsed. Playing, the board area inside the consoles is the game's,
-// and each seated player's console holds GAMES at their left, which goes back to choosing, NEW GAME at their right,
-// which starts the game afresh, and between them the game's title over the status line the game writes. Every station
-// boots choosing unless its world names a game to start on.
-//
-// The glass takes a finger as it takes a mouse: a touch, a pen and the mouse (through the pick button and the pointer)
-// all press, slide and lift on it the same way. A button acts when a press lifts on the button it went down on, and only
-// a player's own console answers them; on the board area a press picks the cell it went down on, and a lift a few cells
-// away picks where it lifted, so a game is played by tapping and by dragging alike. Each press belongs to the place whose
-// player made it, a local seat or a player from another machine alike, and a finger counts only once its player sits at
-// the table.
-//
-// A station is instanced, not stamped: its placements and its creations are one definition the world stands once a
-// station (WorldPlacementInstances). The table is the instanced placement, standing at each station's frame, and every
-// other placement of a station (its chooser, hologram and consoles, each game's board and tokens) is a member of it,
-// written once with the instance token `gameStationInstance` where the station's place in the list goes: in its id
-// (`gameStationId(gameStationInstance)`, `station$instance-chooser`), its parent, its responses' keys and the family
-// members it names. The station's own creations and each game's boards are one prototype each, whose paints read the
-// station wearing them through the same token (`state.gameStationTitle.$instance`), so twelve stations hold one table
-// creation, one board a game and one set of placements, and each draws only its own station's state. A game writes its
-// placements and creations once against `gameStationTemplate` and `gameStationInstance`, never once a station; each
-// station's rows are named `station<i>-...` after its place in the list (`gameStationId`).
-//
-// Every station of a world plays one set of rules (`gameStationRules`): each rule sweeps the stations
-// (`forEach: gameStationOf`, `$member` a station's place in the list), and each station's state is a cell under its
-// place or the member at its place of a family of rows, so a change at one station wakes and costs that station's binding
-// alone, and one rule set serves one station or twelve; only the touches are read a station at a time, since each
-// station's glass is its own sweep.
-//
+// Usage:
 //   import "../standard/game-station"
 //   let stations = [{ id: "station", at [0, -0.5, 0] }]
 //   let catalog = [{ id: "chess", title: "CHESS", description: "...", emblem: "chessEmblem" }]
@@ -60,22 +15,9 @@
 //   commands: gameStationCommands(stations: stations, catalog: catalog)
 //   gameStationRules(stations: stations, catalog: catalog)
 //
-// What a station's paints and the console read, one row for every station keyed by its place (`0` for the first):
-//
-//   gameStationGame      the index of the game the glass shows, or -1 while the station is choosing
-//   gameStationBrowse    the index of the game the chooser shows
-//   gameStationStatus    the status line's text; a game's rules write it while their game is shown
-//   gameStationPickOf    the mailbox `station.game` writes to, a member a station keyed by game: 1 plays that game
-//   gameStationMenuAsk   the mailbox `station.games` writes to: 1 goes back to choosing
-//   gameStationCells     the station's pick grid, a member a station over its own topology of the same name
-//
-// Each place's, a member a station keyed `near`, `left`, `far` and `right`:
-//
-//   gameStationChairOf    1 while a player holds the place's chair, 0 while it stands empty
-//   gameStationConsoleOf  the console the place shows: 0 none, 1 the chooser's, 2 the game's
-//   gameStationDownOf     the place's buttons held this tick, one bit each (gameStationBits)
-//   gameStationEdgesOf    the buttons pressed this tick, one bit each: a pick on the board area, a step, NEW GAME
-//   gameStationPointerOf  the pick cell the place's player points at, -1 off the glass
+// Key per-station state: `gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationStatus`, `gameStationPickOf`,
+// `gameStationMenuAsk`, `gameStationCells`; and per-seat (`near`/`left`/`far`/`right`): `gameStationChairOf`,
+// `gameStationConsoleOf`, `gameStationDownOf`, `gameStationEdgesOf`, `gameStationPointerOf`.
 //
 // and `gameStationSideOf`, each place's side keyed by its name, which a rule sweeping a row keyed by place reads.
 //

@@ -1,13 +1,10 @@
-// What the bar's pages and the play wheel's ring share: the pad buttons of the standard bar, the physical controls the bar
-// shows, and the play wheel with its one ring. A library: it emits no document, and the standard controls, each context's
-// controls (contexts/) and every refinement of them import it.
-//
-//   import "pad-kit"
-//
-// The standard's controls are a minimal base (docs/decisions/input-channels.md "The standard's controls are a minimal
-// base"): the keyboard binds only the console key, WASD, Left Shift and Space, and the pad binds its neutral page, so a
-// page's sources here are the pad's alone. The pad buttons are named once for the pages a world fills in beside them.
+// Shared input constants, action slot sets, and radial play wheel helpers (library module).
+// Keeps the default base minimal (console toggle, WASD, Left Shift, Space, and standard gamepad layout) so worlds
+// and context overlays add only the actions they use.
 
+// Standard gamepad left-dpad up source.
+
+// Standard gamepad d-pad, shoulder, stick, and face-button source lists (referenced by binding pages).
 let padUp = ["gamepad.dpadUp"]
 let padRight = ["gamepad.dpadRight"]
 let padDown = ["gamepad.dpadDown"]
@@ -72,9 +69,7 @@ let actRing = { id: "play-acts", label: "Act", entries: actEntries }
 
 let standardRings = [actRing]
 
-// The play wheel as a `wheels` row: held open on its hold page (the standard's LB page) and drawn with
-// `rings`. A later layer's wheel replaces an earlier one whole, so a refinement lists `playWheel(rings: ...)` with its
-// own rings in its own overlay.
+// Creates the primary radial play wheel binding holding `rings` open on `holdPages` (LB by default).
 function playWheel(rings = standardRings, holdPages = ["wheel-pad"]) = {
   id: "play-primary"
   group: "play"

@@ -1,36 +1,6 @@
-// Chess on a game station (../../game-station.puck) as a holodeck: the board is drawn on the glass, and while the
-// station shows chess its pieces stand on the squares as real bodies of the standard's chess set (pieces.puck),
-// materialized from the station's own chess game (rules.puck) by the station's holodeck pool (../../holodeck.puck) and
-// released when the station shows another game. A player lifts a piece, sets it down on another square, or knocks pieces
-// over; the game is judged from where they settle, by the rules' physical judge, never by a second implementation. A
-// module library: what the world holds per station (each station's board placement and piece bodies, its board's paints)
-// and the one set of rules every station plays, which sweep the stations (`$member` a station's place in the world's
-// list) as the rules sweep their games, station i playing game i. Importing it brings the rules, the pieces and the
-// vocabulary with it. A world's room of stations lists `chessStationGame` among its games
-// (../../game-station-set.puck), whose world part and play (`chessStationWorld`, `chessStationGamePlay`) expand every
-// part below in its place.
-//
-// The game's cells are the truth and the bodies follow them, so the order of the rules matters: the judge reads the
-// settled bodies into the cells, the play and the doors write the cells, and the holodeck runs after every writer of a
-// cell, standing each body where its cell says. `chessStationGamePlay` is the worked order.
-//
-// The board is 15 cm squares centred on the board area, its columns running the station's +X and its rows its +Z from
-// the near chair (its board placement takes the station's yaw, so the board turns with the table), so
-// a square's cell is the chess board's own (8 * row + column): rank 1 nearest the near chair and the a-file (column 7)
-// at its left, White's side. The near chair plays White and the far chair Black; the computer plays whichever side no
-// one sits for (Black when no one sits at all, and neither while both chairs are taken). Anyone else watches. A square
-// is two paints: its fill, light or dark while the station shows chess and the bare glass otherwise (one cell a station,
-// `chessStationShowOf`, so the board comes and goes in one write), and over it a ring in the ink its square's code
-// numbers: the bare glass at rest, so it draws the board's grid, and lit for a chair's cursor, a lifted piece and the
-// last move.
-//
-// A chair points at a square or steps its cursor; on its side's turn, with the board at rest, a pick on its own piece
-// lifts that piece's body, which then hovers over the chair's cursor; a pick on another square sets it down there, a
-// move the game's own apply path relocates (a capture's piece is released, a castling rook stands on its square, a pawn
-// on the last rank is queened and its body comes back as a queen) and the settled board's judge decides. A pick on the
-// square it left, the cancel button or standing up puts it back. An arrangement judged illegal, a set-down or a knock
-// alike, is put back as the last legal one stood: the cells are restored and every body stands on its square again.
-// NEW GAME starts the game afresh (the rules' `chessFreshGame`).
+// Chess (`chessStationGame`) on `game-station.puck`: physical 8x8 chess board over a holodeck pool of Staunton pieces
+// (`pieces.puck`) judged from settled body positions (`rules.puck`). Near chair plays White, far plays Black, empty chairs
+// use AI, and illegal placements snap pieces back to the last legal board state.
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"

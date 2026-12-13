@@ -1,29 +1,10 @@
-// The player module: a player and their standard controls, whatever avatar they choose. A module library: it hands its
-// importers functions and templates and emits no document. A world seats its players by importing it beside an avatar
-// module and expanding `player` with that avatar's contract once:
+// Player assembly library: wires any avatar contract (`playerAvatar` / `playerForm`) to standard controls, cameras, kits,
+// looks, suit-cycling rules, menu bindings, and local seat layouts without hardcoding a character mesh.
 //
+// Usage:
 //   import "../standard/player/player"
 //   import "../standard/avatar/default/character"
 //   player(avatar: defaultAvatar)
-//
-// Three contracts meet here, and the module reads nothing of an avatar but them:
-//
-//   form     one way a body stands in the world: an avatar's own body, or that body in one of its suits. It names the
-//            kit and look rows it wears, its capsule (`height`, `radius`), its pace and step, the actions it grants
-//            with their tuning (actions.puck), the camera's offsets on it, and, for a suit, the worn screen's
-//            attachment points. `playerForm` builds one.
-//   suit     a form worn over the avatar's body, whose `value` is the register value that wears it (1 up; 0 is the
-//            body itself). What it looks like is its own creation, its look row the avatar module's; what it grants
-//            (thrusters a jetpack, gloves a climb) is its action list. Every suit carries a worn screen slot.
-//   avatar   a body form, the suits it owns, the one it is born wearing, the body register that holds the worn suit,
-//            the companion's place beside it, and an optional template that builds its creations from the menu's
-//            companion kinds. `playerAvatar` builds one.
-//
-// What the module authors from them: the body registers every listed action uses, declared once; one kit per form; the
-// kit and look selection by the worn-suit register, so a rule, a replay or the console that writes the register moves
-// both on the same tick; the press that cycles the suits; the chase camera on the worn form's offsets; the play layouts, one pane a local seat;
-// the default seat kit; and the first seat booting filled. World settings (light, air, floor, gravity, the census,
-// spawn points) are never a player's or an avatar's: the world that seats the player authors them.
 
 import "../kits"
 import "../motion"

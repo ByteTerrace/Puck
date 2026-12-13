@@ -1,5 +1,5 @@
-// The standard's soft-contact response and idle floor. An importing world can replace these fields in its collision
-// and bodies sections.
+// Default soft-contact collision settling (30 Hz, 3 m/s push-out) and idle body sleep timer (0.5 s).
+// Worlds can override these fields in their own `collision` and `bodies` blocks.
 import "kits"
 import "collision-policy"
 

@@ -1,17 +1,8 @@
-// Macro terrain from the engine's own SDF, contact and mesh systems: a sector of a ring of walls (a basin, a
-// caldera, a crater's rim) as a few superellipsoid masses with fBm relief over their union. A library: it emits no
-// document; a world imports it and places one creation per sector, so each sector is separately editable and bakes
-// as its own group.
-//
-//   import "../standard/terrain"
-//
-// A sector's rows are written in its own sector frame, +Z out from the ring's centre and +X along the ring, and its
-// creation is placed at that centre facing out along its front (-Z), a half turn about up from the sector frame:
-// sectorPoint and sectorTurn carry a row's point and turn into the creation, and a placement yaw of sectorYaw(compass)
-// points the sector at compass bearing `compass` (0 is world +Z, 90 is world +X).
-//
-// Contact follows the drawn rock: a relieved creation collides as one field collider over its masses and their relief,
-// the same fixed-point field the bake draws, so a body stands on the relief, not on the smooth masses under it.
+// Macro terrain library: ringed crater/basin wall sectors built from superellipsoid masses with fBm rock relief.
+// Emits no document; worlds place one creation per sector (`terrainMass`) so sectors bake and edit independently.
+// Sector coordinates use +Z outward from the centre and +X along the ring; `sectorPoint`, `sectorTurn`, and
+// `sectorYaw(compass)` convert into the creation's -Z front frame (`compass` 0 = +Z, 90 = +X). Fixed-point contact
+// follows the sculpted rock relief directly.
 
 import "shading"
 

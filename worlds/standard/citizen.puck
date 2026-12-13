@@ -1,13 +1,6 @@
-// A citizen: an inhabitant that walks a navigation domain to a point its rules designate, on a daily schedule, drawn
-// from a small set of parts so a crowd shows many looks. A module library: it hands its importers templates and
-// emits no document. A world expands `citizenDesign` once (the producer, the kit, the target register), then
-// `citizenLooks` (the parts' prototypes and looks) and `citizenSchedule` (the anchor rows and the rules that send each
-// citizen between them), and places the crowd with an `inhabit` row naming the kit and a look.
-//
-// Everything a citizen does runs on the engine's own systems: its body walks the standard `walk` motion program
-// (motion.puck) under its kit, its producer routes it over the world's navigation domain toward its `errand` register,
-// and the schedule's rules write that register from the world's clock. Citizens use `overlap` body contact, so a
-// crowd can batch its motion through an `autonomy` row; they pass through one another rather than collide.
+// Crowd citizen library: `citizenDesign`, `citizenLooks`, and `citizenSchedule` for scheduled NPC walkers.
+// Uses navigation domains (`errand` target register), `overlap` contact for lightweight batched crowd movement, and
+// distance-based update LOD (`farBeyond`, `farMotionSeconds`, `farSteeringSeconds`).
 
 import "kits"
 import "occlusion"

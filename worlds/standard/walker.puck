@@ -1,13 +1,8 @@
-// The standard's plain walker: the smallest avatar a world needs to seat a player. A capsule body that walks, runs
-// while `run` is held, jumps once from the ground and falls, drawn as a grey capsule with a darker visor so its facing
-// reads, seated through the standard player module (player/player.puck), which reads it as one form with no suits. It
-// imports the standard and refines it, so a world imports it in the standard's place and declares its bodies and spawn
-// points (../debug/labs/minimal.puck); an author's own avatar replaces it with a contract of its own (the standard's
-// default character is avatar/default/):
+// Plain walker avatar: the simplest playable character (a 1.7 m capsule with a visor, eye at 1.6 m).
+// Imports `standard.puck` and configures the player module with walking, sprinting, jumping, and standard physics.
+// Your world only needs to declare spawn points and `bodies`:
 //
 //   import "../standard/walker"
-//
-// Distances are full-size metres: the capsule stands 1.7 m, its eye at 1.6 m.
 import "standard"
 import "occlusion"
 import "camera"
@@ -16,8 +11,7 @@ import "collision-policy"
 import "player/player"
 import "player/actions"
 
-// One form: the 1.7 m capsule on 0.3 m spheres, a 4 m/s walk doubled while the run channel is held, and one jump from
-// the ground, cut short by letting go while still rising.
+// Default 1.7 m walker form (4 m/s walk, sprint multiplier, single ground jump).
 let walkerBody = playerForm(
   name: "body",
   kit: "walker",

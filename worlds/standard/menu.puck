@@ -1,57 +1,12 @@
-// The player's menu, made of pages (docs/decisions/play.md, "The menu is one thing: pages on a worn screen"). A
-// library: it hands its importers functions and a template and emits no document. It names no body and no look: the
-// screen that shows it is worn-screen.puck's and the avatar's or suit's that mounts it, and the menu's state, rules,
-// controls and pages are this file's.
+// Diegetic forearm menu library: paged UI state, input family, rules, and text bindings rendered on a worn screen.
+// Pairs with `worn-screen.puck` for geometry/rigging. Pressing `menu` (or `cancel`) toggles the menu; holding `start` at
+// an interactive machine also opens it after `hold` seconds. Standing still raises the arm fully to focus; moving raises
+// it partially (`glance`) so the player can glance while walking.
 //
-// A press of the menu key (`menu`: the pad's Menu button; `body.press menu` from the console) opens it and the next
-// closes it, as `cancel` does. Opening raises the worn screen's arm and opens its cover, and the camera focuses in on
-// it, in one of two reads the rules choose every tick:
-//
-//   focused   the body stands still: the arm comes all the way up and the camera focuses in fully, for working the
-//             screen
-//   glance    the body moves (a movement key held, or it is in the air): the arm comes up part way (`glance`) and the
-//             camera focuses in as far, a look at the screen while moving
-//
-// Whether the world pauses while the menu is open is the world's pause policy, not this library's; the body keeps every movement control while it is open. At a machine the pad's Menu button is the
-// machine's Start, and holding it for `hold` opens the menu (docs/decisions/play.md, "Menu and an emulated console's
-// Start"). The step buttons (the d-pad's up and down) move the mark on a page and the page buttons (the d-pad's left
-// and right) turn the pages; confirm (the pad's South) acts on the marked line.
-//
-// The screen's arm, cover and camera are presentation: the rules write aims keyed by body, each eased by a dynamics row,
-// which the rig and the camera read. Which forearm carries the screen is the player's: the `wornScreenSide` body register
-// (0 left, the default, 1 right), which crosses worlds with the body. `menu.hand.left` and `menu.hand.right` ask for a
-// forearm through the body's `wornScreenSideAsk` cell (-1 asks nothing), which a rule carries to the register.
-//
-// The state, keyed by body, for a rig, a camera and a screen to read:
-//
-//   menuOpen            1 while the menu is open
-//   menu                the body register following it, the input family's selector
-//   wornScreenSide      the body register naming the forearm, 0 left and 1 right
-//   menuPage            the page shown, its place in `pages`
-//   menuMark            the marked line on the companions page, 1 for the first kind
-//   menuRaiseLeft       the left arm's aim: 1 the focused read, `glance` the glance read, 0 closed; eased by `menu-arm`;
-//   menuRaiseRight      and the right arm's. The screen's cover opens as its arm rises, and the camera focuses in toward
-//                       the rising arm's side as far as it rises (worn-screen.puck).
-//   menuTabs            the page tabs, the shown page lit (markup)
-//   menuHint            the shown page's controls
-//   menuBody            the shown page's lines
-//   menuCompanion<i>    on the companions page, the i-th kind's line: its name and whether it is kept, with you or marked
-//
-// Pages are data: { id, title, hint, lines }. The companions page is the first and lists the kinds the character can keep
-// (companion-roster.puck), the active one marked "with you"; a pick on a kept kind makes it the active companion. Every
-// other page shows its `lines`, the same text for every body; the screen's text rows hold what each body's screen shows.
-//
-// The text a screen shows is the world's, not one body's: a text paint's template reads a literal key, so the screen
-// shows the menu of the body `key` names (`menuScreenPaints`), the first seat by default.
-//
+// Usage:
 //   import "../standard/menu"
 //   menuPlay(kinds: companionKinds)
-//   // in the avatar's or suit's creation, the worn screen (worn-screen.puck), whose glass wears `menuScreenPaints`
-//   // in a world with input modes: families [menuFamily(), ...] and `menu` among a family's channels
-//
-// The state also holds `wornScreenSideAsk`, the due tick of a hold (`menuHoldDue`) and the marks the screen's texts are
-// copied by (`menuShownPage`, `menuCompanionCode<i>`, `menuCompanionShown<i>`). Every rule sweeps
-// `$players`, and each carries as few effects as it can: a rule is priced by its effects times the players it may fire for.
+//   // Pair with worn-screen.puck on the avatar and `menuFamily()` in the world's `inputModes`.
 import "displays"
 import "player-rows"
 
@@ -194,17 +149,7 @@ function menuScreenText(parent, half, box, template, ink, em, align, markup, wra
   }
 }
 
-// The menu of every player's body: its state, rules and controls. `kinds` are the roster's (companion-roster.puck);
-// `pages` the menu's, the companions first. `glance` is how far the arm comes up (and the camera focuses in) in the
-// glance read; `moving` how far a movement key must be held for the body to be moving. A body's cells are written when
-// its menu first changes, whether a local seat or a visitor holds the body.
-//
-// The sources are what the controls bind: `openSources` (the pad's Menu button and Escape) opens and closes it, and
-// while it is open `stepUpSources`, `stepDownSources`, `pageNextSources` and `pagePreviousSources` move the mark and
-// turn the pages, `pickSources` confirm and `backSources` close. An engaged machine reads the pad's Menu button as its
-// own Start, and a mode offers a seat only one of the two channels, so `startSources` keeps that button bound to
-// `start` beside `menu` (the page lists both; the seat's mode decides which one answers). `hold` is how long `start` is
-// held at a machine to open the menu.
+// Declares menu state, rules, forearm commands, and binding overlays for all player bodies.
 template menuPlay(
   kinds,
   pages = menuPages,

@@ -7,33 +7,33 @@ Every template, function and value the standard library declares, by source, wit
 
 | Declaration | What it does |
 |---|---|
-| `agreementFollowed(name, partner)` | The other half's row, 1 while it stands, which this world follows from 'partner'. |
-| `agreementOffers(name, partner, admits = 16)` | The offering world's half. |
-| `offerAgreement(name, lease)` | The offer, made by the party a rule binds to '$each' (a sweep's binding, such as 'forEach: region(step)'): it stands for 'lease' from this tick, offered afresh by each party who makes it, and admits that party. |
-| `agreementGrants(name, partner, lease)` | The granting world's half. |
+| `agreementFollowed(name, partner)` | Declares a boolean world slot mirroring 'partner''s matching row ('follows'). |
+| `agreementOffers(name, partner, admits = 16)` | Declares the offering world's state rows and expiry rules against 'partner', admitting up to 'admits' parties. |
+| `offerAgreement(name, lease)` | Records an agreement offer and admits the triggering '$each' party for 'lease' duration (splice inside a rule). |
+| `agreementGrants(name, partner, lease)` | Declares the granting world's state rows and lease-expiry rules for offers arriving from 'partner'. |
 
 ## architecture.puck
 
 | Declaration | What it does |
 |---|---|
 | `plinthOnFace(across, up, out)` |  |
-| `faceFill(at, rotation, half, color, round = 0, depth = 0.03)` | A paint on a display's glass, as a static placement draws its paints, in the world's frame: 'at' is the world point on the glass it is centred on, 'rotation' the quaternion carrying a box's +Z onto the glass's outward normal (its +X then runs across the glass and its +Y up it), and 'half' its half extents across and up. |
-| `faceText(at, rotation, half, template, ink, em, align = "center", wrap = false, markup = false, spacing = 1, depth = 0.03, anchor = null)` |  |
+| `faceFill(at, rotation, half, color, round = 0, depth = 0.03)` | Creates a filled rectangular paint primitive for a static glass display face ('at', 'rotation', 'half', 'color'). |
+| `faceText(at, rotation, half, template, ink, em, align = "center", wrap = false, markup = false, spacing = 1, depth = 0.03, anchor = null)` | Creates a text paint primitive on a glass display face ('template' supports '{state.<row>.<key>}' bindings). |
 | `faceMid(rect)` | A rectangle on a glass, 'x0..x1' across and 'y0..y1' up from its centre: its middle and its half extents. |
 | `faceHalf(rect)` |  |
 | `faceRegion(id, rect, half, rows = 1)` | The same rectangle as the region of a pointer surface over a glass of half extents 'half': the fractions of the glass a pointer hit reads, x right from its left edge and y down from its top edge, a list region dividing into 'rows'. |
 | `faceLettering(template, em, align, wrap, markup, spacing, anchor)` | A text paint's lettering; 'anchor' names the line of the block that stands on the box's middle ('capMiddle' centres a line of capitals), and null centres the whole block. |
-| `displayPlinth(base)` |  |
-| `branchedPier(base, height, span, depth = 0.4, shaft = 0.42, foot = null, reach = null)` | 'reach' [-x, +x] is how far the haunch runs each way along the arcade (span both ways by default); a pier against an end wall stops that side inside the wall, and a side shorter than the span takes no arch. |
+| `displayPlinth(base)` | Builds a -Z-facing display plinth with a 0.75 m tall pedestal cap, glowing turntable ring, and tilted front console. |
+| `branchedPier(base, height, span, depth = 0.4, shaft = 0.42, foot = null, reach = null)` | Builds a branched pier reaching 'height' with arches spanning 'span' metres horizontally ('reach' clamps end walls). |
 | `windowSurround(base, width, height, sill, wall, jamb = 0.22, overhang = 0.04)` |  |
-| `windowHubHeight(height, sill)` | A window bay that faces -Z, the outside (docs/game/art/gallery-kit-pack/window-bay.png): the surround (windowSurround); a teal frame set in the opening with a centre mullion, two transoms and two short lower mullions; one pane of glass; and the short bracket a fan shade's hub stands on, at the low transom's crossing. |
-| `windowBay(base, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3, jamb = 0.22, overhang = 0.04)` |  |
+| `windowHubHeight(height, sill)` | Computes the vertical height of a window bay's fan-shade hub bracket from its sill and opening height. |
+| `windowBay(base, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3, jamb = 0.22, overhang = 0.04)` | Builds a -Z-facing glazed window bay with mullions, transoms, solid glass pane, and a fan-shade hub bracket. |
 | `stainedGlass(lead, glass, cells, width, height, foot = 0, pane = 0.008, came = 0.024, cameDepth = 0.022)` | Stained glass: a leaded light 'width' by 'height', facing ±Z in the plane z 0 with its foot at y 'foot', of coloured panes in a grid held by lead came. |
 | `stainedGlassPalette(colors, lead = "#2B2C30", depth = 0.008, frost = 0.06, castsColor = 1)` | A stained glass light's palette: the lead came, then a pane a colour of 'colors', each glass 'depth' deep for its tint (a pane as thick as its depth passes its colour) and frosted by 'frost'. |
 | `stainedGlassBay(base, stained, cells, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3, jamb = 0.22, overhang = 0.04)` | A window bay glazed with stained glass instead of the kit's frame and pane: the surround (windowSurround, whose kit palette starts at 'base') about a leaded light filling the opening (stainedGlass, whose palette starts at 'stained'). |
 | `fanShade(base, signal, dynamics, radius = 1.9, leaves = 6, spread = 150, leaf = 0.42)` | A fan shade (the sheet's orange leaves on a dark hub), facing -Z with its hub at the origin: 'leaves' thin tapered leaves that stack upright over the hub while 'signal' reads 0 and spread into a fan of 'spread' degrees as it rises to 1, each a little proud of the last so the stack's edges show. |
-| `balustradeSpans(length)` |  |
-| `balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1], footDepth = 0.075)` |  |
+| `balustradeSpans(length)` | Computes the nearest whole number of balustrade bays for a given railing 'length'. |
+| `balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1], footDepth = 0.075)` | Builds a segmented +X balustrade railing with repeated posts, rails, foot brackets, and configurable end posts. |
 | `stairRiserCount(risers, size0, size1)` | A stair's riser schedule for a body whose size changes along it. |
 | `stairStepSize(n, count, size0, size1)` |  |
 | `stairStepHeight(n, count, size0, size1)` |  |
@@ -52,14 +52,14 @@ Every template, function and value the standard library declares, by source, wit
 | `barStool(label, at, seat, metal, height = 0.66, radius = 0.19)` | A bar stool at 'at' (on y 0): a round padded seat 'height' up on a single post over a weighted foot disc. |
 | `cabinetSideSlab(label, x, material, z0, z1, y0, y1, points, half = 0.06, corner = 0.1)` | A slab with a convex side outline, standing on edge at 'x' so its flat faces look along X: 'points' are (z, y) pairs in the creation's frame (z forward, y up), clockwise seen from +X's far side as a (z right, y up) drawing, inside the box 'z0'..'z1' by 'y0'..'y1', and 'half' is the slab's half-thickness. |
 | `arcadeCabinet(base, title, em = 0.13, players = 1, stools = false)` | A toy arcade cabinet that faces -Z, a premium upright built as if the future still made them: a hood with chamfered corners carrying a backlit marquee that shows 'title', flanked by speaker grilles; a CRT bay below it tapering toward the back, the glass leaning back in a deep dark well; a control deck that slopes out below the screen; a plain lower section with a kick plate under it; and side panels in the trim colour, a lit T-molding down each front edge and a neon underglow. |
-| `televisionPictureHalves(aspect)` |  |
-| `television(base, at)` |  |
+| `televisionPictureHalves(aspect)` | Computes fitted '[halfWidth, halfHeight]' inside 'televisionPictureHalf' for a given 'aspect' ratio. |
+| `television(base, at)` | Builds a +Z-facing retro television with rounded cabinet, bezel, knobs, power lamp, and rabbit-ear antennas at 'at'. |
 | `lowStand(base, at, width = 0.95, height = 0.42, depth = 0.45)` | A low open stand that faces +Z, its foot's centre at 'at': a top board 'height' up, two side boards and a bottom shelf 8 cm up for the console. |
-| `consolePort(p)` | A toy top-loading console that faces +Z, its foot's centre at 'at': a 0.64 m shell with a slot on top holding a cartridge, a power and a reset key, a power lamp, and two controller ports in its face ('consolePort', in the console's frame), which a pad's cable plugs into. |
-| `deckConsole(base, at)` |  |
-| `gamePad(base, at, label)` |  |
+| `consolePort(p)` | Returns the local '[x, y, z]' front-panel port position for controller index 'p' (0 or 1) on 'deckConsole'. |
+| `deckConsole(base, at)` | Builds a +Z-facing top-loading game console with cartridge slot, power/reset keys, lamp, and two front controller ports. |
+| `gamePad(base, at, label)` | Builds a detail-only gamepad prop flat on the floor at 'at' with D-pad, face buttons, and Start/Select keys. |
 | `padCable(base, label, from, to, lie = 0.024, radius = 0.012, slack = 0.22)` | A pad's cable from 'from' (a console's port, leaving it toward +Z) to 'to' (the pad's cable end): it drops to lie 'lie' up (on the floor, or on a rug over it) a third of the way out and runs along it to the pad with 'slack' metres of lazy sideways bow, outward on the pad's own side, so two cables never cross. |
-| `televisionSet(base, players = 2)` |  |
+| `televisionSet(base, players = 2)` | Builds a complete living-room television ensemble (-Z-facing stand, TV, top-loading console, and cabled gamepads). |
 | `rug(base, at, half)` | A rug lying on the floor at 'at', 'half' its half-extents along X and Z: a border band round a field, 12 mm thick. |
 | `beanbag(base, label, at, yaw = 0, slot = 0)` | A beanbag at 'at' facing +Z turned by 'yaw' degrees: a slumped seat and a soft back rising behind it, a metre across. |
 | `lounge(base)` | A lounge before a television set that faces +Z: a rug from 0.65 m to 2.85 m before the stand and two beanbags on it facing the set, behind the pads. |
@@ -74,17 +74,17 @@ Every template, function and value the standard library declares, by source, wit
 | `filmArchPalette(film, centre, tints, pane = "#F4F8FF", glow = 60, step = 0.17)` | A film arch's palette: the pane, tinted 'pane', then a sheet a colour of 'tints', outermost first. |
 | `pendantGlowAt(at, drop)` |  |
 | `pendantGlowArea(glow = 0.17)` |  |
-| `glowSpotPower(luminance, area)` | The light a downward glowing face of 'luminance' nits and 'area' square metres gives as a spot opening to a hemisphere (angle 90deg), in lumens: such a spot's intensity is its power over 2 pi, and the face's own along its axis is its luminance times its area, so the two agree straight below it and the light reads as the face it stands at. |
-| `pendantLamp(base, at, drop, shade = 0.2, glow = 0.17)` |  |
+| `glowSpotPower(luminance, area)` | Converts a downward-facing luminous disc ('luminance' nits, 'area' m^2) into hemisphere spot lumens (rounded to integer). |
+| `pendantLamp(base, at, drop, shade = 0.2, glow = 0.17)` | Builds a ceiling-mounted pendant lamp (detail-only rose, cord, shade, and glowing diffuser disc) hanging 'drop' metres at 'at'. |
 | `bulbLuminance(power, radius)` | The luminance, in nits, of a frosted glass sphere 'radius' in radius that sends 'power' lumens out alike every way: its exitance over pi, power / (4 pi^2 radius^2), so the glass a bulb's light stands under shows the light it gives. |
 | `hangingBulb(id, drop = 0.7, radius = 0.06, power = 800, temperature = 2700K, glass = "#FFE2B8", cord = "#23262B")` | A bare bulb hung from a ceiling, the whole of prototype 'id' with its light: a dark cord from the creation's origin, the ceiling point (+Y up), down to a frosted glass sphere 'radius' in radius whose centre hangs 'drop' under it, and a point light of 'power' lumens at colour temperature 'temperature' just under the glass. |
-| `doorArchRadius(width, rise)` | A doorway where a walkway meets a balcony's edge (the kit's palette): two teal posts 'width' apart in X with brass caps and a brass inlay down each face, a lintel over the opening with a shallow arched soffit, and a brass threshold plate across the floor, all standing on y 0 and facing ±Z. |
-| `edgeDoorway(base, width = 1.6, height = 2.7, post = 0.22, lintel = 0.32, depth = 0.3, trim = 1)` |  |
-| `sizedDoorwayWidth(radius, admits, room = 1.4)` | A doorway only a small enough body passes: edgeDoorway's frame round an opening just large enough for a body whose collider is 'radius' metres round and 'tall' metres high at its full size, once it stands at 'admits' of that size or less, with 'room' to spare each way. |
+| `doorArchRadius(width, rise)` | Computes the circular arch radius for an opening of 'width' rising 'rise' at its centre. |
+| `edgeDoorway(base, width = 1.6, height = 2.7, post = 0.22, lintel = 0.32, depth = 0.3, trim = 1)` | Builds a solid ±Z-facing doorway ('width' x 'height' opening) with chamfered posts, brass inlays/threshold, and arched lintel. |
+| `sizedDoorwayWidth(radius, admits, room = 1.4)` | Computes clear opening width, clear height, post width, and lintel height for a scale-gated 'sizedDoorway'. |
 | `sizedDoorwayHeight(tall, admits, room = 1.4)` |  |
 | `sizedDoorwayPost(tall, admits)` |  |
 | `sizedDoorwayLintel(tall, admits)` |  |
-| `sizedDoorway(base, radius, tall, admits, room = 1.4, depth = 0.08)` |  |
+| `sizedDoorway(base, radius, tall, admits, room = 1.4, depth = 0.08)` | Builds a scaled 'edgeDoorway' whose opening admits bodies at or below 'admits' scale ('radius', 'tall', 'room' margin). |
 
 Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass`, `plinthGlow`, `plinthPalette`, `plinthTiltSin`, `plinthTiltCos`, `plinthFace`, `plinthConsole`, `plinthConsoleDepth`, `plinthConsoleHalf`, `plinthGlassHalf`, `plinthGlassDepth`, `consoleGlass`, `consoleLook`, `faceFontLine`, `plinthCapTop`, `plinthCapHalf`, `structureTeal`, `structureBrass`, `structurePalette`, `structureAcross`, `pierPlinthHeight`, `kitCream`, `kitOchre`, `kitTeal`, `kitTerracotta`, `kitBrass`, `kitGlass`, `kitShade`, `kitShadeDeep`, `kitHub`, `kitSoil`, `kitLeaf`, `kitLeafPale`, `kitLeafDeep`, `kitTimber`, `kitPalette`, `kitAlong`, `windowSillProud`, `balustradeBay`, `balustradeCap`, `cabinetBody`, `cabinetTrim`, `cabinetBezel`, `cabinetShelf`, `cabinetButton`, `cabinetButtonAlt`, `cabinetGlow`, `cabinetInk`, `cabinetNeon`, `cabinetMetal`, `cabinetGlassRot`, `cabinetPicture`, `cabinetPictureHalf`, `cabinetDeckRot`, `cabinetPanelMid`, `cabinetPanelHalf`, `cabinetMarkMargin`, `cabinetButtonLayout`, `setCase`, `setTrim`, `setDark`, `setStand`, `setConsole`, `setPad`, `setButton`, `setLamp`, `televisionPicture`, `televisionPictureHalf`, `padCableEnd`, `setStandHeight`, `setTelevisionAt`, `setConsoleAt`, `televisionSetPicture`, `setPads`, `loungeRug`, `loungeRugBorder`, `loungeBeanbag`, `loungeBeanbagAlt`, `latticeFrame`, `latticeBar`, `latticeRail`, `latticeKnot`, `ropeNet`, `pendantShade`, `pendantCord`, `pendantGlow`, `pendantShadeHeight`.
 
@@ -167,40 +167,40 @@ Values: `wearerHeadScale`, `wearerHeadAt`, `humanoidSuitCamera`, `humanoidSuitWo
 
 | Declaration | What it does |
 |---|---|
-| `boundsCentre(box)` | The centre and the half-extents of a box given its bounds '{ x0, x1, y0, y1, z0, z1 }', as a region's placement position and its 'halfExtents' spell it. |
-| `boundsHalf(box)` |  |
-| `boundsCut(box, hole)` | The plan of a box '{ id, x0, x1, z0, z1 }' with an opening '{ x0, x1, z0, z1 }' cut through it, as the boxes left round the opening: the full-width strips south and north of it and the pieces west and east of it between them, each keeping the box's other members and its id with a side's suffix. |
-| `boundsCutAll(boxes, holes)` |  |
-| `floorSlab(id, halfX, halfZ, at = [0, 0, 0], thickness = 0.2, material = { color: "#ADA69F", roughness: 0.85 }, shape = null)` | A floor on its own: the solid placement 'id' at 'at', whose creation (the prototype 'id') is one slab 'halfX' by 'halfZ' metres either way and 'thickness' deep, its top at the placement's height, in 'material'. |
-| `boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0)` | One box given its bounds in the creation's frame, which are world bounds for a creation standing at the origin with no yaw. |
-| `wallClear(a0, openings)` | One storey of wall from 'a0' to 'a1' along its run and 'y0' to 'y1' up it, as the pieces left round its openings, each '{ name, a0, a1, y0, y1 }': each opening '{ a0, a1, y0, y1 }' spans 'a0 .. |
-| `wallRun(name, from, to, y0, y1)` |  |
-| `wallPieces(a0, a1, y0, y1, openings)` |  |
-| `wallAlongX(label, x0, x1, y0, y1, z0, z1, openings, slot)` | That wall running along x between 'z0' and 'z1', from 'x0' to 'x1', its openings spanning 'a0 .. |
-| `wallAlongZ(label, x0, x1, y0, y1, z0, z1, openings, slot)` | The same wall running along z between 'x0' and 'x1', its openings spanning 'a0 .. |
-| `roomShell(x0, x1, z0, z1, height, wall, south = [], north = [], west = [], east = [], open = [], wallSlot = 0, roofSlot = 1)` | A room's shell, 'wall' thick round the inside 'x0 .. |
-| `barRing(label, ix, y0, y1, w, depth, slot)` | Three bars (left, right and top, as a viewer facing the canvas sees them) round a canvas of half-width 'ix' facing its creation's front (-Z), from 'y0' up to 'y1' and out by 'w', standing 'depth' proud of the wall; the floor closes the fourth side. |
-| `flatRing(label, ix, w, y0, y1, slot)` | Four bars lying flat round a square canvas of half-extent 'ix', 'w' wide, from height 'y0' to 'y1': north at -z, south at +z, east at -x and west at +x. |
+| `boundsCentre(box)` | Returns the '[x, y, z]' center of a bounding box '{ x0, x1, y0, y1, z0, z1 }'. |
+| `boundsHalf(box)` | Returns the '[halfX, halfY, halfZ]' half-extents of a bounding box '{ x0, x1, y0, y1, z0, z1 }'. |
+| `boundsCut(box, hole)` | Subtracts an opening rectangle 'hole' from a floor slab 'box', returning up to 4 surrounding boxes. |
+| `boundsCutAll(boxes, holes)` | Cuts all 'holes' out of all 'boxes' (useful for floors pierced by stairwells or shafts). |
+| `floorSlab(id, halfX, halfZ, at = [0, 0, 0], thickness = 0.2, material = { color: "#ADA69F", roughness: 0.85 }, shape = null)` | Places a solid floor slab whose top sits at 'at.y', spanning ±'halfX' by ±'halfZ' metres. |
+| `boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0)` | Emits a 'Box' SDF shape spanning 'x0..x1', 'y0..y1', 'z0..z1' with optional 'bevel' chamfer or edge 'rounding'. |
+| `wallClear(a0, openings)` | Collects segment start coordinates ('a0' plus each opening's 'a1') for 'wallPieces'. |
+| `wallRun(name, from, to, y0, y1)` | Emits a '[name, a0, a1, y0, y1]' wall piece record when span exceeds 1 mm. |
+| `wallPieces(a0, a1, y0, y1, openings)` | Splits a wall run 'a0..a1' × 'y0..y1' into piers, sills, and headers around sorted 'openings'. |
+| `wallAlongX(label, x0, x1, y0, y1, z0, z1, openings, slot)` | Builds a wall running along the X axis ('z0..z1') with rectangular openings punched out. |
+| `wallAlongZ(label, x0, x1, y0, y1, z0, z1, openings, slot)` | Builds a wall running along the Z axis ('x0..x1') with rectangular openings punched out. |
+| `roomShell(x0, x1, z0, z1, height, wall, south = [], north = [], west = [], east = [], open = [], wallSlot = 0, roofSlot = 1)` | Builds an enclosed rectangular room ('x0..x1', 'z0..z1', 'height') with optional open sides and wall openings. |
+| `barRing(label, ix, y0, y1, w, depth, slot)` | Emits a 3-sided trim frame (left, right, top) around a wall-mounted canvas facing -Z. |
+| `flatRing(label, ix, w, y0, y1, slot)` | Emits a 4-sided horizontal trim frame around a flat square opening of half-extent 'ix'. |
 
 ## camera.puck
 
 | Declaration | What it does |
 |---|---|
-| `lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, height = 900)` | A fixed camera row for a 'cameras' section: 'eye' looking at 'target', 'fov' radians wide, focused 'focusDistance' metres out and rendered 'width' by 'height' pixels. |
-| `overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 14, 18], targetOffset = [0, 1, 0], fov = pi / 3, focusDistance = 20, width = 1280, height = 900)` | An elevated overview camera over 'origin': the standard framing for a world with no local seat or session camera, which a world wires as 'views { defaultCamera: "overview" }' and places in 'cameras'. |
-| `ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [0, 0, 0], fov = 1.0, focusDistance = 6, response = null, clock = "World", width = 960, height = 540)` | A camera row that rides one thing in the world and frames another, as a camera operator does, for a 'cameras' section. |
-| `groupCamera(name, indices = null, yaw = 0, pitch = 0.9, aim = [0, 0.9, 0], fov = 0.9, margin = 0.5, nearest = 7, farthest = 40, widest = null, closeRate = 0.6, centre = true, smoothRate = 6, clock = "World", width = 1280, height = 720)` | A shared-screen camera row for a 'cameras' section: one view that holds every body of a group, for fighters on one screen. |
-| `cameraFeedPanel(id, camera, visible = null)` | A HUD panel, for a 'hud' section's 'panels', showing the camera 'camera' in the window's top-right corner beside the player's own view: a riding camera's shot of what it films, say. |
-| `cameraFeedFrame(id, camera)` |  |
-| `cameraPod(name = "camera-pod", size = 1)` | A camera pod's creation, the look of a camera a thing carries (a body's shoulder pod, a companion's crown): a dark rounded body with its lens on its forward (-Z) face, 10 cm across, 8 cm tall and 14 cm long at 'size' 1. |
-| `cameraOperatorResponse(frequency = 1.4, damping = 0.8)` | The 'camera-operator' response a 'ridingCamera' eases on: a filming hand's lag, slower than the chase camera's boom and a little under-damped, so the shot trails a turn and settles just past it. |
-| `cameraLayout(name, camera = name)` | A 'views' layout that shows one fixed camera of a 'cameras' section across the whole window, for inspecting a creation or framing a place from the same eye every time: 'name' is the layout's, 'camera' the camera's (the same by default). |
-| `cameraGridLayout(name, cameras, columns = 2)` | A 'views' layout that tiles cameras of a 'cameras' section 'columns' across, in reading order (left to right, then top to bottom), each tile an equal share of the view, for judging one subject from several sides at once; two columns of four cameras is the two-by-two quad. |
-| `wallFraming(distance = 5.4, pitch = -0.12, pivotOffset = [0, 1.8, 0], frequency = 1, damping = 1)` | A chase camera's framing of a body on a face it cannot stand on, for 'chaseCamera(wall:)': 'distance' metres of boom at 'pitch' radians of elevation (negative looks up from below the pivot) about 'pivotOffset' in the body's frame, and the response the blend eases on: 'frequency' hertz, 'damping' ratio (1 never overshoots). |
-| `focusFraming(left, right, distance = 1.9, pitch = 0.45, pivotOffset = [-0.2, 1.35, -0.3])` | A chase camera's framing of something a body holds before it to read (a screen on its arm, a map in its hands), for 'chaseCamera(focus:)': 'distance' metres of boom at 'pitch' radians of elevation about 'pivotOffset' in the body's frame (+X the body's right, as a creation's frame has it), whose x leans toward the body's left (negative); the same framing mirrored leans toward its right. |
-| `cameraResponse()` | The shared look feel and the 'camera-boom' response a chase rig eases on. |
-| `cameraFeel()` | The shared feel and the zoom the interactive boom answers. |
-| `chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0], cutawayCloseTarget = [0, 1.55, 0], eyePoint = [ 0, 1.75, 0.22 ], distance = 4.2, pitch = 0.3, fieldOfView = 0.96, minPitch = -0.5, maxPitch = 1.2, yawReference = "World", clearance = 0, fadeMaxRise = 0.35, cutawayMaxRise = 1.1, eyeRadius = 0.3, surfaceSkin = 0.1, closeTargetStart = 0.6, closeTargetFull = 0.2, fadeStart = 1.25, fadeEnd = 0.45, minimumBoom = 0.35, nearMargin = 0.05, retractionSkin = 0.05, obstructedTargetSkin = 1.1, hideRadius = 0.45, transitionSeconds = 0.5, autoFirstPerson = false, autoEntryDistance = 0.85, autoEntrySeconds = 0.2, autoExitDistance = 1.35, autoExitSeconds = 0.15, wall = null, focus = null, faceFrame = "Body", jump = "Keep")` | A seated body's chase camera. |
+| `lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, height = 900)` | Builds a fixed camera row looking from 'eye' toward 'target' with vertical FOV 'fov' (radians). |
+| `overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 14, 18], targetOffset = [0, 1, 0], fov = pi / 3, focusDistance = 20, width = 1280, height = 900)` | Builds an elevated overview camera centered on 'origin' for scenes with no local player camera. |
+| `ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [0, 0, 0], fov = 1.0, focusDistance = 6, response = null, clock = "World", width = 960, height = 540)` | Builds a tracking camera mounted on 'rides' and optionally aimed at 'frames' (supports 'dynamics' smoothing). |
+| `groupCamera(name, indices = null, yaw = 0, pitch = 0.9, aim = [0, 0.9, 0], fov = 0.9, margin = 0.5, nearest = 7, farthest = 40, widest = null, closeRate = 0.6, centre = true, smoothRate = 6, clock = "World", width = 1280, height = 720)` | Builds a shared-screen camera that automatically orbits and zooms to keep all 'indices' bodies inside the frame. |
+| `cameraFeedPanel(id, camera, visible = null)` | Builds a top-right picture-in-picture HUD panel displaying 'camera', optionally gated by 'visible'. |
+| `cameraFeedFrame(id, camera)` | Inner HUD panel template backing 'cameraFeedPanel'. |
+| `cameraPod(name = "camera-pod", size = 1)` | Defines a dark rounded camera-pod prototype (10×8×14 cm at 'size: 1') for physical in-world camera carriers. |
+| `cameraOperatorResponse(frequency = 1.4, damping = 0.8)` | Declares the 'camera-operator' smoothing dynamics used by 'ridingCamera'. |
+| `cameraLayout(name, camera = name)` | Declares a full-window view layout displaying a single fixed 'camera'. |
+| `cameraGridLayout(name, cameras, columns = 2)` | Declares a multi-pane grid view layout tiling 'cameras' across 'columns' columns. |
+| `wallFraming(distance = 5.4, pitch = -0.12, pivotOffset = [0, 1.8, 0], frequency = 1, damping = 1)` | Configures climb/wall camera pull-back framing and transition smoothing for 'chaseCamera(wall:)'. |
+| `focusFraming(left, right, distance = 1.9, pitch = 0.45, pivotOffset = [-0.2, 1.35, -0.3])` | Configures held-object reading framing ('chaseCamera(focus:)') leaning toward 'left' or 'right' hand holds. |
+| `cameraResponse()` | Declares shared stick/mouse/gyro sensitivity settings and the 'camera-boom' dynamics curve. |
+| `cameraFeel()` | Declares shared camera feel, zoom bounds ('cameraBoom'), portal warming lead, and layout transition envelope. |
+| `chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0], cutawayCloseTarget = [0, 1.55, 0], eyePoint = [ 0, 1.75, 0.22 ], distance = 4.2, pitch = 0.3, fieldOfView = 0.96, minPitch = -0.5, maxPitch = 1.2, yawReference = "World", clearance = 0, fadeMaxRise = 0.35, cutawayMaxRise = 1.1, eyeRadius = 0.3, surfaceSkin = 0.1, closeTargetStart = 0.6, closeTargetFull = 0.2, fadeStart = 1.25, fadeEnd = 0.45, minimumBoom = 0.35, nearMargin = 0.05, retractionSkin = 0.05, obstructedTargetSkin = 1.1, hideRadius = 0.45, transitionSeconds = 0.5, autoFirstPerson = false, autoEntryDistance = 0.85, autoEntrySeconds = 0.2, autoExitDistance = 1.35, autoExitSeconds = 0.15, wall = null, focus = null, faceFrame = "Body", jump = "Keep")` | Declares a seated third-person chase camera with 'Fade'/'Cutaway' room-clearance modes, optional wall/focus blends, and 'camera.clearance' command. |
 
 Values: `cameraBoom`.
 
@@ -231,8 +231,8 @@ Values: `chanceTableWood`, `chanceTableBrass`, `chanceBagCards`.
 
 | Declaration | What it does |
 |---|---|
-| `shotLevel(name, level, index)` | The name of the program at 'level' of the shot's construction: the control points' four at level 0, the shot itself at level 3. |
-| `cinematicShot(name, command, keys, hold = 1, move = 2, settle = 2, stiffness = 0.25, fieldOfView = 0.96, near = 0, ease = null)` |  |
+| `shotLevel(name, level, index)` | Returns the camera-program name at de Casteljau blend depth 'level' ('name' at final level 3). |
+| `cinematicShot(name, command, keys, hold = 1, move = 2, settle = 2, stiffness = 0.25, fieldOfView = 0.96, near = 0, ease = null)` | Declares a timeline-driven smooth cubic-Bezier camera framing and '<command>' / '<command>.stop' triggers. |
 
 ## citizen.puck
 
@@ -364,7 +364,7 @@ Values: `rosterLimit`.
 |---|---|
 | `companionDesign(population, interests = [], threatSeconds = 0.6s)` | The parts every companion in a world shares: its creation, its flight, the world events it senses, the world's interests and the console's guide commands. |
 | `companion(owner, position, attention = 4, lead = 3, ping = 6s, roster = false)` | One owner's companion. |
-| `companionUnlock(fact, owner, value = 1)` | What a companion has been given or has learned belongs to its owner, so it lives on the owner's identity as a fact: an identity travels with its player into every world it enters, and a world that declares the 'identity' lane (a keyed Int row of that name in 'state.world') loads its facts there, so a fact one world writes is read by the next. |
+| `companionUnlock(fact, owner, value = 1)` | Grants a persistent identity fact on the player's account (used for cross-world companion unlocks such as 'companionSight'). |
 | `companionSight(owner, attention = 4, reach = 8, fact = "companionSight")` | Sight: while its owner carries 'fact', the companion's curiosity reaches 'reach' metres from its owner's head instead of 'attention', so it notices and visits interests twice as far away. |
 | `companionGadgets()` | Gadgets a companion carries: a torch that lights its owner's way ('companionTorch'). |
 | `companionTorch(owner, carry = [0, -0.05, -0.1], ahead = 4)` | The torch: while 'companionTorch<owner>' reads 1 the companion carries the standard hand torch (flashlight.puck's 'flashlight-lit', so a world calling this expands flashlight.puck's 'flashlight') under its body at 'carry', in its own frame, and faces the point 'ahead' metres before its owner, so the beam falls on the ground its owner is about to cross. |
@@ -881,18 +881,18 @@ Values: `formTransitionColor`.
 
 | Declaration | What it does |
 |---|---|
-| `frameOf(position = [0, 0, 0], yaw = 0, scale = 1)` | A frame, and the frame that leaves every point where it is. |
+| `frameOf(position = [0, 0, 0], yaw = 0, scale = 1)` | Builds a '{ position, yaw, scale }' frame (and default identity frame). |
 | `frameTurn(frame)` | The frame's turn, as a rotation 'rotatePoint' and 'compose' read. |
-| `frameAt(frame, p)` | A point of the group, in the world: scaled, turned and moved as the group's root is. |
-| `frameLength(frame, metres)` | A length of the group (a radius, a half extent, a text's height), in world metres. |
-| `frameYaw(frame, yaw)` | A heading of the group, in the world, in degrees. |
-| `frameRotation(frame, rotation)` | A rotation of the group, in the world: the frame's turn followed by the rotation. |
-| `frameCorners(frame, box)` | The world box about a box of the group: the eight corners carried into the world and bounded. |
-| `frameBounded(corners)` |  |
-| `frameBox(frame, box)` |  |
-| `frameAxes(frame)` | The world directions of the group's x and z axes, unit length: a rule reads a body's point in the group through them, 'frameLocal', its expressions folding to constants. |
-| `frameLocal(frame, p)` | A world point 'p', as the group reads it: the inverse of 'frameAt'. |
-| `frameRoot(id, frame, prototype = "place", spatial = [], detailEffect = null)` | The root placement a frame stands its group under: the frame's position, yaw and scale on one row, which every row of the group names as its 'parent'. |
+| `frameAt(frame, p)` | Converts a local point 'p' inside 'frame' to world coordinates. |
+| `frameLength(frame, metres)` | Scales a local length in metres by 'frame.scale'. |
+| `frameYaw(frame, yaw)` | Adds 'frame.yaw' to a local heading in degrees. |
+| `frameRotation(frame, rotation)` | Composes 'frame''s rotation with a local quaternion 'rotation'. |
+| `frameCorners(frame, box)` | Returns the eight world-space corner points of a local '{ x0, x1, y0, y1, z0, z1 }' box in 'frame'. |
+| `frameBounded(corners)` | Computes an axis-aligned '{ x0, x1, y0, y1, z0, z1 }' box enclosing 'corners'. |
+| `frameBox(frame, box)` | Returns the axis-aligned world bounding box enclosing local 'box' transformed by 'frame'. |
+| `frameAxes(frame)` | Returns the unit-length world X and Z basis vectors of 'frame' (used by 'frameLocal' in rules). |
+| `frameLocal(frame, p)` | Converts a world point 'p' back into local coordinates of 'frame' (inverse of 'frameAt'). |
+| `frameRoot(id, frame, prototype = "place", spatial = [], detailEffect = null)` | Creates a root placement at 'frame''s position, yaw, and scale so child rows inherit its transform. |
 
 Values: `frameIdentity`.
 
@@ -900,7 +900,7 @@ Values: `frameIdentity`.
 
 | Declaration | What it does |
 |---|---|
-| `freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "free-camera", rig = "free-camera", flySpeed = 8, runMultiplier = 4, fieldOfView = 1.1, placementPrefix = "camera-seat")` |  |
+| `freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "free-camera", rig = "free-camera", flySpeed = 8, runMultiplier = 4, fieldOfView = 1.1, placementPrefix = "camera-seat")` | Declares free-camera seat modes, flying kit, first-person rig, and camera lens-bead prototype. |
 
 Values: `freeCameraBodies`.
 
@@ -2263,7 +2263,7 @@ Values: `interAscii`, `interSigns`.
 
 | Declaration | What it does |
 |---|---|
-| `swimHold(idleDrift = 0.8, equilibriumOffset = 1.2, settleRate = 2, riseSpeed = 2.5, sinkSpeed = 2.5, thrust = 1, speed = null)` | A swimming body's hold: the world's water at its cell, taken wherever a medium lattice (a 'field' row carrying 'medium {}') has water there and never in a world with none, so it leads a list ahead of the ground and the fall. |
+| `swimHold(idleDrift = 0.8, equilibriumOffset = 1.2, settleRate = 2, riseSpeed = 2.5, sinkSpeed = 2.5, thrust = 1, speed = null)` | Builds a medium-buoyancy swimming hold for water volumes ('field' rows carrying 'medium {}'). |
 | `pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, rollingResistance = 0.002, strike = null)` | A rigid piece (a stone, a token, a chess piece): it falls under gravity and settles where it is let go, and stays. |
 | `flyingStrike(name, speed = 4)` | A piece's strike while it flies ('pieceKit''s 'strike'): moving faster than 'speed' metres a second, it meets bodies as the strike 'name', its thrower the striker, which a world's rules read ('forEach: strikes()') and the fighting kit wounds with as a blow (../fighting/fighting.puck's 'fightingBlow'). |
 | `stillLook(name, source, scale = 1)` | A look that plays no motion: 'source' (a creation) shown at 'scale', under 'name'. |
@@ -2365,7 +2365,7 @@ Values: `barkUpright`.
 
 | Declaration | What it does |
 |---|---|
-| `lookTuning(tunables)` | The standard look tool: a seat presses Tune (O, on every resting page) and steps through the values a world offers for tuning, nudging each live with the arrow keys, until it presses Tune again. |
+| `lookTuning(tunables)` | Live look-tuning overlay ('lookTuning'): toggles with 'O' to cycle exposed numeric world slots ('Left'/'Right') and adjust values ('Up'/'Down') on the fly via undoable 'editState' writes. |
 
 ## machines.puck
 
@@ -2391,7 +2391,7 @@ Values: `mapPaint`, `mapDots`.
 
 | Declaration | What it does |
 |---|---|
-| `marketStalls(stalls, clock, stock = 5, purse = 20, restockHour = 7, buyerBody = 0, buyerSeat = 1)` | A market: stalls that sell their stock to a player for coins and restock each morning. |
+| `marketStalls(stalls, clock, stock = 5, purse = 20, restockHour = 7, buyerBody = 0, buyerSeat = 1)` | Shopkeeper market stalls library ('marketStalls'): atomic state-rule purchases (coins for goods) when pressing 'interact' on a stall's 2x2 m pad, plus daily restocking at 'restockHour' of the supplied 'clock' ('dayCycle'). |
 
 ## marks.puck
 
@@ -2411,7 +2411,7 @@ Values: `mapPaint`, `mapDots`.
 | `menuScreenPaints(parent, half, kinds, key = "0", look = menuLook)` | The screen's interface, as the paints of the palette slot its screen wears. |
 | `menuCompanionTop(i)` | The top of the companions page's i-th line, as a fraction of the screen's half height. |
 | `menuScreenText(parent, half, box, template, ink, em, align, markup, wrap = false)` | A text in the rectangle 'box' [x0, x1, y0, y1] of the screen, in fractions of its half extents: 'em' a fraction of its half height, 'markup' reading the text's colour tags, 'wrap' breaking lines at the rectangle's width. |
-| `menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 1s, openSources = [ "gamepad.start" "keyboard.escape" ], startSources = ["gamepad.start"], stepUpSources = [ "gamepad.dpadUp" ], stepDownSources = ["gamepad.dpadDown"], pageNextSources = ["gamepad.dpadRight"], pagePreviousSources = [ "gamepad.dpadLeft" ], pickSources = ["gamepad.buttonSouth"], backSources = ["gamepad.buttonEast"], look = menuLook)` | The menu of every player's body: its state, rules and controls. |
+| `menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 1s, openSources = [ "gamepad.start" "keyboard.escape" ], startSources = ["gamepad.start"], stepUpSources = [ "gamepad.dpadUp" ], stepDownSources = ["gamepad.dpadDown"], pageNextSources = ["gamepad.dpadRight"], pagePreviousSources = [ "gamepad.dpadLeft" ], pickSources = ["gamepad.buttonSouth"], backSources = ["gamepad.buttonEast"], look = menuLook)` | Declares menu state, rules, forearm commands, and binding overlays for all player bodies. |
 
 Values: `menuGlass`, `menuLook`, `menuPages`.
 
@@ -2441,8 +2441,8 @@ Values: `menuGlass`, `menuLook`, `menuPages`.
 
 | Declaration | What it does |
 |---|---|
-| `walkMotion()` | A walker faces where its intent asks, unless a rule turns it to face a point: while 'faceAt' reads 1 it faces the world point ('faceAtX', 'faceAtZ') whatever it is pushed toward, so it can sidestep and backpedal about that point (a lock-on's target, lockon.puck; a speaker it is talking to). |
-| `easedTimedMove(duration, right = 0, forward = 0, yawDegrees = 0)` | A kit action can use this in an effects list to ease the travel and turn in and out. |
+| `walkMotion()` | Declares 'faceAt' body counters and the shared '"walk"' 'bodyMotionProgram'. |
+| `easedTimedMove(duration, right = 0, forward = 0, yawDegrees = 0)` | Builds a smoothstep-eased 'timedMove' action effect (offsets and yaw over 'duration' seconds). |
 
 ## occlusion.puck
 
@@ -2452,14 +2452,14 @@ Values: `bodyOcclusion`, `propOcclusion`.
 
 | Declaration | What it does |
 |---|---|
-| `overheadSeat(rig = "overhead-camera", kit = "overhead-focus", look = "overhead-focus", distance = 30, nearest = 10, farthest = 70, zoomStep = 3, pitch = 0.95, minPitch = 0.5, maxPitch = 1.45, fieldOfView = 0.6, panSpeed = 16, runMultiplier = 2.5)` |  |
-| `overheadControls(actions = [])` | The overhead seat's controls, a binding overlay row: the resting page of the default group. |
+| `overheadSeat(rig = "overhead-camera", kit = "overhead-focus", look = "overhead-focus", distance = 30, nearest = 10, farthest = 70, zoomStep = 3, pitch = 0.95, minPitch = 0.5, maxPitch = 1.45, fieldOfView = 0.6, panSpeed = 16, runMultiplier = 2.5)` | Declares an invisible focus body, orbit/zoom overhead camera rig, and default 'play' view layout. |
+| `overheadControls(actions = [])` | Builds the 'overhead' binding overlay (camera-relative pan, middle-mouse/stick orbit, wheel zoom) plus game 'actions'. |
 
 ## pad-kit.puck
 
 | Declaration | What it does |
 |---|---|
-| `playWheel(rings = standardRings, holdPages = ["wheel-pad"])` | The play wheel as a 'wheels' row: held open on its hold page (the standard's LB page) and drawn with 'rings'. |
+| `playWheel(rings = standardRings, holdPages = ["wheel-pad"])` | Creates the primary radial play wheel binding holding 'rings' open on 'holdPages' (LB by default). |
 
 Values: `padUp`, `padRight`, `padDown`, `padLeft`, `padLeftShoulder`, `padLeftStick`, `padNorth`, `padWest`, `padSouth`, `padEast`, `padRightShoulder`, `padRightStick`, `padModifiers`, `neverRead`, `barSlots`, `actEntries`, `actRing`, `standardRings`.
 
@@ -2584,7 +2584,7 @@ Values: `weylRatios`.
 
 | Declaration | What it does |
 |---|---|
-| `playerRow(name, kind, ease = null, visibility = null)` | The row 'name' of cells of 'kind' ("Fixed", "Text" or "Bool"), keyed by body, easing on the response row 'ease' ('dynamics') when it names one and readable by 'visibility' (a row visibility, null for every reader). |
+| `playerRow(name, kind, ease = null, visibility = null)` | Declares a per-player state table of 'kind' ("Fixed", "Text", or "Bool"), optional dynamics easing, and visibility. |
 
 ## player/actions.puck
 
@@ -2643,7 +2643,7 @@ Values: `playerSplits`.
 |---|---|
 | `portalTitleStyle(em = 0.26, board = portalTitleBoardRow, ink = portalTitleInkRow)` |  |
 | `portalTitleOf(look)` |  |
-| `portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, title = portalTitleStyle())` | A freestanding look: posts and a lintel 'post' metres thick round the canvas in one palette row, standing as far behind the glass as before it, a plaque on a post at the right, and titles lettered in 'title'. |
+| `portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, title = portalTitleStyle())` | Standard freestanding frame style: posts and lintel of thickness 'post' in one colour, with a post plaque and lintel title. |
 | `portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = portalFallbackSelf, starts = false)` | A library entry: the destination 'destination' names, opening the world document 'document' (named from the root document's directory) and setting a traveller down out of the face 'arrival' there, with what a panel shows of it. |
 | `portalOrigin(otherwise = null, title = "THE WAY BACK", note = "Walking in steps you back out of the door you came through.")` | The way back: an entry leading each traveller out of the door it last came through, in the world it left (the engine's '$origin', the way back a traveller carries from world to world). |
 | `portalReturns(entry)` | Whether an entry is the way back ('portalOrigin'). |
@@ -2654,7 +2654,7 @@ Values: `playerSplits`.
 | `portalRingInset(look, k)` | The rings' widths out to ring 'k', and the frame's whole reach past the canvas. |
 | `portalOuter(look)` |  |
 | `portalRing(label, inset, ring, slot)` | One ring round the canvas, 'width' wide from 'inset' past it: two posts from the canvas's foot and a lintel over them, reaching 'front' before the glass's plane (toward the creation's front, -Z) and 'back' behind it. |
-| `portalCreation(label, look, plaque = null, title = null)` | A portal's creation, named 'label': face 0, the canvas's rim, names the glass, which shows through the opening carved out of it and stands 'look.proud' before the creation's plane; then the look's rings, and the plaque, lettered with 'plaque' when it is not null, and the board over its lintel lettered with 'title' when that is not null. |
+| `portalCreation(label, look, plaque = null, title = null)` | Builds the portal creation with the subtracted glass opening, frame rings, optional plaque, and lintel title. |
 | `portalSlots(look)` | The palette slots of a portal creation's rows past its rings. |
 | `portalOuterRing(look)` | The frame's outer ring, and the height of its head (the top of the outer lintel) over the creation's foot. |
 | `portalHead(look)` |  |
@@ -2665,12 +2665,12 @@ Values: `playerSplits`.
 | `portalRun(text, at, em, depth, look, width, anchor)` |  |
 | `portalFrame(color, roughness = 0.45, specular = 0.2, post = 0.08, label = "frame")` | The frame a destination world stands a traveller's way back in: a freestanding portal of the look 'portalStanding' gives, named 'label', with no plaque. |
 | `portalDoor(destination, counterpart, open = null, gate = null, otherwise = null)` | A portal's door, leading to 'destination' and stepping a traveller out of 'counterpart' there, open while 'open' holds (a state condition, or null for always) and passing whom 'gate' admits (or null for everyone). |
-| `portalFace(destination, counterpart, fallback, routes = null, open = null, gate = null, otherwise = null, farBelow = null)` | The glass face a portal wears: a door onto 'destination' and a window showing what lies past it, rippling with every body that touches or passes through; the way back's window is the mirror. |
+| `portalFace(destination, counterpart, fallback, routes = null, open = null, gate = null, otherwise = null, farBelow = null)` | Configures the live window/mirror and doorway crossing behaviour on the portal's '"glass"' face. |
 | `portalRoutes(portal)` | The routes a portal's face reads: its library, chosen by its panel's 'panelChoice' cell, or by its own 'portalRoute-<id>' slot for a portal with no panel; a cell naming no entry takes the mirror. |
 | `portalRouteEntry(entry)` | One library entry as a route: where its door leads and the face a traveller steps out of there, and the colour its window shows when it has nothing to draw. |
 | `portalOtherwiseOf(portal)` | Where the way back in a portal's library sends a traveller with none: its 'otherwise', or null. |
 | `portalState(portals)` | The route cell of every portal of 'portals' with no panel, for a world's 'state.world': one Int slot a portal, 'portalRoute-<id>', holding the entry it starts on, so every set of portals a world places declares its own. |
-| `portalsPlaced(portals, library = portalLibraryOf(portals))` | A world's portals whole: the creations, placements and route cells of 'portals', and the 'references' and 'destinations' of the 'library' they lead into (by default the entries the portals themselves name). |
+| `portalsPlaced(portals, library = portalLibraryOf(portals))` | Expands a world's portals as a complete set: prototypes, placements, state cells, references, and destinations. |
 | `portalLibraryOf(portals)` | Every entry 'portals' may lead to, once each, in the portals' order. |
 | `portalReferences(library)` | A library's 'references' and 'destinations' rows: an entry's 'document' opened as the destination its 'destination' names, persisted and global, so every portal routed to it opens the one world. |
 | `portalDestinations(library)` |  |
@@ -2728,10 +2728,10 @@ Values: `rainWet`, `rainfallRunoffUnits`, `rainBeads`.
 
 | Declaration | What it does |
 |---|---|
-| `reach(id, box, capacity = reachCapacity, parent = null)` | The reach 'id' over a box given its bounds in the frame of 'parent' (a placement id, or null for the world's own): a reach under a group stands, turns and scales with the group's root as its region does. |
-| `pressing()` | Whether the body a reach's sweep binds presses the context button; a body no player holds reads no channel. |
-| `reachedFrom(at, px, py, pz, r, h)` | Whether a point (px, py, pz) stands within 'r' of the world point 'at' on the ground plane and within 'h' of it up or down: the round reach of a thing a body walks up to and uses in place (a terminal, a speaker), which its rules read at one radius to enter and a wider one to leave. |
-| `reachedAt(x, y, z, px, py, pz, r, h)` |  |
+| `reach(id, box, capacity = reachCapacity, parent = null)` | Places an invisible interaction trigger region covering 'box', optionally parented to 'parent'. |
+| `pressing()` | Returns true when the body currently bound to 'each' presses the 'interact' context action. |
+| `reachedFrom(at, px, py, pz, r, h)` | Returns true when '(px, py, pz)' is within horizontal radius 'r' and vertical tolerance 'h' of point 'at'. |
+| `reachedAt(x, y, z, px, py, pz, r, h)` | Returns true when '(px, py, pz)' is within horizontal radius 'r' and vertical tolerance 'h' of '(x, y, z)'. |
 
 Values: `reachCapacity`.
 
@@ -2739,8 +2739,8 @@ Values: `reachCapacity`.
 
 | Declaration | What it does |
 |---|---|
-| `fallDepths(name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4)` | The depths under a world as a place: a region 'reach' metres out each way from 'centre' ([x, z]) and 'depth' deep, its top 'floor' metres up. |
-| `fallRecovery(spawn, name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4)` | A body that falls out of the world stands at the spawn point 'spawn' again: the depths ('fallDepths', under the same name and extent) and the rule that poses every body standing in them. |
+| `fallDepths(name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4)` | Creates an invisible trigger volume below 'floor' to catch out-of-bounds bodies ('capacity' limits concurrent catches). |
+| `fallRecovery(spawn, name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4)` | Respawns any body that falls below 'floor' back at 'spawn' (combines 'fallDepths' with a recovery rule). |
 
 ## rhythm.puck
 
@@ -2778,7 +2778,7 @@ Values: `travelCurves`, `stridePaces`, `gaitCurves`, `mantleCurves`, `turnAround
 
 | Declaration | What it does |
 |---|---|
-| `spawnAt(spawn)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): pose at a spawn point or at a point turned 'yaw' degrees, stand still (looking at a point, or turned onto a heading), travel to a point at a pace, fly to one, press an action, and run a console line, such as a tap of a channel. |
+| `spawnAt(spawn)` | Route step builders for benchmark scripts ('spawnAt', 'poseAt', 'stand', 'face', 'goTo', 'crossing', 'fly', 'press', 'tap', 'panTo', 'wheel'). |
 | `poseAt(point, yaw)` |  |
 | `stand(seconds, lookAt = null)` |  |
 | `face(heading, seconds)` |  |
@@ -2808,9 +2808,9 @@ Values: `travelCurves`, `stridePaces`, `gaitCurves`, `mantleCurves`, `turnAround
 
 | Declaration | What it does |
 |---|---|
-| `sealedInboxes(name, count, audience, fields, empty = 0)` | One seat's inbox at each of 'count' tables, a family whose member 't' is the inbox at table t: its readers are whoever the audience row '<audience><t>' names (a keyed Text row, as a chair writes the principal who holds it), so the seat's player changes with who sits there. |
-| `sealedInbox(name, seats, fields, empty = 0, texts = [])` |  |
-| `receiveSealed(inbox, field = "bid", empty = 0)` | The game's rule chooses when an offer is valid and where it goes. |
+| `sealedInboxes(name, count, audience, fields, empty = 0)` | Declares a family of private per-table inboxes whose readers follow '<audience><t>' for table index 't'. |
+| `sealedInbox(name, seats, fields, empty = 0, texts = [])` | Declares 'seats' private per-seat Int tables ('<name><s>') plus optional Text tables ('<name>Text<s>'). |
+| `receiveSealed(inbox, field = "bid", empty = 0)` | Clears a sealed inbox field and increments its 'taken' counter in one firing (also used to acknowledge refused input). |
 | `collectSealed(inbox, destination, key, field = "bid", empty = 0)` |  |
 
 ## seat-programs.puck
@@ -2887,10 +2887,10 @@ Values: `rainbowFilm`.
 
 | Declaration | What it does |
 |---|---|
-| `sideOnPlane(plane = 0)` | The lane's plane as a form's motion plane: every point whose depth is 'plane', the world Z the lane stands at (the camera's 'plane'). |
-| `sideOnInputs()` | The channels a side-on seat adds to the standard's (../inputs.puck): 'up' and 'down', held, which a world's rules and actions read beside 'jump' and 'interact' (a look up, a drop through a platform, a door). |
-| `sideOnCamera(rig = "side-on-camera", distance = 14, height = 1.6, fieldOfView = 0.8, lead = 2.4, leadSpeed = 6, bounds = null, plane = 0, frequency = 5, damping = 1, rise = 2.6, riseDamping = 1, rateHz = 60)` | The side-on camera: the seat's rig, a fixed view (it reaches no orbit op, so no look input turns it) that frames a focus the rules keep for each player. |
-| `sideOnControls(actions = [])` | The side-on seat's controls, a binding overlay row: the resting page of the default group. |
+| `sideOnPlane(plane = 0)` | Constrains a form's motion ('motion: { plane: sideOnPlane() }') to world Z = 'plane'. |
+| `sideOnInputs()` | Declares 'up' and 'down' binary input channels used by side-on games and platformers. |
+| `sideOnCamera(rig = "side-on-camera", distance = 14, height = 1.6, fieldOfView = 0.8, lead = 2.4, leadSpeed = 6, bounds = null, plane = 0, frequency = 5, damping = 1, rise = 2.6, riseDamping = 1, rateHz = 60)` | Declares a bounded, smooth look-ahead side-scrolling camera rig looking square onto the X-Y lane at Z = 'plane'. |
+| `sideOnControls(actions = [])` | Builds the 'side-on' binding overlay (left/right movement, 'up'/'down', jump/glide, and 'interact') plus custom 'actions'. |
 
 ## size-field.puck
 
@@ -3060,7 +3060,7 @@ Values: `roundDegree`, `roundGolden`, `roundCraterReach`, `roundFlank`, `terrain
 | `timeTarget(name, at, resist = 0, slowdown = null, duration = null, cooldown = null, reach = null)` | A target: a timer the fields slow, standing at 'at' (world coordinates), with what it tunes for a field cast at it. |
 | `timeLocal(t)` | A target's local time now, in local seconds: 't' a key expression ('$each' in a rule sweeping the targets) or a target's name. |
 | `timeInside(tx, ty, tz, reach, x, y, z)` | Whether the point (x, y, z) stands within 'reach' of the target at (tx, ty, tz). |
-| `timeFieldControls()` | The cast's input: the 'timeField' channel, pressed through the console ('body.press timeField'), since the standard binds none. |
+| `timeFieldControls()` | Declares the 'timeField' binary channel; add '"timeField"' to your world's 'inputModes' families where casting is allowed. |
 | `timeFields(players, targets = [], field = timeFieldStandard, fields = timeFieldsStanding)` | The fields any of a world's 'players' (how many bodies its players hold at once) cast over 'targets' (timeTarget records), with the field's quantities 'field': at most 'fields' stand at once, each player's one at a time, so what a field costs follows the fields that may stand, never the players who may cast one. |
 | `timeShellPalette(film = timeFilm, glow = 40)` | The shell's palette: a glass film over a pale, faintly lit pane. |
 | `timeFieldShells(field = timeFieldStandard, fields = timeFieldsStanding)` | Each of the 'fields' fields drawn (timeFields' own 'fields'): a glass sphere the field's radius round its centre, shifted there from the field's rows, so it stands where it was cast while the field stands and waits under the world while none does. |
@@ -3071,8 +3071,8 @@ Values: `timeFieldStandard`, `timeFieldPark`, `timeFieldsStanding`, `timeFilm`.
 
 | Declaration | What it does |
 |---|---|
-| `lapsingFlag(name, keys = [], gatesDrive = false, visibility = null)` | A flag per body that lapses by itself. |
-| `repeatingTimer(name, period, cue = null)` | A clock that strikes every 'period', the first time on the world's first tick. |
+| `lapsingFlag(name, keys = [], gatesDrive = false, visibility = null)` | Declares a self-expiring per-body flag ('<name>On[b]' and deadline '<name>Until[b]'). |
+| `repeatingTimer(name, period, cue = null)` | Declares a clock that fires every 'period', starting on the world's first tick ('<name>Strikes' and '<name>At'). |
 
 ## tones.puck
 
@@ -3115,11 +3115,11 @@ Values: `vehicleWalker`, `vehicleSteering`, `vehicleRouteSteering`, `vehicleGrip
 
 | Declaration | What it does |
 |---|---|
-| `visitorBodies(seats, players)` | The bodies a world's visitors take, in the order they take them: the ones after its 'seats' local seats (0 to seats - 1, where the engine seats them), up to its 'players' bodies. |
-| `screenControls(names)` | The subjects a world's visitors need Control over to engage the screens named 'names' (a terminal's full view, a machine's pad). |
-| `sessionAdmissionRow(domain = "*", observeBudget = 64, disclosure = Replica)` | The row that admits sessions: a neighbour's window or a watcher that observes the whole world, at the replica tier unless the caller narrows it, and drives nothing. |
-| `visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = [])` |  |
-| `visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = [])` |  |
+| `visitorBodies(seats, players)` | Returns the body slot range reserved for visiting players after 'seats' local seats up to 'players' total bodies. |
+| `screenControls(names)` | Maps screen names to 'screen:<name>' control subjects for visitor admission grants. |
+| `sessionAdmissionRow(domain = "*", observeBudget = 64, disclosure = Replica)` | Builds a read-only 'Session' admission row granting whole-world 'Observe' (Replica disclosure by default). |
+| `visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = [])` | Builds a 'Visitor' admission row granting exclusive 'Drive', 'Observe', and optional 'Control' or custom grants. |
+| `visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = [])` | Declares an 'admission' section with one visitor row from 'visitorAdmissionRow'. |
 
 ## walker.puck
 

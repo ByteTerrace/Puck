@@ -1,5 +1,5 @@
-// The size hold: the body register every size field (size-field.puck) reads, so an escape hatch can hold a body clear of
-// them. 2 while a source holds the body, 1 once it lets go (kept until the body stands outside every zone), 0 free.
+// Size-field escape register (`sizeHold`): allows noclip or debug overrides to bypass `size-field` scaling temporarily.
+// Values: 2 = held at passSize everywhere, 1 = keep passSize inside zones until leaving all zones, 0 = normal field scaling.
 state {
   body [
     {

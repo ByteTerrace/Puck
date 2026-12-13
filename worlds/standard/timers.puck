@@ -1,26 +1,16 @@
-// Timers: state that runs out or comes round on its own, with no rule judged while it waits. A module library: it hands
-// its importers templates and emits no document.
+// Timers: self-expiring per-body flags and repeating interval clocks (library module; emits no world rows on its own).
 //
 //   import "../standard/timers"
-//   lapsingFlag(name: "stun", gatesDrive: true)                      // a hold a rule starts per body
-//   repeatingTimer(name: "bell", period: 8s, cue: "lab.bell")         // a clock that strikes every eight seconds
+//   lapsingFlag(name: "stun", gatesDrive: true)              // per-body hold flag that blocks movement/actions while active
+//   repeatingTimer(name: "bell", period: 8s, cue: "lab.bell") // repeating clock emitting an optional audio/script cue
 //
-// Each waits on a deadline its gate reads against `$tick` (`$tick >= <name>Until[$each]`), which the rule engine judges
-// only when the deadline comes due: a sweep wakes the one binding whose deadline it is, so a thousand idle flags cost
-// nothing a tick (docs/reference/state/analysis.md).
+// Wait gates compare `$tick` against a scheduled deadline, which wakes via the rule engine's due-list scheduler so
+// idle timers cost zero per-tick work (see docs/reference/state/analysis.md).
 
-// A flag per body that lapses by itself. `<name>On[b]` reads 1 from when a rule starts it until its time is up, and
-// `<name>Until[b]` holds the tick it lapses at. A body's cells are written when a rule first starts its flag
-// (player-rows.puck), so a flag per body needs no list of bodies; `keys` names the bodies whose cells exist from the
-// start, for a rule or a test that reads one of them by a literal key. A rule starts the flag for body `b` with
-//
-//   <name>On[b] = 1
-//   schedule <name>Until[b] in 2s
-//
-// and `<name>-lapse` writes it back to 0 on that tick; starting it again before then moves the deadline. With
-// `gatesDrive: true` the flag is a drive hold: while a body's cell (keyed by its index) reads 1, the body's drive and
-// action intents are refused, so a rule can stun a body, freeze it for a cutscene or lock it out for a while.
-// `visibility` is both rows' row visibility (who may read them), or null for every reader.
+// Declares a self-expiring per-body flag (`<name>On[b]` and deadline `<name>Until[b]`).
+// A rule activates it for body `b` with `<name>On[b] = 1` and `schedule <name>Until[b] in 2s`. Cells are created on
+// first write unless pre-seeded in `keys`; `gatesDrive: true` blocks body movement/action input while the flag is 1,
+// and `visibility` sets who can read both state tables (null = everyone).
 template lapsingFlag(name, keys = [], gatesDrive = false, visibility = null) {
   state {
     world {
@@ -42,9 +32,8 @@ template lapsingFlag(name, keys = [], gatesDrive = false, visibility = null) {
   }
 }
 
-// A clock that strikes every `period`, the first time on the world's first tick. `<name>Strikes` counts its strikes
-// and `<name>At` holds the tick of the next; each strike emits the cue `cue` when one is named, so a speaker that plays
-// it sounds on the strike. A rule that acts on each strike reads `<name>At` as its own deadline, or the count.
+// Declares a clock that fires every `period`, starting on the world's first tick (`<name>Strikes` and `<name>At`).
+// Emits `cue` on each strike when provided; rules can trigger on `<name>At` or read `<name>Strikes`.
 template repeatingTimer(name, period, cue = null) {
   state {
     world {

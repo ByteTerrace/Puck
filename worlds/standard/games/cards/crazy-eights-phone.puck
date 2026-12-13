@@ -1,23 +1,15 @@
-// Crazy Eights on a phone: the standard game (crazy-eights.puck) as an interface surface (the world's `interface`
-// section) laid out portrait for the Pixel line, the phone presentation beside the game's station
-// (crazy-eights-station.puck). It reads the table only as its seat may (the seat's own hand face up, a back for each
-// card of the other hands until they are shown, the discard pile, the stock's count), wears the station's look and the
-// deck's faces, and acts only through the seat's inbox, so a tap plays exactly what a chair's pick plays. A module
-// library: a table world (../table-world.puck) expands it beside the game.
+// Portrait phone UI (`crazyEightsPhone`) for Crazy Eights (`crazy-eights.puck`), rendered as an `interface` surface.
+// Reads only what the target seat is permitted to see (its own hand, face-down counts for opponents, discard/stock piles)
+// and submits moves through the seat's inbox so actions match in-world station tables.
 //
+// Usage:
 //   import "../standard/games/cards/crazy-eights-phone"
 //   crazyEightsPhone(seat: 1)
-//
-// The surface `phone` is a column that fills the screen: the title and the seat's score, the other three seats with
-// their card counts and a fan of their cards, then the play area centred in the room left over (the stock, where a tap
-// draws or passes once nothing is left to draw, beside the discard pile's top card, and the suit to follow), the seat's
-// hand spread across the width (a tap plays the card), a suit picker while an eight the seat played waits for its
-// suit, and the actions. A screen reader reads each card by name, from the deck's spoken names.
 import "../../game-station"
 import "crazy-eights"
 import "faces"
 
-// The phone's design width in CSS pixels: the Pixel line's portrait viewport (docs/decisions/play.md, Tabletop).
+// Design viewport width in CSS pixels for portrait phone layout.
 let crazyEightsPhoneWidth = 412
 // The creation a card's back draws.
 let crazyEightsPhoneBack = "card-back"

@@ -1,38 +1,6 @@
-// Card tables: what every card game shares beyond the deck (deck.puck), as rows a game names after itself and rules it
-// expands with its own hooks. A module library over the deck and the standard's sealed inboxes (../../sealed.puck):
-// klondike.puck, freecell.puck, hearts.puck and crazy-eights.puck are each this library's rows and rules plus their own
-// rules of play.
-//
-// A game is named by a record (`game`): `rows`, the prefix of its rows (`crazyEights`), and `rules`, the prefix of its
-// rules (`crazy-eights`), and for a game over more or fewer than the deck's 52 cards `cards`, how many its tables hold,
-// and `deck`, the table row whose keys 0 to `cards` - 1 its public piles hold (`cardDeck` by default; a game that hides
-// a card gives each table a deck of its own, 52 cards, as below). Every row is `<game><Name>`, one cell a table keyed 0, 1, ... and swept by
-// `forEach: <game>Table`, so one set of rules plays every table and a change at one table wakes that table's bindings
-// alone. A table:
-//
-// - plays while `<game>Table` is 1 and keeps everything while it is 0 (a station showing another game writes it);
-// - keeps the shared fields (`cardTableFields`): `Stage` (0 waiting for the first deal, 1 gathering the cards, 2 dealing,
-//   3 and on the game's own), the deal and match requests and their answers, the hand's number, the dealer, the cards
-//   dealt, whose turn it is, the match's winners (a bit a seat, seat s at bit s - 1) and `PaceFrom`, the tick the game
-//   last marked, which its pace counts from (cardTablePaced);
-// - holds a deck of its own (`<game>CardsOf<t>`, deck.puck's cardTableDecks), so a card one table hides hides nothing at
-//   another (a table that hides nothing shares `cardDeck`), and a stock every card is gathered into, shuffled in and dealt from (`<game>StockOf`): public, sealed (read
-//   by the world alone), or counted (sealed, beside `<game>StockShownOf`, the same cards showing every reader how many);
-// - seats `seats` players, seat s with its player's principal (`<game>Seat<s>Of`, written by whatever seats a player
-//   there, or "" for no one), its score and its own fields, the computer's flag and working rows (read by the world
-//   alone), its hand (`<game>Held<s>Of`, read by its player alone, and `<game>Hand<s>Of`, the same cards as the table
-//   shows them: a back for each to every other reader) and its sealed inbox (`<game>Act<s>Of`), through which its player
-//   acts and the rules answer (`result` 1 done, -1 refused, and `taken`), so a refusal tells no other seat anything.
-//
-// A world playing a game expands `cardDeckState()` once and the game's own state and rules, which expand these. A game's
-// rules call the parts in the order a tick should run them:
-//
-//   let heartsNames = { rows: "hearts", rules: "hearts" }
-//   cardTableState(game: heartsNames, count: n, seats: 4, inbox: ["pass", "play"], stock: "sealed", ...)  // state.world
-//   cardTableAsk(game: heartsNames, seats: 4, between: (t) => ..., over: (t) => ...)  // a new deal or match
-//   cardTableGather(game: heartsNames, stock: "sealed", sources: [...])                // every card back to the stock
-//   cardTableShuffle(game: heartsNames, seats: 4)                                      // shuffled, and the deal opens
-//   cardTableDeal(game: heartsNames, stock: "sealed", destinations: [...], total: (t) => 52, to: (t, dealt) => ...)
+// Shared card-table framework (`cardTableState`, `cardTableAsk`, `cardTableGather`, `cardTableShuffle`, `cardTableDeal`):
+// builds multi-table card game state, sealed/public stocks, seat-private hand disclosure (`Held<s>Of` vs masked `Hand<s>Of`),
+// and sealed per-seat action inboxes (`Act<s>Of`) on top of `deck.puck` and `sealed.puck`.
 //   ... the game's own rules ...
 //   cardSeatSort(...)  cardSeatStale(...)  cardSeatComputer(...)
 //

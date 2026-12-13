@@ -1,47 +1,6 @@
-// At a terminal: a thing a player walks up to and works in place, then steps back from. A console, a control panel, an
-// arcade cabinet, a television, a handheld. A library: it hands its importers functions and a template and emits no
-// document, and it names no place or look: where each terminal stands and what its screen shows are the importing
-// world's.
-//
-// Every terminal is used the same way. The player walks into its reach, the context button (`interact`) engages it,
-// the seat's camera eases to the terminal's framing, the seat's inputs go to the terminal, and the same button steps
-// back. What an author chooses is the framing, anywhere between two ends:
-//
-//   a desk view    The seat looks at the terminal from where its body stands: a console it looks down at, with the room
-//                  still round it. The framing is a camera program the terminal names (`camera`); `terminalCamera`
-//                  writes one from the screen's place, how much of the view it fills (`fill`) and how far the eye is
-//                  raised over it (`tilt`). The seat points at the screen (a pointer surface) and taps it.
-//   a full view    The screen's picture fills the window as an emulator shows it, pixel for pixel, on a matte, and
-//                  nothing of the world shows. A screen row routes it (`terminalRoute`), and the seat plays it through
-//                  a kit's pad map.
-//
-// The two ends are engaged by different machinery. A full view is a control application on a screen: the engine's
-// context-button probe composes it, which is what carries a kit's pad to a machine and frames the picture
-// (`screens[*].route`). A desk view is this library's rules over a placement: `terminalPlay` authors the reach, the
-// press, the stand and the camera in state and rules, since a console's own rules already read the seat's pointer and
-// channels. A rule has no effect that composes a control application, so neither stands in for the other, and a world
-// lists each kind by its own function here.
-//
-// `terminalPlay(...)` and `terminalFamily(...)` are the desk view's. A player standing within `radius` of a terminal's
-// `at` (on the ground plane, and within `height` of it up or down) presses the context button to engage it: its body
-// moves to the terminal's `spawn`, its `terminal` register and its `terminalAt` cell hold the terminal's number (its
-// place in `terminals` plus one), and the seat's camera eases to the terminal's `camera` program. While engaged:
-//
-// - the seat's controls are the `terminal` binding group: the left mouse button (`tapSources`) presses `tap`, the
-//   surface press a pointer surface's rules read, and nothing else the mouse does turns the camera or the body; the
-//   context button (`leaveSources`) and `cancel` (`backSources`) leave;
-// - the `terminal` input family offers `cancel` (and what a world adds) and suspends the families a world names, so its
-//   movement does not walk the body away;
-// - leaving, by the context button, `cancel`, or the body leaving the terminal's reach any other way (a teleport),
-//   zeroes both cells and the camera eases back to the chase camera.
-//
-// The state, for a world's rules, panels and lamps to read, keyed by body index:
-//
-//   terminal       the body register: the terminal number the body is engaged with, 0 for none (the input family's
-//                  selector)
-//   terminalAt     the same number as a world cell, which framings, binding contexts and lamps read with `$body`
-//   terminalNear   the number of the terminal whose reach the body stands in, engaged or not, 0 for none: what the
-//                  context button does something with, so a lamp bound to it lights while the button is live
+// Terminal interaction library: handles walking up to interactive stations (`terminalPlay`, `terminalFamily`) and full-screen
+// emulator displays (`terminalRoute`). Desk-view terminals track `terminal`, `terminalAt`, and `terminalNear`, ease the camera
+// onto `terminalCamera`, and capture pointer/tap input while keeping movement suspended until the player steps back.
 //
 //   import "../standard/contexts/terminal"
 //   inputModes { global ["interact", "tap"], families [terminalFamily(suspendedBy: []), ...] }

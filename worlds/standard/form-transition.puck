@@ -1,10 +1,8 @@
-// Form transitions: how a body changes form on screen, on any creation an author drops them on. A module library: it hands
-// its importers effects and emits no document. A look carries a `transition` (WorldFormTransition) whose `arrive` plays as
-// a body starts wearing the look (switching to it from another form, or a body arriving in it) and whose `leave` plays as
-// it stops (switching away, or leaving); while a leave plays, the outgoing form is drawn beside the incoming one. The
-// engine plays every effect (Puck.World.Client's WorldFormEffects); this module chooses its values, and an author
-// overrides any of them by argument, or writes an effect record of their own.
+// Form-change transition effects (`formMotes`, `formDissolve`, `formMaterialize`, `formPieces`, `formShed`, `formAssemble`).
+// Attach via a look's `transition` property so swapping body forms either dissolves/rebuilds with glowing motes or
+// scatters/assembles rigid parts in physical space.
 //
+// Usage:
 //   import "../standard/form-transition"
 //   looks [
 //     {
@@ -12,30 +10,9 @@
 //       source: creation(prototypeId: "hero")
 //       motion { cues [], replayFrames: false, secondsPerFrame: 0 }
 //       scale: 1
-//       transition: formMotes()                       // dissolves into motes and rebuilds behind a sweeping band
+//       transition: formMotes()
 //     }
 //   ]
-//
-// Two families:
-//
-//   motes    the form under one band over its real surface: the outgoing form dissolves from the top down behind a
-//            bright edge, its surface rising off as motes where the edge crosses it, and the incoming form builds from
-//            the feet up behind an edge moving the other way, motes settling onto it just as the edge reaches them
-//            (formDissolve, formMaterialize; formMotes pairs them)
-//   pieces   the form part by part: each moving part of the outgoing form is launched off with a seeded impulse, tumbles,
-//            bounces off the world's real floors and walls and dissolves where it lies; each part of the incoming form
-//            materializes a reach out from its place, flies in along an arc and overshoots as it locks on (formShed,
-//            formAssemble; formPieces pairs them). A creation that declares pieces (a shape's `piece`) flies only those,
-//            outermost layer first, each riding the piece above it until its own layer comes due, so a plate leaves
-//            still riding its pauldron and parts from it in flight; assembly lands them in the reverse order. A piece
-//            with a lane also comes off on its own while its lane reads at or above its step (`detach`, `attach`)
-//
-// The layers: a shed sends the next layer a little under a fifth of a second after the one before, so each layer reads
-// as its own wave before the last has landed; an assembly a little faster, since it has the whole suit to build.
-//
-// The values: an edge the colour of a cold arc light at about the luminance of a lit sign, so it reads under the noon sun
-// and blooms at night; motes a centimetre across, a little brighter, living about half a second; a front roughened by a
-// few centimetres of lattice noise, so the cut wanders over the surface rather than slicing it flat.
 
 // The standard's edge and mote colour.
 let formTransitionColor = "#A8ECFF"

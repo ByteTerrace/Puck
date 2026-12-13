@@ -1,56 +1,13 @@
-// A size tunnel: a bored passage whose walker's size follows their place along it, and which grows with them, so its
-// walls, lights and railing stand at the walker's own scale wherever they are while the world outside changes size
-// about them. A module library: it hands its importers templates and functions and emits no document.
+// Size tunnel library: generates a bored passage (walls, floor tiles, ribs, torches, railing, and hatches/exit doors)
+// whose cross-section and attached `sizeField` scale continuously along each branch from `junction` to its mouths.
 //
-// A tunnel is a junction and the branches that leave it. Each branch is a polyline from the junction to its mouth whose
-// corners round into circular arcs (paths.puck's `roundedPath`), level or not, and a body walking it takes the size
-// `sizeFieldAt` gives at its place along that rounded path: the junction's size at the junction, the mouth's at the
-// mouth, eased still at both ends (`ease`), as one curve along the whole branch however many corners it turns
-// (size-field.puck's `sizeFieldPath`, whose arc zones read the progress round a turn by its angle, so it never jumps).
-// Each corner's radius is the size field's reach there or wider, so a body may take any line round it. The size field
-// holds a body only inside the bore: each zone reaches out as far as the bore is wide there, and the curve ends a
-// little inside each mouth, so nothing outside the tunnel is sized and a walker stepping out of a mouth already stands
-// at the mouth's size. Walking a branch from one mouth to another through the junction is one continuous change of
-// size.
+// Each branch follows a rounded polyline (`roundedPath`) from `junction.at` (`junction.size`) to a `"hatch"` (strictly sized
+// `sizedDoorway`) or `"exit"` (proximity-triggered double false wall). Importing worlds also import `size.puck` (or declare
+// `bodies.scale`), `size-hold.puck`, and `reach.puck`.
 //
-// The bore is generated along each branch's rounded path, one section a walker's stride apart (`bore.spacing` times the
-// size there, shorter round a turn so the outer wall closes), each section built at that section's size and turned to
-// the path there: a floor tile, uneven rock walls laid in strata (superellipsoids jittered by a Weyl sequence, so each
-// section differs and the same document always draws the same walls), haunches and a crown overhead, a metal rib every
-// few sections, a torch on alternate walls with a short-reaching light on some of them, and a queue railing along one
-// side. So a walker sees the same passage at every size, and the size of the world reads only through the change.
-//
-// A mouth is a hatch or an exit. A hatch is a doorway only a body the hatch's size passes (architecture.puck's
-// sizedDoorway) in an end wall across the bore. An exit is a false wall: two leaves, whose outer faces wear the
-// `disguise` material of the wall they stand in, close the bore. They swing open into the room outside while any body
-// stands in the last stretch of the exit's bore and for `door.window` seconds after the last one leaves, so a walker
-// coming out finds the wall parting before them and a body outside can slip in while it stands open; from outside
-// nothing opens it. The leaves are turning placements (WorldPlacementTurn) whose phases a rule eases over `door.swing`
-// seconds, so their colliders swing with them.
-//
-// The tunnel stands in a frame (frame.puck), as the group it belongs to does: its points are the group's coordinates,
-// its sizes the group's, and every row it stands is parented to the group's root (`parent`). The host builds the wall a
-// mouth opens in, with a hole the bore's size there: `sizeTunnelMouth` gives each mouth's point, heading and opening.
-//
-// The world that expands a tunnel imports a size register (bodies.scale; the debug world's is ../debug/size.puck's) and
-// size-hold.puck, as a size field needs, and place.puck for the door's reach.
-//
-// sizeTunnel(
-//   name:      names its rows (`sizeTunnel-<name>`), prototypes, placements, rules and size field (`tunnel-<name>`)
-//   junction:  { at, size }: the junction's point and the key of `sizes` a body there takes
-//   branches:  [{ id, points, size, mouth }]: each branch's polyline from the junction (its first point is `junction.at`)
-//              to its mouth, the key of `sizes` a body at the mouth takes, and the mouth's kind, "hatch" or "exit"
-//              (at most one exit)
-//   sizes:     the named sizes, [{ key, value }], multipliers of the body's authored size in the frame
-//   body:      { radius, tall }: the walker's collider at full size, metres, which a hatch's doorway is sized round
-//   look:      the palette (`sizeTunnelPaletteOf`) and the torch's light, `{ palette, torch: { temperature, power } }`;
-//              a torch's power is its lumens at full size, scaled by the square of the size it burns at
-//   bore:      the bore's proportions at full size (`sizeTunnelBoreDefault`)
-//   door:      the exit's timing and reach (`sizeTunnelDoorDefault`)
-//   ease:      0 to 1, how still the size curve stands at each branch's ends
-//   frame:     the frame the points and sizes stand in (frameIdentity when omitted)
-//   parent:    the frame's root placement, every row's parent
-// )
+// `sizeTunnel(name, junction, branches, sizes, body, look, bore, door, ease, frame, parent)`:
+//   `junction`: `{ at, size }`; `branches`: `[{ id, points, size, mouth }]` (`mouth`: `"hatch"` or `"exit"`);
+//   `sizes`: `[{ key, value }]`; `body`: `{ radius, tall }` (metres); `look`: `{ palette, torch: { temperature, power } }`.
 
 import "frame"
 import "paths"

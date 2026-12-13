@@ -1,42 +1,7 @@
-// A board game on a game station (../game-station.puck): what every board game's station shares, so a game's own station
-// module holds only its board's geometry, its cell mapping and its own judgement of a pick. A module library over the
-// station and the board door (board-door.puck), as card-station.puck is the card games'.
-//
-// A game is described by a record, each field after `row` optional:
-//
-//   rows, rules       the prefixes of its rows (`ticTacToe`) and of its rules (`tic-tac-toe`), as board-door.puck names a
-//                     game; its station rows are `<rows>CursorOf`, `<rows>StationStatus` and so on
-//   row               its place in the station's catalog, which its play template sets (`board with { row: row }`)
-//   chairs            the chairs that play it (none by default), each `{ place, seat, cursor }`: the name of a place of
-//                     gameStationPlaces, the seat its holder plays in the game's rules (the number a request names its
-//                     mover by) and the cell its cursor starts on
-//   step(m, side, cursor, ahead, right)   the cell a step moves a cursor to from `cursor`, for the chair on side `side`
-//                     at station `m`, `ahead` and `right` each -1, 0 or 1 in the chair's own frame (boardStationGridStep
-//                     for a square grid)
-//   aim(x, z, seat)   the cell under the glass point `x` across and `z` away in the station's frame, for the chair playing
-//                     `seat`, or -1 off the board (boardStationGridAim for a square grid)
-//   stops             whether a step can find no cell (`step` -1), which leaves the cursor where it is (false)
-//   door              whether the game takes its requests through a board door, so a pick waits until the door is clear
-//                     (true)
-//   strict            whether a press on the glass off the board picks nothing; otherwise it picks at the cursor (false)
-//   searched          whether a search judges the game's rules, so every station rule holds while it searches (false)
-//   private           whether each chair's cursor is its seat's own, in rows the game keeps read by that seat alone, so
-//                     the layer keeps no chair rows and the game sweeps no chair with it (false): a rule reading as a
-//                     seat names that seat's audience once for all its bindings, never one a swept chair
-//                     (docs/reference/state/rules.md, "Decide for a seat")
-//
-// Each chair's state is a cell of a row a station keyed by the chair's place (`near`, `far`, ...), and every per-chair rule
-// sweeps that row (`forEach: <rows>CursorOf`, `$member` the station and `$each` the chair), so one rule plays every chair
-// of every station and a change at one chair wakes that chair's binding alone. The chair's side is
-// `gameStationSideOf[$each]` and its seat `<rows>SeatAt[$each]`.
-//
-//   let ticTacToeOnStation = { rows: "ticTacToe", rules: "tic-tac-toe", chairs: [...], step: ..., aim: ... }
-//   boardStationState(board: ticTacToeOnStation, count: n, lines: [...])      // state.world
-//   gameStationFollow(game: board, row: board.row)                             // the table follows the station
-//   boardStationComputers(board: board)  boardStationNew(board: board)
-//   boardStationStep(board: board)  boardStationPick(board: board, picked: ticTacToeStationPicked)
-//   ... the game's rules ...
-//   boardStationStatus(board: board, code: ticTacToeStationCode)
+// Shared station wiring for board games on `game-station.puck`: manages seat assignment, chair cursors, pointer-grid picking,
+// AI turns, status text, and `board-door` submission. Games provide a descriptor `{ rows, rules, chairs, step, aim, ... }`
+// and supply their own board creation and move validation rules.
+// Setting `private: true` keeps each chair's cursor and highlights disclosed only to that player's seat.
 import "../game-station-set"
 import "board-door"
 

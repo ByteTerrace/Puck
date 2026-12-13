@@ -1,38 +1,8 @@
-// Hidden ranks on a game station (../../game-station.puck) as a holodeck: the ten by ten board is drawn on the glass,
-// and while the station shows the game each side's forty pieces stand on it as real bodies, upright tiles in their side's
-// colour, materialized from the station's own game (rules.puck) by the station's holodeck pool (../../holodeck.puck) and
-// released when the station shows another game. The rules pose every piece; nothing is judged from where a body
-// settles. Red plays from the near chair and moves first, blue from the far chair; the computer plays a side whose chair
-// stands empty, deciding from what that side's seat may know. A module library: what the world holds per station (its
-// board's creation and placement, its pool of pieces and their faces, and the private markers its players see), what it
-// holds for every station, and the rules, which sweep the stations (`$member` a station's place in the world's list) as
-// the game's own rules sweep their tables, station i playing table i.
-// A room of stations takes it by listing `hiddenRanksStationGame` (../../game-station-set.puck).
-//
-// Who sees a rank: each piece carries two faces, placements riding its body (`attach`). The face toward its owner shows
-// its rank to whoever may read its side's ranks (its owner's seat, through the face's responses over
-// `hiddenRanksRank<s>Of<i>`, which every other reader is handed without the holding bit, so it draws the blank plate);
-// the face toward the other side shows the rank once a strike has shown it (`hiddenRanksShownOf<i>`, public), and the
-// tile's own colour before. The station writes each chair's holder into its side's audience row
-// (`hiddenRanksSeat<s>Of<i>`), so a player at another machine is never sent the other side's unrevealed ranks
-// (docs/decisions/state-and-language.md, "A body shows each reader the face its disclosure allows"). A screen two local
-// seats share draws the operator's view, as it does for the card games' hands, until a local screen draws as its seats.
-//
-// The board is 15 cm squares centred on the board area, a creation of its own a millimetre over the glass, which the
-// station's board placement wears while it shows the game; the placement also anchors the station's grid
-// (`hiddenRanksBoard<i>`) the pieces are posed on, so the board, its grid and its pieces turn with the table. A square
-// is the rules' own (row * 10 + column): row 0 nearest the near chair and column 0 at its right. Each square is a fill
-// (the lakes in water) and a ring whose ink is the square's own: the bare glass at rest, lit for each chair's cursor and
-// for the last move's two squares. What only a side may see, its selected piece and the squares it can reach, are
-// markers dealt from rows its seat alone reads (`hiddenRanksLit<s>Of<i>`), so no other reader is dealt them. A line
-// inboard of each player's console holds SHUFFLE and READY while the armies are arranged, and the score once play begins.
-//
-// Arranging: a pick on one of your pieces selects it, and a pick on another of yours swaps their ranks; SHUFFLE deals
-// your army afresh and READY ends your arranging (the keys reach the line by stepping back off your back row; the cancel
-// button lets a selection go). Playing: on your turn a pick on one of your pieces selects it and lights where it can go;
-// a pick on a lit square moves it there or strikes, and a pick on another of yours changes the selection. A drag from a
-// piece to a square is the same two picks. Once the game is decided a pick starts the next, and NEW GAME starts one at
-// any time.
+// Hidden Ranks (`hiddenRanksStationGame`) on `game-station.puck`: 10x10 two-army concealed-rank strategy game over a holodeck
+// pool of 80 upright physical tiles. Near chair plays Red, far chair plays Blue, and empty chairs are played by AI.
+// Each piece carries two attached faces: an owner-facing face disclosed only to the owning seat (`hiddenRanksRank<s>Of<i>`)
+// and a public opponent-facing face revealed upon battle (`hiddenRanksShownOf<i>`). Legal targets and cursor highlights use
+// seat-private markers (`hiddenRanksLit<s>Of<i>`).
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"

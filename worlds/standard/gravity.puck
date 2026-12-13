@@ -1,11 +1,9 @@
-// The standard's gravity designs, a library: what a world of planetoids is authored from. It hands its importers
-// functions and templates and emits no document. The engine supplies the mechanisms (a gravity area's forms, blend and
-// state rows, an orbit, the timed move that travels to a placement); every pull, reach, launch and switch here is a
-// design an author overrides or replaces.
+// Gravity presets and planetoid attraction helpers: `uniformGravity`, `ballPull`, `driftPull`, `shapePull`, `launchPad`,
+// `gravitySwitch`, and Barnes-Hut / FMM tree configs (`monopoleTree`, `multipoleTree`).
 //
+// Usage:
 //   import "../standard/gravity"
 //   gravity {
-//     ...
 //     areas [
 //       driftPull(placement: `home-core`, reach: 400, pull: 2)
 //       ballPull(placement: `home-core`, reach: 22, pull: 14, radius: 8, blend: 6)

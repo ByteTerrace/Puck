@@ -1,22 +1,16 @@
-// The standard free camera, a library. `freeCamera(...)` authors what a seat needs to leave its body and fly a camera
-// of its own. Its mode assigns each seat an inhabited placement and selects the named view program. The route uses the
-// same possession and input barrier as other seat modes.
-//
-// It lives in a document of the importing world, which also owns the population: the camera bodies are inhabitants, so the
-// world's `bodies.capacity` grows by `freeCameraBodies`, and the document that expands this template is imported ahead of
-// the world's other inhabited placements so the camera takes the population's highest slot and every other body keeps its
-// index (the debug world's `free-camera.puck`):
+// Free-flight camera mode allowing a seat to detach from its body and fly around the world (library module).
+// Camera bodies count against `bodies.capacity` (`freeCameraBodies` per seat); import and expand ahead of other
+// inhabited placements so camera slots sit at the top of the table without renumbering existing bodies.
 //
 //   import "../standard/free-camera"
 //   freeCamera(seats: freeCameraBodies)
-//
-// `rest` is where an idle camera body waits and so where a seat's camera first appears: the engine hands the seat's pose to
-// no camera body on entry, and the camera resumes where it was left.
 
 import "kits"
 
+// Number of camera-seat bodies reserved per local seat.
 let freeCameraBodies = 1
 
+// Declares free-camera seat modes, flying kit, first-person rig, and camera lens-bead prototype.
 template freeCamera(
   seats = 1,
   rest = [0, 40, 0],

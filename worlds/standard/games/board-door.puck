@@ -1,24 +1,6 @@
-// A board game's request door: how a player, a station's chair, the computer or the console asks a table for a move, and
-// how the game's rules answer, the same for every board game. A module library needing nothing else, which a board game's
-// rules (tic-tac-toe/rules.puck, checkers/rules.puck, ...) import beside their own judgement, as the card games share
-// table.puck.
-//
-// A game is named by a record (`game`): `rows`, the prefix of its rows (`ticTacToe`), and `rules`, the prefix of its
-// rules (`tic-tac-toe`), as table.puck names a card game. Every row is `<game><Name>`, one cell a table keyed 0, 1, ...:
-//
-//   <game>Request   bumped by whoever asks, after it has written the request's own fields (the game's, such as the
-//                   side moving and the squares it names)
-//   <game>Applied   the request the door last answered: the door is open while it differs from `<game>Request`
-//   <game>Result    the door's answer to it: 1 played and -1 refused, or the game's own codes
-//
-//   boardDoorState(game: names, count: n)                  // in state.world, beside the game's own rows
-//   when ... and boardDoorAsked(names, $each)              // the game's door rule, judging the request
-//   boardDoorAnswer(game: names, t: $each, result: ...)    // ... and answering it in the same firing
-//   when ... and boardDoorClear(names, $each)              // whoever asks, so no request overwrites an unanswered one
-//   boardDoorSend(game: names, t: $each)                   // ... after writing the request's fields
-//
-// One request waits at a table at a time: an asker writes its fields only while the door is clear, and the door answers
-// in the firing that judges it, so the fields the door reads are the ones the request it answers wrote.
+// Request/reply synchronization helpers for tabletop board games (`boardDoorState`, `boardDoorAsked`, `boardDoorClear`,
+// `boardDoorAnswer`, `boardDoorSend`). Ensures only one pending move request sits in a table's mailbox at a time so
+// player chairs, AI rules, and console commands cannot overwrite unanswered requests.
 
 // The door's rows for `count` tables, each answered (nothing asked) at the start.
 template boardDoorState(game, count) {
