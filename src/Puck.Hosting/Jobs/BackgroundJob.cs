@@ -87,6 +87,9 @@ public readonly ref struct JobUnit {
     /// <summary>Gets whether the unit has held its worker for <see cref="JobPool.UnitBound"/> or more: a job working
     /// through a list returns <see cref="JobStep.Continue"/> at the first item boundary past it.</summary>
     public bool Spent => ((Stopwatch.GetTimestamp() - Started) >= JobPool.UnitBoundTicks);
+    /// <summary>Gets the unit's bound as a budget code below the host reads (<see cref="IResumableWork"/>): spent once
+    /// <see cref="Spent"/> is.</summary>
+    public WorkBudget Budget => WorkBudget.After(started: Started, ticks: JobPool.UnitBoundTicks);
     /// <summary>Gets whether the job has been cancelled: a unit that sees it may return at once, and the job then settles
     /// as cancelled whatever the unit answers.</summary>
     public bool CancellationRequested => Job.CancellationRequested;
