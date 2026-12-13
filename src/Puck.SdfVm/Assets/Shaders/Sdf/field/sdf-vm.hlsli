@@ -17,6 +17,7 @@
 #include "sdf-program.hlsli"
 #include "sdf-point.hlsli"
 #include "sdf-noise.hlsli"
+#include "sdf-cells.hlsli"
 // The gradient walk (SDF_FIELD_DUAL, the bake's gradient kernel) carries every point and distance with its derivatives
 // through the same walk; an arm that keeps no derivatives marks the sample uncovered, and its gradient is then the
 // stencil's (passes/sdf-mesh-bake-gradient.comp.hlsl).

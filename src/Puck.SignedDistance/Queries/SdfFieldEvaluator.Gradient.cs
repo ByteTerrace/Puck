@@ -13,8 +13,8 @@ namespace Puck.SignedDistance.Queries;
 // Every operation is integer arithmetic on raws: deterministic on every machine, like the point walk.
 //
 // Hand-written primitives can read their own tetrahedral stencil and compose its slope with the point's Jacobian.
-// A walk that meets an op it cannot differentiate, such as a fold that strides materials, leaves the caller to sample
-// the whole field.
+// The render reading's folds and lane erosion are formulas, so the render reading's walk carries their slopes too. A walk
+// that meets an op it cannot differentiate, such as the polar fold, leaves the caller to sample the whole field.
 public sealed partial class SdfFieldEvaluator {
     // Set by the dispatch's fallback when the walk reached a formula without a fixed-point dual.
     [ThreadStatic]
@@ -112,6 +112,9 @@ public sealed partial class SdfFieldEvaluator {
         var result = (FixedGradient)FarDistance;
         var local = seeded;
         var distanceScale = FixedQ4816.One;
+        // A LaneErode's effect on the next shape (WalkPoints' laneErodeSkip and laneErodeAmount), the erosion with its slope.
+        var laneErodeSkip = false;
+        var laneErodeAmount = (FixedGradient)FixedQ4816.Zero;
         var powerWork = new PowerWork();
         Span<FixedGradient> scopes = stackalloc FixedGradient[SdfProgramBuilder.MaxFieldScopeDepth];
         var scopeDepth = 0;
@@ -138,6 +141,8 @@ public sealed partial class SdfFieldEvaluator {
                     case SdfPointAction.ResetPoint: {
                             local = seeded;
                             distanceScale = FixedQ4816.One;
+                            laneErodeSkip = false;
+                            laneErodeAmount = FixedQ4816.Zero;
                             break;
                         }
                     case SdfPointAction.Translate:
@@ -156,6 +161,19 @@ public sealed partial class SdfFieldEvaluator {
                             // The distance factor reads no point: it scales the candidates' slopes as their values.
                             local = MapPoint(instruction: in instruction, p: local);
                             distanceScale = MapDistance(distanceScale: distanceScale, instruction: in instruction);
+                            break;
+                        }
+                    case SdfPointAction.RenderWarp: {
+                            // A render fold's formula, and a log sphere's shell factor read at the point before the fold,
+                            // which is constant within the shell, so it scales the candidates' slopes as their values. A
+                            // fold without a formula (the polar fold) answers DualUncoveredPoint.
+                            distanceScale = RenderWarpDistance(distanceScale: distanceScale, instruction: in instruction, p: local.Value);
+                            local = MapPoint(instruction: in instruction, p: local);
+                            break;
+                        }
+                    case SdfPointAction.LaneErode: {
+                            laneErodeSkip = LaneErodeSkip(instruction: in instruction);
+                            laneErodeAmount = LaneErodeField(instruction: in instruction, p: local);
                             break;
                         }
                     case SdfPointAction.EditField: {
@@ -190,11 +208,19 @@ public sealed partial class SdfFieldEvaluator {
                             break;
                         }
                     case SdfPointAction.ShapeBlend: {
-                            if (instruction.Detail) {
+                            // A pending LaneErode is consumed first, as the point walk consumes it: a skipped shape is absent,
+                            // and an eroded one's candidate grows by the erosion, with its slope, after its distance scale.
+                            var erosion = laneErodeAmount;
+                            var skipped = laneErodeSkip;
+
+                            laneErodeSkip = false;
+                            laneErodeAmount = FixedQ4816.Zero;
+
+                            if (instruction.Detail || skipped) {
                                 break;
                             }
 
-                            var candidate = FixedGradients.Multiply(a: EvaluateShape(instruction: in instruction, p: local, spacing: spacing, powerWork: ref powerWork), b: distanceScale);
+                            var candidate = FixedGradients.Add(a: FixedGradients.Multiply(a: EvaluateShape(instruction: in instruction, p: local, spacing: spacing, powerWork: ref powerWork), b: distanceScale), b: erosion);
 
                             if (instruction.ScopeScale > 0L) { candidate = ScaleScope(candidate: candidate, scale: instruction.ScopeScale); }
                             // A union is the point walk's strict less-than: an equal candidate leaves the running answer.

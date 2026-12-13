@@ -293,10 +293,9 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfPointAction.LaneErode: {
-                        var amount = LaneErodeAmount(instruction: in instruction, localPosition: localPosition);
-
-                        laneErodeSkip = (amount is null);
-                        laneErodeAmount = (amount ?? FixedQ4816.Zero);
+                        // Every lane reads zero here, the value a static placement's bake reads (SdfFieldFormulas.LaneErodeAmount).
+                        laneErodeSkip = LaneErodeSkip(instruction: in instruction);
+                        laneErodeAmount = LaneErodeField(instruction: in instruction, p: localPosition);
                         break;
                     }
                 case SdfPointAction.EditField: {

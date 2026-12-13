@@ -2,7 +2,8 @@ namespace Puck.SignedDistance;
 
 // What an op does to the point walk. Map and MapScaled move the point by the op's shared formula (MapScaled also scales
 // the distances read through it by its distance formula). Fold also selects an integer cell or side. EditField edits
-// the running distance, and RenderWarp is a render-only fold whose readers are hand-written.
+// the running distance. RenderWarp is a render-only fold, which may also stride the walk's materials or scale its
+// distances (SdfFieldEvaluator.RenderWarpPoint), and LaneErode sets the erosion of the shape after it.
 internal enum SdfPointAction : byte {
     ResetPoint,
     Translate,
@@ -60,6 +61,7 @@ internal enum SdfRenderWarpAction {
     RepeatPolar,
     WallpaperFold,
     LogSphere,
+    CellJitter,
     Unsupported,
 }
 

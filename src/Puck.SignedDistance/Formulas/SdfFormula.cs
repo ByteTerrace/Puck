@@ -27,6 +27,9 @@ internal enum SdfFormulaOp {
     ScaledRatio, Power, FiniteOr, Ellipse2D, Equal, Less, LessEqual, Greater, GreaterEqual, And, Select, Call,
     Round, Floor, MultiplyComponents, DivideComponents, RotateInverse, Smoothstep, Fbm3, CellDistance, Sqrt, Detach,
     SweepSearch, Sin, SinCos, Exp2, Component, WithComponent,
+    // The render folds' and the lane erosion's: a base-two logarithm, one lattice of value noise at a seed triple, and a
+    // jittered cell's hashed offset and turn.
+    Log2, ValueNoise3, CellJitterOffset, CellJitterTumble,
     // The machine reader's conditions (SdfFormulaMachine): either, not, and whether a float is finite.
     Or, Not, Finite,
 }
@@ -80,6 +83,8 @@ internal partial class SdfFormula {
 
     private readonly List<Parameter> m_parameters = [];
     private readonly List<Step> m_steps = [];
+    // Whether the formula is a render-only op's, which has no wide form (Widens).
+    private bool m_renderOnly;
 
     private sealed record Parameter(SdfFormulaType Type, string Name, string? Fixed, string? Shader, bool Bound);
     private sealed record Step(string? Name, SdfFormulaNode Value, SdfFormulaNode? When = null);
@@ -218,7 +223,11 @@ internal partial class SdfFormula {
     [ThreadStatic]
     private static bool Widening;
 
-    internal bool Widens => (Result != SdfFormulaType.Condition);
+    internal bool Widens => (Result != SdfFormulaType.Condition) && !m_renderOnly;
+
+    // A render-only op's formula (a render fold, a lane erosion) has no wide form: the wide reader reads contact fields,
+    // where no such op stands, and refuses the render reading's ops by name.
+    internal void MarkRenderOnly() => m_renderOnly = true;
 
     internal static string Widen(string text) => text
         .Replace("FixedQ4816", "Wide").Replace("FixedVector2", "Wide2").Replace("FixedVector3", "Wide3").Replace("FixedQuaternion", "WideRotation");
@@ -338,6 +347,8 @@ internal partial class SdfFormula {
         SdfFormulaOp.Name => names.TryGetValue(node.Text, out var active) && active,
         // A detached value is read as a constant: its derivative is taken as zero (SdfFieldFormulas.Detach).
         SdfFormulaOp.Literal or SdfFormulaOp.Constant or SdfFormulaOp.Round or SdfFormulaOp.Floor or SdfFormulaOp.Detach => false,
+        // A jittered cell's hashed offset and turn are constant within the cell, as the rounding that names it is.
+        SdfFormulaOp.CellJitterOffset or SdfFormulaOp.CellJitterTumble => false,
         SdfFormulaOp.Equal or SdfFormulaOp.Less or SdfFormulaOp.LessEqual or SdfFormulaOp.Greater or SdfFormulaOp.GreaterEqual or SdfFormulaOp.And
             or SdfFormulaOp.Or or SdfFormulaOp.Not or SdfFormulaOp.Finite => false,
         // The call's arguments are named by the callee's parameters, which are the same on both targets.
@@ -458,6 +469,13 @@ internal partial class SdfFormula {
             SdfFormulaOp.SinCos => Function("sdfdSinCos", Lifted(0)),
             SdfFormulaOp.Exp2 => Function("sdfdExp2", Lifted(0)),
             SdfFormulaOp.Sqrt => Function("sdfdSqrt", Lifted(0)),
+            // The fixed carriers hold no logarithm's slope; a formula that differentiates one leaves its fixed-point callers
+            // the stencil (the log sphere reads its shell detached, so its logarithm is never active).
+            SdfFormulaOp.Log2 => shader ? Function("sdfdLog2", Lifted(0)) : throw new DualUncovered(node.Op),
+            // The lattice's analytic gradient (sdfValueNoise3Gradient, Pcg3dLatticeNoise's dual overload) at constant seeds.
+            SdfFormulaOp.ValueNoise3 => shader
+                ? $"sdfdValueNoise3({Lifted(0)}, uint3({Constants(1).Substring(2)}))"
+                : $"Pcg3dLatticeNoise.ValueNoise3(q: {Lifted(0)}, seedX: {Value(1)}, seedY: {Value(2)}, seedZ: {Value(3)})",
             // The index is a header lane, never a dual.
             SdfFormulaOp.Component => Function("sdfdComponent", Lifted(0), Value(1)),
             SdfFormulaOp.WithComponent => Function("sdfdWithComponent", Lifted(0), Value(1), Lifted(2)),
@@ -710,9 +728,12 @@ internal partial class SdfFormula {
             SdfFormulaOp.Component => Function("Component", Lifted(0), Value(1)),
             SdfFormulaOp.WithComponent => Function("WithComponent", Lifted(0), Value(1), Lifted(2)),
             // The warps' trigonometry and exponential have no enclosure in the affine library; their ops keep the box
-            // walk's interval rules (the interval lowering below, RenderWarpBounds).
+            // walk's interval rules (the interval lowering below, RenderWarpBounds). The render folds' logarithm, the
+            // lane erosion's noise and a jittered cell's hashes have none either; their ops keep the box walk's render
+            // rules (SdfFieldEvaluator.RenderWarpBounds, LaneErodeBounds).
             SdfFormulaOp.Ellipse2D or SdfFormulaOp.Fbm3 or SdfFormulaOp.CellDistance or SdfFormulaOp.SweepSearch
-                or SdfFormulaOp.Sin or SdfFormulaOp.SinCos or SdfFormulaOp.Exp2 => throw new AffineUncovered(node.Op),
+                or SdfFormulaOp.Sin or SdfFormulaOp.SinCos or SdfFormulaOp.Exp2
+                or SdfFormulaOp.Log2 or SdfFormulaOp.ValueNoise3 or SdfFormulaOp.CellJitterOffset or SdfFormulaOp.CellJitterTumble => throw new AffineUncovered(node.Op),
             SdfFormulaOp.Call => AffineCall(node, names, written, output),
             _ => throw new InvalidOperationException($"Field formula operation {node.Op} has no affine lowering."),
         };
@@ -972,7 +993,7 @@ internal partial class SdfFormula {
         return node.Op switch {
             SdfFormulaOp.Name => node.Text,
             SdfFormulaOp.Literal => RenderLiteral(double.Parse(node.Text, CultureInfo.InvariantCulture), shader),
-            SdfFormulaOp.Constant => shader ? node.Shader! : Widening ? $"((double){node.Text})" : node.Text,
+            SdfFormulaOp.Constant => shader ? node.Shader! : (Widening && (node.Type == SdfFormulaType.Scalar)) ? $"((double){node.Text})" : node.Text,
             SdfFormulaOp.Add => Binary("+"),
             SdfFormulaOp.Subtract => Binary("-"),
             SdfFormulaOp.Multiply => Binary("*"),
@@ -1043,6 +1064,17 @@ internal partial class SdfFormula {
             SdfFormulaOp.Sin => Math("Sin"),
             SdfFormulaOp.SinCos => shader ? $"sdfSinCos({At(0)})" : $"SdfSinCos({At(0)})",
             SdfFormulaOp.Exp2 => Math("Exp2"),
+            SdfFormulaOp.Log2 => Math("Log2"),
+            // One lattice of the value noise at a seed triple, a primitive of each reader as the octave sum is:
+            // Pcg3dLatticeNoise.ValueNoise3 and sdfValueNoise3 (field/sdf-noise.hlsli).
+            SdfFormulaOp.ValueNoise3 => shader
+                ? $"sdfValueNoise3({At(0)}, uint3({At(1)}, {At(2)}, {At(3)}))"
+                : $"Pcg3dLatticeNoise.ValueNoise3(q: {At(0)}, seedX: {At(1)}, seedY: {At(2)}, seedZ: {At(3)})",
+            // A jittered cell's offset and turn hash its integer cell, which the expression language does not carry, so each
+            // is a primitive of each reader: SdfFieldEvaluator's over SdfCellJitterMath, and sdfCellJitterOffset and
+            // sdfCellJitterTumble (field/sdf-cells.hlsli).
+            SdfFormulaOp.CellJitterOffset => shader ? $"sdfCellJitterOffset({Arguments()})" : $"SdfCellJitterOffset({Arguments()})",
+            SdfFormulaOp.CellJitterTumble => shader ? $"sdfCellJitterTumble({Arguments()})" : $"SdfCellJitterTumble({Arguments()})",
             // A vector's component at an index a header lane holds: the kernels select it by comparison
             // (Shared/component.hlsli), the carriers index it.
             SdfFormulaOp.Component => shader ? $"puckComponent({At(0)}, {At(1)})" : $"{At(0)}[(int){At(1)}]",
@@ -1095,6 +1127,11 @@ internal partial class SdfFormula {
     // A named constant both readers already hold: its C# field and its generated HLSL define.
     internal static SdfValue<SdfScalar> Constant(string fixedName, string shaderName) =>
         new(new SdfFormulaNode(SdfFormulaOp.Constant, SdfFormulaType.Scalar, fixedName, [], Shader: shaderName));
+
+    // A named header-lane value both readers already hold (an enumeration member, a hash stream): its C# unsigned
+    // expression and its generated HLSL define. A lane is only compared or passed to a primitive, never computed with.
+    internal static SdfValue<SdfIndex> IndexConstant(string fixedName, string shaderName) =>
+        new(new SdfFormulaNode(SdfFormulaOp.Constant, SdfFormulaType.Index, fixedName, [], Shader: shaderName));
 }
 
 internal sealed class SdfFormula<T>(string name) : SdfFormula(name, SdfValue<T>.Kind) where T : struct, ISdfFormulaType {

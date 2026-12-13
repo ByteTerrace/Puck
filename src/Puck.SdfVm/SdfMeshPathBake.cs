@@ -2769,12 +2769,11 @@ public sealed partial class SdfMeshPathBake {
         }
     }
     // The ops whose walk keeps no derivatives (SdfShaderAction.Dual), so a gradient sample whose walk meets one takes the
-    // stencil's five walks (sdf-mesh-bake-gradient.comp.hlsl), and a masked relief's rows, whose weight the dual reads as a
-    // constant.
+    // stencil's five walks (sdf-mesh-bake-gradient.comp.hlsl). A masked relief's weight takes its own taps of the masks
+    // alone (sdfMaskProductDual), so its rows force no stencil.
     private static readonly System.Collections.Frozen.FrozenSet<SdfOp> StencilOps = System.Collections.Frozen.FrozenSet.ToFrozenSet(source: SdfFieldOps.ShaderActions()
         .Where(predicate: static action => ((action.Action.Code is not null) && !action.Action.Dual))
-        .Select(selector: static action => action.Value)
-        .Append(element: SdfOp.ReliefRow));
+        .Select(selector: static action => action.Value));
     // The stencil ops a program holds, by name, or "none": with none, every gradient sample of the bake is one walk.
     private static string StencilOpsOf(SdfProgram? program) {
         var held = (program?.Instructions.Select(selector: static instruction => instruction.Op).Where(predicate: StencilOps.Contains).Distinct().Order().ToArray() ?? []);
