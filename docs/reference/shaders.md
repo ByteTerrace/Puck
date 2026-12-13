@@ -2677,7 +2677,8 @@ A one-off shader is one HLSL compute pass writing the image `output`, with entry
 point `main`. It includes its generated interface and reads its extent, time
 and pointer through it
 ([frame values, extent and ports](#frame-values-extent-and-ports)).
-[The genesis card](../../experimental/worlds/genesis/card.hlsl) is a worked example.
+[The image-only package's shader](../../tests/Puck.Shaders.Tests/Assets/ShaderPackages/image-only/image.hlsl)
+is the smallest worked example.
 
 Compile a single source stage from the repository root:
 
