@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Numerics;
 using Puck.HumbleGamingBrick.Interfaces;
 using Puck.HumbleGamingBrick.Timing;
 
@@ -286,6 +288,8 @@ public sealed partial class Ppu : IPpu, IClockedComponent, ISnapshotable, IModeS
     private byte m_objectPalette1;
     private bool m_previousStatLine;
     private int m_spriteCount;
+    // Lower bound on the X of any unfetched slot. Zero after a restore forces a search from the saved slots.
+    private int m_nextSpriteX;
     private byte m_scrollX;
     private byte m_scrollY;
     private byte m_statSelect;
@@ -1016,6 +1020,7 @@ public sealed partial class Ppu : IPpu, IClockedComponent, ISnapshotable, IModeS
     /// <inheritdoc/>
     public void LoadState(StateReader reader) {
         m_quietDots = 0;
+        m_nextSpriteX = 0;
         TransferState(transfer: new StateLoadTransfer(reader: reader));
     }
 
@@ -1138,6 +1143,7 @@ public sealed partial class Ppu : IPpu, IClockedComponent, ISnapshotable, IModeS
         Array.Clear(array: m_objectFifoColor);
 
         // No OAM scan ran on the first line after an LCD enable, so it draws without sprites.
+        m_nextSpriteX = int.MaxValue;
         if (m_firstLineAfterEnable) {
             m_spriteCount = 0;
         } else {
@@ -1166,6 +1172,7 @@ public sealed partial class Ppu : IPpu, IClockedComponent, ISnapshotable, IModeS
             ) {
                 m_spriteIndices[m_spriteCount] = ((byte)entry);
                 m_spriteX[m_spriteCount] = m_memory.ReadObjectAttributeMemory(address: ((ushort)(oam + 1)));
+                m_nextSpriteX = Math.Min(val1: m_nextSpriteX, val2: m_spriteX[m_spriteCount]);
                 m_spriteY[m_spriteCount] = spriteY;
                 m_spriteFetched[m_spriteCount] = false;
                 ++m_spriteCount;
@@ -1470,7 +1477,9 @@ public sealed partial class Ppu : IPpu, IClockedComponent, ISnapshotable, IModeS
                 }
             }
 
-            TryStartObjectFetch();
+            if ((m_positionInLine + 8) >= m_nextSpriteX) {
+                TryStartObjectFetch();
+            }
         }
 
         // An object fetch owns the dot outright: no pixel pops while it runs (back-to-back fetches at one column never
@@ -1605,32 +1614,34 @@ public sealed partial class Ppu : IPpu, IClockedComponent, ISnapshotable, IModeS
 
         var matchX = (m_positionInLine + 8);
         var slot = -1;
+        var nextX = int.MaxValue;
 
         for (var i = 0; (i < m_spriteCount); ++i) {
-            if (
-                m_spriteFetched[i] ||
-                (m_spriteX[i] > matchX)
-            ) {
+            if (m_spriteFetched[i]) {
                 continue;
             }
 
-            if (
-                (m_spriteX[i] < matchX) &&
-                (m_positionInLine > 0)
-            ) {
+            var x = m_spriteX[i];
+
+            if ((x < matchX) && (m_positionInLine > 0)) {
                 m_spriteFetched[i] = true;
 
                 continue;
             }
 
-            if (
-                (slot < 0) ||
-                (m_spriteX[i] < m_spriteX[slot])
-            ) {
+            // The scan latched X for the entire line. Keep the smallest X left after taking this slot,
+            // including ties: another sprite can stall the same pixel as soon as this fetch finishes.
+            if ((x <= matchX) && ((slot < 0) || (x < m_spriteX[slot]))) {
+                if (slot >= 0) {
+                    nextX = Math.Min(val1: nextX, val2: m_spriteX[slot]);
+                }
                 slot = i;
+            } else {
+                nextX = Math.Min(val1: nextX, val2: x);
             }
         }
 
+        m_nextSpriteX = nextX;
         if (slot < 0) {
             return;
         }
@@ -2145,25 +2156,34 @@ public sealed partial class Ppu : IPpu, IClockedComponent, ISnapshotable, IModeS
             : (ushort)((0x9000 + (((sbyte)m_fetchTileId) * 16)) + (rowInTile * 2))
         );
     }
-    // Unpack the fetched tile row into eight FIFO entries, leftmost pixel first, applying the CGB X-flip and carrying the
-    // attribute (palette + BG-to-OBJ priority) alongside each 2-bit color.
-    private void PushTile() {
-        // A push only happens with the FIFO empty, so the eight pixels land at head+0..head+7 with no running count.
-        var flipX = ((m_fetchAttribute & AttributeXFlip) != 0);
-        var head = m_backgroundFifoHead;
+    // Each plane's bit 7 goes into the low byte, bit 6 into the next byte, and so on. Only the expansion
+    // is shared: the two bytes themselves are still fetched on separate dots.
+    private static readonly ulong[] PixelBytes = CreatePixelBytes();
 
-        for (var pixel = 0; (pixel < FifoSize); ++pixel) {
-            var bit = (flipX
-                ? pixel
-                : (7 - pixel)
-            );
-            var color = ((byte)((((m_fetchDataHigh >> bit) & 0x01) << 1) | ((m_fetchDataLow >> bit) & 0x01)));
-            var slot = (head + pixel) & (FifoSize - 1);
+    private static ulong[] CreatePixelBytes() {
+        var table = new ulong[256];
 
-            m_backgroundFifoColor[slot] = color;
-            m_backgroundFifoAttribute[slot] = m_fetchAttribute;
+        for (var value = 0; (value < table.Length); ++value) {
+            for (var bit = 0; (bit < 8); ++bit) {
+                table[value] |= ((ulong)((value >> bit) & 1)) << (8 * (7 - bit));
+            }
         }
 
+        return table;
+    }
+    private void PushTile() {
+        var colors = PixelBytes[m_fetchDataLow] | (PixelBytes[m_fetchDataHigh] << 1);
+
+        if ((m_fetchAttribute & AttributeXFlip) != 0) {
+            colors = BinaryPrimitives.ReverseEndianness(value: colors);
+        }
+
+        // A push fills the empty eight-slot ring. A window pixel insertion can leave the head off zero.
+        BinaryPrimitives.WriteUInt64LittleEndian(
+            destination: m_backgroundFifoColor,
+            value: BitOperations.RotateLeft(value: colors, offset: (8 * m_backgroundFifoHead))
+        );
+        m_backgroundFifoAttribute.AsSpan().Fill(value: m_fetchAttribute);
         m_backgroundFifoCount = FifoSize;
     }
     // Resolve a background pixel to its final display color: through the selected CGB palette in color RAM, or the DMG

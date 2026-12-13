@@ -143,3 +143,11 @@ ticking every component on every cycle and stepping every halted machine cycle
 would; `ComponentClock`'s `absorbsQuietStretches: false` is that reference, and
 `ColourIdleEquivalenceLawTests` (in `tests/Puck.AdvancedGamingBrick.Forge.Tests`)
 compares the two over the shipped Colour cartridges, double speed included.
+
+For an enabled timer with period `P` and divider phase `d = DIV mod P`
+(using the full internal divider), the next TIMA overflow is
+`(256 - TIMA) * P - d` T-cycles away. The clock can absorb up to one
+cycle short of that edge. The timer adds `floor((d + cycles) / P)` to
+TIMA before narrowing the divider to 16 bits, so wraparound loses no
+edges. The overflow, four-cycle reload window, DIV resets and TAC changes
+still use the individual edge detector.

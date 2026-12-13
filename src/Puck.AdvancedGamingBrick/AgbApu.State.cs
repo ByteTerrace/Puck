@@ -3,6 +3,7 @@ namespace Puck.AdvancedGamingBrick;
 public sealed partial class AgbApu : ISnapshotable {
     /// <inheritdoc/>
     public void LoadState(StateReader reader) {
+        m_deferredCycles = 0;
         TransferState(transfer: new StateLoadTransfer(reader: reader));
 
         // Drained PCM belongs to the abandoned presentation timeline, not the restored machine. Keep the
@@ -10,8 +11,10 @@ public sealed partial class AgbApu : ISnapshotable {
         m_output.Clear();
     }
     /// <inheritdoc/>
-    public void SaveState(StateWriter writer) =>
+    public void SaveState(StateWriter writer) {
+        Settle();
         TransferState(transfer: new StateSaveTransfer(writer: writer));
+    }
 
     // Each PSG channel and each Direct Sound FIFO moves its own fields; the APU adds the SOUNDCNT/bias registers, the
     // frame-sequencer phase, the latched Direct Sound samples + refill requests, and the sample-generation phase.

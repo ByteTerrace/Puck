@@ -64,13 +64,16 @@ public sealed partial class HgdPpu {
             m_secondaryOam[((dot >> 1) - 1)] = 0xFF;
         }
         if (dot == 64) {
-            m_secondaryIndex = 0;
-            m_copyRemaining = 0;
-            m_spritesFound = 0;
-            m_evaluationDone = false;
-            m_firstEvaluation = true;
-            m_nextSpriteZero = false;
+            BeginEvaluation();
         }
+    }
+    private void BeginEvaluation() {
+        m_secondaryIndex = 0;
+        m_copyRemaining = 0;
+        m_spritesFound = 0;
+        m_evaluationDone = false;
+        m_firstEvaluation = true;
+        m_nextSpriteZero = false;
     }
     private bool InRange(byte y) {
         var row = (m_line - y);

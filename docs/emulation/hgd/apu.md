@@ -28,6 +28,11 @@ The noise channel shifts a 15-bit feedback register at one of sixteen NTSC
 periods and outputs its envelope volume when bit 0 is clear. Its mode bit taps
 bit 6 instead of bit 1, which gives the short, metallic sequence.
 
+While the channel is silent, bit `i` of `shift XOR (shift >> tap)` gives
+the feedback at step `i` until a newly inserted bit reaches the tap.
+The APU advances up to fourteen shifts together with tap 1 or nine with
+tap 6. Audible expiries still update the output on their own CPU cycles.
+
 The DMC outputs a 7-bit level that each sample bit raises or lowers by 2. When
 its one-byte sample buffer is empty and bytes remain, it asks the
 [DMA unit](input-and-dma.md#dma) for the next byte. It can loop the sample, and

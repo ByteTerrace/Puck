@@ -72,21 +72,17 @@ public sealed partial class ApuWaveChannel {
     public void Step(int cycles) {
         m_frequencyTimer -= cycles;
 
-        while (m_frequencyTimer <= 0) {
-            m_frequencyTimer += ((2048 - m_frequency) * 8);
+        if (m_frequencyTimer <= 0) {
+            var steps = ApuFrequencyTimer.Reload(timer: ref m_frequencyTimer, period: ((2048 - m_frequency) * 8));
+            var position = (m_samplePosition + steps);
 
-            var limit = (m_twoBank
-                ? 64
-                : 32
-            );
-
-            if (++m_samplePosition >= limit) {
-                m_samplePosition = 0;
-
-                // In double-bank mode the playing bank flips each time the 64-sample sweep wraps.
-                if (m_twoBank) {
-                    m_bank ^= 1;
-                }
+            if (m_twoBank) {
+                m_bank ^= ((position >> 6) & 1);
+                m_samplePosition = position & 63;
+            } else {
+                // A switch to one bank can leave the old position outside it. The first step then
+                // resets to zero, irrespective of how far into the other bank playback had reached.
+                m_samplePosition = ((m_samplePosition >= 32) ? (steps - 1) : position) & 31;
             }
         }
     }

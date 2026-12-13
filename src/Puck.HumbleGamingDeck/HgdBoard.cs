@@ -161,15 +161,21 @@ public abstract class HgdBoard : ISnapshotable {
 
         var length = (masterHalfTick - m_m2Cursor);
         var period = m_m2Period;
-        var toRise = Wrap(value: ((m_riseResidue + period) - m_cursorPhase), period: period);
-        var toFall = Wrap(value: ((m_fallResidue + period) - m_cursorPhase), period: period);
+        var phase = m_cursorPhase;
+        var toWrap = (period - phase);
+        var toRise = ((m_riseResidue < phase) ? (toWrap + m_riseResidue) : (m_riseResidue - phase));
+        var toFall = ((m_fallResidue < phase) ? (toWrap + m_fallResidue) : (m_fallResidue - phase));
+
+        // Every complete period contributes one edge of each kind and returns to the starting phase.
+        // Only the half-open tail [0, remainder) can contribute an extra edge or change the phase.
+        var (periods, remainder) = Math.DivRem(left: length, right: period);
 
         m_m2Cursor = masterHalfTick;
-        m_cursorPhase = Reduce(value: (m_cursorPhase + length), period: period);
+        m_cursorPhase = ((remainder >= toWrap) ? (remainder - toWrap) : (phase + remainder));
         AdvanceM2(
             fallFirst: (toFall < toRise),
-            falls: EdgesWithin(distance: toFall, length: length, period: period),
-            rises: EdgesWithin(distance: toRise, length: length, period: period)
+            falls: (periods + ((toFall < remainder) ? 1UL : 0UL)),
+            rises: (periods + ((toRise < remainder) ? 1UL : 0UL))
         );
     }
     /// <summary>Takes every M2 edge before a half master tick as already delivered, the position a restore resumes
@@ -191,35 +197,4 @@ public abstract class HgdBoard : ISnapshotable {
     /// <param name="falls">The falling edges in the span.</param>
     /// <param name="fallFirst">Whether the span's first edge, if it holds any, is a fall.</param>
     protected virtual void AdvanceM2(ulong rises, ulong falls, bool fallFirst) { }
-
-    // The edges, one every period starting distance in, within a span of length half ticks.
-    private static ulong EdgesWithin(ulong distance, ulong length, ulong period) {
-        if (length <= distance) {
-            return 0UL;
-        }
-
-        var rest = ((length - 1UL) - distance);
-
-        return ((rest < period) ? 1UL : (1UL + Quotient(value: rest, period: period)));
-    }
-    // A span between a board's observations is a few periods, so short quotients count by subtraction; a long one, as
-    // at the end of a frame, divides.
-    private static ulong Quotient(ulong value, ulong period) {
-        if (value >= (8UL * period)) {
-            return (value / period);
-        }
-
-        var quotient = 0UL;
-
-        for (; (value >= period); value -= period) {
-            ++quotient;
-        }
-
-        return quotient;
-    }
-    private static ulong Reduce(ulong value, ulong period) =>
-        (value - (Quotient(value: value, period: period) * period));
-    // A value below twice the period, reduced below it.
-    private static ulong Wrap(ulong value, ulong period) =>
-        ((value >= period) ? (value - period) : value);
 }

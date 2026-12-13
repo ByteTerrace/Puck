@@ -199,6 +199,23 @@ public sealed partial class HgdApu {
         public readonly byte Output =>
             (((Length == 0) || ((Shift & 1) != 0)) ? ((byte)0) : Envelope.Volume);
 
+        // Until an inserted bit reaches the upper tap, all feedback bits come from the original
+        // register. Bit i of this XOR is the feedback at step i. Append them above bit 14, then
+        // shift the whole word once. Only silent spans can have more than one unobserved step.
+        public void AdvanceShifts(int count) {
+            var tap = (ShortMode ? 6 : 1);
+            var bits = (int)Shift;
+
+            while (count > 0) {
+                var steps = Math.Min(val1: count, val2: (15 - tap));
+                var feedback = (bits ^ (bits >> tap));
+
+                bits = (((bits | (feedback << 15)) >> steps) & 0x7FFF);
+                count -= steps;
+            }
+            Shift = ((ushort)bits);
+        }
+
         public bool ClockTimer() {
             if (Timer != 0) {
                 --Timer;
