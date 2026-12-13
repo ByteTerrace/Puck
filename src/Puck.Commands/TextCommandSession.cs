@@ -276,6 +276,13 @@ public sealed class TextCommandSession : ITextCommandSink, IDisposable {
     }
     internal bool TryDequeuePending(out TextSessionWork? work) => m_pending.TryDequeue(result: out work);
     internal bool TryPeekPending(out TextSessionWork? work) => m_pending.TryPeek(result: out work);
+    // Whether a line queued in this session, at any place in its queue, satisfies the predicate. A moment's reading.
+    internal bool AnyPendingLine(Func<string, bool> predicate) {
+        foreach (var work in m_pending) {
+            if ((work.Line is { } line) && predicate(arg: line)) { return true; }
+        }
+        return false;
+    }
 
     /// <summary>Closes this ingress and refuses work still in its queue. Work already taken by the pump and injected
     /// simulation commands retain their normal execution semantics. Safe to call from a worker; disposal does not

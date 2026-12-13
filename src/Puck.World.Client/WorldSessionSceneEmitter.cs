@@ -535,6 +535,10 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_pool.ShadowBy(frame: frame);
     }
     /// <inheritdoc/>
+    /// <remarks>The stamp pool's static templates, lettered from the destination's own font catalog
+    /// (<see cref="WorldCreationInstances.TryPrepareStatic"/>).</remarks>
+    public bool TryPrepareEmission() => m_pool.TryPrepareStatic(textCatalog: TextCatalog());
+    /// <inheritdoc/>
     public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
         var definition = Scoped(definition: m_mirror.Definition);
 

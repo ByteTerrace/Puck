@@ -430,6 +430,15 @@ offline pool (`JobPool.Offline`, which `SdfMeshJobs.Offline` is):
   reconcile (`PublishFarProducts`).
 - *Response preparation* (`WorldFramePresenter`, `Lighting`), a few
   row-and-creation pairs a unit; it lands nothing but the compile caches.
+- *A static template's preparation* (`WorldRigidAssets`, `Bake`): a relieved
+  creation's template emitted into a builder nothing renders, so the source
+  tiles its emission derives are held before a composition asks for them
+  (`WorldPlacementStamper.PrepareTemplate`), drained where its emitter answers
+  whether its next emission is prepared (`TryPrepareStatic`). Until it is, the
+  composition emits nothing and its frames go on with the program they hold
+  (`ISdfSceneEmitter.TryPrepareEmission`,
+  `SdfCompositionFrameSource.PreparingWaiting`); the pool's cancellation stops
+  the derivation.
 
 The presentation's consumers share one owner per kind on a pool
 (`WorldClientJobs`), and a consumer's channel lives while it has jobs in
@@ -437,13 +446,15 @@ flight.
 
 **Forks.** The mesh audit's loops, the map's scatter cells and a tool's ground
 (`WorldGroundHeights.Derive`) fork through `PoolFork`; a relieved creation's
-source tiles fork on the pool the emitting frame hands, at `Frame`, or on the
-pool whose worker emits.
+source tiles fork on the pool whose worker prepares or emits them, or, for an
+emission no preparation answered (an offline capture), on the pool the
+emitting frame hands, at `Frame`.
 
 Its known limits: a far product's store read, a camera's open and its
 graph's teardown stay on the runtime's pool, as I/O; the `world.map` verb
 draws on a thread of its own, as a verb-driven tool; units still past 2 ms (a
-far product's build, a minimap tile, a query field's emission); and a job does not run
+far product's build, a minimap tile, a query field's emission, a template's
+preparation); and a job does not run
 in the execution context it was submitted from, as the tasks it replaces did,
 so an ambient scope (a scoped diagnostics sink) does not reach it.
 

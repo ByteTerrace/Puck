@@ -550,6 +550,17 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     }
 
     /// <inheritdoc/>
+    /// <remarks>Each projected neighbour's static templates, emitted without isolation or lettering
+    /// (<see cref="WorldRigidAssets.TryPrepareStatic"/>).</remarks>
+    public bool TryPrepareEmission() {
+        var prepared = true;
+
+        foreach (var projection in m_preparedStatic) {
+            prepared &= projection.Assets.TryPrepareStatic(isolation: null, jobs: m_jobs, text: null);
+        }
+        return prepared;
+    }
+    /// <inheritdoc/>
     public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
         ArgumentNullException.ThrowIfNull(argument: builder);
 

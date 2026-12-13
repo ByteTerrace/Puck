@@ -173,10 +173,20 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private DynamicTransform[] m_builtTransforms = [];
 
     /// <summary>Gets why the latest <see cref="CaptureFrame"/> filmed nothing or a frame that does not yet show what its
-    /// content calls for: one of <see cref="FirstProgramWaiting"/>, <see cref="LayoutWaiting"/> or
-    /// <see cref="LockedWaiting"/>; <see langword="null"/> when the frame shows the program its content calls for, or
-    /// ordinary presentation holds the program before a build. Read on the frame's thread.</summary>
+    /// content calls for: one of <see cref="FirstProgramWaiting"/>, <see cref="LayoutWaiting"/>,
+    /// <see cref="LockedWaiting"/> or <see cref="PreparingWaiting"/>; <see langword="null"/> when the frame shows the
+    /// program its content calls for, or ordinary presentation holds the program before a build or while an emitter
+    /// prepares. Read on the frame's thread.</summary>
     public string? Waiting { get; private set; }
+    /// <summary>The <see cref="Waiting"/> reason of a frame captured while an emitter prepares what the composition's next
+    /// emission derives (<see cref="ISdfSceneEmitter.TryPrepareEmission"/>): a frame before the first program films
+    /// nothing, and a tick-locked or converging frame carries the held program, which is not the one its content calls
+    /// for.</summary>
+    public const string PreparingWaiting = "an emitter is preparing what the composition's next emission derives";
+    /// <summary>Gets how many captures emitted nothing although an emission was due, because an emitter was still
+    /// preparing what it would derive (<see cref="ISdfSceneEmitter.TryPrepareEmission"/>). Read on the frame's
+    /// thread.</summary>
+    public long PreparingCaptures { get; private set; }
 
     /// <summary>The <see cref="Waiting"/> reason of a frame that films nothing while the first program builds.</summary>
     public const string FirstProgramWaiting = "the composition's first program is building";
@@ -1275,7 +1285,14 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var fits = (m_program is not null);
 
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-        if ((m_building is null) && (!fits || moved || (m_segments.SettlingOwner >= 0) || m_segments.MustReseat)) {
+        // An emission due while an emitter still prepares what it would derive waits for that work, never derives it
+        // here: the frame goes on with the program it holds, and an offline capture derives it on its own thread.
+        var due = ((m_building is null) && (!fits || moved || (m_segments.SettlingOwner >= 0) || m_segments.MustReseat));
+        var preparing = (due && !waitForBuild && !EmittersPrepared());
+
+        if (preparing) {
+            PreparingCaptures++;
+        } else if (due) {
             var emitted = marks[3];
             var pass = EmitSegments(
                 context: new SdfEmitContext(
@@ -1322,7 +1339,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         // their templates by instance ranges, which an emission may move: keep the previous complete frame until the
         // program holding the new ranges lands.
         if (!fits || (m_building is not null && m_templateLayoutChanged)) {
-            Waiting = ((m_program is null) ? FirstProgramWaiting : LayoutWaiting);
+            Waiting = ((m_program is null) ? (preparing ? PreparingWaiting : FirstProgramWaiting) : LayoutWaiting);
             if (m_program is not null) {
                 LayoutWaits++;
                 LongestLayoutWait = Math.Max(val1: LongestLayoutWait, val2: ++m_layoutWaitRun);
@@ -1332,8 +1349,18 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
         m_layoutWaitRun = 0;
 
-        Waiting = ((WaitsForBuild && (m_building is not null)) ? LockedWaiting : null);
+        Waiting = (!WaitsForBuild ? null : ((m_building is not null) ? LockedWaiting : (preparing ? PreparingWaiting : null)));
         return true;
+    }
+    // Asks every emitter whether its next emission is prepared (ISdfSceneEmitter.TryPrepareEmission), every one each
+    // time, so each starts what it lacks in the same capture.
+    private bool EmittersPrepared() {
+        var prepared = true;
+
+        for (var index = 0; (index < m_emitters.Count); index++) {
+            prepared &= m_emitters[index].TryPrepareEmission();
+        }
+        return prepared;
     }
 
     // Prepares every emitter for the frame, in list order, naming each one's time when they run long together.

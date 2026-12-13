@@ -71,6 +71,54 @@ public sealed class SdfCompositionFrameSourceLawTests {
         Assert.Null(@object: source.Waiting);
         Assert.False(condition: gate.TimedOut);
     }
+    // THE LAW: an emission due while an emitter prepares what it would derive (ISdfSceneEmitter.TryPrepareEmission)
+    // waits for that work and never derives it on the frame's thread: the first frame films nothing and says why, a moved
+    // program in ordinary presentation goes on with the program it holds and answers nothing, a tick-locked frame carries
+    // that program with the preparation's reason, and the emission runs once the emitter is prepared. An offline capture
+    // does not ask, and emits what its content calls for.
+    [Fact]
+    public void AnEmissionWaitsForItsEmittersPreparationWhileTheFramesGoOnWithTheProgramTheyHold() {
+        var emitter = new RadiusEmitter { Preparing = true };
+        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
+
+        Assert.Null(@object: Capture(source: source));
+        Assert.False(condition: source.Building);
+        Assert.Equal(expected: SdfCompositionFrameSource.PreparingWaiting, actual: source.Waiting);
+        Assert.Equal(expected: 0L, actual: source.Emissions);
+        emitter.Preparing = false;
+
+        var first = Settle(source: source);
+
+        Assert.Equal(expected: 1f, actual: first.Program.Instances[0].Radius);
+        emitter.Preparing = true;
+        emitter.Radius = 2f;
+
+        var held = Capture(source: source)!;
+
+        Assert.Same(expected: first.Program, actual: held.Program);
+        Assert.False(condition: source.Building);
+        Assert.Null(@object: source.Waiting);
+        emitter.TickLocked = true;
+        Assert.Same(expected: first.Program, actual: Capture(source: source)!.Program);
+        Assert.Equal(expected: SdfCompositionFrameSource.PreparingWaiting, actual: source.Waiting);
+        Assert.Equal(expected: 1L, actual: source.Emissions);
+        Assert.Equal(expected: 3L, actual: source.PreparingCaptures);
+        emitter.Preparing = false;
+
+        var adopted = Settle(source: source, until: frame => !ReferenceEquals(objA: frame.Program, objB: first.Program));
+
+        Assert.Equal(expected: 2f, actual: adopted.Program.Instances[0].Radius);
+        Assert.Null(@object: source.Waiting);
+        emitter.TickLocked = false;
+        emitter.Preparing = true;
+        emitter.Radius = 3f;
+
+        var asked = emitter.PreparationsAsked;
+        var offline = source.CaptureOfflineFrame(deltaSeconds: 0f, height: 8, interpolationAlpha: 0f, width: 8)!;
+
+        Assert.Equal(expected: 3f, actual: offline.Program.Instances[0].Radius);
+        Assert.Equal(expected: asked, actual: emitter.PreparationsAsked);
+    }
     // THE LAW: a slot keeps its row while its owner holds its seat. Another owner taking rows while a build stands, past
     // the table's end, moves no row the held program addresses, so the frames go on filming the held program with every
     // standing slot packed where it was, and the build lands on a later frame.
@@ -342,6 +390,9 @@ public sealed class SdfCompositionFrameSourceLawTests {
         public SdfSlotSeats Seats { get; } = new();
         public int Seat { get; }
         public bool TickLocked { get; set; }
+        // Whether the emitter answers that its next emission is still prepared elsewhere, and how often it was asked.
+        public bool Preparing { get; set; }
+        public int PreparationsAsked { get; private set; }
         private SdfProgram? m_dressed;
         private int m_revision;
 
@@ -362,6 +413,10 @@ public sealed class SdfCompositionFrameSourceLawTests {
         public int RevisionComponentCount => 1;
 
         public void WriteRevision(Span<int> destination) => destination[0] = m_revision;
+        public bool TryPrepareEmission() {
+            PreparationsAsked++;
+            return !Preparing;
+        }
         public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
             var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
 

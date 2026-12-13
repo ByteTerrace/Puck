@@ -241,6 +241,9 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // honour. Silently reserving fewer slots would misrepresent the authored policy; buffer growth cannot add screen
     // indices beyond the engine's screen-surface limit.
     /// <inheritdoc/>
+    /// <remarks>The stamp pool's static templates (<see cref="WorldCreationInstances.TryPrepareStatic"/>).</remarks>
+    public bool TryPrepareEmission() => m_animator.TryPrepareStatic(textCatalog: m_text.Catalog);
+    /// <inheritdoc/>
     public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
         ArgumentNullException.ThrowIfNull(argument: builder);
 

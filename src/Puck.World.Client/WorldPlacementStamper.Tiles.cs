@@ -46,12 +46,15 @@ public static partial class WorldPlacementStamper {
     /// <param name="jobs">The pool the emitting frame forks the surface's tests across at the frame's class, or
     /// <see langword="null"/>: on a pool's worker they fork on that pool at its work's class, and elsewhere across the
     /// runtime's pool (<see cref="ForkTiles"/>).</param>
+    /// <param name="cancellation">Stops a derivation that has not finished, which then keeps nothing: a preparation's
+    /// (<see cref="PrepareTemplate"/>) as its job is cancelled.</param>
     /// <returns>The tiles holding surface, in grid order, and the copy's solid core, or <see langword="null"/>.</returns>
     /// <remarks>A shape is left out of a tile only where it cannot change the sign of the tile's field: a shape that adds
     /// solid (a union-family blend) or carves (a subtraction) whose box, grown by its blend's radius and the relief's
     /// amplitude, misses the tile's box. An intersection-family shape reaches everything accumulated before it, so it is
     /// never left out. A tile no solid-adding shape reaches holds no surface and is not emitted.</remarks>
-    internal static SourceTiling? SourceTilesOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform, Puck.Hosting.Jobs.JobPool? jobs = null) {
+    /// <exception cref="OperationCanceledException"><paramref name="cancellation"/> stopped the derivation.</exception>
+    internal static SourceTiling? SourceTilesOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform, Puck.Hosting.Jobs.JobPool? jobs = null, CancellationToken cancellation = default) {
         if ((document.Noise is null) || (document.Shapes is not { Count: > 0 })) { return null; }
 
         // Every emission of the scene asks again, and the surface test walks the field over thousands of boxes, so each
@@ -64,7 +67,7 @@ public static partial class WorldPlacementStamper {
             }
         }
 
-        var tiles = DeriveSourceTiles(document: document, hidden: hidden, jobs: jobs, transform: transform);
+        var tiles = DeriveSourceTiles(cancellation: cancellation, document: document, hidden: hidden, jobs: jobs, transform: transform);
 
         lock (memo) {
             if (memo.Entries.Count >= TileMemoCopies) { memo.Entries.RemoveAt(index: 0); }
@@ -74,6 +77,46 @@ public static partial class WorldPlacementStamper {
     }
     // The copies whose tiles one document keeps: a terrain stands once or a few times.
     private const int TileMemoCopies = 8;
+
+    /// <summary>Returns whether an emission of a creation may derive source tiles (<see cref="SourceTilesOf"/>): it
+    /// carries relief over its shapes.</summary>
+    /// <param name="document">The creation document.</param>
+    /// <returns>Whether its emission may derive them.</returns>
+    internal static bool MayTile(CreationDocument document) => ((document.Noise is not null) && (document.Shapes is { Count: > 0 }));
+    /// <summary>Emits a static template of a creation, as a catalogue of rigid copies holds it (<see cref="WorldRigidAssets"/>):
+    /// the creation at the origin, unturned, at its own scale, which each copy places.</summary>
+    /// <param name="builder">The program builder.</param>
+    /// <param name="creation">The creation row.</param>
+    /// <param name="definition">The definition the template's rows belong to.</param>
+    /// <param name="palette">The palette ids the template's shapes shade with.</param>
+    /// <param name="hidden">The shapes the template leaves out, or <see langword="null"/> for none.</param>
+    /// <param name="text">The packed font catalog its lettering is emitted from, or <see langword="null"/> for none.</param>
+    /// <param name="seed">The world seed its lattices are placed by.</param>
+    /// <param name="cancellation">Stops a derivation the emission makes (<see cref="SourceTilesOf"/>).</param>
+    internal static void EmitTemplate(SdfProgramBuilder builder, WorldPrototype creation, WorldDefinition definition, int[] palette, bool[]? hidden, Puck.Text.PackedFontAtlasCatalog? text, ulong seed, CancellationToken cancellation = default) =>
+        EmitPlacement(builder, creation.EngineDocument, definition, palette, new WorldPlacement(string.Empty, creation.Id, Vector3.Zero, 0f, 1f),
+            textCatalog: text, worldSeed: seed, volumes: null, mesh: null, meshMaterial: 0, meshDraws: null, meshScope: null, firstMesh: 0, hidden: hidden,
+            frameOverride: new CompiledPlacementFrame(Vector3.Zero, 0f), cancellation: cancellation);
+    /// <summary>Emits a static template (<see cref="EmitTemplate"/>) into a builder of its own that nothing renders, so
+    /// what its emission derives on its own thread (its source tiles) is held before an emission on a presenting thread
+    /// asks for it. Safe on any thread: it reads its arguments and writes only its own builder and the shared derived
+    /// caches.</summary>
+    /// <param name="creation">The creation row.</param>
+    /// <param name="definition">The definition the template's rows belong to.</param>
+    /// <param name="hidden">The shapes the template leaves out, or <see langword="null"/> for none.</param>
+    /// <param name="text">The packed font catalog its lettering is emitted from, or <see langword="null"/> for none.</param>
+    /// <param name="seed">The world seed its lattices are placed by.</param>
+    /// <param name="cancellation">Stops the preparation, which then keeps nothing it had not finished.</param>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellation"/> stopped the preparation.</exception>
+    internal static void PrepareTemplate(WorldPrototype creation, WorldDefinition definition, bool[]? hidden, Puck.Text.PackedFontAtlasCatalog? text, ulong seed, CancellationToken cancellation) {
+        var builder = new SdfProgramBuilder();
+        var palette = new int[Math.Max(val1: 1, val2: PaletteLength(document: creation.EngineDocument))];
+
+        for (var index = 0; (index < palette.Length); index++) {
+            palette[index] = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+        }
+        EmitTemplate(builder: builder, cancellation: cancellation, creation: creation, definition: definition, hidden: hidden, palette: palette, seed: seed, text: text);
+    }
     // The fewest boxes a run of the surface's forks tests: each test bounds the field over a box, so a few of them pay
     // for a partition.
     private const int TileForkRun = 4;
@@ -101,10 +144,11 @@ public static partial class WorldPlacementStamper {
     }
     private static readonly Puck.Abstractions.CodeDerivedTable<CreationDocument, TileMemo> TileMemos = new();
 
-    private static bool HiddenEqual(bool[]? a, bool[]? b) =>
+    // Whether two hidden masks leave out the same shapes, null and an all-false mask alike.
+    internal static bool HiddenEqual(bool[]? a, bool[]? b) =>
         ((a is null) ? ((b is null) || (Array.IndexOf(array: b, value: true) < 0)) : ((b is null) ? (Array.IndexOf(array: a, value: true) < 0) : a.AsSpan().SequenceEqual(other: b)));
 
-    private static SourceTiling? DeriveSourceTiles(CreationDocument document, bool[]? hidden, CreationStampTransform transform, Puck.Hosting.Jobs.JobPool? jobs) {
+    private static SourceTiling? DeriveSourceTiles(CreationDocument document, bool[]? hidden, CreationStampTransform transform, Puck.Hosting.Jobs.JobPool? jobs, CancellationToken cancellation) {
         if ((document.Noise is not { } relief) || (document.Shapes is not { Count: > 0 } shapes)) { return null; }
 
         var spacing = (relief.DetailSpacing() * transform.Scale);
@@ -126,7 +170,7 @@ public static partial class WorldPlacementStamper {
         if (VectorFunctions.MaxComponent(value: (region.High - region.Low)) <= edge) { return null; }
 
         var overlap = (edge / TileOverlapShare);
-        var surface = SurfaceOf(document: document, hidden: hidden, jobs: jobs, transform: transform, region: (region.Low, region.High), edge: edge, overlap: overlap);
+        var surface = SurfaceOf(cancellation: cancellation, document: document, hidden: hidden, jobs: jobs, transform: transform, region: (region.Low, region.High), edge: edge, overlap: overlap);
         var tiles = new List<SourceTile>();
 
         foreach (var (low, high) in surface.Boxes) {
@@ -158,7 +202,8 @@ public static partial class WorldPlacementStamper {
     // surface crosses, as the seam rule asks, and an overlap past the surface elsewhere, so the faces that close it inside
     // the solid are no larger than the surface's own span in the cell. The core is the ball about the copy's origin that
     // reaches no cell that may hold surface or is air (nor past the region): every point of it lies in a cell proved solid.
-    private static (List<(Vector3 Low, Vector3 High)> Boxes, SdfSolidCore? Core) SurfaceOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform, (Vector3 Low, Vector3 High) region, float edge, float overlap, Puck.Hosting.Jobs.JobPool? jobs) {
+    // A cancelled derivation stops at its next cell, its forks' items skipping what is left, and throws once they join.
+    private static (List<(Vector3 Low, Vector3 High)> Boxes, SdfSolidCore? Core) SurfaceOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform, (Vector3 Low, Vector3 High) region, float edge, float overlap, Puck.Hosting.Jobs.JobPool? jobs, CancellationToken cancellation) {
         var field = DrawnField(document: document, hidden: hidden, transform: transform);
         var origin = transform.Origin;
         var fine = (edge / (1 << FineShift));
@@ -188,14 +233,18 @@ public static partial class WorldPlacementStamper {
         var nearest = new Nearest[tileCells.Count];
 
         ForkTiles(count: tileCells.Count, jobs: jobs, body: index => {
-            var (tx, ty, tz) = tileCells[index];
             var local = new Nearest();
+
+            nearest[index] = local;
+            if (cancellation.IsCancellationRequested) { return; }
+
+            var (tx, ty, tz) = tileCells[index];
             ((int X, int Y, int Z) Low, (int X, int Y, int Z) High)? hull = null;
 
             Fine(x: (tx << FineShift), y: (ty << FineShift), z: (tz << FineShift), size: (1 << FineShift), hull: ref hull, near: local);
             hulls[index] = hull;
-            nearest[index] = local;
         });
+        cancellation.ThrowIfCancellationRequested();
         foreach (var local in nearest) { near.Join(other: local); }
 
         var boxes = new List<(Vector3 Low, Vector3 High)>(capacity: tileCells.Count);
@@ -213,11 +262,13 @@ public static partial class WorldPlacementStamper {
             if ((low.X <= high.X) && (low.Y <= high.Y) && (low.Z <= high.Z)) { boxes.Add(item: (low, high)); }
         }
 
-        return (boxes, Core(edge: edge, field: field, jobs: jobs, near: near, origin: origin));
+        return (boxes, Core(cancellation: cancellation, edge: edge, field: field, jobs: jobs, near: near, origin: origin));
 
         // The tiles under a cell `size` fine cells wide: a pruned cell offers its distance to the core when it is air, and
         // a tile that may hold surface is kept for the fine pass.
         void Coarse(int x, int y, int z, int size) {
+            cancellation.ThrowIfCancellationRequested();
+
             var (low, high) = CellBox(x: x, y: y, z: z, size: size);
 
             if ((low.X > high.X) || (low.Y > high.Y) || (low.Z > high.Z)) { return; }
@@ -273,7 +324,7 @@ public static partial class WorldPlacementStamper {
     // nearest is air, no wider than CoreCell, or the search has spent CoreTests; its distance is the core's radius, since
     // every cell nearer was proved solid. Null when the core is no wider than a tile's edge, which hides nothing a tile's
     // own distance would not.
-    private static SdfSolidCore? Core(SdfFieldEvaluator field, Nearest near, Vector3 origin, float edge, Puck.Hosting.Jobs.JobPool? jobs) {
+    private static SdfSolidCore? Core(SdfFieldEvaluator field, Nearest near, Vector3 origin, float edge, Puck.Hosting.Jobs.JobPool? jobs, CancellationToken cancellation) {
         var frontier = near.Frontier;
         var tests = 0;
         var radius = near.Floor;
@@ -283,6 +334,7 @@ public static partial class WorldPlacementStamper {
         // Each round halves the nearest cells together, the halves tested in parallel: a round may halve a cell the
         // sequential search would have stopped short of, which costs tests and never certifies less.
         while (frontier.TryPeek(element: out var nearest, priority: out var distance) && (distance < radius)) {
+            cancellation.ThrowIfCancellationRequested();
             if ((VectorFunctions.MaxComponent(value: (nearest.High - nearest.Low)) <= CoreCell) || (tests >= CoreTests)) {
                 radius = distance;
                 break;

@@ -386,7 +386,11 @@ again, steps none, and narrates the hold once on standard error
 (`[offscreen] holding tick T until its frame renders: <reason>`), until the
 root renders it. A cold pipeline build, a graph rebuilding at a new extent and
 an input that produced nothing for the frame each hold the tick, so no frame
-shows an older image for a newer tick. A refused frame releases the tick, since
+shows an older image for a newer tick. A `quit` the console queued behind a
+mutation only a step applies releases the hold: no frame of the ticks that
+remain is shown, so the host takes that step and the quit runs at the next
+boundary (`TextCommandSource.AdministrativeExitAwaitsStep`); a quit behind a
+tick wait or an owed capture still waits for it. A refused frame releases the tick, since
 nothing the host does can render it; the root names the refusal. A refusal is
 something only a change to what a build was made from retries: a node's
 refused graph, or a package's refusal of its instance, such as an SDF

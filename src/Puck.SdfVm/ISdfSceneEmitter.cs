@@ -81,6 +81,15 @@ public interface ISdfSceneEmitter {
     /// is true only for an offline diagnostic emission, which an emitter may answer with its largest legal form, and
     /// false for every composed frame.</param>
     void Emit(SdfProgramBuilder builder, in SdfEmitContext context);
+    /// <summary>Returns whether this source's next emission derives nothing on the emitting thread that the source
+    /// prepares as background work instead (a relieved creation's source tiles); otherwise starts preparing what it
+    /// lacks, once, and answers <see langword="false"/>. Asked after <see cref="PrepareFrame"/>, on the capture's thread,
+    /// whenever the composition is about to emit; while any source answers <see langword="false"/> the composition
+    /// emits nothing and keeps the program it holds (<see cref="SdfCompositionFrameSource.PreparingWaiting"/>), so the
+    /// frame never waits on that work. An offline capture does not ask: it derives what it emits on its own thread. The
+    /// default, <see langword="true"/>, is correct for a source that prepares nothing.</summary>
+    /// <returns>Whether the source's next emission is prepared.</returns>
+    bool TryPrepareEmission() => true;
 
     /// <summary>Names this source's segments of the composed program (<see cref="SdfProgramSegments.Emit{TState}"/>),
     /// each a part of its content emitted alone and kept until the revision the source names for it moves. The host asks
