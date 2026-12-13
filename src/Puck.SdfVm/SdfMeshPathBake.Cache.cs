@@ -159,15 +159,17 @@ public sealed partial class SdfMeshPathBake {
     // short account costs a read a group a second at most rather than a worker spinning on it. The group stays held
     // meanwhile, offering no lattice. On the pool.
     private void Reload(Group group) {
-        using (EnterGate(site: SdfMeshBakeReport.Gate.Load)) {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var epoch = HostAccount.RoomEpoch;
+
+        Publish(group: group, site: SdfMeshBakeReport.Gate.Load, apply: () => {
             if (group.Retired || !GroupList.Holds(group: group)) { return; }
 
             var seconds = Math.Min(val1: MostReloadSeconds, val2: (1 << Math.Min(val1: group.LoadRetries, val2: 5)));
-            var now = System.Diagnostics.Stopwatch.GetTimestamp();
 
             group.LoadRetries++;
-            m_reloads.Add(item: (group, now, (now + (seconds * System.Diagnostics.Stopwatch.Frequency)), HostAccount.RoomEpoch));
-        }
+            m_reloads.Add(item: (group, now, (now + (seconds * System.Diagnostics.Stopwatch.Frequency)), epoch));
+        });
     }
     // Gives a replacement's place back to the group it stood in for, which drew throughout, and lets the replacement
     // go with the claims it took. Under the gate, on the frame's thread.
@@ -454,19 +456,28 @@ public sealed partial class SdfMeshPathBake {
         if (!group.QueueWork()) { mesh.Release(); return; }
         group.Contouring = true;
         EnqueueStage(group, urgent: true, dropped: () => mesh.Release(), work: () => {
+            var written = false;
+
             try {
                 var key = group.Dynamic ? SdfMeshLibrary.FormGeometry(group.Form) : group.Sealed;
-                var written = !group.Retired && StageCodeCurrent(group) && disk.Write(group.Identity, key, mesh, materials);
-                using (EnterGate(site: SdfMeshBakeReport.Gate.Land)) {
+
+                written = !group.Retired && StageCodeCurrent(group) && disk.Write(group.Identity, key, mesh, materials);
+            } catch {
+                mesh.Release();
+                throw;
+            }
+            // The stage's claim on the mesh passes to its publication, which lets it go once the draw is decided.
+            Publish(group: group, site: SdfMeshBakeReport.Gate.Land, apply: () => {
+                try {
                     group.Contouring = false;
                     if (GroupList.Holds(group)) {
                         if (!group.Fill) { CompleteDraw(group, SdfProductOutcome.Ready, mesh.Acquire(), numbering: new SdfMeshNumbering(materials, Closed: false)); }
                         else { CompleteDraw(group, written ? SdfProductOutcome.Ready : SdfProductOutcome.Failed, reason: written ? null : "store write failed"); }
                     }
+                } finally {
+                    mesh.Release();
                 }
-            } finally {
-                mesh.Release();
-            }
+            });
         });
     }
     // A completed worker may have failed or released its product without a store entry.

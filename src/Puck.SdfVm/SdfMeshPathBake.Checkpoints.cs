@@ -126,17 +126,16 @@ public sealed partial class SdfMeshPathBake {
         var keys = current.Identity;
 
         if (store.TryReadCheckpoint(keys.Simplification, current.Geometry, out var simplified)) {
-            using (EnterGate(site: BakeGate.Checkpoint)) { m_accounts.SimplifyHits++; }
+            _ = Interlocked.Increment(location: ref m_accounts.SimplifyHits);
             if (simplified is not null) { group.DiagnosticCell = simplified.BakeCell; }
             PublishMesh(group, simplified, merged: 0);
             return true;
         }
         var found = store.TryReadCheckpoint(keys.Contouring, current.Geometry, out var contour);
-        using (EnterGate(site: BakeGate.Checkpoint)) {
-            group.CheckedCheckpoints = true;
-            m_accounts.SimplifyMisses++;
-            if (found) { m_accounts.ContourHits++; } else { m_accounts.ContourMisses++; }
-        }
+
+        _ = Interlocked.Increment(location: ref m_accounts.SimplifyMisses);
+        if (found) { _ = Interlocked.Increment(location: ref m_accounts.ContourHits); } else { _ = Interlocked.Increment(location: ref m_accounts.ContourMisses); }
+        Publish(group: group, site: BakeGate.Checkpoint, apply: () => group.CheckedCheckpoints = true);
         if (!found) { return false; }
 
         if (contour is not null) { group.DiagnosticCell = contour.BakeCell; }
@@ -242,22 +241,25 @@ public sealed partial class SdfMeshPathBake {
 
             Account(since: started, stage: BakeStage.Load);
             if (read) {
+                // The read samples answer the group as a dispatch's would, the group in flight and holding no lattice
+                // from the moment its probe is published; the answer's own publication follows it.
                 using var answer = Decode(group, in request, samples, offset: 0);
-                using (EnterGate(site: BakeGate.Checkpoint)) {
+
+                Publish(group: group, site: BakeGate.Checkpoint, apply: () => {
                     if (!GroupList.Holds(group: group)) { return; }
                     group.Contouring = false;
                     group.InFlight = true;
                     group.Next = null;
                     m_accounts.SampleHits++;
-                }
+                });
                 AnswerGroup(group, in request, answer);
                 return;
             }
 
-            using (EnterGate(site: BakeGate.Checkpoint)) {
+            Publish(group: group, site: BakeGate.Checkpoint, apply: () => {
                 group.Contouring = false;
                 group.ProbeMissed = true;
-            }
+            });
         } finally {
             samples.Release();
         }

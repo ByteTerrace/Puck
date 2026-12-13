@@ -426,9 +426,9 @@ public sealed partial class SdfMeshPathBake {
 
         if (empty && group.Stands(field: field)) { StoreEmpty(group); }
 
-        FinalLattice? emptied = null;
+        var asked = request;
 
-        using (EnterGate(site: BakeGate.Slab)) {
+        Publish(group: group, site: BakeGate.Slab, apply: () => {
             group.Contouring = false;
             if (!GroupList.Holds(group: group) || !ReferenceEquals(objA: group.Final, objB: final)) { return; }
             var current = group.Stands(field: field);
@@ -455,7 +455,7 @@ public sealed partial class SdfMeshPathBake {
             }
             if (final is not null) {
                 if (bounded && empty) {
-                    emptied = EndEmptyFinal(group: group);
+                    EndEmptyFinal(group: group)?.Dispose();
                 } else {
                     final.Blocks = (bounded ? blocks : null);
                     group.Next = SlabOf(group: group);
@@ -465,11 +465,10 @@ public sealed partial class SdfMeshPathBake {
                 group.FoundNoSurface(how: $" after {group.Refinements} refinements, by its bounds");
                 CompleteDraw(group, SdfProductOutcome.Empty);
             } else {
-                group.Next = (bounded ? blocks!.Request(end: blocks.Count.Z, first: 0, lattice: in request) : request) with { Bounded = true };
+                group.Next = (bounded ? blocks!.Request(end: blocks.Count.Z, first: 0, lattice: in asked) : asked) with { Bounded = true };
             }
             if (refusedTile && current) { group.Outcome = "padded closing box is empty"; }
-        }
-        emptied?.Dispose();
+        });
     }
 
     private static SdfBakeBoxSign BoxSign(SdfFieldEvaluator evaluator, Vector3 low, Vector3 high, float margin = 0f) =>
@@ -766,7 +765,7 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // Under the gate: ends a group whose final lattice holds no crossed cell, handing back the lattice for its caller to
-    // dispose off the gate.
+    // dispose.
     private FinalLattice? EndEmptyFinal(Group group) {
         var emptied = group.Final;
 

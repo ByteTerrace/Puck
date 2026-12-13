@@ -9,13 +9,13 @@ public sealed partial class SdfMeshPathBake {
     // background jobs (BakeJob) of one owner at JobClass.Bake, ranked live by JobOrder; its floor judgements are jobs of
     // an owner of their own, one after another (JudgeFloors); and every job of the bake settles into one channel, which
     // the frame drains where it prepares (DrainJobs), and whose discard action hands a job that never ran to its end its
-    // cleanup (BakeJob.Discard). Under m_jobsGate: the owners and the channel, made at first use, and whether the bake's
-    // retirement closed them (CloseJobs), after which a job is discarded rather than submitted.
-    private readonly Lock m_jobsGate = new();
+    // cleanup (BakeJob.Discard). The owners and the channel are made at first use by whichever thread submits first and
+    // published by one interlocked exchange (OpenOnce), and the bake's retirement closes them (CloseJobs), after which a
+    // job is discarded rather than submitted; no lock, so a worker submitting a stage takes none the frame holds.
     private JobOwner? m_jobOwner;
     private JobOwner? m_judgeOwner;
     private JobChannel<BakeJob>? m_jobResults;
-    private bool m_jobsClosed;
+    private int m_jobsClosed;
     // The thread that drains the channel, its one reader (JobChannel.TryRead), fixed by the first frame that prepares the
     // bake; zero before. A frame another thread prepares leaves what the channel holds to the next one this thread does.
     private int m_drainThread;
@@ -176,49 +176,50 @@ public sealed partial class SdfMeshPathBake {
     // retired or the pool is disposed.
     private bool TryOpenJobs(bool judge, out JobPool pool, out JobOwner owner, out JobChannel<BakeJob> results) {
         pool = Jobs;
-        lock (m_jobsGate) {
-            if (!m_jobsClosed) {
-                try {
-                    m_jobResults ??= pool.CreateChannel<BakeJob>(capacity: JobResultCapacity, discard: static job => job.Discard(), name: ("mesh bake: " + Residency));
-                    owner = (judge
-                        ? (m_judgeOwner ??= pool.CreateOwner(jobClass: JobClass.Bake, name: ("mesh floor judge: " + Residency)))
-                        : (m_jobOwner ??= pool.CreateOwner(comparer: JobOrder.Instance, jobClass: JobClass.Bake, name: ("mesh bake: " + Residency), peers: BakePeers)));
-                    results = m_jobResults;
-                    return true;
-                } catch (ObjectDisposedException) {
-                    m_jobsClosed = true;
-                }
-            }
-        }
         owner = null!;
         results = null!;
-        return false;
+        if (Volatile.Read(location: ref m_jobsClosed) != 0) { return false; }
+        try {
+            var opening = pool;
+
+            if (!OpenOnce(made: out results, slot: ref m_jobResults, make: () => opening.CreateChannel<BakeJob>(capacity: JobResultCapacity, discard: static job => job.Discard(), name: ("mesh bake: " + Residency)))) { return false; }
+            return (judge
+                ? OpenOnce(made: out owner, slot: ref m_judgeOwner, make: () => opening.CreateOwner(jobClass: JobClass.Bake, name: ("mesh floor judge: " + Residency)))
+                : OpenOnce(made: out owner, slot: ref m_jobOwner, make: () => opening.CreateOwner(comparer: JobOrder.Instance, jobClass: JobClass.Bake, name: ("mesh bake: " + Residency), peers: BakePeers)));
+        } catch (ObjectDisposedException) {
+            _ = Interlocked.Exchange(location1: ref m_jobsClosed, value: 1);
+            return false;
+        }
+    }
+    // The owner or channel a slot holds, made by the first thread that finds it empty and published by one interlocked
+    // exchange (a thread that loses the race lets its own go); false once the bake's jobs are closed, which a thread that
+    // published after CloseJobs emptied the slots finds as it looks again, taking back and letting go of what it made.
+    private bool OpenOnce<T>(ref T? slot, Func<T> make, out T made) where T : class, IDisposable {
+        made = null!;
+        if (Volatile.Read(location: ref slot) is not { } held) {
+            var fresh = make();
+
+            held = (Interlocked.CompareExchange(comparand: null, location1: ref slot, value: fresh) ?? fresh);
+            if (!ReferenceEquals(objA: held, objB: fresh)) { fresh.Dispose(); }
+        }
+        if (Volatile.Read(location: ref m_jobsClosed) != 0) {
+            if (ReferenceEquals(objA: Interlocked.CompareExchange(comparand: held, location1: ref slot, value: null), objB: held)) { held.Dispose(); }
+            return false;
+        }
+        made = held;
+        return true;
     }
     // Closes the bake's jobs as it retires: each owner cancels every job not yet run to its end (the pool discards each
     // with its cleanup, BakeJob.Discard; one whose unit runs ends with that unit) and refuses new ones, and the channel
     // lets go of what it holds. On the retiring thread, outside the gate.
     private void CloseJobs() {
-        JobOwner? owner;
-        JobOwner? judge;
-        JobChannel<BakeJob>? results;
-
-        lock (m_jobsGate) {
-            m_jobsClosed = true;
-            (owner, judge, results) = (m_jobOwner, m_judgeOwner, m_jobResults);
-            (m_jobOwner, m_judgeOwner) = (null, null);
-            Volatile.Write(location: ref m_jobResults, value: null);
-        }
-        owner?.Dispose();
-        judge?.Dispose();
-        results?.Dispose();
+        _ = Interlocked.Exchange(location1: ref m_jobsClosed, value: 1);
+        Interlocked.Exchange(location1: ref m_jobOwner, value: null)?.Dispose();
+        Interlocked.Exchange(location1: ref m_judgeOwner, value: null)?.Dispose();
+        Interlocked.Exchange(location1: ref m_jobResults, value: null)?.Dispose();
     }
     // Reorders the bake's queued stages by their groups' ranks once a measure has moved them (Prioritize).
-    private void RerankJobs() {
-        JobOwner? owner;
-
-        lock (m_jobsGate) { owner = m_jobOwner; }
-        owner?.Rerank();
-    }
+    private void RerankJobs() => Volatile.Read(location: ref m_jobOwner)?.Rerank();
     // Takes what the bake's jobs settled into its channel since the frame before, at the frame's preparation: a floor
     // judgement that refused its floor declines it as the frames see it (TraceVerdict.Declined), and a job whose unit
     // threw is reported and its cleanup run (BakeJob.Discard; nothing for a job that ran to its end). Answers whether a
@@ -247,10 +248,7 @@ public sealed partial class SdfMeshPathBake {
     // Describes the bake's jobs on the pool for its work line (DescribeWork): the stages queued every bake's, this bake's
     // jobs unsettled, the units they ran and those past the pool's bound with the longest, and the pool's background work.
     private string DescribeJobs() {
-        JobOwner? owner;
-
-        lock (m_jobsGate) { owner = m_jobOwner; }
-
+        var owner = Volatile.Read(location: ref m_jobOwner);
         var reading = Jobs.ReadScheduler();
 
         return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,

@@ -73,7 +73,8 @@ public sealed partial class SdfMeshPathBake {
     // What the bake counts for its done line, and what that line says (SdfMeshBakeReport, outside the bake's code identity):
     // the stage ticks, the samples of each kind, the takes made while a group still owed a lattice and what ended each
     // take's batch, the groups waiting on a dispatch, in flight and on the workers, and the frame thread's waits on the
-    // bake's gate, which show a worker holding it through array-sized work as frame time.
+    // bake's gate, which show another of the threads that take it (the demand measure's lane, a build's plan, a verb)
+    // holding it as frame time; no pool worker takes it (ApplyPublications).
     private readonly SdfMeshBakeReport.Accounts m_accounts = new();
     // How deep the thread holding the gate has entered it (the gate is reentrant). Read and written only under the gate.
     private int m_gateDepth;
@@ -123,8 +124,9 @@ public sealed partial class SdfMeshPathBake {
 
     // Takes the gate for a frame's step that a later frame may do in its place (ObserveResidency, ExchangeAhead): at once
     // when no other thread holds it; otherwise false, deferring the step, unless the step has been deferred MostDeferred
-    // frames in a row, when it waits for the gate. So the frame waits behind a worker's hold at most one frame in
-    // MostDeferred + 1 for each such step, and the step is never put off for good.
+    // frames in a row, when it waits for the gate. So the frame waits behind another thread's hold (the demand measure's
+    // lane, a build's plan, a verb) at most one frame in MostDeferred + 1 for each such step, and the step is never put
+    // off for good.
     private bool EnterGateOrDefer(SdfMeshBakeReport.Gate site, ref int deferred, out GateScope scope) {
         if (TryEnterGateNow(scope: out scope, site: site)) {
             deferred = 0;
@@ -175,15 +177,19 @@ public sealed partial class SdfMeshPathBake {
         private long m_entered;
         private long m_nested;
 
-        // Holds the gate its caller has entered.
+        // Holds the gate its caller has entered. The outermost entry first applies what the workers published since the
+        // gate was last held (ApplyPublications), so the hold reads the bake as they left it.
         public GateScope(SdfMeshPathBake owner, SdfMeshBakeReport.Gate site, long waited) {
             m_owner = owner;
             m_site = site;
             m_entered = Stopwatch.GetTimestamp();
             m_nested = owner.m_accounts.GateNestedTicks;
             Waited = waited;
-            if (owner.m_gateDepth++ == 0) { owner.m_gateHeldSince = m_entered; }
             SdfMeshBakeReport.GateEntered();
+            if (owner.m_gateDepth++ == 0) {
+                owner.m_gateHeldSince = m_entered;
+                owner.ApplyPublications();
+            }
         }
 
         // The Stopwatch ticks the entry waited for the gate.
@@ -199,8 +205,9 @@ public sealed partial class SdfMeshPathBake {
         }
         public void Dispose() {
             m_owner.m_accounts.GateHeld(held: HeldAt(now: Stopwatch.GetTimestamp()), site: m_site, waited: Waited);
-            // Only the outermost hold settles: a nested entry (a property read inside a restart) leaves while the
-            // section that holds the gate may still be rebuilding the group list.
+            // Only the outermost hold applies what the workers published meanwhile and settles: a nested entry (a property
+            // read inside a restart) leaves while the section that holds the gate may still be rebuilding the group list.
+            if (m_owner.m_gateDepth == 1) { m_owner.ApplyPublications(); }
             if (--m_owner.m_gateDepth == 0) { m_owner.SettleCompletion(); }
             m_owner.PublishOwing();
             if (m_owner.m_gateDepth == 0) {
@@ -212,6 +219,9 @@ public sealed partial class SdfMeshPathBake {
 
             m_owner.m_gate.Exit();
             SdfMeshBakeReport.GateLeft();
+            // A retired bake's publication made while this hold applied the queue is applied now, since no frame enters
+            // the gate again (ApplyRetired).
+            if (outermost && Volatile.Read(location: ref m_owner.m_publishesRetired) && !m_owner.m_publications.IsEmpty) { m_owner.ApplyRetired(); }
             // A frame-thread entry this hold refused is owed its offer, made outside the gate as every offer is.
             if (outermost && (Interlocked.Exchange(location1: ref m_owner.m_deferredEntry, value: 0) != 0)) { m_owner.Offered?.Invoke(); }
         }
@@ -410,38 +420,40 @@ public sealed partial class SdfMeshPathBake {
             return;
         }
 
-        using (EnterGate(site: BakeGate.Taken)) {
-            // A waiter that already took, deserted or retired is no longer this share's to finish.
-            if (!GroupList.Holds(group: group) || ((share is not null) && (!ReferenceEquals(objA: group.Joined, objB: share) || group.Done || group.Retired))) { mesh?.Release(); return; }
-            group.Contouring = false;
-            group.Joined = null;
-            group.Waiter = null;
-            if (!taken && share?.Outcome is SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
-                CompleteDraw(group, share.Outcome, reason: $"shared bake: {share.Outcome}");
-                return;
-            }
-            var empty = (!taken && Library.HoldsEmpty(geometry: group.Sealed, identity: group.Identity));
-
-            if (taken || empty) {
-                if (empty) { group.FoundNoSurface(how: ", as another group baked it"); }
-                group.Stored = taken;
-                CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
-                if (share is not null) {
-                    Library.Shares.Count(kind: SdfMeshBakeShare.Landed);
-                    m_accounts.JoinedLanded++;
-                    if (taken) {
-                        Library.Shares.Add(amount: share.Samples, kind: SdfMeshBakeShare.SamplesSaved);
-                        m_accounts.SamplesSaved += share.Samples;
-                    }
-                }
-                return;
-            }
-            if (share is not null) {
-                Library.Shares.Count(kind: SdfMeshBakeShare.Abandoned);
-                m_accounts.JoinedAbandoned++;
-            }
-            CountStarted(how: Start(group: group));
+        Publish(group: group, site: BakeGate.Taken, apply: () => Took(group: group, mesh: mesh, share: share, taken: taken));
+    }
+    // Under the gate: the group takes what TakeLanded found, or starts its geometry again.
+    private void Took(Group group, SdfMeshBakeShare? share, SdfMesh? mesh, bool taken) {
+        // A waiter that already took, deserted or retired is no longer this share's to finish.
+        if (!GroupList.Holds(group: group) || ((share is not null) && (!ReferenceEquals(objA: group.Joined, objB: share) || group.Done || group.Retired))) { mesh?.Release(); return; }
+        group.Contouring = false;
+        group.Joined = null;
+        group.Waiter = null;
+        if (!taken && share?.Outcome is SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
+            CompleteDraw(group, share.Outcome, reason: $"shared bake: {share.Outcome}");
+            return;
         }
+        var empty = (!taken && Library.HoldsEmpty(geometry: group.Sealed, identity: group.Identity));
+
+        if (taken || empty) {
+            if (empty) { group.FoundNoSurface(how: ", as another group baked it"); }
+            group.Stored = taken;
+            CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
+            if (share is not null) {
+                Library.Shares.Count(kind: SdfMeshBakeShare.Landed);
+                m_accounts.JoinedLanded++;
+                if (taken) {
+                    Library.Shares.Add(amount: share.Samples, kind: SdfMeshBakeShare.SamplesSaved);
+                    m_accounts.SamplesSaved += share.Samples;
+                }
+            }
+            return;
+        }
+        if (share is not null) {
+            Library.Shares.Count(kind: SdfMeshBakeShare.Abandoned);
+            m_accounts.JoinedAbandoned++;
+        }
+        CountStarted(how: Start(group: group));
     }
     // How a group the library held no mesh of began (Start): a bake, a load from the store, or a wait on another group's
     // bake of its geometry through the library (SdfMeshLibrary.Share).
@@ -482,8 +494,17 @@ public sealed partial class SdfMeshPathBake {
     }
     internal static void Progressed() => BakeProgress.Advance();
 
-    // A worker reports the failed stage and hands its outcome to the draw decision under the bake gate.
+    // A worker reports the failed stage and hands its outcome to the draw decision, published to the gate's holder.
     private void Fail(Group group, Exception exception) {
+        ReportFailure(exception: exception, group: group);
+        Publish(group: group, site: BakeGate.Fail, apply: () => EndFailed(exception: exception, group: group));
+    }
+    // A section published under the gate that threw (ApplyPublications): reported, and its group's outcome decided there.
+    private void FailUnderGate(Group group, Exception exception) {
+        ReportFailure(exception: exception, group: group);
+        EndFailed(exception: exception, group: group);
+    }
+    private void ReportFailure(Group group, Exception exception) =>
         SdfMeshBakeReport.Failed(
             exception: exception,
             geometry: group.Sealed,
@@ -494,12 +515,12 @@ public sealed partial class SdfMeshPathBake {
             residency: Residency,
             selector: group.Selector
         );
-        using (EnterGate(site: BakeGate.Fail)) {
-            group.Contouring = false;
-            group.InFlight = false;
-            if (group.Done || !GroupList.Holds(group: group)) { return; }
-            CompleteDraw(group, SdfProductOutcome.Failed, reason: $"failed: {exception.GetType().Name}");
-        }
+    // Under the gate: a failed group ends failed, unless it is done or the bake no longer lists it.
+    private void EndFailed(Group group, Exception exception) {
+        group.Contouring = false;
+        group.InFlight = false;
+        if (group.Done || !GroupList.Holds(group: group)) { return; }
+        CompleteDraw(group, SdfProductOutcome.Failed, reason: $"failed: {exception.GetType().Name}");
     }
     /// <summary>Gets a count that advances each time a pool worker finishes a unit of any bake's job. Read it before
     /// asking the bake what it owes, then pass it to <see cref="WaitForProgress"/>, so a completion between the read and
@@ -536,6 +557,7 @@ public sealed partial class SdfMeshPathBake {
         m_measure.Retire();
         using (EnterGate(site: BakeGate.Read)) {
             m_retiring = true;
+            Volatile.Write(location: ref m_publishesRetired, value: true);
             foreach (var group in m_groups.Concat(second: m_retiredGroups)) {
                 group.Retired = true;
                 group.InFlight = false;
@@ -615,8 +637,8 @@ public sealed partial class SdfMeshPathBake {
     public void ObserveResidency(SdfWorldTables tables) {
         ArgumentNullException.ThrowIfNull(argument: tables);
 
-        // A mutable local, not a using variable, which reads each part of the hold under its own site (Continue). A gate a
-        // worker holds defers the observation to a later frame rather than hold the frame behind the worker.
+        // A mutable local, not a using variable, which reads each part of the hold under its own site (Continue). A gate
+        // another thread holds defers the observation to a later frame rather than hold the frame behind it.
         if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_observeDeferred, scope: out var scope)) { return; }
 
         try {
@@ -716,7 +738,7 @@ public sealed partial class SdfMeshPathBake {
     internal void JoinDemandMeasure() => m_measure.JoinMeasure();
 
     internal bool ExchangeAhead(SdfWorldTables tables, SdfMeshDresser dresser) {
-        // A gate a worker holds defers the exchange to a later frame, which then dresses it.
+        // A gate another thread holds defers the exchange to a later frame, which then dresses it.
         if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_exchangeDeferred, scope: out var entered)) { return false; }
         using (entered) {
             foreach (var group in m_ahead) {
