@@ -337,6 +337,12 @@ The worker applies these policies:
 - `Submit` enqueues asynchronously. When the finite pending window is full, the
   producer waits until capacity opens and receives
   `AcceptedAfterBackpressure`; work is never dropped or coalesced.
+- The thread runs in the `Machine` scheduling class, below the threads that
+  wait on it. A caller that waits for the worker (a drained step, a capacity
+  wait, a marshaled peek, poke, time-travel command or checkpoint, a stop)
+  lends the worker its own priority for the wait (`HostThreads.Reprioritize`),
+  so a host whose processors are busy cannot starve the work its waiter holds
+  still for. Work nobody waits for runs at the class.
 - `IMachineRuntime.Advance` submits one segment and drains through a barrier
   before returning. Set optional input ports before advancing or submitting;
   submission captures every port's state, as one seat image with the changes

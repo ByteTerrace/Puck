@@ -676,8 +676,9 @@ public sealed class QueuedMachineWorker : IDisposable {
             }
 
             return () => {
-                // The barrier is the caller's own item on the worker: it settles, however long the worker takes.
-                using (completion) { HostWaits.Settle(reason: in CheckpointWait, signal: completion, source: "Puck.Machines"); }
+                // The barrier is the caller's own item on the worker: it settles, however long the worker takes, and the
+                // worker runs at the waiter's priority meanwhile.
+                using (completion) { m_lifecycle.Settle(completion: completion, reason: in CheckpointWait); }
                 m_lifecycle.ThrowIfFaulted();
                 if (request.Error is { } error) { throw new InvalidOperationException(message: error); }
                 return (request.Result ?? throw new InvalidOperationException(message: "machine checkpoint barrier did not complete"));

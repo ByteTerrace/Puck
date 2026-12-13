@@ -37,6 +37,12 @@ public interface IQueuedWorkItem<TSelf> where TSelf : IQueuedWorkItem<TSelf> {
 /// lock, so no producer waits on work that will never run. A queue that already faulted is never given a stop marker
 /// to wait for, because no thread is left to reach it.
 /// </para>
+/// <para>
+/// The thread runs in <see cref="HostThreadClass.Machine"/>, below the threads that wait on it. A caller that waits for
+/// the worker (a drained step, a handed item, a capacity wait, a stop) lends the worker its own priority for the wait,
+/// so the work it waits for never stands behind every thread between the two classes: where the processors are busy, a
+/// worker left in its own class would not run at all while its waiter, which needs nothing but the worker, holds still.
+/// </para>
 /// </summary>
 /// <typeparam name="TWorkItem">The owning type's work item.</typeparam>
 public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWorkItem<TWorkItem> {
@@ -48,12 +54,20 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     private static readonly WaitReason ItemWait = new("machines", "the worker to run a handed item");
     private static readonly WaitReason StopWait = new("machines", "the worker to reach its stop marker");
     private static readonly WaitReason ExitWait = new("machines", "the worker thread to exit");
+    private const HostThreadClass WorkerClass = HostThreadClass.Machine;
+    // The priority the worker's class runs at while no waiter lends it a higher one.
+    private static readonly ThreadPriority ClassPriority = HostThreads.PriorityOf(threadClass: WorkerClass);
 
     internal static QueuedMachineSubmission RequireSettled(QueuedMachineSubmission outcome) => outcome switch {
         QueuedMachineSubmission.PendingCapacity => throw new TimeoutException(CapacityWait.ToString()),
         QueuedMachineSubmission.PendingDrain => throw new TimeoutException(DrainWait.ToString()),
         _ => outcome,
     };
+    // The waiters lending the worker their priority, counted by priority, and the priority the worker runs at. The gate is
+    // a leaf the worker never takes, so a loan never waits behind the thread it raises.
+    private readonly Lock m_loanGate = new();
+    private readonly int[] m_loans = new int[((int)ThreadPriority.Highest + 1)];
+    private ThreadPriority m_loanedPriority = ClassPriority;
     private readonly int m_maximumPendingSteps;
     private readonly string m_role;
     private readonly Queue<TWorkItem> m_work;
@@ -148,6 +162,64 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
             );
         }
     }
+    // Whether the pending window is full while the queue accepts work. Under m_workLock.
+    private bool IsFullLocked =>
+        m_acceptingWork &&
+        (m_workerFault is null) &&
+        ((m_submittedSteps - m_completedSteps) >= m_maximumPendingSteps);
+    // Lends the calling thread's priority to the worker for a wait on work the worker runs for the caller; disposing the
+    // loan takes it back. A wait takes its loan before the queue's lock, so the worker never stands below its waiter, not
+    // even to take the lock. A caller at or below the worker's class lends nothing.
+    private PriorityLoan Lend() {
+        var priority = Thread.CurrentThread.Priority;
+
+        if (priority > ClassPriority) {
+            lock (m_loanGate) {
+                ++m_loans[(int)priority];
+
+                if (priority > m_loanedPriority) {
+                    RunWorkerAtLocked(priority: priority);
+                }
+            }
+        }
+
+        return new(lifecycle: this, priority: priority);
+    }
+    // Takes back a loan, leaving the worker at the highest priority still lent, or at its class's once none is.
+    private void Return(ThreadPriority priority) {
+        if (priority <= ClassPriority) {
+            return;
+        }
+
+        lock (m_loanGate) {
+            --m_loans[(int)priority];
+
+            var highest = ClassPriority;
+
+            for (var level = ThreadPriority.Highest; (level > ClassPriority); --level) {
+                if (m_loans[(int)level] > 0) {
+                    highest = level;
+                    break;
+                }
+            }
+            if (highest != m_loanedPriority) {
+                RunWorkerAtLocked(priority: highest);
+            }
+        }
+    }
+    // Under m_loanGate.
+    private void RunWorkerAtLocked(ThreadPriority priority) {
+        m_loanedPriority = priority;
+
+        if (Volatile.Read(location: ref m_worker) is { } worker) {
+            HostThreads.Reprioritize(priority: priority, thread: worker);
+        }
+    }
+
+    // A waiter's loan of its priority to the worker (Lend), which its disposal takes back.
+    private readonly ref struct PriorityLoan(QueuedWorkerLifecycle<TWorkItem> lifecycle, ThreadPriority priority) {
+        public void Dispose() => lifecycle.Return(priority: priority);
+    }
 
     /// <summary>Records one completed step item and wakes every producer waiting for pending-window capacity. Call
     /// from the thread that ran the item.</summary>
@@ -165,6 +237,8 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     }
     /// <summary>Appends one ordered barrier. After a timeout, pass the same generation back to finish the drain.</summary>
     public WaitOutcome Drain(ref ulong generation, WaitDeadline deadline) {
+        using var loan = Lend();
+
         lock (m_workLock) {
             ThrowIfFaultedLocked();
             if (generation == 0) {
@@ -197,6 +271,8 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
 
     /// <summary>Submits and drains a step, holding its place in queue order across wait slices.</summary>
     public QueuedMachineSubmission Step(in TWorkItem item, ref ulong generation, WaitDeadline deadline) {
+        using var loan = Lend();
+
         lock (m_workLock) {
             var submission = QueuedMachineSubmission.Accepted;
             if (generation == 0) {
@@ -252,6 +328,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     /// <param name="item">The item to run on the worker thread.</param>
     /// <returns><see langword="true"/> when the item was accepted and has now run.</returns>
     public bool EnqueueAndWait(in TWorkItem item) {
+        using var loan = Lend();
         var queued = Enqueue(item: in item);
 
         // The worker runs the caller's own item, which nothing can take back once it is accepted: only the worker's
@@ -262,6 +339,19 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
         }
 
         return queued;
+    }
+    /// <summary>Waits for an accepted item's completion however long the worker takes, lending the worker the caller's
+    /// priority meanwhile: the wait of a caller that queued its item with <see cref="Enqueue"/> and reads its result
+    /// later. Only the worker's completion, or its fault (which sets every abandoned item's completion), ends it; a stop
+    /// runs every accepted item first.</summary>
+    /// <param name="completion">The accepted item's completion handle.</param>
+    /// <param name="reason">Why the caller waits.</param>
+    public void Settle(ManualResetEventSlim completion, in WaitReason reason) {
+        ArgumentNullException.ThrowIfNull(argument: completion);
+
+        using var loan = Lend();
+
+        HostWaits.Settle(reason: in reason, signal: completion, source: DiagnosticsSource);
     }
     /// <summary>Submits one completion-bearing item behind every item accepted before it and returns without waiting:
     /// the worker runs it in that order and sets its completion, which the item's owner waits on when it needs the
@@ -327,7 +417,16 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
             m_acceptingWork = true;
         }
 
-        m_worker = HostThreads.Start(start: body, name: m_workerName, threadClass: HostThreadClass.Machine);
+        var worker = HostThreads.Start(start: body, name: m_workerName, threadClass: WorkerClass);
+
+        lock (m_loanGate) {
+            m_worker = worker;
+
+            // A waiter that lent its priority before the thread existed (an item accepted as the queue opened) raises it.
+            if (m_loanedPriority != ClassPriority) {
+                HostThreads.Reprioritize(priority: m_loanedPriority, thread: worker);
+            }
+        }
     }
     /// <summary>Closes the queue, appends an ordered stop marker so the worker drains every already-accepted item
     /// before acknowledging shutdown, and joins the thread. A no-op when no worker is running.</summary>
@@ -339,6 +438,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
         }
 
         using var completion = new ManualResetEventSlim(initialState: false);
+        using var loan = Lend();
         var queued = false;
 
         lock (m_workLock) {
@@ -370,24 +470,21 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
         var backpressured = false;
 
         lock (m_workLock) {
-            while (
-                m_acceptingWork &&
-                (m_workerFault is null) &&
-                ((m_submittedSteps - m_completedSteps) >= m_maximumPendingSteps)
-            ) {
-                if (!backpressured) {
-                    backpressured = true;
+            if (IsFullLocked) {
+                backpressured = true;
 
-                    if (m_backpressureEvents < long.MaxValue) {
-                        ++m_backpressureEvents;
-                    }
+                if (m_backpressureEvents < long.MaxValue) {
+                    ++m_backpressureEvents;
                 }
 
-                var outcome = HostWaits.OnCondition(monitor: m_workLock, reason: CapacityWait, deadline: deadline);
-                if ((outcome == WaitOutcome.DeadlinePassed) &&
-                    m_acceptingWork &&
-                    ((m_submittedSteps - m_completedSteps) >= m_maximumPendingSteps)) {
-                    return QueuedMachineSubmission.PendingCapacity;
+                // A producer held for capacity waits on the worker's progress, so it lends the worker its priority.
+                using var loan = Lend();
+
+                while (IsFullLocked) {
+                    var outcome = HostWaits.OnCondition(monitor: m_workLock, reason: CapacityWait, deadline: deadline);
+                    if ((outcome == WaitOutcome.DeadlinePassed) && IsFullLocked) {
+                        return QueuedMachineSubmission.PendingCapacity;
+                    }
                 }
             }
 

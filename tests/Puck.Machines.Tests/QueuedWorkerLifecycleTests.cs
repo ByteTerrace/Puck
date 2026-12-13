@@ -1,5 +1,6 @@
 using Puck.Abstractions.Machines;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 
 namespace Puck.Machines.Tests;
@@ -313,6 +314,45 @@ public sealed class QueuedWorkerLifecycleTests {
         );
     }
 
+    // The worker runs in the machine class, below its waiters. A waiter lends it its own priority for the wait, so where
+    // the processors are busy the work the waiter holds still for is not starved, and takes the loan back after: a waiter
+    // at the class lends nothing, so the worker runs it at the class again. Linux carries the class in a nice value no
+    // loan raises, so the law reads the loan where the priority carries the class.
+    [Fact]
+    public async Task AWaiterLendsTheWorkerItsPriorityForTheWaitAndTakesItBack() {
+        Assert.SkipWhen(condition: OperatingSystem.IsLinux(), reason: "Linux carries a thread's class in its nice value, which a loan leaves as it is.");
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var machine = HostThreads.PriorityOf(threadClass: HostThreadClass.Machine);
+        using var core = new CountingCore();
+        using var worker = new QueuedMachineWorker(
+            width: 1,
+            height: 1,
+            maximumPendingSteps: PendingWindow,
+            workerName: "lifecycle-priority-loan-test"
+        );
+
+        worker.Load(core: core);
+
+        // Each waiter's segment runs at the waiter's priority; a waiter at the class after a higher one finds the loan
+        // taken back.
+        foreach (var waiter in ((ThreadPriority[])[ThreadPriority.AboveNormal, machine, ThreadPriority.Highest, machine])) {
+            await RunOnItsOwnThread(body: () => {
+                Thread.CurrentThread.Priority = waiter;
+
+                Assert.True(condition: worker.Step(
+                    deltaTicks: 1UL,
+                    input: default
+                ));
+            }).WaitAsync(cancellationToken: cancellationToken);
+
+            Assert.Equal(
+                actual: core.RunPriority,
+                expected: waiter
+            );
+        }
+    }
+
     private static Task RunOnItsOwnThread(Action body) =>
         Task.Factory.StartNew(
             action: body,
@@ -338,11 +378,14 @@ public sealed class QueuedWorkerLifecycleTests {
         public ReadOnlySpan<uint> Framebuffer => m_framebuffer;
         public long NativeFrameIndex => 0L;
         public long RunCycleCalls => Interlocked.Read(location: ref m_runCycleCalls);
+        /// <summary>Gets the priority the latest segment ran at.</summary>
+        public ThreadPriority RunPriority => ((ThreadPriority)Volatile.Read(location: ref m_runPriority));
         public bool ThrowOnRunCycles { get; init; }
 
         private readonly uint[] m_framebuffer = [0U];
 
         private long m_runCycleCalls;
+        private int m_runPriority;
 
         public void ApplyInput(in MachinePads input) { }
         public int CaptureState(ref byte[] buffer) => 0;
@@ -356,6 +399,8 @@ public sealed class QueuedWorkerLifecycleTests {
             if (ThrowOnRunCycles) {
                 throw new InvalidOperationException(message: "the core refuses to run");
             }
+
+            Volatile.Write(location: ref m_runPriority, value: ((int)Thread.CurrentThread.Priority));
 
             if (
                 (Interlocked.Increment(location: ref m_runCycleCalls) == 1L) &&

@@ -27,7 +27,8 @@ public enum HostThreadClass {
 /// thread's priority; on Linux, where .NET applies no thread priority, the thread sets its own nice value and policy as it
 /// starts: <c>SCHED_BATCH</c> at nice 10 for <see cref="HostThreadClass.Background"/>, nice 10 for
 /// <see cref="HostThreadClass.Machine"/>, and the default for the rest. Only lowering is ever asked of the host, which needs no privilege, so the frame keeps its lead by everything else
-/// standing back rather than by its own raise.</summary>
+/// standing back rather than by its own raise. A waiter may lend a lowered thread its own priority while the thread runs
+/// the waiter's work (<see cref="Reprioritize"/>), which raises it no higher than the waiter already stands.</summary>
 public static partial class HostThreads {
     private const int SchedBatch = 3;
     private const int PrioProcess = 0;
@@ -88,6 +89,26 @@ public static partial class HostThreads {
         HostThreadClass.Machine or HostThreadClass.Background => ThreadPriority.BelowNormal,
         _ => ThreadPriority.Normal,
     };
+
+    /// <summary>Runs a started thread at <paramref name="priority"/> where its priority carries its class (every host but
+    /// Linux): a waiter's priority lent to a thread of a lower class while it runs the waiter's work, or the thread's own
+    /// class's priority again once the loan ends. A waiter blocked on a thread of a lower class otherwise stands behind
+    /// every thread between the two, and where the processors are busy the lower thread does not run at all. On Linux,
+    /// where a thread's class is its own nice value and raising it back takes privilege, it does nothing; the kernel's
+    /// fair share keeps a niced thread running there. A thread that has exited is left as it is.</summary>
+    /// <param name="thread">The started thread.</param>
+    /// <param name="priority">The priority it runs at from now on.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="thread"/> is <see langword="null"/>.</exception>
+    public static void Reprioritize(Thread thread, ThreadPriority priority) {
+        ArgumentNullException.ThrowIfNull(argument: thread);
+
+        if (OperatingSystem.IsLinux()) { return; }
+        try {
+            thread.Priority = priority;
+        } catch (ThreadStateException) {
+            // The thread exited after its owner read it: nothing is left to run at the priority.
+        }
+    }
 
     /// <summary>Puts the calling thread in a class on Linux, where the thread's own nice value and policy carry it; on
     /// another host it does nothing, since the thread's priority already does. A host that refuses the change leaves the
