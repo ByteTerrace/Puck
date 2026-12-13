@@ -107,7 +107,7 @@ These two items decide whether the native path stands as designed. Do them first
 
 ### 7. The phone's identity
 - **Delivers:** The app mints a guest key on first launch and keeps it in the Android keystore. The handshake proves the
-  phone is that principal, under the identity rule `multi-seat-client.md` decides (decision 2). Linking an account
+  phone is that principal, under the identity rule `networked-play.md` settles (per-member identity proof). Linking an account
   later keeps the principal.
 - **Done when:** A phone rejoins its seat after the app restarts, as the same principal. A second phone presenting the
   first one's token is refused.

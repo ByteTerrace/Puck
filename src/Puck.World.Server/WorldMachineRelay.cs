@@ -7,7 +7,7 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 // A world's machines reach a client that presents the world on another authority as their inputs, never as pictures
-// (docs/plans/remote-content.md, decision 2): the authority records every call its tick makes into its machine host
+// (src/Puck.World.Server/README.md): the authority records every call its tick makes into its machine host
 // (WorldMachineTape), and a client starts a copy of the machines from an image of them and replays those calls
 // (WorldMachineReplica). The same content and the same calls give the same machine state on every machine (AGENTS.md
 // rule 4), and a digest the authority sends every DigestInterval ticks shows when they do not.
@@ -530,7 +530,7 @@ public sealed class WorldMachineTape {
 /// <summary>
 /// A client's copy of the machines of a world another authority runs: a machine host started from the authority's
 /// image (<see cref="IWorldMachineHost.AdoptReplica"/>) and fed every call the authority's tick made, so its screens show
-/// what the authority's show (docs/plans/remote-content.md, decision 2). Records arrive on the stream's thread and are
+/// what the authority's show (src/Puck.World.Server/README.md). Records arrive on the stream's thread and are
 /// replayed, in the order they arrived, on the replica's own serial worker (a <see cref="BoundedWorkQueue{T}"/> of one),
 /// never on the pump: replaying is the authority's emulation over again, as long as the ticks it covers, and a client
 /// that fell behind (a cold bake, a stall) would otherwise hold its frame thread for the whole backlog. The copy is

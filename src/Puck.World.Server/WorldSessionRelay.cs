@@ -4,7 +4,7 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 // A window's world reaches a client that presents the world holding the window on another authority through that
-// world's own authority (docs/plans/remote-content.md, decision 3): the authority that owns the screen holds its session
+// world's own authority (src/Puck.World.Server/README.md): the authority that owns the screen holds its session
 // and tells the stream presenting its world what each screen observes. A screen whose session is disclosed exactly what
 // the stream is (a mirror of the world itself, under the same disclosure) is drawn from the stream's own picture, so it
 // costs no second stream and no composition; any other session is withheld from the recipient, by name.

@@ -117,7 +117,7 @@ moon with the refusal named on `world.portal`. The rule is designed and not
 built: today the planet lands such a body. On two hosts the lab's door glass
 and sky show nothing of the moon, since a window or sky view observes only a
 world its own host runs; the moon's host relaying them is open work
-([remote content](../../docs/plans/remote-content.md), step 7).
+([networked play](../../docs/plans/networked-play.md), item 9).
 
 The north pole faces away from the planet: the arrival stands where a body's up
 is the world's up, since a crossing turns a body about up only. Walk south from

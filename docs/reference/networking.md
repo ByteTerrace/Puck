@@ -122,6 +122,7 @@ side five seconds on its own clock.
   behind `ILaneProtocol`. Hello and authentication are paid once for the
   lane's lifetime; requests then queue behind whatever is in flight, which is
   what lets the peer answer without a correlation id on the wire.
+- `[WireRecord]` (`WireRecordGenerator`)—source-generated binary codecs built on `WireReader`/`WireWriter` across checkpoints (`WorldAuthorityCheckpointCodec`), crossings, admission records, and own-body continuations (`WorldOwnBodyImage`), leaving submission, federation, replay, peer-wire, and authority-store codecs hand-written.
 - `OperationDeadline`—one bounded operation's cancellation: its token cancels
   when a timeout elapses on a supplied `TimeProvider` or when the caller's
   token (and optionally an owner's lifetime) cancels, and `IsExpired` tells

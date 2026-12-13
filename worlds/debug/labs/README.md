@@ -1047,7 +1047,7 @@ door glass and sky show nothing of the moon: a window or sky view observes
 only a world its own host runs, and starting a copy of the moon beside the
 moon's own authority would show it past that authority's admission, so the lab
 refuses it by name until the moon's host relays what they show
-([remote content](../../../docs/plans/remote-content.md), step 7). The moon's day,
+([networked play](../../../docs/plans/networked-play.md), item 9). The moon's day,
 beacon, sky and seam read its home only while something runs it, and a read
 starts no world: booting the lab starts the moon, through its door and sky, but
 not the debug world. On the moon the day runs from its authored start, the

@@ -2397,7 +2397,7 @@ as a document only for a delivery or a read. Whether a value-only delivery owes 
 document (`WorldDeliveryCursor.FrameMoved`) reads only the images of those
 placement-read rows, and a write that leaves a row's disclosed content as it was
 keeps the image it had. `world.budget` reports shared image storage and per-tick work to the operator,
-and `world.counters world.disclosure` its monotonic totals.
+and `world.counters world.disclosure` its monotonic totals. Delivered definitions travel as root-member manifests (`WorldDocumentManifest`, validated by `WorldDefinitionValidator.TryValidateDelivered`), seat section continuations replicate as delta images over `WorldOwnBodyStream`/`WorldOwnBodyReceiver` (walking sections via `WorldPopulationEntryCheckpoint`), watchable machines stream deterministic input tapes (`WorldMachineRelay`, `WorldMachineTape`, `WorldMachineReplica`), and `WorldSessionRelay` currently relays self-world screens (cross-world and sky-layer relays remain open).
 
 A remote-admitted body is tagged `WorldAdmissionFacts.RemoteHuman` on its entry
 (`IsAdmittedPeer` reads it) so `world.population`'s census lever can never

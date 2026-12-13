@@ -160,7 +160,7 @@ public sealed class WorldOwnBodyContinuation : MemoryManager<byte> {
 }
 
 /// <summary>The continuations one stream's recipient holds of the bodies it owns, kept by the stream's writer: the one
-/// door that advances them, in the call that queues the record carrying each (replication decision 4, a held image per
+/// door that advances them, in the call that queues the record carrying each (a held image per
 /// stream). A record is a difference from the held continuation when the recipient holds one of the same body and
 /// occupant on the same stream generation, and the whole continuation otherwise.</summary>
 /// <remarks>Invariant: what this holds equals what the recipient's <see cref="WorldOwnBodyReceiver"/> holds after

@@ -31,7 +31,7 @@ scripting host and the world transpiler agree on one reader of a module's
 boundary ([scripting](scripting.md#loading-ticking-faulting)). `Documents/` holds the
 document value types the audio and synthesizer-patch families share (names,
 identifiers, spatial values, canonical JSON, the audio and patch records and
-their canonicalizers). Puck.Assets does not decode fonts or shaders, and it does
+their canonicalizers). For delivered documents without filesystem directories, `ContentResolver` resolves content pins first from live loaded worlds (`WorldContentIndex`), then local `ContentAddressedStore`, and finally bounded per-authority caches (`WorldProjectionContent.AuthorityStore`, bounded via `CacheRetention.EnforceSets`) checked against both the pin and the recipient's active delivery (`EmbedAudio` has been deleted; directory-loaded `WorldTextCatalog` resolution remains open). Puck.Assets does not decode fonts or shaders, and it does
 not mount archives, layer sources, or normalize paths.
 
 `dotnet pack` produces `ByteTerrace.Puck.Assets`; the first NuGet.org release
