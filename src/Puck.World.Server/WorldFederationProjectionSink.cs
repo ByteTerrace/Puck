@@ -697,6 +697,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_history.Remember(stamp, image);
         Write(new Record(baseline is null ? WorldFederationResponse.Snapshot : WorldFederationResponse.SnapshotDelta,
             head.WrittenMemory, changes.Bytes, tail.WrittenMemory));
+        // The record holds what it carries of the cells the rows lent the snapshot.
+        m_rows.Settle();
     }
     // The replica wire carries one definition-frame kind, so a value-only delivery rides the same encode; a
     // presentation-tier peer is owed only the members of its projection that the values moved.

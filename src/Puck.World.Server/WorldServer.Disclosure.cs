@@ -143,36 +143,97 @@ public sealed partial class WorldServer {
 /// path.</summary>
 /// <remarks>
 /// <para>The cells <see cref="Advance"/> and the runs <see cref="AdvanceFields"/> return are borrowed for the delivery in
-/// hand: this carrier's scratch, which its next call overwrites, or, when every cell is disclosed (and no row is
-/// replaced), the incoming carrier itself, as the authority's own snapshot cells are borrowed
-/// (<see cref="WorldSnapshot.DocumentCells"/>, <see cref="WorldSnapshot.Fields"/>). A sink hands them on within the
-/// delivery, and whatever applies, encodes or samples them copies what it keeps.</para>
+/// hand: a scratch the carrier holds until the sink settles the delivery (<see cref="Settle"/>) or delivers again, or,
+/// when every cell is disclosed (and no row is replaced), the incoming carrier itself, as the authority's own snapshot
+/// cells are borrowed (<see cref="WorldSnapshot.DocumentCells"/>, <see cref="WorldSnapshot.Fields"/>). A sink hands them
+/// on within the delivery, and whatever applies, encodes or samples them copies what it keeps.</para>
+/// <para>The scratches are shared: a delivery that needs one borrows it from a few every sink keeps between deliveries
+/// (<see cref="Settle"/> gives it back, empty of every row and name it carried), so a world's high-water of cells, which a
+/// sink's first delivery and every whole-world delivery after it (a cut, a primer, a whole-cells tick) carry, is grown
+/// once and held by the deliveries in flight at once rather than by every session.</para>
 /// <para>A stream's lattice disclosure and catalog are its <see cref="WorldFieldStream"/>'s.</para>
 /// </remarks>
-internal sealed class WorldDeliveryRows {
-    // The cells a scratch may stand at whatever its deliveries carry: past it, a scratch whose last delivery filled
-    // less than one part in ScratchSlack of it is let go.
-    private const int ScratchKept = 1024;
-    private const int ScratchSlack = 8;
+public sealed class WorldDeliveryRows {
+    // The scratches no delivery holds, kept between deliveries for every sink, at most FreeKept, each empty of the cells
+    // it carried; the largest are kept.
+    private const int FreeKept = 4;
+    private static readonly DocumentCellDelta[]?[] Free = new DocumentCellDelta[]?[FreeKept];
 
     private DocumentCellDelta[] m_cells = [];
     private readonly WorldFieldStream m_fields = new();
     private int m_count;
-    // Whether the scratch has carried no delivery yet: a sink's first is its whole world.
-    private bool m_first = true;
+    // The cells the delivery in hand's carrier holds.
+    private int m_carried;
     private readonly Puck.Abstractions.Collections.MarkedIndexSet m_changed = new();
     private int[] m_changedRows = [];
 
-    /// <summary>Lets the scratch go once the delivery it carried has been handed on, when it stands at a size its
-    /// deliveries do not use. A sink's first delivery carries the whole world and every later one a tick's changes, so
-    /// a scratch kept at its high-water holds a world's cells, and the rows and names they reference, for the life of
-    /// every session, a session that then goes quiet included. A scratch a sink's deliveries keep filling stays.</summary>
-    internal void Settle() {
-        if ((m_cells.Length > ScratchKept) && (m_first || (m_count < (m_cells.Length / ScratchSlack)))) {
-            m_cells = [];
+    /// <summary>Gives the scratch back once the delivery it carried has been handed on: emptied of the cells, and so of
+    /// the rows and names they reference, it is kept for the next delivery that needs one, this sink's or another's. A
+    /// sink that never settles gives it back at its next delivery.</summary>
+    public void Settle() {
+        if (m_cells.Length == 0) {
             m_count = 0;
+
+            return;
         }
-        m_first = false;
+
+        var scratch = m_cells;
+
+        Array.Clear(array: scratch, index: 0, length: m_count);
+        m_cells = [];
+        m_count = 0;
+        lock (Free) {
+            // An empty place takes it; otherwise it stands in for the smallest kept, if it is larger.
+            var smallest = -1;
+
+            for (var index = 0; (index < Free.Length); index++) {
+                if (Free[index] is not { } held) {
+                    Free[index] = scratch;
+
+                    return;
+                }
+                if ((smallest < 0) || (held.Length < Free[smallest]!.Length)) {
+                    smallest = index;
+                }
+            }
+            if (Free[smallest]!.Length < scratch.Length) {
+                Free[smallest] = scratch;
+            }
+        }
+    }
+    // Makes room for `required` cells, borrowing a kept scratch for the delivery in hand first: the smallest that holds
+    // the delivery's carrier (m_carried, which a delivery copies at most of), so a tick's few cells leave a whole
+    // world's scratch to the delivery that needs it, else the largest, which grows.
+    private void EnsureRoom(int required) {
+        if (m_cells.Length == 0) {
+            var wanted = Math.Max(val1: required, val2: m_carried);
+
+            lock (Free) {
+                var chosen = -1;
+
+                for (var index = 0; (index < Free.Length); index++) {
+                    if (Free[index] is not { } held) {
+                        continue;
+                    }
+                    if (chosen < 0) {
+                        chosen = index;
+
+                        continue;
+                    }
+
+                    var best = Free[chosen]!.Length;
+
+                    if ((best < wanted) ? (held.Length > best) : ((held.Length >= wanted) && (held.Length < best))) {
+                        chosen = index;
+                    }
+                }
+                if (chosen >= 0) {
+                    m_cells = Free[chosen]!;
+                    Free[chosen] = null;
+                }
+            }
+        }
+        ArrayCapacity.EnsureLength(array: ref m_cells, required: required);
     }
 
     /// <summary>Discloses one snapshot's lattice runs to the stream: a field the view reads whole travels whole, any other
@@ -185,16 +246,24 @@ internal sealed class WorldDeliveryRows {
         return m_fields.Advance(disclosure: view, fields: in fields);
     }
 
-    internal ReadOnlyMemory<DocumentCellDelta> Advance(WorldRecipientView view, WorldDeliveryCursor cursor,
+    /// <summary>Discloses one snapshot's document cells to the stream: a cell of a row the view reads whole travels as it
+    /// came, any other is dropped, and every row whose image the stream is owed afresh travels as its image.</summary>
+    /// <param name="view">The stream's view.</param>
+    /// <param name="cursor">The stream's delivery cursor.</param>
+    /// <param name="changes">The authority's cells.</param>
+    /// <param name="rows">Whether the stream is delivered rows (a replica); a stream that is not carries no cell.</param>
+    /// <returns>The stream's cells: the carrier itself when it discloses every cell and replaces no row, else a scratch
+    /// borrowed until <see cref="Settle"/> or the next call.</returns>
+    public ReadOnlyMemory<DocumentCellDelta> Advance(WorldRecipientView view, WorldDeliveryCursor cursor,
         ReadOnlyMemory<DocumentCellDelta> changes, bool rows) {
         using var hold = view.Admit();
         // The delivery before this one is over (its cells were borrowed until this call), so a sink that never calls
-        // Settle lets an oversized scratch go here.
-        if ((m_cells.Length > ScratchKept) && (m_count < (m_cells.Length / ScratchSlack))) { m_cells = []; }
-        m_count = 0;
+        // Settle gives its scratch back here.
+        Settle();
         m_changed.Clear();
         var sequence = cursor.Sequence;
         var span = changes.Span;
+        m_carried = span.Length;
         // The view's answers stand for the whole call, so consecutive cells of one row share one answer.
         var wholeRow = -1;
         var wholeRowReads = false;
@@ -242,12 +311,12 @@ internal sealed class WorldDeliveryRows {
         return delivered;
     }
     private void Append(in DocumentCellDelta delta) {
-        ArrayCapacity.EnsureLength(ref m_cells, m_count + 1);
+        EnsureRoom(required: (m_count + 1));
         m_cells[m_count++] = delta;
     }
     private void AppendRun(ReadOnlySpan<DocumentCellDelta> cells) {
         if (cells.IsEmpty) { return; }
-        ArrayCapacity.EnsureLength(ref m_cells, checked(m_count + cells.Length));
+        EnsureRoom(required: checked(m_count + cells.Length));
         cells.CopyTo(m_cells.AsSpan(m_count));
         m_count += cells.Length;
     }
