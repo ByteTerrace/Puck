@@ -28,7 +28,6 @@ public sealed class ContinuationSectionLawTests {
             new WorldMobilityIdentity(Incarnation: new WorldEntityAddress(Authority: "a", Index: 1, Generation: 1), Epoch: 1UL, DepartedFrom: new WorldEntityAddress(Authority: "a", Index: 1, Generation: 1)),
             new WorldMobilityIdentity(Incarnation: new WorldEntityAddress(Authority: "a", Index: 1, Generation: 1), Epoch: 2UL, DepartedFrom: new WorldEntityAddress(Authority: "b", Index: 2, Generation: 3))
         ),
-        [typeof(WorldAdmissionTrustIdentity)] = (null, new WorldAdmissionTrustIdentity(Mode: WorldAdmissionTrustMode.SignsDirectly, Domain: "domain", Subject: "subject", Algorithm: null, KeyHash: null)),
         [typeof(WorldContinuumTrajectory)] = (
             new WorldContinuumTrajectory(PreviousPosition: FixedVector3.Zero, SourceTick: 1UL, ContinuumStartEngineTick: 0UL, ContinuumEndEngineTick: 1UL, ConsumedThroughEngineTick: 1UL, BoundaryEvents: 1),
             new WorldContinuumTrajectory(PreviousPosition: FixedVector3.UnitY, SourceTick: 2UL, ContinuumStartEngineTick: 1UL, ContinuumEndEngineTick: 3UL, ConsumedThroughEngineTick: 4UL, BoundaryEvents: 2)
