@@ -1159,25 +1159,32 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
 
         // Only this worker packs a composition's program. Captures adopt completed builds and read published words.
-        // The worker holds the maker's claim until packing, delta creation and the observer all succeed.
+        // The worker holds the maker's claim until packing, delta creation and the observer all succeed. The builder is
+        // cleared once the build ends, as it is again before the next links into it: a built program owns its snapshot,
+        // and a builder the composition keeps for its whole life would otherwise hold the last emission's materials,
+        // paths and side tables between builds, keeping them alive into the oldest generation.
         m_building = Task.Run(function: () => {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
 
-            composition.Link(builder: builder);
-            var built = builder.Build(replaces: held, storage: m_storage);
-
             try {
-                built.Pack();
-                built.ValidateIsa();
-                Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
-                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition, fromProgram: held, program: built)), from: held, to: built)));
+                composition.Link(builder: builder);
+                var built = builder.Build(replaces: held, storage: m_storage);
 
-                // A program sharing the held field already has the plans the observer made for it.
-                if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder, arg3: delta); }
-                return (built, delta);
-            } catch {
-                built.Release();
-                throw;
+                try {
+                    built.Pack();
+                    built.ValidateIsa();
+                    Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
+                    var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition, fromProgram: held, program: built)), from: held, to: built)));
+
+                    // A program sharing the held field already has the plans the observer made for it.
+                    if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder, arg3: delta); }
+                    return (built, delta);
+                } catch {
+                    built.Release();
+                    throw;
+                }
+            } finally {
+                builder.Clear();
             }
         });
     }
