@@ -1,6 +1,6 @@
 # SDF program model
 
-An `SdfProgram` is the compact bytecode language that describes every signed distance field in Puck. When a mesh bake is pending, the GPU interpreter (`mapCore`) runs that bytecode at each 3D lattice sample; when simulation code asks a geometric question, the CPU interpreter (`SdfFieldEvaluator`) runs the exact same instruction stream in deterministic fixed-point math.
+An `SdfProgram` is the compact bytecode language that describes every signed distance field in Puck. When a mesh bake is pending, the GPU interpreter (`mapCore`) runs that bytecode at each 3D lattice sample; when simulation code asks a geometric question, the CPU interpreter (`SdfFieldEvaluator`) runs the exact same instruction stream in deterministic fixed-point math. The mesh bake stays on this single generic GPU interpreter (`mapCore`, driven by `SdfFieldOps` and `SdfFieldFormulas`) rather than per-creation shader compilation, because DXC compile times outweigh kernel execution savings by two orders of magnitude.
 
 Understanding five ideas lets you read, author, and debug any SDF program:
 
@@ -214,5 +214,5 @@ Continue to Chapter 3, **[Authoring SDF scenes](authoring-scenes.md)**, to put t
 - [Materials and primitives](materials-and-primitives.md) — full catalogue of all 21 primitives, material properties, and operand lanes.
 - [Mesh baking and residency](mesh-baking-and-residency.md) — how static instances bake into cached meshes and how `SampledRegion` bricks fit into the stream.
 - [Lighting and shading](lighting-and-shading.md) — how winning material IDs evaluate PBR shading, paints, glass, and lighting.
-- [Field programs plan](../../plans/field-programs.md) — design notes on seam profiles and shared field formulas (`SdfFieldFormulas`).
+- [Bake and residency plan](../../plans/bake-and-residency.md) — remaining field-algebra, bake-throughput, and residency work.
 - Source catalogues: [`src/Puck.SignedDistance/SdfFieldOps.cs`](../../../src/Puck.SignedDistance/SdfFieldOps.cs) and [`src/Puck.SignedDistance/README.md`](../../../src/Puck.SignedDistance/README.md).

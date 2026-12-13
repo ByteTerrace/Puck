@@ -2162,7 +2162,7 @@ commands again. External input is captured once, so this checks deterministic
 continuation rather than agreement between two samples of an external source.
 
 `--workers 1,2,0` is the parallel tick's proof
-([job system](../plans/engine-job-system.md)).
+([job system](jobs.md#the-parallel-ticks-contract)).
 `Puck.World --workers N` sets how many threads run the engine's parallel
 partitions, the frame thread included: `1` runs every partition on the frame
 thread, and `0`, the default, takes the machine's logical processor count
@@ -4102,7 +4102,7 @@ as execution, so unsupported metric names are refused with available pointers.
 
 `--window` (with `--plan`) reads each selected stop's own timeline as a player
 takes it
-([streaming and memory](../plans/streaming-and-memory.md)):
+([device and campaign bars](../rendering/sdf/performance.md#device-and-campaign-bars)):
 the stop's lines pose the body while authority is held, then the stop's timeline
 (a route stop's test program) is armed and the World runs display-paced with
 lockstep off. Nothing waits on bakes, residency or capture convergence before or

@@ -1,6 +1,6 @@
 # Replace presentation residency
 
-A seat, a window, and a sky layer can show the same world. They should pay for one delivered scene on a device. They may need separate images, different cameras, and different access to that scene. The presenter must keep those distinctions through camera mapping, product derivation, and publication. The residency decision owns the rules for play and the [streaming and memory plan](streaming-and-memory.md) owns the device budgets and seam walk.
+A seat, a window, and a sky layer can show the same world. They should pay for one delivered scene on a device. They may need separate images, different cameras, and different access to that scene. The presenter must keep those distinctions through camera mapping, product derivation, and publication. The residency decision owns the rules for play and the [bake and residency plan](bake-and-residency.md#stream-4-residency) owns the device budgets and seam walk.
 
 ## Ownership and invariants
 
@@ -68,5 +68,5 @@ This replaces the ahead timeout's unconditional fallback, the failure and give-b
 
 1. Park a text-bearing routed world and confirm the park in `world.residency`. Apply two kernel reloads before reopening. Read `world.shaders.status`, wait for `world.wait residency`, and capture the same text. The reopened view binds its glyph atlas and uses the current geometry and kernel generations.
 2. Walk the debug world's authored crossing route on the ordinary prewarmed player path. Inspect `world.nesting`, `world.residency`, `host.memory owners`, and the reason from `world.wait residency` after the route. A seat, window, and full-scene sky with equivalent delivery share the destination, while the route's image and controls remain seamless on the outward and return crossings.
-3. Run the lowered-budget leg from the streaming and memory plan. Confirm an actual refusal and account retirement. The prior surface stays drawable up to the queued exchange. A refusal settles at a coarser tier or a terminal outcome, and lighting resumes. A cold run can expose the same transitions independently of the normal-play verdict.
+3. Run the lowered-budget leg from the bake and residency plan. Confirm an actual refusal and account retirement. The prior surface stays drawable up to the queued exchange. A refusal settles at a coarser tier or a terminal outcome, and lighting resumes. A cold run can expose the same transitions independently of the normal-play verdict.
 4. Inspect the gallery's existing portal exhibits after settling and boot the windowed Vulkan build. Read GPU resource diagnostics during replacement, reopening, and shutdown.

@@ -66,7 +66,7 @@ against the engine, and from the engine's own decisions.
   certify, takes the exact analytic path.
 - **The cache lives in the bake's lattice.** A dirty-page cache is part of the
   sampled lattice the bake leap is rebuilding (per-axis splits and a sparse slot
-  index, in [field programs](field-programs.md)), not a new store. Pages share
+  index, in [bake and residency](bake-and-residency.md#stream-3-bake-throughput)), not a new store. Pages share
   one world-aligned lattice with one owner per sample and per crossing cell, and
   an edit invalidates the dependants on both sides of a seam. Transition cells
   between detail levels come only after same-level seams hold.
@@ -106,7 +106,7 @@ against the engine, and from the engine's own decisions.
   the bake's own work.
 - **Whether ground that is a height function gets its own product.** Every
   surface, open ground included, is contoured from a 3D lattice into a mesh
-  ([streaming and memory](streaming-and-memory.md) rejects anything that assumes
+  ([mesh baking and residency](../rendering/sdf/mesh-baking-and-residency.md#source-tiles-and-their-seam-rule) rejects anything that assumes
   a height field). Ground that is a height function over a plane or a sphere
   could instead publish a 2D displacement grid that the GPU expands into
   vertices each frame: no contouring, a fraction of the memory, an edit that is

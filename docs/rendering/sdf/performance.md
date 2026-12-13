@@ -202,6 +202,16 @@ Small GPU wins and regressions disappear into variance unless every confounding 
 - **Warm cache past startup:** Warm shader and mesh caches before measuring, and arm automated benchmarks past boot (such as `--at 4800`) to avoid initial world startup work.
 - **Same scene on a quiet machine:** Confirm the `quiet` and `settled` stamps reported by `world.gpu-timing` and `world.counters since`, comparing before and after on identical scenes, poses, and resolutions.
 
+### Device and campaign bars
+
+Engine qualification evaluates frame time, cold bakes, physical memory, and crossings under one measurement contract (`worlds/standard/quality.puck` defines each target's limits):
+
+- **One recipe:** Same build state, quiet machine (`puck lease quiet`), display on and composing, identical camera path, with frame, bake, and memory readings taken in one window.
+- **Frame bar:** Worst presented frame stays under the device's `frameBar` at `world.quality high` (or the device's authored table); averages and percentiles explain trends and never qualify a device.
+- **Cold-bake bar:** `puck bench startup --bake` from an empty store on the lead machine (RTX 4070) completes the boot's demanded set in at most 60 s per backend.
+- **Memory bar:** Disjoint physical bytes from `MemoryAccount` stay within device limits—RTX 4070: 8 GiB host and 8 GiB device; RTX 2060: 6 GiB host and 4.5 GiB device (read warm on the player channel's prewarmed build; never cold-baked); Steam Deck: 10 GiB combined; Steam Machine: 8 GiB host and 6 GiB device.
+- **Miss and seam rules:** A missing or evicted group shows its coarsest floor and then sky-colored distance haze, never a hole; level switches cut and late groups fade in; normal-play crossings show zero visual, audio, or control seams.
+
 ## Related resources
 
 - [SDF frame rendering](frame-rendering.md) — full pass chain, culling phases, render-scale tiers, and frame-in-flight uploads.

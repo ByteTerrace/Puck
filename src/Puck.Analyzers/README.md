@@ -133,7 +133,7 @@ are held to none of them.
 
 WAIT001 reports a thread that blocks outside the engine's one wait door,
 `HostWaits` in `Puck.Abstractions`
-([the job system plan](../../docs/plans/engine-job-system.md)). It holds
+([the job system reference](../../docs/reference/jobs.md)). It holds
 a project that sets `<PuckWaitRule>true</PuckWaitRule>`, never a test assembly,
 and fails that project's build under `TreatWarningsAsErrors`. It reads symbols:
 a call, a method group or delegate conversion, or a property read of any

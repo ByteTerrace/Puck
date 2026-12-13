@@ -49,7 +49,15 @@ Static groups bake in world space, while dynamic groups bake in their transform 
 
 When a dynamic body straddles a portal whose destination lies in the same world, its draw clips against the portal plane (`SV_ClipDistance0`) and emits a carried copy transformed onto the counterpart side.
 
-Large static terrain with procedural relief does not bake as one giant group or voxel grid. Instead, Puck partitions any static relieved creation wider than one tile into overlapping world-axis **terrain source tiles**. Each tile clips the field to its padded cell so neighboring tiles close seamlessly without cracks ([the source tile and its seam rule](../../plans/streaming-and-memory.md#the-source-tile-and-its-seam-rule)) and prunes away shapes whose padded bounds cannot change sign inside the tile. An octree affine enclosure check discards wholly air or wholly solid tiles before emission and certifies an interior solid core so distant tiles hidden behind a hill or horizon never request fine bake tiers.
+Large static terrain with procedural relief does not bake as one giant group or voxel grid. Instead, Puck partitions any static relieved creation wider than one tile into overlapping world-axis **terrain source tiles**. Each tile clips the field to its padded cell so neighboring tiles close seamlessly without cracks ([source tiles and their seam rule](#source-tiles-and-their-seam-rule)) and prunes away shapes whose padded bounds cannot change sign inside the tile. An octree affine enclosure check discards wholly air or wholly solid tiles before emission and certifies an interior solid core so distant tiles hidden behind a hill or horizon never request fine bake tiers.
+
+#### Source tiles and their seam rule
+
+Each terrain source tile (`WorldPlacementStamper.SourceTilesOf`) is an ordinary bake group with its own tier, demand box, floor, and content identity—never assuming a height field, so overhangs and caves follow the same rule:
+
+- **Overlap margin:** A tile's box is its tiling cell grown on every shared face by one cell of its coarsest tier (`SdfMeshTier.Coarsest`).
+- **Closed solid faces:** Every tier of a tile is a closed surface whose closing face lies inside its neighbor's solid and inherits the terrain's rim normal and material, so neighbors at any two tiers overlap without cracks or holes.
+- **Neighbor-independent identity:** A tile hashes its field, box, and tier alone—never a neighbor's tier—so retiering touches only the retiered tile.
 
 ### Planar merging, LOD chains, and content-addressed caching
 
@@ -70,9 +78,9 @@ For a static group, both refine paths read one `SdfLatticeAdmission`, built from
 
 $$\frac{L_0 R + \min(L_g R,\ 2A)}{L_{\text{scope}}}$$
 
-A coarse cell beside a relieved wall therefore admits by the relief's true swing $2A$, not by its slope across the whole cell. The profile composes this per instance exactly as `SdfProgram.AnalyzeLipschitz` composes bounds, then takes the greatest value over the instances whose bounds meet the cell:
+A coarse cell beside a relieved wall therefore admits by the relief's true swing $2A$, not by its slope across the whole cell. The profile composes this per instance exactly as `SdfProgram.AnalyzeLipschitz` composes bounds, then takes the greatest value over the whole instances whose bounds meet the cell (rather than individual shapes inside a scope):
 
-- A relief counts only where its masks can be nonzero: within a ball about its mask regions, when its chain maps the regions to world space by a similarity.
+- A relief counts only where its masks can be nonzero—within a ball about its mask regions when its chain maps them to world space by a similarity; a relief whose chain is not a similarity or whose masks are unbounded counts across every cell.
 - A source tile's closing box counts only in cells that meet the box's boundary.
 - A cell that no instance's bound meets, and every cell of a dynamic, world, clamped, glyph, sampled or operand group, keeps the unit-Lipschitz threshold $R$.
 
@@ -93,7 +101,7 @@ Three invariants keep two-round refinement crack-free:
 2. Glyph-bearing bound regions, thin or multi-patch cells, cells touching thin cells, and single-round splits never take the two-round path.
 3. Every fine cell the surface can enter has all eight corners measured within the sub-cell bound, and sign-block marking stays a strict superset aligned to whole sub-cells.
 
-Remaining volumetric sampling improvements are tracked in [Field programs](../../plans/field-programs.md#the-sparse-final-lattice).
+Remaining volumetric sampling improvements are tracked in [Bake and residency](../../plans/bake-and-residency.md#stream-3-bake-throughput).
 
 ### Floors, eviction and one placement per world
 
@@ -106,6 +114,8 @@ Every bake group lives on a power-of-two spacing ladder starting at 1 mm ($\text
 - **In-view arrivals** bake their coarsest rung—their **floor**—first so geometry appears immediately, then refine to their demanded tier while keeping the floor resident as an instant fallback if memory pressure evicts detail.
 - **Out-of-view arrivals** bake their demanded tier directly without spending work on a floor.
 - **Budget bias** smoothly coarsens demand across a residency in half-rung steps (up to 16 half-rungs) once meshes pass 7/8 of the region limit, but never biases past a group's floor.
+- **Rungs past the floor:** Below `SdfMeshTier.Floor`, the ladder continues down to `SdfMeshTier.Coarsest` (halving lattice samples per axis) so distant or small-window groups shrink past floor cost without keeping a floor beside them (`SdfMeshBakeGroup.AtFloor`). A waiting group adopts a finer rung only when its own bake lands it (`SdfMeshPathBake.TakeLandedRungs`), and `SdfMeshTier.BiasQuietFrames` (120 frames) is the standing quiet interval before bias steps back down. Static floors are evaluated for GI tracing by `SdfMeshTraceJudge` and cached in `SdfMeshLibrary.TraceVerdict`.
+- **Parking and budget split:** `SdfWorldPasses.ParkUnobserved` parks unobserved residencies (`SdfWorldResidency.Park`) through the device-loss table-release path after `SdfResidencyParking.IdleSeconds` (or `SdfWorldResidency.PressedParkAfter` under pool pressure), keeping last images while waking. `SdfResidencySelector` divides elastic room under `MemoryAccount.SpendLimitOf` (9/10 of a segment's budget) by what each residency last asked for (`SdfResidencyGrant.Wanted`, evenly when none asked), while `SdfMeshStore.RetainedSets` retains the 4 most recently used sets whole.
 
 #### One placement per world
 
@@ -146,7 +156,7 @@ Growing or compacting a large contiguous GPU buffer normally forces the engine t
 - **Off-frame-thread provisioning:** Native heap allocations (`CreateHeap`, `vkAllocateMemory`) can stall 10–66 ms near the memory budget. Frame-thread allocations defer missing pool blocks to a background provisioning thread and retry on the next service while emptied blocks linger briefly for fast reuse.
 - **Queue-ordered bindings and timeline retirement:** Pack workers prepare missing chunks off-thread, while the queue submitter executes sparse bindings in strict queue order—flushing earlier work first so in-flight readers keep valid backing and unbinding vacant chunks only after the device timeline retires every reader.
 
-For hardware qualification and backend specifics, see [Streaming and memory](../../plans/streaming-and-memory.md#sparse-backing-design-for-review), [Direct3D 12](../directx.md), and [Vulkan](../vulkan.md).
+Each sparse region caps its virtual extent to `GpuRegion.MostBytes` (held under 2 GiB because NVIDIA's Vulkan driver returns zero from `GetDimensions` past 2 GiB despite advertising a 2^32 − 1 `maxStorageBufferRange`). For remaining sparse-backing qualification and compaction work, see [Bake and residency](../../plans/bake-and-residency.md#stream-4-residency), [Direct3D 12](../directx.md), and [Vulkan](../vulkan.md).
 
 ## Gradients and normals
 
@@ -328,5 +338,5 @@ Use these console and CLI commands to inspect baking, residency memory, row pack
 - [Bounds and LOD](bounds-and-lod.md) and [Lipschitz and field correctness](lipschitz-and-field-correctness.md) — conservative bounds and derivative rules behind safe refinement and sampling.
 - [Queries and determinism](queries-and-determinism.md) — Q48.16 fixed-point evaluation and why contact queries forbid sampled voxel fields.
 - [SDF performance](performance.md) — measuring upload bytes, bake budgets, and pass costs.
-- [Streaming and memory](../../plans/streaming-and-memory.md), [Field programs](../../plans/field-programs.md), and [Water](../../plans/water.md).
+- [Bake and residency](../../plans/bake-and-residency.md) and [Water](../../plans/water.md).
 - [CLI reference](../../reference/cli.md), [Direct3D 12](../directx.md), [Vulkan](../vulkan.md), and [`src/Puck.SdfVm/README.md`](../../../src/Puck.SdfVm/README.md).

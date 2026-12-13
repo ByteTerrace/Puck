@@ -173,7 +173,7 @@ says it cannot. It is listed as step G6, not built with G1.
 **Work proportional to the change: source tiles and reach-clipped keys.** G1
 re-bakes the whole group per step, and the glacier is one large group. The
 unit that divides a large group already has a design:
-[the source tile and its seam rule](streaming-and-memory.md#the-source-tile-and-its-seam-rule).
+[the source tile and its seam rule](../rendering/sdf/mesh-baking-and-residency.md#source-tiles-and-their-seam-rule).
 A placement declares a tile size, and the emitter writes one instance per tile,
 the field cut by the tile's box grown by an overlap. Each tile is an ordinary
 group and a closed surface whose closing face lies inside its neighbour, so
@@ -544,7 +544,7 @@ The full-arc capture series (five stages × the seven views on Direct3D 12,
 stages 1 and 5 on Vulkan) run from one script on the merged head, reviewed
 view by view against the art pack's panels and the table above, with the
 arc's claims read from its scenario, the counts within budget and the frame
-bar read by [the one recipe](streaming-and-memory.md#how-the-bars-are-read).
+bar read by [the device and campaign bars](../rendering/sdf/performance.md#device-and-campaign-bars).
 The series is a tour of the lab, so `puck sweep --tour` repeats it (the old
 debug world's tour, `experimental/debug-world/sweep.json`, is its prior art); its captures and contact sheet are evidence in the closing change's
 commit, never committed files.
