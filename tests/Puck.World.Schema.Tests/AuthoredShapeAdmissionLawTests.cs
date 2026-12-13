@@ -1052,6 +1052,42 @@ public sealed class AuthoredShapeAdmissionLawTests {
         ));
     }
 
+    public static TheoryData<SdfPolyhedron> EveryPolyhedron() => new(values: Enum.GetValues<SdfPolyhedron>());
+
+    [MemberData(memberName: nameof(EveryPolyhedron))]
+    [Theory]
+    public void PolyhedronVariantsAdmitValidRoundingAndValidateInWorlds(SdfPolyhedron solid) {
+        var rounding = (0.5f * SdfPolyhedra.Inradius(solid: solid));
+        var shape = Shape(type: SdfSolidPrimitive.Polyhedron, scale: Vector3.One) with {
+            Polyhedron = solid,
+            Rounding = rounding,
+        };
+
+        AssertCanonicalizerAccepts(shape: shape);
+        AssertWorldValidates(shape: shape, requiresField: false);
+        AssertWorldValidates(shape: shape, requiresField: true);
+    }
+
+    [Fact]
+    public void PolyhedronRefusesForeignOrInvalidFacetsByName() {
+        AssertCanonicalizerRefusesNaming(
+            Shape(type: SdfSolidPrimitive.Box, scale: Vector3.One) with { Polyhedron = SdfPolyhedron.Octahedron },
+            "polyhedron"
+        );
+        AssertCanonicalizerRefusesNaming(
+            Shape(type: SdfSolidPrimitive.Polyhedron, scale: Vector3.One) with { Polyhedron = (SdfPolyhedron)999 },
+            "polyhedron"
+        );
+        AssertCanonicalizerRefusesNaming(
+            Shape(type: SdfSolidPrimitive.Polyhedron, scale: Vector3.One) with { Polyhedron = SdfPolyhedron.Tetrahedron, Rounding = 0.5f },
+            "edge-rounding"
+        );
+        AssertCanonicalizerRefusesNaming(
+            Shape(type: SdfSolidPrimitive.Polyhedron, scale: Vector3.One) with { Polyhedron = SdfPolyhedron.Cube, Chamfer = 0.1f },
+            "chamfer"
+        );
+    }
+
     private const string PrototypeId = "probe";
 
     private static readonly Vector2[] ConvexVertices = [

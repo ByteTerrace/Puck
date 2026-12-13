@@ -69,12 +69,16 @@ public static partial class CreationCanonicalizer {
             if ((paint.Type == SdfSolidPrimitive.Sweep) != (paint.Curve is not null)) {
                 Refuse(field: "curve", message: "a Sweep paint requires a curve, and only a Sweep paint carries one.");
             }
+            if ((paint.Polyhedron is { } polyhedron) && ((paint.Type != SdfSolidPrimitive.Polyhedron) || !Enum.IsDefined(value: polyhedron))) {
+                Refuse(field: "polyhedron", message: "polyhedron requires Polyhedron and a defined SdfPolyhedron value.");
+            }
             if (
                 (paint.Type != SdfSolidPrimitive.Sweep) &&
                 !SdfSolidGeometry.TryValidateScaledPrimitive(
                     chamfer: (paint.Chamfer ?? 0f),
                     exponent: ShapeDocument.EffectiveExponent(exponent: paint.Exponent),
                     lift: (paint.Lift ?? SdfLift.Extrude),
+                    polyhedron: ShapeDocument.EffectivePolyhedron(polyhedron: paint.Polyhedron),
                     profile: paint.Profile,
                     refusal: out var refusal,
                     rounding: (paint.Rounding ?? 0f),

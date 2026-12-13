@@ -206,6 +206,8 @@ public sealed record PaletteEntryDocument(
 /// the shapes hanging from it mesh once and come off as one rigid part. A form played in pieces flies only a creation's
 /// pieces when it declares any, layer by layer, and draws everything else whole: armour comes off a body without the body
 /// coming apart.</param>
+/// <param name="Polyhedron">Only for <see cref="SdfSolidPrimitive.Polyhedron"/>: the exact convex polyhedron
+/// (<see cref="SdfPolyhedron"/>) drawn and collated (null = <see cref="SdfPolyhedron.Tetrahedron"/>).</param>
 public sealed record ShapeDocument(
     int Id,
     DocumentIdentifier? Name,
@@ -247,7 +249,8 @@ public sealed record ShapeDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Steps = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapeMorphDocument? Morph = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapeLightForm? LightsAs = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapePieceDocument? Piece = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapePieceDocument? Piece = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfPolyhedron? Polyhedron = null
 ) {
     /// <summary>Gets the document names of the members whose zero is the member omitted: a zero
     /// <see cref="Chamfer"/> or <see cref="Rounding"/> shapes nothing, so canonical form never writes one.</summary>
@@ -283,6 +286,12 @@ public sealed record ShapeDocument(
     /// <param name="exponent">The authored exponent, or <see langword="null"/>.</param>
     /// <returns>The exponent.</returns>
     public static float EffectiveExponent(float? exponent) => (exponent ?? SdfProgramBuilder.MinSuperellipsoidExponent);
+    /// <summary>Returns the convex polyhedron variant a primitive emits with: the authored variant, or
+    /// <see cref="SdfPolyhedron.Tetrahedron"/> when none is authored. A shape's <see cref="Polyhedron"/> and a palette
+    /// paint's polyhedron both resolve here.</summary>
+    /// <param name="polyhedron">The authored variant, or <see langword="null"/>.</param>
+    /// <returns>The polyhedron variant.</returns>
+    public static SdfPolyhedron EffectivePolyhedron(SdfPolyhedron? polyhedron) => (polyhedron ?? SdfPolyhedron.Tetrahedron);
 
     /// <summary>The largest half-extent <see cref="Elongate"/> sweeps a cross-section over, per axis.</summary>
     public const float MaxElongate = 2f;

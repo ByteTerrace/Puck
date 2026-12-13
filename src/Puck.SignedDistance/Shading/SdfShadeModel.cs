@@ -50,8 +50,8 @@ public sealed record SdfShadeExpression(
 public sealed record SdfShadeShape(SdfSolidPrimitive Type, float X = 1f, float Y = 1f, float Z = 1f,
     float Taper = 0.5f, SdfPrismProfile? Profile = null, SdfLift Lift = SdfLift.Extrude,
     float Rounding = 0f, float Chamfer = 0f, float Exponent = SdfProgramBuilder.MinSuperellipsoidExponent,
-    SdfSweepParameters? Curve = null) {
-    internal SdfPaintShape Capture() => SdfPaintShape.Of(Type, new(x: X, y: Y, z: Z), Taper, Profile, Lift, Rounding, Chamfer, Exponent, Curve);
+    SdfSweepParameters? Curve = null, SdfPolyhedron Polyhedron = SdfPolyhedron.Tetrahedron) {
+    internal SdfPaintShape Capture() => SdfPaintShape.Of(Type, new(x: X, y: Y, z: Z), Taper, Profile, Lift, Rounding, Chamfer, Exponent, Curve, Polyhedron);
     internal SdfShadeShape Canonicalize() {
         // Validate authored controls before discarding fields the selected primitive does not read.
         _ = Capture();
@@ -60,6 +60,7 @@ public sealed record SdfShadeShape(SdfSolidPrimitive Type, float X = 1f, float Y
             X = scale.X, Y = scale.Y, Z = scale.Z,
             Taper = Type == SdfSolidPrimitive.Prism && Profile is null or { Kind: SdfPrismProfileKind.Trapezoid } ? Taper : 0.5f,
             Exponent = Type == SdfSolidPrimitive.Superellipsoid ? Exponent : SdfProgramBuilder.MinSuperellipsoidExponent,
+            Polyhedron = Type == SdfSolidPrimitive.Polyhedron ? Polyhedron : SdfPolyhedron.Tetrahedron,
             Profile = Profile?.Canonicalize(),
         };
     }

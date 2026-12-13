@@ -308,6 +308,7 @@ public sealed record PalettePaintTextDocument(
 /// <paramref name="Color"/> is its colour. With inks, <paramref name="Color"/> is a state binding naming a whole-number
 /// cell (an Int, an enum member's ordinal, or a Bool as zero or one), and the paint takes the ink that value numbers,
 /// the first for a value off the list: a cell's code picks its colour without a Text cell to hold it.</param>
+/// <param name="Polyhedron">Polyhedron only: the solid variant (<see cref="SdfPolyhedron"/>).</param>
 public sealed record PalettePaintDocument(
     SdfSolidPrimitive Type,
     [property: DocumentText("a color literal")] string Color,
@@ -327,7 +328,8 @@ public sealed record PalettePaintDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PalettePaintTextDocument? Text = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PalettePaintRepeatDocument? Repeat = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Softness = null,
-    IReadOnlyList<string>? Inks = null
+    IReadOnlyList<string>? Inks = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfPolyhedron? Polyhedron = null
 ) {
     /// <summary>The most inks one paint chooses from.</summary>
     public const int MaxInks = 64;
@@ -366,6 +368,7 @@ public sealed record PalettePaintDocument(
             curve: Curve?.Parameters(),
             exponent: ShapeDocument.EffectiveExponent(exponent: Exponent),
             lift: (Lift ?? SdfLift.Extrude),
+            polyhedron: ShapeDocument.EffectivePolyhedron(polyhedron: Polyhedron),
             profile: Profile,
             rounding: ((Rounding ?? 0f) * scale),
             scale: ((Scale?.Value ?? Vector3.One) * scale),

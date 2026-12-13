@@ -54,11 +54,12 @@ public sealed record SdfPaintShape(SdfShapeType Type, Vector4 Data0, Vector4 Dat
     /// <param name="chamfer">The cap chamfer radius.</param>
     /// <param name="exponent">The superellipsoid exponent.</param>
     /// <param name="curve">A sweep's curve, already in the paint frame's units.</param>
+    /// <param name="polyhedron">Polyhedron only: the solid variant.</param>
     /// <returns>The captured shape.</returns>
     /// <exception cref="ArgumentException">The primitive emits something a paint cannot carry.</exception>
-    public static SdfPaintShape Of(SdfSolidPrimitive type, Vector3 scale, float taper = 0.5f, SdfPrismProfile? profile = null, SdfLift lift = SdfLift.Extrude, float rounding = 0f, float chamfer = 0f, float exponent = SdfProgramBuilder.MinSuperellipsoidExponent, SdfSweepParameters? curve = null) {
+    public static SdfPaintShape Of(SdfSolidPrimitive type, Vector3 scale, float taper = 0.5f, SdfPrismProfile? profile = null, SdfLift lift = SdfLift.Extrude, float rounding = 0f, float chamfer = 0f, float exponent = SdfProgramBuilder.MinSuperellipsoidExponent, SdfSweepParameters? curve = null, SdfPolyhedron polyhedron = SdfPolyhedron.Tetrahedron) {
         if (!Enum.IsDefined(value: type)) { throw new ArgumentException(message: "Undefined paint primitive."); }
-        if (!SdfSolidGeometry.TryValidateScaledPrimitive(chamfer: chamfer, exponent: exponent, lift: lift, profile: profile, refusal: out var refusal, rounding: rounding, scale: scale, taper: taper, type: type)) {
+        if (!SdfSolidGeometry.TryValidateScaledPrimitive(chamfer: chamfer, exponent: exponent, lift: lift, polyhedron: polyhedron, profile: profile, refusal: out var refusal, rounding: rounding, scale: scale, taper: taper, type: type)) {
             throw new ArgumentException(message: ("The paint primitive cannot be emitted: " + refusal));
         }
         if ((type == SdfSolidPrimitive.Sweep) != (curve is not null)) { throw new ArgumentException(message: "A Sweep requires a curve, and only a Sweep carries one."); }
@@ -89,6 +90,7 @@ public sealed record SdfPaintShape(SdfShapeType Type, Vector4 Data0, Vector4 Dat
             exponent: exponent,
             lift: lift,
             material: 0,
+            polyhedron: polyhedron,
             profile: profile,
             rounding: rounding,
             scale: scale,

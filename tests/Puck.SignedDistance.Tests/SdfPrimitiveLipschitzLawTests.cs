@@ -33,6 +33,7 @@ public sealed class SdfPrimitiveLipschitzLawTests {
         data.Add(SdfSolidPrimitive.Cylinder, 2f, 0.2f, 0f, SdfPrismProfileKind.Trapezoid);
         data.Add(SdfSolidPrimitive.Cylinder, 2f, 0f, 0.2f, SdfPrismProfileKind.Trapezoid);
         data.Add(SdfSolidPrimitive.Prism, 2f, 0.2f, 0f, SdfPrismProfileKind.Trapezoid);
+        data.Add(SdfSolidPrimitive.Polyhedron, 2f, 0.2f, 0f, SdfPrismProfileKind.Trapezoid);
         // The convex profile rounds by its own corner radius, never the door's rounding.
         foreach (var kind in (ReadOnlySpan<SdfPrismProfileKind>)[SdfPrismProfileKind.RoundedRectangle, SdfPrismProfileKind.Polygon, SdfPrismProfileKind.Ellipse, SdfPrismProfileKind.ChamferedRectangle, SdfPrismProfileKind.Convex]) {
             data.Add(SdfSolidPrimitive.Prism, 2f, 0f, 0f, kind);

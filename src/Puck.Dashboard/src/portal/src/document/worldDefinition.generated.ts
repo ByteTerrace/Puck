@@ -3295,6 +3295,10 @@ export type PalettePaintDocument = {
    */
   softness?: number | null;
   /**
+   * Polyhedron only: the solid variant (SdfPolyhedron).
+   */
+  polyhedron?: SdfPolyhedronNullable | null;
+  /**
    * Gets the inks the paint's colour chooses from, or null. The list is owned.
    */
   inks?: (string | null)[] | null;
@@ -3369,6 +3373,10 @@ export type PalettePaintDocumentVariant2 = {
    * The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.
    */
   softness?: number | null;
+  /**
+   * Polyhedron only: the solid variant (SdfPolyhedron).
+   */
+  polyhedron?: SdfPolyhedronNullable | null;
   /**
    * Gets the inks the paint's colour chooses from, or null. The list is owned.
    */
@@ -4039,6 +4047,13 @@ export type SdfPathStroke = {
 export type SdfPlane = "XZ" | "XY" | "YZ";
 
 /**
+ * A convex polyhedron the Polyhedron primitive draws exactly: a Platonic solid, or a truncated or rectified solid of the same three symmetry groups. Each is the convex hull of one vertex's images under its group (Wythoff's construction), so the group's reflection fold and one chamber's faces give its exact distance. Values are the wire order: append only, never reorder.
+ */
+export type SdfPolyhedron = "Tetrahedron" | "Cube" | "Octahedron" | "Dodecahedron" | "Icosahedron" | "TruncatedTetrahedron" | "TruncatedCube" | "TruncatedOctahedron" | "TruncatedDodecahedron" | "TruncatedIcosahedron" | "Cuboctahedron" | "Icosidodecahedron";
+
+export type SdfPolyhedronNullable = "Tetrahedron" | "Cube" | "Octahedron" | "Dodecahedron" | "Icosahedron" | "TruncatedTetrahedron" | "TruncatedCube" | "TruncatedOctahedron" | "TruncatedDodecahedron" | "TruncatedIcosahedron" | "Cuboctahedron" | "Icosidodecahedron";
+
+/**
  * Authored profile controls for a solid prism. The profile is extruded along local Z.
  */
 export type SdfPrismProfile = {
@@ -4262,6 +4277,7 @@ export type SdfShadeShape = {
   chamfer?: number;
   exponent?: number;
   curve?: SdfSweepParameters | null;
+  polyhedron?: SdfPolyhedron;
 };
 
 /**
@@ -4279,6 +4295,7 @@ export type SdfShadeShapeNullable = {
   chamfer?: number;
   exponent?: number;
   curve?: SdfSweepParameters | null;
+  polyhedron?: SdfPolyhedron;
 };
 
 /**
@@ -4298,7 +4315,7 @@ export type SdfShadeValue = {
 /**
  * The solid primitive vocabulary — the shapes carrying a unit-size law (SdfSolidGeometry), a finite local bound, and one rigid-copy spelling every consumer reads the same way: the renderer emitting a program, the contact field evaluating one, and an analytic collider compiler reading world-axis extents off it.
  */
-export type SdfSolidPrimitive = "Sphere" | "Box" | "Torus" | "Cylinder" | "Capsule" | "Ellipsoid" | "RoundCone" | "Plane" | "Cone" | "Prism" | "Superellipsoid" | "Sweep";
+export type SdfSolidPrimitive = "Sphere" | "Box" | "Torus" | "Cylinder" | "Capsule" | "Ellipsoid" | "RoundCone" | "Plane" | "Cone" | "Prism" | "Superellipsoid" | "Sweep" | "Polyhedron";
 
 /**
  * A placement program as a document carries it: shade-IR expressions over SpatialInputs, which SdfSpatialProgram compiles for the fixed-point spatial evaluator.
@@ -4715,6 +4732,10 @@ export type ShapeDocument = {
    * The shape as a separable piece (null = not one) — see ShapePieceDocument: it owns a transform slot of its own that follows its parent's motion exactly (Piece), so it and the shapes hanging from it mesh once and come off as one rigid part. A form played in pieces flies only a creation's pieces when it declares any, layer by layer, and draws everything else whole: armour comes off a body without the body coming apart.
    */
   piece?: ShapePieceDocument | null;
+  /**
+   * Only for Polyhedron: the exact convex polyhedron (SdfPolyhedron) drawn and collated (null = Tetrahedron).
+   */
+  polyhedron?: SdfPolyhedronNullable | null;
 };
 
 /**

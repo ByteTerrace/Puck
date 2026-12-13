@@ -47,4 +47,9 @@ public enum SdfSolidPrimitive {
     /// <see cref="SdfSolidGeometry.SweepReach"/>). The authoring layer admits it only with a curve facet naming its
     /// control points and radii.</summary>
     Sweep,
+    /// <summary>An exact convex polyhedron from the <see cref="SdfPolyhedron"/> family (Platonic, truncated, and
+    /// rectified solids of the tetrahedral, octahedral, and icosahedral reflection groups), unit circumradius 1, with
+    /// optional edge rounding. Uniform scale is exact for both rendering and contact; non-uniform scale rides
+    /// <see cref="SdfOp.Scale"/> as a conservative render-only bound.</summary>
+    Polyhedron,
 }

@@ -188,6 +188,7 @@ public static class ShapeEmission {
             rounding: (shape.Rounding ?? 0f),
             chamfer: (shape.Chamfer ?? 0f),
             exponent: ShapeDocument.EffectiveExponent(exponent: shape.Exponent),
+            polyhedron: ShapeDocument.EffectivePolyhedron(polyhedron: shape.Polyhedron),
             curve: (curve
             ? shape.Curve?.Parameters()
             : null),

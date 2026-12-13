@@ -2763,8 +2763,8 @@ public static partial class CreationCanonicalizer {
             if ((shape.Lift is { } lift) && ((shape.Type != SdfSolidPrimitive.Prism) || !Enum.IsDefined(value: lift))) {
                 errors.Add(item: new(Message: "lift requires Prism and one of extrude or revolve.", Path: $"shapes[{i}].lift"));
             }
-            if ((shape.Rounding is { } rounding) && ((shape.Type is not (SdfSolidPrimitive.Box or SdfSolidPrimitive.Prism or SdfSolidPrimitive.Cylinder or SdfSolidPrimitive.Cone)) || !float.IsFinite(f: rounding) || (rounding < 0f))) {
-                errors.Add(item: new(Message: "rounding requires Box, Prism, Cylinder or Cone and a finite value of at least zero.", Path: $"shapes[{i}].rounding"));
+            if ((shape.Rounding is { } rounding) && ((shape.Type is not (SdfSolidPrimitive.Box or SdfSolidPrimitive.Prism or SdfSolidPrimitive.Cylinder or SdfSolidPrimitive.Cone or SdfSolidPrimitive.Polyhedron)) || !float.IsFinite(f: rounding) || (rounding < 0f))) {
+                errors.Add(item: new(Message: "rounding requires Box, Prism, Cylinder, Cone or Polyhedron and a finite value of at least zero.", Path: $"shapes[{i}].rounding"));
             }
             if ((shape.Chamfer is { } chamfer) && ((shape.Type is not (SdfSolidPrimitive.Box or SdfSolidPrimitive.Cylinder or SdfSolidPrimitive.Prism)) || !float.IsFinite(f: chamfer) || (chamfer < 0f))) {
                 errors.Add(item: new(Message: "chamfer requires Box, Cylinder or Prism and a finite value of at least zero.", Path: $"shapes[{i}].chamfer"));
@@ -2795,6 +2795,9 @@ public static partial class CreationCanonicalizer {
             ValidateGlassShape(document: document, errors: errors, index: i, shape: shape, shapes: document.Shapes!);
             if ((shape.Exponent is { } exponent) && ((shape.Type != SdfSolidPrimitive.Superellipsoid) || !float.IsFinite(f: exponent) || (exponent < SdfProgramBuilder.MinSuperellipsoidExponent) || (exponent > SdfProgramBuilder.MaxSuperellipsoidExponent))) {
                 errors.Add(item: new(Message: $"exponent requires Superellipsoid and a finite value in [{SdfProgramBuilder.MinSuperellipsoidExponent}, {SdfProgramBuilder.MaxSuperellipsoidExponent}].", Path: $"shapes[{i}].exponent"));
+            }
+            if ((shape.Polyhedron is { } polyhedron) && ((shape.Type != SdfSolidPrimitive.Polyhedron) || !Enum.IsDefined(value: polyhedron))) {
+                errors.Add(item: new(Message: "polyhedron requires Polyhedron and a defined SdfPolyhedron value.", Path: $"shapes[{i}].polyhedron"));
             }
             if (shape.Piece is { } piece) {
                 if ((piece.Layer is { } layer) && ((layer < 0) || (layer > ShapePieceDocument.MaxLayer))) {
@@ -2871,7 +2874,8 @@ public static partial class CreationCanonicalizer {
                     lift: (shape.Lift ?? SdfLift.Extrude),
                     rounding: (shape.Rounding ?? 0f),
                     chamfer: (shape.Chamfer ?? 0f),
-                    exponent: ShapeDocument.EffectiveExponent(exponent: shape.Exponent)
+                    exponent: ShapeDocument.EffectiveExponent(exponent: shape.Exponent),
+                    polyhedron: ShapeDocument.EffectivePolyhedron(polyhedron: shape.Polyhedron)
                 )
                 ) {
                     errors.Add(item: new(

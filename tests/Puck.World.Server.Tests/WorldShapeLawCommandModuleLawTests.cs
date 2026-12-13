@@ -194,4 +194,56 @@ public sealed class WorldShapeLawCommandModuleLawTests {
         Assert.Contains(expectedSubstring: "unlowered=1]", actualString: described, comparisonType: StringComparison.Ordinal);
         Assert.EndsWith(expectedEndString: "0 bare-sweep Sweep scale=1 lowering=refused (A Sweep primitive requires a curve)", actualString: described, comparisonType: StringComparison.Ordinal);
     }
+
+    public static TheoryData<SdfPolyhedron> EveryPolyhedron() => new(values: Enum.GetValues<SdfPolyhedron>());
+
+    /// <summary>Every <see cref="SdfPolyhedron"/> variant reads exact distance, interprets on CPU, and admits contact
+    /// at uniform scale, while non-uniform scale reads as a conservative render bound with contact refused.</summary>
+    [MemberData(memberName: nameof(EveryPolyhedron))]
+    [Theory]
+    public void PolyhedronReadsItsExactAndBoundedLawsForEveryVariant(SdfPolyhedron solid) {
+        var unit = Shape(id: 0, name: "poly-unit", scale: Vector3.One, type: SdfSolidPrimitive.Polyhedron) with {
+            Polyhedron = solid,
+            Rounding = 0.02f,
+        };
+        var unitCanonical = CreationCanonicalizer.Canonicalize(
+            document: new CreationDocument(Schema: CreationDocument.CurrentSchema, Name: "poly-unit", Palette: null, Shapes: [unit], Frames: null),
+            source: "poly-unit"
+        );
+        var unitLaw = CreationShapeLaws.Of(document: unitCanonical.Document, index: 0);
+        var group = SdfPolyhedra.GroupOf(solid: solid);
+
+        Assert.Null(unitLaw.Failure);
+        Assert.Equal(expected: CreationShapeDistance.Exact, actual: unitLaw.Distance);
+        Assert.Null(unitLaw.CpuRefusal);
+        Assert.Equal(expected: "admitted", actual: unitLaw.Contact);
+        Assert.Contains(expectedSubstring: $"Polyhedron/{solid}", actualString: unitLaw.Describe(), comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: $"lowered=Polyhedron({group}) distance=exact cpu=interprets contact=admitted", actualString: unitLaw.Describe(), comparisonType: StringComparison.Ordinal);
+
+        var uniform = unit with { Name = "poly", Scale = new Vector3(value: 0.6f) };
+        var canonical = CreationCanonicalizer.Canonicalize(
+            document: new CreationDocument(Schema: CreationDocument.CurrentSchema, Name: "poly", Palette: null, Shapes: [uniform], Frames: null),
+            source: "poly"
+        );
+        var law = CreationShapeLaws.Of(document: canonical.Document, index: 0);
+
+        Assert.Null(law.Failure);
+        Assert.Equal(expected: CreationShapeDistance.Exact, actual: law.Distance);
+        Assert.Null(law.CpuRefusal);
+        Assert.Equal(expected: "admitted", actual: law.Contact);
+        Assert.Contains(expectedSubstring: $"Polyhedron/{solid}", actualString: law.Describe(), comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: $"lowered=Scale(0.6)·Polyhedron({group}) distance=exact cpu=interprets contact=admitted", actualString: law.Describe(), comparisonType: StringComparison.Ordinal);
+
+        var stretched = uniform with { Scale = new Vector3(x: 0.6f, y: 0.4f, z: 0.3f) };
+        var stretchedCanonical = CreationCanonicalizer.Canonicalize(
+            document: new CreationDocument(Schema: CreationDocument.CurrentSchema, Name: "poly-stretched", Palette: null, Shapes: [stretched], Frames: null),
+            source: "poly-stretched"
+        );
+        var stretchedLaw = CreationShapeLaws.Of(document: stretchedCanonical.Document, index: 0);
+
+        Assert.Null(stretchedLaw.Failure);
+        Assert.Equal(expected: CreationShapeDistance.Bound, actual: stretchedLaw.Distance);
+        Assert.Null(stretchedLaw.CpuRefusal);
+        Assert.Contains(expectedSubstring: "contact=refused (SdfFieldEvaluator cannot interpret non-uniform Scale", actualString: stretchedLaw.Describe(), comparisonType: StringComparison.Ordinal);
+    }
 }

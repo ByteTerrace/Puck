@@ -18,12 +18,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 2: Field-algebra features
 
-### 6. Polyhedra creation primitive and reflection-chamber law
-- **Delivers:** Exact convex polyhedra (`SdfPolyhedron`) ship as a creation primitive (`SdfSolidPrimitive`, unit-size law, collider decision, and `puck schema`), include dice and gem-cut data in `worlds/standard/`, and carry an in-repo exactness law over every reflection group's fundamental chamber.
-- **Done when:** `puck schema --check` passes, `CreationShapeLaw` unit-size tests pass for every `SdfPolyhedron` variant, and a law in `SdfFieldBoundsLawTests` proves chamber exactness across all `SdfPolyhedron` groups within 1 ULP of Q48.16.
-- **Touches:** `SdfSolidPrimitive`, `SdfSolidGeometry`, `SdfPolyhedron`, `SdfProgramBuilder`, `CreationShapeLaw`, `WorldColliderSet`, `SdfFieldBoundsLawTests`, `worlds/standard/`.
-- **After:** none.
-
 ### 7. Folds from evenly spaced union copies
 - **Delivers:** A canonicalizer pass lowers provably evenly spaced copies under a hard union to a single shape with a linear or polar fold (`RepeatLimited`, `RepeatPolar`).
 - **Done when:** Laws covering `CreationCanonicalizer` prove evenly spaced linear and polar copy unions lower to one folded shape with bit-identical `SdfFieldEvaluator` distances, while non-uniform or smooth-blended copies remain unlowered.

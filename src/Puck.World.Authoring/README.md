@@ -38,6 +38,7 @@ half—the reach a whole creation implies, shapes and text runs together.
 | Torus | major 1, minor 0.4 | scaled per axis |
 | Prism | XY profile extruded along Z | profile X/Y half-extents, extrusion half-depth |
 | Superellipsoid | radii (1,1,1), `exponent` (default 2) | radius per axis |
+| Polyhedron | circumradius 1, `polyhedron` (default `Tetrahedron`), `rounding` (default 0) | circumradius per axis (uniform is exact; non-uniform is render-only bound) |
 | Sweep | a quadratic Bezier `curve` (creation-unit control points/radii, NOT a unit shape) | must be uniform; bakes onto the curve's own lengths |
 
 A `Prism` shape's optional `taper` is its top width divided by its bottom width:
@@ -84,6 +85,16 @@ A shape authored `type: "Superellipsoid"` generalizes `Ellipsoid` with an
 toward a box. The field is 1-Lipschitz for the whole admitted range, so no
 ellipsoid or superellipsoid needs a march correction or a field scope, however
 unevenly it is scaled.
+
+A shape authored `type: "Polyhedron"` selects one exact convex solid of
+`SdfPolyhedron` via its `polyhedron` field (default `Tetrahedron`) at unit
+circumradius `1`, with optional edge `rounding` clamped to `0.9` times the
+scaled inradius. Uniform scale evaluates exact distance in both rendering and
+field contact; non-uniform scale rides `Scale` as a conservative render-only
+bound. In `WorldColliderSet` and `WorldCollider.FromCreation`, analytic colliders
+stand in with the oriented bounding box (`scale` half-extents padded by
+`margin`), while field-backed contact (`WorldSolidField` / `CollidesAsField`)
+evaluates exact `SdfShapeType.Polyhedron` distance.
 
 A shape authored `type: "Sweep"` requires a `curve` (`ShapeCurveDocument`): a
 quadratic Bezier `a`/`b`/`c` (each a literal `[x,y,z]` or a

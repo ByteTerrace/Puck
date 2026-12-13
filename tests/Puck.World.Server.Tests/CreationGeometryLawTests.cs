@@ -3,6 +3,7 @@ using System.Text;
 
 using Puck.World.Authoring;
 using Puck.Maths;
+using Puck.Physics;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 
@@ -290,5 +291,145 @@ public sealed class CreationGeometryLawTests {
             (FixedQ4816.Abs(value: reflectedFieldDistance) < SurfaceTolerance),
             userMessage: $"the fold-reflected point did not read as solid in the compiled contact field; distance={((double)reflectedFieldDistance):0.####}"
         );
+    }
+
+    public static TheoryData<SdfPolyhedron> EveryPolyhedron() => new(values: Enum.GetValues<SdfPolyhedron>());
+
+    /// <summary>Every <see cref="SdfPolyhedron"/> variant compiles to unit circumradius 1 at scale (1,1,1), scales
+    /// uniformly (both sharp and rounded) to exact surface and origin inradius distances in <see cref="WorldSolidField"/>,
+    /// and compiles a conservative box/oriented-box collider in <see cref="WorldColliderSet"/>.</summary>
+    [MemberData(memberName: nameof(EveryPolyhedron))]
+    [Theory]
+    public void PolyhedronUnitSizeAndColliderCompilesForEveryVariant(SdfPolyhedron solid) {
+        var vertexDir = SdfPolyhedra.VertexDirection(solid: solid);
+        var inradius = SdfPolyhedra.Inradius(solid: solid);
+
+        // Unit scale (1, 1, 1): circumradius 1, origin at -Inradius(solid).
+        {
+            var unitShape = new ShapeDocument(
+                Id: 0,
+                Name: "poly-unit",
+                Type: SdfSolidPrimitive.Polyhedron,
+                Position: Vector3.Zero,
+                Rotation: Quaternion.Identity,
+                Scale: Vector3.One,
+                Material: 0,
+                Blend: SdfBlendOp.Union,
+                Smooth: 0f,
+                Group: 0,
+                Polyhedron: solid
+            );
+            var unitDocument = new CreationDocument(
+                Schema: CreationDocument.CurrentSchema,
+                Name: $"poly-unit-{solid}",
+                Palette: null,
+                Shapes: [unitShape],
+                Frames: null
+            );
+            var unitCanonical = CreationCanonicalizer.Canonicalize(document: unitDocument, source: "poly-unit");
+            var unitCreation = new WorldPrototype(Id: "poly-unit", Document: unitCanonical.Document, HashRaw: unitCanonical.Hash);
+            var unitDefinition = Fixtures.BuildGradientUpDocument(gradientUp: false) with {
+                CreationsRaw = [unitCreation],
+                PlacementRowsRaw = [new WorldPlacement(
+                    Id: "poly-unit",
+                    PrototypeId: unitCreation.Id,
+                    Position: Vector3.Zero,
+                    YawDegrees: 0f,
+                    Scale: 1f,
+                    Solid: new WorldSolid(Margin: 0f)
+                )],
+            };
+
+            Assert.True(
+                condition: WorldSolidField.TryBuild(definition: unitDefinition, built: out var unitField, reason: out var unitReason),
+                userMessage: unitReason
+            );
+            Assert.True(condition: unitField!.Read(distance: out var unitOriginDist, gradient: out _, material: out _, position: FixedVector3.Zero));
+            Assert.InRange(actual: ((double)unitOriginDist), low: (-inradius - 0.002), high: (-inradius + 0.002));
+
+            var unitVertex = FixedVector3.FromVector3(value: vertexDir);
+            Assert.True(condition: unitField.Read(distance: out var unitVertexDist, gradient: out _, material: out _, position: in unitVertex));
+            Assert.True(condition: (FixedQ4816.Abs(value: unitVertexDist) < SurfaceTolerance), userMessage: $"{solid}: unit vertex read {unitVertexDist}");
+
+            var unitOutside = FixedVector3.FromVector3(value: (vertexDir * 2f));
+            Assert.True(condition: unitField.Read(distance: out var unitOutsideDist, gradient: out _, material: out _, position: in unitOutside));
+            Assert.InRange(actual: ((double)unitOutsideDist), low: (1.0 - (double)SurfaceTolerance), high: (1.0 + (double)SurfaceTolerance));
+        }
+
+        // Scaled uniform (0.5) sharp & rounded + collider box check.
+        foreach (var rounding in (ReadOnlySpan<float>)[0f, 0.05f]) {
+            const float Scale = 0.5f;
+            var scaled = new ShapeDocument(
+                Id: 0,
+                Name: "poly",
+                Type: SdfSolidPrimitive.Polyhedron,
+                Position: Vector3.Zero,
+                Rotation: Quaternion.Identity,
+                Scale: new Vector3(value: Scale),
+                Material: 0,
+                Blend: SdfBlendOp.Union,
+                Smooth: 0f,
+                Group: 0,
+                Rounding: rounding,
+                Polyhedron: solid
+            );
+            var document = new CreationDocument(
+                Schema: CreationDocument.CurrentSchema,
+                Name: $"poly-{solid}",
+                Palette: null,
+                Shapes: [scaled],
+                Frames: null
+            );
+            var canonical = CreationCanonicalizer.Canonicalize(document: document, source: "poly");
+            var creation = new WorldPrototype(Id: "poly", Document: canonical.Document, HashRaw: canonical.Hash);
+            var definition = Fixtures.BuildGradientUpDocument(gradientUp: false) with {
+                CreationsRaw = [creation],
+                PlacementRowsRaw = [new WorldPlacement(
+                    Id: "poly",
+                    PrototypeId: creation.Id,
+                    Position: Vector3.Zero,
+                    YawDegrees: 0f,
+                    Scale: 1f,
+                    Solid: new WorldSolid(Margin: 0f)
+                )],
+            };
+
+            Assert.True(
+                condition: WorldSolidField.TryBuild(definition: definition, built: out var field, reason: out var reason),
+                userMessage: reason
+            );
+
+            var origin = FixedVector3.Zero;
+            var erodedVertex = SdfPolyhedra.ErodedVertex(solid: solid, radius: Scale, rounding: rounding);
+            var onSurface = FixedVector3.FromVector3(value: (erodedVertex + (vertexDir * rounding)));
+            var outside = FixedVector3.FromVector3(value: (erodedVertex + (vertexDir * (rounding + Scale))));
+
+            Assert.True(condition: field!.Read(distance: out var originDist, gradient: out _, material: out _, position: in origin));
+            Assert.InRange(actual: ((double)originDist), low: ((-Scale * inradius) - (double)SurfaceTolerance), high: ((-Scale * inradius) + (double)SurfaceTolerance));
+
+            Assert.True(condition: field.Read(distance: out var vertexDist, gradient: out _, material: out _, position: in onSurface));
+            Assert.True(condition: (FixedQ4816.Abs(value: vertexDist) < SurfaceTolerance), userMessage: $"{solid} (rounding={rounding}): surface read at scale {Scale} read {vertexDist}");
+
+            Assert.True(condition: field.Read(distance: out var outsideDist, gradient: out _, material: out _, position: in outside));
+            Assert.InRange(actual: ((double)outsideDist), low: (Scale - (double)SurfaceTolerance), high: (Scale + (double)SurfaceTolerance));
+
+            var marginDefinition = definition with {
+                PlacementRowsRaw = [definition.PlacementRowsRaw[0] with { Solid = new WorldSolid(Margin: 0.1f) }],
+            };
+            var colliderSet = WorldColliderSet.Build(definition: marginDefinition);
+            var boxCollider = Assert.Single(collection: colliderSet.DiagnosticColliders.Where(predicate: c => (c.Creation == "poly")).Select(selector: c => c.Collider));
+
+            Assert.Equal(expected: FixedStaticColliderKind.AxisAlignedBox, actual: boxCollider.Kind);
+            Assert.Equal(expected: FixedVector3.FromVector3(value: new Vector3(value: (Scale + 0.1f))), actual: boxCollider.Extent);
+
+            var rotatedDefinition = marginDefinition with {
+                PlacementRowsRaw = [marginDefinition.PlacementRowsRaw[0] with { YawDegrees = 30f }],
+            };
+            var rotatedSet = WorldColliderSet.Build(definition: rotatedDefinition);
+            var orientedCollider = Assert.Single(collection: rotatedSet.DiagnosticColliders.Where(predicate: c => (c.Creation == "poly")).Select(selector: c => c.Collider));
+
+            Assert.Equal(expected: FixedStaticColliderKind.OrientedBox, actual: orientedCollider.Kind);
+            Assert.Equal(expected: FixedVector3.FromVector3(value: new Vector3(value: (Scale + 0.1f))), actual: orientedCollider.Extent);
+        }
     }
 }

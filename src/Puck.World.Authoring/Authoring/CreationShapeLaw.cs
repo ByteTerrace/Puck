@@ -60,6 +60,9 @@ public sealed record CreationShapeLaw(
         var shape = Shape;
 
         _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{Index} {(shape.Name?.Value ?? "-")} {shape.Type}");
+        if (shape.Type == SdfSolidPrimitive.Polyhedron) {
+            _ = line.Append(value: $"/{ShapeDocument.EffectivePolyhedron(polyhedron: shape.Polyhedron)}");
+        }
         if (shape.Profile is { } profile) {
             _ = line.Append(value: ((profile.Kind == SdfPrismProfileKind.Polygon)
                 ? $"/{profile.Kind}{profile.Sides.ToString(provider: CultureInfo.InvariantCulture)}"
@@ -393,6 +396,7 @@ public static partial class CreationShapeLaws {
 
         return shape switch {
             SdfShapeType.Superellipsoid => $"Superellipsoid(e={CreationShapeLaw.Number(value: instruction.Data0.W)}){detail}",
+            SdfShapeType.Polyhedron => $"Polyhedron({((SdfReflectionGroup)((int)instruction.Data1.Y))}){detail}",
             _ => $"{shape}{detail}",
         };
     }

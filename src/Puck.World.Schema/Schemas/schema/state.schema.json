@@ -1044,6 +1044,11 @@
                           ],
                           "default": null
                         },
+                        "polyhedron": {
+                          "$ref": "./common.schema.json#/$defs/SdfPolyhedronNullable",
+                          "description": "Polyhedron only: the solid variant (SdfPolyhedron).",
+                          "default": null
+                        },
                         "inks": {
                           "description": "Gets the inks the paint\u0027s colour chooses from, or null. The list is owned.",
                           "type": [

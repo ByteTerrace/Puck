@@ -51,7 +51,7 @@ flowchart TD
 | **Field ops** | `Onion`, `Dilate`, `Displace`, `NoiseDisplace`, `CellDisplace`, `LaneErode` | Modifies the **already-accumulated** distance directly—shelling solids hollow ($\lvert d \rvert - \text{thickness}$), inflating or eroding surfaces (`d - radius`), or adding geometric relief. |
 | **Blends** | `Union`, `Subtraction`, `Intersection`, their smooth, chamfered, round, groove, pipe, and stairs variants, `Xor`, and scoped `Morph` | Combines a shape candidate (or a closed field scope) into the running accumulator. Every `ShapeBlend` and `PopField` carries its blend operator directly on the instruction. |
 
-The full catalogue defines 28 opcodes in `SdfFieldOps` and 21 primitive shapes in `SdfFieldShapes` (see [Materials and primitives](materials-and-primitives.md) for every shape's geometry and parameter conventions).
+The full catalogue defines 28 opcodes in `SdfFieldOps` and 21 primitive shapes in `SdfFieldShapes` (see [Materials and primitives](materials-and-primitives.md) for every shape's geometry and parameter conventions; in `puck.creation.v2`, `SdfSolidPrimitive.Polyhedron` authors the exact folded `SdfShapeType.Polyhedron` primitive directly).
 
 ## The running accumulator
 

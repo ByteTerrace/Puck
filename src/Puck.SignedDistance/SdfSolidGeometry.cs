@@ -32,6 +32,8 @@ public static class SdfSolidGeometry {
     private const float ConeRadius = 1f;
     private const float CylinderHalfHeight = 1f;
     private const float CylinderRadius = 1f;
+    /// <summary>The canonical unit circumradius of a <see cref="SdfSolidPrimitive.Polyhedron"/>.</summary>
+    public const float PolyhedronRadius = 1f;
     private const float RoundConeHeight = 1f;
     private const float RoundConeLowerRadius = 1f;
     private const float RoundConeUpperRadius = 0.5f;
@@ -211,9 +213,10 @@ public static class SdfSolidGeometry {
 
         if (!float.IsFinite(f: taper)) { throw new ArgumentOutOfRangeException(paramName: nameof(taper)); }
     }
-    private static bool RoundingAdmits(SdfSolidPrimitive type, Vector3 scale, SdfLift lift, SdfPrismProfile? profile, float rounding, float taper, out float ceiling) {
+    private static bool RoundingAdmits(SdfSolidPrimitive type, Vector3 scale, SdfLift lift, SdfPrismProfile? profile, float rounding, float taper, SdfPolyhedron polyhedron, out float ceiling) {
         ceiling = MaxRounding(
             lift: lift,
+            polyhedron: polyhedron,
             profile: profile,
             scale: scale,
             taper: taper,
@@ -270,7 +273,9 @@ public static class SdfSolidGeometry {
     /// baked like any other shape and excluded from contact.</param>
     /// <param name="exponent">Superellipsoid only: the generalizing exponent; ignored by every other
     /// primitive.</param>
-    public static SdfProgramBuilder AppendPrimitive(SdfProgramBuilder chain, SdfSolidPrimitive type, int material, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f, float taper = 0.5f, SdfPrismProfile? profile = null, SdfLift lift = SdfLift.Extrude, float rounding = 0f, float chamfer = 0f, bool detail = false, float exponent = SdfProgramBuilder.MinSuperellipsoidExponent) {
+    /// <param name="polyhedron">Polyhedron only: the solid variant (<see cref="SdfPolyhedron"/>); ignored by every other
+    /// primitive.</param>
+    public static SdfProgramBuilder AppendPrimitive(SdfProgramBuilder chain, SdfSolidPrimitive type, int material, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f, float taper = 0.5f, SdfPrismProfile? profile = null, SdfLift lift = SdfLift.Extrude, float rounding = 0f, float chamfer = 0f, bool detail = false, float exponent = SdfProgramBuilder.MinSuperellipsoidExponent, SdfPolyhedron polyhedron = SdfPolyhedron.Tetrahedron) {
         ArgumentNullException.ThrowIfNull(chain);
         if (
             (profile is not null) &&
@@ -439,6 +444,15 @@ public static class SdfSolidGeometry {
             radius: SphereRadius,
             smooth: smooth
         ),
+            SdfSolidPrimitive.Polyhedron => chain.Polyhedron(
+            blend: blend,
+            detail: detail,
+            material: material,
+            radius: PolyhedronRadius,
+            rounding: rounding,
+            smooth: smooth,
+            solid: polyhedron
+        ),
             _ => throw new ArgumentOutOfRangeException(
             paramName: nameof(type),
             actualValue: type,
@@ -482,10 +496,12 @@ public static class SdfSolidGeometry {
     /// dimensions — <paramref name="scale"/> must be uniform for a Sweep (refused otherwise, by name) and is baked
     /// as one multiplier onto every one of the curve's lengths, exactly as a uniform scale bakes onto every other
     /// primitive's own unit dimensions via the <see cref="SdfProgramBuilder.Scale"/> transform.</param>
+    /// <param name="polyhedron">Polyhedron only: the solid variant (<see cref="SdfPolyhedron"/>); ignored by every other
+    /// primitive.</param>
     public static SdfProgramBuilder AppendScaledPrimitive(SdfProgramBuilder chain, SdfSolidPrimitive type, Vector3 scale,
         int material, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f, float taper = 0.5f, SdfPrismProfile? profile = null,
         SdfLift lift = SdfLift.Extrude, float rounding = 0f, float chamfer = 0f, bool detail = false, float exponent = SdfProgramBuilder.MinSuperellipsoidExponent,
-        SdfSweepParameters? curve = null) {
+        SdfSweepParameters? curve = null, SdfPolyhedron polyhedron = SdfPolyhedron.Tetrahedron) {
         ArgumentNullException.ThrowIfNull(chain);
         // A native lowering spells the scale into its shape's dimensions, so a non-finite scale is refused here by name
         // rather than as whichever dimension it reaches first.
@@ -591,7 +607,8 @@ public static class SdfSolidGeometry {
                 rounding: (rounding / effectiveScale.X),
                 chamfer: (chamfer / effectiveScale.X),
                 detail: detail,
-                exponent: exponent
+                exponent: exponent,
+                polyhedron: polyhedron
             );
         }
 
@@ -621,6 +638,7 @@ public static class SdfSolidGeometry {
                 chamfer: (chamfer / largestScale),
                 detail: detail,
                 material: material,
+                polyhedron: polyhedron,
                 rounding: (rounding / largestScale),
                 smooth: smooth,
                 type: type
@@ -954,6 +972,10 @@ public static class SdfSolidGeometry {
             Center: Vector3.Zero,
             HalfExtents: new Vector3(value: SphereRadius)
         ),
+            SdfSolidPrimitive.Polyhedron => new(
+            Center: Vector3.Zero,
+            HalfExtents: new Vector3(value: PolyhedronRadius)
+        ),
             SdfSolidPrimitive.Plane => SdfSolidBounds.Unbounded,
             _ => throw new ArgumentOutOfRangeException(
             paramName: nameof(type),
@@ -1058,10 +1080,12 @@ public static class SdfSolidGeometry {
         // extrusion half-depth).
         // A Sphere/Ellipsoid's support along a unit direction is the L2 length of its radii weighted by that
         // direction — the L1 projection below would read a unit sphere's diagonal support as √2.
-        if (type is SdfSolidPrimitive.Sphere or SdfSolidPrimitive.Ellipsoid) {
+        if (type is SdfSolidPrimitive.Sphere or SdfSolidPrimitive.Ellipsoid or SdfSolidPrimitive.Polyhedron) {
             var radii = (((type == SdfSolidPrimitive.Sphere)
                 ? new Vector3(value: SphereRadius)
-                : EllipsoidRadii) * effectiveScale);
+                : ((type == SdfSolidPrimitive.Polyhedron)
+                    ? new Vector3(value: PolyhedronRadius)
+                    : EllipsoidRadii)) * effectiveScale);
 
             return (radii * direction).Length();
         }
@@ -1156,7 +1180,7 @@ public static class SdfSolidGeometry {
 
         var stretched = (!IsUniform(scale: effectiveScale) && (type switch {
             SdfSolidPrimitive.Torus or SdfSolidPrimitive.Cone => (effectiveScale.X != effectiveScale.Z),
-            SdfSolidPrimitive.RoundCone => true,
+            SdfSolidPrimitive.RoundCone or SdfSolidPrimitive.Polyhedron => true,
             _ => false,
         }));
 
@@ -1274,12 +1298,13 @@ public static class SdfSolidGeometry {
     /// <param name="profile">Optional Prism cross-section; null uses the trapezoid.</param>
     /// <param name="taper">The prism taper (the top half-width as a fraction of the bottom); a trapezoid profile's
     /// narrower end binds its ceiling.</param>
+    /// <param name="polyhedron">Polyhedron only: the solid variant whose eroded inradius caps rounding.</param>
     /// <returns>The ceiling, zero when the primitive carries no rounding at all.</returns>
     /// <remarks>The ceiling is the profile inradius, and — for an extrude, whose kernel offset moves the caps — the
     /// lift half-depth as well. Past it the inset profile is empty and the offset back out would grow the solid past
     /// its authored extent. The authoring doors compare the authored value against this and refuse by name; the
     /// builders clamp to the same quantity so a value that slips past a door still cannot grow a cull bound.</remarks>
-    public static float MaxRounding(SdfSolidPrimitive type, Vector3 scale, SdfLift lift = SdfLift.Extrude, SdfPrismProfile? profile = null, float taper = 0.5f) {
+    public static float MaxRounding(SdfSolidPrimitive type, Vector3 scale, SdfLift lift = SdfLift.Extrude, SdfPrismProfile? profile = null, float taper = 0.5f, SdfPolyhedron polyhedron = SdfPolyhedron.Tetrahedron) {
         var effectiveScale = EffectiveScale(scale: scale);
         var radial = effectiveScale.X;
         var axial = effectiveScale.Y;
@@ -1371,6 +1396,21 @@ public static class SdfSolidGeometry {
                         ),
                         y: effectiveScale.Z
                     );
+
+                    break;
+                }
+            case SdfSolidPrimitive.Polyhedron: {
+                    if (!Enum.IsDefined(value: polyhedron)) {
+                        return 0f;
+                    }
+
+                    inradius = ((SdfProgramBuilder.MaxPolyhedronRoundingShare * SdfPolyhedra.Inradius(solid: polyhedron)) * MathF.Min(
+                        x: MathF.Min(
+                            x: radial,
+                            y: axial
+                        ),
+                        y: effectiveScale.Z
+                    ));
 
                     break;
                 }
@@ -1474,6 +1514,7 @@ public static class SdfSolidGeometry {
             SdfSolidPrimitive.Plane => 0f,
             SdfSolidPrimitive.Cone => MathF.Sqrt(x: ((ConeRadius * ConeRadius) + (ConeHalfHeight * ConeHalfHeight))),
             SdfSolidPrimitive.Sphere => SphereRadius,
+            SdfSolidPrimitive.Polyhedron => PolyhedronRadius,
             _ => throw new ArgumentOutOfRangeException(
             paramName: nameof(type),
             actualValue: type,
@@ -1544,7 +1585,8 @@ public static class SdfSolidGeometry {
     /// <param name="chamfer">The authored 45-degree edge-chamfer radius in world units, or zero for none.</param>
     /// <param name="exponent">The Superellipsoid exponent; ignored by other primitives. Refused outside
     /// [<see cref="SdfProgramBuilder.MinSuperellipsoidExponent"/>, <see cref="SdfProgramBuilder.MaxSuperellipsoidExponent"/>].</param>
-    public static bool TryValidateScaledPrimitive(SdfSolidPrimitive type, Vector3 scale, out string refusal, float taper = 0.5f, SdfPrismProfile? profile = null, SdfLift lift = SdfLift.Extrude, float rounding = 0f, float chamfer = 0f, float exponent = SdfProgramBuilder.MinSuperellipsoidExponent) {
+    /// <param name="polyhedron">The Polyhedron variant; ignored by other primitives. Refused when undefined.</param>
+    public static bool TryValidateScaledPrimitive(SdfSolidPrimitive type, Vector3 scale, out string refusal, float taper = 0.5f, SdfPrismProfile? profile = null, SdfLift lift = SdfLift.Extrude, float rounding = 0f, float chamfer = 0f, float exponent = SdfProgramBuilder.MinSuperellipsoidExponent, SdfPolyhedron polyhedron = SdfPolyhedron.Tetrahedron) {
         refusal = string.Empty;
 
         var effectiveScale = EffectiveScale(scale: scale);
@@ -1598,6 +1640,14 @@ public static class SdfSolidGeometry {
             return false;
         }
 
+        if (
+            (type == SdfSolidPrimitive.Polyhedron) &&
+            !Enum.IsDefined(value: polyhedron)
+        ) {
+            refusal = "an undefined polyhedron solid";
+            return false;
+        }
+
         if (rounding != 0f) {
             if (
                 !float.IsFinite(f: rounding) ||
@@ -1611,6 +1661,7 @@ public static class SdfSolidGeometry {
             if (!RoundingAdmits(
                 ceiling: out var roundingCeiling,
                 lift: lift,
+                polyhedron: polyhedron,
                 profile: profile,
                 rounding: rounding,
                 scale: effectiveScale,

@@ -3155,7 +3155,8 @@
         "Cone",
         "Prism",
         "Superellipsoid",
-        "Sweep"
+        "Sweep",
+        "Polyhedron"
       ],
       "title": "SdfSolidPrimitive",
       "x-enumDescriptions": {
@@ -3170,7 +3171,8 @@
         "Cone": "A sharp circular cone with a flat base, centered along local Y.",
         "Prism": "A bounded profile in local XY extruded along Z. The default trapezoid has unit bottom half-width, half-height and depth, with an authored top-to-bottom width ratio (default one half). SdfPrismProfile selects rounded rectangles, polygons, ellipses, or a convex vertex list instead.",
         "Superellipsoid": "A generalized ellipsoid: q = pow(abs(p)/r, e); d = (pow(q.x\u002Bq.y\u002Bq.z, 1/e) - 1) * min(r), unit radii (1,1,1) and an authored exponent e in [MinSuperellipsoidExponent, MaxSuperellipsoidExponent] (the document\u0027s exponent field carries it; unauthored is the minimum, the ellipsoid itself \u2014 an Ellipsoid emits the identical instruction, since every ellipsoid is this shape at that exponent). A squircle/rounded-cube family: the minimum exponent is a plain ellipsoid, larger values round toward a box.",
-        "Sweep": "A quadratic Bezier curve swept with a tapering, optionally bulging radius, optionally as 1-4 helical strands \u2014 see Sweep. NOT a closed solid a body can stand on in the sense the rest of this enum\u0027s members are: its field is \u0022exact enough\u0022, not exact, and carries no Reach unit-scale law \u2014 its control points and radii already carry creation-unit dimensions directly (see SweepReach). The authoring layer admits it only with a curve facet naming its control points and radii."
+        "Sweep": "A quadratic Bezier curve swept with a tapering, optionally bulging radius, optionally as 1-4 helical strands \u2014 see Sweep. NOT a closed solid a body can stand on in the sense the rest of this enum\u0027s members are: its field is \u0022exact enough\u0022, not exact, and carries no Reach unit-scale law \u2014 its control points and radii already carry creation-unit dimensions directly (see SweepReach). The authoring layer admits it only with a curve facet naming its control points and radii.",
+        "Polyhedron": "An exact convex polyhedron from the SdfPolyhedron family (Platonic, truncated, and rectified solids of the tetrahedral, octahedral, and icosahedral reflection groups), unit circumradius 1, with optional edge rounding. Uniform scale is exact for both rendering and contact; non-uniform scale rides Scale as a conservative render-only bound."
       }
     },
     "SdfPrismProfileKind": {
@@ -3505,6 +3507,38 @@
       "additionalProperties": false,
       "title": "SdfSweepParameters"
     },
+    "SdfPolyhedron": {
+      "description": "A convex polyhedron the Polyhedron primitive draws exactly: a Platonic solid, or a truncated or rectified solid of the same three symmetry groups. Each is the convex hull of one vertex\u0027s images under its group (Wythoff\u0027s construction), so the group\u0027s reflection fold and one chamber\u0027s faces give its exact distance. Values are the wire order: append only, never reorder.",
+      "enum": [
+        "Tetrahedron",
+        "Cube",
+        "Octahedron",
+        "Dodecahedron",
+        "Icosahedron",
+        "TruncatedTetrahedron",
+        "TruncatedCube",
+        "TruncatedOctahedron",
+        "TruncatedDodecahedron",
+        "TruncatedIcosahedron",
+        "Cuboctahedron",
+        "Icosidodecahedron"
+      ],
+      "title": "SdfPolyhedron",
+      "x-enumDescriptions": {
+        "Tetrahedron": "The regular tetrahedron: four triangles, a vertex toward (1, 1, 1).",
+        "Cube": "The cube: six squares, axis-aligned, a vertex toward (1, 1, 1).",
+        "Octahedron": "The regular octahedron: eight triangles, its vertices on the axes.",
+        "Dodecahedron": "The regular dodecahedron: twelve pentagons, eight of its vertices toward the cube\u0027s (\u00B11, \u00B11, \u00B11).",
+        "Icosahedron": "The regular icosahedron: twenty triangles, its vertices toward the cyclic turns of (\u00B11, 0, \u00B1\u03C6).",
+        "TruncatedTetrahedron": "The truncated tetrahedron: four hexagons and four triangles.",
+        "TruncatedCube": "The truncated cube: six octagons and eight triangles.",
+        "TruncatedOctahedron": "The truncated octahedron: eight hexagons and six squares.",
+        "TruncatedDodecahedron": "The truncated dodecahedron: twelve decagons and twenty triangles.",
+        "TruncatedIcosahedron": "The truncated icosahedron: twelve pentagons and twenty hexagons.",
+        "Cuboctahedron": "The cuboctahedron: six squares and eight triangles, the cube and the octahedron rectified.",
+        "Icosidodecahedron": "The icosidodecahedron: twelve pentagons and twenty triangles, the dodecahedron and the icosahedron rectified."
+      }
+    },
     "SdfShadeShape": {
       "description": "A structural shape descriptor. Compilation uses the existing solid/paint emission and admission.",
       "type": [
@@ -3554,6 +3588,10 @@
         "curve": {
           "$ref": "#/$defs/SdfSweepParameters",
           "default": null
+        },
+        "polyhedron": {
+          "$ref": "#/$defs/SdfPolyhedron",
+          "default": "Tetrahedron"
         }
       },
       "required": [
@@ -12194,6 +12232,10 @@
         "curve": {
           "$ref": "#/$defs/SdfSweepParameters",
           "default": null
+        },
+        "polyhedron": {
+          "$ref": "#/$defs/SdfPolyhedron",
+          "default": "Tetrahedron"
         }
       },
       "required": [
@@ -14762,6 +14804,38 @@
       "additionalProperties": false,
       "title": "PalettePaintRepeatDocument"
     },
+    "SdfPolyhedronNullable": {
+      "enum": [
+        "Tetrahedron",
+        "Cube",
+        "Octahedron",
+        "Dodecahedron",
+        "Icosahedron",
+        "TruncatedTetrahedron",
+        "TruncatedCube",
+        "TruncatedOctahedron",
+        "TruncatedDodecahedron",
+        "TruncatedIcosahedron",
+        "Cuboctahedron",
+        "Icosidodecahedron",
+        null
+      ],
+      "title": "SdfPolyhedron",
+      "x-enumDescriptions": {
+        "Tetrahedron": "The regular tetrahedron: four triangles, a vertex toward (1, 1, 1).",
+        "Cube": "The cube: six squares, axis-aligned, a vertex toward (1, 1, 1).",
+        "Octahedron": "The regular octahedron: eight triangles, its vertices on the axes.",
+        "Dodecahedron": "The regular dodecahedron: twelve pentagons, eight of its vertices toward the cube\u0027s (\u00B11, \u00B11, \u00B11).",
+        "Icosahedron": "The regular icosahedron: twenty triangles, its vertices toward the cyclic turns of (\u00B11, 0, \u00B1\u03C6).",
+        "TruncatedTetrahedron": "The truncated tetrahedron: four hexagons and four triangles.",
+        "TruncatedCube": "The truncated cube: six octagons and eight triangles.",
+        "TruncatedOctahedron": "The truncated octahedron: eight hexagons and six squares.",
+        "TruncatedDodecahedron": "The truncated dodecahedron: twelve decagons and twenty triangles.",
+        "TruncatedIcosahedron": "The truncated icosahedron: twelve pentagons and twenty hexagons.",
+        "Cuboctahedron": "The cuboctahedron: six squares and eight triangles, the cube and the octahedron rectified.",
+        "Icosidodecahedron": "The icosidodecahedron: twelve pentagons and twenty triangles, the dodecahedron and the icosahedron rectified."
+      }
+    },
     "PalettePaintDocument": {
       "description": "A paint over the palette slot\u0027s surface: a primitive of the shape vocabulary, placed like a shape, whose inside (or, with a Stroke, the band within that distance of its surface) takes Color. It never changes the field or the bake; the views pass draws it crisp at the pixel. A plane stroked at a half-width paints a stripe, an extruded ellipse prism stroked paints a ring projected along its axis, and a thin sweep paints a curved line where it crosses the surface.",
       "type": [
@@ -14871,6 +14945,11 @@
             "number",
             "null"
           ],
+          "default": null
+        },
+        "polyhedron": {
+          "$ref": "#/$defs/SdfPolyhedronNullable",
+          "description": "Polyhedron only: the solid variant (SdfPolyhedron).",
           "default": null
         },
         "inks": {
@@ -16259,6 +16338,11 @@
         "piece": {
           "$ref": "#/$defs/ShapePieceDocument",
           "description": "The shape as a separable piece (null = not one) \u2014 see ShapePieceDocument: it owns a transform slot of its own that follows its parent\u0027s motion exactly (Piece), so it and the shapes hanging from it mesh once and come off as one rigid part. A form played in pieces flies only a creation\u0027s pieces when it declares any, layer by layer, and draws everything else whole: armour comes off a body without the body coming apart.",
+          "default": null
+        },
+        "polyhedron": {
+          "$ref": "#/$defs/SdfPolyhedronNullable",
+          "description": "Only for Polyhedron: the exact convex polyhedron (SdfPolyhedron) drawn and collated (null = Tetrahedron).",
           "default": null
         }
       },

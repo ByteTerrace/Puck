@@ -80,6 +80,373 @@ public sealed class SdfFieldBoundsLawTests {
 
         static FixedPosition At(FixedQ4816 x) => FixedPosition.FromLocal(new FixedVector3(x, FixedQ4816.Zero, FixedQ4816.Zero));
     }
+
+    public static TheoryData<SdfPolyhedron, float> PolyhedronVariants() {
+        var data = new TheoryData<SdfPolyhedron, float>();
+
+        foreach (var solid in Enum.GetValues<SdfPolyhedron>()) {
+            data.Add(solid, 0f);
+            data.Add(solid, 0.05f);
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// Reflection-chamber exactness law: for every <see cref="SdfPolyhedron"/> variant (across the tetrahedral,
+    /// octahedral, and icosahedral reflection groups), the folded <see cref="SdfShapeType.Polyhedron"/> evaluation
+    /// matches an independent unfolded exact convex-polyhedron distance (max over all unfolded face planes inside, and
+    /// exact nearest boundary triangle less rounding outside) at sampled points across every chamber inside and outside.
+    /// <para>Tolerance: <see cref="PointBoxWidthRaw"/> (192 raws, ~0.00293 m), taken directly from the file's
+    /// point-box contract; Q48.16 chamber reflections, icosahedral/face-normal projections, and float32 eroded-vertex
+    /// packing contribute a small bounded number of raws across all reflection rounds.</para>
+    /// </summary>
+    [MemberData(memberName: nameof(PolyhedronVariants))]
+    [Theory]
+    public void FoldedPolyhedronMatchesUnfoldedExactDistanceOverAllChambers(SdfPolyhedron solid, float rounding) {
+        const float Radius = 0.8f;
+        var rootHalf = Math.Sqrt(d: 0.5);
+        var rootThird = Math.Sqrt(d: (1.0 / 3.0));
+        var golden = ((1.0 + Math.Sqrt(d: 5.0)) * 0.5);
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+        _ = builder.ResetPoint().Polyhedron(material: material, radius: Radius, rounding: rounding, solid: solid);
+
+        var program = builder.Build();
+        var contactEvaluator = new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Contact);
+        var renderEvaluator = new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Render);
+
+        double[][] chamber = SdfPolyhedra.GroupOf(solid: solid) switch {
+            SdfReflectionGroup.Tetrahedral => [
+                [rootHalf, -rootHalf, 0.0], [0.0, rootHalf, -rootHalf], [0.0, rootHalf, rootHalf],
+                [1.0, 0.0, 0.0], [rootThird, rootThird, -rootThird], [rootThird, rootThird, rootThird],
+            ],
+            SdfReflectionGroup.Octahedral => [
+                [rootHalf, -rootHalf, 0.0], [0.0, rootHalf, -rootHalf], [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0], [rootHalf, rootHalf, 0.0], [rootThird, rootThird, rootThird],
+            ],
+            _ => [
+                [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], NormalizeArr([-0.5, -(golden * 0.5), (0.5 / golden)]),
+                NormalizeArr([1.0, 0.0, golden]), NormalizeArr([0.0, 1.0, (golden * golden)]), [0.0, 0.0, 1.0],
+            ],
+        };
+        static double[] NormalizeArr(double[] v) {
+            var l = Math.Sqrt(d: (((v[0] * v[0]) + (v[1] * v[1])) + (v[2] * v[2])));
+
+            return [(v[0] / l), (v[1] / l), (v[2] / l)];
+        }
+        var expectedOrder = SdfPolyhedra.GroupOf(solid: solid) switch {
+            SdfReflectionGroup.Tetrahedral => 24,
+            SdfReflectionGroup.Octahedral => 48,
+            _ => 120,
+        };
+        var groupMatrices = GenerateReflectionGroup(roots: [
+            ToDouble3(v: chamber[0]),
+            ToDouble3(v: chamber[1]),
+            ToDouble3(v: chamber[2]),
+        ]);
+
+        Assert.Equal(expected: expectedOrder, actual: groupMatrices.Count);
+
+        var erodedVertex = SdfPolyhedra.ErodedVertex(radius: Radius, rounding: rounding, solid: solid);
+        var generatorVertex = ((double)erodedVertex.X, (double)erodedVertex.Y, (double)erodedVertex.Z);
+        var vertices = BuildOrbitVertices(group: groupMatrices, generator: generatorVertex);
+        var (faces, triangles) = BuildUnfoldedPolyhedron(chamber: chamber, generator: generatorVertex, group: groupMatrices, vertices: vertices);
+
+        Assert.True(condition: (faces.Count >= 4), userMessage: $"{solid}: expected at least 4 faces, got {faces.Count}");
+
+        var chamberRays = ((double X, double Y, double Z)[])[
+            ToDouble3(v: chamber[3]),
+            ToDouble3(v: chamber[4]),
+            ToDouble3(v: chamber[5]),
+        ];
+        var samples = new List<(double X, double Y, double Z)>(capacity: (groupMatrices.Count * 6) + 96);
+
+        // Fundamental-chamber interior and face/edge/vertex Voronoi exterior samples mapped across every chamber.
+        (double X, double Y, double Z)[] canonicalChamberSeeds = [
+            Normalize3(v: Add3(a: chamberRays[0], b: Add3(a: Scale3(v: chamberRays[1], s: 0.7), b: Scale3(v: chamberRays[2], s: 0.4)))),
+            Normalize3(v: Add3(a: Scale3(v: chamberRays[0], s: 0.85), b: Scale3(v: chamberRays[1], s: 0.25))),
+            Normalize3(v: chamberRays[0]),
+            Normalize3(v: chamberRays[1]),
+            Normalize3(v: chamberRays[2]),
+            Normalize3(v: Add3(a: generatorVertex, b: Scale3(v: Add3(a: chamberRays[0], b: chamberRays[1]), s: 0.5))),
+        ];
+
+        foreach (var seed in canonicalChamberSeeds) {
+            Assert.True(condition: SdfPolyhedra.InChamber(group: SdfPolyhedra.GroupOf(solid: solid), point: new Vector3((float)seed.X, (float)seed.Y, (float)seed.Z), tolerance: 1e-4f));
+        }
+
+        foreach (var matrix in groupMatrices) {
+            foreach (var scale in (ReadOnlySpan<double>)[0.25, 0.72, 1.35]) {
+                var seed = canonicalChamberSeeds[0];
+
+                samples.Add(item: Transform3(m: matrix, v: Scale3(v: seed, s: scale)));
+            }
+
+            samples.Add(item: Transform3(m: matrix, v: Scale3(v: Normalize3(v: generatorVertex), s: 1.5)));
+        }
+
+        // Additional deterministic samples across origin, faces, vertices, and random interior/exterior positions.
+        samples.Add(item: (0.0, 0.0, 0.0));
+        samples.Add(item: generatorVertex);
+
+        var random = new Random(Seed: StableSeed(name: $"chamber-{solid}-{rounding}"));
+
+        for (var i = 0; (i < 64); i++) {
+            samples.Add(item: (
+                NextSigned(random: random, scale: 2.2f),
+                NextSigned(random: random, scale: 2.2f),
+                NextSigned(random: random, scale: 2.2f)
+            ));
+        }
+
+        foreach (var point in samples) {
+            var fixedPoint = new FixedVector3(
+                X: FixedQ4816.FromDouble(value: point.X),
+                Y: FixedQ4816.FromDouble(value: point.Y),
+                Z: FixedQ4816.FromDouble(value: point.Z)
+            );
+            var quantizedPoint = ((double)fixedPoint.X, (double)fixedPoint.Y, (double)fixedPoint.Z);
+            var exact = UnfoldedPolyhedronDistance(faces: faces, p: quantizedPoint, rounding: rounding, triangles: triangles);
+            var pos = FixedPosition.FromLocal(local: fixedPoint);
+
+            Assert.True(condition: contactEvaluator.TryDistance(distance: out var foldedContact, material: out _, position: pos));
+            Assert.True(condition: renderEvaluator.TryDistance(distance: out var foldedRender, material: out _, position: pos));
+            Assert.Equal(expected: foldedContact.Value, actual: foldedRender.Value);
+
+            var expectedRaw = FixedQ4816.FromDouble(value: exact).Value;
+            var diffRaw = Math.Abs(value: (foldedContact.Value - expectedRaw));
+
+            Assert.True(
+                condition: (diffRaw <= PointBoxWidthRaw),
+                userMessage: $"{solid} (rounding={rounding}) at {fixedPoint}: folded={foldedContact} ({foldedContact.Value}) differs from unfolded exact={exact:0.######} ({expectedRaw}) by {diffRaw} raws (tolerance {PointBoxWidthRaw})."
+            );
+
+            Assert.True(condition: renderEvaluator.TryDistanceBounds(distance: out var pointBox, lower: pos, upper: pos));
+            Assert.True(condition: pointBox.Contains(value: foldedRender), userMessage: $"{solid}: point-box {pointBox} misses {foldedRender} at {fixedPoint}");
+            Assert.True(condition: ((((Int128)pointBox.Upper.Value) - pointBox.Lower.Value) <= PointBoxWidthRaw), userMessage: $"{solid}: point-box {pointBox} wider than {PointBoxWidthRaw} raws");
+        }
+
+        static (double X, double Y, double Z) ToDouble3(double[] v) => (v[0], v[1], v[2]);
+        static (double X, double Y, double Z) Add3((double X, double Y, double Z) a, (double X, double Y, double Z) b) => ((a.X + b.X), (a.Y + b.Y), (a.Z + b.Z));
+        static (double X, double Y, double Z) Sub3((double X, double Y, double Z) a, (double X, double Y, double Z) b) => ((a.X - b.X), (a.Y - b.Y), (a.Z - b.Z));
+        static (double X, double Y, double Z) Scale3((double X, double Y, double Z) v, double s) => ((v.X * s), (v.Y * s), (v.Z * s));
+        static double Dot3((double X, double Y, double Z) a, (double X, double Y, double Z) b) => (((a.X * b.X) + (a.Y * b.Y)) + (a.Z * b.Z));
+        static (double X, double Y, double Z) Cross3((double X, double Y, double Z) a, (double X, double Y, double Z) b) =>
+            (((a.Y * b.Z) - (a.Z * b.Y)), ((a.Z * b.X) - (a.X * b.Z)), ((a.X * b.Y) - (a.Y * b.X)));
+        static (double X, double Y, double Z) Normalize3((double X, double Y, double Z) v) {
+            var length = Math.Sqrt(d: Dot3(a: v, b: v));
+
+            return (length > 0.0) ? ((v.X / length), (v.Y / length), (v.Z / length)) : (0.0, 0.0, 0.0);
+        }
+        static (double X, double Y, double Z) Transform3(double[] m, (double X, double Y, double Z) v) => (
+            (((m[0] * v.X) + (m[1] * v.Y)) + (m[2] * v.Z)),
+            (((m[3] * v.X) + (m[4] * v.Y)) + (m[5] * v.Z)),
+            (((m[6] * v.X) + (m[7] * v.Y)) + (m[8] * v.Z))
+        );
+
+        static List<double[]> GenerateReflectionGroup((double X, double Y, double Z)[] roots) {
+            var generators = new double[roots.Length][];
+
+            for (var r = 0; (r < roots.Length); r++) {
+                var n = roots[r];
+
+                generators[r] = [
+                    (1.0 - (2.0 * (n.X * n.X))), (-2.0 * (n.X * n.Y)), (-2.0 * (n.X * n.Z)),
+                    (-2.0 * (n.Y * n.X)), (1.0 - (2.0 * (n.Y * n.Y))), (-2.0 * (n.Y * n.Z)),
+                    (-2.0 * (n.Z * n.X)), (-2.0 * (n.Z * n.Y)), (1.0 - (2.0 * (n.Z * n.Z))),
+                ];
+            }
+
+            var group = new List<double[]> { new double[] { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 } };
+
+            for (var cursor = 0; (cursor < group.Count); cursor++) {
+                var current = group[cursor];
+
+                foreach (var gen in generators) {
+                    var product = MultiplyMatrix(a: gen, b: current);
+
+                    if (!group.Any(predicate: existing => MatrixEqual(a: existing, b: product))) {
+                        group.Add(item: product);
+                    }
+                }
+            }
+
+            return group;
+
+            static double[] MultiplyMatrix(double[] a, double[] b) {
+                var m = new double[9];
+
+                for (var r = 0; (r < 3); r++) {
+                    for (var c = 0; (c < 3); c++) {
+                        m[(r * 3) + c] = (((a[(r * 3) + 0] * b[c]) + (a[(r * 3) + 1] * b[3 + c])) + (a[(r * 3) + 2] * b[6 + c]));
+                    }
+                }
+
+                return m;
+            }
+            static bool MatrixEqual(double[] a, double[] b) {
+                for (var i = 0; (i < 9); i++) {
+                    if (Math.Abs(value: (a[i] - b[i])) > 1e-6) { return false; }
+                }
+
+                return true;
+            }
+        }
+
+        static List<(double X, double Y, double Z)> BuildOrbitVertices(List<double[]> group, (double X, double Y, double Z) generator) {
+            var list = new List<(double X, double Y, double Z)>();
+
+            foreach (var matrix in group) {
+                var candidate = Transform3(m: matrix, v: generator);
+
+                if (!list.Any(predicate: v => (Dot3(a: Sub3(a: v, b: candidate), b: Sub3(a: v, b: candidate)) < 1e-12))) {
+                    list.Add(item: candidate);
+                }
+            }
+
+            return list;
+        }
+
+        static (List<((double X, double Y, double Z) Normal, double Offset)> Faces, List<((double X, double Y, double Z) A, (double X, double Y, double Z) B, (double X, double Y, double Z) C)> Triangles) BuildUnfoldedPolyhedron(
+            double[][] chamber,
+            (double X, double Y, double Z) generator,
+            List<double[]> group,
+            List<(double X, double Y, double Z)> vertices
+        ) {
+            var faces = new List<((double X, double Y, double Z) Normal, double Offset)>();
+            var triangles = new List<((double X, double Y, double Z) A, (double X, double Y, double Z) B, (double X, double Y, double Z) C)>();
+
+            for (var faceIdx = 3; (faceIdx < 6); faceIdx++) {
+                var baseNormal = ToDouble3(v: chamber[faceIdx]);
+                var baseOffset = Dot3(a: baseNormal, b: generator);
+
+                foreach (var matrix in group) {
+                    var normal = Normalize3(v: Transform3(m: matrix, v: baseNormal));
+
+                    if (faces.Any(predicate: f => (Dot3(a: f.Normal, b: normal) > (1.0 - 1e-9)))) { continue; }
+
+                    var faceVertices = vertices.Where(predicate: w => (Math.Abs(value: (Dot3(a: normal, b: w) - baseOffset)) <= 1e-5)).ToList();
+
+                    if (faceVertices.Count < 3) { continue; }
+
+                    faces.Add(item: (normal, baseOffset));
+
+                    var centroid = (0.0, 0.0, 0.0);
+
+                    foreach (var w in faceVertices) { centroid = Add3(a: centroid, b: w); }
+                    centroid = Scale3(v: centroid, s: (1.0 / faceVertices.Count));
+
+                    var refVec = (Math.Abs(value: normal.X) < 0.9) ? (1.0, 0.0, 0.0) : (0.0, 1.0, 0.0);
+                    var tangentU = Normalize3(v: Cross3(a: normal, b: refVec));
+                    var tangentV = Cross3(a: normal, b: tangentU);
+
+                    faceVertices.Sort(comparison: (lhs, rhs) => {
+                        var dl = Sub3(a: lhs, b: centroid);
+                        var dr = Sub3(a: rhs, b: centroid);
+                        var al = Math.Atan2(y: Dot3(a: dl, b: tangentV), x: Dot3(a: dl, b: tangentU));
+                        var ar = Math.Atan2(y: Dot3(a: dr, b: tangentV), x: Dot3(a: dr, b: tangentU));
+
+                        return al.CompareTo(value: ar);
+                    });
+
+                    for (var k = 1; (k < (faceVertices.Count - 1)); k++) {
+                        triangles.Add(item: (faceVertices[0], faceVertices[k], faceVertices[k + 1]));
+                    }
+                }
+            }
+
+            return (faces, triangles);
+        }
+
+        static double UnfoldedPolyhedronDistance(
+            List<((double X, double Y, double Z) Normal, double Offset)> faces,
+            List<((double X, double Y, double Z) A, (double X, double Y, double Z) B, (double X, double Y, double Z) C)> triangles,
+            (double X, double Y, double Z) p,
+            double rounding
+        ) {
+            var planeMax = double.NegativeInfinity;
+
+            foreach (var (normal, offset) in faces) {
+                planeMax = Math.Max(val1: planeMax, val2: (Dot3(a: normal, b: p) - offset));
+            }
+
+            if (planeMax <= 0.0) {
+                return (planeMax - rounding);
+            }
+
+            var minSq = double.PositiveInfinity;
+
+            foreach (var (a, b, c) in triangles) {
+                minSq = Math.Min(val1: minSq, val2: PointTriangleDistanceSquared(p: p, a: a, b: b, c: c));
+            }
+
+            return (Math.Sqrt(d: minSq) - rounding);
+        }
+
+        static double PointTriangleDistanceSquared(
+            (double X, double Y, double Z) p,
+            (double X, double Y, double Z) a,
+            (double X, double Y, double Z) b,
+            (double X, double Y, double Z) c
+        ) {
+            var ab = Sub3(a: b, b: a);
+            var ac = Sub3(a: c, b: a);
+            var ap = Sub3(a: p, b: a);
+            var d1 = Dot3(a: ab, b: ap);
+            var d2 = Dot3(a: ac, b: ap);
+
+            if ((d1 <= 0.0) && (d2 <= 0.0)) { return Dot3(a: ap, b: ap); }
+
+            var bp = Sub3(a: p, b: b);
+            var d3 = Dot3(a: ab, b: bp);
+            var d4 = Dot3(a: ac, b: bp);
+
+            if ((d3 >= 0.0) && (d4 <= d3)) { return Dot3(a: bp, b: bp); }
+
+            var vc = ((d1 * d4) - (d3 * d2));
+
+            if ((vc <= 0.0) && (d1 >= 0.0) && (d3 <= 0.0)) {
+                var v = (d1 / (d1 - d3));
+                var diff = Sub3(a: p, b: Add3(a: a, b: Scale3(v: ab, s: v)));
+
+                return Dot3(a: diff, b: diff);
+            }
+
+            var cp = Sub3(a: p, b: c);
+            var d5 = Dot3(a: ab, b: cp);
+            var d6 = Dot3(a: ac, b: cp);
+
+            if ((d6 >= 0.0) && (d5 <= d6)) { return Dot3(a: cp, b: cp); }
+
+            var vb = ((d5 * d2) - (d1 * d6));
+
+            if ((vb <= 0.0) && (d2 >= 0.0) && (d6 <= 0.0)) {
+                var w = (d2 / (d2 - d6));
+                var diff = Sub3(a: p, b: Add3(a: a, b: Scale3(v: ac, s: w)));
+
+                return Dot3(a: diff, b: diff);
+            }
+
+            var va = ((d3 * d6) - (d5 * d4));
+
+            if ((va <= 0.0) && ((d4 - d3) >= 0.0) && ((d5 - d6) >= 0.0)) {
+                var w = ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+                var diff = Sub3(a: p, b: Add3(a: b, b: Scale3(v: Sub3(a: c, b: b), s: w)));
+
+                return Dot3(a: diff, b: diff);
+            }
+
+            var denom = (1.0 / ((va + vb) + vc));
+            var vbScaled = (vb * denom);
+            var vcScaled = (vc * denom);
+            var closest = Add3(a: a, b: Add3(a: Scale3(v: ab, s: vbScaled), b: Scale3(v: ac, s: vcScaled)));
+            var delta = Sub3(a: p, b: closest);
+
+            return Dot3(a: delta, b: delta);
+        }
+    }
     [MemberData(memberName: nameof(Cases))]
     [Theory]
     public void EveryPointAnswerInsideABoxLiesInsideItsBounds(string name) {

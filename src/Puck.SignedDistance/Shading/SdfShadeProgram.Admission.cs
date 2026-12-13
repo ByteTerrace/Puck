@@ -114,11 +114,12 @@ public sealed partial class SdfShadeProgram {
         private void Shape(SdfShadeShape? shape) {
             if (shape is null) { Int(value: 0); return; }
             Int(value: 1);
-            var (type, x, y, z, taper, profile, lift, rounding, chamfer, exponent, curve) = shape;
+            var (type, x, y, z, taper, profile, lift, rounding, chamfer, exponent, curve, polyhedron) = shape;
 
             Int(value: (int)type); Float(value: x); Float(value: y); Float(value: z); Float(value: taper);
             Profile(profile: profile);
             Int(value: (int)lift); Float(value: rounding); Float(value: chamfer); Float(value: exponent);
+            if (type == SdfSolidPrimitive.Polyhedron) { Int(value: (int)polyhedron); }
             if (curve is not { } sweep) { Int(value: 0); } else {
                 var (a, b, c, radiusStart, radiusEnd, bulge, strands, twist, strandOffset) = sweep;
 

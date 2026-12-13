@@ -1,0 +1,234 @@
+// Polyhedral tabletop dice and faceted gem-cut creation templates built from `shape Polyhedron`:
+//   import "../standard/polyhedra"
+// Every template emits a uniform-scaled `puck.creation.v2` prototype whose geometry is exact in both render and
+// contact.
+
+// A single polyhedral die prototype `id` of solid `solid`, circumscribed within `radius` metres with edge rounding
+// `rounding`, in `color`.
+template polyhedronDie(
+  id,
+  solid,
+  radius = 0.045,
+  rounding = 0.0025,
+  color = "#E6DEC8",
+  roughness = 0.25,
+  specular = 0.4
+) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [{ color: color, roughness: roughness, specular: specular }]
+      shape Polyhedron "body" {
+        material: 0
+        position [0, radius, 0]
+        scale [radius, radius, radius]
+        polyhedron: solid
+        rounding: rounding
+      }
+    }
+  }
+}
+
+// A 4-sided tetrahedral die (`Tetrahedron`), resting around its `radius` circumsphere.
+template dieD4(
+  id,
+  radius = 0.045,
+  rounding = 0.0025,
+  color = "#D64545",
+  roughness = 0.25,
+  specular = 0.4
+) {
+  polyhedronDie(id: id, solid: Tetrahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+}
+
+// A 6-sided cubic die (`Cube`), circumscribed within `radius` metres.
+template dieD6(
+  id,
+  radius = 0.035,
+  rounding = 0.003,
+  color = "#E6DEC8",
+  roughness = 0.25,
+  specular = 0.4
+) {
+  polyhedronDie(id: id, solid: Cube, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+}
+
+// An 8-sided octahedral die (`Octahedron`), circumscribed within `radius` metres.
+template dieD8(
+  id,
+  radius = 0.045,
+  rounding = 0.0025,
+  color = "#3B7DD8",
+  roughness = 0.25,
+  specular = 0.4
+) {
+  polyhedronDie(id: id, solid: Octahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+}
+
+// A 12-sided dodecahedral die (`Dodecahedron`), circumscribed within `radius` metres.
+template dieD12(
+  id,
+  radius = 0.048,
+  rounding = 0.002,
+  color = "#4A9E5C",
+  roughness = 0.25,
+  specular = 0.4
+) {
+  polyhedronDie(id: id, solid: Dodecahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+}
+
+// A 20-sided icosahedral die (`Icosahedron`), circumscribed within `radius` metres.
+template dieD20(
+  id,
+  radius = 0.05,
+  rounding = 0.002,
+  color = "#8E4EC6",
+  roughness = 0.25,
+  specular = 0.4
+) {
+  polyhedronDie(id: id, solid: Icosahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+}
+
+// An uncut natural octahedral crystal (`Octahedron`) of circumradius `radius`.
+template octahedronGem(
+  id,
+  radius = 0.08,
+  color = "#2AD4FF",
+  roughness = 0.06,
+  specular = 0.9,
+  emissive = 0.12
+) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [{ color: color, roughness: roughness, specular: specular, emissive: emissive }]
+      shape Polyhedron "crystal" {
+        material: 0
+        position [0, radius, 0]
+        scale [radius, radius, radius]
+        polyhedron: Octahedron
+        rounding: radius * 0.02
+      }
+    }
+  }
+}
+
+// A step-cut emerald gem: a `TruncatedCube` intersected by horizontal table and culet planes plus front/back girdle
+// planes for an elongated rectangular silhouette.
+template emeraldCutGem(
+  id,
+  radius = 0.08,
+  color = "#22C56A",
+  roughness = 0.05,
+  specular = 0.92,
+  emissive = 0.1
+) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [{ color: color, roughness: roughness, specular: specular, emissive: emissive }]
+      shape Polyhedron "crown" {
+        material: 0
+        position [0, radius * 0.45, 0]
+        scale [radius, radius, radius]
+        polyhedron: TruncatedCube
+        rounding: radius * 0.015
+      }
+      shape Plane "table" {
+        material: 0
+        position [0, radius * 0.85, 0]
+        blend: Intersection
+      }
+      shape Plane "culet" {
+        material: 0
+        position [0, 0, 0]
+        rotation [1, 0, 0, 0]
+        blend: Intersection
+      }
+      shape Plane "girdle-front" {
+        material: 0
+        position [0, radius * 0.45, radius * 0.55]
+        rotation [0.70710678, 0, 0, 0.70710678]
+        blend: Intersection
+      }
+      shape Plane "girdle-back" {
+        material: 0
+        position [0, radius * 0.45, 0 - radius * 0.55]
+        rotation [-0.70710678, 0, 0, 0.70710678]
+        blend: Intersection
+      }
+    }
+  }
+}
+
+// A domed rose-cut cabochon gem: a `Dodecahedron` dome intersected at a flat base plane.
+template roseCutGem(
+  id,
+  radius = 0.08,
+  color = "#E83E6B",
+  roughness = 0.05,
+  specular = 0.92,
+  emissive = 0.12
+) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [{ color: color, roughness: roughness, specular: specular, emissive: emissive }]
+      shape Polyhedron "dome" {
+        material: 0
+        position [0, radius * 0.18, 0]
+        scale [radius, radius, radius]
+        polyhedron: Dodecahedron
+        rounding: radius * 0.015
+      }
+      shape Plane "base" {
+        material: 0
+        position [0, 0, 0]
+        rotation [1, 0, 0, 0]
+        blend: Intersection
+      }
+    }
+  }
+}
+
+// A faceted brilliant-cut gem: an `Icosidodecahedron` girdle and crown joined to an `Octahedron` pavilion,
+// clipped cleanly to a flat top table facet.
+template brilliantGem(
+  id,
+  radius = 0.08,
+  color = "#BCEEFF",
+  roughness = 0.04,
+  specular = 0.95,
+  emissive = 0.15
+) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [{ color: color, roughness: roughness, specular: specular, emissive: emissive }]
+      shape Polyhedron "crown" {
+        material: 0
+        position [0, radius * 0.95, 0]
+        scale [radius, radius, radius]
+        polyhedron: Icosidodecahedron
+        rounding: radius * 0.01
+      }
+      shape Polyhedron "pavilion" {
+        material: 0
+        position [0, radius * 0.75, 0]
+        scale [radius * 0.85, radius * 0.85, radius * 0.85]
+        polyhedron: Octahedron
+        rounding: radius * 0.01
+      }
+      shape Plane "table" {
+        material: 0
+        position [0, radius * 1.45, 0]
+        blend: Intersection
+      }
+    }
+  }
+}
