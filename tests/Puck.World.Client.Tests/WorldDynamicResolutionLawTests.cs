@@ -48,7 +48,9 @@ public sealed class WorldDynamicResolutionLawTests {
         Assert.Equal(expected: 0.875d, actual: view.RenderCeiling);
         Assert.Equal(expected: 0.5d, actual: view.RenderGrid);
         settings.DynamicResolution = false;
-        Assert.Equal(expected: scale, actual: settings.RenderCeiling);
+        // The ceiling is the pixels the edges admit over the edges (BoundPixels / (BoundPixels / scale)), so it returns
+        // the scale within the quotient's rounding.
+        Assert.Equal(expected: scale, actual: settings.RenderCeiling, tolerance: 1e-6f);
     }
     [Fact]
     public void PresentTimingHoldsKeptPeriodsAndStepsTheGridByBoundedShares() {
