@@ -166,9 +166,17 @@ public sealed partial class SdfMeshPathBake {
             } finally { ThreadMeasuring = false; }
         }
 
+        // Whether a measure is posted and not yet run, waiting for nothing: a thread joining the measure holds the gate
+        // until it has run (JoinMeasure), so a gate held elsewhere answers that the measure is not collected yet rather
+        // than waiting out another thread's join.
         public bool Running {
             get {
-                lock (m_gate) { return m_posted && !m_pool!.HasRun(fork: in m_fork); }
+                if (!m_gate.TryEnter()) { return true; }
+                try {
+                    return m_posted && !m_pool!.HasRun(fork: in m_fork);
+                } finally {
+                    m_gate.Exit();
+                }
             }
         }
 
@@ -223,11 +231,14 @@ public sealed partial class SdfMeshPathBake {
             }
         }
         // Whether no measure is posted, collecting a posted one that has finished; false, waiting for nothing, while one still
-        // runs or no worker has taken it. Any thread.
+        // runs, no worker has taken it, or another thread is joining it (holding the gate). Any thread.
         public bool MeasureCollected() {
-            lock (m_gate) {
+            if (!m_gate.TryEnter()) { return false; }
+            try {
                 if (!m_posted) { return true; }
                 if (!m_pool!.HasRun(fork: in m_fork)) { return false; }
+            } finally {
+                m_gate.Exit();
             }
             JoinMeasure();
             return true;

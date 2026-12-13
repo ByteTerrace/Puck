@@ -17,9 +17,23 @@ namespace Puck.Cli.Scan.Analyzers;
 //   monitor/interlocked — a Monitor.* / Interlocked.* member call (a static-class call IS the lock site;
 //                         there is no instance to anchor on).
 //   synchronized-method — a [MethodImpl(MethodImplOptions.Synchronized)] attribute.
+// Two kinds are read from a `lock` statement's body, as far as it runs on the thread that holds the lock (not into a
+// lambda, an anonymous method or a local function it declares), and add to its `lock` record:
+//   held-wait           — a call that blocks while the lock is held (text `<lock> held across <call>`, at the call's
+//                         line): a wait door's member other than the three that wait on the monitor they hold
+//                         (`HostWaits.OnCondition`, `IdleOnCondition`, `OnDelegatedWork`), a fork's join
+//                         (`PoolFork.Run`, `RunRanges`, `For`, a pool's `Fork` or `Join`), a task's, an event's, a
+//                         semaphore's or a thread's wait (`Wait`, `WaitAll`, `WaitAny`, `WaitOne`, `SignalAndWait`,
+//                         `Join`, `GetResult`), a sleep or spin, a build's or a ticket's (`WaitFinished`,
+//                         `CancelAndWait`, `WaitOut`, `Reclaim`), or a file lock's acquisition. `Monitor.Wait` releases
+//                         the lock it waits on and is left out.
+//   nested              — a `lock` statement inside another's body (text `<outer> -> <inner>`, at the inner header),
+//                         an order two threads must agree on.
 // Detection is purely syntactic (no semantic model): a field typed `object` only surfaces through the
-// `lock (_gate)` that uses it, and a fully-aliased/using-static primitive may slip through. The axes are
-// disjoint, so no node is counted twice (a Lock field and the lock() that uses it are two distinct sites).
+// `lock (_gate)` that uses it, and a fully-aliased/using-static primitive may slip through. A held-wait or a nesting
+// reached through a call the body makes, or under a `Lock.EnterScope` scope, is not seen; a member named like a wait
+// that does not block is reported. The site axes are disjoint, so no node is counted twice (a Lock field and the
+// lock() that uses it are two distinct sites).
 internal sealed class LockAnalyzer : ISourceAnalyzer {
     // Static synchronization classes whose member calls are themselves the lock site.
     private static readonly Dictionary<string, string> StaticLockClasses = new(comparer: StringComparer.Ordinal) {
@@ -36,6 +50,23 @@ internal sealed class LockAnalyzer : ISourceAnalyzer {
         ["SpinLock"] = "spinlock",
     };
     private static readonly Regex WhitespaceRun = new(pattern: "\\s+");
+    // Members, by name, that block until another thread's progress or a time: a task's, an event's, a semaphore's, a
+    // thread's or a fork's wait or join, a sleep or spin, a build's or a ticket's wait, a directory lock.
+    private static readonly HashSet<string> BlockingMembers = new(comparer: StringComparer.Ordinal) {
+        "AcquireLock", "CancelAndWait", "Fork", "GetResult", "Join", "Reclaim", "SignalAndWait", "Sleep", "SpinUntil",
+        "Wait", "WaitAll", "WaitAny", "WaitFinished", "WaitOne", "WaitOut",
+    };
+    // Receivers whose members of those names do not block: a string's and a path's Join, and the monitor's Wait, which
+    // releases the lock it waits on.
+    private static readonly HashSet<string> NonBlockingReceivers = new(comparer: StringComparer.Ordinal) {
+        "Monitor", "Path", "String", "string",
+    };
+    // The wait door's members that do not block under a held lock: the three that wait on the monitor they are handed,
+    // releasing it, and those that wait for nothing.
+    private static readonly HashSet<string> NonBlockingDoorMembers = new(comparer: StringComparer.Ordinal) {
+        "BeginPumpIteration", "ClaimConsumer", "DescribeStanding", "EndPump", "Expired", "IdleOnCondition", "OnCondition",
+        "OnDelegatedWork", "Serve", "Standing", "TakeServiceOverrun", "ThrowIfPending",
+    };
 
     // Pure-syntax classification of one node into a lock site, or null for anything that is not one. The
     // cases are mutually exclusive node shapes, so a node is recorded at most once.
@@ -124,10 +155,11 @@ internal sealed class LockAnalyzer : ISourceAnalyzer {
         );
     }
     // Rightmost identifier of an invocation receiver: Monitor -> Monitor, System.Threading.Monitor ->
-    // Monitor. Anything else (a call result, an indexer) yields null and is not a static lock class.
+    // Monitor, string -> string. Anything else (a call result, an indexer) yields null and is not a static lock class.
     private static string? ReceiverTypeName(ExpressionSyntax expression) => expression switch {
         IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
         MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+        PredefinedTypeSyntax predefined => predefined.Keyword.ValueText,
         _ => null
     };
     // Rightmost identifier of a possibly-qualified/nullable type name: System.Threading.Lock -> Lock,
@@ -147,6 +179,48 @@ internal sealed class LockAnalyzer : ISourceAnalyzer {
         );
     }
 
+    // The call an invocation makes when it blocks the thread that makes it, spelled `Receiver.Member` (or `Member` for
+    // a call with no named receiver), or null.
+    private static string? BlockingCall(InvocationExpressionSyntax invocation) {
+        var receiver = ((invocation.Expression is MemberAccessExpressionSyntax access) ? ReceiverTypeName(expression: access.Expression) : null);
+        var name = invocation.Expression switch {
+            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
+            SimpleNameSyntax simple => simple.Identifier.ValueText,
+            _ => null,
+        };
+
+        if (name is null) {
+            return null;
+        }
+
+        var blocks = receiver switch {
+            "HostWaits" => !NonBlockingDoorMembers.Contains(item: name),
+            "PoolFork" => (name is "Run" or "RunRanges" or "For"),
+            "FileLock" or "FileLockWait" => (name == "Acquire"),
+            _ => (BlockingMembers.Contains(item: name) && ((receiver is null) || !NonBlockingReceivers.Contains(item: receiver))),
+        };
+
+        return (!blocks ? null : ((receiver is null) ? name : $"{receiver}.{name}"));
+    }
+    // The nodes a lock statement's body runs on the thread that holds the lock: not a lambda's, an anonymous method's or
+    // a local function's body, which may run later or elsewhere.
+    private static IEnumerable<SyntaxNode> HeldNodes(LockStatementSyntax lockStatement) =>
+        lockStatement.Statement.DescendantNodesAndSelf(descendIntoChildren: static node => (node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)));
+    // The nearest lock statement whose held body holds this one, or null.
+    private static LockStatementSyntax? OuterLock(LockStatementSyntax lockStatement) {
+        for (var node = lockStatement.Parent; (node is not null); node = node.Parent) {
+            switch (node) {
+                case LockStatementSyntax outer:
+                    return outer;
+                case AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
     public (string Jsonl, string Grouped) Analyze(SourceCorpus corpus, ScanOptions options) {
         var sites = new ScanSites();
 
@@ -163,11 +237,41 @@ internal sealed class LockAnalyzer : ISourceAnalyzer {
                     line: site.StartLine,
                     text: site.Text
                 );
+
+                if (node is not LockStatementSyntax lockStatement) {
+                    continue;
+                }
+
+                if (OuterLock(lockStatement: lockStatement) is { } outer) {
+                    sites.Add(
+                        endLine: site.EndLine,
+                        file: parsed.Relative,
+                        kind: "nested",
+                        line: site.StartLine,
+                        text: $"{Condense(text: outer.Expression.ToString())} -> {site.Text}"
+                    );
+                }
+
+                foreach (var held in HeldNodes(lockStatement: lockStatement)) {
+                    if ((held is not InvocationExpressionSyntax invocation) || (BlockingCall(invocation: invocation) is not { } call)) {
+                        continue;
+                    }
+
+                    var (start, end) = ScanJsonl.LineRange(location: invocation.GetLocation());
+
+                    sites.Add(
+                        endLine: end,
+                        file: parsed.Relative,
+                        kind: "held-wait",
+                        line: start,
+                        text: $"{site.Text} held across {call}"
+                    );
+                }
             }
         }
 
         return sites.Finish(
-            digest: $"scan[locks]: {sites.Count} lock sites ({sites.Breakdown()}) across {sites.FileCount} files (of {corpus.FileCount} scanned).",
+            digest: $"scan[locks]: {sites.Count} lock records ({sites.Breakdown()}) across {sites.FileCount} files (of {corpus.FileCount} scanned).",
             maxPerChunk: options.MaxPerChunk
         );
     }
