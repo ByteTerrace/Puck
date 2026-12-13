@@ -4,7 +4,8 @@ namespace Puck;
 
 /// <summary>
 /// Marks a member that binds a native wait entry point (<c>WaitForSingleObject</c>, <c>vkWaitForFences</c>,
-/// <c>vkWaitForPresentKHR</c> and the like) for managed callers: it blocks for at most the timeout or slice it is handed,
+/// <c>vkWaitForPresentKHR</c>, <c>vkAcquireNextImageKHR</c>, a platform's high-resolution timer and the like) for managed
+/// callers: it blocks for at most the timeout or slice it is handed,
 /// and does nothing else that waits. WAIT001 lets the entry point be called inside the mark, and holds every call to the
 /// marked member as it would hold the entry point: a call with a constant zero timeout polls and passes, and any other
 /// call stands only inside the wait door (<c>HostWaits</c>), inside a type implementing its slice contract

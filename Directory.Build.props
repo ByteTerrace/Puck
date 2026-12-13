@@ -169,7 +169,9 @@
             OutputItemType="Analyzer"
             ReferenceOutputAssembly="false"
         />
-        <!-- WaitAnalyzer (WAIT001) holds a project to the one wait door when the project sets PuckWaitRule to true. -->
+        <!-- WaitAnalyzer (WAIT001) holds a project to the one wait door when the project sets PuckWaitRule to true. A tool
+             (a puck verb assembly, Puck.Mcp, a Post battery) sets it to tool: it runs no host loop, so no control plane
+             waits behind its threads, and the rule holds only its native waits. -->
         <CompilerVisibleProperty Include="PuckWaitRule" />
         <!-- HotPathAllocationAnalyzer (HOT001, HOT002) holds a project to the hot-path allocation shapes when the project
              sets PuckHotPathRule to true. -->

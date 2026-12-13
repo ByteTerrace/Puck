@@ -10,39 +10,48 @@ namespace Puck.Analyzers;
 
 /// <summary>
 /// WAIT001: a thread blocks outside the engine's one wait door, <c>Puck.Abstractions.Waiting.HostWaits</c>. A project
-/// is held to the rule when it sets the MSBuild property <c>PuckWaitRule</c> to <c>true</c>; a test assembly (one that
-/// references xUnit v3) never is.
+/// is held to the rule when it sets the MSBuild property <c>PuckWaitRule</c> to <c>true</c>, or to <c>tool</c> for the
+/// native waits alone (below); a test assembly (one that references xUnit v3) never is.
 /// <para>
 /// The rule reports any reference to a blocking member, read from the compiler's symbols: a call, a method group or
-/// delegate conversion (<c>Action&lt;TimeSpan&gt; sleep = Thread.Sleep</c>), or a property read. The members are every
-/// managed wait family (<c>Task.Wait</c>, <c>WaitAll</c>, <c>WaitAny</c>, a task's <c>Result</c> and its awaiters'
+/// delegate conversion (<c>Action&lt;TimeSpan&gt; sleep = Thread.Sleep</c>), or a property read. The managed members are
+/// every managed wait family (<c>Task.Wait</c>, <c>WaitAll</c>, <c>WaitAny</c>, a task's <c>Result</c> and its awaiters'
 /// <c>GetResult</c>, <c>WaitHandle.WaitOne</c>, <c>WaitAll</c>, <c>WaitAny</c> and <c>SignalAndWait</c>,
 /// <c>ManualResetEventSlim.Wait</c>, <c>SemaphoreSlim.Wait</c>, <c>CountdownEvent.Wait</c>,
 /// <c>Barrier.SignalAndWait</c>, <c>Monitor.Wait</c>, <c>Thread.Join</c>, <c>Thread.Sleep</c>, <c>Thread.SpinWait</c>,
 /// <c>SpinWait.SpinUntil</c> and <c>SpinOnce</c>, <c>BlockingCollection&lt;T&gt;.Take</c> and its timed
-/// <c>TryTake</c>) and the engine members beneath the door that block (<c>ConfinedDirectory.AcquireLock</c>,
-/// <c>FileLock.Acquire</c> and <c>FileLockWait.Acquire</c>).
+/// <c>TryTake</c>) and the engine's lock-file polls beneath the door (<c>ConfinedDirectory.AcquireLock</c>,
+/// <c>FileLock.Acquire</c> and <c>FileLockWait.Acquire</c>), whose own bodies are the poll and pass.
 /// </para>
 /// <para>
 /// The native wait entry points are held too: Win32's <c>WaitForSingleObject</c>, <c>WaitForSingleObjectEx</c>,
 /// <c>WaitForMultipleObjects</c> and <c>WaitForMultipleObjectsEx</c> (a P/Invoke declaration or CsWin32's
 /// <c>Windows.Win32</c> members), and Vulkan's <c>vkWaitForFences</c>, <c>vkWaitForPresentKHR</c>,
-/// <c>vkQueueWaitIdle</c>, <c>vkDeviceWaitIdle</c> and <c>vkWaitSemaphores</c> (with its <c>KHR</c> alias), whether a
-/// P/Invoke declaration or a call through a function pointer read from a field of that name, with or without the
-/// <c>vk</c> prefix. A member marked <c>[WaitBinding]</c> (<c>build/WaitBindingAttribute.cs</c>) binds one for managed
-/// callers: calls inside it pass, and a call to it is held as the entry point is. A call to the slice contract's
+/// <c>vkQueueWaitIdle</c>, <c>vkDeviceWaitIdle</c>, <c>vkWaitSemaphores</c> (with its <c>KHR</c> alias) and
+/// <c>vkAcquireNextImageKHR</c> (which blocks until the presentation engine releases an image), whether a P/Invoke
+/// declaration or a call through a function pointer read from a field of that name, with or without the <c>vk</c>
+/// prefix. A member marked <c>[WaitBinding]</c> (<c>build/WaitBindingAttribute.cs</c>) binds one for managed callers:
+/// calls inside it pass, and a call to it is held as the entry point is. A call to the slice contract's
 /// <c>IWaitSlices.WaitSlice</c> is held the same way. These pass inside the door, inside a type implementing
 /// <c>IWaitSlices</c> (whose slices the door drives, handing each no more than its deadline leaves), and inside a
 /// binding.
 /// </para>
 /// <para>
+/// A tool (<c>PuckWaitRule</c> set to <c>tool</c>: a <c>puck</c> verb assembly, the MCP server, a Post battery) runs no
+/// host loop, so no control plane waits behind its threads: its managed waits, which are a command line's own (a child
+/// process's output, a task it started, a lock it polls under its own expiry), pass. Its native waits stay held, since a
+/// native wait outside the door is bounded by nothing the program can read.
+/// </para>
+/// <para>
 /// Two shapes pass. A call whose timeout argument (a parameter named for a timeout, its milliseconds or its slice; a
-/// Vulkan entry point's last argument) is the constant zero polls and does not block. A task's
+/// Vulkan entry point's timeout argument) is the constant zero polls and does not block. A task's
 /// <c>Result</c> or <c>GetResult</c> passes where the task is proven complete on the path: inside the true branch of an
 /// <c>if</c> or conditional, or to the right of <c>&amp;&amp;</c>, whose condition tests the same expression's
 /// <c>IsCompleted</c>, <c>IsCompletedSuccessfully</c>, <c>IsFaulted</c> or <c>IsCanceled</c> (directly or through
-/// <c>&amp;&amp;</c>, never negated), or matches it with a property pattern such as <c>{ IsCompleted: true }</c>. The
-/// proof compares expressions by their text, so a proof made in another method or after an early return is not seen.
+/// <c>&amp;&amp;</c>, never negated), or matches it with a property pattern such as <c>{ IsCompleted: true }</c>; or
+/// anywhere inside a continuation passed to <c>ContinueWith</c>, of the continuation's first parameter, the antecedent
+/// task the continuation runs after. The proof compares expressions by their text, so a proof made in another method or
+/// after an early return is not seen.
 /// </para>
 /// The rule cannot see a wait reached through reflection, through a delegate bound in an assembly the rule does not
 /// hold, or inside native code.
@@ -50,8 +59,10 @@ namespace Puck.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class WaitAnalyzer : DiagnosticAnalyzer {
     /// <summary>The MSBuild property, surfaced to the analyzer as a compiler-visible property, that holds a project to
-    /// the rule.</summary>
+    /// the rule: <c>true</c> holds every blocking member, <see cref="ToolRule"/> only the native waits.</summary>
     public const string RuleProperty = "build_property.PuckWaitRule";
+    /// <summary>The value of <see cref="RuleProperty"/> that holds a tool to the native waits alone.</summary>
+    public const string ToolRule = "tool";
 
     private const string Category = "Puck.Waits";
     private const string DoorNamespace = "Puck.Abstractions.Waiting";
@@ -71,16 +82,17 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
         "WaitForMultipleObjectsEx"
     );
     // Vulkan's blocking waits, named without the vk prefix and compared ignoring case (a command table spells
-    // WaitForPresentKhr), each with whether its last argument is a timeout.
-    private static readonly ImmutableDictionary<string, bool> VulkanWaits = ImmutableDictionary.CreateRange(
+    // WaitForPresentKhr), each with the index of its timeout argument, or -1 for a wait that takes none.
+    private static readonly ImmutableDictionary<string, int> VulkanWaits = ImmutableDictionary.CreateRange(
         keyComparer: StringComparer.OrdinalIgnoreCase,
         items: [
-            new KeyValuePair<string, bool>(key: "WaitForFences", value: true),
-            new KeyValuePair<string, bool>(key: "WaitForPresentKHR", value: true),
-            new KeyValuePair<string, bool>(key: "QueueWaitIdle", value: false),
-            new KeyValuePair<string, bool>(key: "DeviceWaitIdle", value: false),
-            new KeyValuePair<string, bool>(key: "WaitSemaphores", value: true),
-            new KeyValuePair<string, bool>(key: "WaitSemaphoresKHR", value: true),
+            new KeyValuePair<string, int>(key: "WaitForFences", value: 4),
+            new KeyValuePair<string, int>(key: "WaitForPresentKHR", value: 3),
+            new KeyValuePair<string, int>(key: "QueueWaitIdle", value: -1),
+            new KeyValuePair<string, int>(key: "DeviceWaitIdle", value: -1),
+            new KeyValuePair<string, int>(key: "WaitSemaphores", value: 2),
+            new KeyValuePair<string, int>(key: "WaitSemaphoresKHR", value: 2),
+            new KeyValuePair<string, int>(key: "AcquireNextImageKHR", value: 2),
         ]
     );
     // The parameter names a timeout argument goes by, matched ignoring case: a poll passes its constant zero.
@@ -113,28 +125,46 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(analysisMode: GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(action: start => {
-            if (
-                !start.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(key: RuleProperty, value: out var held) ||
-                !string.Equals(a: held?.Trim(), b: "true", comparisonType: StringComparison.OrdinalIgnoreCase)
-            ) {
+            if (!start.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(key: RuleProperty, value: out var rule)) {
+                return;
+            }
+
+            var tool = string.Equals(a: rule?.Trim(), b: ToolRule, comparisonType: StringComparison.OrdinalIgnoreCase);
+
+            if (!tool && !string.Equals(a: rule?.Trim(), b: "true", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 return;
             }
             if (start.Compilation.GetTypeByMetadataName(fullyQualifiedMetadataName: "Xunit.v3.IFactAttribute") is not null) {
                 return;
             }
 
-            start.RegisterOperationAction(action: AnalyzeInvocation, operationKinds: OperationKind.Invocation);
+            // A tool is held to the native waits alone: the managed members are the command line's own.
+            var held = (tool ? WaitKind.Native : WaitKind.Managed);
+
+            start.RegisterOperationAction(action: context => AnalyzeInvocation(context: context, held: held), operationKinds: OperationKind.Invocation);
             start.RegisterOperationAction(action: AnalyzeFunctionPointerInvocation, operationKinds: OperationKind.FunctionPointerInvocation);
-            start.RegisterOperationAction(action: AnalyzeMethodReference, operationKinds: OperationKind.MethodReference);
-            start.RegisterOperationAction(action: AnalyzePropertyReference, operationKinds: OperationKind.PropertyReference);
+            start.RegisterOperationAction(action: context => AnalyzeMethodReference(context: context, held: held), operationKinds: OperationKind.MethodReference);
+            if (!tool) {
+                start.RegisterOperationAction(action: AnalyzePropertyReference, operationKinds: OperationKind.PropertyReference);
+            }
         });
     }
 
-    private static void AnalyzeInvocation(OperationAnalysisContext context) {
+    // What a blocking member blocks on. A managed wait is the runtime's or the engine's own; a native wait is an entry
+    // point into the operating system or a driver, a binding of one, or a slice of one. Ordered: a project held to a kind
+    // is held to every kind above it.
+    private enum WaitKind {
+        None = 0,
+        Managed = 1,
+        Native = 2,
+    }
+
+    private static void AnalyzeInvocation(OperationAnalysisContext context, WaitKind held) {
         var invocation = ((IInvocationOperation)context.Operation);
         var method = invocation.TargetMethod;
+        var kind = KindOf(method: method);
 
-        if (!IsBlocking(method: method) || Exempt(symbol: context.ContainingSymbol) || PollsWithZeroTimeout(invocation: invocation)) {
+        if ((kind == WaitKind.None) || (kind < held) || Exempt(symbol: context.ContainingSymbol) || PollsWithZeroTimeout(invocation: invocation)) {
             return;
         }
         if (IsAwaiterGetResult(method: method) && (invocation.Instance is IInvocationOperation { TargetMethod.Name: "GetAwaiter" } awaiter) && ProvenComplete(node: invocation.Syntax, receiver: awaiter.Instance)) {
@@ -150,7 +180,10 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
         if ((VulkanWaitOf(target: invocation.Target) is not { } name) || Exempt(symbol: context.ContainingSymbol)) {
             return;
         }
-        if (VulkanWaits[name] && (invocation.Arguments.Length > 0) && IsConstantZero(value: invocation.Arguments[invocation.Arguments.Length - 1].Value)) {
+
+        var timeout = VulkanWaits[name];
+
+        if ((timeout >= 0) && (timeout < invocation.Arguments.Length) && IsConstantZero(value: invocation.Arguments[timeout].Value)) {
             return;
         }
 
@@ -160,10 +193,11 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
             messageArgs: $"vk{name}"
         ));
     }
-    private static void AnalyzeMethodReference(OperationAnalysisContext context) {
+    private static void AnalyzeMethodReference(OperationAnalysisContext context, WaitKind held) {
         var reference = ((IMethodReferenceOperation)context.Operation);
+        var kind = KindOf(method: reference.Method);
 
-        if (IsBlocking(method: reference.Method) && !Exempt(symbol: context.ContainingSymbol)) {
+        if ((kind != WaitKind.None) && (kind >= held) && !Exempt(symbol: context.ContainingSymbol)) {
             Report(context: context, location: reference.Syntax.GetLocation(), symbol: reference.Method);
         }
     }
@@ -188,25 +222,33 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
             location: location,
             messageArgs: $"{symbol.ContainingType?.Name}.{symbol.Name}"
         ));
-    private static bool IsBlocking(IMethodSymbol method) {
+    // What the method, or a member it overrides, blocks on.
+    private static WaitKind KindOf(IMethodSymbol method) {
         for (var current = method.OriginalDefinition; (current is not null); current = current.OverriddenMethod?.OriginalDefinition) {
-            if (IsBlockingDefinition(method: current)) {
-                return true;
+            if (KindOfDefinition(method: current) is var kind && (kind != WaitKind.None)) {
+                return kind;
             }
         }
 
-        return false;
+        return WaitKind.None;
     }
-    private static bool IsBlockingDefinition(IMethodSymbol method) {
+    private static WaitKind KindOfDefinition(IMethodSymbol method) {
+        if (
+            IsNativeEntryPoint(method: method) ||
+            Carries(attribute: WaitBindingMark, symbol: method) ||
+            BindsAnInterfaceWait(method: method) ||
+            ((method.Name == SliceMember) && ImplementsSlices(type: method.ContainingType))
+        ) {
+            return WaitKind.Native;
+        }
+
+        return (IsManagedWait(method: method) ? WaitKind.Managed : WaitKind.None);
+    }
+    private static bool IsManagedWait(IMethodSymbol method) {
         var type = method.ContainingType;
         var name = method.Name;
 
-        if (
-            IsAwaiterGetResult(method: method) ||
-            IsNativeEntryPoint(method: method) ||
-            Carries(attribute: WaitBindingMark, symbol: method) ||
-            BindsAnInterfaceWait(method: method)
-        ) {
+        if (IsAwaiterGetResult(method: method) || IsLockPoll(method: method)) {
             return true;
         }
 
@@ -232,12 +274,16 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
             "SpinUntil" or "SpinOnce" => Is(name: "SpinWait", @namespace: "System.Threading", type: type),
             "Take" => Is(name: "BlockingCollection", @namespace: "System.Collections.Concurrent", type: type),
             "TryTake" => (Is(name: "BlockingCollection", @namespace: "System.Collections.Concurrent", type: type) && (method.Parameters.Length > 1)),
-            "AcquireLock" => Is(name: "ConfinedDirectory", @namespace: "Puck.Confinement", type: type),
-            "Acquire" => (Is(name: "FileLockWait", @namespace: "Puck.Confinement", type: type) || Is(name: "FileLock", @namespace: "Puck.Abstractions", type: type)),
-            SliceMember => ImplementsSlices(type: type),
             _ => false,
         };
     }
+    // The engine's lock-file polls beneath the door, whose own bodies are the poll: a call to one is held, and the waits
+    // inside one pass, as a binding's do.
+    private static bool IsLockPoll(IMethodSymbol method) => method.Name switch {
+        "AcquireLock" => Is(name: "ConfinedDirectory", @namespace: "Puck.Confinement", type: method.ContainingType),
+        "Acquire" => (Is(name: "FileLockWait", @namespace: "Puck.Confinement", type: method.ContainingType) || Is(name: "FileLock", @namespace: "Puck.Abstractions", type: method.ContainingType)),
+        _ => false,
+    };
     // A P/Invoke declaration of a native wait, or CsWin32's member over one (its friendly overloads are not extern).
     private static bool IsNativeEntryPoint(IMethodSymbol method) {
         var declared = (method.IsExtern || (method.GetDllImportData() is not null) || Carries(attribute: "System.Runtime.InteropServices.LibraryImportAttribute", symbol: method));
@@ -348,8 +394,9 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
 
         return type;
     }
-    // Inside the door, inside a type the door drives as slices, or inside a binding of a native wait (its own member, one
-    // it overrides, or an interface member it implements carrying the mark), at any depth of lambda or local function.
+    // Inside the door, inside a type the door drives as slices, inside a binding of a native wait (its own member, one
+    // it overrides, or an interface member it implements carrying the mark), or inside one of the engine's lock-file
+    // polls, at any depth of lambda or local function.
     private static bool Exempt(ISymbol? symbol) {
         if (IsWithin(symbol: symbol, @namespace: DoorNamespace, name: DoorType)) {
             return true;
@@ -361,7 +408,7 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
         }
         for (var current = symbol; (current is IMethodSymbol method); current = current.ContainingSymbol) {
             for (var overridden = method.OriginalDefinition; (overridden is not null); overridden = overridden.OverriddenMethod?.OriginalDefinition) {
-                if (Carries(attribute: WaitBindingMark, symbol: overridden) || BindsAnInterfaceWait(method: overridden)) {
+                if (Carries(attribute: WaitBindingMark, symbol: overridden) || BindsAnInterfaceWait(method: overridden) || IsLockPoll(method: overridden)) {
                     return true;
                 }
             }
@@ -424,6 +471,9 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
         if (key.Length == 0) {
             return false;
         }
+        if (ReadsAnAntecedent(key: key, node: node)) {
+            return true;
+        }
 
         var child = node;
 
@@ -440,6 +490,30 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
             }
             if (parent is MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax) {
                 return false;
+            }
+        }
+
+        return false;
+    }
+    // Whether `node` sits inside a continuation passed to ContinueWith (at any depth of the lambdas within it) whose first
+    // parameter is `key`: the antecedent task, which is complete whenever the continuation runs.
+    private static bool ReadsAnAntecedent(SyntaxNode node, string key) {
+        for (var parent = node.Parent; (parent is not null); parent = parent.Parent) {
+            if (parent is MemberDeclarationSyntax or LocalFunctionStatementSyntax) {
+                return false;
+            }
+
+            var antecedent = parent switch {
+                SimpleLambdaExpressionSyntax simple => simple.Parameter,
+                ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: > 0 } parenthesized => parenthesized.ParameterList.Parameters[0],
+                _ => null,
+            };
+
+            if (
+                (antecedent?.Identifier.ValueText == key) &&
+                (parent.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ContinueWith" } } })
+            ) {
+                return true;
             }
         }
 

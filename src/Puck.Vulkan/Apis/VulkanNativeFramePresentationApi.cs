@@ -50,7 +50,7 @@ public unsafe sealed class VulkanNativeFramePresentationApi : IVulkanFramePresen
     }
 
     /// <inheritdoc/>
-    public VkResult AcquireNextImage(VulkanFrameAcquireRequest request, out uint imageIndex) {
+    public VkResult AcquireNextImage(VulkanFrameAcquireRequest request, ulong timeoutNanoseconds, out uint imageIndex) {
         ValidateAcquireRequest(request: request);
 
         var acquireNextImage = request.Device.AcquireNextImageKhr;
@@ -58,7 +58,7 @@ public unsafe sealed class VulkanNativeFramePresentationApi : IVulkanFramePresen
         return acquireNextImage(
             request.Device.Handle,
             request.SwapchainHandle,
-            request.TimeoutNanoseconds,
+            timeoutNanoseconds,
             request.ImageAvailableSemaphoreHandle,
             request.InFlightFenceHandle,
             out imageIndex
