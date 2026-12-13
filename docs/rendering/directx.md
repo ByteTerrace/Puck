@@ -356,7 +356,7 @@ Compiling HLSL bytecode (DXIL) into a GPU driver's native machine instructions (
 
 GPU drivers translate DXIL into native ISA synchronously on the thread calling `Create*PipelineState` or `Load*Pipeline`, using deep compiler recursion that scales with shader complexity. Even worse, WARP recompiles cached pipelines on load—and compiling large kernels like `sdf-glass` on WARP consumes roughly **1.9 MB of stack**, exceeding a standard .NET thread-pool thread's **1.5 MB** stack and killing the process with an uncatchable `StackOverflowException`.
 
-To prevent stack overflows on both hardware and WARP, `DirectXGpuPipelineFactory` dispatches every pipeline creation onto a process-wide **`StackLane`** of long-lived worker threads whose stacks reserve **64 MiB** (`CompilerStackBytes`), while the calling thread waits for completion. The number of threads grows only up to peak concurrent compilations (bounded by `ShaderCompileTurns.Translations`).
+To prevent stack overflows on both hardware and WARP, `DirectXGpuPipelineFactory` dispatches every pipeline creation onto a process-wide **`StackLane`** of long-lived worker threads whose stacks reserve **64 MiB** (`CompilerStackBytes`), while the calling thread waits for completion. The number of threads grows only up to peak concurrent compilations, which the job pool's workers bound: each creation is a `Bake` job whose worker waits on the lane.
 
 ### Disk layout, validation, and retention
 

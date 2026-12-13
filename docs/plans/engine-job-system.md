@@ -20,7 +20,7 @@ Before tuning smaller costs, collect on the RTX 4070:
    - **Resumable recovery:** `DeviceLossRecovery.TryRecover` still holds the pump while an absent adapter returns (up to `ReacquireBudget`); make the rebuild a per-iteration attempt the host polls after its control phase.
    - **Clear the remaining projects** for `WAIT001`: `Puck.Abstractions` (`FileLock.Acquire` and `GpuFenceWatch` sit beneath the door), `Puck.Hosting` and `Puck.Assets` (sites in linked `build/` sources, which cannot see the door), `Puck.Confinement` (the file-lock primitive itself), `Puck.Platform*`, `Puck.SdfVm`, `Puck.World`, `Puck.World.Server`, `.Silo`, `.Console`, `.Presentation` and `.Azure`, `Puck.Input`, `Puck.Recording`, `Puck.Azure*`, and the tools (`Puck.Cli*`, `Puck.Mcp`) and Post batteries.
    - *Check:* armed `gpu.faults` device loss recovers across iterations with console responsive; minimized/occluded window keeps control gap within wait budget + pacer period; teardown past deadline prints no device-after-dispose errors.
-5. **J1 pool and channels.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)). Left: cross-family review of that design, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project, the bake's measurements and remainder (below), and the migration onto it of `SdfMeshIrradiance`, `SdfKernelTreeLoad`, `SdfCompositionFrameSource`, `BackgroundBuild`, `GpuImageLeases`, `WorldFramePresenter`, `WorldServer.Reflow`, `ShaderCompiler` (deleting `ShaderCompileTurns`), `NavigationRuntime`, and the remaining runtime `Parallel.For` sites. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
+5. **J1 pool and channels.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)). Left: cross-family review of that design, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project, the bake's measurements and remainder (below), the host and runtime remainder (below), and the migration onto it of `SdfMeshIrradiance`'s trace coordinator, `SdfCompositionFrameSource`, `WorldFramePresenter`, and the remaining runtime `Parallel.For` sites. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
 6. **T3 crossing scan partitions.** The boundary scan's selection, seam sweep and portal observation run in fixed partitions of 32 seats (`WorldBoundaryScan`): a partition records its latch changes (`WorldPortalOccupancy.Changes`) and its arrival-border releases as views over state it only reads, and the join makes them face by face, seat by seat, the serial scan's order; the portal gates, the crossing narration, the winners and the transfers stay serial. Owed: rank it against the serial tick cuts using the tick breakdown. *Check:* 40-seat fixture straddling boundary matches crossing log across worker counts.
 7. **T2 rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch, and the `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`: the bodies a chain of manifolds through dynamic bodies joins, numbered by lowest roster body, each island's manifolds in the one sweep's order filtered), the islands forked as `Tick` jobs (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the solve's opening and close, and the contact store. A pile is one island, so one tall stack still solves on one thread. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
 8. **T4 silo and multi-world rows as jobs.** Fork per-row `WorldInstanceHost.StepInstances` as `Tick` jobs after serial transfer drain (reading neighbours as of the previous collect via outbox), move remaining synchronous gate paths into the row mailbox, and stagger cadence checkpoints off-step (`WorldSiloHost.TryCaptureRow`). *Check:* multi-row silo fixture matches serial per-tick hashes across worker counts and master step tracks longest row.
@@ -40,9 +40,11 @@ behind the frame thread. It runs foreground forks by `JobClass` (`Frame`, then
 error policy (every partition runs, then the lowest-numbered failing
 partition's exception is rethrown) and wake signals topped up rather than added
 (`PendingWakes`), and background jobs (`Bake`, then `Lighting`) under the rules
-below. The mesh bake has moved onto it, and the irradiance volume's CPU work has
-moved but for its trace coordinator (step 10); what J1 has left is moving the
-rest of the work below.
+below. The mesh bake has moved onto it, the irradiance volume's CPU work has
+moved but for its trace coordinator (step 10), and so have the host's and the
+runtime's builds, compiles, disposals, previews and navigation bakes
+([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)); what
+J1 has left is moving the rest of the work below.
 
 **One pool, sized from the machine.** `max(2, Environment.ProcessorCount - 3)`
 workers (`JobWorkers.MachineWorkers`): every logical processor less the frame
@@ -50,13 +52,17 @@ thread, the simulation step's thread and the audio render thread; the Steam
 Deck runs 5. Nothing else in the engine starts a CPU worker, so these move
 onto it: the irradiance volume's workers and `Parallel.For` sites
 (`SdfMeshIrradiance`, its placement and scene builds), the thread-pool
-`Task.Run` sites below, and every site that sizes work from
+`Task.Run` sites below, and every site that sized work from
 `Environment.ProcessorCount` on its own (`GpuPassPipelineCache`'s
-`BuildConcurrency`, `ShaderCompileTurns`, `ManagedFontAtlasGenerator`). Code
-below the host forks through `PoolFork`, which reaches the pool as
-`IForkPool`: each worker names its pool as it starts (`PoolFork.WorkFor`), so a
-fork opened inside a unit or a partition runs on that pool at that work's
-class, and a thread no pool runs forks across the runtime's pool. A worker never
+`BuildConcurrency` and `ShaderCompileTurns` are gone, their turns now the
+pool's workers, and `ManagedFontAtlasGenerator` forks through `PoolFork`). A
+process whose host composed no pool (a tool, a law) runs on one offline pool,
+`JobPool.Offline`, made at first use. Code below the host forks through
+`PoolFork`, which reaches the pool as `IForkPool`, and submits resumable
+background work through `IBackgroundJobs`: each worker names its pool as it
+starts (`PoolFork.WorkFor`), so a fork opened inside a unit or a partition runs
+on that pool at that work's class, and a thread no pool runs forks across the
+runtime's pool. A worker never
 waits for the byte account's room. Threads are to run at normal OS priority;
 what protects the frame is the class order, the bounded unit, the dependency
 rules and the cap. The workers still stand at `HostThreadClass.Forked`, as the
@@ -257,6 +263,80 @@ restore's entry off the runtime's pool as I/O completing into its owner;
 stop the workers and the frame sharing the bake's gate; and decide whether
 a residency's display weight should order its bake against another's, which
 a per-bake owner no longer does.
+
+### The host and runtime on the pool
+
+One-off work shares its pool's owner of its class (`JobPool.SharedOwner`), in
+submission order. `TaskJob<T>` (`JobPool.Run`) is one-off work whose outcome
+is a task: one unit, which a thread that would otherwise wait for the outcome
+runs itself where no worker has started it (`TryRunHere`), as a fork's owner
+takes its own partitions; a cancel withdraws it unstarted.
+`BackgroundJob.OnSettled` lets a job whose handoff is its own, not a channel's,
+complete it as it settles, and a cancelled one finish or release what it holds.
+A process whose host composed no pool runs on `JobPool.Offline`, made at first
+use (`SdfMeshJobs.Offline` answers it). Below the host, `IBackgroundJobs`
+(`Puck.Abstractions.Jobs`, which `JobPool` implements through `WorkJob`) takes
+resumable `IBackgroundWork` at a `BackgroundClass`, run one `BackgroundUnit` at
+a time under the class's shared owner, with an `IBackgroundTicket` that
+cancels it, carries a unit's fault, and reclaims it: cancels it and waits at
+most for the unit a worker holds, after which the owner runs the rest itself.
+
+- **Builds.** `BackgroundBuild<T>` is a one-unit `TaskJob` at `Bake`
+  (`Lighting` for the source watch's stamp reads, `DependencyWatch`), with its
+  contract kept: `TryTake`, `Cancel`, `CancelAndWait`, `Retire`, `Detach`,
+  `WaitOut`. `WaitFinished` runs a build no worker has started on the waiting
+  thread. Each owner names its pool: the pass-pipeline cache's
+  (`GpuPassPipelineCache.Jobs`) for render nodes' graph and preview builds and
+  an SDF residency's pipeline sets, reloads and specializations
+  (`SdfWorldPipelineCatalog.Jobs`); the server's for rebuild preparations,
+  reload cuts and document admissions; the host's for seat prediction
+  populations and the source watch; the compiler's for a view graph's source
+  loads. `GpuBuildCache` has no turnstile: the pool's workers bound its
+  creations, and a holder that blocks for a value builds it itself where no
+  worker has.
+- **Disposals.** `GpuImageLeases`' disposer is a disposal sweep, a `Bake` job
+  disposing a few objects a unit. `DrainDisposals` takes it back; a sweep the
+  pool's settlement cancels disposes the rest on the settling thread.
+- **Compiles.** `ShaderCompiler.CompileAsync` and `CompileOutputAsync` are each
+  a `Bake` job whose unit holds its worker while the DXC tool runs.
+  `ShaderCompileTurns` is gone: its turns are the pool's workers. A tool's run
+  is a processor's work done in another process, so the worker it holds is the
+  processor it takes, and the pool's worker count and cap keep the tools to the
+  processors the frame, step and audio threads leave. Treating the run as I/O
+  (launch, free the worker, resubmit on exit) would let tools run unbounded
+  beside a busy pool, the starvation the turnstile existed to prevent. The cost
+  is a unit past the bound for the tool's run, which `UnitsOverBound` counts;
+  the frame's forks run on the other workers meanwhile. A tool a pool worker
+  starts runs at normal priority. The synchronous `Compile` and
+  `CompileOutput` run on the caller, so a load inside a build never waits on a
+  compile job no worker has taken. `SdfKernelTreeLoad`'s job reads and plans the
+  carried sources and submits each compile, shortest recorded first.
+- **Previews.** `WorldServer.TryStartReflowPreview` is a `Lighting` `TaskJob` on
+  the server's pool.
+- **Navigation.** `NavigationRuntime` takes the pool as `IBackgroundJobs`. A
+  domain's bake or rebake (`BakeJob`) and a goal field requested ahead
+  (`GoalFieldJob`) are `Bake` work that resumes a cell or a node at a time,
+  each with its own scratch, walking cells in one order. A read that needs
+  either reclaims it and finishes it on its own thread, so what the tick reads
+  is the same at every tick for any worker count. A runtime given no pool bakes
+  at `BeginBakes` and derives a requested field at its read.
+- **Forks.** `ManagedFontAtlasGenerator` rasterizes its cells through
+  `PoolFork.RunRanges`.
+
+Left for the host and runtime: an asynchronous build's steps between its awaits
+(a render node's graph build after its pass pipelines, a residency's reload and
+specialization after their leases and compiles) and a canceled build's discard
+(`CanceledBuild.DiscardAsync`, `RetiredBuilds`) still run as continuations on
+the runtime's thread pool; as jobs they become run-after edges on what they
+await. Read `UnitsOverBound` and `LongestUnit` of the shared `Bake` owner on a
+cold boot, where compiles and driver translations are single units past the
+bound. `SdfMeshIrradiance` keeps an offline pool of its own rather than
+`JobPool.Offline`. A replay's, a browser table's, a bench server's and a seat
+prediction's population have no navigation pool, so their bakes run where
+asked (the prediction's inside its build's job). A navigation bake the pool's
+settlement cancels is not submitted again; a later read finishes it. Document
+admissions and the source watch's stamp reads stay pool units though they read
+files, since their stats and parses are the cost.
 
 ## The parallel tick's contract
 
