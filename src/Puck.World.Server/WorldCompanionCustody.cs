@@ -640,7 +640,11 @@ public sealed class WorldCompanionCustody {
     /// authority owes none: home's own arrival record settles it.</summary>
     /// <returns>Each owed notice: the hop's key, the companion, and its title authority.</returns>
     public IReadOnlyList<(WorldTransferKey Key, WorldEntityAddress Incarnation, string Home)> OwedHopNotices() {
-        var owed = new List<(WorldTransferKey, WorldEntityAddress, string)>();
+        if ((m_mints.Count == 0) || (m_ownSettlements.Count == 0)) {
+            return [];
+        }
+
+        List<(WorldTransferKey, WorldEntityAddress, string)>? owed = null;
         var self = m_authority();
 
         foreach (var (transferId, mint) in m_mints.OrderBy(keySelector: static pair => pair.Key)) {
@@ -651,11 +655,11 @@ public sealed class WorldCompanionCustody {
 
             foreach (var (incarnation, home) in mint.Companions) {
                 if (!string.Equals(a: home, b: self, comparisonType: StringComparison.Ordinal) && !string.Equals(a: home, b: mint.To, comparisonType: StringComparison.Ordinal) && !m_acked.Contains(item: (key, incarnation))) {
-                    owed.Add(item: (key, incarnation, home));
+                    (owed ??= []).Add(item: (key, incarnation, home));
                 }
             }
         }
-        return owed;
+        return (owed is null) ? [] : owed;
     }
     /// <summary>Returns the notices home owes and has not recorded: one per recall, and one per release.</summary>
     /// <returns>Each owed notice: the incarnation, what it tells, and the recall's epoch (zero for a release).</returns>

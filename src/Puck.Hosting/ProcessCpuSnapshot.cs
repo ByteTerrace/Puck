@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using Puck.Abstractions.Memory;
 
 namespace Puck.Hosting;
 
@@ -39,14 +41,25 @@ public sealed record HostCompetitor(string Name, int Processes, double CpuSecond
 /// process list, a few milliseconds of one core, so a caller takes them coarsely: <see cref="ReadingHistory"/> every
 /// <see cref="ReadingHistory.SnapshotInterval"/>, and a stamp once more when it refuses a window.
 /// </summary>
-public sealed class ProcessCpuSnapshot {
+public sealed partial class ProcessCpuSnapshot {
+    private const uint SystemProcessInformation = 5;
+    private const int StatusInfoLengthMismatch = unchecked((int)0xC0000004);
+    private const int MaxCachedProcessNames = 2048;
+
+    private static readonly Lock WindowsSnapshotLock = new();
+    private static readonly OwnedBuffer<byte> WindowsSnapshotBuffer = new(allocator: null, capacity: (256 * 1024));
+    private static readonly Dictionary<string, string> WindowsProcessNames = new(comparer: StringComparer.Ordinal);
+
+    [LibraryImport(libraryName: "ntdll.dll")]
+    private static unsafe partial int NtQuerySystemInformation(uint systemInformationClass, void* systemInformation, uint systemInformationLength, out uint returnLength);
+
     private readonly Dictionary<(int Id, long Started), (string Name, double CpuSeconds)> m_processes;
     private readonly long m_latestStart;
 
-    private ProcessCpuSnapshot(long timestamp, Dictionary<(int Id, long Started), (string Name, double CpuSeconds)> processes) {
+    private ProcessCpuSnapshot(long timestamp, Dictionary<(int Id, long Started), (string Name, double CpuSeconds)> processes, long latestStart) {
         Timestamp = timestamp;
         m_processes = processes;
-        m_latestStart = ((processes.Count == 0) ? long.MinValue : processes.Keys.Max(selector: static key => key.Started));
+        m_latestStart = latestStart;
     }
 
     /// <summary>Gets the <see cref="Stopwatch"/> timestamp the snapshot was taken at.</summary>
@@ -57,6 +70,7 @@ public sealed class ProcessCpuSnapshot {
     public static ProcessCpuSnapshot Take() {
         if (OperatingSystem.IsLinux()) {
             var snapshot = new Dictionary<(int Id, long Started), (string Name, double CpuSeconds)>();
+            var latest = long.MinValue;
 
             foreach (var directory in Directory.EnumerateDirectories(path: "/proc")) {
                 if (!int.TryParse(s: Path.GetFileName(path: directory.AsSpan()), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var id) || (id == Environment.ProcessId)) { continue; }
@@ -64,14 +78,19 @@ public sealed class ProcessCpuSnapshot {
                     var stat = ProcessInspection.LinuxStat(processId: id, includeName: true);
 
                     snapshot[(id, stat.Started)] = (stat.Name!, stat.CpuSeconds);
+                    if (stat.Started > latest) { latest = stat.Started; }
                 } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException or OverflowException) { }
             }
-            return new ProcessCpuSnapshot(processes: snapshot, timestamp: Stopwatch.GetTimestamp());
+            return new ProcessCpuSnapshot(processes: snapshot, timestamp: Stopwatch.GetTimestamp(), latestStart: latest);
+        }
+        if (OperatingSystem.IsWindows() && (IntPtr.Size == 8)) {
+            return TakeWindows();
         }
 
         var processes = Process.GetProcesses();
         var table = new Dictionary<(int Id, long Started), (string Name, double CpuSeconds)>(capacity: processes.Length);
         var self = Environment.ProcessId;
+        var latestStart = long.MinValue;
 
         try {
             foreach (var process in processes) {
@@ -79,14 +98,126 @@ public sealed class ProcessCpuSnapshot {
                 try {
                     var cpu = HostProcessorTime.CpuSeconds(process: process);
 
-                    if (double.IsFinite(d: cpu)) { table[(process.Id, ProcessInspection.StartTicks(process: process))] = (process.ProcessName, cpu); }
+                    if (double.IsFinite(d: cpu)) {
+                        var started = ProcessInspection.StartTicks(process: process);
+
+                        table[(process.Id, started)] = (process.ProcessName, cpu);
+                        if (started > latestStart) { latestStart = started; }
+                    }
                 } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)) { }
             }
         } finally {
             foreach (var process in processes) { process.Dispose(); }
         }
 
-        return new ProcessCpuSnapshot(processes: table, timestamp: Stopwatch.GetTimestamp());
+        return new ProcessCpuSnapshot(processes: table, timestamp: Stopwatch.GetTimestamp(), latestStart: latestStart);
+    }
+
+    private static unsafe ProcessCpuSnapshot TakeWindows() {
+        var self = Environment.ProcessId;
+        var table = new Dictionary<(int Id, long Started), (string Name, double CpuSeconds)>(capacity: 256);
+        var latestStart = long.MinValue;
+
+        lock (WindowsSnapshotLock) {
+            if (WindowsSnapshotBuffer.Length == 0) {
+                WindowsSnapshotBuffer.Resize(length: (256 * 1024), clear: false, preserve: false);
+            }
+
+            var status = StatusInfoLengthMismatch;
+
+            for (var attempt = 0; (attempt < 4); attempt++) {
+                uint returned;
+
+                using (var pinned = WindowsSnapshotBuffer.Pin()) {
+                    status = NtQuerySystemInformation(
+                        systemInformationClass: SystemProcessInformation,
+                        systemInformation: pinned.Pointer,
+                        systemInformationLength: ((uint)WindowsSnapshotBuffer.Length),
+                        returnLength: out returned
+                    );
+                }
+                if (status != StatusInfoLengthMismatch) {
+                    break;
+                }
+
+                var nextCapacity = Math.Max(val1: checked((WindowsSnapshotBuffer.Length * 2)), val2: checked((((int)returned) + (64 * 1024))));
+
+                WindowsSnapshotBuffer.Resize(length: nextCapacity, clear: false, preserve: false);
+            }
+
+            if (status == 0) {
+                var span = WindowsSnapshotBuffer.GetSpan();
+                var lookup = WindowsProcessNames.GetAlternateLookup<ReadOnlySpan<char>>();
+
+                fixed (byte* start = span) {
+                    var offset = 0;
+                    var limit = span.Length;
+
+                    while ((offset + 0x58) <= limit) {
+                        var entry = (start + offset);
+                        var nextOffset = *((uint*)entry);
+                        var pid = ((int)(*((nint*)(entry + 0x50))));
+                        var createTime = *((long*)(entry + 0x20));
+
+                        if ((pid > 0) && (pid != self) && (createTime > 0L)) {
+                            var imageLengthBytes = *((ushort*)(entry + 0x38));
+                            var imageBuffer = *((char**)(entry + 0x40));
+
+                            if ((imageBuffer is not null) && (imageLengthBytes >= sizeof(char))) {
+                                var chars = new ReadOnlySpan<char>(pointer: imageBuffer, length: (imageLengthBytes / sizeof(char)));
+
+                                if (chars.EndsWith(value: ".exe", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                                    chars = chars[..^4];
+                                }
+
+                                if (!lookup.TryGetValue(key: chars, value: out var name)) {
+                                    name = new string(value: chars);
+                                    if (WindowsProcessNames.Count < MaxCachedProcessNames) {
+                                        WindowsProcessNames[name] = name;
+                                    }
+                                }
+
+                                var userTime = *((long*)(entry + 0x28));
+                                var kernelTime = *((long*)(entry + 0x30));
+                                var started = DateTime.FromFileTimeUtc(fileTime: createTime).Ticks;
+                                var cpu = ((kernelTime + userTime) / HostProcessorTime.TicksPerSecond);
+
+                                if (double.IsFinite(d: cpu)) {
+                                    table[(pid, started)] = (name, cpu);
+                                    if (started > latestStart) {
+                                        latestStart = started;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (nextOffset == 0u) {
+                            break;
+                        }
+                        offset += (int)nextOffset;
+                    }
+                }
+            }
+        }
+
+        return new ProcessCpuSnapshot(processes: table, timestamp: Stopwatch.GetTimestamp(), latestStart: latestStart);
+    }
+
+    /// <summary>Looks up a process recorded in this snapshot by its identifier and start ticks.</summary>
+    /// <param name="processId">The process identifier.</param>
+    /// <param name="startTicks">The process start ticks returned by <see cref="ProcessInspection.StartTicks(int)"/>.</param>
+    /// <param name="name">The process name recorded in the snapshot.</param>
+    /// <param name="cpuSeconds">The process CPU seconds recorded in the snapshot.</param>
+    /// <returns><see langword="true"/> when the snapshot holds that process instance.</returns>
+    public bool TryGetProcess(int processId, long startTicks, out string name, out double cpuSeconds) {
+        if (m_processes.TryGetValue(key: (processId, startTicks), value: out var entry)) {
+            name = entry.Name;
+            cpuSeconds = entry.CpuSeconds;
+            return true;
+        }
+        name = string.Empty;
+        cpuSeconds = 0.0;
+        return false;
     }
 
     /// <summary>Names the programs that used most CPU between two snapshots of the same machine. A process in both counts

@@ -230,7 +230,9 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
     /// <param name="point">The world point.</param>
     /// <returns>The carrying placements' ids.</returns>
     public IReadOnlyList<string> PlacesAt(WorldAuthorityEndpoint endpoint, FixedVector3 point) =>
-        PlacesOf(endpoint: endpoint).Holding(holds: (row, _) => (TryShape(endpoint: endpoint, row: in row, shape: out var shape) && shape.Contains(point: point)));
+        PlacesOf(endpoint: endpoint).Holding(
+            state: (Endpoint: endpoint, Point: point),
+            holds: static (row, _, args) => (TryShape(endpoint: args.Endpoint, row: in row, shape: out var shape) && shape.Contains(point: args.Point)));
     /// <summary>Gets every portal door the endpoint's delivered document declares
     /// (<see cref="WorldFaceCatalog.PortalDoors"/>, cached per document by the catalog): the glass a body crossing carries
     /// it through, which only the authority decides.</summary>

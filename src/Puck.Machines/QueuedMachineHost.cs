@@ -348,8 +348,20 @@ public abstract class QueuedMachineHost : IMachineRuntime, IQueuedMachineRuntime
         );
 
     // Withdraws the changes a seat scheduled inside the next segment.
-    private void WithdrawChanges(int seat) =>
-        _ = m_changes.RemoveAll(match: change => (change.Seat == seat));
+    private void WithdrawChanges(int seat) {
+        var write = 0;
+
+        for (var read = 0; (read < m_changes.Count); read++) {
+            var change = m_changes[read];
+
+            if (change.Seat != seat) {
+                m_changes[write++] = change;
+            }
+        }
+        if (write < m_changes.Count) {
+            m_changes.RemoveRange(index: write, count: (m_changes.Count - write));
+        }
+    }
     // Schedules a seat's change, keeping the list in rising offset order with equal offsets in the order scheduled.
     private void ScheduleChange(int seat, in MachinePadState state, ulong offsetTicks) {
         var position = m_changes.Count;

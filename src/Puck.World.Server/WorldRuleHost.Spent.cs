@@ -21,13 +21,24 @@ public sealed partial class WorldRuleHost {
     // A line keeps its rule and latch rather than its spelled schedule: only the lines a sheet shows are spelled.
     private readonly record struct SpentLine(string Name, bool IsInteraction, RuleLatch.RuleSpent Spent, long Work, CompiledRule Rule, RuleLatch Latch);
 
+    private object? m_spentPricesFor;
+    private Dictionary<(string Name, bool IsInteraction), RuleCost>? m_spentPrices;
+
     // Each line's sheet price by name: what one sweep's setup, one evaluation and one firing spend.
     private Dictionary<(string Name, bool IsInteraction), RuleCost> SpentPrices() {
+        var compilation = m_growthCompilation;
+
+        if ((m_spentPrices is not null) && ReferenceEquals(objA: m_spentPricesFor, objB: compilation)) {
+            return m_spentPrices;
+        }
+
         var prices = new Dictionary<(string Name, bool IsInteraction), RuleCost>();
 
-        foreach (var contributor in (m_growthCompilation?.WorkContributors ?? [])) {
+        foreach (var contributor in (compilation?.WorkContributors ?? [])) {
             prices[(contributor.Name, contributor.IsInteraction)] = contributor.Cost;
         }
+        m_spentPricesFor = compilation;
+        m_spentPrices = prices;
         return prices;
     }
     // A component the sheet could not bound prices nothing here; the worst-case sheet already names it.

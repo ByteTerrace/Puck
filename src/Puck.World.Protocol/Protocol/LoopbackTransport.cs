@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Puck.Abstractions;
 using Puck.Commands;
 
@@ -24,6 +25,8 @@ namespace Puck.World.Protocol;
 public sealed class LoopbackTransport : IServerLink {
     private readonly IWorldServerHost m_server;
     private readonly WorldLinkBoundary? m_boundary;
+    private readonly ConcurrentQueue<IntentSubmission> m_pendingIntents = new();
+    private readonly Action m_drainIntent;
 
     private long m_correlationId;
     // The local connection's per-connection monotonic Sequence and the CorrelationId every envelope mints — both
@@ -41,6 +44,7 @@ public sealed class LoopbackTransport : IServerLink {
 
         m_server = server;
         m_boundary = boundary;
+        m_drainIntent = DrainQueuedIntent;
     }
 
     /// <summary>Gets or sets a value indicating whether the local connection's driving input — every
@@ -185,11 +189,17 @@ public sealed class LoopbackTransport : IServerLink {
     /// <inheritdoc/>
     public void SubmitIntent(in IntentSubmission submission) {
         if (m_boundary is { IsOpen: false } boundary) {
-            var queued = submission;
-            boundary.Enqueue(() => DeliverIntent(in queued));
+            m_pendingIntents.Enqueue(item: submission);
+            boundary.Enqueue(submission: m_drainIntent);
             return;
         }
         DeliverIntent(in submission);
+    }
+
+    private void DrainQueuedIntent() {
+        if (m_pendingIntents.TryDequeue(result: out var queued)) {
+            DeliverIntent(submission: in queued);
+        }
     }
 
     private void DeliverIntent(in IntentSubmission submission) {

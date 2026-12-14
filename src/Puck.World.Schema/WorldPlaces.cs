@@ -73,16 +73,56 @@ public sealed class WorldPlaces {
     public string[] Holding(Func<Row, int, bool> holds) {
         ArgumentNullException.ThrowIfNull(argument: holds);
 
-        var places = new List<(double Volume, int Ordinal, string Id)>();
+        return Holding(state: holds, holds: static (row, ordinal, predicate) => predicate(arg1: row, arg2: ordinal));
+    }
+
+    /// <summary>Lists the places a stateful predicate holds without allocating a closure per call.</summary>
+    /// <typeparam name="TState">The caller state forwarded to <paramref name="holds"/>.</typeparam>
+    /// <param name="state">The state forwarded to <paramref name="holds"/>.</param>
+    /// <param name="holds">The predicate, given each place, its region ordinal, and <paramref name="state"/>.</param>
+    /// <returns>The carrying placements' ids, innermost first.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="holds"/> is <see langword="null"/>.</exception>
+    public string[] Holding<TState>(TState state, Func<Row, int, TState, bool> holds) {
+        ArgumentNullException.ThrowIfNull(argument: holds);
+
+        var hasFirst = false;
+        var firstVolume = 0.0;
+        var firstOrdinal = 0;
+        var firstId = string.Empty;
+        List<(double Volume, int Ordinal, string Id)>? many = null;
 
         for (var ordinal = 0; (ordinal < m_rows.Length); ordinal++) {
-            if (holds(arg1: m_rows[ordinal], arg2: ordinal)) {
-                places.Add(item: (m_rows[ordinal].Region.Volume, ordinal, m_rows[ordinal].Placement.Id));
+            if (!holds(arg1: m_rows[ordinal], arg2: ordinal, arg3: state)) {
+                continue;
+            }
+
+            var volume = m_rows[ordinal].Region.Volume;
+            var id = ((string)m_rows[ordinal].Placement.Id);
+
+            if (!hasFirst) {
+                firstVolume = volume;
+                firstOrdinal = ordinal;
+                firstId = id;
+                hasFirst = true;
+            } else {
+                many ??= [(firstVolume, firstOrdinal, firstId)];
+                many.Add(item: (volume, ordinal, id));
             }
         }
+        if (!hasFirst) {
+            return [];
+        }
+        if (many is null) {
+            return [firstId];
+        }
 
-        places.Sort(comparison: static (left, right) => ((left.Volume != right.Volume) ? left.Volume.CompareTo(value: right.Volume) : left.Ordinal.CompareTo(value: right.Ordinal)));
+        many.Sort(comparison: static (left, right) => ((left.Volume != right.Volume) ? left.Volume.CompareTo(value: right.Volume) : left.Ordinal.CompareTo(value: right.Ordinal)));
 
-        return [.. places.Select(selector: static place => place.Id)];
+        var result = new string[many.Count];
+
+        for (var index = 0; (index < many.Count); index++) {
+            result[index] = many[index].Id;
+        }
+        return result;
     }
 }

@@ -113,8 +113,8 @@ public sealed partial class WorldPopulation {
     public bool RigidPlacementsQuiescent(IReadOnlyList<int> placementOrdinals) {
         ArgumentNullException.ThrowIfNull(argument: placementOrdinals);
 
-        foreach (var ordinal in placementOrdinals) {
-            var index = BodyForPlacementOrdinal(ordinal: ordinal);
+        for (var position = 0; (position < placementOrdinals.Count); position++) {
+            var index = BodyForPlacementOrdinal(ordinal: placementOrdinals[position]);
 
             if ((index >= 0) && !RigidBodyQuiescent(index: index)) {
                 return false;

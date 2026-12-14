@@ -24,7 +24,7 @@ public sealed partial class WorldInputRuntime {
     public const int MaxOwners = ushort.MaxValue;
 
     private static int ComparePrincipal(Principal a, Principal b) {
-        var order = a.Kind.CompareTo(target: b.Kind);
+        var order = ((int)a.Kind).CompareTo(value: ((int)b.Kind));
 
         if (order != 0) { return order; }
         order = a.Index.CompareTo(value: b.Index);
