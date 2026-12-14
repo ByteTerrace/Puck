@@ -34,7 +34,9 @@ internal sealed partial class PlayerCommandModule {
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: commandName,
-            description: $"Holds logical action {logical} in the currently routed world while its source is active. Bindings compile this handle from the authored name.",
+            bindingOnly: true,
+            description: "Holds the logical action in the currently routed world while its source is active.",
+            routing: CommandRouting.Simulation,
             valueKind: CommandValueKind.Axis1D,
             handler: context => {
                 if (context.Origin != CommandOrigin.Binding) {

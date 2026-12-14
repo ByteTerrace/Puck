@@ -610,7 +610,7 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
         }
 
         foreach (var command in ChannelVerbs()) {
-            yield return Route(command: command with { BindingOnly = true });
+            yield return command;
         }
 
         foreach (var command in ModeVerbs()) {

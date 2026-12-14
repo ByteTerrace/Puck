@@ -34,7 +34,7 @@ public sealed record CommandDefinition {
         string Name,
         string Description,
         CommandValueKind ValueKind,
-        Command TextCommand,
+        Command? TextCommand,
         CommandBindability Bindability,
         Func<CommandContext, CommandResult> Handler,
         string Map = CommandMaps.Global
@@ -76,7 +76,7 @@ public sealed record CommandDefinition {
     public CommandForms? Forms { get; init; }
     /// <summary>Gets whether only compiled bindings may dispatch this internal destination. Text commands,
     /// help and author-facing vocabulary do not expose it.</summary>
-    public bool BindingOnly { get; init; }
+    public bool BindingOnly => (TextCommand is null);
     /// <summary>Gets who the command answers. Every factory requires it, and the registry refuses a registration whose
     /// audience is <see cref="CommandAudience.Unspecified"/>; at dispatch it refuses every principal the audience does
     /// not admit (<see cref="CommandAudienceExtensions.Admits"/>) before the handler runs.</summary>
@@ -112,8 +112,8 @@ public sealed record CommandDefinition {
     );
     /// <summary>Gets the unique name used to identify and dispatch the command.</summary>
     public string Name { get; internal init; }
-    /// <summary>Gets the <see cref="Command"/> used to parse the command from a text line.</summary>
-    public Command TextCommand { get; internal init; }
+    /// <summary>Gets the <see cref="Command"/> used to parse text, or null for a binding-only destination.</summary>
+    public Command? TextCommand { get; internal init; }
     /// <summary>Gets the shape of the value the command carries.</summary>
     public CommandValueKind ValueKind { get; init; }
 
@@ -148,7 +148,8 @@ public sealed record CommandDefinition {
     /// <param name="held">Whether the verb is HELD (see <see cref="Held"/>): a plain-bound entry delivers both edges.</param>
     /// <param name="forms">The verb's declared argument forms, which the description must contain (see <see cref="Forms"/>),
     /// or <see langword="null"/> for a verb that takes no argument.</param>
-    /// <returns>A new <see cref="CommandDefinition"/> backed by a bare-verb text command.</returns>
+    /// <param name="bindingOnly">Whether to register only a binding destination, without a text parser or help entry.</param>
+    /// <returns>A new <see cref="CommandDefinition"/>.</returns>
     public static CommandDefinition Verb(
         string name,
         string description,
@@ -161,7 +162,8 @@ public sealed record CommandDefinition {
         CommandRouting routing = CommandRouting.Immediate,
         CommandInputScope inputScope = CommandInputScope.Focused,
         bool held = false,
-        CommandForms? forms = null
+        CommandForms? forms = null,
+        bool bindingOnly = false
     ) {
         // A composition-root mistake refuses HERE, naming the parameter that was wrong. A null handler used to
         // construct and register happily and then surface as `[boom: handler threw NullReferenceException]` on the
@@ -176,10 +178,7 @@ public sealed record CommandDefinition {
             Name: name,
             Description: description,
             ValueKind: valueKind,
-            TextCommand: new Command(
-                description: description,
-                name: name
-            ),
+            TextCommand: (bindingOnly ? null : new Command(description: description, name: name)),
             Bindability: bindability,
             Handler: handler,
             Map: map

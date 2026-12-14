@@ -24,14 +24,13 @@ namespace Puck.Commands;
 /// rejection count, and the re-entrancy depth are plain fields read and written on that one thread.</para>
 /// </remarks>
 public sealed partial class CommandRegistry {
-    private readonly Dictionary<string, CommandDefinition> m_byName = new(comparer: StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Command, CommandDefinition> m_byTextCommand = [];
     private readonly RootCommand m_root = new(description: "Puck commands.");
     private readonly Dictionary<string, int> m_mapIndexByName = new(comparer: StringComparer.OrdinalIgnoreCase);
     // Interned command identity: a stable ushort id per command, assigned by ordinal-sorting the canonical
     // names so the id↔name mapping is identical on every machine. This is the command's deterministic,
     // hashable, wire-compact identity in a CommandSnapshot — strings stay on the text/config side.
-    private readonly Dictionary<string, ushort> m_idByName = new(comparer: StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ushort> m_idByName;
     // The Digital impulse most wire-native verbs carry, hoisted so those contexts do not recompute it.
     private static readonly CommandValue DigitalImpulse = CommandValue.Digital(active: true);
     // The one parser configuration BOTH full-parse sites use. System.CommandLine enables RESPONSE FILES by default, so
@@ -69,9 +68,9 @@ public sealed partial class CommandRegistry {
     private static readonly CommandForms WireErrorsForms = CommandForms.Of(verb: WireErrorsCommandName, "[reset]");
     private static readonly CommandForms HelpForms = CommandForms.Of(verb: HelpCommandName, "[--full|--names] [<prefix>]");
 
-    // The span-keyed alternate view over m_byName, so RoutesToSimulation classifies a line's verb token without
+    // The span-keyed alternate view over m_idByName, so RoutesToSimulation classifies a line's verb token without
     // materializing it. Built once at construction, after registration completes.
-    private readonly Dictionary<string, CommandDefinition>.AlternateLookup<ReadOnlySpan<char>> m_byNameAlt;
+    private readonly Dictionary<string, ushort>.AlternateLookup<ReadOnlySpan<char>> m_idByNameAlt;
     private readonly CommandDefinition[] m_definitionById;
     private readonly int[] m_mapIndexById;
     private readonly ImmutableArray<string> m_mapNames;
@@ -80,11 +79,9 @@ public sealed partial class CommandRegistry {
     // array behind IReadOnlyList — the affordance manifest is a fact about the registry, and a caller that can cast
     // the interface back to its backing array can rewrite it.
     private readonly ImmutableArray<CommandMetadata> m_metadata;
-    private readonly CommandMetadata[] m_metadataById;
-    private readonly string[] m_nameById;
     private readonly ICommandObserver[] m_observers;
     // The wire-native dispatch table (see Submit): every command built via CommandDefinition.WithWireArgs, keyed
-    // case-INSENSITIVELY by its name and each alias, matching m_byName/m_idByName and the binding vocabulary. Command
+    // case-INSENSITIVELY by its name and each alias, matching m_idByName and the binding vocabulary. Command
     // identity is one thing on every surface: a binding row naming `Player.Move`, the interned id it resolves to, and
     // the line the router builds from that spelling must all reach the same handler. System.CommandLine matches
     // case-sensitively, so the full-parse fallback substitutes the canonical name (CanonicalizeVerb) rather than this
@@ -142,7 +139,7 @@ public sealed partial class CommandRegistry {
         // Ctor-scoped — the registry is immutable once built, so nothing after construction can introduce a new
         // collision.
         var claimedBy = new Dictionary<string, string>(comparer: StringComparer.OrdinalIgnoreCase);
-        var commandCount = 0;
+        var commands = new List<CommandDefinition>();
 
         // The registry's own three verbs go through EXACTLY the registration a module's definition goes through, and
         // they go first. Registering them at all is what makes Definitions the whole dispatchable catalogue and lets
@@ -172,32 +169,20 @@ public sealed partial class CommandRegistry {
         // their command's id. The registry's own built-ins are interned beside a module's commands: they are
         // dispatched, so they are named, described and resolvable exactly like everything else this registry answers
         // for. Being unbindable is what keeps them off a binding page, not being absent from the catalogue.
-        m_nameById = m_byName.Values
-            .Select(selector: static definition => definition.Name)
-            .Distinct(comparer: StringComparer.OrdinalIgnoreCase)
-            .OrderBy(
-            keySelector: static name => name,
-            comparer: StringComparer.Ordinal
-        )
-            .ToArray();
-
-        for (var id = 0; (id < m_nameById.Length); id++) {
-            m_idByName[m_nameById[id]] = ((ushort)id);
-        }
-
-        foreach (var (name, definition) in m_byName) {
-            m_idByName[name] = m_idByName[definition.Name];
-        }
-
-        m_definitionById = new CommandDefinition[m_nameById.Length];
-        m_mapIndexById = new int[m_nameById.Length];
-        m_metadataById = new CommandMetadata[m_nameById.Length];
+        m_definitionById = [.. commands];
+        Array.Sort(array: m_definitionById, comparison: static (left, right) => StringComparer.Ordinal.Compare(left.Name, right.Name));
+        m_idByName = new Dictionary<string, ushort>(capacity: claimedBy.Count, comparer: StringComparer.OrdinalIgnoreCase);
+        m_mapIndexById = new int[m_definitionById.Length];
         var mapNames = new List<string> { CommandMaps.Global };
 
         m_mapIndexByName[CommandMaps.Global] = 0;
 
-        for (var id = 0; (id < m_nameById.Length); id++) {
-            var definition = m_byName[m_nameById[id]];
+        for (var id = 0; (id < m_definitionById.Length); id++) {
+            var definition = m_definitionById[id];
+            m_idByName.Add(key: definition.Name, value: (ushort)id);
+            foreach (var alias in definition.Aliases) {
+                m_idByName.Add(key: alias, value: (ushort)id);
+            }
 
             if (!m_mapIndexByName.TryGetValue(
                 key: definition.Map,
@@ -211,9 +196,7 @@ public sealed partial class CommandRegistry {
                 mapNames.Add(item: definition.Map);
             }
 
-            m_definitionById[id] = definition;
             m_mapIndexById[id] = mapIndex;
-            m_metadataById[id] = definition.Metadata;
         }
 
         m_mapNames = [.. mapNames];
@@ -222,11 +205,10 @@ public sealed partial class CommandRegistry {
         // The wire-native table: every name/alias whose definition carries a WireArgs handler. Immediate commands
         // dispatch through it now; Simulation commands use the same tokenization before injection and again when the
         // tick applies, avoiding two System.CommandLine object graphs while preserving the original line as payload.
-        // Case-INSENSITIVE, exactly like m_byName and m_idByName, so one identity rule governs every surface a
-        // command name reaches. m_byName's keys carry each name and alias verbatim.
         var wirePath = new Dictionary<string, CommandDefinition>(comparer: StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (name, definition) in m_byName) {
+        foreach (var (name, id) in m_idByName) {
+            var definition = m_definitionById[id];
             if (definition.WireArgsHandler is not null) {
                 wirePath[name] = definition;
             }
@@ -234,23 +216,19 @@ public sealed partial class CommandRegistry {
 
         m_wirePath = wirePath.ToFrozenDictionary(comparer: StringComparer.OrdinalIgnoreCase);
         m_wirePathAlt = m_wirePath.GetAlternateLookup<ReadOnlySpan<char>>();
-        m_byNameAlt = m_byName.GetAlternateLookup<ReadOnlySpan<char>>();
-        m_runner = m_byName[RunCommandName];
-        m_metadata = [.. m_byTextCommand.Values.Where(predicate: static definition => !definition.BindingOnly)
-            .Select(selector: static definition => definition.Metadata)
-            .OrderBy(
-                keySelector: static metadata => metadata.Name,
-                comparer: StringComparer.Ordinal
-            )];
+        m_idByNameAlt = m_idByName.GetAlternateLookup<ReadOnlySpan<char>>();
+        m_runner = m_definitionById[m_idByName[RunCommandName]];
+        m_metadata = [.. m_definitionById.Where(predicate: static definition => !definition.BindingOnly)
+            .Select(selector: static definition => definition.Metadata)];
 
         // The one registration body, so the registry's own verbs cannot be registered on a slightly different set of
         // rules than a module's.
         void Register(CommandDefinition definition, string owner) {
-            if (commandCount == MaxCommandCount) {
+            if (commands.Count == MaxCommandCount) {
                 throw new InvalidOperationException(message: $"A command registry supports at most {MaxCommandCount} distinct commands because snapshot command ids are 16-bit.");
             }
 
-            commandCount++;
+            commands.Add(item: definition);
 
             // The loud-completeness gate for the bindability axis: a registration that declared nothing would
             // otherwise land on whichever member sits at 0, silently deciding whether an authority verb is
@@ -278,39 +256,40 @@ public sealed partial class CommandRegistry {
                 throw new InvalidOperationException(message: $"Command '{definition.Name}' (registered by {owner}) declares an empty command map.");
             }
 
-            // A command has ONE name, and these are the two halves of it: Name is what the interned id, the
-            // binding vocabulary and the wire table resolve, while TextCommand.Name is what the parser matches.
-            // Split them and the command registers, answers TryGetId for one spelling, and dispatches only for the
-            // other — which the registry then reports as unknown. Closing CommandDefinition's identity setters
-            // puts that out of a consumer's reach, so this is the guard for THIS assembly: the two factories are
-            // the only builders today, and an internal `with` that set one half would otherwise be a silent
-            // half-registered command rather than a composition-root refusal. Ordinally, because CanonicalizeVerb
-            // rewrites a line's verb to Name before the parser, which matches VERBATIM.
-            if (!string.Equals(
-                a: definition.Name,
-                b: definition.TextCommand.Name,
-                comparisonType: StringComparison.Ordinal
-            )) {
-                throw new InvalidOperationException(message: $"Command '{definition.Name}' (registered by {owner}) carries a text command named '{definition.TextCommand.Name}'. A command's dispatch identity and its text identity are one name; build definitions through CommandDefinition.Verb or CommandDefinition.WithWireArgs and do not rename the text command afterwards.");
-            }
+            if (definition.TextCommand is { } textCommand) {
+                // A command has ONE name, and these are the two halves of it: Name is what the interned id, the
+                // binding vocabulary and the wire table resolve, while TextCommand.Name is what the parser matches.
+                // Split them and the command registers, answers TryGetId for one spelling, and dispatches only for the
+                // other — which the registry then reports as unknown. Closing CommandDefinition's identity setters
+                // puts that out of a consumer's reach, so this is the guard for THIS assembly: the two factories are
+                // the only builders today, and an internal `with` that set one half would otherwise be a silent
+                // half-registered command rather than a composition-root refusal. Ordinally, because CanonicalizeVerb
+                // rewrites a line's verb to Name before the parser, which matches VERBATIM.
+                if (!string.Equals(
+                    a: definition.Name,
+                    b: textCommand.Name,
+                    comparisonType: StringComparison.Ordinal
+                )) {
+                    throw new InvalidOperationException(message: $"Command '{definition.Name}' (registered by {owner}) carries a text command named '{textCommand.Name}'. A command's dispatch identity and its text identity are one name; build definitions through CommandDefinition.Verb or CommandDefinition.WithWireArgs and do not rename the text command afterwards.");
+                }
 
-            // A definition owns a System.CommandLine object graph, and registering it MUTATES that graph (a root
-            // parent, and one alias per declared alias). Handing the same cached instance to two registries would
-            // therefore let the second registry's construction rewrite the first one's live parser state — a
-            // cross-registry coupling nothing at the call site can see. Refuse it by name; a module that must serve
-            // two registries yields a fresh definition per call.
-            if (definition.TextCommand.Parents.Any()) {
-                throw new InvalidOperationException(message: $"Command '{definition.Name}' (registered by {owner}) is already registered in another command registry. A module must yield a fresh CommandDefinition per registry; a definition's text command carries per-registry parser state.");
-            }
+                // A definition owns a System.CommandLine object graph, and registering it MUTATES that graph (a root
+                // parent, and one alias per declared alias). Handing the same cached instance to two registries would
+                // therefore let the second registry's construction rewrite the first one's live parser state — a
+                // cross-registry coupling nothing at the call site can see. Refuse it by name; a module that must serve
+                // two registries yields a fresh definition per call.
+                if (textCommand.Parents.Any()) {
+                    throw new InvalidOperationException(message: $"Command '{definition.Name}' (registered by {owner}) is already registered in another command registry. A module must yield a fresh CommandDefinition per registry; a definition's text command carries per-registry parser state.");
+                }
 
-            if (!definition.BindingOnly) { m_root.Subcommands.Add(item: definition.TextCommand); }
-            m_byTextCommand[definition.TextCommand] = definition;
+                m_root.Subcommands.Add(item: textCommand);
+                m_byTextCommand[textCommand] = definition;
+            }
             ClaimName(
                 name: definition.Name,
                 owner: owner,
                 claimedBy: claimedBy
             );
-            m_byName[definition.Name] = definition;
 
             foreach (var alias in definition.Aliases) {
                 // Refused here rather than three frames down: an unchecked null reached the claim ledger's
@@ -325,10 +304,14 @@ public sealed partial class CommandRegistry {
                     name: alias,
                     owner: owner
                 );
-                m_byName[alias] = definition;
-                definition.TextCommand.Aliases.Add(item: alias);
+                definition.TextCommand?.Aliases.Add(item: alias);
             }
         }
+    }
+
+    private bool TryRegistered(ReadOnlySpan<char> key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CommandDefinition? value) {
+        value = (m_idByNameAlt.TryGetValue(key: key, value: out var id) ? m_definitionById[id] : null);
+        return (value is not null);
     }
 
     internal CommandModality CreateModality(ReadOnlySpan<string> activeMaps) {
@@ -339,12 +322,12 @@ public sealed partial class CommandRegistry {
     }
     /// <summary>Determines whether an interned command belongs to the host's focus-exempt control plane.</summary>
     internal bool IsFocusExemptCommand(ushort commandId) =>
-        ((commandId < m_metadataById.Length) &&
-        (m_metadataById[commandId].InputScope == CommandInputScope.FocusExempt));
+        ((commandId < m_definitionById.Length) &&
+        (m_definitionById[commandId].InputScope == CommandInputScope.FocusExempt));
     /// <summary>Determines whether an interned command is a HELD verb (see <see cref="CommandMetadata.Held"/>).</summary>
     internal bool IsHeldCommand(ushort commandId) =>
-        ((commandId < m_metadataById.Length) &&
-        m_metadataById[commandId].Held);
+        ((commandId < m_definitionById.Length) &&
+        m_definitionById[commandId].Held);
     internal bool IsMapActive(CommandModality modality, string map) {
         return (
             m_mapIndexByName.TryGetValue(
@@ -445,7 +428,7 @@ public sealed partial class CommandRegistry {
         // The range check on THIS branch is unreachable from any public path and is deliberately kept: an injected
         // entry's id is interned from this very registry (CommandInjectionSink resolves it through TryGetId), and a
         // snapshot built for another registry is refused whole before the loop starts, so the two ways an id could
-        // exceed m_nameById are both already closed. Nothing here decides whether the entry's barrier is released
+        // exceed m_definitionById are both already closed. Nothing here decides whether the entry's barrier is released
         // either — ApplySnapshot's per-entry finally owns that — so skipping the dispatch is the whole of what this
         // guard does. It is therefore untested BY CONSTRUCTION: a test would have to forge an entry, which is exactly
         // what CommandEntry's internal construction prevents.
@@ -475,7 +458,7 @@ public sealed partial class CommandRegistry {
 
         if (
             !entry.Dispatch ||
-            (((int)entry.CommandId) >= m_nameById.Length)
+            (((int)entry.CommandId) >= m_definitionById.Length)
         ) {
             return;
         }
@@ -743,10 +726,10 @@ public sealed partial class CommandRegistry {
     }
     // The canonical spelling a verb token must be rewritten to before the parser sees it, or null when it needs no
     // rewrite (it already matches verbatim, or names nothing this registry knows and will be refused anyway). The
-    // registry's own built-ins need no special case here: they are ordinary registrations in m_byName, so
+    // registry's own built-ins need no special case here: they are ordinary registrations in m_idByName, so
     // `WIRE.ERRORS` resolves through the same lookup `Player.Move` does.
     private string? CanonicalNameFor(ReadOnlySpan<char> verb) {
-        if (m_byNameAlt.TryGetValue(
+        if (TryRegistered(
             key: verb,
             value: out var definition
         )) {
@@ -762,7 +745,7 @@ public sealed partial class CommandRegistry {
         return null;
     }
     // Rewrites a line's leading verb to the canonical spelling of the command it names, when the two differ. Command
-    // identity is case-INSENSITIVE everywhere in Puck — m_byName, the interned ids, the binding vocabulary, the wire
+    // identity is case-INSENSITIVE everywhere in Puck — m_idByName, the interned ids, the binding vocabulary, the wire
     // table — but System.CommandLine matches command names and aliases case-SENSITIVELY, so without this a line whose
     // verb passed every vocabulary check ('Player.Move' authored in a binding row) would reach the parser and miss.
     // Allocates only on the cold path, and only when the spelling actually differs.
@@ -1168,7 +1151,7 @@ public sealed partial class CommandRegistry {
     // on, or in a registry with no sink, so it dispatches inline rather than queueing behind a sink whose principal is
     // not its caller's.
     private CommandResult SubmitCore(string line, TextCommandSession? session, Principal principal, int slot, Func<CommandMetadata, bool>? authorize, bool queue) {
-        if (m_byNameAlt.TryGetValue(key: LeadingVerb(line: line), value: out var destination) && destination.BindingOnly) {
+        if (TryRegistered(key: LeadingVerb(line: line), value: out var destination) && destination.BindingOnly) {
             return UnknownCommand(verb: LeadingVerb(line: line));
         }
         // A blank line is REFUSED rather than quietly answering None. wire.errors is advertised as the one number that
@@ -1254,7 +1237,7 @@ public sealed partial class CommandRegistry {
         if (
             queue &&
             !verb.IsEmpty &&
-            m_byNameAlt.TryGetValue(
+            TryRegistered(
             key: verb,
             value: out var routed
         ) &&
@@ -1647,7 +1630,7 @@ public sealed partial class CommandRegistry {
     /// matches.</returns>
     public string BuildHelpText(Func<CommandMetadata, bool>? include = null, string? prefix = null, bool namesOnly = false, int slot = 0, bool synopsis = false, Principal? caller = null) {
         var asking = (caller ?? Principal.Console);
-        var registered = m_root.Subcommands.Where(predicate: command => !m_byTextCommand[command].BindingOnly)
+        var registered = m_root.Subcommands
             .Select(selector: command => (Metadata: m_byTextCommand[command].Metadata, Description: (command.Description ?? string.Empty), Details: m_byTextCommand[command].HelpDetails));
         var authored = AuthoredCommandsFor(slot: slot).Commands.Select(selector: static command => (Metadata: AuthoredMetadata(name: command.Name), command.Description, Details: ((Func<int, Principal, string>?)null)));
 
@@ -1862,7 +1845,7 @@ public sealed partial class CommandRegistry {
             key: name,
             value: out var id
         ) && !m_definitionById[id].BindingOnly) {
-            metadata = m_metadataById[id];
+            metadata = m_definitionById[id].Metadata;
 
             return true;
         }
@@ -1887,7 +1870,7 @@ public sealed partial class CommandRegistry {
     internal CommandModality DefaultModality { get; }
 
     /// <summary>The number of distinct commands; each has an interned id in <c>[0, <see cref="CommandCount"/>)</c>.</summary>
-    public int CommandCount => m_nameById.Length;
+    public int CommandCount => m_definitionById.Length;
     /// <summary>Gets the distinct registered commands' declared facts, ordinal-sorted by name — the affordance manifest
     /// source a listing verb (e.g. <c>world.affordances</c>) emits as data. This is the WHOLE dispatchable catalogue,
     /// the registry's own <c>help</c>/<c>wire.ack</c>/<c>wire.errors</c> included; they carry

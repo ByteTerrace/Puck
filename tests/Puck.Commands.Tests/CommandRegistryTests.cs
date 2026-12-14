@@ -58,11 +58,11 @@ public sealed class CommandRegistryTests {
 
     private sealed class BindingOnlyModule(List<(CommandPhase Phase, CommandValue Value)> seen) : ICommandModule {
         public IEnumerable<CommandDefinition> GetCommands() {
-            yield return CommandDefinition.Verb(audience: CommandAudience.Anyone, name: "binding.probe", description: "Internal compiled destination.", valueKind: CommandValueKind.Digital,
+            yield return CommandDefinition.Verb(audience: CommandAudience.Anyone, name: "binding.probe", bindingOnly: true, description: "Internal compiled destination.", valueKind: CommandValueKind.Digital,
                 bindability: CommandBindability.Bindable, handler: context => {
                     seen.Add(item: (context.Phase, context.Value));
                     return CommandResult.None;
-                }) with { BindingOnly = true };
+                });
         }
     }
 

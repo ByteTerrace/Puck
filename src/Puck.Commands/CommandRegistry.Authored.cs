@@ -59,7 +59,7 @@ public sealed partial class CommandRegistry {
         set.CheckAgainst(
             errors: errors,
             refuseUnknown: true,
-            registered: name => (m_byName.TryGetValue(key: name, value: out var definition)
+            registered: name => (TryRegistered(key: name, value: out var definition)
                 ? (definition.BindingOnly ? null : definition.Metadata)
                 : m_verbCatalog?.Invoke(arg: name))
         );
@@ -117,11 +117,11 @@ public sealed partial class CommandRegistry {
     }
     // The name an interned id stands for, registered or authored, or null for an id this registry never issued.
     private string? NameForId(ushort id) {
-        if (id < m_nameById.Length) {
-            return m_nameById[id];
+        if (id < m_definitionById.Length) {
+            return m_definitionById[id].Name;
         }
 
-        var authored = (id - m_nameById.Length);
+        var authored = (id - m_definitionById.Length);
 
         return ((authored < m_authoredNameById.Count)
             ? m_authoredNameById[authored]
@@ -129,7 +129,7 @@ public sealed partial class CommandRegistry {
     }
     // Whether a line injected under an authored command's own id still names that command; a registered id leaves the
     // check to the definition comparison beside it.
-    private bool LineNamesAuthoredId(ushort id, string line) => ((id < m_nameById.Length) || string.Equals(
+    private bool LineNamesAuthoredId(ushort id, string line) => ((id < m_definitionById.Length) || string.Equals(
         a: NameForId(id: id),
         b: LeadingVerb(line: line).ToString(),
         comparisonType: StringComparison.OrdinalIgnoreCase
@@ -146,7 +146,7 @@ public sealed partial class CommandRegistry {
             return true;
         }
 
-        var next = (m_nameById.Length + m_authoredNameById.Count);
+        var next = (m_definitionById.Length + m_authoredNameById.Count);
 
         if (next >= MaxCommandCount) {
             throw new InvalidOperationException(message: $"A command registry supports at most {MaxCommandCount} distinct commands because snapshot command ids are 16-bit; authored command '{command.Name}' would exceed it.");
@@ -266,7 +266,7 @@ public sealed partial class CommandRegistry {
     // Resolves a verb token to the definition that dispatches it and the facts it declares: a registered verb or
     // alias first, then an authored command, which `run` dispatches under the command's own metadata.
     private bool TryResolveVerb(ReadOnlySpan<char> verb, int slot, out CommandDefinition? definition, out CommandMetadata metadata) {
-        if (m_byNameAlt.TryGetValue(
+        if (TryRegistered(
             key: verb,
             value: out definition
         )) {
