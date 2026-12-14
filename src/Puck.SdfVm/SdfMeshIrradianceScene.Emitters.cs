@@ -65,7 +65,7 @@ public sealed partial class SdfMeshIrradianceScene {
 
     // The emitting patches of a scene's draws (SdfMeshEmitter) and their digest. A draw whose triangle materials name no
     // material `emits` admits costs one look at each distinct run of materials; only an emitting draw's triangles are read.
-    private static (SdfMeshEmitter[] Emitters, ulong Digest) GatherEmitters(ReadOnlySpan<Instance> instances, Func<int, bool> emits) {
+    private static (SdfMeshEmitter[] Emitters, ulong Digest) GatherEmitters(InstanceRows instances, Func<int, bool> emits) {
         var runs = new Dictionary<(SdfMesh Mesh, int Level, int Base), bool>();
         var cells = new Dictionary<(int Material, int X, int Y, int Z), (float Area, Vector3 Centroid, Vector3 Normal)>();
         var emitters = new List<SdfMeshEmitter>();

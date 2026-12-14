@@ -64,7 +64,7 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
             if (WorldColliderSet.TryGetSharedStaticField(definition: definition, field: out var cached)) {
                 geometry = cached;
             } else {
-                colliders = WorldColliderSet.Build(definition: definition, previous: previous?.m_colliders, previousDefinition: previous?.Definition);
+                colliders = WorldColliderSet.BuildStatic(definition: definition, previous: previous?.m_colliders, previousDefinition: previous?.Definition);
                 geometry = colliders.StaticField;
             }
         } else if (WorldSolidField.TryBuild(built: out var solids, definition: definition, reason: out _)) {

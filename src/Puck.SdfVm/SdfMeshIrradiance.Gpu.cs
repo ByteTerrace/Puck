@@ -229,15 +229,15 @@ public sealed partial class SdfMeshIrradiance {
         }
         return traces;
     }
-    // The relight's lighting rows, exactly sized: the array `rows` holds is rewritten and returned when it already has
-    // the length, so batches under one lighting share one array. A null `rows` always allocates; a caller that keeps the
-    // returned array owns it and passes it back.
-    private static Vector4[] LightingRows(Lighting lighting, in Snapshot snapshot, bool feedback, Vector4[]? rows = null) {
+    // The batch keeps the backing array and passes its active rows to the job.
+    private static ReadOnlyMemory<Vector4> LightingRows(Lighting lighting, in Snapshot snapshot, bool feedback, ref Vector4[]? rows) {
         var length = SdfMeshProbeRelight.HeaderRows + (lighting.Materials.Length + 1) * SdfMeshProbeRelight.MaterialRows +
             (lighting.Lights.Length + lighting.Points.Length) * SdfMeshProbeRelight.LightRows + lighting.Emitters.Length * SdfMeshProbeRelight.EmitterRows;
 
-        if (rows is null || (rows.Length != length)) { rows = new Vector4[length]; }
-        else { Array.Clear(rows); }
+        // A relight owns its rows until the device answers. Keep capacity across changes
+        // in emitter count, passing only the active prefix to the upload.
+        if (rows is null || rows.Length < length) { rows = new Vector4[length]; }
+        else { Array.Clear(rows, 0, length); }
         rows[0] = new(lighting.Materials.Length + 1, lighting.Lights.Length, lighting.Points.Length, snapshot.Layout.Reach);
         rows[1] = new(lighting.Direct ? 1 : 0, lighting.Emission ? 1 : 0, feedback ? 1 : 0, lighting.Sky ? 1 : 0);
         rows[2] = new(lighting.Gains.Lights, lighting.Gains.Emission, lighting.Gains.Feedback, lighting.Gains.Sky);
@@ -278,7 +278,7 @@ public sealed partial class SdfMeshIrradiance {
             rows[cursor++] = new(emitter.Patch.Normal, emitter.Patch.Area);
             rows[cursor++] = new(emitter.Radiance, 0);
         }
-        return rows;
+        return rows.AsMemory(0, length);
     }
 
     // The predicted rays one relight job carries at most before the relight's timestamps have measured its rate
@@ -313,7 +313,7 @@ public sealed partial class SdfMeshIrradiance {
         var (candidates, first, count, probes) = (batch.Candidates!, batch.First, batch.Count, batch.Results);
         ref readonly var snapshot = ref batch.Snapshot;
         ref readonly var hold = ref batch.Hold;
-        var lightingRows = (batch.LightingRows = LightingRows(lighting, in snapshot, feedback, rows: batch.LightingRows));
+        var lightingRows = LightingRows(lighting, in snapshot, feedback, rows: ref batch.LightingRows);
         var inputWords = (count * SdfMeshProbeRelight.InputWords);
         var origins = ArrayCapacity.EnsureScratch(ref batch.Origins, count);
         // Each in-flight batch owns its input until the device consumes it.

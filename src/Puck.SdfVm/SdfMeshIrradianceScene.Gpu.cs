@@ -6,8 +6,7 @@ using Puck.Abstractions.Gpu;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradianceScene {
-    // The draws the scene keeps, as many as it counts of its rented array.
-    private ReadOnlySpan<Instance> Draws => m_content.Instances.AsSpan(start: 0, length: m_content.InstanceCount);
+    private InstanceRows Draws => m_content.Instances;
 
     // Lighting variants share the same immutable draw list and therefore the same mesh placement requirements.
     internal object GpuPlacementIdentity => m_content;

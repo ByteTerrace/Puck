@@ -993,15 +993,50 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <returns>The analytic field.</returns>
     /// <param name="movingOnly">Builds only moving roots as composed fields for the global field provider.</param>
     /// <param name="previousDefinition">The document the previous set was compiled or carried over against.</param>
-    public static WorldColliderSet Build(WorldDefinition definition, WorldColliderSet? previous = null, bool movingOnly = false, WorldDefinition? previousDefinition = null) {
+    public static WorldColliderSet Build(WorldDefinition definition, WorldColliderSet? previous = null, bool movingOnly = false, WorldDefinition? previousDefinition = null) =>
+        CompileParts(definition, previous, previousDefinition, movingOnly ? Parts.Moving : Parts.All);
+
+    // Navigation borrows the static field only. It never refreshes a moving body or
+    // samples scatter, so it needs no attached rows, moving broad phase or sweep buffers.
+    internal static WorldColliderSet BuildStatic(WorldDefinition definition, WorldColliderSet? previous, WorldDefinition? previousDefinition) =>
+        CompileParts(definition, previous, previousDefinition, Parts.Static);
+
+    private enum Parts { All, Static, Moving }
+
+    // Compiled placements already own their arrays. Collect the runs in placement order
+    // and flatten once into the posed field, without growing a second large collider list.
+    private sealed class ColliderRuns {
+        private readonly List<FixedStaticCollider[]> m_runs = [];
+        public int Count { get; private set; }
+
+        public void AddRange(FixedStaticCollider[] collection) {
+            if (collection.Length == 0) { return; }
+            m_runs.Add(collection);
+            Count = checked(Count + collection.Length);
+        }
+
+        public FixedStaticCollider[] ToArray() {
+            if (Count == 0) { return []; }
+            var result = new FixedStaticCollider[Count];
+            var at = 0;
+            foreach (var run in m_runs) {
+                run.AsSpan().CopyTo(result.AsSpan(at));
+                at += run.Length;
+            }
+            return result;
+        }
+    }
+
+    private static WorldColliderSet CompileParts(WorldDefinition definition, WorldColliderSet? previous, WorldDefinition? previousDefinition, Parts parts) {
+        var movingOnly = parts == Parts.Moving;
         var collision = definition.Collision;
         var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
 
         var tuning = FixedWorldCollision.Compile(collision: collision);
-        var colliders = new List<FixedStaticCollider>();
+        var colliders = new ColliderRuns();
         var identities = new List<int>();
         var diagnosticColliders = new List<WorldDiagnosticCollider>();
-        var holdableColliders = new List<FixedStaticCollider>();
+        var holdableColliders = new ColliderRuns();
         var holdableGrantedByOverride = new List<bool>();
         var worldDefaultGrip = definition.Collision.DefaultHold;
         var attachedRows = new List<MovingSolidRow>();
@@ -1032,12 +1067,12 @@ public sealed partial class WorldColliderSet : IContactField {
             if (screen.Parent is { } parent) {
                 ranges.Add(item: new(null, parent, [screenCollider], [diagnostic], colliders.Count, (worldDefaultGrip ? holdableColliders.Count : -1)));
             }
-            colliders.Add(item: screenCollider);
+            colliders.AddRange([screenCollider]);
             identities.Add(item: StaticIdentity(ordinal: 0, row: screen.Index, screen: true));
             diagnosticColliders.Add(item: diagnostic);
             // A screen carries no grip facet — its collider always follows the world default, never an override.
             if (worldDefaultGrip) {
-                holdableColliders.Add(item: screenCollider);
+                holdableColliders.AddRange([screenCollider]);
                 holdableGrantedByOverride.Add(item: false);
             }
             boxes++;
@@ -1064,6 +1099,7 @@ public sealed partial class WorldColliderSet : IContactField {
             // every tick by RefreshAttached rather than compiled here once. Collected separately; never folded into the
             // static m_colliders array.
             if (WorldPlacementStamp.CollidesLive(creation: creation, placement: placement)) {
+                if (parts == Parts.Static) { continue; }
                 var firstMoving = attachedRows.Count;
                 if (placement.Attach is not null) {
                     attachedRows.Add(item: new MovingSolidRow(placement, creation, default, FixedQuaternion.Identity, null) { FrameScale = FixedQ4816.FromDouble(value: placement.Scale) });
@@ -1153,7 +1189,7 @@ public sealed partial class WorldColliderSet : IContactField {
         }
 
         var posedColliders = colliders.ToArray();
-        var posedHoldable = holdableColliders.ToArray();
+        var posedHoldable = holdableColliders.Count == colliders.Count ? posedColliders : holdableColliders.ToArray();
         var posedDiagnostics = diagnosticColliders.ToArray();
 
         foreach (var range in ranges) { range.Place(frames[range.Root], posedColliders, posedDiagnostics, posedHoldable); }
@@ -1198,7 +1234,7 @@ public sealed partial class WorldColliderSet : IContactField {
             }
         }
 
-        set.m_scatter = WorldScatterContact.Of(defaultGrip: worldDefaultGrip, definition: definition, materialBase: attachedRows.Count);
+        if (parts != Parts.Static) { set.m_scatter = WorldScatterContact.Of(defaultGrip: worldDefaultGrip, definition: definition, materialBase: attachedRows.Count); }
         if (!movingOnly) {
             CacheStaticField(definition: definition, set: set);
         }

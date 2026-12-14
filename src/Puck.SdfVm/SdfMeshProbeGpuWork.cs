@@ -241,7 +241,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // the coordinator may begin later calls, a later batch's relight among them, before it. The stage is the batch's from
     // this call until its publish step is recorded, and no other batch's relight is begun into it before that step is
     // submitted.
-    internal Call Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, Vector4[] lighting,
+    internal Call Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, ReadOnlyMemory<Vector4> lighting,
         int volumeWords, uint hitCapacity, ReadOnlyMemory<long> rays, int publication, int stage, OwnedBuffer<uint> rows, Answers answer) {
         ArgumentOutOfRangeException.ThrowIfNegative(stage);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(stage, Stages);
@@ -325,7 +325,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // origin's index the one word of its input. Its completion ends once every job answered and their words are copied,
     // or with the first job's failure or cancellation, every job's admission being the volume's publication
     // (`publication`, SdfMeshIrradiance.KeepsGpuCommit).
-    internal CameraSampleAnswer CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, Vector4[] lighting, int words, int publication, uint[] result) {
+    internal CameraSampleAnswer CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, ReadOnlyMemory<Vector4> lighting, int words, int publication, uint[] result) {
         var parts = new List<(int Start, int Count, Task<Memory<uint>> Answer)>();
 
         try {
@@ -801,7 +801,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 return Refused(reason: "allowance");
             }
             pending.Meshes = meshes;
-            if (pending.Lighting is not null && !pending.Selection && !pending.CameraSample && !HoldsFeedbackOf(query: pending)) {
+            if (!pending.Lighting.IsEmpty && !pending.Selection && !pending.CameraSample && !HoldsFeedbackOf(query: pending)) {
                 if (m_feedbackRefusedAt is { } refused && m_volume.Time.GetElapsedTime(refused) < SdfGpuWork.DeferralRetry) {
                     return Refused(reason: "feedback-refused");
                 }
@@ -912,7 +912,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (query.RecordSlots is not null) { RecordRead(query, in recording); return; }
         if (query.Step is not null) { RecordPublish(query: query, recording: in recording); return; }
         var slot = m_slots[recording.Slot];
-        var compute = query.Lighting is not null;
+        var compute = !query.Lighting.IsEmpty;
         var relight = compute && !query.Selection && !query.CameraSample;
         var kernel = KernelOf(query: query);
         var pipeline = m_tables.Pipeline(kernel);
@@ -940,7 +940,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var hits = recording.DeviceBuffer(part: "hits", bytes: bytes + 4 + partialBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Granule);
         var identities = recording.DeviceBuffer(part: "identities", bytes: 8, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var input = compute ? recording.HostBuffer(part: "input", bytes: (ulong)MemoryMarshal.AsBytes(query.Input.Span).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
-        var lighting = compute ? recording.HostBuffer(part: "lighting", bytes: (ulong)MemoryMarshal.AsBytes(query.Lighting.AsSpan()).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
+        var lighting = compute ? recording.HostBuffer(part: "lighting", bytes: (ulong)MemoryMarshal.AsBytes(query.Lighting.Span).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
         var work = compute ? recording.DeviceBuffer(part: "work", bytes: (ulong)(query.Origins.Length + 3) * 4, usage: GpuBufferUsage.Storage | GpuBufferUsage.Indirect, sizing: GpuBufferSizing.Fit) : null;
         recording.ReserveReadback(bytes: bytes + 4);
         var command = recording.CommandBuffer;
@@ -981,7 +981,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         Bind(SdfKernelInterfaces.ProbeHitsWritten, hits, 4, written: true);
         if (compute) {
             input!.Write<byte>(MemoryMarshal.AsBytes(query.Input.Span));
-            lighting!.Write<byte>(MemoryMarshal.AsBytes(query.Lighting.AsSpan()));
+            lighting!.Write<byte>(MemoryMarshal.AsBytes(query.Lighting.Span));
             Bind(SdfKernelInterfaces.ProbeInput, input, 4);
             Bind(SdfKernelInterfaces.ProbeLighting, lighting, 16);
             Bind(SdfWorldPackage.MeshIrradiance, m_feedback?.Buffer(0) ?? m_tables.DummyBuffer, 4);
@@ -1317,7 +1317,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (faults != 0) {
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(FormattableString.Invariant($"[sdf.mesh-gi] traversal faults={faults} {Describe(job: query)} gpu={((readback.GpuSeconds ?? 0.0) * 1000.0):0.0}ms"));
         }
-        if (query.Lighting is null) {
+        if (query.Lighting.IsEmpty) {
             m_volume.Counters.Add(SdfMeshIrradiance.GpuRays, query.Origins.Length * SdfMeshProbeDepth.HitCount);
             if (query.Top is not null) { m_volume.Counters.Add(SdfMeshIrradiance.GpuQueryRays, query.Origins.Length * SdfMeshProbeDepth.HitCount); }
         }
@@ -1525,7 +1525,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         _ => null,
     };
     private static JobKind KindOf(Job query) => query.CameraSample ? JobKind.CameraSample :
-        query.Selection ? JobKind.Select : (query.Lighting is not null) ? JobKind.Relight : JobKind.Trace;
+        query.Selection ? JobKind.Select : (!query.Lighting.IsEmpty) ? JobKind.Relight : JobKind.Trace;
     // The units a job's rate is measured in: a relight's or a camera sample's predicted rays (none for a relight of invalid
     // probes alone, which measures nothing), a selection's tests (SelectTestsOf), and a trace's origins.
     private static long UnitsOf(Job query) => KindOf(query) switch {
@@ -1539,14 +1539,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (query.RecordSlots is { } slots) { return FormattableString.Invariant($"read-records records={slots.Length} bytes={(slots.Length * ReadRecordWords + 1) * sizeof(uint)}"); }
         if (query.Step is { } step) { return FormattableString.Invariant($"publish generation={step.Generation} rows={step.Count} stage={step.Stage} units={query.Rays}"); }
         var kind = KindOf(query).ToString().ToLowerInvariant() + ((query.Top is null) ? string.Empty : "-rays");
-        var lights = (query.Lighting is not { Length: > 0 } rows) ? string.Empty :
+        var lights = (query.Lighting.Span is not { Length: > 0 } rows) ? string.Empty :
             query.Selection ? FormattableString.Invariant($" changes={rows[1].X} change-nodes={rows[1].Y} tests={query.Tests}") : FormattableString.Invariant($" lights={rows[0].Y} points={rows[0].Z}");
         return FormattableString.Invariant($"{kind} origins={query.Origins.Length} units={UnitsOf(query)} stage={(query.Batch?.Stage ?? -1)} hit-capacity={query.HitCapacity}{lights}{((KindOf(query) == JobKind.Relight) ? DescribeRelight(query) : string.Empty)}");
     }
     // What decides a relight's cost: the probes it shades and, for each, the shadowing point lights in range of its
     // origin, each of which a hit texel traces a ray toward (sdfProbeShade).
     private static string DescribeRelight(Job query) {
-        var rows = query.Lighting!;
+        var rows = query.Lighting.Span;
         var input = query.Input.Span;
         var origins = query.Origins.Span;
         var lightBase = SdfMeshProbeRelight.HeaderRows + ((int)rows[0].X * SdfMeshProbeRelight.MaterialRows);
@@ -1653,7 +1653,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         public readonly TaskCompletionSource<Memory<uint>> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IGpuBuffer? Meshes;
         public ReadOnlyMemory<uint> Input;
-        public Vector4[]? Lighting;
+        public ReadOnlyMemory<Vector4> Lighting;
         public int VolumeWords;
 
         public bool Selection;

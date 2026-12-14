@@ -252,6 +252,7 @@ public sealed partial class SdfMeshPathBake {
                 m_pool = null;
                 owner.m_readings.Free();
                 owner.m_frustums.Clear();
+                owner.m_spareWatches.Clear();
             }
         }
         // Throws when the demand watch's state is touched off the measure while a measure is posted (the invariant above).
@@ -380,6 +381,9 @@ public sealed partial class SdfMeshPathBake {
     private readonly Dictionary<SdfMeshDemand.FrustumMotion, CameraWatches> m_frustums = [];
     private SdfMeshDemand.FrustumBound[] m_frustumBounds = [];
     private readonly List<SdfMeshDemand.FrustumMotion> m_retiredFrustums = [];
+    // Replacing a view changes its motion identity but the same bake will watch another
+    // view. Retain at most the recent active set and clear every reference to a group.
+    private readonly Stack<CameraWatches> m_spareWatches = new();
     // The live entries a frustum watch's queue keeps when it drops its stale ones (MeasureDemands' Drain), reused.
     private readonly List<((Group Group, long Stamp) Element, double Priority)> m_frustumLive = [];
 
@@ -528,7 +532,14 @@ public sealed partial class SdfMeshPathBake {
         foreach (var (camera, queues) in m_frustums) {
             if (queues.Seen != stamp) { m_retiredFrustums.Add(camera); }
         }
-        foreach (var camera in m_retiredFrustums) { m_frustums.Remove(camera); }
+        var capacity = m_frustums.Count;
+        foreach (var camera in m_retiredFrustums) {
+            if (!m_frustums.Remove(camera, out var retired) || m_spareWatches.Count >= capacity) { continue; }
+            retired.Shift.Clear();
+            retired.Turn.Clear();
+            retired.Seen = 0;
+            m_spareWatches.Push(retired);
+        }
         m_retiredFrustums.Clear();
 
         void Drain(ref PriorityQueue<(Group Group, long Stamp), double> queue, double clock) {
@@ -722,7 +733,10 @@ public sealed partial class SdfMeshPathBake {
         for (var index = 0; index < bounds.Length; index++) {
             var (slack, reach) = bounds[index];
             if (!float.IsFinite(slack) || Demand.MotionOf(index) is not { } motion) { continue; }
-            if (!m_frustums.TryGetValue(motion, out var queues)) { m_frustums.Add(motion, queues = new()); }
+            if (!m_frustums.TryGetValue(motion, out var queues)) {
+                if (!m_spareWatches.TryPop(out queues)) { queues = new CameraWatches(); }
+                m_frustums.Add(motion, queues);
+            }
             var allowance = Math.Max(0d, slack * FrustumSlackShare);
             var entry = (group, group.Watch.Stamp);
             queues.Shift.Enqueue(entry, motion.Shift + allowance);

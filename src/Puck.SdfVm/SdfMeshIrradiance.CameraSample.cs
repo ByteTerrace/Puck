@@ -55,7 +55,7 @@ public sealed partial class SdfMeshIrradiance {
         (int View, ReferenceRevision Cut)[] views;
         Vector4[] origins;
         long[] rays;
-        Vector4[] lighting;
+        ReadOnlyMemory<Vector4> lighting;
         int words;
         uint[] result;
         long askedAt;
@@ -113,7 +113,7 @@ public sealed partial class SdfMeshIrradiance {
             views = [.. m_gpuCameraSampleViews];
             // Rewritten in place only here, with the one camera sample a volume runs at a time completed (above), so no job in
             // flight still reads the rows a new camera sample rewrites.
-            lighting = (m_gpuCameraSampleLightingRows = LightingRows(snapshot.Lighting, in snapshot, snapshot.Lighting.Feedback && snapshot.Layout.Bounce, rows: m_gpuCameraSampleLightingRows));
+            lighting = LightingRows(snapshot.Lighting, in snapshot, snapshot.Lighting.Feedback && snapshot.Layout.Bounce, rows: ref m_gpuCameraSampleLightingRows);
             gpu = client;
             words = m_volume.Length;
             origins = new Vector4[positions.Length];

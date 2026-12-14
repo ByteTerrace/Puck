@@ -76,20 +76,59 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     internal static bool SameGpuContent(SdfMeshIrradianceScene? first, SdfMeshIrradianceScene? second) =>
         ((first is not null) && (second is not null) && ReferenceEquals(objA: first.m_content, objB: second.m_content));
 
-    // The arrays a built scene keeps (its draws, the top level's entries and its nodes), rented and counted, each array
-    // possibly longer than its count. The one constructor fills them and nothing writes them after. Each scene sharing the
-    // content holds one claim on it, taken in its constructor and released by its last scene claim; the last release
-    // returns the arrays to the pool and leaves the content empty, so a reader that outlived every claim reads no scene
-    // rather than another renter's words. Every reader of a scene therefore holds a scene claim (Acquire), as its mesh
-    // claims already require.
+    // Instances contain mesh references and three transforms. Keep the rows in shared-pool
+    // pages below the LOH threshold. The content claim owns every page, including a partial
+    // last one. Indexing and iteration use the same stable draw order as the device prefix.
+    private sealed class InstanceRows(IAllocationObserver owner) {
+        private static readonly int PageShift = BitOperations.Log2((uint)(RentedArrays.MaxPooledBytes / Unsafe.SizeOf<Instance>()));
+        private static readonly int PageSize = 1 << PageShift;
+        private Instance[][] m_pages = [];
+        private int m_capacity;
+
+        public int Length { get; private set; }
+        public long Bytes { get; private set; }
+        public ref readonly Instance this[int index] => ref m_pages[index >> PageShift][index & (PageSize - 1)];
+
+        public void Reserve(int count) {
+            m_capacity = count;
+            m_pages = new Instance[count.CeilingDivide(divisor: PageSize)][];
+        }
+        public void Add(in Instance instance) {
+            var page = Length >> PageShift;
+            var at = Length & (PageSize - 1);
+            if (at == 0) {
+                m_pages[page] = RentedArrays.Rent<Instance>(minimumLength: Math.Min(PageSize, m_capacity - Length), owner: owner);
+                Bytes += (long)m_pages[page].Length * Unsafe.SizeOf<Instance>();
+            }
+            m_pages[page][at] = instance;
+            Length++;
+        }
+        public void Release() {
+            foreach (var page in m_pages) {
+                if (page is not null) { RentedArrays.Return(array: page, owner: owner); }
+            }
+            m_pages = [];
+            Length = 0;
+            Bytes = 0;
+        }
+        public Enumerator GetEnumerator() => new(this);
+        public struct Enumerator(InstanceRows rows) {
+            private int m_index = -1;
+            public readonly ref readonly Instance Current => ref rows[m_index];
+            public bool MoveNext() => ++m_index < rows.Length;
+        }
+    }
+
+    // Every scene sharing this content holds a claim on its draw pages and top-level
+    // placement data. Only the final release returns pages to the pool.
     private sealed class Content : TraceRows {
         private ClaimCount m_claims = new(claims: 1);
 
         public readonly MemoryAccount.Owner Memory = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
         // The entries' and nodes' native storage, charged to Memory and freed at the last release.
         public readonly RentedScope Native;
-        public Instance[] Instances = [];
-        public int InstanceCount;
+        public readonly InstanceRows Instances;
+        public int InstanceCount => Instances.Length;
         public OwnedBuffer<Entry>? EntryStorage;
         public int EntryCount;
         public OwnedBuffer<Node>? NodeStorage;
@@ -107,7 +146,10 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             return true;
         }
 
-        public Content() => Native = new RentedScope(owner: Memory);
+        public Content() {
+            Native = new RentedScope(owner: Memory);
+            Instances = new InstanceRows(Memory);
+        }
 
         public ReadOnlySpan<Entry> Entries => ((EntryStorage is { } storage) ? storage.GetSpan() : default);
         public ReadOnlySpan<Node> Nodes => ((NodeStorage is { } storage) ? storage.GetSpan() : default);
@@ -120,12 +162,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             if (!m_claims.Release()) { return; }
 
             Close();
-            var instances = Instances;
-
-            (Instances, EntryStorage, NodeStorage) = ([], null, null);
-            (InstanceCount, EntryCount, NodeCount) = (0, 0, 0);
-            RentedArrays.Return(array: instances, owner: Memory);
-            // The native rows first: what is left on the owner is the draws' managed array.
+            Instances.Release();
+            (EntryStorage, NodeStorage) = (null, null);
+            (EntryCount, NodeCount) = (0, 0);
             Native.Dispose();
             ReleaseStorage(Memory);
         }
@@ -197,7 +236,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         m_retained.Sum(static entry => entry.Value.HierarchyBytes);
 
     /// <summary>Gets the resident descriptors for placements and for rebuilding the hierarchy.</summary>
-    public long DescriptorBytes => m_content.Instances.LongLength * Unsafe.SizeOf<Instance>() + Materials.LongLength * sizeof(int) +
+    public long DescriptorBytes => m_content.Instances.Bytes + Materials.LongLength * sizeof(int) +
         m_geometries.Values.Sum(static geometry => geometry.DescriptorBytes) + m_retained.Sum(static entry => entry.Value.DescriptorBytes);
 
     internal struct Node {
@@ -368,8 +407,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 Geometry.Share(key: pending[index].Key, geometry: geometry);
             }
 
-            // The scene's draws go straight into the array it keeps, rented at the static draws' count.
-            content.Instances = RentedArrays.Rent<Instance>(minimumLength: statics, owner: content.Memory);
+            content.Instances.Reserve(statics);
 
             var materials = new HashSet<int>();
             for (var index = 0; (index < draws.Count); index++) {
@@ -381,7 +419,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 if (!geometries.TryGetValue(key: GeometryKey.Of(error: traceError, mesh: draw.Mesh), value: out var geometry)) { continue; }
 
                 if (Instance.TryCreate(draw: in draw, geometry: geometry, instance: out var instance)) {
-                    content.Instances[content.InstanceCount++] = instance;
+                    content.Instances.Add(in instance);
                     foreach (var offset in draw.Mesh.MaterialOffsets(geometry.Level)) {
                         materials.Add(draw.Material + (int)offset);
                     }
@@ -391,7 +429,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             materials.CopyTo(order);
 
             Array.Sort(array: order);
-            var (emitters, emitterDigest) = ((emits is null) ? (Array.Empty<SdfMeshEmitter>(), 0UL) : GatherEmitters(emits: emits, instances: content.Instances.AsSpan(start: 0, length: content.InstanceCount)));
+            var (emitters, emitterDigest) = ((emits is null) ? (Array.Empty<SdfMeshEmitter>(), 0UL) : GatherEmitters(emits: emits, instances: content.Instances));
 
             return new SdfMeshIrradianceScene(
                 content: content, workspace: workspace,
@@ -420,7 +458,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
     // Takes the content, whose draws Build filled, and fills its entries and nodes; Build releases it if this throws.
     private static (int Depth, int Medians, long Triangles) BuildTop(Content content, MemoryAccount.Owner workspace, ForkTarget fork) {
-        var instances = content.Instances.AsSpan(start: 0, length: content.InstanceCount);
+        var instances = content.Instances;
         var count = 0;
         var triangles = 0L;
         var depth = 0;
@@ -738,7 +776,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     // The top level's leaves: a braid subtree of a draw's geometry each, walked by the ray in the geometry's frame. A ray
     // carried through an affine transform keeps its parameter, so distances compare across draws.
     // `toward`: the ray goes toward a point light, and a solid instance blocks it only where it leaves the solid.
-    private ref struct DrawLeaves(ReadOnlySpan<Entry> entries, Instance[] instances, Vector3 origin, Vector3 direction, Vector3 inverse, bool any, WorkCounterSet counters, bool toward) : ILeaves {
+    private ref struct DrawLeaves(ReadOnlySpan<Entry> entries, InstanceRows instances, Vector3 origin, Vector3 direction, Vector3 inverse, bool any, WorkCounterSet counters, bool toward) : ILeaves {
         private readonly ReadOnlySpan<Entry> m_entries = entries;
         public int Instance = -1;
         public int Triangle = -1;
