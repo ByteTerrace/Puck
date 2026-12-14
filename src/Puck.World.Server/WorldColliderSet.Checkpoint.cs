@@ -131,11 +131,20 @@ public sealed partial class WorldColliderSet {
 
         if (posed.Posed && (posed.Origin == origin) && (posed.Rotation == rotation) && (posed.Scale == scale) &&
             ReferenceEquals(objA: posed.Panel, objB: panel) && (posed.NetRevision == revision)) {
-            EnsureAttachedRoom(contactCount: posed.Colliders.Count, holdableCount: posed.Colliders.Count, posedCount: 0);
+            if (panel is not null) {
+                var panelColliders = panel.Colliders();
+                var panelHoldColliders = panel.HoldColliders();
+
+                EnsureAttachedRoom(contactCount: (panelColliders.Length + posed.Colliders.Count), holdableCount: (panelHoldColliders.Length + posed.Colliders.Count), posedCount: 0);
+                foreach (ref readonly var collider in panelColliders) { RecordAttachedCollider(attached: collider, holdable: false, capture: false); }
+                foreach (ref readonly var collider in panelHoldColliders) { RecordAttachedCollider(attached: collider, contact: false, capture: false); }
+            } else {
+                EnsureAttachedRoom(contactCount: posed.Colliders.Count, holdableCount: posed.Colliders.Count, posedCount: 0);
+            }
             for (var index = 0; (index < posed.Colliders.Count); index++) {
                 var kind = posed.Kinds[index];
 
-                RecordAttachedCollider(attached: posed.Colliders[index], contact: ((kind & ContactKind) != 0), holdable: ((kind & HoldableKind) != 0));
+                RecordAttachedCollider(attached: posed.Colliders[index], contact: ((kind & ContactKind) != 0), holdable: ((kind & HoldableKind) != 0), capture: false);
             }
             m_liveFields[row] = posed.LiveField;
             m_attachedNetRevisions[row] = revision;
@@ -154,6 +163,16 @@ public sealed partial class WorldColliderSet {
 
         var hash = ProbeHash.Create();
 
+        if (panel is not null) {
+            foreach (ref readonly var collider in panel.Colliders()) {
+                FoldCollider(collider: collider, hash: ref hash);
+                hash.Add(value: ContactKind);
+            }
+            foreach (ref readonly var collider in panel.HoldColliders()) {
+                FoldCollider(collider: collider, hash: ref hash);
+                hash.Add(value: HoldableKind);
+            }
+        }
         for (var index = 0; (index < posed.Colliders.Count); index++) {
             FoldCollider(collider: posed.Colliders[index], hash: ref hash);
             hash.Add(value: posed.Kinds[index]);
@@ -175,7 +194,7 @@ public sealed partial class WorldColliderSet {
         var box = FixedAabb.Empty;
         var top = FixedQ4816.MinValue;
 
-        foreach (var collider in posed.Colliders) {
+        void FoldSide(in FixedStaticCollider collider) {
             var bounds = collider.WorldBox();
 
             box = box.Enclose(other: in bounds);
@@ -183,6 +202,12 @@ public sealed partial class WorldColliderSet {
                 ? (FixedVector3.Dot(left: bounds.Center, right: axis) + FixedVector3.Dot(left: bounds.Extent, right: FixedVector3.Abs(value: axis)))
                 : FixedVector3.Dot(left: collider.SupportPoint(direction: axis), right: axis)));
         }
+
+        if (posed.Panel is { } panel) {
+            foreach (ref readonly var collider in panel.Colliders()) { FoldSide(collider: in collider); }
+            foreach (ref readonly var collider in panel.HoldColliders()) { FoldSide(collider: in collider); }
+        }
+        foreach (var collider in posed.Colliders) { FoldSide(collider: in collider); }
         (posed.SideAxis, posed.SideBox, posed.SideTop) = (axis, box, top);
     }
     private static int EstimateRepeatCopies(ShapeDomainOp.Repeat repeat) {

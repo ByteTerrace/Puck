@@ -380,6 +380,21 @@ public static class SdfDomainExpansion {
             frames: out frames,
             refusal: out refusal
         );
+    private static readonly SdfRigidFrame[] IdentityFrames = [SdfRigidFrame.Identity];
+    [ThreadStatic] private static ExpandScratch? ThreadExpandScratch;
+
+    private sealed class ExpandScratch {
+        public readonly List<SdfRigidFrame> Accumulated = [];
+        public readonly List<SdfRigidFrame> Branches = [];
+        public readonly List<SdfRigidFrame> Composed = [];
+
+        public void Clear() {
+            Accumulated.Clear();
+            Branches.Clear();
+            Composed.Clear();
+        }
+    }
+
     /// <summary>Returns whether <paramref name="domain"/> expands to a finite copy set within
     /// <paramref name="copyBudget"/>, and that set.</summary>
     /// <param name="domain">The ordered ops, or null/empty for the identity copy.</param>
@@ -398,42 +413,48 @@ public static class SdfDomainExpansion {
         refusal = string.Empty;
 
         if (domain is not { Count: > 0 } ops) {
-            frames = [SdfRigidFrame.Identity];
+            frames = IdentityFrames;
 
             return true;
         }
 
-        var accumulated = new List<SdfRigidFrame> { SdfRigidFrame.Identity };
-        var branches = new List<SdfRigidFrame>();
-        var composed = new List<SdfRigidFrame>();
+        var scratch = ThreadExpandScratch ??= new ExpandScratch();
+        var accumulated = scratch.Accumulated;
+        var branches = scratch.Branches;
+        var composed = scratch.Composed;
 
-        foreach (var op in ops) {
-            if (!TryBranches(
-                accumulated: accumulated.Count,
-                branches: branches,
-                copyBudget: copyBudget,
-                op: op,
-                refusal: out refusal
-            )) {
-                frames = [];
+        try {
+            accumulated.Add(item: SdfRigidFrame.Identity);
+            foreach (var op in ops) {
+                if (!TryBranches(
+                    accumulated: accumulated.Count,
+                    branches: branches,
+                    copyBudget: copyBudget,
+                    op: op,
+                    refusal: out refusal
+                )) {
+                    frames = [];
 
-                return false;
-            }
-
-            composed.Clear();
-
-            foreach (var outer in accumulated) {
-                foreach (var inner in branches) {
-                    composed.Add(item: outer.Compose(inner: inner));
+                    return false;
                 }
+
+                composed.Clear();
+
+                foreach (var outer in accumulated) {
+                    foreach (var inner in branches) {
+                        composed.Add(item: outer.Compose(inner: inner));
+                    }
+                }
+
+                accumulated.Clear();
+                accumulated.AddRange(collection: composed);
             }
 
-            accumulated.Clear();
-            accumulated.AddRange(collection: composed);
+            frames = [.. accumulated];
+
+            return true;
+        } finally {
+            scratch.Clear();
         }
-
-        frames = [.. accumulated];
-
-        return true;
     }
 }

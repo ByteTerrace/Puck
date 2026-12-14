@@ -1,22 +1,27 @@
+using System.Runtime.InteropServices;
+
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics.Fields;
 
 namespace Puck.World.Server;
 
 public sealed partial class WorldTick {
-    // Per-placement memo for the response sweep's skip: the raw cell values (and whether each cell was present) a
-    // placement's State entries read the last time it was fully evaluated, and the holding mask the row carried after
-    // that sweep. Populated only for a placement whose every entry is a State condition — a Field entry has no
-    // comparably cheap "did anything move" proof (the field lattice steps every tick regardless), so such a placement
-    // is never entered here and is swept in full every tick. The mask catches a write the sweep did not make (an undo,
-    // a console upsert), which moves the row without moving any cell.
-    private readonly Dictionary<string, (long[] Values, bool[] Present, WorldResponseHolding Holding)> m_responseObservedValues = [];
-    // The sweep's scratch, reused every tick: each moved row with its index, its new holding and the snapshot that
-    // admits a skip (null when the row cannot be skipped), and the selection the moves install.
-    private readonly List<(WorldPlacement Placement, int Row, WorldResponseHolding Holding, long[]? Values, bool[]? Present)> m_responseMoves = [];
+    // Per-placement memo for the response sweep's skip: offsets into native observed-value slabs and the holding mask
+    // the row carried after that sweep. Populated only for a placement whose every entry is a State condition — a Field
+    // entry has no comparably cheap "did anything move" proof, so such a placement is swept in full every tick.
+    private readonly NativeStorage m_responseStorage = new();
+    private OwnedBuffer<long>? m_observedValuesSlab;
+    private OwnedBuffer<byte>? m_observedPresentSlab;
+    private readonly Dictionary<string, (int Offset, int Count, WorldResponseHolding Holding)> m_responseObservedValues = new(comparer: StringComparer.Ordinal);
+    // The sweep's scratch, reused every tick: each moved row with its index, its new holding and the slice into
+    // m_responseMoveValues/m_responseMovePresent that admits a skip (-1 when the row cannot be skipped).
+    private readonly List<(WorldPlacement Placement, int Row, WorldResponseHolding Holding, int ObservedStart, int ObservedCount)> m_responseMoves = [];
+    private readonly List<long> m_responseMoveValues = [];
+    private readonly List<byte> m_responseMovePresent = [];
     // The cell values and the holding words one responder's evaluation reads and writes, grown to the widest row swept.
     private long[] m_responseValues = [];
-    private bool[] m_responsePresent = [];
+    private byte[] m_responsePresent = [];
     private ulong[] m_responseWords = [];
     private readonly List<(int Row, WorldResponseHolding Holding)> m_responseSelection = [];
     private readonly List<Responder> m_responders = [];
@@ -112,6 +117,8 @@ public sealed partial class WorldTick {
     }
     private void SweepPlacementResponses(ulong tick) {
         m_responseMoves.Clear();
+        m_responseMoveValues.Clear();
+        m_responseMovePresent.Clear();
 
         var definition = Host.Document.Definition;
         var placements = definition.Placements;
@@ -127,7 +134,7 @@ public sealed partial class WorldTick {
 
             if (m_responseValues.Length < reads) {
                 m_responseValues = new long[reads];
-                m_responsePresent = new bool[reads];
+                m_responsePresent = new byte[reads];
             }
 
             var values = m_responseValues.AsSpan();
@@ -169,14 +176,7 @@ public sealed partial class WorldTick {
 
             if (holding == placement.Holding) {
                 if (skippable) {
-                    // A changing comparand need not change the mask. Keep its memo storage across such ticks.
-                    if (m_responseObservedValues.TryGetValue(key: placement.Id, value: out var cached) && (cached.Values.Length == count)) {
-                        values[..count].CopyTo(destination: cached.Values);
-                        present[..count].CopyTo(destination: cached.Present);
-                        m_responseObservedValues[placement.Id] = (cached.Values, cached.Present, holding);
-                    } else {
-                        m_responseObservedValues[placement.Id] = (values[..count].ToArray(), present[..count].ToArray(), holding);
-                    }
+                    StoreObservedValues(placementId: placement.Id, holding: holding, values: values[..count], present: present[..count]);
                     responder.Observe(arena: arena, holding: holding);
                 } else if (m_responseObservedValues.Count > 0) {
                     m_responseObservedValues.Remove(key: placement.Id);
@@ -185,7 +185,18 @@ public sealed partial class WorldTick {
                 continue;
             }
 
-            m_responseMoves.Add(item: (placement, placementIndex, holding, (skippable ? values[..count].ToArray() : null), (skippable ? present[..count].ToArray() : null)));
+            var moveStart = -1;
+            var moveCount = 0;
+
+            if (skippable) {
+                moveStart = m_responseMoveValues.Count;
+                moveCount = count;
+                for (var index = 0; (index < count); index++) {
+                    m_responseMoveValues.Add(item: values[index]);
+                    m_responseMovePresent.Add(item: present[index]);
+                }
+            }
+            m_responseMoves.Add(item: (placement, placementIndex, holding, moveStart, moveCount));
         }
 
         if (m_responseMoves.Count == 0) {
@@ -200,9 +211,17 @@ public sealed partial class WorldTick {
 
         Host.Document.InstallResponseSelection(holdings: m_responseSelection);
 
-        foreach (var (placement, _, holding, observed, observedPresent) in m_responseMoves) {
-            if (observed is not null) {
-                m_responseObservedValues[placement.Id] = (observed, observedPresent!, holding);
+        var moveValues = CollectionsMarshal.AsSpan(list: m_responseMoveValues);
+        var movePresent = CollectionsMarshal.AsSpan(list: m_responseMovePresent);
+
+        foreach (var (placement, _, holding, observedStart, observedCount) in m_responseMoves) {
+            if (observedStart >= 0) {
+                StoreObservedValues(
+                    placementId: placement.Id,
+                    holding: holding,
+                    values: moveValues.Slice(start: observedStart, length: observedCount),
+                    present: movePresent.Slice(start: observedStart, length: observedCount)
+                );
             } else if (m_responseObservedValues.Count > 0) {
                 m_responseObservedValues.Remove(key: placement.Id);
             }
@@ -402,7 +421,7 @@ public sealed partial class WorldTick {
     // Reads every State entry's primary (and, when authored, comparand) cell straight off the installed document —
     // the snapshot the skip below compares tick to tick. Returns false (never skippable) the moment any entry is a
     // Field condition, so a mixed respond list is always swept in full.
-    private bool TryReadResponseSnapshot(WorldDefinition definition, IReadOnlyList<WorldPlacementResponse> responses, ulong tick, ulong engineTick, Span<long> values, Span<bool> present, out int count) {
+    private bool TryReadResponseSnapshot(WorldDefinition definition, IReadOnlyList<WorldPlacementResponse> responses, ulong tick, ulong engineTick, Span<long> values, Span<byte> present, out int count) {
         count = 0;
 
         for (var responseIndex = 0; (responseIndex < responses.Count); responseIndex++) {
@@ -439,7 +458,7 @@ public sealed partial class WorldTick {
 
         return true;
     }
-    private void ReadResponseSnapshotCell(WorldDefinition definition, string row, string? key, ulong tick, ulong engineTick, Span<long> values, Span<bool> present, int index) {
+    private void ReadResponseSnapshotCell(WorldDefinition definition, string row, string? key, ulong tick, ulong engineTick, Span<long> values, Span<byte> present, int index) {
         var found = (WorldStateReader.TryRead(arena: Host.Arena,
             definition: definition,
             engineTick: engineTick,
@@ -451,24 +470,45 @@ public sealed partial class WorldTick {
             tick: tick
         ) && (raw is not null));
 
-        present[index] = found;
+        present[index] = ((byte)(found ? 1 : 0));
         values[index] = (raw ?? 0L);
     }
-    private bool ObservedValuesUnchanged(string placementId, WorldResponseHolding holding, ReadOnlySpan<long> values, ReadOnlySpan<bool> present) {
+    private bool ObservedValuesUnchanged(string placementId, WorldResponseHolding holding, ReadOnlySpan<long> values, ReadOnlySpan<byte> present) {
         if (
             !m_responseObservedValues.TryGetValue(
             key: placementId,
             value: out var cached
         ) ||
             (cached.Holding != holding) ||
-            (cached.Values.Length != values.Length)
+            (cached.Count != values.Length) ||
+            (m_observedValuesSlab is null) ||
+            (m_observedPresentSlab is null)
         ) {
             return false;
         }
 
         return (
-            cached.Values.AsSpan().SequenceEqual(other: values) &&
-            cached.Present.AsSpan().SequenceEqual(other: present)
+            m_observedValuesSlab.AsSpan(start: cached.Offset, length: cached.Count).SequenceEqual(other: values) &&
+            m_observedPresentSlab.AsSpan(start: cached.Offset, length: cached.Count).SequenceEqual(other: present)
         );
+    }
+
+    private void StoreObservedValues(string placementId, WorldResponseHolding holding, ReadOnlySpan<long> values, ReadOnlySpan<byte> present) {
+        var count = values.Length;
+        var valuesSlab = (m_observedValuesSlab ??= m_responseStorage.Buffer<long>(length: 0, capacity: Math.Max(val1: 256, val2: count)));
+        var presentSlab = (m_observedPresentSlab ??= m_responseStorage.Buffer<byte>(length: 0, capacity: Math.Max(val1: 256, val2: count)));
+
+        if (m_responseObservedValues.TryGetValue(key: placementId, value: out var existing) && (existing.Count >= count)) {
+            values.CopyTo(destination: valuesSlab.AsSpan(start: existing.Offset, length: count));
+            present.CopyTo(destination: presentSlab.AsSpan(start: existing.Offset, length: count));
+            m_responseObservedValues[placementId] = (existing.Offset, count, holding);
+            return;
+        }
+
+        var offset = valuesSlab.Length;
+
+        values.CopyTo(destination: valuesSlab.Extend(count: count));
+        present.CopyTo(destination: presentSlab.Extend(count: count));
+        m_responseObservedValues[placementId] = (offset, count, holding);
     }
 }

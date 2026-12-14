@@ -320,12 +320,19 @@ public static class ShapeDomainOps {
     /// <returns><see langword="true"/> when the chain expanded.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="copyBudget"/> is not positive.</exception>
     public static bool TryExpand(IReadOnlyList<ShapeDomainOp>? domain, Vector3 subject, int copyBudget, out SdfRigidFrame[] frames, out string refusal) =>
-        SdfDomainExpansion.TryExpand(
-            copyBudget: copyBudget,
-            domain: ToDomainOps(domain: domain, subject: subject),
-            frames: out frames,
-            refusal: out refusal
-        );
+        ((domain is not { Count: > 0 })
+            ? SdfDomainExpansion.TryExpand(
+                copyBudget: copyBudget,
+                domain: null,
+                frames: out frames,
+                refusal: out refusal
+            )
+            : SdfDomainExpansion.TryExpand(
+                copyBudget: copyBudget,
+                domain: ToDomainOps(domain: domain, subject: subject),
+                frames: out frames,
+                refusal: out refusal
+            ));
     /// <summary>Returns whether <paramref name="domain"/> includes at least one <see cref="ShapeDomainOp.Jitter"/> with
     /// a finite cell limit.</summary>
     public static bool HasBoundedJitter(IReadOnlyList<ShapeDomainOp>? domain) {

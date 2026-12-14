@@ -1774,10 +1774,10 @@ public sealed partial class WorldColliderSet : IContactField {
             var panelColliders = panel.Colliders();
             var panelHoldColliders = panel.HoldColliders();
 
-            EnsureAttachedRoom(contactCount: panelColliders.Length, holdableCount: panelHoldColliders.Length, posedCount: (panelColliders.Length + panelHoldColliders.Length));
+            EnsureAttachedRoom(contactCount: panelColliders.Length, holdableCount: panelHoldColliders.Length, posedCount: 0);
             m_attachedNetRevisions[row] = panel.Net.Revision;
-            foreach (ref readonly var collider in panelColliders) { RecordAttachedCollider(attached: collider, holdable: false); }
-            foreach (ref readonly var collider in panelHoldColliders) { RecordAttachedCollider(attached: collider, contact: false); }
+            foreach (ref readonly var collider in panelColliders) { RecordAttachedCollider(attached: collider, holdable: false, capture: false); }
+            foreach (ref readonly var collider in panelHoldColliders) { RecordAttachedCollider(attached: collider, contact: false, capture: false); }
             return;
         }
         var moving = m_attachedRows[row];
@@ -1838,7 +1838,7 @@ public sealed partial class WorldColliderSet : IContactField {
     }
     // Records one of the refreshing row's colliders: as one bodies meet (`contact`), and as one a hold takes where the
     // row's grip is holdable (`holdable`). A collider recorded while a posing is captured joins its record.
-    private void RecordAttachedCollider(FixedStaticCollider attached, bool contact = true, bool holdable = true) {
+    private void RecordAttachedCollider(FixedStaticCollider attached, bool contact = true, bool holdable = true, bool capture = true) {
         if (contact) {
             if (attached.Field is not null) { m_liveFields[m_refreshRow] = attached; }
             m_attachedColliders.Add(item: attached);
@@ -1847,7 +1847,9 @@ public sealed partial class WorldColliderSet : IContactField {
         if (holdable && MovingHoldable(grantedByOverride: out var grantedByOverride, row: m_refreshRow)) {
             m_movingHoldable.Add(item: attached); m_movingHoldableRows.Add(item: m_refreshRow); m_movingGripOverrides.Add(item: grantedByOverride);
         }
-        m_capturing?.Record(collider: in attached, contact: contact, holdable: holdable);
+        if (capture) {
+            m_capturing?.Record(collider: in attached, contact: contact, holdable: holdable);
+        }
     }
 
     /// <summary>Returns every attached solid row its carrier resolved at the latest refresh, at the pose that refresh
