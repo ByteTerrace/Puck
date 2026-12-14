@@ -1435,8 +1435,11 @@ keywords; the runtime runs one blocking full collection with every managed
 thread suspended and writes each live object and root to the stream, which the
 CLI reads. The target pays the collection's pause and nothing else, so no World
 carries the trace-parsing package. The report starts with the large objects'
-totals (objects of at least 85,000 bytes), then one `tenant` line per type and
-first holder, largest first, for every tenant of at least `--min-mib` MiB
+totals (objects of at least 85,000 bytes). `loh-after-bytes` gives the runtime's
+generation 3 size after that same collection, including gaps. It reads
+`unavailable` if the runtime omits the measurement. This generation size
+does not measure the operating system's page commitment. One `tenant` line
+follows per type and first holder, largest first, for every tenant of at least `--min-mib` MiB
 (default 4), with its bytes and its largest object's; the holder is the type of
 the first referrer found, or the kind of root that keeps it. `--depth` (default
 1) names that referrer's own first referrers too, as a chain `A <- B <- C`, so

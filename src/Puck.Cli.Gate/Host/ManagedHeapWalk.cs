@@ -57,9 +57,22 @@ public static class ManagedHeapWalk {
         var dependents = new List<(ulong Key, ulong Value)>();
         var dumpCollection = -1;
         var done = false;
+        long? largeHeapBytes = null;
+        int? measuringRuntime = null;
 
+        // HeapStats carries a runtime ID but no collection number. Take the dump's own
+        // generation sizes while its blocking collection is the latest in that runtime.
+        // Stats can follow GCStop in the buffered events that drain as we stop.
         source.Clr.GCStart += data => {
-            if ((dumpCollection < 0) && (data.Depth == 2) && (data.Reason == GCReason.Induced)) { dumpCollection = data.Count; }
+            if ((dumpCollection < 0) && (data.Depth == 2) && (data.Reason == GCReason.Induced)) {
+                dumpCollection = data.Count;
+                measuringRuntime = data.ClrInstanceID;
+            } else if (data.ClrInstanceID == measuringRuntime) {
+                measuringRuntime = null;
+            }
+        };
+        source.Clr.GCHeapStats += data => {
+            if (data.ClrInstanceID == measuringRuntime) { largeHeapBytes ??= data.GenerationSize3; }
         };
         source.Clr.GCStop += data => {
             if (!done && (data.Count == dumpCollection)) {
@@ -236,7 +249,7 @@ public static class ManagedHeapWalk {
 
         var paths = ((pathType is null) ? [] : RetentionPaths(dependents: dependents, edges: edges, index: index, nodes: nodes, pathType: pathType, roots: roots, typeName: TypeName));
 
-        return new(Bytes: bytes, Collection: dumpCollection, Nodes: nodes.Count, Objects: objects, Tenants: tenants) { LiveBytes = liveBytes, Paths = paths, SmallBytes = smallBytes, SmallTenants = smallTenants };
+        return new(Bytes: bytes, Collection: dumpCollection, Nodes: nodes.Count, Objects: objects, Tenants: tenants) { LargeHeapBytes = largeHeapBytes, LiveBytes = liveBytes, Paths = paths, SmallBytes = smallBytes, SmallTenants = smallTenants };
     }
 
     // Each live object of the named type traced to the root that keeps it. One breadth-first pass from every root over
@@ -322,6 +335,9 @@ public static class ManagedHeapWalk {
 /// <param name="Collection">The index of the collection that wrote the dump.</param>
 /// <param name="Tenants">The tenants of objects at least the walk's minimum size, largest first.</param>
 public sealed record HeapWalk(long Objects, long Bytes, int Nodes, int Collection, IReadOnlyList<HeapTenant> Tenants) {
+    /// <summary>Gets the runtime's LOH size after the dump collection, including space between
+    /// live objects, or null if the runtime did not report that collection's heap statistics.</summary>
+    public long? LargeHeapBytes { get; init; }
     /// <summary>Gets the bytes of every live object the dump wrote, large and small.</summary>
     public long LiveBytes { get; init; }
     /// <summary>Gets the bytes of the live objects under <see cref="ManagedHeapWalk.LargeObjectBytes"/>.</summary>
