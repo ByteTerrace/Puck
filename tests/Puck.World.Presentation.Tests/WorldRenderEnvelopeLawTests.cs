@@ -67,6 +67,7 @@ public sealed partial class WorldRenderEnvelopeLawTests {
     [InlineData("plaque", 4)]
     [InlineData("seam", 8)]
     [InlineData("store", 4)]
+    [InlineData("stack", 2)]
     [Theory]
     public void ThePlacementCountCoversWhatTheStaticStamperEmits(string prototype, int counted) {
         var definition = Document(headroom: 0, placements: [Placed(id: "a", prototype: prototype), Placed(id: "b", prototype: prototype)]);
@@ -80,7 +81,7 @@ public sealed partial class WorldRenderEnvelopeLawTests {
         );
 
         Assert.Equal(expected: counted, actual: WorldSceneEnvelope.Of(candidate: definition).Placements.Instances);
-        Assert.InRange(actual: live.InstanceCount, high: counted, low: ((prototype == "store") ? counted : 1));
+        Assert.InRange(actual: live.InstanceCount, high: counted, low: ((prototype is "store" or "stack") ? counted : 1));
     }
     /// <summary>Every active renderer constrains admission independently, and disposing one renderer removes only
     /// its own constraint: no last-writer-wins overwrite and no stale capacity after the consumer goes away.</summary>

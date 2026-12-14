@@ -1251,7 +1251,9 @@ public static partial class WorldPlacementStamper {
             }
 
             var copies = WorldPlacementStamp.Resolve(definition, placement).Count;
-            var perCopy = CreationStampEmitter.PerCopyInstanceCount(document: creation.Document);
+            // The document the stamp emits (EmitPlacement reads EngineDocument): its canonical form, whose evenly spaced
+            // copies have folded into one shape, so the reservation counts what is drawn.
+            var perCopy = CreationStampEmitter.PerCopyInstanceCount(document: creation.EngineDocument);
 
             if (perCopy == 1) {
                 scopedStamps = checked((scopedStamps + copies));

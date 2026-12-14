@@ -95,7 +95,8 @@ public sealed partial class WorldRenderEnvelopeLawTests {
             null
         )
     );
-    /// <summary>The scope-free creation: two unblended boxes, so each shape is its own instance.</summary>
+    /// <summary>The scope-free creation: two unblended boxes of different sizes, so each shape is its own instance (two
+    /// alike, evenly spaced, would fold into one, as Stack does).</summary>
     internal static readonly WorldPrototype Store = new(
         "store",
         new(
@@ -125,7 +126,7 @@ public sealed partial class WorldRenderEnvelopeLawTests {
                     SdfSolidPrimitive.Box,
                     (Vector3.UnitY * 2),
                     Quaternion.Identity,
-                    Vector3.One,
+                    new Vector3(x: 1f, y: 0.5f, z: 1f),
                     0,
                     null,
                     0,
@@ -135,9 +136,19 @@ public sealed partial class WorldRenderEnvelopeLawTests {
         )
     );
 
-    // A document declaring the three prototypes, with the placements given and an authored instance headroom.
+    /// <summary>Two alike boxes evenly stacked: the canonical document folds them into one repeated shape, one instance a
+    /// copy, which the reservation counts as the stamp draws it.</summary>
+    internal static readonly WorldPrototype Stack = Store with {
+        Id = new("stack"),
+        Document = Store.Document with {
+            Name = "stack",
+            Shapes = [Store.Document.Shapes![0], (Store.Document.Shapes![1] with { Scale = Vector3.One })],
+        },
+    };
+
+    // A document declaring the four prototypes, with the placements given and an authored instance headroom.
     private static WorldDefinition Document(int headroom, IReadOnlyList<WorldPlacement> placements) => Fixtures.BuildDocument() with {
-        CreationsRaw = [Plaque, Seam, Store],
+        CreationsRaw = [Plaque, Seam, Store, Stack],
         PlacementsRaw = new(
             Rows: placements,
             Policy: new(

@@ -448,7 +448,7 @@ public sealed record WorldPlacementDeal(
                     continue;
                 }
 
-                var count = CreationStampEmitter.PerCopyInstanceCount(document: creation.Document);
+                var count = CreationStampEmitter.PerCopyInstanceCount(document: creation.EngineDocument);
 
                 if (count > most) {
                     most = count;

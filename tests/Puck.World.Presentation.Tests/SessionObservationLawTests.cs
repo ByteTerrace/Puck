@@ -691,6 +691,8 @@ public sealed partial class SessionObservationLawTests {
             shapes: [.. Enumerable.Range(count: CrowdShapes, start: 0).Select(selector: index => (CreationFixtures.Shape(type: Puck.SignedDistance.SdfSolidPrimitive.Sphere) with {
                 Id = index,
                 Position = new System.Numerics.Vector3(x: (index * 2f), y: 0f, z: 0f),
+                // Each sphere its own size, so the eight never fold into one repeated shape and the crowd costs eight.
+                Scale = new System.Numerics.Vector3(value: (0.5f + (0.05f * index))),
             }))]
         ));
         // The dealt row is public; the variant row selecting the one-shape pebble is restricted, so a reader denied it
