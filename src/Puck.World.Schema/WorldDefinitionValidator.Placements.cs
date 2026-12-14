@@ -686,75 +686,36 @@ public static partial class WorldDefinitionValidator {
     // fact it shares with the rows beside it is that no other row carries its id.
     // A row may be judged as another value than the document holds at its index (a bound row resolved at the write's
     // clock), through replacement.
-    private static void ValidateCreationRows(WorldDefinition definition, IReadOnlyList<int>? rows, List<string> errors, WorldPrototype? replacement = null) {
+    private static void ValidateCreationRows(WorldDefinition definition, IReadOnlyList<int>? rows, List<string> errors) {
         var creations = definition.Creations;
         var text = definition.Text;
         var fontNames = DeclaredNames(rows: text?.Fonts, name: static font => font.Name);
+        var seen = rows is null ? new HashSet<string>(StringComparer.Ordinal) : null;
 
-        if (rows is null) {
-            var ids = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-            for (var index = 0; (index < creations.Count); index++) {
-                ValidateCreationRow(creation: creations[index], definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: ids);
-            }
-
-            // Every distinct text paint takes one of the renderer's surface text slots (WorldPresentationManifest); one
-            // reading an instance's state is counted where its instances are (ValidateInstanceTextSlots).
-            var slots = TextSlots(creations: creations, instances: NoInstances);
-
-            if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
-                errors.Add(item: $"prototypes author {slots} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
-            }
-            return;
-        }
-
-        if (rows.Count <= 8) {
-            for (var rowAt = 0; (rowAt < rows.Count); rowAt++) {
-                var index = rows[rowAt];
-                var creation = (replacement ?? creations[index]);
-                var existingId = creations[index]?.Id.Value;
-                var duplicateId = ((existingId is not null) &&
-                    !string.IsNullOrWhiteSpace(value: existingId) &&
-                    string.Equals(a: existingId, b: creation?.Id.Value, comparisonType: StringComparison.Ordinal) &&
-                    HasOtherCreationWithId(creations: creations, excludeIndex: index, id: existingId));
-
-                ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: null, duplicateId: duplicateId);
-            }
-        } else {
-            var counts = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
-
+        // A whole scan reports subsequent occurrences. A partition must also see duplicates
+        // outside its rows. Only the choice of lookup depends on how many rows it touches.
+        Dictionary<string, int>? counts = null;
+        if (rows is { Count: > 8 }) {
+            counts = new(StringComparer.Ordinal);
             foreach (var creation in creations) {
-                if (!string.IsNullOrWhiteSpace(value: creation?.Id.Value)) { counts[creation.Id.Value] = (counts.GetValueOrDefault(key: creation.Id.Value) + 1); }
-            }
-            foreach (var index in rows) {
-                var creation = (replacement ?? creations[index]);
-                var existingId = creations[index]?.Id.Value;
-                var duplicateId = ((existingId is not null) &&
-                    string.Equals(a: existingId, b: creation?.Id.Value, comparisonType: StringComparison.Ordinal) &&
-                    (counts.GetValueOrDefault(key: existingId) > 1));
-
-                ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: null, duplicateId: duplicateId);
+                if (creation?.Id.Value is { } id) { counts[id] = counts.GetValueOrDefault(id) + 1; }
             }
         }
-        // A changed row's text paints count against every prototype's, as a whole run counts them; the slots instances
-        // take are counted where the placements are (ValidateInstanceTextSlots), which a change in a row's text paints
-        // reaches (WorldPrototype.DiffersInShadingAlone).
-        var checksTextSlots = false;
 
-        for (var rowAt = 0; (rowAt < rows.Count); rowAt++) {
-            var changed = (replacement ?? creations[rows[rowAt]]);
-
-            if ((changed is not null) && HasDirectTextPaint(creation: changed)) {
-                checksTextSlots = true;
-                break;
-            }
+        for (var at = 0; at < (rows?.Count ?? creations.Count); at++) {
+            var index = rows?[at] ?? at;
+            var creation = creations[index];
+            var duplicate = rows is not null && creation?.Id.Value is { } id && !string.IsNullOrWhiteSpace(id) &&
+                (counts is null ? HasOtherCreationWithId(creations, index, id) : counts.GetValueOrDefault(id) > 1);
+            ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: text is not null,
+                index: index, seen: seen, duplicateId: duplicate);
         }
-        if (checksTextSlots) {
-            var slots = TextSlots(creations: creations, instances: NoInstances);
 
-            if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
-                errors.Add(item: $"prototypes author {slots} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
-            }
+        // Each direct paint consumes one slot across the entire document. Instance-bound
+        // paints count when the placements showing them are checked.
+        var slots = TextSlots(creations, NoInstances, rows);
+        if (slots > SdfSurfaceTextLayout.MaxTexts) {
+            errors.Add($"prototypes author {slots} distinct text paints, exceeding the {SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
         }
     }
 
@@ -767,41 +728,6 @@ public static partial class WorldDefinitionValidator {
         return false;
     }
 
-    private static bool HasDirectTextPaint(WorldPrototype creation) {
-        if (creation.Document is not { } document) {
-            return false;
-        }
-        if (document.Palette is { } palette) {
-            foreach (var entry in palette) {
-                if (entry?.Paints is not { } paints) { continue; }
-                foreach (var paint in paints) {
-                    if ((paint?.Text is not null) && !WorldPlacementInstances.ReadsInstance(paint: paint)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        if (document.PaletteAttach is { } attach) {
-            foreach (var entry in attach) {
-                if (entry is null) { continue; }
-                if (entry.Paints is { } paints) {
-                    foreach (var paint in paints) {
-                        if ((paint?.Text is not null) && !WorldPlacementInstances.ReadsInstance(paint: paint)) {
-                            return true;
-                        }
-                    }
-                }
-                if (entry.Define?.Paints is { } definePaints) {
-                    foreach (var paint in definePaints) {
-                        if ((paint?.Text is not null) && !WorldPlacementInstances.ReadsInstance(paint: paint)) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    }
     private static string CreationRowPath(int index) => $"prototypes[{index}]";
     // The surface text slots the document's text paints take once its placements' instances read them: every distinct
     // text paint once, and each paint reading an instance's state once an instance showing its prototype
@@ -818,37 +744,49 @@ public static partial class WorldDefinitionValidator {
     }
     // The surface text slots the creations' text paints take, each paint reading an instance's state once for each of
     // `instances` showing its prototype.
-    private static int TextSlots(IReadOnlyList<WorldPrototype> creations, IReadOnlyDictionary<string, int[]> instances) {
-        var textPaints = new HashSet<(Puck.World.Authoring.PalettePaintDocument Paint, int Instance)>();
+    private static readonly IReadOnlyDictionary<string, int[]> NoInstances = new Dictionary<string, int[]>(StringComparer.Ordinal);
 
-        foreach (var creation in creations) {
-            var showing = ((creation?.Id.Value is { } shownId) && instances.TryGetValue(key: shownId, value: out var held)) ? held : [];
+    private static int TextSlots(IReadOnlyList<WorldPrototype> creations, IReadOnlyDictionary<string, int[]> instances, IReadOnlyList<int>? rows = null) {
+        HashSet<(PalettePaintDocument Paint, int Instance)>? slots = null;
+        HashSet<int>? visited = null;
+        if (rows is not null) {
+            // Count the edited rows first. Without a direct paint they cannot exceed
+            // the global limit. Otherwise finish the count without visiting them again.
+            for (var i = 0; i < rows.Count; i++) { Count(creations[rows[i]]); }
+            if (slots is null) { return 0; }
+            visited = new(rows);
+        }
+        for (var i = 0; i < creations.Count; i++) {
+            if (visited is null || !visited.Contains(i)) { Count(creations[i]); }
+        }
+        return slots?.Count ?? 0;
 
-            foreach (var entry in (creation?.Document?.Palette ?? [])) {
-                foreach (var paint in (entry?.Paints ?? [])) {
-                    AddTextSlots(paint: paint, showing: showing, slots: textPaints);
-                }
+        void Count(WorldPrototype? creation) {
+            if (creation?.Document is not { } document) { return; }
+            var showing = creation.Id.Value is { } id && instances.TryGetValue(id, out var held) ? held : [];
+            if (document.Palette is { } palette) {
+                for (var i = 0; i < palette.Count; i++) { Paints(palette[i]?.Paints, showing); }
             }
-            foreach (var entry in (creation?.Document?.PaletteAttach ?? [])) {
-                foreach (var paint in (entry?.Paints ?? []).Concat(second: (entry?.Define?.Paints ?? []))) {
-                    AddTextSlots(paint: paint, showing: showing, slots: textPaints);
+            if (document.PaletteAttach is { } attachments) {
+                for (var i = 0; i < attachments.Count; i++) {
+                    var entry = attachments[i];
+                    Paints(entry?.Paints, showing);
+                    Paints(entry?.Define?.Paints, showing);
                 }
             }
         }
 
-        return textPaints.Count;
-    }
-    private static readonly IReadOnlyDictionary<string, int[]> NoInstances = new Dictionary<string, int[]>(comparer: StringComparer.Ordinal);
-    // The surface text slots a paint takes: none for a paint without text, one an instance showing its prototype for a
-    // text reading an instance's state, and one otherwise.
-    private static void AddTextSlots(Puck.World.Authoring.PalettePaintDocument? paint, int[] showing, HashSet<(Puck.World.Authoring.PalettePaintDocument Paint, int Instance)> slots) {
-        if (paint?.Text is null) { return; }
-        if (!WorldPlacementInstances.ReadsInstance(paint: paint)) {
-            _ = slots.Add(item: (paint, -1));
-
-            return;
+        void Paints(IReadOnlyList<PalettePaintDocument>? paints, int[] showing) {
+            if (paints is null) { return; }
+            for (var i = 0; i < paints.Count; i++) {
+                if (paints[i] is not { Text: not null } paint) { continue; }
+                if (!WorldPlacementInstances.ReadsInstance(paint)) {
+                    (slots ??= []).Add((paint, -1));
+                } else {
+                    foreach (var instance in showing) { (slots ??= []).Add((paint, instance)); }
+                }
+            }
         }
-        foreach (var instance in showing) { _ = slots.Add(item: (paint, instance)); }
     }
     // A placement's instancing (WorldPlacementInstances): an instanced row or a member exists only before the load
     // expands it, so one met here was left by the load (a member reaching no instanced row) or added after it; an

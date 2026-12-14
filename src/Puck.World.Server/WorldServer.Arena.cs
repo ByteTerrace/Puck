@@ -205,13 +205,11 @@ public sealed partial class WorldServer {
             throw new InvalidOperationException(message: $"the world's state section does not load into the arena: {reason}");
         }
 
-        var hadArena = (m_arena is not null);
-
         // Construction normally has no earlier arena. Keeping the copy here makes an explicitly rebuilt host carry
         // its session lanes through the same routine as a prepared replacement.
         m_arena?.CopyLanesTo(target: built);
         AssignArena(arena: built);
-        AdoptLayout(definition: definition, oweWholeCells: hadArena);
+        AdoptLayout(definition: definition);
     }
     // The one assignment of the live arena: the work counters and the store bound document values read follow it.
     [Replaces(root: typeof(StateArena))]
@@ -296,11 +294,11 @@ public sealed partial class WorldServer {
         return true;
     }
     [Replaces(root: typeof(StateArena))]
-    internal void AdoptPreparedArena(StateArena arena, WorldDefinition definition, WorldArenaContinuity continuity, bool oweWholeCells = true) {
+    internal void AdoptPreparedArena(StateArena arena, WorldDefinition definition, WorldArenaContinuity continuity) {
         ContinueArena(arena: arena, continuity: continuity, previous: m_arena);
         AssignArena(arena: arena);
         AdoptSearch(arena: arena);
-        AdoptLayout(definition: definition, oweWholeCells: oweWholeCells);
+        AdoptLayout(definition: definition);
         m_ruleHost.InvalidateArenaScheduling();
     }
 
@@ -322,13 +320,15 @@ public sealed partial class WorldServer {
     // ladder folds, the per-row version marks, the bodies' action-state slot lanes, and the host that carries them.
     // The host's clock is the rule host's, not the layout's: a layout adopted mid-tick (a rule's placement removal
     // installs a document) keeps answering as of the tick in flight, so a verdict a later firing stamps names it.
-    private void AdoptLayout(WorldDefinition definition, bool oweWholeCells = true) {
+    private void AdoptLayout(WorldDefinition definition) {
         m_arenaCatalog = definition.StateCatalog;
         m_drawSites = WorldDrawSites.Of(catalog: m_arenaCatalog);
         m_documentRowCount = m_arenaCatalog.Lane(lane: StateLane.Document).Count;
         m_publicationRows = new bool[m_arena.Layout.RowCount];
         m_snapshotRows = new bool[m_documentRowCount];
-        m_wholeCellsOwed = oweWholeCells;
+        // Only a replacement owes whole rows. During construction both the seed
+        // and the first install precede the first rule receipt and have no prior reader.
+        m_wholeCellsOwed = m_ruleCompilation is not null;
         m_publishedVersions = new ulong[m_arena.Layout.RowCount];
         MarkPublished();
         m_arena.CopyChangedRows(m_publicationRows, clear: true);
@@ -749,7 +749,7 @@ public sealed partial class WorldServer {
     }
 
     [Replaces(root: typeof(StateArena))]
-    public WorldDefinition RecompileRules(WorldDefinition definition, WorldArenaContinuity continuity, WorldRuleCompilation? compilation = null, StateArena? arena = null, bool oweWholeCells = true) {
+    public WorldDefinition RecompileRules(WorldDefinition definition, WorldArenaContinuity continuity, WorldRuleCompilation? compilation = null, StateArena? arena = null) {
         if (arena is null) {
             definition = SettleInstalledRows(definition: definition);
         }
@@ -768,12 +768,12 @@ public sealed partial class WorldServer {
                 : WorldRuleCompilation.Compile(definition: definition));
         }
         m_ruleHost.Install(compilation: compilation!);
-        m_ruleCompilation = compilation;
         if (arena is null) {
             SyncArena(continuity: continuity, definition: definition);
         } else {
-            AdoptPreparedArena(arena: arena, continuity: continuity, definition: definition, oweWholeCells: oweWholeCells);
+            AdoptPreparedArena(arena: arena, continuity: continuity, definition: definition);
         }
+        m_ruleCompilation = compilation;
         m_ruleHost.ConfigureUndo(plans: compilation!.Groups.Where(predicate: group => (group.Undo is not null)).Select(selector: group => group.Undo!).ToArray());
         m_ruleHost.PruneLatches();
         m_tick.PruneBoardEnforcement(definition: definition);
