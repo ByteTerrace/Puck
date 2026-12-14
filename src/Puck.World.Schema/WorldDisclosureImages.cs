@@ -878,7 +878,7 @@ public sealed partial class WorldDisclosureImages {
         var audience = Audience(view);
         var rows = new WorldStateRow[entry.Rows.Length];
 
-        for (var row = 0; row < rows.Length; row++) { rows[row] = entry.DisclosedRow(row: row, cells: Image(audience, row).Cells); }
+        for (var row = 0; row < rows.Length; row++) { rows[row] = entry.DisclosedRow(row: row, cells: Cells(audience, row)); }
         // The disclosed section keeps the composed one's shape, so its catalog and the other compiled products that
         // read state carry across (WithStateSection) and a reader keeps the arena it shaped for that catalog.
         return entry.Disclosed = entry.Composed.WithStateSection(state: state with { World = rows });

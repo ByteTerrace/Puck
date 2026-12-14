@@ -88,6 +88,8 @@ public sealed partial class WorldDisclosureImages {
         public Sha256Digest Digest { get; set; }
         // The image built from the store under the mask, once a delivery asked for it; dropped at every write.
         public WorldRecipientImage? Image { get; set; }
+        // The disclosed replica cells built without observations for Definition assembly; dropped at every write.
+        public IReadOnlyList<StateCell>? Cells { get; set; }
         // The ordinals of the keys of its replica cells, which a key-change proof tests a write against.
         public int[] Keys = [];
         public int KeyCount { get; set; }
@@ -109,7 +111,7 @@ public sealed partial class WorldDisclosureImages {
     // the image those bytes describe, whose cells the same walk collected (WorldStateDisclosure.VisitRow). The
     // image carries the digest of the bytes written beside it, so an image and its digest cannot disagree.
     private static WorldRecipientImage? Pass(ArrayBufferWriter<byte> bytes, StateArena arena, int row, RowMask mask, List<int>? keys, StateRow? export, bool build,
-        out Sha256Digest digest) {
+        out Sha256Digest digest, bool buildObservation = true) {
         bytes.ResetWrittenCount();
         keys?.Clear();
         if (mask.Reading == RowReading.Absent) {
@@ -126,7 +128,7 @@ public sealed partial class WorldDisclosureImages {
             Bytes = bytes,
             Exported = (build ? (export?.Cells ?? []) : null),
             Keys = keys,
-            Observed = ((build && observes) ? [] : null),
+            Observed = ((build && buildObservation && observes) ? [] : null),
             Replica = (build ? [] : null),
         };
 
@@ -192,13 +194,28 @@ public sealed partial class WorldDisclosureImages {
         // An image the composition holds was built since the composition was last written, and the row has since
         // moved, if at all, only by writes this audience's key proof covers.
         if (composition.Image is { } held) { return held; }
-        m_work.Count(RowImages);
+        if (composition.Cells is null) { m_work.Count(RowImages); }
         var image = Pass(arena: arena, build: true, bytes: m_imageBytes, digest: out var digest, export: Export(arena, row), keys: null, mask: composition.Mask, row: row)!;
 
         // The pass wrote the bytes its image describes. Were they not the bytes the composition's digest names, the
         // store would have moved under a version or a key proof that said it had not.
         if (digest != composition.Digest) { throw new InvalidOperationException("A row's store no longer holds what its composition's digest names."); }
+        composition.Cells = image.Cells;
         return composition.Image = image;
+    }
+    internal IReadOnlyList<StateCell> Cells(AudienceKey audience, int row) {
+        var arena = audience.View.Arena;
+
+        if (!Settled(arena)) { return Unsettled(audience.View, row, build: true, out _, buildObservation: false)!.Cells; }
+        var composition = Reading(Fresh(audience), row);
+
+        if (composition.Image is { } heldImage) { return heldImage.Cells; }
+        if (composition.Cells is { } heldCells) { return heldCells; }
+        m_work.Count(RowImages);
+        var built = Pass(arena: arena, build: true, buildObservation: false, bytes: m_imageBytes, digest: out var digest, export: Export(arena, row), keys: null, mask: composition.Mask, row: row)!;
+
+        if (digest != composition.Digest) { throw new InvalidOperationException("A row's store no longer holds what its composition's digest names."); }
+        return composition.Cells = built.Cells;
     }
     // The digest of what a view is disclosed of a row: no image is built, and a row whose content stands costs a
     // version compare.
@@ -213,7 +230,7 @@ public sealed partial class WorldDisclosureImages {
     // table keeps (a mask, a composition, an image) can be told current from stale until then: the row is read as the
     // store stands, under a mask asked for now, and nothing of the reading is kept. A rewind then leaves the table as
     // the scope found it. StateArena.ComputeHash treats an open scope the same way.
-    private WorldRecipientImage? Unsettled(WorldRecipientView view, int row, bool build, out Sha256Digest digest) {
+    private WorldRecipientImage? Unsettled(WorldRecipientView view, int row, bool build, out Sha256Digest digest, bool buildObservation = true) {
         var arena = view.Arena;
         var mask = RowMask.Absent;
 
@@ -225,7 +242,7 @@ public sealed partial class WorldDisclosureImages {
         Compositions++;
         m_work.Count(RowCompositions);
         if (build) { m_work.Count(RowImages); }
-        return Pass(arena: arena, build: build, bytes: m_imageBytes, digest: out digest, export: ((build && (mask.Reading != RowReading.Absent)) ? arena.ToRow(row) : null), keys: null, mask: mask, row: row);
+        return Pass(arena: arena, build: build, buildObservation: buildObservation, bytes: m_imageBytes, digest: out digest, export: ((build && (mask.Reading != RowReading.Absent)) ? arena.ToRow(row) : null), keys: null, mask: mask, row: row);
     }
 
     // The one place an audience decides what it is disclosed of a row, outside an open scope. It answers three
@@ -306,6 +323,7 @@ public sealed partial class WorldDisclosureImages {
         Compositions++; ComposedBytes += m_imageBytes.WrittenCount;
         m_work.Count(RowCompositions); m_work.Add(RowBytes, m_imageBytes.WrittenCount);
         composition.Image = null;
+        composition.Cells = null;
         composition.Digest = digest;
         composition.Version = version;
         composition.Composed = true;
