@@ -247,6 +247,9 @@ public sealed partial class StateArena {
     // records reads the position as the commit leaves it (a slot's new key, the member now holding a value), exactly
     // as SettleVersions does at a scope's commit, and previous (with components, for a vector) carries what left.
     private void MarkOutOfScope(in ArenaJournalEntry previous, ReadOnlySpan<sbyte> components = default) {
+        if (m_constructing) {
+            return;
+        }
         m_changeEpoch++;
         WindowOpaque(column: previous.Column, index: previous.Index);
         RetainWrite(components: components, differs: true, entry: previous);

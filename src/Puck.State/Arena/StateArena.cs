@@ -100,6 +100,7 @@ public sealed partial class StateArena : IDisposable {
     private ArenaColumnBuffer<long>? m_memberKeysBefore;
 
     private long m_changeEpoch;
+    private readonly bool m_constructing;
 
     private ArenaColumnBuffer<long>?[] m_changeStamp = new ArenaColumnBuffer<long>?[ArenaColumns.All.Length];
 
@@ -243,14 +244,20 @@ public sealed partial class StateArena : IDisposable {
         }
 
         m_poolMutationDepth++;
-        var loaded = TryLoad(
-            reason: out reason,
-            rows: ((seeded is null)
-                ? m_rows
-                : SeededRows(seeded: seeded)
-            ),
-            time: in time
-        );
+        m_constructing = true;
+        bool loaded;
+        try {
+            loaded = TryLoad(
+                reason: out reason,
+                rows: ((seeded is null)
+                    ? m_rows
+                    : SeededRows(seeded: seeded)
+                ),
+                time: in time
+            );
+        } finally {
+            m_constructing = false;
+        }
 
         m_poolMutationDepth--;
         // A fully seeded arena stands only where a checkpoint of it would restore: the relations a restore admits
