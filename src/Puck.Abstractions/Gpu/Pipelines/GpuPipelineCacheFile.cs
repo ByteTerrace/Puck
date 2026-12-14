@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Confinement;
 namespace Puck.Abstractions.Gpu;
 
@@ -354,10 +355,10 @@ public sealed class GpuPipelineCacheFile {
             Volatile.Read(location: ref m_trigger)?.Request();
         }
     }
-    /// <summary>Reads the file.</summary>
+    /// <summary>Reads the file into native storage. The caller owns and disposes the returned buffer.</summary>
     /// <returns>The file's bytes, or <see langword="null"/> when the cache is kept in memory only, the file does not
     /// exist, or it could not be read (reported).</returns>
-    public byte[]? Read() {
+    public OwnedBuffer<byte>? Read() {
         if (Path is null) {
             return null;
         }
@@ -369,11 +370,15 @@ public sealed class GpuPipelineCacheFile {
                 path: Path,
                 share: FileShare.ReadWrite | FileShare.Delete
             );
-            var bytes = new byte[stream.Length];
-
-            stream.ReadExactly(buffer: bytes);
-
-            return bytes;
+            if (stream.Length > Array.MaxLength) { throw new IOException("Pipeline cache too large."); }
+            var bytes = OwnedBuffer<byte>.OfLength(null, (int)stream.Length, clear: false);
+            try {
+                stream.ReadExactly(bytes.GetSpan());
+                return bytes;
+            } catch {
+                bytes.Dispose();
+                throw;
+            }
         } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
             return null;
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {

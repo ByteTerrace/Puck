@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -22,27 +21,27 @@ public unsafe sealed class VulkanNativeShaderModuleApi : IVulkanShaderModuleApi 
 
         var createShaderModule = request.Device.CreateShaderModule;
 
-        var spirVBytes = request.SpirVBytes.ToArray();
-        var codeHandle = GCHandle.Alloc(
-            type: GCHandleType.Pinned,
-            value: spirVBytes
-        );
+        // The driver consumes the module during the call. An offset byte slice can
+        // start between words, in which case only that slice needs aligned storage.
+        var spirVBytes = request.SpirVBytes.Span;
+        fixed (byte* bytes = spirVBytes) {
+            using var aligned = ((nuint)bytes % sizeof(uint)) == 0 ? null :
+                OwnedBuffer<byte>.OfLength(null, spirVBytes.Length, clear: false);
+            if (aligned is not null) { spirVBytes.CopyTo(aligned.GetSpan()); }
+            fixed (byte* code = aligned is null ? spirVBytes : aligned.GetSpan()) {
+                var createInfo = new VkShaderModuleCreateInfo {
+                    CodeSize = ((nuint)spirVBytes.Length),
+                    PCode = ((nint)code),
+                    SType = StructureTypeShaderModuleCreateInfo,
+                };
 
-        try {
-            var createInfo = new VkShaderModuleCreateInfo {
-                CodeSize = ((nuint)spirVBytes.Length),
-                PCode = codeHandle.AddrOfPinnedObject(),
-                SType = StructureTypeShaderModuleCreateInfo,
-            };
-
-            return createShaderModule(
-                request.Device.Handle,
-                in createInfo,
-                0,
-                out moduleHandle
-            );
-        } finally {
-            codeHandle.Free();
+                return createShaderModule(
+                    request.Device.Handle,
+                    in createInfo,
+                    0,
+                    out moduleHandle
+                );
+            }
         }
     }
     /// <inheritdoc/>

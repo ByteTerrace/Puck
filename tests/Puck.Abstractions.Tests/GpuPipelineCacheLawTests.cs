@@ -93,6 +93,11 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
 
         return path;
     }
+    private static byte[]? Read(GpuPipelineCacheFile file) {
+        using var bytes = file.Read();
+        return bytes?.ToArray();
+    }
+
     private static void Write(GpuPipelineCacheFile file, byte[] data) {
         file.Count(cacheHit: false);
         file.Persist(
@@ -156,7 +161,7 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
         );
 
         Assert.Null(@object: file.Path);
-        Assert.Null(@object: file.Read());
+        Assert.Null(@object: Read(file));
         Assert.Equal(
             actual: serialized,
             expected: 0
@@ -183,7 +188,7 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
             actual: serialized,
             expected: 0
         );
-        Assert.Null(@object: file.Read());
+        Assert.Null(@object: Read(file));
 
         file.Count(cacheHit: false);
         file.Persist(
@@ -199,7 +204,7 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
             expected: 1
         );
         Assert.Equal(
-            actual: file.Read(),
+            actual: Read(file),
             expected: [7]
         );
     }
@@ -210,13 +215,13 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
             identity: Vulkan
         );
 
-        Assert.Null(@object: file.Read());
+        Assert.Null(@object: Read(file));
         Write(
             data: [1, 2, 3, 4, 5, 6],
             file: file
         );
         Assert.Equal(
-            actual: file.Read(),
+            actual: Read(file),
             expected: [1, 2, 3, 4, 5, 6]
         );
 
@@ -226,7 +231,7 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
             file: file
         );
         Assert.Equal(
-            actual: file.Read(),
+            actual: Read(file),
             expected: [9, 8]
         );
         Assert.Equal(
@@ -264,7 +269,7 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
         }
 
         Assert.Equal(
-            actual: file.Read(),
+            actual: Read(file),
             expected: [1]
         );
         Assert.Single(collection: Directory.GetFiles(path: Path.GetDirectoryName(path: path)!));
@@ -273,7 +278,7 @@ public sealed class GpuPipelineCacheLawTests : IDisposable {
             state: new byte[] { 3 }
         );
         Assert.Equal(
-            actual: file.Read(),
+            actual: Read(file),
             expected: [3]
         );
     }

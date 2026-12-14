@@ -5,6 +5,7 @@ using Windows.Win32.Graphics.Direct3D12;
 using Windows.Win32.System.Com;
 
 using Puck.Abstractions;
+using Puck.Abstractions.Memory;
 
 namespace Puck.DirectX.Interop;
 
@@ -33,11 +34,11 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
     // pipeline, and only the first stores it, since storing a name twice is a debug-layer warning.
     private readonly HashSet<string> m_stored = new(comparer: StringComparer.Ordinal);
 
-    private void* m_blob;
+    private OwnedBuffer<byte>? m_blob;
     private bool m_disposed;
     private ID3D12PipelineLibrary* m_library;
 
-    private DirectXPipelineLibrary(ID3D12PipelineLibrary* library, void* blob, GpuPipelineCacheFile file) {
+    private DirectXPipelineLibrary(ID3D12PipelineLibrary* library, OwnedBuffer<byte>? blob, GpuPipelineCacheFile file) {
         m_blob = blob;
         m_file = file;
         m_library = library;
@@ -100,30 +101,21 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
 
         try {
             var data = file.Read();
-
-            if (data is { Length: > 0 }) {
-                var blob = NativeMemory.Alloc(byteCount: ((nuint)data.Length));
-
-                data.CopyTo(destination: new Span<byte>(
-                    length: data.Length,
-                    pointer: blob
-                ));
-
-                try {
-                    return new DirectXPipelineLibrary(
-                        blob: blob,
-                        file: file,
-                        library: CreateLibrary(
-                            blob: blob,
-                            device: device,
-                            length: ((nuint)data.Length)
-                        )
-                    );
-                } catch (Exception exception) when (exception is COMException or ArgumentException) {
-                    // A blob the runtime does not recognize is E_INVALIDARG, which interop raises as ArgumentException.
-                    NativeMemory.Free(ptr: blob);
-                    file.Refuse(reason: $"CreatePipelineLibrary refused it (0x{exception.HResult:X8})");
+            try {
+                if (data is { Length: > 0 }) {
+                    // D3D12 retains the input pointer until the library is released. The
+                    // native block stays at the same address and transfers with the library.
+                    fixed (byte* blob = data.GetSpan()) {
+                        var library = CreateLibrary(device, blob, (nuint)data.Length);
+                        var result = new DirectXPipelineLibrary(library, data, file);
+                        data = null;
+                        return result;
+                    }
                 }
+            } catch (Exception exception) when (exception is COMException or ArgumentException) {
+                file.Refuse(reason: $"CreatePipelineLibrary refused it (0x{exception.HResult:X8})");
+            } finally {
+                data?.Dispose();
             }
 
             try {
@@ -245,10 +237,8 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
                 m_library = null;
             }
 
-            if (null != m_blob) {
-                NativeMemory.Free(ptr: m_blob);
-                m_blob = null;
-            }
+            m_blob?.Dispose();
+            m_blob = null;
         }
     }
     // The library's contents for the file's writer, on whatever thread writes, or empty once it is released. Loads and

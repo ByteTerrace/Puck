@@ -49,10 +49,10 @@ public sealed unsafe class VulkanPipelineCache : IDisposable {
     /// <summary>Gets the native <c>VkPipelineCache</c> handle, or zero when the driver could not create one.</summary>
     public nint Handle { get; }
 
-    private static nint CreateHandle(VulkanDeviceCommands device, byte[]? data, out VkResult result) {
+    private static nint CreateHandle(VulkanDeviceCommands device, ReadOnlySpan<byte> data, out VkResult result) {
         fixed (byte* initialData = data) {
             var createInfo = new VkPipelineCacheCreateInfo {
-                InitialDataSize = ((nuint)(data?.Length ?? 0)),
+                InitialDataSize = ((nuint)data.Length),
                 PInitialData = ((nint)initialData),
                 SType = StructureTypePipelineCacheCreateInfo,
             };
@@ -171,14 +171,15 @@ public sealed unsafe class VulkanPipelineCache : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: identity);
         ArgumentNullException.ThrowIfNull(argument: file);
 
-        var data = file.Read();
+        using var input = file.Read();
+        ReadOnlySpan<byte> data = input is null ? default : input.GetSpan();
 
-        if ((data is not null) && (Refuse(
+        if ((input is not null) && (Refuse(
             data: data,
             identity: identity
         ) is { } reason)) {
             file.Refuse(reason: reason);
-            data = null;
+            data = default;
         }
 
         var handle = CreateHandle(
@@ -187,10 +188,10 @@ public sealed unsafe class VulkanPipelineCache : IDisposable {
             result: out var result
         );
 
-        if ((0 == handle) && (data is not null)) {
+        if ((0 == handle) && !data.IsEmpty) {
             file.Refuse(reason: $"vkCreatePipelineCache refused it ({result})");
             handle = CreateHandle(
-                data: null,
+                data: default,
                 device: device,
                 result: out result
             );
