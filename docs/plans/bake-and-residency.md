@@ -168,12 +168,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 5: Allocation and churn
 
-### 31. Incremental collider-set, presentation-manifest, shading-edit, and relight installs
-- **Delivers:** `WorldColliderSet.Build` and `WorldPresentationManifest.Builder` update incrementally over rows moved by a definition install; `WorldPrototype.DiffersInShadingAlone` avoids normalizing and copying every shape; `WorldSessionSceneEmitter.ResolveCamera` avoids installing a whole `WorldStateMirror` on first portal follow; and `SdfMeshIrradiance.BeginRelightGpu` stops doubling batch input rows per volume.
-- **Done when:** On the RTX 4070 running `puck benchmark --headless --route gallery`, lift-step allocation drops from 10–12 MB to <= 1 MB per step, worst step stays <= 20 ms, and GC pauses >= 20 ms equal 0 across the route.
-- **Touches:** `WorldColliderSet`, `WorldPresentationManifest`, `WorldPrototype`, `WorldSessionSceneEmitter`, `SdfMeshIrradiance`.
-- **After:** none.
-
 ### 32. LOH elimination, owned native storage for derived products, and streaming JSON serialization
 - **Delivers:** `SdfFieldEvaluator` side data (including `WorldQueryField.PartOf` and `WorldCameraClearance`) moves to reference-free native tables (`OwnedBuffer`) guarded by `ReaderEpochs` on `WorldClient.StaticField`; `SdfMeshPlanarMerge.Merge`, `SdfMeshCollapse.Levels`, `SdfMeshChunks.Bake`, and `SdfMeshCluster.Build` write directly into `SdfMeshStorage` with per-place tables and stage outputs charged to each bake group's `MemoryAccount` peak; and `CanonicalJsonDocument.SerializeCompact`, `CreationDocumentJsonConverter.Write`, and `CreationDocumentJson.Read` stream without growing multi-megabyte byte arrays or pinning 2–64 MiB `ArrayPool` buffers.
 - **Done when:** On the RTX 2060 warm player build over the `gallery` route, host memory stays <= 6144 MiB, `puck host heap` reports live large objects within 20% *(proposed)* of committed LOH bytes across repeated loops, `sdf.mesh-cache` `loads-declined=0`, and `world.reload` serialization allocates <= 50 MiB (down from ~520 MiB).
@@ -184,4 +178,4 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.
 - **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB *(proposed)* per frame.
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
-- **After:** 30, 31, 32.
+- **After:** 30, 32.
