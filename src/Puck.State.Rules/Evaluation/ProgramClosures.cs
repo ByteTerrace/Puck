@@ -140,12 +140,21 @@ internal abstract class ProgramNode {
 /// <summary>Builds the closure tree of a compiled program or gate. A program's tokens and a gate's tokens lower to
 /// one family of nodes over one context, so a gate is a program whose leaves are comparisons.</summary>
 internal static class ProgramClosures {
-    internal static ProgramNode Build(ProgramGraph.Node[] nodes, CellKind kind, ProgramReuse reuse) =>
-        new Builder().Program(nodes, kind, reuse);
+    private static readonly Puck.Abstractions.Collections.SharedPool<Builder> Builders = new(static () => new Builder());
+
+    internal static ProgramNode Build(ProgramGraph.Node[] nodes, CellKind kind, ProgramReuse reuse) {
+        var builder = Builders.Rent();
+        try { return builder.Program(nodes, kind, reuse); }
+        finally { builder.Release(); }
+    }
     /// <summary>Builds the tree a gate decides as.</summary>
     /// <param name="gate">The postfix gate.</param>
     /// <returns>The root node, answering one for open and zero for closed, and stopping on a faulted conjunct.</returns>
-    internal static ProgramNode BuildGate(ReadOnlySpan<GateToken> gate) => new Builder().Gate(gate: gate);
+    internal static ProgramNode BuildGate(ReadOnlySpan<GateToken> gate) {
+        var builder = Builders.Rent();
+        try { return builder.Gate(gate: gate); }
+        finally { builder.Release(); }
+    }
 
     /// <summary>The deepest a program's tree may recurse, through every call and fold body it reaches: a node is one
     /// frame of machine stack (a call's frame carries its arguments), so this bounds an evaluation's stack well inside
@@ -154,6 +163,15 @@ internal static class ProgramClosures {
     internal const int MaxDepth = 2048;
 
     private sealed class Builder {
+        private readonly List<ProgramNode> m_program = [];
+        private readonly List<(ProgramNode Node, sbyte StopWhen)> m_gate = [];
+
+        public void Release() {
+            m_program.Clear();
+            m_gate.Clear();
+            Builders.Return(this);
+        }
+
         // Pushes a node built over its operands (and the body it runs), recording how deep it recurses.
         private static void Add(List<ProgramNode> stack, ProgramNode node, ReadOnlySpan<ProgramNode> operands = default, ProgramNode? body = null, ProgramNode? alternative = null) {
             var deepest = Math.Max(body?.Depth ?? 0, alternative?.Depth ?? 0);
@@ -180,19 +198,23 @@ internal static class ProgramClosures {
             or BitInsertNode or BoardNode or BoardSlideNode or FunctionNode;
 
         public ProgramNode Program(ProgramGraph.Node[] nodes, CellKind kind, ProgramReuse reuse) {
-            var stack = new List<ProgramNode>();
-            var slotDepths = new int[reuse.Count];
+            var stack = m_program;
 
-            foreach (var (node, store, load) in reuse.Emit(nodes)) {
-                if (load >= 0) {
-                    stack.Add(new RecallNode(load) { ReadsOnlyMember = true, Depth = slotDepths[load] });
-                    continue;
-                }
-                Emit(node.Token);
-                if (store >= 0) {
-                    var body = stack[^1];
-                    slotDepths[store] = body.Depth;
-                    stack[^1] = new RememberNode(body, store) { Depth = body.Depth, ReadsOnlyMember = body.ReadsOnlyMember };
+            if (reuse.Count == 0) {
+                foreach (var node in ProgramGraph.Postfix(nodes)) { Emit(node.Token); }
+            } else {
+                var slotDepths = new int[reuse.Count];
+                foreach (var (node, store, load) in reuse.Emit(nodes)) {
+                    if (load >= 0) {
+                        stack.Add(new RecallNode(load) { ReadsOnlyMember = true, Depth = slotDepths[load] });
+                        continue;
+                    }
+                    Emit(node.Token);
+                    if (store >= 0) {
+                        var body = stack[^1];
+                        slotDepths[store] = body.Depth;
+                        stack[^1] = new RememberNode(body, store) { Depth = body.Depth, ReadsOnlyMember = body.ReadsOnlyMember };
+                    }
                 }
             }
 
@@ -321,7 +343,7 @@ internal static class ProgramClosures {
         }
 
         public ProgramNode Gate(ReadOnlySpan<GateToken> gate) {
-            var stack = new List<(ProgramNode Node, sbyte StopWhen)>(capacity: gate.Length);
+            var stack = m_gate;
 
             foreach (ref readonly var token in gate) {
                 switch (token.Op) {

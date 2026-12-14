@@ -6,6 +6,7 @@ namespace Puck.State.Rules;
 internal sealed class ProgramReuse {
     internal static ProgramReuse None { get; } = new(null);
     private readonly Dictionary<ProgramGraph.Node, int>? m_slots;
+    private static readonly Puck.Abstractions.Collections.SharedPool<HashSet<ProgramGraph.Node>> Visited = new(static () => new());
 
     private ProgramReuse(Dictionary<ProgramGraph.Node, int>? slots) => m_slots = slots;
 
@@ -13,15 +14,20 @@ internal sealed class ProgramReuse {
     // answer loaded at every later use: either costs more than the store and the loads that replace it.
     internal static ProgramReuse Plan(ProgramGraph.Node[] roots) {
         if (roots is not [_]) { return None; }
-        var seen = new HashSet<ProgramGraph.Node>();
-        Dictionary<ProgramGraph.Node, int>? slots = null;
-        foreach (var node in ProgramGraph.Postfix(roots)) {
-            if (node.CanReuse && Pays(node) && !seen.Add(node)) {
-                slots ??= [];
-                slots.TryAdd(node, slots.Count);
+        var seen = Visited.Rent();
+        try {
+            Dictionary<ProgramGraph.Node, int>? slots = null;
+            foreach (var node in ProgramGraph.Postfix(roots)) {
+                if (node.CanReuse && Pays(node) && !seen.Add(node)) {
+                    slots ??= [];
+                    slots.TryAdd(node, slots.Count);
+                }
             }
+            return slots is null ? None : new ProgramReuse(slots);
+        } finally {
+            seen.Clear();
+            Visited.Return(seen);
         }
-        return slots is null ? None : new ProgramReuse(slots);
     }
 
     internal int Count => m_slots?.Count ?? 0;
@@ -33,10 +39,7 @@ internal sealed class ProgramReuse {
     private static bool Pays(ProgramGraph.Node node) => (node.Length > 2) || node.ProbesKey;
 
     internal IEnumerable<(ProgramGraph.Node Node, int Store, int Load)> Emit(ProgramGraph.Node[] roots) {
-        if (m_slots is not { } slots) {
-            foreach (var node in ProgramGraph.Postfix(roots)) { yield return (node, -1, -1); }
-            yield break;
-        }
+        var slots = m_slots!;
         var seen = new bool[Count];
         foreach (var node in ProgramGraph.Postfix(roots, node => !slots.TryGetValue(node, out var slot) || !seen[slot])) {
             if (!slots.TryGetValue(node, out var slot)) {

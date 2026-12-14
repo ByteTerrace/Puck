@@ -107,18 +107,51 @@ internal sealed class ProgramGraph {
         _ => Identity(operand),
     };
 
-    internal static IEnumerable<Node> Postfix(Node[] roots, Func<Node, bool>? descend = null, bool openLexical = false) {
-        var pending = new Stack<(Node Node, bool Exit)>();
-        for (var index = roots.Length - 1; index >= 0; index--) { pending.Push((roots[index], false)); }
-        while (pending.TryPop(out var item)) {
-            var node = openLexical ? item.Node.OpenLexical() : item.Node;
-            if (item.Exit || node.Inputs.Length == 0 || descend?.Invoke(node) == false) {
-                yield return node;
-                continue;
+    internal static PostfixWalk Postfix(Node[] roots, Func<Node, bool>? descend = null, bool openLexical = false) =>
+        new(roots, descend, openLexical);
+
+    // Walks can nest while a call or lexical body is compiled. Each borrows a
+    // separate stack until the foreach exits, including early returns.
+    internal readonly struct PostfixWalk(Node[] roots, Func<Node, bool>? descend, bool openLexical) {
+        private static readonly Puck.Abstractions.Collections.SharedPool<Stack<(Node Node, bool Exit)>> Pending = new(static () => new());
+
+        public Enumerator GetEnumerator() => new(roots, descend, openLexical);
+
+        internal struct Enumerator : IDisposable {
+            private readonly Stack<(Node Node, bool Exit)> m_pending;
+            private readonly Func<Node, bool>? m_descend;
+            private readonly bool m_openLexical;
+            public Node Current { get; private set; }
+
+            internal Enumerator(Node[] roots, Func<Node, bool>? descend, bool openLexical) {
+                m_pending = Pending.Rent();
+                m_descend = descend;
+                m_openLexical = openLexical;
+                Current = null!;
+                Push(roots);
             }
-            pending.Push((node, true));
-            var inputs = node.Inputs;
-            for (var index = inputs.Length - 1; index >= 0; index--) { pending.Push((inputs[index], false)); }
+
+            private readonly void Push(Node[] inputs) {
+                for (var index = inputs.Length - 1; index >= 0; index--) { m_pending.Push((inputs[index], false)); }
+            }
+
+            public bool MoveNext() {
+                while (m_pending.TryPop(out var item)) {
+                    var node = m_openLexical ? item.Node.OpenLexical() : item.Node;
+                    if (item.Exit || node.Inputs.Length == 0 || m_descend?.Invoke(node) == false) {
+                        Current = node;
+                        return true;
+                    }
+                    m_pending.Push((node, true));
+                    Push(node.Inputs);
+                }
+                return false;
+            }
+
+            public readonly void Dispose() {
+                m_pending.Clear();
+                Pending.Return(m_pending);
+            }
         }
     }
 
