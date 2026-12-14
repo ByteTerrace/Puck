@@ -277,13 +277,14 @@ public sealed partial class WorldTick {
             var placement = placements[index];
             var responses = placement.Respond!;
             // Position is read only by FieldCondition entries; StateCondition responders never resolve placement frames.
-            var position = (HasFieldCondition(responses: responses)
+            var rowCount = ResponderRowCount(responses: responses);
+            var position = ((rowCount < 0)
                 ? FixedVector3.FromVector3(value: WorldDefinitionRows.ResolvedPosition(definition: definition, placement: placement))
                 : default);
 
             var responder = ((m_responderReuse.TryGetValue(key: responses, value: out var kept) && (kept.Index == index) && (kept.Position == position))
                 ? kept
-                : new Responder(index: index, position: position, responses: responses, rows: ResponderRows(responses: responses)));
+                : new Responder(index: index, position: position, responses: responses, rowCount: rowCount));
             count = responder.Reindex(offset: count);
             m_responders.Add(item: responder);
         }
@@ -297,49 +298,22 @@ public sealed partial class WorldTick {
         m_responderReuse.Clear();
     }
 
-    private static bool HasFieldCondition(IReadOnlyList<WorldPlacementResponse> responses) {
-        for (var index = 0; (index < responses.Count); index++) {
-            if (responses[index].When is not WorldPlacementResponseCondition.StateCondition) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // The rows every State entry reads (its primary and its comparand), or null when an entry is a Field condition or
-    // reads a row no arena version can vouch for: one that does not resolve, or one whose value moves with time.
-    private static string[]? ResponderRows(IReadOnlyList<WorldPlacementResponse> responses) {
+    // Negative for a field condition. State responders read their row names directly
+    // from the immutable response arms and keep only an offset into the stamp slabs.
+    private static int ResponderRowCount(IReadOnlyList<WorldPlacementResponse> responses) {
         var count = 0;
-
         for (var index = 0; (index < responses.Count); index++) {
-            if (responses[index].When is not WorldPlacementResponseCondition.StateCondition state) {
-                return null;
-            }
+            if (responses[index].When is not WorldPlacementResponseCondition.StateCondition state) { return -1; }
             count += ((state.ComparandState is not null) ? 2 : 1);
         }
-        if (count == 0) {
-            return [];
-        }
-
-        var rows = new string[count];
-        var write = 0;
-
-        for (var index = 0; (index < responses.Count); index++) {
-            var state = ((WorldPlacementResponseCondition.StateCondition)responses[index].When);
-
-            rows[write++] = state.State;
-            if (state.ComparandState is { } comparand) {
-                rows[write++] = comparand;
-            }
-        }
-        return rows;
+        return count;
     }
 
     // One responding placement's derived inputs, and the arena row versions its last full evaluation read under the
     // holding it confirmed. While the same arena and catalog hold every one of those rows at the same version, no row
     // it reads moved, so the value snapshot that evaluation recorded still matches and the sweep skips it unread. A row
     // with a value-over-time trait never vouches: its read moves with the clock while its version stands still.
-    private sealed class Responder(int index, FixedVector3 position, IReadOnlyList<WorldPlacementResponse> responses, string[]? rows) {
+    private sealed class Responder(int index, FixedVector3 position, IReadOnlyList<WorldPlacementResponse> responses, int rowCount) {
         public IReadOnlyList<WorldPlacementResponse> Responses { get; } = responses;
         private int m_offset;
         private StateArena? m_arena;
@@ -353,28 +327,35 @@ public sealed partial class WorldTick {
         public int Reindex(int offset) {
             Forget();
             m_offset = offset;
-            return checked(offset + (rows?.Length ?? 0));
+            return checked(offset + Math.Max(0, rowCount));
         }
 
         public bool RowsUnmoved(WorldTick owner, StateArena arena, WorldResponseHolding holding) {
             if (!m_observed || (m_holding != holding) || !ReferenceEquals(objA: m_arena, objB: arena) || !ReferenceEquals(objA: m_catalog, objB: arena.Catalog)) { return false; }
-            for (var row = 0; (row < rows!.Length); row++) {
+            for (var row = 0; (row < rowCount); row++) {
                 if (arena.RowVersion(rowOrdinal: owner.m_responseOrdinalsSlab![m_offset + row]) != owner.m_responseVersionsSlab![m_offset + row]) { return false; }
             }
             return true;
         }
         public void Forget() => m_observed = false;
         public void Observe(WorldTick owner, StateArena arena, WorldResponseHolding holding) {
-            if (rows is null) { return; }
-            for (var row = 0; (row < rows.Length); row++) {
-                if (!arena.Catalog.TryResolve(lane: StateLane.Document, name: rows[row], handle: out var handle) || arena.Layout[handle.Ordinal].VariesWithTime) { return; }
-                owner.m_responseOrdinalsSlab![m_offset + row] = handle.Ordinal;
-                owner.m_responseVersionsSlab![m_offset + row] = arena.RowVersion(rowOrdinal: handle.Ordinal);
+            if (rowCount < 0) { return; }
+            var offset = m_offset;
+            for (var index = 0; (index < Responses.Count); index++) {
+                var state = (WorldPlacementResponseCondition.StateCondition)Responses[index].When;
+                if (!Stamp(state.State) || ((state.ComparandState is { } comparand) && !Stamp(comparand))) { return; }
             }
             m_arena = arena;
             m_catalog = arena.Catalog;
             m_holding = holding;
             m_observed = true;
+
+            bool Stamp(string name) {
+                if (!arena.Catalog.TryResolve(lane: StateLane.Document, name: name, handle: out var handle) || arena.Layout[handle.Ordinal].VariesWithTime) { return false; }
+                owner.m_responseOrdinalsSlab![offset] = handle.Ordinal;
+                owner.m_responseVersionsSlab![offset++] = arena.RowVersion(rowOrdinal: handle.Ordinal);
+                return true;
+            }
         }
     }
 
