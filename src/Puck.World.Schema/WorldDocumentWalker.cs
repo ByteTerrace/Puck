@@ -135,14 +135,17 @@ public sealed partial class WorldDocumentWalker {
         ArgumentNullException.ThrowIfNull(argument: root);
         ArgumentNullException.ThrowIfNull(argument: visitor);
 
-        new Cursor(
-            tables: CurrentTables(),
-            visitor: visitor
-        ).Visit(
-            declared: null,
-            field: null,
-            value: root
-        );
+        var cursor = Cursor.Rent(tables: CurrentTables(), visitor: visitor, rewriter: null!);
+
+        try {
+            cursor.Visit(
+                declared: null,
+                field: null,
+                value: root
+            );
+        } finally {
+            Cursor.Return(cursor: cursor);
+        }
     }
     // Code the runtime replaced derived nothing a walk reads again: the revision moves, the tables are derived anew.
     private Tables CurrentTables() {
@@ -176,16 +179,19 @@ public sealed partial class WorldDocumentWalker {
         ArgumentNullException.ThrowIfNull(argument: root);
         ArgumentNullException.ThrowIfNull(argument: rewriter);
 
-        var rewritten = new Cursor(
-            rewriter: rewriter,
-            tables: CurrentTables()
-        ).Rewrite(
-            declared: null,
-            field: null,
-            value: root
-        );
+        var cursor = Cursor.Rent(tables: CurrentTables(), visitor: null!, rewriter: rewriter);
 
-        return (rewriter.Stopped ? root : (T)rewritten!);
+        try {
+            var rewritten = cursor.Rewrite(
+                declared: null,
+                field: null,
+                value: root
+            );
+
+            return (rewriter.Stopped ? root : (T)rewritten!);
+        } finally {
+            Cursor.Return(cursor: cursor);
+        }
     }
 
     private static Func<Type, bool> Contains(IEnumerable<Type> surfaces) {
@@ -502,14 +508,45 @@ public sealed partial class WorldDocumentWalker {
     }
 
     // One walk in progress: a visit (Visit) or a rewrite (Rewrite), whichever its constructor was handed.
-    internal sealed partial class Cursor(Tables tables, IWorldDocumentVisitor visitor, IWorldDocumentRewriter rewriter) {
+    internal sealed partial class Cursor(Tables tables) {
+        [ThreadStatic]
+        private static Cursor? WalkScratch;
+
+        private IWorldDocumentVisitor m_visitor = null!;
+        private IWorldDocumentRewriter m_rewriter = null!;
         // The reference values being walked above the one under visit: a value reached again below itself is a cycle.
         private readonly HashSet<object> m_active = new(comparer: ReferenceEqualityComparer.Instance);
         private readonly List<Segment> m_path = [];
 
+        public Cursor(Tables tables, IWorldDocumentVisitor visitor, IWorldDocumentRewriter rewriter) : this(tables: tables) {
+            m_visitor = visitor;
+            m_rewriter = rewriter;
+        }
         public Cursor(Tables tables, IWorldDocumentVisitor visitor) : this(rewriter: null!, tables: tables, visitor: visitor) {
         }
         public Cursor(Tables tables, IWorldDocumentRewriter rewriter) : this(rewriter: rewriter, tables: tables, visitor: null!) {
+        }
+
+        private Tables Tables => tables;
+
+        internal static Cursor Rent(Tables tables, IWorldDocumentVisitor visitor, IWorldDocumentRewriter rewriter) {
+            var cursor = WalkScratch;
+
+            if ((cursor is not null) && ReferenceEquals(objA: cursor.Tables, objB: tables)) {
+                WalkScratch = null;
+                cursor.m_visitor = visitor;
+                cursor.m_rewriter = rewriter;
+                return cursor;
+            }
+            return new Cursor(tables: tables, visitor: visitor, rewriter: rewriter);
+        }
+
+        internal static void Return(Cursor cursor) {
+            cursor.m_active.Clear();
+            cursor.m_path.Clear();
+            cursor.m_visitor = null!;
+            cursor.m_rewriter = null!;
+            WalkScratch = cursor;
         }
 
         public string FormatPath() {
@@ -540,11 +577,11 @@ public sealed partial class WorldDocumentWalker {
             if (
                 (value is null) ||
                 (value is string) ||
-                visitor.Stopped
+                m_visitor.Stopped
             ) {
                 return;
             }
-            if (!visitor.Enter(
+            if (!m_visitor.Enter(
                 site: new WorldDocumentSite(
                     field: field,
                     walk: this
@@ -559,7 +596,7 @@ public sealed partial class WorldDocumentWalker {
 
             if (
                 entered &&
-                !visitor.Stopped &&
+                !m_visitor.Stopped &&
                 ((tables.ShapeOf(type: type) ?? declared) is { } shape)
             ) {
                 VisitMembers(
@@ -574,7 +611,7 @@ public sealed partial class WorldDocumentWalker {
                 _ = m_active.Remove(item: value);
             }
 
-            visitor.Leave(value: value);
+            m_visitor.Leave(value: value);
         }
 
         private void VisitMembers(object value, WorldModelType shape) {
@@ -607,7 +644,7 @@ public sealed partial class WorldDocumentWalker {
                             );
                             m_path.RemoveAt(index: (m_path.Count - 1));
 
-                            if (visitor.Stopped) {
+                            if (m_visitor.Stopped) {
                                 return;
                             }
 
@@ -627,7 +664,7 @@ public sealed partial class WorldDocumentWalker {
                         );
                         m_path.RemoveAt(index: (m_path.Count - 1));
 
-                        if (visitor.Stopped) {
+                        if (m_visitor.Stopped) {
                             return;
                         }
                     }
@@ -642,7 +679,7 @@ public sealed partial class WorldDocumentWalker {
             if (
                 (value is null) ||
                 (value is string) ||
-                rewriter.Stopped
+                m_rewriter.Stopped
             ) {
                 return value;
             }
@@ -654,18 +691,18 @@ public sealed partial class WorldDocumentWalker {
             );
 
             if (tables.IsSurface(type: type)) {
-                return rewriter.Replace(
+                return m_rewriter.Replace(
                     site: site,
                     value: value
                 );
             }
             if (
                 !type.IsValueType &&
-                (rewriter.Reuse(value: value) is { } reused)
+                (m_rewriter.Reuse(value: value) is { } reused)
             ) {
                 return reused;
             }
-            if (!rewriter.Enters(site: site, value: value)) {
+            if (!m_rewriter.Enters(site: site, value: value)) {
                 return value;
             }
             if (
@@ -683,8 +720,8 @@ public sealed partial class WorldDocumentWalker {
                     )
                     : value);
 
-                if (!rewriter.Stopped) {
-                    rewriter.Left(rewritten: rewritten, value: value);
+                if (!m_rewriter.Stopped) {
+                    m_rewriter.Left(rewritten: rewritten, value: value);
                 }
 
                 return rewritten;
@@ -734,7 +771,7 @@ public sealed partial class WorldDocumentWalker {
                             value: held
                         );
 
-                        if (rewriter.Stopped) {
+                        if (m_rewriter.Stopped) {
                             m_path.RemoveAt(index: (m_path.Count - 1));
 
                             return value;
@@ -771,7 +808,7 @@ public sealed partial class WorldDocumentWalker {
 
                 m_path.RemoveAt(index: (m_path.Count - 1));
 
-                if (rewriter.Stopped) {
+                if (m_rewriter.Stopped) {
                     return pair;
                 }
                 if (isKey) {
@@ -812,7 +849,7 @@ public sealed partial class WorldDocumentWalker {
 
                 m_path.RemoveAt(index: (m_path.Count - 1));
 
-                if (rewriter.Stopped) {
+                if (m_rewriter.Stopped) {
                     return value;
                 }
                 if ((rebuilt is null) && !ReferenceEquals(objA: held, objB: next)) {
