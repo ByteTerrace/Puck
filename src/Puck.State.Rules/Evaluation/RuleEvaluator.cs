@@ -77,7 +77,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
     // The evaluation whose judged locals its gate computes on first read (PendLocals), and the first refusal one met.
     private CompiledRule? m_lazyRule;
-    private RuleLatch.BindingMemo?[]? m_lazyMemos;
+    private RuleLatch? m_lazyLatch;
+    private RuleLatch.BindingMemo[]? m_lazyMemos;
     private RuleSchedule[]? m_lazySchedules;
     private ulong m_lazyTick;
     private BindingsResult m_lazyRefusal;
@@ -355,10 +356,9 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // version unless a commit put its numbers back as they recently stood. A volatile schedule, a mismatch, or a dependency the host cannot answer for all count as
     // unproven, which is the safe default. `rows` is the schedule's rows the binding in flight depends on
     // (RuleSchedule.RowsFor), the array its capture was taken over, so the cache's length names the projection too.
-    private bool VersionsMatch(RuleSchedule schedule, int[] rows, ulong[]? cached) {
+    private bool VersionsMatch(RuleSchedule schedule, int[] rows, ReadOnlySpan<ulong> cached) {
         if (
             schedule.Volatile ||
-            (cached is null) ||
             (cached.Length != (rows.Length + schedule.Facts.Length))
         ) {
             return false;
@@ -376,16 +376,15 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         return true;
     }
-    // Overwrites a cached version array in place, reusing it when its length already matches the binding's dependency
-    // count; a dependency the host cannot answer for is recorded as zero, which VersionsMatch never trusts on its own.
-    private void CaptureVersions(RuleSchedule schedule, int[] rows, ref ulong[] cache) {
-        if (cache.Length != (rows.Length + schedule.Facts.Length)) {
-            cache = new ulong[(rows.Length + schedule.Facts.Length)];
-        }
+    // Overwrites a cached version slice in the latch's native slab, reusing it in place when its length already matches
+    // the binding's dependency count; a dependency the host cannot answer for is recorded as zero, which VersionsMatch
+    // never trusts on its own.
+    private void CaptureVersions(RuleLatch latch, RuleSchedule schedule, int[] rows, ref int slot, ref int length) {
+        var into = latch.WriteVersions(slot: ref slot, length: ref length, required: (rows.Length + schedule.Facts.Length));
 
-        m_host.Arena.CaptureContent(into: cache, rows: rows);
+        m_host.Arena.CaptureContent(into: into, rows: rows);
         for (var index = 0; (index < schedule.Facts.Length); index++) {
-            cache[(rows.Length + index)] = (TryFactVersion(fact: schedule.Facts[index], version: out var version) ? version : 0UL);
+            into[(rows.Length + index)] = (TryFactVersion(fact: schedule.Facts[index], version: out var version) ? version : 0UL);
         }
     }
     // The earliest tick a verdict captured now over a schedule's clock rows can no longer stand by its versions: the
@@ -1042,11 +1041,12 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // deferred to the firing (CompiledRule.Deferred). Judging fires nothing, so nothing in it can replace the arena;
     // what each step answered is what the judgement decides from. A deferred binding that cannot evaluate decides
     // nothing, exactly as it would have before the gate.
-    private Judgement Judge(CompiledRule rule, RuleLatch.RuleState state, RuleLatch.BindingSchedule scheduling, RuleSchedule? schedule, ulong tick, RuleTraceEvaluation? trace, bool firesWhenOpen) {
-        var memos = ((schedule is not null) ? Memos(scheduling: scheduling, count: (rule.Locals?.Length ?? 0)) : null);
+    private Judgement Judge(CompiledRule rule, RuleLatch latch, RuleLatch.RuleState state, RuleLatch.BindingEntry scheduling, RuleSchedule? schedule, ulong tick, RuleTraceEvaluation? trace, bool firesWhenOpen) {
+        var memos = ((schedule is not null) ? Memos(latch: latch, scheduling: scheduling, count: (rule.Locals?.Length ?? 0)) : null);
         // A Level gate computes its judged locals on first read, so one that closes before it reads a local never
         // computes it: `local x = e` costs what `e` written in the gate does.
         var lazy = PendLocals(
+            latch: latch,
             localSchedules: state.LocalSchedules,
             memos: memos,
             pending: PendingLocals(rule: rule, trace: trace),
@@ -1057,6 +1057,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             ? BindingsResult.Bound
             : EvaluateBindings(
                 deferred: false,
+                latch: latch,
                 rule: rule,
                 memos: memos,
                 localSchedules: state.LocalSchedules,
@@ -1119,6 +1120,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         if (opens && firesWhenOpen && (rule.Deferred is not null)) {
             var firing = EvaluateBindings(
                 deferred: true,
+                latch: latch,
                 rule: rule,
                 memos: memos,
                 localSchedules: state.LocalSchedules,
@@ -1144,10 +1146,11 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     }
     // The deadline of a binding its sweep's guard closed, whose judged locals never ran: one its comparison reads is
     // computed on that read, and one that cannot evaluate judges the binding again next tick.
-    private ulong GuardedWake(CompiledRule rule, RuleDeadline deadline, RuleLatch.RuleState state, RuleLatch.BindingSchedule scheduling, ulong tick) {
+    private ulong GuardedWake(CompiledRule rule, RuleDeadline deadline, RuleLatch latch, RuleLatch.RuleState state, RuleLatch.BindingEntry scheduling, ulong tick) {
         var lazy = PendLocals(
+            latch: latch,
             localSchedules: state.LocalSchedules,
-            memos: Memos(scheduling: scheduling, count: (rule.Locals?.Length ?? 0)),
+            memos: Memos(latch: latch, scheduling: scheduling, count: (rule.Locals?.Length ?? 0)),
             pending: PendingLocals(rule: rule, trace: null),
             rule: rule,
             tick: tick
@@ -1183,7 +1186,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         var entry = state.Binding(binding: binding);
         var existed = entry.Held.HasValue;
         var wasOpen = entry.Held == true;
-        var scheduling = entry.Schedule;
+        var scheduling = entry;
         // Scheduling never runs under a trace: a traced evaluation wants every binding and conjunct computed fresh. A
         // fresh latch keeps no verdict to stand on (every binding reads as never judged, and shares one entry,
         // RuleLatch.RuleState.Shared), so nothing is captured over one.
@@ -1204,7 +1207,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             (m_host.EngineTick < scheduling.EngineWake) &&
             (!refires || (scheduling.StepTicks == stepTicks)) &&
             VersionsMatch(
-            cached: scheduling.Versions,
+            cached: latch.ReadVersions(slot: scheduling.VersionSlot, length: scheduling.VersionLength),
             rows: BindingRows(schedule: standing),
             schedule: standing
         )
@@ -1220,7 +1223,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                 m_settled.Increment();
                 state.Spent.Settled++;
             }
-            latch.Touch(schedule: scheduling);
+            latch.Touch(entry: scheduling);
             EndTrace(entry: trace);
             m_rerun = false;
             m_minWake = Math.Min(val1: m_minWake, val2: scheduling.WakeTick);
@@ -1236,10 +1239,11 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         var judged = (guarded
             ? new Judgement(Decided: true, Faulted: false, Open: false, WakeTick: ((schedule?.Deadline is { } guardDeadline)
-                ? GuardedWake(deadline: guardDeadline, rule: rule, scheduling: scheduling, state: state, tick: tick)
+                ? GuardedWake(deadline: guardDeadline, latch: latch, rule: rule, scheduling: scheduling, state: state, tick: tick)
                 : ulong.MaxValue))
             : Judge(
                 firesWhenOpen: ((rule.Mode != ActionTriggerMode.Edge) || !wasOpen),
+                latch: latch,
                 rule: rule,
                 schedule: schedule,
                 scheduling: scheduling,
@@ -1257,7 +1261,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         var open = judged.Open;
 
-        latch.Touch(schedule: scheduling);
+        latch.Touch(entry: scheduling);
 
         if (
             (schedule is { } reads) &&
@@ -1267,9 +1271,11 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             // remembers what its reads looked like, so an unchanged read next time skips. A crossing's own firing may
             // move what it read, and then the versions differ and the next tick judges again.
             CaptureVersions(
-                cache: ref scheduling.Versions,
+                latch: latch,
+                length: ref scheduling.VersionLength,
                 rows: BindingRows(schedule: reads),
-                schedule: reads
+                schedule: reads,
+                slot: ref scheduling.VersionSlot
             );
             scheduling.Owner = reads;
             scheduling.WakeTick = Math.Min(val1: judged.WakeTick, val2: ClockWake(engineWake: out scheduling.EngineWake, schedule: reads, stepTicks: stepTicks, tick: tick));
@@ -1342,9 +1348,11 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             // read or wrote is named and versioned: fired again over the same versions it reads the same values and
             // writes what is already there. The verdict stands until a version it names moves.
             CaptureVersions(
-                cache: ref scheduling.Versions,
+                latch: latch,
+                length: ref scheduling.VersionLength,
                 rows: BindingRows(schedule: settles!),
-                schedule: settles!
+                schedule: settles!,
+                slot: ref scheduling.VersionSlot
             );
             scheduling.Owner = settles;
             scheduling.StepTicks = stepTicks;
@@ -1532,9 +1540,9 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     }
     // A fault decided nothing. A binding that merely could not evaluate (an absence) leaves its entry for the sweep to
     // close, as a closed gate would; one that faulted touches it, so the sweep keeps the verdict the entry last held.
-    private RuleOutcome HoldOnFault(bool faulted, RuleLatch latch, RuleLatch.BindingSchedule scheduling, RuleTraceEvaluation? trace) {
+    private RuleOutcome HoldOnFault(bool faulted, RuleLatch latch, RuleLatch.BindingEntry scheduling, RuleTraceEvaluation? trace) {
         if (faulted) {
-            latch.Touch(schedule: scheduling);
+            latch.Touch(entry: scheduling);
         }
         EndTrace(entry: trace);
 
@@ -1579,11 +1587,11 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     public BindingsResult EvaluateBindings(CompiledRule rule) {
         ArgumentNullException.ThrowIfNull(argument: rule);
 
-        var judged = EvaluateBindings(deferred: false, rule: rule, memos: null, localSchedules: [], tick: m_host.Tick, trace: null);
+        var judged = EvaluateBindings(deferred: false, latch: null, rule: rule, memos: null, localSchedules: [], tick: m_host.Tick, trace: null);
 
         return (((judged != BindingsResult.Bound) || (rule.Deferred is null))
             ? judged
-            : EvaluateBindings(deferred: true, rule: rule, memos: null, localSchedules: [], tick: m_host.Tick, trace: null));
+            : EvaluateBindings(deferred: true, latch: null, rule: rule, memos: null, localSchedules: [], tick: m_host.Tick, trace: null));
     }
 
     /// <summary>Populates one phase for a host-owned evaluation. Checked bindings also select the rule's live zones.</summary>
@@ -1594,7 +1602,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         ArgumentNullException.ThrowIfNull(rule);
         if (deferred && rule.Deferred is null) { return BindingsResult.Bound; }
 
-        var result = EvaluateBindings(rule, deferred, memos: null, localSchedules: [], tick: m_host.Tick, trace: null);
+        var result = EvaluateBindings(rule: rule, deferred: deferred, latch: null, memos: null, localSchedules: [], tick: m_host.Tick, trace: null);
         if (deferred || result != BindingsResult.Bound) { return result; }
 
         return RowsSelected(rule, trace: null) switch {
@@ -1607,9 +1615,17 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
     // One binding's memo array, sized to the rule's current local count; a stale array (a recompile changed the
     // count) is replaced, discarding its cached values.
-    private static RuleLatch.BindingMemo?[] Memos(RuleLatch.BindingSchedule scheduling, int count) {
+    private static RuleLatch.BindingMemo[]? Memos(RuleLatch latch, RuleLatch.BindingEntry scheduling, int count) {
+        if (count == 0) {
+            if (scheduling.Memos is { } existing) {
+                latch.ReleaseMemoVersions(memos: existing);
+                scheduling.Memos = null;
+            }
+            return null;
+        }
         if ((scheduling.Memos is not { } memos) || (memos.Length != count)) {
-            scheduling.Memos = memos = new RuleLatch.BindingMemo?[count];
+            latch.ReleaseMemoVersions(memos: scheduling.Memos);
+            scheduling.Memos = memos = new RuleLatch.BindingMemo[count];
         }
 
         return memos;
@@ -1646,7 +1662,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // (deferred false), or the ones deferred to the firing (deferred true), which read only judged ones and earlier
     // deferred ones. A binding that cannot evaluate closes the gate for this evaluation and is reported once per
     // category like any effect's arithmetic refusal. With memos, localSchedules holds each local's read schedule.
-    private BindingsResult EvaluateBindings(CompiledRule rule, bool deferred, RuleLatch.BindingMemo?[]? memos, RuleSchedule[] localSchedules, ulong tick, RuleTraceEvaluation? trace) {
+    private BindingsResult EvaluateBindings(CompiledRule rule, bool deferred, RuleLatch? latch, RuleLatch.BindingMemo[]? memos, RuleSchedule[] localSchedules, ulong tick, RuleTraceEvaluation? trace) {
         var declared = (rule.Locals ?? []);
 
         if (declared.Length == 0) {
@@ -1660,6 +1676,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             }
 
             var local = BindLocal(
+                latch: latch,
                 memos: memos,
                 localSchedules: localSchedules,
                 ordinal: ordinal,
@@ -1677,23 +1694,23 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     }
     // One local into its slot: its memo's value while every version the memo captured stands, computed afresh
     // otherwise.
-    private BindingsResult BindLocal(CompiledRule rule, int ordinal, RuleLatch.BindingMemo?[]? memos, RuleSchedule[] localSchedules, ulong tick, RuleTraceEvaluation? trace) {
+    private BindingsResult BindLocal(CompiledRule rule, int ordinal, RuleLatch? latch, RuleLatch.BindingMemo[]? memos, RuleSchedule[] localSchedules, ulong tick, RuleTraceEvaluation? trace) {
         var bound = rule.Locals![ordinal];
 
-        if (memos is { } cached) {
+        if ((latch is not null) && (memos is { } cached)) {
             var bindingSchedule = localSchedules[ordinal];
+            ref var memo = ref cached[ordinal];
 
             // A local reading a clock row is computed afresh: a memo keeps no wake of its own.
             if (
                 !bindingSchedule.Volatile &&
                 (bindingSchedule.ClockRows.Length == 0) &&
-                (cached[ordinal] is { } memo) &&
                 ReferenceEquals(
                 objA: memo.Owner,
                 objB: bindingSchedule
             ) &&
                 VersionsMatch(
-                cached: memo.Versions,
+                cached: latch.ReadVersions(slot: memo.VersionSlot, length: memo.VersionLength),
                 rows: BindingRows(schedule: bindingSchedule),
                 schedule: bindingSchedule
             )
@@ -1723,19 +1740,19 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             return local;
         }
 
-        if ((memos is { } cache) && (localSchedules[ordinal].ClockRows.Length == 0)) {
-            var memo = (cache[ordinal] ??= new RuleLatch.BindingMemo());
+        if ((latch is not null) && (memos is { } cache) && (localSchedules[ordinal].ClockRows.Length == 0)) {
             var bindingSchedule = localSchedules[ordinal];
-            var versions = memo.Versions;
+            ref var memo = ref cache[ordinal];
 
             CaptureVersions(
-                cache: ref versions,
+                latch: latch,
+                length: ref memo.VersionLength,
                 rows: BindingRows(schedule: bindingSchedule),
-                schedule: bindingSchedule
+                schedule: bindingSchedule,
+                slot: ref memo.VersionSlot
             );
             memo.Owner = bindingSchedule;
             memo.Value = value;
-            memo.Versions = versions;
         }
 
         trace?.Locals.Add(item: $"{bound.Name}={RuleEvaluation.DescribeFact(
@@ -1767,13 +1784,14 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     }
     // Takes a rule's judged locals as computed on first read for the evaluation in flight, or returns false for a host
     // that computes them first.
-    private bool PendLocals(CompiledRule rule, ulong pending, RuleLatch.BindingMemo?[]? memos, RuleSchedule[] localSchedules, ulong tick) {
+    private bool PendLocals(CompiledRule rule, ulong pending, RuleLatch latch, RuleLatch.BindingMemo[]? memos, RuleSchedule[] localSchedules, ulong tick) {
         if ((pending == 0UL) || !m_host.PendLocals(binder: this, pending: pending)) {
             return false;
         }
 
         m_host.ReserveLocals(rule.Locals!.Length);
         m_lazyRule = rule;
+        m_lazyLatch = latch;
         m_lazyMemos = memos;
         m_lazySchedules = localSchedules;
         m_lazyTick = tick;
@@ -1792,6 +1810,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
             left &= (left - 1UL);
             m_lazyRefusal = BindLocal(
+                latch: m_lazyLatch,
                 memos: m_lazyMemos,
                 localSchedules: m_lazySchedules!,
                 ordinal: ordinal,
@@ -1804,6 +1823,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         var refusal = m_lazyRefusal;
 
         m_lazyRule = null;
+        m_lazyLatch = null;
         m_lazyMemos = null;
         m_lazySchedules = null;
 
@@ -1811,6 +1831,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     }
     void ILocalBinder.Bind(int ordinal) {
         var bound = BindLocal(
+            latch: m_lazyLatch,
             memos: m_lazyMemos,
             localSchedules: m_lazySchedules!,
             ordinal: ordinal,

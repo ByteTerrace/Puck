@@ -80,10 +80,10 @@ public sealed partial class RuleEvaluator {
     // the verdict it last held, no verdict stands for a schedule, and the next tick judges again. The refusal is
     // counted against the rule, naming the row.
     private RuleOutcome Withheld(CompiledRule rule, StateFenceException? refusal, RuleLatch latch, RuleLatch.RuleState state, LatchKey binding) {
-        var scheduling = state.Binding(binding: binding).Schedule;
+        var scheduling = state.Binding(binding: binding);
 
         scheduling.Owner = null;
-        latch.Touch(schedule: scheduling);
+        latch.Touch(entry: scheduling);
         NoteWithheld(refusal: refusal, rule: rule);
 
         return RuleOutcome.Faulted;
