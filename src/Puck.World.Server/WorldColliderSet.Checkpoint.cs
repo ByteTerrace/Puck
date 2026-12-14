@@ -185,6 +185,24 @@ public sealed partial class WorldColliderSet {
         }
         (posed.SideAxis, posed.SideBox, posed.SideTop) = (axis, box, top);
     }
+    private static int EstimateRepeatCopies(ShapeDomainOp.Repeat repeat) {
+        if (repeat.IsUnbounded) { return 16; }
+
+        var start = (repeat.Start?.Value ?? SdfRepeatRange.OpenStart);
+        var stop = (repeat.Stop?.Value ?? SdfRepeatRange.OpenStop);
+        var countX = AxisRepeatCount(start: start.X, stop: stop.X);
+        var countY = AxisRepeatCount(start: start.Y, stop: stop.Y);
+        var countZ = AxisRepeatCount(start: start.Z, stop: stop.Z);
+        var product = ((countX * countY) * countZ);
+
+        return (int)Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: product);
+    }
+
+    private static long AxisRepeatCount(float start, float stop) =>
+        (((start > -SdfRepeatRange.OpenEnd) && (stop < SdfRepeatRange.OpenEnd) && (stop >= start))
+            ? Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: Math.Max(val1: 1L, val2: (((long)Math.Floor(stop) - (long)Math.Ceiling(start)) + 1L)))
+            : 16L);
+
     private static int EstimatePrimitiveCopies(CreationDocument document) {
         var shapes = document.Shapes;
         if ((shapes is null) || (shapes.Count == 0)) { return 0; }
@@ -200,8 +218,8 @@ public sealed partial class WorldColliderSet {
                 for (var j = 0; (j < ops.Count); j++) {
                     copies = ops[j] switch {
                         ShapeDomainOp.Symmetry => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * 2)),
-                        ShapeDomainOp.Polar polar => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * Math.Max(val1: 1, val2: polar.Count))),
-                        ShapeDomainOp.Repeat => Math.Max(val1: copies, val2: 16),
+                        ShapeDomainOp.Polar polar => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * (Math.Max(val1: 1, val2: polar.Count) * ((polar.Mirror == true) ? 2 : 1)))),
+                        ShapeDomainOp.Repeat repeat => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * EstimateRepeatCopies(repeat: repeat))),
                         _ => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * 4)),
                     };
                 }

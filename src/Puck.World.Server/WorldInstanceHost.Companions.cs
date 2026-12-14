@@ -227,20 +227,48 @@ public sealed partial class WorldInstanceHost {
             (custody.TitleOf(incarnation: ticket.Incarnation) is { Installed: true })
         )).Select(selector: ordinal => MemberIdAt(commits: commits, ordinal: ordinal)).ToArray();
     });
+    private void CollectUnfrozenRows(List<WorldInstance> into) {
+        into.Clear();
+        foreach (var row in m_instances.Values) {
+            if (!row.Server.IsRetiring) {
+                into.Add(item: row);
+            }
+        }
+    }
+
+    private bool IsTransferPendingOrInDoubt(string sourceInstance, ulong transferId) {
+        foreach (var pending in m_pendingTransfers) {
+            if ((pending.TransferId == transferId) && string.Equals(a: pending.SourceInstance, b: sourceInstance, comparisonType: StringComparison.Ordinal)) {
+                return true;
+            }
+        }
+        foreach (var pending in m_inDoubtTransfers) {
+            if ((pending.Transfer.TransferId == transferId) && string.Equals(a: pending.Transfer.SourceInstance, b: sourceInstance, comparisonType: StringComparison.Ordinal)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Tells each title authority of every hop this custodian settled under its title, until it acknowledges: home
     // settles the hop from the destination's own word and the acknowledgement is recorded here, one record each.
     private void NotifySettledHops() {
-        foreach (var row in UnfrozenRows()) {
-            var owed = row.Server.ExecuteAuthorityOperation(operation: () => row.Server.TransferEscrow.Custody.OwedHopNotices());
+        CollectUnfrozenRows(into: m_unfrozenScratch);
+        try {
+            foreach (var row in m_unfrozenScratch) {
+                var owed = row.Server.ExecuteAuthorityOperation(state: row.Server, operation: static server => server.TransferEscrow.Custody.OwedHopNotices());
 
-            foreach (var (key, incarnation, home) in owed) {
-                if (
-                    (row.Server.CustodyPeers?.Invoke(arg: home)?.SettleHop(incarnation: incarnation, key: key, source: row.Server.AuthorityIdentity) == true) &&
-                    (row.Server.RecordCustody(reason: out _, record: new WorldCrossingRecord.HopAcked(Incarnation: incarnation, Key: key)) != WorldCrossingDurability.Durable)
-                ) {
-                    break;
+                foreach (var (key, incarnation, home) in owed) {
+                    if (
+                        (row.Server.CustodyPeers?.Invoke(arg: home)?.SettleHop(incarnation: incarnation, key: key, source: row.Server.AuthorityIdentity) == true) &&
+                        (row.Server.RecordCustody(reason: out _, record: new WorldCrossingRecord.HopAcked(Incarnation: incarnation, Key: key)) != WorldCrossingDurability.Durable)
+                    ) {
+                        break;
+                    }
                 }
             }
+        } finally {
+            m_unfrozenScratch.Clear();
         }
     }
     // Abandons every key this authority minted a crossing with companions under, or granted its own hop under, whose
@@ -248,33 +276,35 @@ public sealed partial class WorldInstanceHost {
     // key is settled: one record per companion, each its own operation. A key still queued, and a departure in doubt,
     // wait.
     private void SettleOwnHops() {
-        foreach (var row in UnfrozenRows()) {
-            foreach (var transferId in row.Server.ExecuteAuthorityOperation(operation: () => row.Server.TransferEscrow.Custody.UnsettledOwnKeys())) {
-                if (
-                    m_pendingTransfers.Any(predicate: pending => string.Equals(a: pending.SourceInstance, b: row.Name, comparisonType: StringComparison.Ordinal) && (pending.TransferId == transferId)) ||
-                    m_inDoubtTransfers.Any(predicate: pending => string.Equals(a: pending.Transfer.SourceInstance, b: row.Name, comparisonType: StringComparison.Ordinal) && (pending.Transfer.TransferId == transferId))
-                ) {
-                    continue;
+        CollectUnfrozenRows(into: m_unfrozenScratch);
+        try {
+            foreach (var row in m_unfrozenScratch) {
+                foreach (var transferId in row.Server.ExecuteAuthorityOperation(state: row.Server, operation: static server => server.TransferEscrow.Custody.UnsettledOwnKeys())) {
+                    if (IsTransferPendingOrInDoubt(sourceInstance: row.Name, transferId: transferId)) {
+                        continue;
+                    }
+                    if (!row.Server.TryRecordCrossing(reason: out _, record: new WorldCrossingRecord.Settlement(Forwarded: [], Landed: [], Retired: [], TransferId: transferId))) {
+                        break;
+                    }
                 }
-                if (!row.Server.TryRecordCrossing(reason: out _, record: new WorldCrossingRecord.Settlement(Forwarded: [], Landed: [], Retired: [], TransferId: transferId))) {
-                    break;
+
+                var owed = row.Server.ExecuteAuthorityOperation(state: row.Server, operation: static server => server.TransferEscrow.Custody.OwedOwnHopSettlements());
+
+                foreach (var (key, incarnation, arrived) in owed) {
+                    if (row.Server.RecordCustody(
+                        reason: out _,
+                        record: new WorldCrossingRecord.HopDone(
+                            Arrived: arrived,
+                            Incarnation: incarnation,
+                            Key: key
+                        )
+                    ) != WorldCrossingDurability.Durable) {
+                        break;
+                    }
                 }
             }
-
-            var owed = row.Server.ExecuteAuthorityOperation(operation: () => row.Server.TransferEscrow.Custody.OwedOwnHopSettlements());
-
-            foreach (var (key, incarnation, arrived) in owed) {
-                if (row.Server.RecordCustody(
-                    reason: out _,
-                    record: new WorldCrossingRecord.HopDone(
-                        Arrived: arrived,
-                        Incarnation: incarnation,
-                        Key: key
-                    )
-                ) != WorldCrossingDurability.Durable) {
-                    break;
-                }
-            }
+        } finally {
+            m_unfrozenScratch.Clear();
         }
     }
 }

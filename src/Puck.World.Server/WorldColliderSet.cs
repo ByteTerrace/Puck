@@ -428,20 +428,10 @@ public sealed partial class WorldColliderSet : IContactField {
         var estimatedAttached = 0;
         for (var row = 0; (row < attachedRows.Count); row++) {
             BindMovingField(row, attachedRows[row], movingOnly);
-            estimatedAttached += (m_fieldContactRows[row] ? 1 : EstimatePrimitiveCopies(document: attachedRows[row].Creation.EngineDocument));
-            if (attachedRows[row].Placement.Net is not null) { estimatedAttached += 16; }
+            estimatedAttached += EstimateRowAttachedColliders(row: row, rowData: attachedRows[row]);
         }
         if (estimatedAttached > 0) {
-            m_attachedColliders.EnsureCapacity(capacity: estimatedAttached);
-            m_attachedColliderRows.EnsureCapacity(capacity: estimatedAttached);
-            m_previousAttachedColliders.EnsureCapacity(capacity: estimatedAttached);
-            m_previousAttachedColliderRows.EnsureCapacity(capacity: estimatedAttached);
-            m_movingHoldable.EnsureCapacity(capacity: estimatedAttached);
-            m_movingHoldableRows.EnsureCapacity(capacity: estimatedAttached);
-            m_movingGripOverrides.EnsureCapacity(capacity: estimatedAttached);
-            m_attachedSet.Reserve(colliderCapacity: estimatedAttached, groupCapacity: attachedRows.Count);
-            m_previousAttachedSet.Reserve(colliderCapacity: estimatedAttached, groupCapacity: attachedRows.Count);
-            m_movingHoldableSet.Reserve(colliderCapacity: estimatedAttached, groupCapacity: attachedRows.Count);
+            ReserveAttachedStorage(colliderCapacity: estimatedAttached);
         }
         m_attachedVisitor = RecordAttachedCopy;
         m_keepsRow = row => !Excludes(row: row);
@@ -1407,6 +1397,10 @@ public sealed partial class WorldColliderSet : IContactField {
                     m_scaledAttachedFields[index] = null;
                     m_scaledAttachedSizes[index] = default;
                     m_posedRows[index].Posed = false;
+                    var rowEstimate = EstimateRowAttachedColliders(row: index, rowData: moving);
+                    if (rowEstimate > m_posedRows[index].Colliders.Capacity) {
+                        m_posedRows[index].EnsureCapacity(count: rowEstimate);
+                    }
                 }
             } else {
                 var before = previous.Placements[row];
@@ -1437,9 +1431,41 @@ public sealed partial class WorldColliderSet : IContactField {
             }
         }
         m_rows = definition.Placements;
-        if (movingChanged) { ReposeAttached(null); }
+        if (movingChanged) {
+            var totalEstimate = 0;
+            for (var index = 0; (index < m_attachedRows.Count); index++) {
+                totalEstimate += EstimateRowAttachedColliders(row: index, rowData: m_attachedRows[index]);
+            }
+            if (totalEstimate > 0) { ReserveAttachedStorage(colliderCapacity: totalEstimate); }
+            ReposeAttached(null);
+        }
         m_contentRevision++;
         return true;
+    }
+
+    private int EstimateRowAttachedColliders(int row, MovingSolidRow rowData) {
+        var count = (m_fieldContactRows[row] ? 1 : EstimatePrimitiveCopies(document: rowData.Creation.EngineDocument));
+
+        if (rowData.Placement.Net is { } net) {
+            var columns = Math.Max(val1: 2, val2: net.Columns);
+            var rows = Math.Max(val1: 2, val2: net.Rows);
+
+            count += (((columns - 1) * rows) + (columns * (rows - 1)) + ((columns - 1) * (rows - 1)));
+        }
+        return count;
+    }
+
+    private void ReserveAttachedStorage(int colliderCapacity) {
+        m_attachedColliders.EnsureCapacity(capacity: colliderCapacity);
+        m_attachedColliderRows.EnsureCapacity(capacity: colliderCapacity);
+        m_previousAttachedColliders.EnsureCapacity(capacity: colliderCapacity);
+        m_previousAttachedColliderRows.EnsureCapacity(capacity: colliderCapacity);
+        m_movingHoldable.EnsureCapacity(capacity: colliderCapacity);
+        m_movingHoldableRows.EnsureCapacity(capacity: colliderCapacity);
+        m_movingGripOverrides.EnsureCapacity(capacity: colliderCapacity);
+        m_attachedSet.Reserve(colliderCapacity: colliderCapacity, groupCapacity: m_attachedRows.Count);
+        m_previousAttachedSet.Reserve(colliderCapacity: colliderCapacity, groupCapacity: m_attachedRows.Count);
+        m_movingHoldableSet.Reserve(colliderCapacity: colliderCapacity, groupCapacity: m_attachedRows.Count);
     }
 
     // A changed contact source can move roots of rows whose own holding did not change.

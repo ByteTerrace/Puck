@@ -145,6 +145,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     private readonly Queue<PendingTransfer> m_pendingTransfers = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<(WorldMobilityIdentity Mobility, WorldCommand.PoseSpawn Pose, Guid OperationId, Action<WorldSubmissionResult> Completion)> m_pendingPoseHomes = new();
     private readonly List<InDoubtTransfer> m_inDoubtTransfers = [];
+    private readonly List<WorldInstance> m_unfrozenScratch = [];
 
     /// <summary>Replays every delivery and callback recorded off the pump while the boundary window was closed: each
     /// remote authority's stream and route updates, and each admitted server's outbox when no tick of that server

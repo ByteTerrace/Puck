@@ -658,6 +658,13 @@ public sealed partial class WorldServer : IWorldServerHost {
         using var gate = EnterAuthorityGate();
         return operation();
     }
+    /// <summary>Executes a stateful authority operation under the same gate without a closure allocation.</summary>
+    /// <exception cref="InvalidOperationException">This activation has frozen for retirement.</exception>
+    public TResult ExecuteAuthorityOperation<TState, TResult>(TState state, Func<TState, TResult> operation) {
+        ArgumentNullException.ThrowIfNull(operation);
+        using var gate = EnterAuthorityGate();
+        return operation(arg: state);
+    }
     /// <summary>Executes a void authority operation under the same gate.</summary>
     /// <exception cref="InvalidOperationException">This activation has frozen for retirement.</exception>
     public void ExecuteAuthorityOperation(Action operation) {
