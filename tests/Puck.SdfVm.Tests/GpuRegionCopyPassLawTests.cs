@@ -1,5 +1,6 @@
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Memory;
 using Puck.Hosting;
 using Puck.Shaders;
 using Puck.Testing;
@@ -73,6 +74,44 @@ public sealed class GpuRegionCopyPassLawTests {
         second.Release();
         Assert.Equal(expected: 0, actual: cache.SharedPipelines);
     }
+    private sealed class StagingWindow : IAllocationObserver {
+        public long Limit;
+        public long Held;
+        public bool TryAcquire(long bytes, MemoryBacking backing) {
+            if (bytes > Limit - Held) { return false; }
+            Change(bytes, backing);
+            return true;
+        }
+        public void Change(long bytes, MemoryBacking backing) {
+            Assert.Equal(MemoryBacking.DeviceBlocks, backing);
+            Held += bytes;
+            Assert.InRange(Held, 0L, Limit);
+        }
+    }
+
+    [Fact]
+    public void RefusedStagingLeavesTheUploadOwedAndTheNextFlushReservesOnlyItsRing() {
+        var gpu = new UploadModelGpu();
+        var pass = new GpuRegionCopyPass(kernel: new byte[] { UploadModelGpu.RegionCopyBytecode }, pipelines: new GpuPassPipelineCache());
+        var lease = pass.Acquire(device: gpu);
+        var staging = new StagingWindow();
+
+        using (var region = Region(gpu, Ready(lease), GpuResidencyPolicy.Staged, 4096, 3, staging)) {
+            var before = region.OwnedBytes.HostVisible;
+            _ = region.Write(bytes: new byte[] { 2, 4, 6, 8 }, offset: 0);
+            _ = Assert.Throws<GpuMemoryRefusedException>(() => region.Flush(0));
+            Assert.Equal(0L, staging.Held);
+            Assert.Equal(before, region.OwnedBytes.HostVisible);
+            staging.Limit = 3L * 4096;
+            Copy(gpu, region, 0);
+            Assert.True(staging.Held > 0L);
+            Assert.Equal(before + (ulong)staging.Held, region.OwnedBytes.HostVisible);
+            Assert.Equal(region.Contents.ToArray(), gpu.Memory(region.Buffer(0).BufferHandle)[..4096]);
+        }
+        Assert.Equal(0L, staging.Held);
+        lease.Release();
+    }
+
     [InlineData(GpuResidencyPolicy.InPlace)]
     [InlineData(GpuResidencyPolicy.Ring)]
     [InlineData(GpuResidencyPolicy.Staged)]
@@ -149,7 +188,7 @@ public sealed class GpuRegionCopyPassLawTests {
 
         return pipeline!.Compute!;
     }
-    private static GpuRegion Region(UploadModelGpu gpu, IGpuComputePipeline pipeline, GpuResidencyPolicy policy, int byteCount, int slots) =>
+    private static GpuRegion Region(UploadModelGpu gpu, IGpuComputePipeline pipeline, GpuResidencyPolicy policy, int byteCount, int slots, IAllocationObserver? staging = null) =>
         new(
             bindings: gpu.Services.Bindings,
             buffers: gpu.Services.BufferFactory,
@@ -160,5 +199,5 @@ public sealed class GpuRegionCopyPassLawTests {
             recorder: gpu.Services.Recorder,
             slotCount: slots,
             name: default
-        );
+        ) { StagingGrowth = staging };
 }

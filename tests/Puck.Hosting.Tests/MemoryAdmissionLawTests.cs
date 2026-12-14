@@ -255,6 +255,46 @@ public sealed class MemoryAdmissionLawTests {
     }
 
     [Fact]
+    public void ConcurrentWorkspaceStartsShareOneWindowAndContinuationsCanFinish() {
+        var account = PoolAccount();
+        using var answers = Authoring(account, "readback");
+        using var bake = Authoring(account, "bake");
+        using var scene = Authoring(account, "scene");
+
+        const long Window = 256L * Mebibyte;
+        Assert.True(answers.TryReserveStanding(16L * Mebibyte));
+        Assert.True(bake.TryReserveWorkspace(200L * Mebibyte, Window));
+        Assert.False(scene.TryReserveWorkspace(57L * Mebibyte, Window));
+        Assert.True(answers.TryAcquire(16L * Mebibyte, MemoryBacking.NativeAllocator));
+        Assert.False(scene.TryReserveWorkspace(41L * Mebibyte, Window));
+        answers.Change(-16L * Mebibyte, MemoryBacking.NativeAllocator);
+        Assert.True(scene.TryReserveWorkspace(56L * Mebibyte, Window));
+        Assert.True(bake.TryReserveWorkspace(300L * Mebibyte, Window));
+        scene.ReleaseReservation();
+        bake.ReleaseReservation();
+        Assert.True(scene.TryReserveWorkspace(300L * Mebibyte, Window));
+        Assert.Equal(316L * Mebibyte, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
+    }
+
+    [Fact]
+    public void IdleReadbackCapacityCannotStarveAnIndependentScene() {
+        var account = PoolAccount();
+        using var answers = Authoring(account, "readback");
+        using var bake = Authoring(account, "bake");
+        using var scene = Authoring(account, "scene");
+
+        const long Window = 64L * Mebibyte;
+        Assert.True(answers.TryReserve(Window * 2));
+        Assert.True(answers.TryReserveStanding(Window * 2));
+        Assert.True(bake.TryReserveWorkspace(Window - 1200, Window));
+        Assert.True(scene.TryReserveWorkspace(1200, Window));
+        Assert.Equal(3 * Window, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
+        answers.ReleaseReservation();
+        scene.ReleaseReservation();
+        Assert.False(scene.TryReserveWorkspace(1201, Window));
+    }
+
+    [Fact]
     public void AWaitingStageRetainsOnlyItsInputsAndAllowsOtherWork() {
         var account = PoolAccount();
         using var group = Authoring(account, "group");

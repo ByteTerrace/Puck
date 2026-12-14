@@ -71,8 +71,9 @@ namespace Puck.SdfVm;
 /// <para>
 /// Credit is a rate of wall time. It accrues by the time since the last accrual, whichever service made it, at the live
 /// share, so the work a second does not fall with the frame rate: a service that found the budget empty marks it wanted
-/// (<see cref="Want"/>), and the next accrual then banks the whole gap, up to <see cref="MostBankSeconds"/> of it. An
-/// accrual nobody waited on banks at most one frame allowance, so the frame after an idle spell carries no more
+/// (<see cref="Want"/>). A busy service banks up to one period per queue slot or <see cref="MostBankSeconds"/>, whichever is
+/// longer. The queue still admits only a single frame allowance. An idle service banks at most one allowance,
+/// so the frame after an idle spell carries no more
 /// background work than any other. A service that is serviced while its host waits asks when the budget next holds
 /// (<see cref="UntilHolds"/>) and comes back then.
 /// </para>
@@ -126,8 +127,8 @@ namespace Puck.SdfVm;
 /// <param name="time">The clock the credit accrues by (<see cref="IGpuDeviceContext.Time"/>); <see langword="null"/> reads
 /// <see cref="TimeProvider.System"/>.</param>
 public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
-    /// <summary>The longest gap between accruals whose GPU time is banked whole when a service waited on the budget: a
-    /// tenth of a second, the slowest pump the budget holds its rate across.</summary>
+    /// <summary>The minimum banking horizon of a busy service. At low refresh the horizon
+    /// covers one display period per slot awaiting submission or timing.</summary>
     public const double MostBankSeconds = 0.1;
     /// <summary>The most GPU time, in seconds, the budget owes: half a second. Charges past it are dropped and
     /// counted.</summary>
@@ -197,6 +198,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 
     private long m_at;
     private bool m_wanted;
+    private long m_lastBackground;
     private double m_charged;
     private double m_granted;
     private double m_uploaded;
@@ -422,12 +424,18 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         }
     }
     /// <summary>Gets how long a service whose next job the deadline holds waits before it offers the job again: the priced
-    /// length of the charged jobs in flight, at most a period; at least one period while the frame is over its period or
-    /// nothing is in flight, since the job then waits for the credit to bank its price and nothing queued will complete to
-    /// wake it. Safe to read from any thread.</summary>
+    /// length of the charged jobs in flight, at most a period. When the queue has drained,
+    /// wake at the held job's credit deadline. Poll at least once a period to renew the hold.</summary>
     public double DeadlineRetrySeconds {
         get {
-            lock (m_gate) { return ((m_over || (m_queuedJobs == 0)) ? Math.Max(val1: m_queued, val2: m_period) : Math.Min(val1: m_queued, val2: m_period)); }
+            lock (m_gate) {
+                if (m_queuedJobs > 0) { return m_over ? Math.Max(m_queued, m_period) : Math.Min(m_queued, m_period); }
+                if (m_holder is null) { return m_period; }
+                var delay = m_heldOwed
+                    ? (m_heldSeconds - m_owedCredit) * m_period / m_owedFrame
+                    : (m_heldSeconds - m_credit) / m_share;
+                return Math.Clamp(delay, 0.0, Math.Min(m_period, ActiveSeconds / 2.0));
+            }
         }
     }
     /// <summary>Returns whether a frame whose own submissions take <paramref name="frameSeconds"/> of GPU time each
@@ -465,6 +473,10 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             var holder = HolderAt(now: now);
 
             if (HeldFrom(holder: holder, turn: turn)) { return Drained; }
+            // The same service can have both kinds of work. Once a waiting background
+            // job is paid for, let the queue drain for it. Otherwise a succession of
+            // owed jobs on that turn can keep displacing it on every refill.
+            if (holder is not null && !m_heldOwed && m_credit >= m_heldSeconds) { return Drained; }
 
             var owed = ((awaitedShare > 0.0) ? Math.Max(val1: m_owedFrame, val2: AwaitedSecondsOf(awaitedShare: awaitedShare)) : m_owedFrame);
 
@@ -731,9 +743,13 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             var seconds = ((m_at != 0) ? Math.Max(val1: 0.0, val2: ((now - m_at) / ((double)m_time.TimestampFrequency))) : 0.0);
             // The cap bounds what an accrual adds, never what the budget already holds: several services accrue in one
             // frame, and all but the first find no time has passed. A hold banks up to its job's price.
-            var cap = (m_wanted ? (MostBankSeconds * m_share) : (m_share * m_period));
-
-            var held = (HolderAt(now: now) is not null);
+            // Waiting on a queue deadline or a timestamp is also demand. An intervening
+            // service poll must not discard the time the first service waited for.
+            var held = HolderAt(now) is not null;
+            var horizon = Math.Max(MostBankSeconds, SdfGpuWork.SlotCount * m_period);
+            var busy = m_wanted || (held && !m_heldOwed) ||
+                (m_lastBackground != 0 && now - m_lastBackground <= horizon * m_time.TimestampFrequency);
+            var cap = m_share * (busy ? horizon : m_period);
 
             if (held && !m_heldOwed) { cap = Math.Max(val1: cap, val2: m_heldSeconds); }
             var before = m_credit;
@@ -862,13 +878,15 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
                 // Zero marks an idle turn (Idle), which a clock that reads zero must not.
                 turn.ActiveAt = Math.Max(val1: now, val2: 1L);
             }
-            // The holder's job, owed or not, is the one its hold banked or drained the queue for.
-            if ((turn is not null) && ReferenceEquals(objA: m_holder, objB: turn)) { LetGo(); }
+            // Owed work may run while the optional job banks its price without
+            // giving up the latter's place in the queue.
+            if (turn is not null && ReferenceEquals(m_holder, turn) && owed == m_heldOwed) { LetGo(); }
             if (owed) {
                 m_owedJobs++;
                 m_owedEpochs |= 1;
                 return new SdfGpuWorkCharge(Debited: ChargeOwed(seconds: seconds), Queued: queued) { Epoch = m_epoch, Owed = true, Turn = turn, Weight = weight };
             }
+            m_lastBackground = Math.Max(1L, now);
             return new SdfGpuWorkCharge(Debited: Charge(seconds: seconds), Queued: queued) { Epoch = m_epoch, Turn = turn, Weight = weight };
         }
     }

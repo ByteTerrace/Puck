@@ -14,7 +14,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
     private static SdfMeshBakeBatch DispatchOf(object job) =>
         job is BakeWindow window ? window.Batch : (SdfMeshBakeBatch)job;
 
-    private BakeWindow? TryResume(SdfProgram field, long work, bool queued, bool owed, double span, ref long held) =>
+    private BakeWindow? TryResume(SdfProgram field, long work, bool queued, bool owed, double span, ref double held) =>
         TryResume(ref m_owedSampling, field, work, queued, owed, span, ref held) ??
         TryResume(ref m_backgroundSampling, field, work, queued, owed, span, ref held);
 
@@ -23,7 +23,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
     // the windows in flight have answered. Each take hands out the lattice's next window while any is left, whatever
     // windows of it are still in flight: the windows are disjoint ranges of one lattice, so each frame's allowance queues
     // its own windows rather than one window a round trip through the queue.
-    private BakeWindow? TryResume(ref Sampling? pending, SdfProgram field, long work, bool queued, bool owed, double span, ref long held) {
+    private BakeWindow? TryResume(ref Sampling? pending, SdfProgram field, long work, bool queued, bool owed, double span, ref double held) {
         if (pending is null) { return null; }
         if (pending.Finished) {
             pending = null;
@@ -40,10 +40,17 @@ internal sealed partial class SdfMeshBakeGpuWork {
             return null;
         }
         if (!pending.Untaken || (owed && !owesFrame)) { return null; }
+        // A full-field window can cost much more per instruction than a masked
+        // lattice interleaved with it. Keep its own last timing across the split.
+        if (pending.SecondsPerUnit > 0 && double.IsFinite(span)) {
+            var local = span / pending.SecondsPerUnit;
+            if (local < work) { work = Math.Max(1L, (long)local); }
+        }
         if (queued && (work < pending.LeastWork)) {
             // The window the hold drains the queue for is the least the rate sizes to the take's span, which its price must
             // name.
-            held = Math.Max(val1: pending.LeastWork, val2: m_rate.LeastUnits(most: long.MaxValue, span: span));
+            held = Math.Max(pending.LeastWork * pending.SecondsPerUnit,
+                m_rate.SecondsOf(Math.Max(pending.LeastWork, m_rate.LeastUnits(most: long.MaxValue, span: span))));
             return null;
         }
         return pending.Take(work);
@@ -72,6 +79,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
         private bool m_failed;
         private volatile bool m_finished;
 
+        public double SecondsPerUnit { get; set; }
         public SdfProgram Field { get; } = field;
         public SdfMeshBakeBatch LogicalBatch { get; } = logicalBatch;
         // Whether the lattice is answered or handed back: nothing of it is left to take, fly or answer.

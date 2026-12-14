@@ -360,6 +360,25 @@ public sealed class SdfResidencySelectorLawTests {
         }
         Assert.Equal(actual: jobs, expected: 1);
     }
+    [Theory]
+    [InlineData(0.1)]
+    [InlineData(0.2)]
+    public void ASlowDisplayBanksTimeAcrossPollsButQueuesOnlyOneAllowance(double period) {
+        var clock = VirtualClock.ForDevice();
+        var budget = new SdfGpuWorkBudget(clock);
+        var turn = budget.Join("bake");
+        budget.Unread(period, "cold");
+        budget.Accrue();
+        var charge = budget.ChargeGpu(budget.GpuCredit, turn: turn);
+        for (var interval = 0; interval < 2 * SdfGpuWork.SlotCount; interval++) {
+            clock.Advance(TimeSpan.FromSeconds(period / 2));
+            budget.Accrue();
+        }
+        budget.Leave(charge);
+        Assert.Equal(SdfGpuWork.SlotCount * period * SdfGpuWork.GpuShare, budget.GpuCredit, precision: 9);
+        Assert.Equal(period * SdfGpuWork.GpuShare, budget.AllowanceOf(turn).Seconds, precision: 9);
+    }
+
     [Fact]
     public void TheWorkBudgetsShareFollowsTheTimeTheFrameLeavesFree() {
         const double Period = (1.0 / 60.0);
@@ -560,6 +579,26 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.False(condition: budget.FrameOver);
         Assert.False(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
     }
+    [Fact]
+    public void AWaitingWindowKeepsItsTurnWhileOwedJobsRunAndDrainsOnceFunded() {
+        var clock = VirtualClock.ForDevice();
+        var budget = new SdfGpuWorkBudget(clock);
+        var turn = budget.Join("scene");
+        var price = budget.FrameAllowanceSeconds * 2;
+
+        budget.Accrue();
+        budget.Hold(turn, price);
+        Assert.True(budget.OwedAllowance(turn).Seconds > 0);
+        var charge = budget.ChargeGpu(0.001, owed: true, turn: turn);
+        clock.Advance(TimeSpan.FromSeconds(0.05));
+        budget.Accrue();
+        Assert.Equal(0.0, budget.OwedAllowance(turn).Seconds);
+        budget.Leave(charge);
+        Assert.False(budget.AllowanceOf(turn).Queued);
+        budget.Leave(budget.ChargeGpu(price, turn: turn));
+        Assert.True(budget.OwedAllowance(turn).Seconds > 0);
+    }
+
     [Fact]
     public void AnOwedUnitPastTheOwedAllowanceRunsWholeOnlyOnceTheOwedCreditHasPaidForIt() {
         const double Period = (1.0 / 60.0);
@@ -827,7 +866,7 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: (1, (1, 0)), actual: (selector.Bias, selector.BiasSteps));
     }
     [Fact]
-    public void AMeshRegionsStagingIsAdmittedOnUnifiedMemoryWhereItsGrowthIsRefused() {
+    public void AFlushReservesStagingApartFromTheDestinationEvenOnUnifiedMemory() {
         // Unified memory: one segment in the host's pool, which the regions' buffers and their staging share.
         var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L * Gibibyte));
         var ledger = new GpuDeviceMemoryWork(backend: "law", owners: account.DeviceOwners(backend: "law"));
@@ -857,10 +896,19 @@ public sealed class SdfResidencySelectorLawTests {
         // The region cannot grow: its limit is what it holds, and an allocation past it is refused.
         Assert.Equal(expected: (64L * Mebibyte), actual: grant.ReserveGrowth(capacityBytes: (64L * Mebibyte), mostBytes: (64L * Gibibyte)));
         Assert.False(condition: Allocate(allocation: 0x12, bytes: (128L * Mebibyte), family: RegionFamily, overLimit: out _));
-        // Its staging is transfer storage under another owner: a flush that stages more than any before it is admitted,
-        // past the limit and counted, never refused, so an upload does not throw for want of room.
-        Assert.True(condition: Allocate(allocation: 0x13, bytes: (128L * Mebibyte), family: StagingFamily, overLimit: out var staged));
-        Assert.True(condition: staged);
-        Assert.Equal(expected: ((128L * Mebibyte), 1L), actual: (account.ReadAdmission(pool: PhysicalMemory.Host).OverLimit, account.ReadAdmission(pool: PhysicalMemory.Host).OverLimitGrants));
+        using var staging = selector.ReserveStaging();
+        Assert.Equal(MemoryClass.Workspace, staging.Class);
+        Assert.Equal(PhysicalMemory.Host, staging.Pool);
+        Assert.False(staging.TryReserve(128L * Mebibyte));
+        Assert.Equal(0L, staging.Peak);
+        Assert.False(Allocate(0x13, 128L * Mebibyte, StagingFamily, out _));
+
+        account.SetBudget(bytes: account.Headroom + 384L * Mebibyte);
+        Assert.True(staging.TryReserve(128L * Mebibyte));
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).Room);
+        Assert.True(Allocate(0x13, 128L * Mebibyte, StagingFamily, out var over));
+        Assert.False(over);
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).OverLimit);
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).Room);
     }
 }

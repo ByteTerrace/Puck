@@ -440,6 +440,10 @@ public sealed class SdfGpuWork : IDisposable {
     /// whose frames come slower (a heavy frame, or one the compositor throttles) stages more a step and lands its words
     /// in the same seconds.</summary>
     public const double UploadBytesPerSecond = ((SlotCount * UploadChunkBytes) * 60.0);
+
+    // Bound work in preparation by the payload the shared service could land in one
+    // second per in-flight slot. Readback and both CPU producers share this lead.
+    internal const long WorkspaceWindow = (long)(SlotCount * UploadBytesPerSecond);
     /// <summary>The share of wall time, between steps, one step spends recording jobs at most: two milliseconds of a
     /// 60 Hz frame. A step spends at least <see cref="HostBudget"/> and at most <see cref="MostHostBudget"/>.</summary>
     public const double HostShare = 0.12;
@@ -1548,12 +1552,14 @@ public sealed class SdfGpuWork : IDisposable {
         // Retain the taken job even if submission throws, so disposal waits its fence and abandons it.
         slot.Job = job;
         slot.Client = client;
+        // Submission can run the entire job before it returns. The wall interval
+        // validating the device timestamps must include that time on the queue.
+        slot.SubmittedAt = m_time.GetTimestamp();
         using (GpuQueueWork.Attribute(category: client.Category)) {
             m_gpu.QueueSubmitter.Submit(commandBufferHandles: [commandBuffer], fence: slot.Fence);
         }
         slot.Fence.SignalOnCompletion(signal: m_service!.Signal);
         if (WaitingOf(client: client) is { } submitted) { _ = m_waiting.Remove(item: submitted); }
-        slot.SubmittedAt = m_time.GetTimestamp();
         slot.Estimate = estimate;
         slot.Allowance = allowance;
         slot.Charged = charged;

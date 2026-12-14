@@ -68,10 +68,8 @@ public sealed class SdfResidencySelector {
     /// <summary>The owner every mesh region's buffers are named under (<see cref="GpuObjectName.Owner"/>), apart from
     /// the tables' other objects, so the account reserves and classes the regions on their own.</summary>
     public const string RegionOwner = "sdf.mesh-region";
-    /// <summary>The owner every mesh region's staging buffers are named under: transfer storage, which the account
-    /// neither reserves nor classes with the regions, so a flush that stages more than the last is never refused as a
-    /// region's growth is. On unified memory it lies in the pool the regions do, where it is fixed storage: admitted,
-    /// counted, and past a full pool's limit counted as that.</summary>
+    /// <summary>The owner of the mesh region's host-visible requests, rings and packed landing
+    /// buffers. Each store reserves their simultaneous peak separately from its destination.</summary>
     public const string RegionStagingOwner = "sdf.mesh-region-staging";
     /// <summary>The owner a background GPU job's buffers are created under (<see cref="SdfGpuWork"/>'s slots: points,
     /// samples, hits, readbacks): workspace, reserved before it is allocated and refused when its pool has no room,
@@ -183,6 +181,12 @@ public sealed class SdfResidencySelector {
         device: m_account.ReserveDevice(memoryClass: MemoryClass.Workspace, owner: WorkOwner, pool: Pool),
         host: m_account.ReserveDevice(memoryClass: MemoryClass.Workspace, owner: WorkOwner, pool: PhysicalMemory.Host)
     );
+    /// <summary>Reserves the host workspace for a region's staging. The store reserves its
+    /// request headers for life and asks for growth with each flush and packed upload.</summary>
+    /// <returns>An empty reservation in the host pool, including on unified memory.</returns>
+    public MemoryAccount.DeviceReservation ReserveStaging() => m_account.ReserveDevice(
+        memoryClass: MemoryClass.Workspace, owner: RegionStagingOwner, pool: PhysicalMemory.Host);
+
     /// <summary>Returns a reservation for one residency's lighting: fixed storage under <see cref="LightingOwner"/>, in
     /// the pool the mesh regions lie in, which the residency's irradiance volume sizes from its tier and the trace words
     /// its standing static meshes need (<see cref="SdfLightingHold.Reserve"/>).</summary>
@@ -559,7 +563,7 @@ public sealed class SdfResidencySelector {
 /// holds once grown before any of it is allocated (<see cref="ReserveGrowth"/>, <see cref="Grown"/>): a mapped region's
 /// chunks (<see cref="Mapped"/>), or the buffer that stands and the one that replaces it together. The reservation falls
 /// to what stands once the replaced buffer's or the unmapped chunks' readers finish (<see cref="Released"/>). The region's staging is another owner's memory
-/// (<see cref="SdfResidencySelector.RegionStagingOwner"/>), outside the reservation on every device.
+/// (<see cref="SdfResidencySelector.RegionStagingOwner"/>), reserved separately in the host pool by the flush or upload that sizes it.
 /// </para>
 /// Called on the frame thread, apart from the reads the selector's line makes.
 /// </summary>
@@ -616,7 +620,7 @@ public sealed class SdfResidencyGrant : IDisposable {
     // then (SdfResidencySelector.DemandStands).
     internal long BounceRevision = -1L;
 
-    /// <summary>Records the bytes the region's first buffer holds and reserves them with its staging as the
+    /// <summary>Records the bytes the region's first buffer holds and reserves them as the
     /// reservation's floor: storage a residency cannot draw without, reserved whatever the pool holds.</summary>
     /// <param name="capacityBytes">The bytes the region's buffer holds.</param>
     public void Created(long capacityBytes) {

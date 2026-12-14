@@ -1,0 +1,185 @@
+// A budget step starts at meadow. Cut to glacier for the water and ice, then walk
+// the nave line to the gallery. All three views share one residency and mesh store.
+schema: "puck.world.definition.v1"
+documentId: "residency-pressure"
+
+import "../gallery/set" defaults
+import "../gallery/defaults"
+import "../standard/benchmark"
+import "../standard/fir-fiber"
+import "../standard/flashlight"
+import "../standard/visitors"
+import "../standard/foliage"
+import "../standard/scatter"
+import "../standard/water"
+import "../gallery/shapes"
+import "../gallery/building/layout"
+import "../gallery/building/root"
+import "../gallery/painting-room"
+import "labs/lab-kit"
+
+metadata {
+  title: "Lakeside gallery"
+  description: "A meadow west of the gallery, a glacial lake and a straight walk from the valley to the glass doors."
+}
+
+host {
+  authorityNamespace: "residency-pressure"
+}
+
+let pressureSeats = 4
+let pressureVisitors = 8
+let pressurePlayers = (pressureSeats + pressureVisitors)
+
+galleryStand(
+  frame: galleryFrame,
+  floors: galleryFloorsAll,
+  seats: pressureSeats,
+  players: pressurePlayers,
+  home: "../gallery/building/"
+)
+flashlight(torches: 8)
+admission [sessionAdmissionRow(domain: "*")]
+
+bodies {
+  capacity: (pressurePlayers + galleryStandBodies(galleryFloorsAll))
+  localSeats: pressureSeats
+  networkPlayers: pressureVisitors
+  seatSpawns [meadow]
+}
+
+// The meadow meets the west lawn. The lake sits off the walk on its south side.
+let meadowX = (galleryGrounds.x0 - 24)
+let lakeAt = [0, 0, -15]
+let lakeBowl = [10, 3, 9]
+function meadowPoint(x, z) = galleryWorld((meadowX + x), 0, (naveMid + z))
+
+prototypes {
+  grassTuft("lakeside-grass")
+  flowerCluster("lakeside-flowers")
+  prototype "lakeside-meadow" {
+    document {
+      schema: "puck.creation.v2"
+      name: "lakeside-meadow"
+      palette [
+        { color: "#698343", roughness: 0.94 }
+        { color: "#706B5D", roughness: 0.8 }
+      ]
+      shape Box "turf" {
+        material: 0
+        position [0, -2, -6]
+        scale [24, 2, 26]
+      }
+      shape Superellipsoid "basin" {
+        material: 1
+        position: lakeAt
+        scale: lakeBowl
+        exponent: 2
+        blend: Subtraction
+      }
+    }
+  }
+  prototype "meltwater" {
+    document {
+      schema: "puck.creation.v2"
+      name: "meltwater"
+      palette [lakeMaterial(waterPalette[0] with { glass: lakeGlass }, lakeFlowLayer, { radius: 0 })]
+      shape Cylinder "lake" {
+        material: 0
+        position [0, -2, 0]
+        scale [10, 1.8, 10]
+      }
+    }
+  }
+  prototype "blue-ice" {
+    document {
+      schema: "puck.creation.v2"
+      name: "blue-ice"
+      palette: glacierPalette
+      shape Superellipsoid "toe" {
+        material: 0
+        position [0, -1, 0]
+        scale [4, 5, 4]
+        exponent: 4
+      }
+      shape Superellipsoid "serac" {
+        material: 3
+        position [1, 2, -2]
+        scale [2.7, 6, 2]
+        exponent: 5
+      }
+      shape Superellipsoid "snow" {
+        material: 1
+        position [1, 7.75, -2]
+        scale [2.5, 0.6, 1.8]
+        exponent: 3
+      }
+    }
+  }
+}
+
+placements {
+  placement "meadow-ground" {
+    prototype: "lakeside-meadow"
+    position: meadowPoint(0, 0)
+    solid
+  }
+  placement "meadow-lake" {
+    prototype: "meltwater"
+    position: (meadowPoint(0, 0) + lakeAt)
+  }
+  for i in range(0, 5) {
+    placement $"ice-{i}" {
+      prototype: "blue-ice"
+      position: meadowPoint((6 * i - 12), (-26 + (i % 2)))
+      solid
+    }
+  }
+  placement "wildflowers" {
+    prototype: "lakeside-grass"
+    position: meadowPoint(0, 0)
+    groundScatter(
+      bounds: scatterBounds([-22, 0, -4], [22, 0, 16]),
+      minSpacing: 0.46,
+      cellSize: 8,
+      variants: [
+        scatterVariant("lakeside-grass", weight: 8, scaleRange: [0.82, 1.14])
+        scatterVariant("lakeside-flowers", weight: 1, scaleRange: [0.86, 1.12])
+      ],
+      thinFrom: 24,
+      thinTo: 46,
+      thinShrink: 0.5,
+      maxPerCell: 360
+    )
+  }
+}
+
+spawnPoints [
+  { id: "meadow", position: meadowPoint(-18, 0), yawDegrees: 270 }
+  { id: "glacier", position: meadowPoint(0, -4), yawDegrees: 0 }
+  galleryForecourtSpawn(galleryFrame)
+]
+
+commands [
+  goCommand(home: "meadow", help: "Visit meadow, glacier, forecourt or any gallery stop.")
+]
+
+routes [
+  {
+    name: "gallery-approach"
+    program: "walker"
+    chapters [
+      {
+        name: "From the meadow to the entrance"
+        steps [
+          { $type: "pose", spawn: meadow }
+          { $type: "line", text: "player.camera.view first" }
+          { $type: "go", point: galleryWorld(meadowX, 0, naveMid), pace: "walk", within: 0.35 }
+          { $type: "go", point: galleryWorld(galleryForecourt[0], 0, naveMid), pace: "walk", within: 0.35 }
+          { $type: "go", point: galleryWorld(entranceInside[0], 0, naveMid), pace: "walk", within: 0.35 }
+          { $type: "rest", seconds: 2 }
+        ]
+      }
+    ]
+  }
+]

@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Abstractions.Waiting;
 
 namespace Puck.SdfVm;
@@ -52,7 +53,17 @@ public sealed partial class SdfMeshIrradianceScene {
             try {
                 if (m_closed) { return default; }
                 if (!Present) {
-                    if (!Rebuild()) { return default; }
+                    try {
+                        if (!Rebuild()) { return default; }
+                    } catch (Exception error) when (HostMemoryRefusedException.Of(error) is not null) {
+                        // A partial hierarchy is never a readable table. Leave the upload
+                        // owed so the next reader can retry once the pool has room.
+                        Free();
+                        return default;
+                    } catch {
+                        Free();
+                        throw;
+                    }
                     m_trim = false;
                     Volatile.Write(ref m_readers, 1);
                     // CPU fallback and replacement-device uploads can span thousands of rays or chunks.

@@ -1659,7 +1659,7 @@ public sealed partial class SdfMeshPathBake {
                     // The same owner holds this admission through storage. A miss says nothing about smaller groups.
                     var peak = checked(group.Memory.Bytes + AdmissionPeakOf(group.Final!));
                     if (peak >= leastDeferred) { continue; }
-                    if (!group.Memory.TryReserve(peak)) {
+                    if (!group.Memory.TryReserveWorkspace(peak, SdfGpuWork.WorkspaceWindow)) {
                         leastDeferred = peak;
                         if (!group.DeferredReported) {
                             SdfMeshBakeReport.Deferred(account: HostAccount, admitted: admitted, peak: peak, residency: Residency, selector: group.Selector);

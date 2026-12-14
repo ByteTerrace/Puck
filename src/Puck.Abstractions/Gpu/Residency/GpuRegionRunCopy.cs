@@ -12,6 +12,7 @@ namespace Puck.Abstractions.Gpu;
 /// write of the destination by the one recording door.
 /// </summary>
 internal sealed class GpuRegionRunCopy : IDisposable {
+    internal const int RequestWords = GpuRegion.CopyHeaderWords + (3 * GpuRegion.MaxCopyRuns);
     private readonly GpuCopyRequests m_requests;
     private readonly uint m_mode;
     private readonly List<(int Destination, int Source, int Words)> m_runs = [];
@@ -25,7 +26,7 @@ internal sealed class GpuRegionRunCopy : IDisposable {
         in GpuObjectName name, int slotCount, uint mode) {
         m_mode = mode;
         m_requests = new GpuCopyRequests(bindings: bindings, buffers: buffers, name: in name, names: [name], pipeline: pipeline, recorder: recorder,
-            requestWords: (GpuRegion.CopyHeaderWords + (3 * GpuRegion.MaxCopyRuns)), slotCount: slotCount);
+            requestWords: RequestWords, slotCount: slotCount);
     }
 
     // The runs owed, and the gather source they read (null for moves).

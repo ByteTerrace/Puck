@@ -119,6 +119,15 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         }
     }
 
+    private static MemoryAccount.Owner CreateWorkspace() => MemoryAccount.Shared.CreateOwner(
+        name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
+
+    // Each parallel geometry needs two bounds and an ordinal for each piece while
+    // flattening, then centroids, order and at most two tree nodes per piece. The
+    // initial estimate uses the selected levels. A refill knows its actual split count.
+    private static long WorkspaceBytes(long count, int rowBytes) =>
+        checked(count * (3L * Unsafe.SizeOf<Vector3>() + sizeof(int) + 2L * Unsafe.SizeOf<Node>() + rowBytes));
+
     // Every scene sharing this content holds a claim on its draw pages and top-level
     // placement data. Only the final release returns pages to the pool.
     private sealed class Content : TraceRows {
@@ -141,7 +150,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             NodeStorage?.Free();
         }
         protected override bool Rebuild() {
-            using var workspace = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace);
+            using var workspace = CreateWorkspace();
             _ = BuildTop(this, workspace, default);
             return true;
         }
@@ -355,6 +364,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         var pending = new List<(GeometryKey Key, SdfMesh Mesh)>();
         List<Geometry>? borrowed = null;
         var statics = 0;
+        var triangles = 0L;
 
         // Indexed: an interface list's enumerator is an allocation.
         for (var index = 0; (index < draws.Count); index++) {
@@ -381,13 +391,19 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             }
             geometries.Add(key: key, value: null!);
             pending.Add(item: (key, draw.Mesh));
+            triangles += key.Level == 0 ? draw.Mesh.TriangleCount : draw.Mesh.Levels[key.Level - 1].TriangleCount;
         }
 
         var built = new Geometry?[pending.Count];
 
-        var workspace = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace);
+        var workspace = CreateWorkspace();
         var content = new Content();
         try {
+            var peak = WorkspaceBytes(triangles, sizeof(int));
+            if (peak > 0 && !workspace.TryReserveWorkspace(peak, SdfGpuWork.WorkspaceWindow)) {
+                throw new HostMemoryRefusedException(workspace.Name, peak);
+            }
+
             // The largest first, so one long build does not start last.
             pending.Sort(comparison: static (a, b) => b.Mesh.TriangleCount.CompareTo(value: a.Mesh.TriangleCount));
             fork.Run(partitions: pending.Count, body: index => built[index] = Geometry.Build(key: pending[index].Key, mesh: pending[index].Mesh, workspace: workspace, allocator: allocator, fork: fork));
@@ -465,6 +481,10 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         var medians = 0;
 
         foreach (ref readonly var instance in instances) { count += instance.Geometry.Braids.Length; }
+        var peak = WorkspaceBytes(count, Unsafe.SizeOf<Entry>());
+        if (peak > 0 && !workspace.TryReserveWorkspace(peak, SdfGpuWork.WorkspaceWindow)) {
+            throw new HostMemoryRefusedException(workspace.Name, peak);
+        }
 
         // Build workspace only, native: the scene keeps none of these past its build.
         using (var entries = OwnedBuffer<Entry>.OfLength(allocator: null, clear: false, length: count, observer: workspace))
@@ -1063,15 +1083,11 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         }
 
         protected override bool Rebuild() {
-            using var workspace = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace);
+            using var workspace = CreateWorkspace();
+            if (!workspace.TryReserveWorkspace(WorkspaceBytes(OrdinalCount, sizeof(int)), SdfGpuWork.WorkspaceWindow)) { return false; }
             using var scratch = new RentedScope(owner: workspace, allocator: copies.Allocator);
 
-            try {
-                return Build(new GeometryKey(Mesh, Level), Mesh, workspace, storage, scratch, default, this) is not null;
-            } catch {
-                Free();
-                throw;
-            }
+            return Build(new GeometryKey(Mesh, Level), Mesh, workspace, storage, scratch, default, this) is not null;
         }
 
         public ReadOnlySpan<int> Braids => m_braids.Span;

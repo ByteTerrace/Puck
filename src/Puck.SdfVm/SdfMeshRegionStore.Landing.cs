@@ -476,13 +476,42 @@ public sealed partial class SdfMeshRegionStore {
     // The most free packed buffers the landing keeps between jobs.
     private const int LandingFreeBuffers = 2;
 
+    // The headers are fixed. Under the store gate every other byte is promised at the
+    // allocation that sizes it and returned with its buffer, including retired readers.
+    private sealed class Staging : IAllocationObserver, IDisposable {
+        private const long Headers = (LandingSlots + UploadSlots) * GpuRegion.RunCopyStagingBytesPerSlot;
+        private readonly MemoryAccount.DeviceReservation m_hold;
+
+        public Staging(MemoryAccount.DeviceReservation hold) {
+            m_hold = hold;
+            _ = hold.TryReserve(Headers, Headers);
+        }
+
+        public string Name => m_hold.Owner;
+        public bool TryAcquire(long bytes, MemoryBacking backing) => m_hold.TryReserve(checked(m_hold.Peak + bytes), Headers);
+        public void Change(long bytes, MemoryBacking backing) {
+            if (!TryAcquire(bytes, backing)) { throw new GpuMemoryRefusedException(bytes, "host", Name, byDevice: false); }
+        }
+        public void Dispose() => m_hold.Dispose();
+
+        public void Release(IGpuStorageBuffer buffer) {
+            var bytes = (long)buffer.SizeBytes;
+            buffer.Dispose();
+            Change(-bytes, MemoryBacking.DeviceBlocks);
+        }
+    }
+
+    private sealed class RetiredLanding(Staging staging, IGpuStorageBuffer buffer) : IDisposable {
+        public void Dispose() => staging.Release(buffer);
+    }
+
     private IGpuStorageBuffer TakeLandingBuffer(ulong bytes) {
         var size = Math.Max(val1: bytes, val2: (ulong)SdfGpuWork.MostUploadJobBytes);
 
         while (m_landingFree.TryPop(result: out var free)) {
             if (free.SizeBytes >= size) { return free; }
             _ = m_landingBuffers.Remove(item: free);
-            free.Dispose();
+            m_staging.Release(free);
         }
 
         // The take runs on the frame thread, which never makes a device memory block: a buffer whose block is not made yet
@@ -490,8 +519,14 @@ public sealed partial class SdfMeshRegionStore {
         // the block the provisioning thread made.
         IGpuStorageBuffer buffer;
 
-        using (GpuMemoryProvisioning.Defer()) {
-            buffer = m_device.Services.BufferFactory.CreateHostVisible(name: new GpuObjectName(owner: SdfWorldTables.ObjectOwner, part: "mesh-landing"), sizeBytes: size, usage: GpuBufferUsage.Storage);
+        m_staging.Change((long)size, MemoryBacking.DeviceBlocks);
+        try {
+            using (GpuMemoryProvisioning.Defer()) {
+                buffer = m_device.Services.BufferFactory.CreateHostVisible(name: new GpuObjectName(owner: m_staging.Name, part: "mesh-landing"), sizeBytes: size, usage: GpuBufferUsage.Storage);
+            }
+        } catch {
+            m_staging.Change(-(long)size, MemoryBacking.DeviceBlocks);
+            throw;
         }
         m_landingBuffers.Add(item: buffer);
         return buffer;
@@ -502,7 +537,7 @@ public sealed partial class SdfMeshRegionStore {
         if (buffer is null) { return; }
         if (retire || (m_landingFree.Count >= LandingFreeBuffers)) {
             _ = m_landingBuffers.Remove(item: buffer);
-            if (retire && used) { m_retired.Hold(item: buffer); } else { buffer.Dispose(); }
+            if (retire && used) { m_retired.Hold(item: new RetiredLanding(m_staging, buffer)); } else { m_staging.Release(buffer); }
             return;
         }
         m_landingFree.Push(item: buffer);
@@ -518,7 +553,7 @@ public sealed partial class SdfMeshRegionStore {
         }
         m_landingPacker?.Dispose();
         m_landingPacker = null;
-        foreach (var buffer in m_landingBuffers) { buffer.Dispose(); }
+        foreach (var buffer in m_landingBuffers) { m_staging.Release(buffer); }
         m_landingBuffers.Clear();
         m_landingFree.Clear();
     }

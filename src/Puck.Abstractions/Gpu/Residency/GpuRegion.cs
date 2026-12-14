@@ -174,6 +174,16 @@ public sealed unsafe class GpuRegion : IDisposable {
     // Told of every change to the host copy's storage, outside the native allocator (MemoryBacking.NativeDirect).
     private readonly IAllocationObserver? m_hostCopies;
 
+    /// <summary>Gets the per-slot host-visible bytes a staged region with move and gather requests
+    /// needs before the first flush. The owner reserves these for the region's lifetime.</summary>
+    public const long RunCopyStagingBytesPerSlot = (long)RequestReserveBytes + (2L * GpuRegionRunCopy.RequestWords * sizeof(uint));
+
+    /// <summary>Gets the reservation for staging growth above the initial request buffers. A flush
+    /// reserves the new buffer while the old one still stands. Retirement returns each obsolete
+    /// buffer with its last reader. A refusal leaves the copy owed.</summary>
+    public IAllocationObserver? StagingGrowth { get; init; }
+    private long m_stagingGrowth;
+
     private IGpuRegionSource? m_source;
     // Whether the words past the host copy are an owner's: a source holds them, or an exact source was handed over and
     // let go after its upload (RecordCopy), which leaves the host copy where it stands.
@@ -1038,6 +1048,7 @@ public sealed unsafe class GpuRegion : IDisposable {
             retired.Ring.Dispose();
         }
         m_retiredRings.Clear();
+        ReleaseStaging(m_stagingGrowth);
 
         m_ownedBuffers.Clear();
         m_carrySource = null;
@@ -2479,20 +2490,42 @@ public sealed unsafe class GpuRegion : IDisposable {
 
         return recorded;
     }
+    private IGpuStorageBuffer CreateStaging(in GpuObjectName name, long bytes) {
+        if (StagingGrowth is { } budget && !budget.TryAcquire(bytes, MemoryBacking.DeviceBlocks)) {
+            throw new GpuMemoryRefusedException(bytes, "host", budget.Name, byDevice: false);
+        }
+        m_stagingGrowth += bytes;
+        try {
+            return m_buffers.CreateHostVisible(name: name, sizeBytes: (ulong)bytes, usage: m_usage);
+        } catch {
+            ReleaseStaging(bytes);
+            throw;
+        }
+    }
+
+    private void ReleaseStaging(long bytes) {
+        if (bytes == 0L) { return; }
+        m_stagingGrowth -= bytes;
+        StagingGrowth?.Change(-bytes, MemoryBacking.DeviceBlocks);
+    }
+
+    private void RetireStaging(IGpuStorageBuffer buffer) {
+        var bytes = (long)buffer.SizeBytes;
+
+        buffer.Dispose();
+        ReleaseStaging(bytes);
+    }
+
     // Returns the slot's request buffer, replaced first by one of at least the bytes asked when it holds fewer (the slot's
     // last submission has retired, so the buffer is free). The copy sets are written again before each slot's next copy.
     private IGpuStorageBuffer RequestFor(int slot, ulong bytes) {
         var buffer = m_hostBuffers[slot];
 
         if (bytes <= buffer.SizeBytes) { return buffer; }
-        var replacement = m_buffers.CreateHostVisible(
-            name: HostName(slot: slot),
-            sizeBytes: ((ulong)GpuCapacity.Grown(current: ((long)buffer.SizeBytes), required: ((long)bytes), ceiling: MaxCopyHeaderBytes, divisor: 1)),
-            usage: m_usage
-        );
+        var replacement = CreateStaging(HostName(slot), GpuCapacity.Grown(current: (long)buffer.SizeBytes, required: (long)bytes, ceiling: MaxCopyHeaderBytes, divisor: 1));
 
         _ = m_ownedBuffers.Remove(item: buffer);
-        buffer.Dispose();
+        RetireStaging(buffer);
         m_ownedBuffers.Add(item: replacement);
         m_hostBuffers[slot] = replacement;
         m_copySets!.ForgetWriter(region: this);
@@ -2510,7 +2543,7 @@ public sealed unsafe class GpuRegion : IDisposable {
 
             if (!ReferenceEquals(objA: retired.Ring, objB: ring)) { continue; }
             if (--retired.Live == 0) {
-                retired.Ring.Dispose();
+                RetireStaging(retired.Ring);
                 m_retiredRings.RemoveAt(index: index);
             }
             return;
@@ -2551,14 +2584,14 @@ public sealed unsafe class GpuRegion : IDisposable {
             // An oversized ring no block lives in is given back before its replacement is asked for, so the shrink never
             // holds both.
             if (oversized && (live == 0L) && (CountBlocksIn(ring: m_ring!) == 0)) {
-                m_ring!.Dispose();
+                RetireStaging(m_ring!);
                 m_ring = null;
                 fit = -1L;
             }
             IGpuStorageBuffer replacement;
 
             try {
-                replacement = m_buffers.CreateHostVisible(name: m_stagingName, sizeBytes: ((ulong)size), usage: m_usage);
+                replacement = CreateStaging(m_stagingName, size);
             } catch (GpuMemoryRefusedException) when (fit >= 0L) {
                 // A shrink is optional: a ring with room for the block keeps serving when its smaller replacement is
                 // refused.
@@ -2566,7 +2599,7 @@ public sealed unsafe class GpuRegion : IDisposable {
             }
 
             if (m_ring is { } old) {
-                if (CountBlocksIn(ring: old) == 0) { old.Dispose(); }
+                if (CountBlocksIn(ring: old) == 0) { RetireStaging(old); }
                 else { m_retiredRings.Add(item: new RetiredRing(ring: old, live: CountBlocksIn(ring: old))); }
             }
             m_ring = replacement;
@@ -2590,7 +2623,7 @@ public sealed unsafe class GpuRegion : IDisposable {
     // more staging than that; the next flush takes a ring sized to what it stages.
     private void DropIdleRing() {
         if ((m_ring is not { } ring) || (((long)ring.SizeBytes) <= RingFloorBytes) || (CountBlocksIn(ring: ring) != 0)) { return; }
-        ring.Dispose();
+        RetireStaging(ring);
         m_ring = null;
         m_ringHead = 0L;
     }

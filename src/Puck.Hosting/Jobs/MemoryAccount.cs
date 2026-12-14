@@ -1042,6 +1042,9 @@ public sealed class MemoryAccount {
     private int m_slotsHeld;
     private int m_doorWaiting;
     private int m_standing;
+    // A standing readback reserves capacity in the physical pool even when empty.
+    // Only its actual answers add to the work awaiting landing.
+    private long m_standingWorkspacePromised;
     private long m_carvings;
     private long m_poolResizes;
     private long m_pastPool;
@@ -1097,11 +1100,19 @@ public sealed class MemoryAccount {
     // A slot is a lifetime admission. New work pays its whole peak. A continuation pays only the increase,
     // and can use the progress room. With every other job waiting, no release can make the next stage fit. A forced
     // slot is work a scheduler admits for progress (Owner.ReserveForProgress): granted past the pool, and counted so.
-    private bool TakeSlotLocked(Owner owner, long peak, bool optional, bool force = false) {
+    private bool TakeSlotLocked(Owner owner, long peak, bool optional, bool force = false, long workspaceWindow = long.MaxValue) {
         var room = SlotRoomLocked();
         var extra = peak - Math.Max(owner.HeldLocked, owner.ReservedLocked);
         var first = !owner.HasSlot;
         var active = m_slotsHeld - m_standing;
+        // The producer's downstream bandwidth limits concurrent starts. A standing
+        // readback and one runnable job can always make progress against the pool,
+        // even when a single job exceeds the window. Continuations keep their slot.
+        if (first && active != 0 && workspaceWindow != long.MaxValue) {
+            var index = OwnerIndexOf(MemoryAllowance.Authoring, MemoryClass.Workspace);
+            var promised = m_ownerPromised[index] - m_standingWorkspacePromised;
+            if (extra > workspaceWindow - m_ownerHeld[index] - promised) { return false; }
+        }
         var reserve = first && (optional || active != 0) ? ProgressBytes : 0L;
 
         if (extra > 0 && extra > room - reserve) {
@@ -1695,6 +1706,9 @@ public sealed class MemoryAccount {
         private void MovePromise(long change) {
             m_account.m_reserved += change;
             m_account.m_ownerPromised[OwnerIndex] += change;
+            if (Standing && Pooled && EffectiveClass == MemoryClass.Workspace) {
+                m_account.m_standingWorkspacePromised += change;
+            }
         }
 
         internal MemoryOwnerReading Read() {
@@ -1731,14 +1745,28 @@ public sealed class MemoryAccount {
 
         private bool Pooled => m_allowance == MemoryAllowance.Authoring;
 
-        private bool Reserve(long peak, bool alone, bool optional = false) {
+        /// <summary>Reserves a new producer's peak within a shared window over all
+        /// authoring workspace. The window paces starts. An admitted stage and the
+        /// first runnable job still follow the pool's progress rules.</summary>
+        /// <param name="peak">Simultaneous peak of this job in bytes.</param>
+        /// <param name="windowBytes">Workspace the consumer can drain in its lead time.</param>
+        /// <returns>Whether the job can run now.</returns>
+        public bool TryReserveWorkspace(long peak, long windowBytes) {
+            ArgumentOutOfRangeException.ThrowIfNegative(windowBytes);
+            if (!Pooled || m_class != MemoryClass.Workspace) {
+                throw new InvalidOperationException("Workspace reservations require an authoring workspace owner.");
+            }
+            return Reserve(peak, alone: false, workspaceWindow: windowBytes);
+        }
+
+        private bool Reserve(long peak, bool alone, bool optional = false, long workspaceWindow = long.MaxValue) {
             ArgumentOutOfRangeException.ThrowIfNegative(peak);
             if (!Pooled) { return ReserveOnce(peak, alone: false) || (alone && ReserveOnce(peak, alone: true)); }
             if (!m_account.m_authoringOnPlayBar) { m_account.CarveIfIdle(); }
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(m_closed, this);
-                return m_account.TakeSlotLocked(this, peak, optional) || RefusePeak(peak);
+                return m_account.TakeSlotLocked(this, peak, optional, workspaceWindow: workspaceWindow) || RefusePeak(peak);
             }
         }
 
@@ -1791,8 +1819,13 @@ public sealed class MemoryAccount {
         /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
         public bool TryReserveStanding(long peak) {
             lock (m_account.m_gate) {
-                if (!Standing && HasSlot) { m_account.m_standing++; }
-                Standing = true;
+                if (!Standing) {
+                    if (HasSlot) { m_account.m_standing++; }
+                    if (Pooled && EffectiveClass == MemoryClass.Workspace) {
+                        m_account.m_standingWorkspacePromised += Promise;
+                    }
+                    Standing = true;
+                }
             }
             return TryReserve(peak);
         }
@@ -2034,11 +2067,11 @@ public sealed class MemoryAccount {
 
                 m_account.m_bytes[((int)m_category)] -= m_bytes;
                 m_account.m_ownerHeld[OwnerIndex] -= m_bytes;
-                m_account.m_ownerPromised[OwnerIndex] -= promise;
+                MovePromise(-promise);
                 m_category = category;
                 m_account.m_bytes[((int)m_category)] += m_bytes;
                 m_account.m_ownerHeld[OwnerIndex] += m_bytes;
-                m_account.m_ownerPromised[OwnerIndex] += promise;
+                MovePromise(promise);
             }
         }
 

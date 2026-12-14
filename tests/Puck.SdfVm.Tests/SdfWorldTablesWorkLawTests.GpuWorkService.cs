@@ -229,6 +229,33 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         work.Dispose();
     }
     [Fact]
+    public void ATimestampInsideSubmissionIsPartOfTheJobsFlight() {
+        using var rig = new Rig(holdFences: true);
+        rig.Render();
+        var client = new BackgroundClient(rig.Gpu.Services);
+        var work = rig.Engine.GpuWork;
+        work.Add(client);
+        rig.Gpu.OnCall = key => {
+            if (key == "IGpuQueueSubmitter.Submit(fence)") { rig.Clock!.Advance(TimeSpan.FromMilliseconds(2)); }
+        };
+        rig.Gpu.WriteTimestamps = (_, stamps) => {
+            if (stamps.Length == 2) { stamps[0] = 0; stamps[1] = 500000; }
+        };
+        try {
+            work.Pump(rig.Engine);
+            foreach (var fence in rig.Gpu.SubmittedFences) { fence.Completed = true; }
+            work.Pump(rig.Engine);
+            var answer = Assert.Single(client.Answers);
+            Assert.Equal(0.001, answer.GpuSeconds!.Value, precision: 9);
+            Assert.Contains("clamped:0,", rig.Engine.Grant.Selector.Work.Describe());
+        } finally {
+            rig.Gpu.OnCall = null;
+            rig.Gpu.WriteTimestamps = null;
+            client.ReleaseAnswers();
+        }
+    }
+
+    [Fact]
     public void ATimestampPairReadEndBeforeStartChargesTheJobsEstimateAndIsCounted() {
         using var rig = new Rig(holdFences: true);
 

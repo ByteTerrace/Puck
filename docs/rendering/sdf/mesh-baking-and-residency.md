@@ -49,6 +49,8 @@ A group retains its refinement plan, sign blocks, sorted crossing keys and conto
 
 A bake group charges both scratch and completed planes to its memory owner. Welds, fan edges, reverse witnesses and sample tables belong to the stage that uses them. As each plane's count becomes known, the stage writes directly into `SdfMeshStorage`. The group keeps those native planes through publication, including any planes read from a checkpoint. Parallel pieces take child scopes so one worker can grow its tables without changing another worker's list of allocations.
 
+Bake groups and irradiance scene builds use the process account's authoring workspace. The admission window covers one second of the landing rate per GPU slot, currently 960 MiB across all producers. A new producer counts live workspace and promised work. The physical pool reserves the entire readback capacity. Only live answers count toward the landing window. The first runnable job and continuing stages still use the pool's progress rules. A scene reserves space for the selected triangle levels and then replaces that estimate with the actual number of braid entries in its top level. A refused rebuild leaves the upload pending.
+
 The material cut, flattening, merge, chunk split and level builders validate immutable planes in blocks through `SdfMesh.Construction`. Cluster selection partitions centroids at the median, preserving the paired sort's equal-key decisions. A pass over the original ordinals restores each half's triangle order.
 
 The [bake on the pool](../../reference/jobs.md#the-bake-on-the-pool) describes ownership during readback, checkpoint capture, shared loads and asynchronous publication.
@@ -83,6 +85,10 @@ Every finished group is keyed by a 128-bit geometry hash covering its instructio
 Cache-only native planes count as cached memory. A residency claim moves them to live memory. Trimming removes the cache claim while leaving the mesh discoverable for as long as another consumer holds it, even with a zero-byte retention budget. The library shares in-flight disk reads across trims. The counter `sdf.mesh-cache.duplicate-decodes` records any completed decode that finds the geometry already published.
 
 A landing holds a need on its planes until the copy finishes. Released planes return in place. The frame pump requests missing planes and continues with ready work. A refusal of scratch memory or destination planes leaves the entry valid and queues a retry under memory admission. A missing or damaged entry invalidates the geometry. `world.residency` reports restore deferrals, misses and frame waits separately.
+
+The mesh region reserves its host-visible requests, packing buffers and staging ring under `SdfResidencySelector.RegionStagingOwner`. Its request headers form the floor. A flush reserves a replacement before it allocates, including any old ring that submissions still read. Retirement returns that reservation with the last reader. A refused flush leaves the copy owed.
+
+GPU services share wall-clock credit. A busy service can bank one display period per slot or 100 ms, whichever is longer. It may still queue only one frame allowance ahead of the next frame. Each split lattice uses its own latest timing alongside the service estimate. The host measures the submission interval from before the call into the driver so a short job that completes inside the call has a valid timing.
 
 The irradiance scene borrows positions and level indices directly from mesh storage. Once upload chunks own the GPU data, the last reader releases the CPU traversal nodes and triangle ordinals. Placement descriptors and braid bounds remain available for reuse. A later CPU query or replacement device reconstructs the tables it reads. `trace-scene-cpu-array-bytes` reports traversal storage and `trace-scene-descriptor-bytes` reports the retained descriptors.
 
@@ -172,6 +178,32 @@ Routing, demand capture, far products, and staged replacements share one owner c
 - **Far products require whole-scene access:** `ReplanInfinity`, `FarWindowOf`, `InfinityContent`, and `FarProductOf` admit far-tier draws only when delivery sees the whole scene, binding far entries private to each disclosed root and withdrawing retained images immediately when observation narrows.
 - **Immutable demand snapshots and hold suppression:** `SdfDisplayDemand.Capture` publishes one mapped observer snapshot (`SdfFrameContent.BorrowedDemand` for secondary scenes); `SdfMeshDemand.Observe`, `ApplyStaged`, and `FrustumMotion` update demand only when the snapshot changes (`SdfWorldResidency.PublishCaptured`, `ParkDemand`). `SdfMeshPathBake.StoodHold`, `SdfResidencySelector.Decide` (`FallPending` / `DetailHold`), and `SdfMeshRegionStore.MemoryRefused` distinguish waiting provisioning threads from true memory refusals and prevent still views from thrashing tiers.
 - **Single-door replacement and exchange packs:** `SdfMeshBakeShare` shares one CPU bake attempt and `SdfProductOutcome` across waiters (`HasSharedDemand`) until leader retirement; `SdfMeshPathBake` decides draws through one path with at most one CPU retry (keeping a compatible predecessor), confirmed placement refusal that coarsens or retains the coarsest name ahead, and timeout-free form handovers. Per-client exchange packs in `SdfMeshRegionStore` pack into the landing pool without pre-reserving destination ranges, re-prove exclusive range use at submission, and swap rows atomically. `SdfResidencyReadiness` (`SdfLightingReadiness.CameraRevision`), parked-table retirement, shader-reload following (`FollowShaderReload`), and `TryHoldContent` keep bindings, kernel generations, and source revisions synchronized across park and wake.
+
+### Measuring residency under pressure
+
+[The lakeside gallery](../../../worlds/debug/residency-pressure.puck) boots at `meadow`. The `gallery-approach` route follows the nave line into the gallery. `debug.go glacier` faces the lake from the near bank.
+
+For a cold measurement, start with an empty mesh store. Set `world.target 10` or `world.target 5` and run `world.slice y 0.1 -32 36 30 approach.png res 512` to keep field sampling ready during the bake. Read `world.residency` and `host.memory` together before and during sampling. Divide the change in `gpu-charged` by the change in uptime, both in milliseconds. This counter measures the background service. `owed-gpu` measures work the frame needs separately.
+
+For a device-budget check on a warm build, use the same world and display size. The budget command takes bytes. The following sequence requests 4,096 MiB and captures the lake after the view settles.
+
+```text
+debug.go meadow
+world.wait residency 600
+world.residency
+host.memory budget device 4294967296
+world.wait 150
+world.wait residency 600
+world.residency
+debug.go glacier
+world.wait 180
+world.wait residency 600
+world.residency
+world.screenshot glacier.png presented
+world.wait captures 60
+```
+
+Read `detail-bias`, `over-limit` and `region-refused` at each stop and inspect the water from `glacier`. When the original mesh set fits at 4,096 MiB, a lower limit can exercise the transition to coarser meshes. For example, `host.memory budget device 3288334336` sets a 3,136 MiB limit.
 
 ### The mesh region's mapped backing
 

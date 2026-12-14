@@ -170,7 +170,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         WarmRate();
 
         var mostWork = allowance.UnitsWithin(most: long.MaxValue, rate: m_rate);
-        var held = 0L;
+        var held = 0.0;
         var price = Price;
         job = TryResume(field, mostWork, allowance.Queued, owed, allowance.Seconds, ref held);
         if (job is null) {
@@ -180,15 +180,18 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             // the residency binds its atlas into; the service's own tables may be another's.
             if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, price: price, heldWork: out var heldWork,
                     glyphAtlas: m_tables.GlyphAtlasContent, exact: allowance.Exact)) {
-                var waits = ((heldWork == 0L) ? held : heldWork);
-
-                estimatedSeconds = m_rate.SecondsOf(units: ((waits == 0L) ? 0L : Math.Max(val1: waits, val2: m_rate.LeastUnits(most: long.MaxValue, span: allowance.Seconds))));
+                estimatedSeconds = heldWork == 0L ? held :
+                    m_rate.SecondsOf(Math.Max(heldWork, m_rate.LeastUnits(most: long.MaxValue, span: allowance.Seconds)));
                 return false;
             }
             job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(field, batch, price)).Take(mostWork);
         }
-        if (job is BakeWindow window) { m_bake.NoteWindow(samples: window.Batch.Samples); }
-        estimatedSeconds = m_rate.SecondsOf(DispatchOf(job).GpuWork);
+        var units = DispatchOf(job).GpuWork;
+        estimatedSeconds = m_rate.SecondsOf(units);
+        if (job is BakeWindow window) {
+            m_bake.NoteWindow(samples: window.Batch.Samples);
+            estimatedSeconds = Math.Max(estimatedSeconds, units * window.Owner.SecondsPerUnit);
+        }
         lock (m_taken) { m_taken[job] = new Taken(Field: field, PricedFromPrior: !m_rate.Measured, Price: ((job is BakeWindow taken) ? taken.Owner.Price : price)); }
         return true;
     }
@@ -350,6 +353,9 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             var dispatch = DispatchOf(job);
             var (walks, work) = PricedFeaturesOf(batch: dispatch, price: (taken?.Price ?? Price));
 
+            if (job is BakeWindow window && dispatch.GpuWork > 0) {
+                window.Owner.SecondsPerUnit = seconds / dispatch.GpuWork;
+            }
             m_rate.Observe(features: [walks, work], seconds: seconds, units: dispatch.GpuWork);
             KeepRate(now: false);
             m_bake.NoteGpu(seconds: seconds);

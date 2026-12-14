@@ -58,17 +58,16 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 4: Residency
 
-### 15. Step 3 GPU servicing, workspace/staging reservation, and D3D12 budget-coarsening check
-- **Delivers:** Process-wide bake and scene-build workspaces reserve under one workspace class sized by landing rate, `SdfResidencySelector.RegionStagingOwner` reserves staging with the flush that sizes it, and Direct3D 12 coarsens via `detail-bias` instead of refusing meshes under small device budgets.
-- **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) at `world.target 10` and `world.target 5` from a cold store, `world.residency` reads `gpu-charged` over wall time >= `SdfGpuWork.GpuShare`, rising `services` and `service-jobs`, and `lease-waits=0`, `clamped=0`, `floored=0`; and stepping `host.memory budget device` down at the meadow on RTX 4070 (Direct3D 12 and Vulkan) and on the RTX 2060 warm player build settles with `over-limit=0B`, `region-refused=0`, and the lake drawn from `glacier`.
-- **Touches:** `MemoryAccount`, `SdfResidencySelector`, `SdfResidencyGrant`, `SdfGpuWork`, `SdfGpuWorkBudget`, `SdfMeshRegionStore`, `SdfMeshPathBake`.
+### 15. Step 3 hardware check on the RTX 2060
+- **Remaining:** Run the [lakeside gallery](../../worlds/debug/residency-pressure.puck) in the warm player on the RTX 2060. Follow the [device-budget check](../rendering/sdf/mesh-baking-and-residency.md#measuring-residency-under-pressure).
+- **Done when:** The 4,096 MiB device budget at `meadow` settles with `over-limit=0B` and `region-refused=0` and the lake draws from `glacier`.
 - **After:** none.
 
 ### 16. Step 5a: Admissible floors, outward offset past the floor, and windowed/deferred floor planning
 - **Delivers:** Windowed residencies plan only at their windows' demand; rungs past the floor apply an outward half-diagonal contour offset (`SdfMeshPathBake.ContourLevel`) so thin features survive; a display-tolerance coverage check (`SdfMeshTraceJudge`) promotes floors that vanish or miss coverage (with first-time `SdfMeshTraceJudge.Admits` cut below 1 s per pair); out-of-view, library-loaded, and replanned floors bake behind the demanded set; `world.residency` counts `floor not ready`, `floor bake failed`, and `floor evicted` apart and resets `resident` counts and `all-resident` stamps on device loss; and unpredicted cold cuts hold the last complete scene or authored fallback without holes.
 - **Done when:** Laws verify coverage promotion, deferred out-of-view floors, separate floor counters, and device-loss reset; `SdfMeshTraceJudge.Admits` completes in <= 1 s per pair on the RTX 4070; and captures across `worlds/debug/debug.puck` stops (hero spawn, gallery plaques and glass, skinned bodies at motion extremes, valley-to-gallery walk) show 0 holes and 0 vanished thin parts.
 - **Touches:** `SdfMeshPathBake`, `SdfMeshTraceJudge`, `SdfMeshLibrary`, `SdfMeshTier`, `SdfWorldResidency`.
-- **After:** 15.
+- **After:** none.
 
 ### 17. Step 5b: Priority eviction across residencies, pressure rungs 4–7, and in-device relocation
 - **Delivers:** Placed elastic detail evicts in `SdfResidencySelector` priority order (lowest first, letting fixed shader-pipeline replacements displace elastic bytes); `SdfWorldTables` sheds draw rows by distance and priority rather than list tail (`draws-shed`); pressure rungs 4–7 release unobserved worlds, drop observed windows to fallback (smallest display pixels first, never the occupied world), draw in occupied reach and haze (never nearer than interaction reach), and print shortfalls past device minimums; and kept meshes relocate via in-device GPU copy without host re-upload (`owed` flat, draws live).
@@ -80,7 +79,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Any residency that owes work (arriving meshes, pending binding revision, or pending program/table upload) stages under the shared background budget without rendering a hidden view; consumer minimums (predicted arrival, out-of-view emitting screen, picking, lighting trace) are served ahead of pixel-share quality; `WorldViewGraphHost.ReserveArrivals` and `WorldPortalVisibility.ArrivalShare` are deleted; `WorldScreenBinder.FilmHomeViews` skips unread boot-world sessions; `world.wait residency` waits on every held residency's admitted demand and lists unloaded worlds apart; and upkeep counts quiet polls separately from trims and deferred cold shader reloads.
 - **Done when:** Laws and a `worlds/gallery/gallery.puck` painting-wing run on the RTX 4070 report `owed=0`, `unbound=0`, `late-stagings=0`, 0 hidden arrival renders scheduled across out-of-sight portals, chained portals, and rate-held views, 0 added captures or filmed views from extra unread residencies or sessions, and `world.wait residency` returning cleanly once bakes finish.
 - **Touches:** `SdfWorldResidency`, `SdfWorldPasses`, `WorldViewGraphHost`, `WorldPortalVisibility`, `WorldScreenBinder`, `RenderGraphRuntime`, `SdfResidencySelector`.
-- **After:** 15.
+- **After:** none.
 
 ### 19. Step 4b: Same-frame capture closure, read-only portal occlusion, catch-up, and disclosure enforcement
 - **Delivers:** `RenderGraphRuntimeNode.ProduceFrame` and `WorldViewGraphHost.RootFilmedViews` seal after root camera placement and close same-frame producer discovery (`WorldScreenBinder.FitNestedCameraSkies`) to fixed point; `SdfWorldPasses.PortalOccluded` reads completed occlusion evidence without preparing residencies mid-capture; skipped residencies catch up by input kind (time seek, distance-accumulated `WorldGaitDrivers`, exposure reset on return); camera-sample and occlusion history key by view identity and binding generation; and disclosure is enforced on every bind and async GPU job install.
@@ -98,7 +97,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** `SdfResidencyGrant.ReserveGrowth` reserves only newly required sparse pages under per-region child owners while `GpuMemoryPool` admits net physical block slack once; `SdfMeshRegionArena` packs sparse regions only on unsatisfied contiguous ranges or address exhaustion (never free-word density); `GpuRegion.StageOwed` tracks exact host-word coverage across disjoint remapped writes; and `GpuBufferPages.Lease` validates revisions without rescanning pages on unrelated revisions.
 - **Done when:** Laws covering shared-block multi-residency growth, overlapping pages, cancellation, new-block refusal, disjoint remapped writes, and revision-aware leases pass with held plus promised matching `MemoryAccount` and mapped plus slack matching pool blocks to the byte.
 - **Touches:** `SdfResidencyGrant`, `SdfResidencySelector`, `GpuMemoryPool`, `SdfMeshRegionArena`, `GpuRegion`, `GpuBufferPages`.
-- **After:** 15.
+- **After:** none.
 
 ### 22. Step 7b: Physical sparse-page compaction (M6) and Vulkan accessing-stage bind waits (L3)
 - **Delivers:** A pre-admitted single-page scratch buffer compacts fragmented sparse blocks in place—queue-sealing readers without unpublishing mesh rows, copying out, rebinding unchanged virtual addresses into existing holes, copying back, restoring reader barriers, and freeing emptied blocks through `GpuMemoryPool.Trim` with zero new device allocation—and Vulkan waits on sparse binds at the first accessing stage (transfer or compute) instead of all commands.

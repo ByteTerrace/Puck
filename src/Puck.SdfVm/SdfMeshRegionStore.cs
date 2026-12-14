@@ -54,6 +54,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private readonly IGpuDeviceContext m_device;
     private readonly IGpuComputePipeline m_copyPipeline;
     private readonly SdfResidencyGrant m_grant;
+    private readonly Staging m_staging;
     private readonly MemoryAccount.Owner m_hostCopies = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-region.host-copies");
     private readonly SdfMeshRegionArena m_arena;
     private readonly GpuRegion m_region;
@@ -135,6 +136,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         // Reserved before the region is created, so the ledger admits its first buffer against the grant.
         m_grant = selector.RegisterRegion();
         m_grant.Created(capacityBytes: first);
+        m_staging = new Staging(selector.ReserveStaging());
         try {
             m_region = new GpuRegion(
                 bindings: services.Bindings,
@@ -156,8 +158,11 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 mapped: true,
                 // Every word lands through a gather or a move, so the region keeps no copy of them on the host.
                 hostCopyBytes: 0L
-            );
+            ) { StagingGrowth = m_staging };
+            m_region.ReserveRunCopies();
         } catch {
+            m_region?.Dispose();
+            m_staging.Dispose();
             m_grant.Dispose();
             m_hostCopies.Dispose();
             throw;
@@ -167,7 +172,6 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         m_grant.Created(capacityBytes: ((long)m_region.DestinationBytes));
         // The arena compacts by moving standing meshes on the GPU (SdfMeshRegionArena.Moved, GpuRegion.TryOweMove). A
         // mapped region's free words cost nothing past the chunks they share, so only an unmapped one compacts to shrink.
-        m_region.ReserveRunCopies();
         m_arena.FreeWordsCost = !m_region.Mapped;
         m_bytes = m_region.ByteCount;
         for (var slot = (LandingSlots - 1); (slot >= 0); slot--) { m_freeLandingSlots.Push(item: slot); }
@@ -902,6 +906,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_retired.Release(completed: ulong.MaxValue, release: static replaced => replaced.Dispose());
             m_probeScenes?.Dispose();
             m_region.Dispose();
+            m_staging.Dispose();
             m_grant.Dispose();
             m_hostCopies.Dispose();
             m_placements.Clear();
