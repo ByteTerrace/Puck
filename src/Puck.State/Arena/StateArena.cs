@@ -94,15 +94,15 @@ public sealed partial class StateArena : IDisposable {
     private long m_visibilityBytes;
     private ArenaColumnBuffer<string?>? m_texts;
 
-    private ArenaColumnBuffer<bool>?[] m_changeDiffers = new ArenaColumnBuffer<bool>?[ArenaColumns.All.Length];
+    private ArenaNumberColumn<bool>?[] m_changeDiffers = new ArenaNumberColumn<bool>?[ArenaColumns.All.Length];
     // What each MemberKey position held when the closing scope opened, for the move that names the key that left
     // (MembershipMove); written by SettleVersions' walk, read only for positions it just wrote.
-    private ArenaColumnBuffer<long>? m_memberKeysBefore;
+    private ArenaNumberColumn<long>? m_memberKeysBefore;
 
     private long m_changeEpoch;
     private readonly bool m_constructing;
 
-    private ArenaColumnBuffer<long>?[] m_changeStamp = new ArenaColumnBuffer<long>?[ArenaColumns.All.Length];
+    private ArenaNumberColumn<long>?[] m_changeStamp = new ArenaNumberColumn<long>?[ArenaColumns.All.Length];
 
     private long[] m_rowChangeStamp;
     private int[] m_reindexRow;
@@ -1015,8 +1015,8 @@ public sealed partial class StateArena : IDisposable {
 
         for (var index = (m_journal.Length - 1); (index >= mark); index--) {
             var entry = m_journal[index];
-            var stamps = (m_changeStamp[((int)entry.Column)] ??= new ArenaColumnBuffer<long>(layout: m_layout, column: entry.Column));
-            var differs = (m_changeDiffers[((int)entry.Column)] ??= new ArenaColumnBuffer<bool>(layout: m_layout, column: entry.Column));
+            var stamps = (m_changeStamp[((int)entry.Column)] ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: m_layout, column: entry.Column));
+            var differs = (m_changeDiffers[((int)entry.Column)] ??= ArenaNumberColumn<bool>.Of(storage: m_storage, layout: m_layout, column: entry.Column));
             var slot = entry.Index;
 
             if (stamps[slot] != epoch) {
@@ -1032,7 +1032,7 @@ public sealed partial class StateArena : IDisposable {
             differs[slot] = Differs(entry: entry);
             if (entry.Column == ArenaColumn.MemberKey) {
                 // The last entry seen is the scope's first write, whose recorded key the slot held when it opened.
-                (m_memberKeysBefore ??= new ArenaColumnBuffer<long>(column: ArenaColumn.MemberKey, layout: m_layout))[slot] = entry.Number;
+                (m_memberKeysBefore ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: m_layout, column: ArenaColumn.MemberKey))[slot] = entry.Number;
             }
         }
 

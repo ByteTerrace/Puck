@@ -511,12 +511,16 @@ public sealed partial class StateArena {
         m_observations?.ChangeLayout(next: next);
         m_drawCursors?.ChangeLayout(next: next);
         m_phaseSequences?.ChangeLayout(next: next);
+        foreach (var column in m_changeStamp) { m_storage.Free(held: column); }
         Array.Clear(array: m_changeStamp);
+        foreach (var column in m_changeDiffers) { m_storage.Free(held: column); }
         Array.Clear(array: m_changeDiffers);
+        m_storage.Free(held: m_memberKeysBefore);
         m_memberKeysBefore = null;
+        foreach (var column in m_windowStamp) { m_storage.Free(held: column); }
         Array.Clear(array: m_windowStamp);
         foreach (var entry in m_windowEntries) {
-            var stamps = m_windowStamp[(int)entry.Column] ??= new ArenaColumnBuffer<long>(layout: next, column: entry.Column);
+            var stamps = m_windowStamp[(int)entry.Column] ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: next, column: entry.Column);
             stamps[entry.Index] = m_windowEpoch;
         }
         Array.Clear(array: m_positions);

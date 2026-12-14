@@ -217,8 +217,8 @@ public sealed partial class StateArena {
         m_visibilityBytes = source.m_visibilityBytes;
         m_keys.SetAdmission(admit: AdmitKeys);
 
-        m_changeDiffers = new ArenaColumnBuffer<bool>?[ArenaColumns.All.Length];
-        m_changeStamp = new ArenaColumnBuffer<long>?[ArenaColumns.All.Length];
+        m_changeDiffers = new ArenaNumberColumn<bool>?[ArenaColumns.All.Length];
+        m_changeStamp = new ArenaNumberColumn<long>?[ArenaColumns.All.Length];
         m_memberKeysBefore = null;
         Array.Clear(array: m_windowStamp);
         m_reindexCount = 0;

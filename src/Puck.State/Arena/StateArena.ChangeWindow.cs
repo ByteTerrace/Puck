@@ -7,7 +7,7 @@ public sealed partial class StateArena {
     private long m_windowEpoch;
     private bool m_windowOpen;
     private long[] m_windowOpaqueStamp = [];
-    private readonly ArenaColumnBuffer<long>?[] m_windowStamp = new ArenaColumnBuffer<long>?[ArenaColumns.All.Length];
+    private readonly ArenaNumberColumn<long>?[] m_windowStamp = new ArenaNumberColumn<long>?[ArenaColumns.All.Length];
 
     /// <summary>Gets a value indicating whether a change window is open.</summary>
     public bool ChangeWindowOpen => m_windowOpen;
@@ -90,7 +90,7 @@ public sealed partial class StateArena {
                 continue;
             }
 
-            var stamps = (m_windowStamp[(int)entry.Column] ??= new ArenaColumnBuffer<long>(layout: m_layout, column: entry.Column));
+            var stamps = (m_windowStamp[(int)entry.Column] ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: m_layout, column: entry.Column));
             var slot = entry.Index;
 
             if (stamps[slot] == m_windowEpoch) {
