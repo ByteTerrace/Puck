@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Memory;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
 using Puck.Hosting;
@@ -44,41 +45,42 @@ public sealed class HostFrameTimeline : IDisposable {
 
     private const int PhaseCount = 7;
 
-    private readonly long[] m_phases = new long[(Capacity * PhaseCount)];
-    private readonly long[] m_intervals = new long[Capacity];
-    private readonly long[] m_pauses = new long[Capacity];
-    private readonly int[] m_steps = new int[Capacity];
-    private readonly long[] m_late = new long[Capacity];
+    private readonly NativeStorage m_storage = new();
+    private readonly OwnedBuffer<long> m_phases;
+    private readonly OwnedBuffer<long> m_intervals;
+    private readonly OwnedBuffer<long> m_pauses;
+    private readonly OwnedBuffer<int> m_steps;
+    private readonly OwnedBuffer<long> m_late;
     // The period each iteration's pacer paced it to (NotePacedPeriod), in TimeSpan ticks; zero for one nothing paced.
-    private readonly long[] m_periods = new long[Capacity];
+    private readonly OwnedBuffer<long> m_periods;
     // The Stopwatch ticks each iteration's thread spent running its registered services inside its serviced waits
     // (HostWaits.ServicedTicks), and the reading the open iteration started from.
-    private readonly long[] m_serviced = new long[Capacity];
+    private readonly OwnedBuffer<long> m_serviced;
     private long m_servicedStart;
     // The most a service finished past its deadline during each iteration (HostWaits.TakeServiceOverrun, taken at each
     // iteration's start), in TimeSpan ticks, and whose it was: the figure a report prints belongs to its window.
     // The host's answer to whether what a reading measures is at rest, asked when a reading prints.
     private readonly Func<IMeasurementState?>? m_measurement;
-    private readonly long[] m_serviceOverrun = new long[Capacity];
+    private readonly OwnedBuffer<long> m_serviceOverrun;
     private readonly string?[] m_serviceOverrunReason = new string?[Capacity];
-    private readonly int[] m_collections = new int[(Capacity * 3)];
-    private readonly long[] m_allocated = new long[Capacity];
-    private readonly long[] m_threadAllocated = new long[Capacity];
-    private readonly long[] m_produceBlocked = new long[Capacity];
+    private readonly OwnedBuffer<int> m_collections;
+    private readonly OwnedBuffer<long> m_allocated;
+    private readonly OwnedBuffer<long> m_threadAllocated;
+    private readonly OwnedBuffer<long> m_produceBlocked;
     // Every fence wait outside the pacer's wait (HostFrameSample.Blocked), which an iteration's work leaves out.
-    private readonly long[] m_blocked = new long[Capacity];
+    private readonly OwnedBuffer<long> m_blocked;
     // Where the iteration's longest device wait of 20 ms or more blocked (HostWaits.TakeLongestDeviceWait), or null.
     private readonly string?[] m_fenceSites = new string?[Capacity];
     // The memory service's parts each iteration's start ran (NoteMemoryService), in the timeline's ticks.
-    private readonly DeviceMemoryService[] m_memory = new DeviceMemoryService[Capacity];
-    private readonly HostFrameWorkTimes[] m_workParts = new HostFrameWorkTimes[Capacity];
+    private readonly OwnedBuffer<DeviceMemoryService> m_memory;
+    private readonly OwnedBuffer<HostFrameWorkTimes> m_workParts;
     // The residency captures and preparations each iteration's produce ran, by cause (HostFrameWork.Captures, Prepares).
-    private readonly HostPrepareCounts[] m_captures = new HostPrepareCounts[Capacity];
-    private readonly HostPrepareCounts[] m_prepares = new HostPrepareCounts[Capacity];
+    private readonly OwnedBuffer<HostPrepareCounts> m_captures;
+    private readonly OwnedBuffer<HostPrepareCounts> m_prepares;
     private readonly long[] m_open = new long[PhaseCount];
-    private readonly long[] m_tickCosts = new long[Capacity];
-    private readonly long[] m_controlGaps = new long[Capacity];
-    private readonly bool[] m_besideStep = new bool[Capacity];
+    private readonly OwnedBuffer<long> m_tickCosts;
+    private readonly OwnedBuffer<long> m_controlGaps;
+    private readonly OwnedBuffer<bool> m_besideStep;
 
     private long m_tickCount;
     private long m_shedSteps;
@@ -131,6 +133,26 @@ public sealed class HostFrameTimeline : IDisposable {
     public HostFrameTimeline(TimeProvider time, Func<IMeasurementState?>? measurement = null) {
         ArgumentNullException.ThrowIfNull(time);
 
+        m_phases = m_storage.Buffer<long>(Capacity * PhaseCount);
+        m_intervals = m_storage.Buffer<long>(Capacity);
+        m_pauses = m_storage.Buffer<long>(Capacity);
+        m_steps = m_storage.Buffer<int>(Capacity);
+        m_late = m_storage.Buffer<long>(Capacity);
+        m_periods = m_storage.Buffer<long>(Capacity);
+        m_serviced = m_storage.Buffer<long>(Capacity);
+        m_serviceOverrun = m_storage.Buffer<long>(Capacity);
+        m_collections = m_storage.Buffer<int>(Capacity * 3);
+        m_allocated = m_storage.Buffer<long>(Capacity);
+        m_threadAllocated = m_storage.Buffer<long>(Capacity);
+        m_produceBlocked = m_storage.Buffer<long>(Capacity);
+        m_blocked = m_storage.Buffer<long>(Capacity);
+        m_memory = m_storage.Buffer<DeviceMemoryService>(Capacity);
+        m_workParts = m_storage.Buffer<HostFrameWorkTimes>(Capacity);
+        m_captures = m_storage.Buffer<HostPrepareCounts>(Capacity);
+        m_prepares = m_storage.Buffer<HostPrepareCounts>(Capacity);
+        m_tickCosts = m_storage.Buffer<long>(Capacity);
+        m_controlGaps = m_storage.Buffer<long>(Capacity);
+        m_besideStep = m_storage.Buffer<bool>(Capacity);
         Time = time;
         m_measurement = measurement;
         // Every host has a timeline, so the process's load history starts with the host and covers its every reading.
@@ -195,6 +217,7 @@ public sealed class HostFrameTimeline : IDisposable {
     public void Dispose() {
         m_recording = null;
         Boot.Dispose();
+        m_storage.Dispose();
     }
 
     /// <summary>Starts writing every iteration that closes from now on to a recording as well as the ring. The ring
@@ -285,13 +308,7 @@ public sealed class HostFrameTimeline : IDisposable {
             m_tickWindow?.AddIteration(parts: FrameWork.Times, simulate: sample.Simulate);
             Boot.Add(sample: sample, start: m_iterationStart);
             m_recording?.Add(sample: sample, start: m_iterationStart, worlds: FrameWork.Worlds);
-            Array.Copy(
-                destinationArray: m_phases,
-                destinationIndex: (slot * PhaseCount),
-                length: PhaseCount,
-                sourceArray: m_open,
-                sourceIndex: 0
-            );
+            m_open.AsSpan().CopyTo(m_phases.AsSpan(start: slot * PhaseCount, length: PhaseCount));
             m_count++;
         }
 
@@ -863,7 +880,7 @@ public sealed class HostFrameTimeline : IDisposable {
         AppendDistribution(builder: builder, label: label, values: values);
     }
     // Appends a per-iteration series' distribution, in milliseconds.
-    private void AppendSeries(StringBuilder builder, long[] indices, string label, long[] values) {
+    private void AppendSeries(StringBuilder builder, long[] indices, string label, OwnedBuffer<long> values) {
         var read = new List<double>(capacity: indices.Length);
 
         foreach (var index in indices) {
