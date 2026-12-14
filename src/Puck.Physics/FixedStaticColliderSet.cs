@@ -115,7 +115,7 @@ public sealed class FixedStaticColliderSet {
         m_colliders = colliders;
         m_boxes = new FixedAabb[colliders.Length];
         m_frames = new FixedColliderFrame[colliders.Length];
-        Reserve(count: colliders.Length);
+        ReserveGroups(groupCount: 1);
         Compile(colliders: colliders, groups: default);
     }
     /// <summary>Initializes a new, empty instance of the <see cref="FixedStaticColliderSet"/> class that owns its storage
@@ -139,6 +139,15 @@ public sealed class FixedStaticColliderSet {
     /// <summary>Gets the number of colliders.</summary>
     public int Count => m_count;
 
+    /// <summary>Gets the number of collider groups.</summary>
+    internal int GroupCount => m_groupCount;
+    /// <summary>Gets the group key of <paramref name="group"/>.</summary>
+    internal int GroupKey(int group) => m_groupKeys[group];
+    /// <summary>Gets the inclusive start collider index of <paramref name="group"/>.</summary>
+    internal int GroupStart(int group) => m_groupStarts[group];
+    /// <summary>Gets the exclusive end collider index of <paramref name="group"/>.</summary>
+    internal int GroupEnd(int group) => m_groupStarts[(group + 1)];
+
     /// <summary>Replaces the colliders of a set that owns its storage with copies of the given ones and compiles their
     /// bounds, computing them only for a slot whose collider changed; storage grows only past its largest earlier
     /// count.</summary>
@@ -153,7 +162,7 @@ public sealed class FixedStaticColliderSet {
         if (!groups.IsEmpty && (groups.Length != colliders.Length)) {
             throw new ArgumentException(message: "A collider set's group keys run parallel to its colliders.", paramName: nameof(groups));
         }
-        Reserve(count: colliders.Length);
+        ReserveColliders(count: colliders.Length);
         Compile(colliders: colliders, groups: groups);
     }
     /// <summary>Replaces the colliders of a set that owns its storage with another set's, less every group whose key a
@@ -167,7 +176,8 @@ public sealed class FixedStaticColliderSet {
         if (!m_refreshable) { throw new InvalidOperationException(message: "A collider set compiled over a caller's array is fixed."); }
         ArgumentNullException.ThrowIfNull(argument: source);
         ArgumentNullException.ThrowIfNull(argument: keeps);
-        Reserve(count: source.m_count);
+        ReserveColliders(count: source.m_count);
+        ReserveGroups(groupCount: source.m_groupCount);
 
         var count = 0;
         var groups = 0;
@@ -198,12 +208,15 @@ public sealed class FixedStaticColliderSet {
     public void Compose(ReadOnlySpan<FixedStaticColliderSet> parts) {
         if (!m_refreshable) { throw new InvalidOperationException(message: "A collider set compiled over a caller's array is fixed."); }
         var total = 0;
+        var totalGroups = 0;
 
         foreach (var part in parts) {
             if (ReferenceEquals(objA: part, objB: this)) { throw new ArgumentException(message: "A collider set cannot compose itself.", paramName: nameof(parts)); }
             total += part.m_count;
+            totalGroups += part.m_groupCount;
         }
-        Reserve(count: total);
+        ReserveColliders(count: total);
+        ReserveGroups(groupCount: totalGroups);
 
         var count = 0;
         var groups = 0;
@@ -263,17 +276,27 @@ public sealed class FixedStaticColliderSet {
     }
 
     // Grows storage to hold a count; new collider storage holds no compiled slot.
-    private void Reserve(int count) {
+    private void ReserveColliders(int count) {
         if (m_colliders.Length < count) {
-            m_colliders = new FixedStaticCollider[count];
-            m_boxes = new FixedAabb[count];
-            m_frames = new FixedColliderFrame[count];
+            var capacity = (m_refreshable ? Math.Max(val1: count, val2: (m_colliders.Length + (m_colliders.Length >> 1))) : count);
+
+            m_colliders = new FixedStaticCollider[capacity];
+            m_boxes = new FixedAabb[capacity];
+            m_frames = new FixedColliderFrame[capacity];
             m_count = 0;
         }
-        if (m_groupStarts.Length <= count) {
-            m_groupStarts = new int[(count + 1)];
-            m_groupKeys = new int[count];
-            m_groupBoxes = new FixedAabb[count];
+    }
+
+    // Grows group table storage to hold groupCount entries instead of scaling with collider count.
+    private void ReserveGroups(int groupCount) {
+        var needed = Math.Max(val1: 1, val2: groupCount);
+
+        if (m_groupStarts.Length <= needed) {
+            var capacity = (m_refreshable ? Math.Max(val1: needed, val2: (m_groupKeys.Length + (m_groupKeys.Length >> 1))) : needed);
+
+            m_groupStarts = new int[(capacity + 1)];
+            m_groupKeys = new int[capacity];
+            m_groupBoxes = new FixedAabb[capacity];
         }
     }
     // A fixed field has a single group. Its broad phase uses the exact per-row
@@ -290,6 +313,20 @@ public sealed class FixedStaticColliderSet {
 
     private void Compile(ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<int> groups) {
         var count = colliders.Length;
+        var groupCount = 1;
+
+        if (!groups.IsEmpty && (count > 0)) {
+            var prevKey = groups[0];
+
+            for (var index = 1; (index < count); index++) {
+                if (groups[index] != prevKey) {
+                    prevKey = groups[index];
+                    groupCount++;
+                }
+            }
+        }
+        ReserveGroups(groupCount: groupCount);
+
         var group = -1;
 
         for (var index = 0; (index < count); index++) {

@@ -114,19 +114,28 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
     /// <see langword="null"/>.</exception>
     public int CollectContacts(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, FixedVector3 position,
         in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin, in FixedColliderCandidates candidates,
-        Span<FixedSurfaceContact> destination, in FixedColliderCandidates dynamicCandidates = default) {
+        Span<FixedSurfaceContact> destination, in FixedColliderCandidates dynamicCandidates = default) =>
+        CollectContacts(candidates: in candidates, colliders: colliders, destination: destination, dynamicCandidates: in dynamicCandidates,
+            dynamicColliders: dynamicColliders, dynamicFilter: default(KeepsEveryGroup), margin: margin, orientation: in orientation,
+            position: position, volume: in volume);
+    /// <summary>Collects every surface of <paramref name="colliders"/> and the kept groups of <paramref name="dynamicColliders"/>
+    /// that a body volume lies within <paramref name="margin"/> + <see cref="ContactSkin"/> of.</summary>
+    public int CollectContacts<TDynamicFilter>(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, FixedVector3 position,
+        in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin, in FixedColliderCandidates candidates,
+        Span<FixedSurfaceContact> destination, in FixedColliderCandidates dynamicCandidates, TDynamicFilter dynamicFilter)
+        where TDynamicFilter : struct, IColliderGroupFilter {
         ArgumentNullException.ThrowIfNull(argument: colliders);
         ArgumentNullException.ThrowIfNull(argument: dynamicColliders);
 
         var bounds = FixedColliderBounds.WorldBounds(orientation: in orientation, position: position, volume: in volume);
         var reach = (margin + ContactSkin);
         var grown = bounds.Grow(margin: reach);
-        var written = Collect(boxes: colliders.Boxes, candidates: in candidates, colliders: colliders.Colliders, destination: destination,
-            frames: colliders.Frames, grown: in grown, reach: reach, orientation: in orientation, position: position,
+        var written = Collect(colliderSet: colliders, candidates: in candidates, destination: destination,
+            filter: default(KeepsEveryGroup), grown: in grown, reach: reach, orientation: in orientation, position: position,
             source: FixedSurfaceColliderSource.Static, volume: in volume, written: 0);
 
-        return (written < 0) ? written : Collect(boxes: dynamicColliders.Boxes, candidates: in dynamicCandidates, colliders: dynamicColliders.Colliders, destination: destination,
-            frames: dynamicColliders.Frames, grown: in grown, reach: reach, orientation: in orientation, position: position,
+        return (written < 0) ? written : Collect(colliderSet: dynamicColliders, candidates: in dynamicCandidates, destination: destination,
+            filter: dynamicFilter, grown: in grown, reach: reach, orientation: in orientation, position: position,
             source: FixedSurfaceColliderSource.Dynamic, volume: in volume, written: written);
     }
     /// <summary>Builds the diagnostic support witness of the deepest walkable surface among those
@@ -189,79 +198,108 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
             WalkableThreshold = GroundedThreshold,
         };
     }
-    private int Collect(ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<FixedAabb> boxes,
-        ReadOnlySpan<FixedColliderFrame> frames, in FixedColliderCandidates candidates, FixedSurfaceColliderSource source,
-        FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume,
-        in FixedAabb grown, FixedQ4816 reach, Span<FixedSurfaceContact> destination, int written) {
+    private int Collect<TFilter>(FixedStaticColliderSet colliderSet, in FixedColliderCandidates candidates,
+        TFilter filter, FixedSurfaceColliderSource source, FixedVector3 position, in FixedQuaternion orientation,
+        in FixedBodyColliderVolume volume, in FixedAabb grown, FixedQ4816 reach, Span<FixedSurfaceContact> destination, int written)
+        where TFilter : struct, IColliderGroupFilter {
+        var colliders = colliderSet.Colliders;
+        var boxes = colliderSet.Boxes;
+        var frames = colliderSet.Frames;
         var indexed = (candidates.IsActive && candidates.Contains(box: in grown));
         var next = 0;
         var center = grown.Center;
         var extent = grown.Extent;
 
-        for (var index = 0; ((index < colliders.Length) && (written < destination.Length)); index++) {
-            if (indexed) {
-                while ((next < candidates.Indices.Length) && (candidates.Indices[next] < index)) { next++; }
-                if (next == candidates.Indices.Length) { break; }
-                index = candidates.Indices[next];
-            }
-            if (!boxes[index].Intersects(other: in grown)) {
-                continue;
-            }
-            if (frames[index].IsOriented && frames[index].Separates(bodyExtent: in extent, offset: (center - boxes[index].Center), skin: FixedQ4816.Zero)) {
-                continue;
-            }
-            var collider = colliders[index];
-
-            if (collider.Kind == FixedStaticColliderKind.Field) {
-                switch (collider.NarrowQuery(collider: out var narrowed, reach: FixedQ4816.Zero, region: in grown)) {
-                    case FixedFieldRegion.Empty: {
-                            continue;
-                        }
-                    case FixedFieldRegion.Base: {
-                            collider = narrowed;
-                            break;
-                        }
+        if (indexed || (typeof(TFilter) == typeof(KeepsEveryGroup))) {
+            for (var index = 0; ((index < colliders.Length) && (written < destination.Length)); index++) {
+                if (indexed) {
+                    while ((next < candidates.Indices.Length) && (candidates.Indices[next] < index)) { next++; }
+                    if (next == candidates.Indices.Length) { break; }
+                    index = candidates.Indices[next];
+                }
+                if (!CollectCollider(boxes: boxes, colliders: colliders, destination: destination, frames: frames,
+                    grown: in grown, index: index, center: in center, extent: in extent, orientation: in orientation,
+                    position: position, reach: reach, source: source, volume: in volume, written: ref written)) {
+                    return -1;
                 }
             }
+            return written;
+        }
 
-            // A field collider the region still meets answers by its certified solve, at the same reach an analytic one
-            // is asked at; one the solve leaves unproved answers nothing per surface, so the whole query declines.
-            var pushes = collider.TryGetPush(
-                orientation: in orientation,
-                position: position,
-                push: out var push,
-                skin: reach,
-                uncertain: out var uncertain,
-                volume: in volume
-            );
+        for (var group = 0; ((group < colliderSet.GroupCount) && (written < destination.Length)); group++) {
+            if (!filter.Keeps(key: colliderSet.GroupKey(group: group))) { continue; }
+            var end = colliderSet.GroupEnd(group: group);
 
-            if (uncertain) {
-                return -1;
+            for (var index = colliderSet.GroupStart(group: group); ((index < end) && (written < destination.Length)); index++) {
+                if (!CollectCollider(boxes: boxes, colliders: colliders, destination: destination, frames: frames,
+                    grown: in grown, index: index, center: in center, extent: in extent, orientation: in orientation,
+                    position: position, reach: reach, source: source, volume: in volume, written: ref written)) {
+                    return -1;
+                }
             }
+        }
+        return written;
+    }
 
-            FixedStaticContactWork.Process.CountQuery(pushed: pushes);
-            if (pushes) {
-                destination[written++] = new FixedSurfaceContact(
-                    ColliderIndex: index,
-                    Normal: push.Normal,
-                    Separation: ((reach - push.Penetration) - ContactSkin),
-                    Source: source
-                );
+    private bool CollectCollider(ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<FixedAabb> boxes,
+        ReadOnlySpan<FixedColliderFrame> frames, int index, in FixedAabb grown, in FixedVector3 center, in FixedVector3 extent,
+        FixedSurfaceColliderSource source, FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume,
+        FixedQ4816 reach, Span<FixedSurfaceContact> destination, ref int written) {
+        if (!boxes[index].Intersects(other: in grown)) {
+            return true;
+        }
+        if (frames[index].IsOriented && frames[index].Separates(bodyExtent: in extent, offset: (center - boxes[index].Center), skin: FixedQ4816.Zero)) {
+            return true;
+        }
+        var collider = colliders[index];
+
+        if (collider.Kind == FixedStaticColliderKind.Field) {
+            switch (collider.NarrowQuery(collider: out var narrowed, reach: FixedQ4816.Zero, region: in grown)) {
+                case FixedFieldRegion.Empty: {
+                        return true;
+                    }
+                case FixedFieldRegion.Base: {
+                        collider = narrowed;
+                        break;
+                    }
             }
         }
 
-        return written;
+        // A field collider the region still meets answers by its certified solve, at the same reach an analytic one
+        // is asked at; one the solve leaves unproved answers nothing per surface, so the whole query declines.
+        var pushes = collider.TryGetPush(
+            orientation: in orientation,
+            position: position,
+            push: out var push,
+            skin: reach,
+            uncertain: out var uncertain,
+            volume: in volume
+        );
+
+        if (uncertain) {
+            return false;
+        }
+
+        FixedStaticContactWork.Process.CountQuery(pushed: pushes);
+        if (pushes) {
+            destination[written++] = new FixedSurfaceContact(
+                ColliderIndex: index,
+                Normal: push.Normal,
+                Separation: ((reach - push.Penetration) - ContactSkin),
+                Source: source
+            );
+        }
+        return true;
     }
     /// <summary>Gets how far past a body's bounds the solve asks a surface: the contact skin plus the resting band
     /// (<see cref="FixedContactPushMath.RestingBand"/>), so ground a body rests on at its skin still holds it. A cull
     /// ahead of the solve keeps every collider within this reach.</summary>
     public FixedQ4816 ContactReach => (ContactSkin + FixedContactPushMath.RestingBand);
 
-    private bool Sweep(
-        ReadOnlySpan<FixedStaticCollider> colliders,
-        ReadOnlySpan<FixedAabb> boxes,
-        ReadOnlySpan<FixedColliderFrame> frames,
+    private bool Sweep<TFilter>(
+        FixedStaticColliderSet colliderSet,
         in FixedColliderCandidates candidates,
+        TFilter filter,
         FixedSurfaceColliderSource source,
         ref ContactSupportWitness? support,
         ref FixedVector3 position,
@@ -278,7 +316,10 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
         ref ContactUncertainty uncertain,
         ref FixedQ4816 deepest,
         int volumeIndex
-    ) {
+    ) where TFilter : struct, IColliderGroupFilter {
+        var colliders = colliderSet.Colliders;
+        var boxes = colliderSet.Boxes;
+        var frames = colliderSet.Frames;
         var pushed = false;
         var culls = (boxes.Length == colliders.Length);
         var bounds = (culls ? FixedColliderBounds.WorldBounds(orientation: in orientation, position: position, volume: in volume) : default);
@@ -290,116 +331,199 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
         var indexed = (culls && candidates.IsActive && candidates.Contains(box: in bounds));
         var next = 0;
 
-        for (var index = 0; (index < colliders.Length); index++) {
-            if (indexed) {
-                while ((next < candidates.Indices.Length) && (candidates.Indices[next] < index)) { next++; }
-                if (next == candidates.Indices.Length) { break; }
-                index = candidates.Indices[next];
-            }
-            if (culls && !boxes[index].Intersects(other: in reach)) {
-                continue;
-            }
-            if (culls && frames[index].IsOriented && frames[index].Separates(bodyExtent: bounds.Extent, offset: (bounds.Center - boxes[index].Center), skin: skin)) {
-                continue;
-            }
-            // The collider that answered: a field collider's exact piece where it narrowed, whose surface the edge witness
-            // and the support witness below then read, as the push did.
-            var met = colliders[index].TryGetAnsweredPush(
-                answered: out var collider,
-                orientation: in orientation,
-                position: position,
-                push: out var push,
-                skin: skin,
-                uncertain: out var unsure,
-                volume: in volume
-            );
+        if (indexed || (typeof(TFilter) == typeof(KeepsEveryGroup))) {
+            var resumeAfter = -1;
 
-            if (unsure) {
-                uncertain = uncertain.With(pair: new ContactUncertainPair(Collider: index, Volume: volumeIndex,
-                    Span: ((source == FixedSurfaceColliderSource.Static) ? ContactUncertaintySpan.Static : ContactUncertaintySpan.Dynamic)));
-            }
-
-            var depth = FixedQ4816.Zero;
-            var kind = (met
-                ? FixedContactPushMath.Classify(banded: push.Penetration, depth: out depth, groundedThreshold: GroundedThreshold, normal: push.Normal, up: in up)
-                : FixedContactPushMath.ContactKind.None);
-            var blockClimb = ((kind != FixedContactPushMath.ContactKind.None) && push.IsEdge &&
-                (FixedVector3.Dot(left: push.Normal, right: up) > FixedQ4816.Zero) &&
-                (FixedVector3.Dot(left: movement.RejectFrom(unitAxis: up), right: push.Normal) < FixedQ4816.Zero));
-
-            // An edge the body approaches laterally is never resting support: only a push past the skin meets it.
-            if ((kind == FixedContactPushMath.ContactKind.Rest) && blockClimb) {
-                kind = FixedContactPushMath.ContactKind.None;
-            }
-            FixedStaticContactWork.Process.CountQuery(pushed: (kind == FixedContactPushMath.ContactKind.Push));
-            if (kind != FixedContactPushMath.ContactKind.None) {
-                var displaces = (kind == FixedContactPushMath.ContactKind.Push);
-
-                push = push with { Penetration = depth };
-
-                if (displaces && blockClimb) {
-                    var bottom = FixedColliderBounds.MinimumProjection(normal: up, orientation: in orientation,
-                        position: previousPosition, volume: in volume);
-                    var probe = ((position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal)) +
-                        (push.Normal * (push.Penetration - ContactSkin)));
-
-                    // An edge that rises no more than the contact skin above the ground the body walks is support, not
-                    // a new riser: a fillet at the pre-move foot, or a crease where a slope eases off, whose edge lies on
-                    // the plane the body is climbing (GroundRise), though it stands above the foot. A surface that offers
-                    // no witness keeps the climb blocked and asks no step height.
-                    var witnessed = FixedSurfaceQuery.TryNearestOnCollider(collider: in collider, normal: out var normal, point: out var witness, probe: probe);
-
-                    if (witnessed) {
-                        blockClimb = (((FixedVector3.Dot(left: witness, right: up) - bottom) -
-                            GroundRise(movement: in movement, offset: (witness - previousPosition), up: in up)) > ContactSkin);
-                    }
-                    if (blockClimb && witnessed) {
-                        requiredStepHeight = FixedQ4816.Max(x: requiredStepHeight, y: ((EdgeTop(collider: in collider, normal: in normal,
-                            up: in up, witness: in witness) + ContactSkin) - bottom));
-                    }
+            for (var index = 0; (index < colliders.Length); index++) {
+                if (indexed) {
+                    while ((next < candidates.Indices.Length) && (candidates.Indices[next] < index)) { next++; }
+                    if (next == candidates.Indices.Length) { break; }
+                    index = candidates.Indices[next];
                 }
-                // Ground the body rests on grounds it and clamps its approach, and moves nothing.
-                ApplyPush(
-                    blockClimb: (displaces && blockClimb),
-                    groundNormal: ref groundNormal,
-                    grounded: ref grounded,
-                    lastNormal: ref lastNormal,
-                    position: ref position,
-                    push: (displaces ? push : (push with { Penetration = FixedQ4816.Zero })),
-                    up: in up,
-                    velocity: ref velocity
-                );
-                if (displaces) {
+                if (SweepCollider(index: index, colliders: colliders, boxes: boxes, frames: frames, candidates: in candidates,
+                    culls: culls, skin: skin, source: source, support: ref support, position: ref position, velocity: ref velocity,
+                    orientation: in orientation, volume: in volume, movement: in movement, previousPosition: in previousPosition,
+                    up: in up, grounded: ref grounded, lastNormal: ref lastNormal, groundNormal: ref groundNormal,
+                    requiredStepHeight: ref requiredStepHeight, uncertain: ref uncertain, deepest: ref deepest,
+                    volumeIndex: volumeIndex, bounds: ref bounds, reach: ref reach, indexed: ref indexed)) {
                     pushed = true;
-                    deepest = FixedQ4816.Max(x: deepest, y: push.Penetration);
-                    if (culls) {
-                        bounds = FixedColliderBounds.WorldBounds(orientation: in orientation, position: position, volume: in volume);
-                        reach = bounds.Grow(margin: skin);
-                        indexed &= candidates.Contains(box: in bounds);
+                }
+                if ((typeof(TFilter) != typeof(KeepsEveryGroup)) && !indexed) {
+                    resumeAfter = index;
+                    break;
+                }
+            }
+            if ((typeof(TFilter) == typeof(KeepsEveryGroup)) || (resumeAfter < 0)) {
+                return pushed;
+            }
+            for (var group = 0; (group < colliderSet.GroupCount); group++) {
+                if (!filter.Keeps(key: colliderSet.GroupKey(group: group))) { continue; }
+                var end = colliderSet.GroupEnd(group: group);
+
+                for (var index = Math.Max(val1: colliderSet.GroupStart(group: group), val2: (resumeAfter + 1)); (index < end); index++) {
+                    if (SweepCollider(index: index, colliders: colliders, boxes: boxes, frames: frames, candidates: in candidates,
+                        culls: culls, skin: skin, source: source, support: ref support, position: ref position, velocity: ref velocity,
+                        orientation: in orientation, volume: in volume, movement: in movement, previousPosition: in previousPosition,
+                        up: in up, grounded: ref grounded, lastNormal: ref lastNormal, groundNormal: ref groundNormal,
+                        requiredStepHeight: ref requiredStepHeight, uncertain: ref uncertain, deepest: ref deepest,
+                        volumeIndex: volumeIndex, bounds: ref bounds, reach: ref reach, indexed: ref indexed)) {
+                        pushed = true;
                     }
                 }
             }
+            return pushed;
+        }
 
-            // Walkable ground the body met is its support, by the verdict its push took: an edge the body climbs into is
-            // an obstruction a step-up clears, never support. Where it met none, an edge under the body that it is not
-            // walking into is, however steeply the round of its collider meets it and though the solve neither grounds
-            // nor pushes the body on it: a flat foot stands on it (FixedStepUp.TryFoot).
-            if (met) {
-                var alignment = FixedVector3.Dot(left: push.Normal, right: up);
-                var walkable = ((kind != FixedContactPushMath.ContactKind.None) && !blockClimb && (alignment > FixedQ4816.Zero) && (alignment >= GroundedThreshold));
-                var under = (!walkable && push.IsEdge && (alignment > FixedQ4816.Zero) && !blockClimb &&
-                    (FixedVector3.Dot(left: movement.RejectFrom(unitAxis: up), right: push.Normal) >= FixedQ4816.Zero) &&
-                    (support is not { Walkable: true }));
+        for (var group = 0; (group < colliderSet.GroupCount); group++) {
+            if (!filter.Keeps(key: colliderSet.GroupKey(group: group))) { continue; }
+            var end = colliderSet.GroupEnd(group: group);
 
-                if (walkable || under) {
-                    support = new ContactSupportWitness(Collider: collider, ColliderIndex: index, Orientation: orientation,
-                        Position: position, Push: (push with { Penetration = depth }), Source: source, Volume: volume) {
-                        BodyPoint = (position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal)),
-                        Skin = ContactSkin,
-                        Up = up,
-                        WalkableThreshold = GroundedThreshold,
-                    };
+            for (var index = colliderSet.GroupStart(group: group); (index < end); index++) {
+                if (SweepCollider(index: index, colliders: colliders, boxes: boxes, frames: frames, candidates: in candidates,
+                    culls: culls, skin: skin, source: source, support: ref support, position: ref position, velocity: ref velocity,
+                    orientation: in orientation, volume: in volume, movement: in movement, previousPosition: in previousPosition,
+                    up: in up, grounded: ref grounded, lastNormal: ref lastNormal, groundNormal: ref groundNormal,
+                    requiredStepHeight: ref requiredStepHeight, uncertain: ref uncertain, deepest: ref deepest,
+                    volumeIndex: volumeIndex, bounds: ref bounds, reach: ref reach, indexed: ref indexed)) {
+                    pushed = true;
                 }
+            }
+        }
+        return pushed;
+    }
+
+    private bool SweepCollider(
+        int index,
+        ReadOnlySpan<FixedStaticCollider> colliders,
+        ReadOnlySpan<FixedAabb> boxes,
+        ReadOnlySpan<FixedColliderFrame> frames,
+        in FixedColliderCandidates candidates,
+        bool culls,
+        FixedQ4816 skin,
+        FixedSurfaceColliderSource source,
+        ref ContactSupportWitness? support,
+        ref FixedVector3 position,
+        ref FixedVector3 velocity,
+        in FixedQuaternion orientation,
+        in FixedBodyColliderVolume volume,
+        in FixedVector3 movement,
+        in FixedVector3 previousPosition,
+        in FixedVector3 up,
+        ref bool grounded,
+        ref FixedVector3 lastNormal,
+        ref FixedVector3 groundNormal,
+        ref FixedQ4816 requiredStepHeight,
+        ref ContactUncertainty uncertain,
+        ref FixedQ4816 deepest,
+        int volumeIndex,
+        ref FixedAabb bounds,
+        ref FixedAabb reach,
+        ref bool indexed
+    ) {
+        if (culls && !boxes[index].Intersects(other: in reach)) {
+            return false;
+        }
+        if (culls && frames[index].IsOriented && frames[index].Separates(bodyExtent: bounds.Extent, offset: (bounds.Center - boxes[index].Center), skin: skin)) {
+            return false;
+        }
+        // The collider that answered: a field collider's exact piece where it narrowed, whose surface the edge witness
+        // and the support witness below then read, as the push did.
+        var met = colliders[index].TryGetAnsweredPush(
+            answered: out var collider,
+            orientation: in orientation,
+            position: position,
+            push: out var push,
+            skin: skin,
+            uncertain: out var unsure,
+            volume: in volume
+        );
+
+        if (unsure) {
+            uncertain = uncertain.With(pair: new ContactUncertainPair(Collider: index, Volume: volumeIndex,
+                Span: ((source == FixedSurfaceColliderSource.Static) ? ContactUncertaintySpan.Static : ContactUncertaintySpan.Dynamic)));
+        }
+
+        var pushed = false;
+        var depth = FixedQ4816.Zero;
+        var kind = (met
+            ? FixedContactPushMath.Classify(banded: push.Penetration, depth: out depth, groundedThreshold: GroundedThreshold, normal: push.Normal, up: in up)
+            : FixedContactPushMath.ContactKind.None);
+        var blockClimb = ((kind != FixedContactPushMath.ContactKind.None) && push.IsEdge &&
+            (FixedVector3.Dot(left: push.Normal, right: up) > FixedQ4816.Zero) &&
+            (FixedVector3.Dot(left: movement.RejectFrom(unitAxis: up), right: push.Normal) < FixedQ4816.Zero));
+
+        // An edge the body approaches laterally is never resting support: only a push past the skin meets it.
+        if ((kind == FixedContactPushMath.ContactKind.Rest) && blockClimb) {
+            kind = FixedContactPushMath.ContactKind.None;
+        }
+        FixedStaticContactWork.Process.CountQuery(pushed: (kind == FixedContactPushMath.ContactKind.Push));
+        if (kind != FixedContactPushMath.ContactKind.None) {
+            var displaces = (kind == FixedContactPushMath.ContactKind.Push);
+
+            push = push with { Penetration = depth };
+
+            if (displaces && blockClimb) {
+                var bottom = FixedColliderBounds.MinimumProjection(normal: up, orientation: in orientation,
+                    position: previousPosition, volume: in volume);
+                var probe = ((position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal)) +
+                    (push.Normal * (push.Penetration - ContactSkin)));
+
+                // An edge that rises no more than the contact skin above the ground the body walks is support, not
+                // a new riser: a fillet at the pre-move foot, or a crease where a slope eases off, whose edge lies on
+                // the plane the body is climbing (GroundRise), though it stands above the foot. A surface that offers
+                // no witness keeps the climb blocked and asks no step height.
+                var witnessed = FixedSurfaceQuery.TryNearestOnCollider(collider: in collider, normal: out var normal, point: out var witness, probe: probe);
+
+                if (witnessed) {
+                    blockClimb = (((FixedVector3.Dot(left: witness, right: up) - bottom) -
+                        GroundRise(movement: in movement, offset: (witness - previousPosition), up: in up)) > ContactSkin);
+                }
+                if (blockClimb && witnessed) {
+                    requiredStepHeight = FixedQ4816.Max(x: requiredStepHeight, y: ((EdgeTop(collider: in collider, normal: in normal,
+                        up: in up, witness: in witness) + ContactSkin) - bottom));
+                }
+            }
+            // Ground the body rests on grounds it and clamps its approach, and moves nothing.
+            ApplyPush(
+                blockClimb: (displaces && blockClimb),
+                groundNormal: ref groundNormal,
+                grounded: ref grounded,
+                lastNormal: ref lastNormal,
+                position: ref position,
+                push: (displaces ? push : (push with { Penetration = FixedQ4816.Zero })),
+                up: in up,
+                velocity: ref velocity
+            );
+            if (displaces) {
+                pushed = true;
+                deepest = FixedQ4816.Max(x: deepest, y: push.Penetration);
+                if (culls) {
+                    bounds = FixedColliderBounds.WorldBounds(orientation: in orientation, position: position, volume: in volume);
+                    reach = bounds.Grow(margin: skin);
+                    indexed &= candidates.Contains(box: in bounds);
+                }
+            }
+        }
+
+        // Walkable ground the body met is its support, by the verdict its push took: an edge the body climbs into is
+        // an obstruction a step-up clears, never support. Where it met none, an edge under the body that it is not
+        // walking into is, however steeply the round of its collider meets it and though the solve neither grounds
+        // nor pushes the body on it: a flat foot stands on it (FixedStepUp.TryFoot).
+        if (met) {
+            var alignment = FixedVector3.Dot(left: push.Normal, right: up);
+            var walkable = ((kind != FixedContactPushMath.ContactKind.None) && !blockClimb && (alignment > FixedQ4816.Zero) && (alignment >= GroundedThreshold));
+            var under = (!walkable && push.IsEdge && (alignment > FixedQ4816.Zero) && !blockClimb &&
+                (FixedVector3.Dot(left: movement.RejectFrom(unitAxis: up), right: push.Normal) >= FixedQ4816.Zero) &&
+                (support is not { Walkable: true }));
+
+            if (walkable || under) {
+                support = new ContactSupportWitness(Collider: collider, ColliderIndex: index, Orientation: orientation,
+                    Position: position, Push: (push with { Penetration = depth }), Source: source, Volume: volume) {
+                    BodyPoint = (position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal)),
+                    Skin = ContactSkin,
+                    Up = up,
+                    WalkableThreshold = GroundedThreshold,
+                };
             }
         }
 
@@ -429,11 +553,25 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
         in FixedVector3 up,
         FixedColliderCandidates candidates = default,
         FixedColliderCandidates dynamicCandidates = default
-    ) {
-        return ResolveSweep(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders,
-            dynamicColliders: dynamicColliders, orientation: in orientation, position: ref position, previousPosition: position, up: in up,
-            velocity: ref velocity, volumes: volumes);
-    }
+    ) => ResolveSweep(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders,
+        dynamicColliders: dynamicColliders, dynamicFilter: default(KeepsEveryGroup), orientation: in orientation,
+        position: ref position, previousPosition: position, up: in up, velocity: ref velocity, volumes: volumes);
+    /// <summary>Resolves a body's position and velocity out of the static set and the kept groups of the per-tick colliders.</summary>
+    public ContactResolution Resolve<TDynamicFilter>(
+        FixedStaticColliderSet colliders,
+        FixedStaticColliderSet dynamicColliders,
+        ref FixedVector3 position,
+        ref FixedVector3 velocity,
+        in FixedQuaternion orientation,
+        ReadOnlySpan<FixedBodyColliderVolume> volumes,
+        in FixedVector3 up,
+        FixedColliderCandidates candidates,
+        FixedColliderCandidates dynamicCandidates,
+        TDynamicFilter dynamicFilter
+    ) where TDynamicFilter : struct, IColliderGroupFilter =>
+        ResolveSweep(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders,
+            dynamicColliders: dynamicColliders, dynamicFilter: dynamicFilter, orientation: in orientation,
+            position: ref position, previousPosition: position, up: in up, velocity: ref velocity, volumes: volumes);
     /// <summary>Sweeps a move in slices bounded by the moving volumes' support radii, then resolves each endpoint.
     /// Keeps lateral edge approach separate from vertical support. An edge above the
     /// pre-move foot met laterally is a wall; a vertical landing still uses its measured surface normal.</summary>
@@ -456,7 +594,16 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
     public ContactResolution ResolveSweep(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders,
         in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation,
         ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedColliderCandidates candidates = default,
-        FixedColliderCandidates dynamicCandidates = default) {
+        FixedColliderCandidates dynamicCandidates = default) =>
+        ResolveSweep(candidates: candidates, colliders: colliders, dynamicCandidates: dynamicCandidates, dynamicColliders: dynamicColliders,
+            dynamicFilter: default(KeepsEveryGroup), orientation: in orientation, position: ref position, previousPosition: in previousPosition,
+            up: in up, velocity: ref velocity, volumes: volumes);
+    /// <summary>Sweeps a move against <paramref name="colliders"/> and the kept groups of <paramref name="dynamicColliders"/>.</summary>
+    public ContactResolution ResolveSweep<TDynamicFilter>(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders,
+        in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation,
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedColliderCandidates candidates,
+        FixedColliderCandidates dynamicCandidates, TDynamicFilter dynamicFilter)
+        where TDynamicFilter : struct, IColliderGroupFilter {
         ArgumentNullException.ThrowIfNull(argument: colliders);
         ArgumentNullException.ThrowIfNull(argument: dynamicColliders);
         FixedStaticContactWork.Process.CountResolve();
@@ -465,7 +612,7 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
             return new ContactResolution(Grounded: false, ObstructionNormal: default, Refusal: ContactRefusal.UnrepresentableSweep);
         }
         if ((volumes.IsEmpty) || ((colliders.Count == 0) && (dynamicColliders.Count == 0))) {
-            return ResolveEndpoint(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders, dynamicColliders: dynamicColliders, orientation: orientation, position: ref position, previousPosition: previousPosition, sliceStart: previousPosition, up: up, velocity: ref velocity, volumes: volumes);
+            return ResolveEndpoint(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders, dynamicColliders: dynamicColliders, dynamicFilter: dynamicFilter, orientation: orientation, position: ref position, previousPosition: previousPosition, sliceStart: previousPosition, up: up, velocity: ref velocity, volumes: volumes);
         }
         var radius = FixedQ4816.MaxValue;
 
@@ -479,8 +626,8 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
         var parts = travel.CeilingDivide(divisor: ((Int128)slice));
 
         if ((parts <= 1) || !SweptBoundsMeetCollider(candidates: in candidates, dynamicCandidates: in dynamicCandidates, colliders: colliders,
-            dynamicColliders: dynamicColliders, orientation: in orientation, position: in position, previousPosition: in previousPosition, volumes: volumes)) {
-            return ResolveEndpoint(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders, dynamicColliders: dynamicColliders, orientation: orientation, position: ref position, previousPosition: previousPosition, sliceStart: previousPosition, up: up, velocity: ref velocity, volumes: volumes);
+            dynamicColliders: dynamicColliders, dynamicFilter: dynamicFilter, orientation: in orientation, position: in position, previousPosition: in previousPosition, volumes: volumes)) {
+            return ResolveEndpoint(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders, dynamicColliders: dynamicColliders, dynamicFilter: dynamicFilter, orientation: orientation, position: ref position, previousPosition: previousPosition, sliceStart: previousPosition, up: up, velocity: ref velocity, volumes: volumes);
         }
         if (parts > long.MaxValue) {
             position = previousPosition;
@@ -506,7 +653,7 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
         // in one step, and only the slices that can meet a collider are solved, within the solve budget.
         while ((done < total) && (solved < budget)) {
             var clear = ClearSlices(candidates: in candidates, colliders: colliders, dynamicColliders: dynamicColliders, indexed: indexed,
-                dynamicCandidates: in dynamicCandidates, dynamicIndexed: dynamicIndexed,
+                dynamicCandidates: in dynamicCandidates, dynamicFilter: dynamicFilter, dynamicIndexed: dynamicIndexed,
                 movement: in movement, orientation: in orientation, remaining: (total - done), start: in resolved, total: total, volumes: volumes);
             var advance = ((clear > 0L) ? clear : 1L);
             var increment = split.Integrate(elapsedTicks: ((ulong)advance), ratePerSecond: movement);
@@ -525,7 +672,7 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
                 continue;
             }
 
-            result = ResolveEndpoint(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders, dynamicColliders: dynamicColliders, orientation: orientation, position: ref position, previousPosition: previousPosition, sliceStart: resolved, up: up, velocity: ref velocity, volumes: volumes);
+            result = ResolveEndpoint(candidates: candidates, dynamicCandidates: dynamicCandidates, colliders: colliders, dynamicColliders: dynamicColliders, dynamicFilter: dynamicFilter, orientation: orientation, position: ref position, previousPosition: previousPosition, sliceStart: resolved, up: up, velocity: ref velocity, volumes: volumes);
             resolved = position;
             ++solved;
             if (result.ObstructionNormal != FixedVector3.Zero) { obstruction = result.ObstructionNormal; }
@@ -581,8 +728,9 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
     // The most slices, at most remaining, that a body standing at start crosses with no collider within contact reach of
     // it: the least over every collider of the fraction ClearFractionOf proves, taken over the whole move and floored to
     // whole slices. Zero when any collider is within reach already or cannot be bounded, or a set carries no bounds.
-    private long ClearSlices(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, in FixedColliderCandidates candidates, bool indexed,
-        in FixedColliderCandidates dynamicCandidates, bool dynamicIndexed, in FixedVector3 start, in FixedVector3 movement, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, long remaining, long total) {
+    private long ClearSlices<TDynamicFilter>(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, in FixedColliderCandidates candidates, bool indexed,
+        in FixedColliderCandidates dynamicCandidates, TDynamicFilter dynamicFilter, bool dynamicIndexed, in FixedVector3 start, in FixedVector3 movement, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, long remaining, long total)
+        where TDynamicFilter : struct, IColliderGroupFilter {
         if ((colliders.Boxes.Length != colliders.Colliders.Length) || (dynamicColliders.Boxes.Length != dynamicColliders.Colliders.Length)) {
             return 0L;
         }
@@ -625,13 +773,27 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
                     return 0L;
                 }
             }
-        } else {
+        } else if (typeof(TDynamicFilter) == typeof(KeepsEveryGroup)) {
             for (var index = 0; (index < dynamicColliders.Colliders.Length); index++) {
                 least = FixedQ4816.Min(x: least, y: ClearFractionOf(body: in body, box: in dynamicColliders.Boxes[index], collider: in dynamicColliders.Colliders[index], margin: margin,
                     movement: in movement, orientation: in orientation, start: in start, volumes: volumes));
 
                 if (least.Value <= 0L) {
                     return 0L;
+                }
+            }
+        } else {
+            for (var group = 0; (group < dynamicColliders.GroupCount); group++) {
+                if (!dynamicFilter.Keeps(key: dynamicColliders.GroupKey(group: group))) { continue; }
+                var end = dynamicColliders.GroupEnd(group: group);
+
+                for (var index = dynamicColliders.GroupStart(group: group); (index < end); index++) {
+                    least = FixedQ4816.Min(x: least, y: ClearFractionOf(body: in body, box: in dynamicColliders.Boxes[index], collider: in dynamicColliders.Colliders[index], margin: margin,
+                        movement: in movement, orientation: in orientation, start: in start, volumes: volumes));
+
+                    if (least.Value <= 0L) {
+                        return 0L;
+                    }
                 }
             }
         }
@@ -664,7 +826,16 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
     /// <see langword="null"/>.</exception>
     public bool TrySupportDistance(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, in FixedVector3 position,
         in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach,
-        out FixedQ4816 descent, FixedColliderCandidates candidates = default, FixedColliderCandidates dynamicCandidates = default) {
+        out FixedQ4816 descent, FixedColliderCandidates candidates = default, FixedColliderCandidates dynamicCandidates = default) =>
+        TrySupportDistance(candidates: candidates, colliders: colliders, descent: out descent, dynamicCandidates: dynamicCandidates,
+            dynamicColliders: dynamicColliders, dynamicFilter: default(KeepsEveryGroup), orientation: in orientation,
+            position: in position, reach: reach, up: in up, volumes: volumes);
+    /// <summary>Finds the support distance below a body over <paramref name="colliders"/> and the kept groups of
+    /// <paramref name="dynamicColliders"/>.</summary>
+    public bool TrySupportDistance<TDynamicFilter>(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, in FixedVector3 position,
+        in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach,
+        out FixedQ4816 descent, FixedColliderCandidates candidates, FixedColliderCandidates dynamicCandidates, TDynamicFilter dynamicFilter)
+        where TDynamicFilter : struct, IColliderGroupFilter {
         ArgumentNullException.ThrowIfNull(argument: colliders);
         ArgumentNullException.ThrowIfNull(argument: dynamicColliders);
         FixedStaticContactWork.Process.CountSupportDistance();
@@ -681,10 +852,10 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
             shard.Read(kind: FixedStaticContactWork.FieldBounds));
 
         foreach (ref readonly var volume in volumes) {
-            Descend(boxes: colliders.Boxes, candidates: in candidates, colliders: colliders.Colliders, swept: in swept,
-                frames: colliders.Frames, met: ref met, nearest: ref nearest, orientation: in orientation, position: in position, up: in up, volume: in volume);
-            Descend(boxes: dynamicColliders.Boxes, candidates: in dynamicCandidates, colliders: dynamicColliders.Colliders, swept: in swept,
-                frames: dynamicColliders.Frames, met: ref met, nearest: ref nearest, orientation: in orientation, position: in position, up: in up, volume: in volume);
+            Descend(colliderSet: colliders, candidates: in candidates, filter: default(KeepsEveryGroup), swept: in swept,
+                met: ref met, nearest: ref nearest, orientation: in orientation, position: in position, up: in up, volume: in volume);
+            Descend(colliderSet: dynamicColliders, candidates: in dynamicCandidates, filter: dynamicFilter, swept: in swept,
+                met: ref met, nearest: ref nearest, orientation: in orientation, position: in position, up: in up, volume: in volume);
         }
         FixedStaticContactWork.Process.CountSupportField(queries: (shard.Read(kind: FixedStaticContactWork.FieldQueries) - queries),
             samples: (shard.Read(kind: FixedStaticContactWork.FieldSamples) - samples), bounds: (shard.Read(kind: FixedStaticContactWork.FieldBounds) - bounds));
@@ -693,9 +864,12 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
     }
     // Lowers the nearest support distance found by every collider of one span the descent's box can reach. Each collider
     // searches only as far as the nearest found so far, since a support met past it cannot lower it.
-    private void Descend(ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<FixedAabb> boxes, ReadOnlySpan<FixedColliderFrame> frames,
-        in FixedColliderCandidates candidates, in FixedAabb swept, in FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, in FixedVector3 up, ref FixedQ4816 nearest, ref bool met) {
+    private void Descend<TFilter>(FixedStaticColliderSet colliderSet, in FixedColliderCandidates candidates, TFilter filter,
+        in FixedAabb swept, in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume,
+        in FixedVector3 up, ref FixedQ4816 nearest, ref bool met) where TFilter : struct, IColliderGroupFilter {
+        var colliders = colliderSet.Colliders;
+        var boxes = colliderSet.Boxes;
+        var frames = colliderSet.Frames;
         var culls = (boxes.Length == colliders.Length);
         var indexed = (culls && candidates.IsActive && candidates.Contains(box: in swept));
         var next = 0;
@@ -703,30 +877,54 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
         var center = swept.Center;
         var extent = swept.Extent;
 
-        for (var index = 0; (index < colliders.Length); index++) {
-            if (indexed) {
-                while ((next < candidates.Indices.Length) && (candidates.Indices[next] < index)) { next++; }
-                if (next == candidates.Indices.Length) { break; }
-                index = candidates.Indices[next];
+        if (indexed || (typeof(TFilter) == typeof(KeepsEveryGroup))) {
+            for (var index = 0; (index < colliders.Length); index++) {
+                if (indexed) {
+                    while ((next < candidates.Indices.Length) && (candidates.Indices[next] < index)) { next++; }
+                    if (next == candidates.Indices.Length) { break; }
+                    index = candidates.Indices[next];
+                }
+                DescendCollider(index: index, colliders: colliders, boxes: boxes, frames: frames, culls: culls, reach: in reach,
+                    center: in center, extent: in extent, position: in position, orientation: in orientation, volume: in volume,
+                    up: in up, nearest: ref nearest, met: ref met);
             }
-            if (culls && (!boxes[index].Intersects(other: in reach) ||
-                (frames[index].IsOriented && frames[index].Separates(bodyExtent: in extent, offset: (center - boxes[index].Center), skin: ContactSkin)))) {
-                continue;
+            return;
+        }
+
+        for (var group = 0; (group < colliderSet.GroupCount); group++) {
+            if (!filter.Keeps(key: colliderSet.GroupKey(group: group))) { continue; }
+            var end = colliderSet.GroupEnd(group: group);
+
+            for (var index = colliderSet.GroupStart(group: group); (index < end); index++) {
+                DescendCollider(index: index, colliders: colliders, boxes: boxes, frames: frames, culls: culls, reach: in reach,
+                    center: in center, extent: in extent, position: in position, orientation: in orientation, volume: in volume,
+                    up: in up, nearest: ref nearest, met: ref met);
             }
-            if (FixedSupportDistance.TryDescend(collider: in colliders[index], descent: out var descent, orientation: in orientation,
-                position: position, reach: nearest, skin: ContactSkin, up: in up, volume: in volume) && (!met || (descent < nearest))) {
-                nearest = descent;
-                met = true;
-            }
+        }
+    }
+
+    private void DescendCollider(int index, ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<FixedAabb> boxes,
+        ReadOnlySpan<FixedColliderFrame> frames, bool culls, in FixedAabb reach, in FixedVector3 center, in FixedVector3 extent,
+        in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, in FixedVector3 up,
+        ref FixedQ4816 nearest, ref bool met) {
+        if (culls && (!boxes[index].Intersects(other: in reach) ||
+            (frames[index].IsOriented && frames[index].Separates(bodyExtent: in extent, offset: (center - boxes[index].Center), skin: ContactSkin)))) {
+            return;
+        }
+        if (FixedSupportDistance.TryDescend(collider: in colliders[index], descent: out var descent, orientation: in orientation,
+            position: position, reach: nearest, skin: ContactSkin, up: in up, volume: in volume) && (!met || (descent < nearest))) {
+            nearest = descent;
+            met = true;
         }
     }
 
     // Every intermediate pose of a straight move lies inside the box spanning its start and end bounds. A collider
     // whose bounds miss that box, grown by the skin, pushes no slice, so slicing is spent only where a push can happen.
     // A collider without bounds (a half-space) may meet any move.
-    private bool SweptBoundsMeetCollider(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders,
-        in FixedVector3 previousPosition, in FixedVector3 position, in FixedQuaternion orientation,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedColliderCandidates candidates, in FixedColliderCandidates dynamicCandidates) {
+    private bool SweptBoundsMeetCollider<TDynamicFilter>(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders,
+        TDynamicFilter dynamicFilter, in FixedVector3 previousPosition, in FixedVector3 position, in FixedQuaternion orientation,
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedColliderCandidates candidates, in FixedColliderCandidates dynamicCandidates)
+        where TDynamicFilter : struct, IColliderGroupFilter {
         var swept = SweptBounds(orientation: in orientation, position: in position, previousPosition: in previousPosition, volumes: volumes);
         var reach = swept.Grow(margin: ContactReach);
         var boxes = colliders.Boxes;
@@ -746,8 +944,19 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
             }
             return false;
         }
-        foreach (ref readonly var box in dynamicColliders.Boxes) {
-            if (box.Intersects(other: in reach)) { return true; }
+        if (typeof(TDynamicFilter) == typeof(KeepsEveryGroup)) {
+            foreach (ref readonly var box in dynamicColliders.Boxes) {
+                if (box.Intersects(other: in reach)) { return true; }
+            }
+            return false;
+        }
+        for (var group = 0; (group < dynamicColliders.GroupCount); group++) {
+            if (!dynamicFilter.Keeps(key: dynamicColliders.GroupKey(group: group))) { continue; }
+            var end = dynamicColliders.GroupEnd(group: group);
+
+            for (var index = dynamicColliders.GroupStart(group: group); (index < end); index++) {
+                if (dynamicColliders.Boxes[index].Intersects(other: in reach)) { return true; }
+            }
         }
         return false;
     }
@@ -782,9 +991,11 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
     }
     // previousPosition is the whole move's start, the pre-move foot every slice's edge test measures from, as
     // FixedStepUp raises from that start; sliceStart begins this slice, whose displacement is the approach direction.
-    private ContactResolution ResolveEndpoint(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders,
-        in FixedVector3 previousPosition, in FixedVector3 sliceStart, ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedColliderCandidates candidates, FixedColliderCandidates dynamicCandidates) {
+    private ContactResolution ResolveEndpoint<TDynamicFilter>(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders,
+        TDynamicFilter dynamicFilter, in FixedVector3 previousPosition, in FixedVector3 sliceStart, ref FixedVector3 position,
+        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+        FixedColliderCandidates candidates, FixedColliderCandidates dynamicCandidates)
+        where TDynamicFilter : struct, IColliderGroupFilter {
         var movement = (position - sliceStart);
         var requiredStepHeight = FixedQ4816.Zero;
         var grounded = false;
@@ -812,9 +1023,8 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
 
                 pushed |= Sweep(
                     candidates: in candidates,
-                    colliders: colliders.Colliders,
-                    boxes: colliders.Boxes,
-                    frames: colliders.Frames,
+                    colliderSet: colliders,
+                    filter: default(KeepsEveryGroup),
                     groundNormal: ref groundNormal,
                     grounded: ref grounded,
                     lastNormal: ref lastNormal,
@@ -834,9 +1044,8 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
                 );
                 pushed |= Sweep(
                     candidates: in dynamicCandidates,
-                    colliders: dynamicColliders.Colliders,
-                    boxes: dynamicColliders.Boxes,
-                    frames: dynamicColliders.Frames,
+                    colliderSet: dynamicColliders,
+                    filter: dynamicFilter,
                     groundNormal: ref groundNormal,
                     grounded: ref grounded,
                     lastNormal: ref lastNormal,
