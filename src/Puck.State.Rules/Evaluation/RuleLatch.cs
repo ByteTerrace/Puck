@@ -74,17 +74,21 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     /// judged once). A fresh latch is not simulation state worth hashing: it hashes and flattens as empty.</summary>
     public bool Fresh { get; } = fresh;
 
-    /// <summary>One binding's memoized value and the row versions it was computed against.</summary>
-    public struct BindingMemo {
-        /// <summary>Gets or sets the schedule instance these versions were captured against. A rule
-        /// recompiled under the same name mints a new schedule, so an entry whose owner no longer matches the
-        /// caller's current schedule names a stale cache rather than a coincidental match on row count alone.</summary>
-        public object? Owner { get; set; }
-        /// <summary>Gets or sets the binding's cached raw value.</summary>
-        public long Value { get; set; }
-        // 1-based offset into the latch's version slab (0 = none), with element count.
-        internal int VersionSlot;
-        internal int VersionLength;
+    private const byte HeldAbsent = 0;
+    private const byte HeldClosed = 1;
+    private const byte HeldOpen = 2;
+
+    private static bool? ReadHeld(byte state) => (state switch {
+        HeldOpen => true,
+        HeldClosed => false,
+        _ => null,
+    });
+
+    internal struct BindingMemoSlot {
+        public long OwnerToken;
+        public long Value;
+        public int VersionSlot;
+        public int VersionLength;
     }
     /// <summary>What the evaluator spent on one rule since its latch state was minted: deterministic counts, never
     /// hashed, flattened or restored, read by the measured sheet.</summary>
@@ -125,12 +129,14 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     /// per-binding caches beside them, which are not and are never hashed, flattened or restored. An evaluator
     /// resolves it once per rule and tick; one binding lookup serves the bit and its schedule.</summary>
     public sealed class RuleState {
-        internal RuleState() { }
+        private readonly RuleLatch m_owner;
+
+        internal RuleState(RuleLatch owner) => m_owner = owner;
 
         // Where the latch lists the state: what a journal record names it by.
         internal int Ordinal;
 
-        internal readonly Dictionary<LatchKey, BindingEntry> Bindings = [];
+        internal readonly Dictionary<LatchKey, int> Bindings = [];
 
         // Moved by every write of an edge bit (SetHeld, a rewind, a removal, a clear): the version the rule's hash
         // digest is cached under, beside the key table and its layout the digest read names through.
@@ -143,7 +149,9 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         /// <summary>Returns whether the binding's gate held at its last evaluation.</summary>
         /// <param name="binding">The binding.</param>
-        public bool IsHeld(LatchKey binding) => Bindings.TryGetValue(binding, out var entry) && entry.Held == true;
+        public bool IsHeld(LatchKey binding) =>
+            (Bindings.TryGetValue(key: binding, value: out var entryIndex) &&
+            (m_owner.m_entries[entryIndex].HeldState == HeldOpen));
         /// <summary>Gets what the evaluator spent on the rule.</summary>
         public RuleSpent Spent { get; } = new();
 
@@ -152,11 +160,14 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         internal object? ScheduleEvaluator;
         internal object? ScheduleRule;
         internal RuleSchedule? Schedule;
+        internal long ScheduleToken;
         // Everything one firing of the rule observes or writes, or null for a rule whose firing is never taken as
         // settled (an Edge, a group rewind).
         internal RuleSchedule? FiringSchedule;
+        internal long FiringToken;
 
         internal RuleSchedule[] LocalSchedules = [];
+        internal long[] LocalTokens = [];
 
         internal int ScheduleEpoch;
         internal int SweepEpoch;
@@ -166,50 +177,143 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         // Restore and the journal never write a fresh latch), and the scheduler caches beside it are read only by an
         // evaluator with scheduling on, which a fresh latch's judge never is. So a judge that sweeps a new key per
         // candidate mints no entry.
-        internal BindingEntry? Shared;
+        internal int SharedIndex = -1;
 
-        internal BindingEntry Binding(LatchKey binding) {
-            if (Shared is { } shared) {
-                return shared;
+        internal long NextToken() => m_owner.NextToken();
+
+        internal int Binding(LatchKey binding) {
+            if (SharedIndex >= 0) {
+                return SharedIndex;
             }
 
-            ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: Bindings, exists: out _, key: binding);
-            return (entry ??= new BindingEntry());
+            ref var index = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: Bindings, exists: out var exists, key: binding);
+
+            if (!exists) {
+                index = m_owner.AllocateEntry();
+            }
+            return index;
         }
     }
 
-    // Absence of the bit is distinct from a closed bit, paired inline with the scheduler's per-binding caches.
-    internal sealed class BindingEntry {
-        public bool? Held;
+    // Absence of the bit is distinct from a closed bit, paired inline with the scheduler's per-binding caches in native slab.
+    internal struct BindingEntry {
+        public byte HeldState;
         public ulong Touched;
-        // The schedule the captured verdict stands on: the rule's judgement schedule for a closed gate or a held Edge,
-        // its firing schedule for a Level firing that changed nothing, and null when no verdict is captured.
-        public object? Owner;
+        // Token of the schedule the captured verdict stands on (0 = none).
+        public long OwnerToken;
         // 1-based offset into the latch's version slab (0 = none), with element count.
         public int VersionSlot;
         public int VersionLength;
+        // 1-based offset into the latch's memo slab (0 = none), with element count.
+        public int MemoSlot;
+        public int MemoLength;
         // The first tick the captured verdict no longer holds by itself: its schedule's deadline, or never.
-        public ulong WakeTick = ulong.MaxValue;
+        public ulong WakeTick;
         // The first engine tick a row the verdict reads moves by itself (RuleSchedule.ClockRows), which a stand checks
         // exactly; WakeTick holds it converted to a simulation tick, no later than it, for the due list's wake.
-        public ulong EngineWake = ulong.MaxValue;
+        public ulong EngineWake;
         // The engine ticks the step spanned when a Level firing's verdict was captured, which a firing may read.
         public ulong StepTicks;
-
-        public BindingMemo[]? Memos;
     }
 
+    private readonly OwnedBuffer<BindingEntry> m_entries = new(allocator: null);
+    private readonly Stack<int> m_freeEntries = [];
+    private readonly OwnedBuffer<BindingMemoSlot> m_memos = new(allocator: null);
+    private Stack<int>?[]? m_freeMemoSlices;
     private readonly OwnedBuffer<ulong> m_versions = new(allocator: null);
     private Stack<int>?[]? m_freeSlices;
+    private long m_nextToken;
     private int m_disposed;
 
-    /// <summary>Releases native version storage held by the latch.</summary>
+    /// <summary>Releases native entry, memo, and version storage held by the latch.</summary>
     public void Dispose() {
         if (Interlocked.Exchange(location1: ref m_disposed, value: 1) != 0) {
             return;
         }
+        m_entries.Dispose();
+        m_memos.Dispose();
         m_versions.Dispose();
         GC.SuppressFinalize(obj: this);
+    }
+
+    internal long NextToken() => ++m_nextToken;
+
+    internal ref BindingEntry EntryAt(int entryIndex) => ref m_entries[entryIndex];
+
+    internal ref BindingMemoSlot MemoAt(int memoSlot, int ordinal) => ref m_memos[((memoSlot - 1) + ordinal)];
+
+    internal int AllocateEntry() {
+        int index;
+
+        if (m_freeEntries.TryPop(result: out var recycled)) {
+            index = recycled;
+        } else {
+            index = m_entries.Length;
+            _ = m_entries.Extend(count: 1);
+        }
+        m_entries[index] = new BindingEntry {
+            WakeTick = ulong.MaxValue,
+            EngineWake = ulong.MaxValue,
+        };
+        return index;
+    }
+
+    internal int EnsureMemos(int entryIndex, int count) {
+        var memoSlot = m_entries[entryIndex].MemoSlot;
+        var memoLength = m_entries[entryIndex].MemoLength;
+
+        if (count == 0) {
+            if (memoSlot > 0) {
+                ReleaseMemos(slot: ref memoSlot, length: ref memoLength);
+                ref var cleared = ref m_entries[entryIndex];
+
+                cleared.MemoSlot = 0;
+                cleared.MemoLength = 0;
+            }
+            return 0;
+        }
+        if ((memoSlot > 0) && (memoLength == count)) {
+            return memoSlot;
+        }
+        if (memoSlot > 0) {
+            ReleaseMemos(slot: ref memoSlot, length: ref memoLength);
+        }
+
+        int offset;
+
+        if ((count <= MaxPooledSliceLength) && (m_freeMemoSlices?[count] is { Count: > 0 } pool)) {
+            offset = pool.Pop();
+        } else {
+            offset = m_memos.Length;
+            _ = m_memos.Extend(count: count);
+        }
+        m_memos.AsSpan(start: offset, length: count).Clear();
+        ref var entry = ref m_entries[entryIndex];
+
+        entry.MemoSlot = (offset + 1);
+        entry.MemoLength = count;
+        return entry.MemoSlot;
+    }
+
+    internal void ReleaseMemos(ref int slot, ref int length) {
+        if (slot <= 0) {
+            length = 0;
+            return;
+        }
+
+        var start = (slot - 1);
+
+        for (var index = 0; (index < length); index++) {
+            ref var memo = ref m_memos[(start + index)];
+
+            ReleaseVersions(slot: ref memo.VersionSlot, length: ref memo.VersionLength);
+        }
+        if ((length > 0) && (length <= MaxPooledSliceLength)) {
+            m_freeMemoSlices ??= new Stack<int>?[(MaxPooledSliceLength + 1)];
+            (m_freeMemoSlices[length] ??= new Stack<int>()).Push(item: start);
+        }
+        slot = 0;
+        length = 0;
     }
 
     internal ReadOnlySpan<ulong> ReadVersions(int slot, int length) =>
@@ -255,26 +359,24 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         length = 0;
     }
 
-    internal void ReleaseMemoVersions(BindingMemo[]? memos) {
-        if (memos is null) {
-            return;
-        }
-        for (var index = 0; (index < memos.Length); index++) {
-            ReleaseVersions(slot: ref memos[index].VersionSlot, length: ref memos[index].VersionLength);
-        }
+    private void ReleaseEntry(int entryIndex) {
+        var versionSlot = m_entries[entryIndex].VersionSlot;
+        var versionLength = m_entries[entryIndex].VersionLength;
+        var memoSlot = m_entries[entryIndex].MemoSlot;
+        var memoLength = m_entries[entryIndex].MemoLength;
+
+        ReleaseVersions(slot: ref versionSlot, length: ref versionLength);
+        ReleaseMemos(slot: ref memoSlot, length: ref memoLength);
+        m_entries[entryIndex] = default;
+        m_freeEntries.Push(item: entryIndex);
     }
 
-    private void ReleaseEntryVersions(BindingEntry entry) {
-        ReleaseVersions(slot: ref entry.VersionSlot, length: ref entry.VersionLength);
-        ReleaseMemoVersions(memos: entry.Memos);
-    }
-
-    private void ReleaseStateVersions(RuleState state) {
-        if (state.Shared is { } shared) {
-            ReleaseEntryVersions(entry: shared);
+    private void ReleaseStateEntries(RuleState state) {
+        if (state.SharedIndex >= 0) {
+            ReleaseEntry(entryIndex: state.SharedIndex);
         }
-        foreach (var entry in state.Bindings.Values) {
-            ReleaseEntryVersions(entry: entry);
+        foreach (var entryIndex in state.Bindings.Values) {
+            ReleaseEntry(entryIndex: entryIndex);
         }
     }
 
@@ -318,7 +420,9 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             var count = 0;
 
             foreach (var state in m_byRule.Values) {
-                foreach (var entry in state.Bindings.Values) { if (entry.Held.HasValue) { count++; } }
+                foreach (var entryIndex in state.Bindings.Values) {
+                    if (m_entries[entryIndex].HeldState != HeldAbsent) { count++; }
+                }
             }
 
             return count;
@@ -403,8 +507,8 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     // Hashing and checkpoints share one canonical binding order; scheduler-only entries never enter either.
     private Span<HashEntry> OrderedBindings(RuleState state, CellKeyTable? keys) {
         m_hashScratch.Clear();
-        foreach (var (binding, entry) in state.Bindings) {
-            if (entry.Held is not { } held) { continue; }
+        foreach (var (binding, entryIndex) in state.Bindings) {
+            if (ReadHeld(state: m_entries[entryIndex].HeldState) is not { } held) { continue; }
             m_hashScratch.Add(new HashEntry(binding, held, LeftIdentity(binding, keys)));
         }
         var ordered = CollectionsMarshal.AsSpan(m_hashScratch);
@@ -444,14 +548,14 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         if (state is null) {
             if (m_freeOrdinals.TryPop(result: out var ordinal)) {
-                state = new RuleState { Ordinal = ordinal };
+                state = new RuleState(owner: this) { Ordinal = ordinal };
                 m_stateList[ordinal] = state;
             } else {
-                state = new RuleState { Ordinal = m_stateList.Count };
+                state = new RuleState(owner: this) { Ordinal = m_stateList.Count };
                 m_stateList.Add(item: state);
             }
             if (Fresh) {
-                state.Shared = new BindingEntry();
+                state.SharedIndex = AllocateEntry();
             }
         }
 
@@ -479,12 +583,16 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             return;
         }
 
-        var entry = state.Binding(binding);
-        Record(binding: binding, journal: journal, previous: entry.Held switch {
-            true => WasOpen, false => WasClosed, null => WasAbsent
+        var entryIndex = state.Binding(binding);
+        ref var entry = ref m_entries[entryIndex];
+
+        Record(binding: binding, journal: journal, previous: entry.HeldState switch {
+            HeldOpen => WasOpen, HeldClosed => WasClosed, _ => WasAbsent
         }, state: state);
-        if (entry.Held != held) { state.EdgeVersion++; }
-        entry.Held = held;
+        var nextState = (held ? HeldOpen : HeldClosed);
+
+        if (entry.HeldState != nextState) { state.EdgeVersion++; }
+        entry.HeldState = nextState;
     }
 
     private void Record(ArenaJournal journal, RuleState state, LatchKey binding, long previous) {
@@ -506,12 +614,14 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             RightGeneration: words[4]
         );
 
-        var entry = state.Binding(binding);
-        entry.Held = words[5] switch { WasAbsent => null, WasOpen => true, _ => false };
+        var entryIndex = state.Binding(binding);
+        ref var entry = ref m_entries[entryIndex];
+
+        entry.HeldState = words[5] switch { WasAbsent => HeldAbsent, WasOpen => HeldOpen, _ => HeldClosed };
         state.EdgeVersion++;
         // A verdict cached against the bit the rewind just replaced is stale.
         SchedulerEpoch++;
-        entry.Owner = null;
+        entry.OwnerToken = 0L;
     }
 
     // The lifecycle writers that cannot be undone refuse to run inside a scope: only a firing's write is recorded, so one
@@ -526,7 +636,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     // Removes one binding's edge bit, recording what it held when a scope is open so the scope's rewind brings it back:
     // what a sweep's end, a partial sweep and a candidate's reset do. Between scopes the removal is the writer's own.
     private void RemoveHeld(ArenaJournal journal, RuleState state, LatchKey binding) {
-        if (!state.Bindings.TryGetValue(key: binding, value: out var entry) || entry.Held is not { } held) {
+        if (!state.Bindings.TryGetValue(key: binding, value: out var entryIndex) || (ReadHeld(state: m_entries[entryIndex].HeldState) is not { } held)) {
             return;
         }
         if (journal.ScopeOpen) {
@@ -540,7 +650,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             );
         }
 
-        entry.Held = null;
+        m_entries[entryIndex].HeldState = HeldAbsent;
         state.EdgeVersion++;
     }
 
@@ -557,18 +667,23 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         SchedulerEpoch++;
         foreach (var state in m_byRule.Values) {
-            foreach (var (binding, entry) in state.Bindings) {
+            foreach (var (binding, entryIndex) in state.Bindings) {
                 RemoveHeld(journal, state, binding);
-                Forget(entry: entry);
+                ForgetEntry(entryIndex: entryIndex);
             }
         }
 
-        static void Forget(BindingEntry entry) {
+        void ForgetEntry(int entryIndex) {
+            ref var entry = ref m_entries[entryIndex];
+
             entry.Touched = 0UL;
-            entry.Owner = null;
-            if (entry.Memos is { } memos) {
-                for (var index = 0; (index < memos.Length); index++) {
-                    memos[index].Owner = null;
+            entry.OwnerToken = 0L;
+            if (entry.MemoSlot > 0) {
+                var start = (entry.MemoSlot - 1);
+                var count = entry.MemoLength;
+
+                for (var index = 0; (index < count); index++) {
+                    m_memos[(start + index)].OwnerToken = 0L;
                 }
             }
         }
@@ -582,6 +697,14 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         m_byRule.Clear();
         m_stateList.Clear();
         m_freeOrdinals.Clear();
+        m_entries.Clear();
+        m_freeEntries.Clear();
+        m_memos.Clear();
+        if (m_freeMemoSlices is not null) {
+            foreach (var stack in m_freeMemoSlices) {
+                stack?.Clear();
+            }
+        }
         m_versions.Clear();
         if (m_freeSlices is not null) {
             foreach (var stack in m_freeSlices) {
@@ -603,9 +726,11 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         var state = Rule(name: name);
 
-        foreach (var entry in state.Bindings.Values) {
-            entry.Held = null;
-            entry.Owner = null;
+        foreach (var entryIndex in state.Bindings.Values) {
+            ref var entry = ref m_entries[entryIndex];
+
+            entry.HeldState = HeldAbsent;
+            entry.OwnerToken = 0L;
         }
         state.EdgeVersion++;
         SchedulerEpoch++;
@@ -647,16 +772,21 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     public void InvalidateScheduler() {
         SchedulerEpoch++;
         foreach (var state in m_byRule.Values) {
-            foreach (var entry in state.Bindings.Values) {
-                Invalidate(entry: entry);
+            foreach (var entryIndex in state.Bindings.Values) {
+                InvalidateEntry(entryIndex: entryIndex);
             }
         }
 
-        static void Invalidate(BindingEntry entry) {
-            entry.Owner = null;
-            if (entry.Memos is { } memos) {
-                for (var index = 0; (index < memos.Length); index++) {
-                    memos[index].Owner = null;
+        void InvalidateEntry(int entryIndex) {
+            ref var entry = ref m_entries[entryIndex];
+
+            entry.OwnerToken = 0L;
+            if (entry.MemoSlot > 0) {
+                var start = (entry.MemoSlot - 1);
+                var count = entry.MemoLength;
+
+                for (var index = 0; (index < count); index++) {
+                    m_memos[(start + index)].OwnerToken = 0L;
                 }
             }
         }
@@ -672,8 +802,8 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         ArgumentNullException.ThrowIfNull(argument: journal);
 
         // Dictionary.Remove does not invalidate an in-flight enumerator.
-        foreach (var (binding, entry) in state.Bindings) {
-            if (entry.Touched != m_sweep) {
+        foreach (var (binding, entryIndex) in state.Bindings) {
+            if (m_entries[entryIndex].Touched != m_sweep) {
                 Forget(state, binding, journal);
             }
         }
@@ -705,8 +835,8 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             return false;
         }
 
-        foreach (var entry in state.Bindings.Values) {
-            if (entry.Held == true) {
+        foreach (var entryIndex in state.Bindings.Values) {
+            if (m_entries[entryIndex].HeldState == HeldOpen) {
                 return true;
             }
         }
@@ -735,7 +865,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         foreach (var name in m_byRule.Keys.ToArray()) {
             if (!live.Contains(item: name) && m_byRule.Remove(key: name, value: out var dropped)) {
-                ReleaseStateVersions(state: dropped);
+                ReleaseStateEntries(state: dropped);
                 m_stateList[dropped.Ordinal] = null;
                 m_freeOrdinals.Push(item: dropped.Ordinal);
                 m_statesFor = null;
@@ -763,8 +893,8 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         foreach (var state in m_byRule.Values) {
             m_remapScratch.Clear();
-            foreach (var (binding, entry) in state.Bindings) {
-                if (entry.Held is not { } held) { continue; }
+            foreach (var (binding, entryIndex) in state.Bindings) {
+                if (ReadHeld(state: m_entries[entryIndex].HeldState) is not { } held) { continue; }
                 if ((binding.Left < 0) || (binding.Left >= from.Count)) {
                     m_remapScratch.Add(item: (binding, held));
                 } else if (to.TryResolve(name: from.Names[binding.Left], key: out var key)) {
@@ -772,10 +902,10 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
                 }
             }
 
-            ReleaseStateVersions(state: state);
+            ReleaseStateEntries(state: state);
             state.Bindings.Clear();
             foreach (var (binding, held) in m_remapScratch) {
-                state.Binding(binding).Held = held;
+                m_entries[state.Binding(binding)].HeldState = (held ? HeldOpen : HeldClosed);
             }
             state.EdgeVersion++;
         }
@@ -801,7 +931,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         var state = Rule(name: name);
 
-        state.Binding(binding).Held = held;
+        m_entries[state.Binding(binding)].HeldState = (held ? HeldOpen : HeldClosed);
         state.EdgeVersion++;
         SchedulerEpoch++;
     }
@@ -811,10 +941,10 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     public void Touch(RuleState state, LatchKey binding) {
         ArgumentNullException.ThrowIfNull(argument: state);
 
-        state.Binding(binding: binding).Touched = m_sweep;
+        m_entries[state.Binding(binding: binding)].Touched = m_sweep;
     }
 
-    internal void Touch(BindingEntry entry) => entry.Touched = m_sweep;
+    internal void Touch(int entryIndex) => m_entries[entryIndex].Touched = m_sweep;
     // Whether a binding was touched since the open sweep began.
     internal bool TouchedInSweep(RuleState state, LatchKey binding) => Touched(binding: binding, state: state);
     // Forgets one binding of a swept rule — its edge bit and its scheduler caches — exactly as EndSweep forgets a
@@ -825,11 +955,12 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             journal: journal,
             state: state
         );
-        if (state.Bindings.Remove(key: binding, value: out var removed)) {
-            ReleaseEntryVersions(entry: removed);
+        if (state.Bindings.Remove(key: binding, value: out var removedIndex)) {
+            ReleaseEntry(entryIndex: removedIndex);
         }
     }
 
     private bool Touched(RuleState state, LatchKey binding) =>
-        state.Bindings.TryGetValue(binding, out var entry) && entry.Touched == m_sweep;
+        (state.Bindings.TryGetValue(key: binding, value: out var entryIndex) &&
+        (m_entries[entryIndex].Touched == m_sweep));
 }
