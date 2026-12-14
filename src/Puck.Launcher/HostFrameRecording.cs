@@ -44,7 +44,6 @@ public struct HostFrameSample {
     public HostPrepareCounts Captures;
     /// <summary>The residency preparations produce began, by cause.</summary>
     public HostPrepareCounts Prepares;
-    internal int WorldChunk;
     internal int FirstWorld;
     internal int WorldCount;
     /// <summary>The garbage collector's pause time inside the iteration.</summary>
@@ -144,11 +143,14 @@ public sealed class HostFrameRecording : IDisposable {
     /// <summary>The iterations a recording's storage holds before it first grows.</summary>
     public const int InitialStorage = 4096;
 
-    private const int WorldChunkLength = 128;
+    private readonly record struct NativeWorldWork(int WorldId, int Steps, long Ticks);
 
     private readonly OwnedBuffer<HostFrameSample> m_samples;
-    private readonly List<HostWorldWork[]> m_worldChunks = [];
-    private int m_chunkOffset;
+    private readonly OwnedBuffer<NativeWorldWork> m_worlds;
+    private readonly List<string> m_worldNames = [];
+    private readonly Dictionary<string, int> m_worldIds = new(comparer: StringComparer.Ordinal);
+    private HostWorldWork[] m_readScratch = [];
+    private int m_worldCount;
     private long m_origin;
     private int m_disposed;
 
@@ -162,6 +164,7 @@ public sealed class HostFrameRecording : IDisposable {
 
         Capacity = capacity;
         m_samples = new OwnedBuffer<HostFrameSample>(allocator: null, capacity: Math.Min(val1: capacity, val2: reserve));
+        m_worlds = new OwnedBuffer<NativeWorldWork>(allocator: null, capacity: 64);
     }
 
     ~HostFrameRecording() => Dispose();
@@ -190,7 +193,10 @@ public sealed class HostFrameRecording : IDisposable {
             return;
         }
         m_samples.Dispose();
-        m_worldChunks.Clear();
+        m_worlds.Dispose();
+        m_worldNames.Clear();
+        m_worldIds.Clear();
+        m_readScratch = [];
         GC.SuppressFinalize(obj: this);
     }
 
@@ -211,22 +217,25 @@ public sealed class HostFrameRecording : IDisposable {
         sample.Flags = (Flags?.Invoke() ?? 0);
         sample.Tick = (Ticks?.Invoke() ?? 0UL);
         if (worlds.Length == 0) {
-            sample.WorldChunk = 0;
             sample.FirstWorld = 0;
             sample.WorldCount = 0;
         } else {
-            if ((m_worldChunks.Count == 0) || ((m_chunkOffset + worlds.Length) > m_worldChunks[^1].Length)) {
-                m_worldChunks.Add(item: new HostWorldWork[Math.Max(val1: WorldChunkLength, val2: worlds.Length)]);
-                m_chunkOffset = 0;
+            var needed = (m_worldCount + worlds.Length);
+
+            if (needed > m_worlds.Capacity) {
+                m_worlds.Reserve(capacity: Math.Max(val1: needed, val2: Math.Max(val1: 64, val2: (m_worlds.Capacity * 2))));
             }
-
-            var chunkIndex = (m_worldChunks.Count - 1);
-
-            sample.WorldChunk = chunkIndex;
-            sample.FirstWorld = m_chunkOffset;
+            sample.FirstWorld = m_worldCount;
             sample.WorldCount = worlds.Length;
-            worlds.CopyTo(destination: m_worldChunks[chunkIndex].AsSpan(start: m_chunkOffset, length: worlds.Length));
-            m_chunkOffset += worlds.Length;
+            foreach (ref readonly var work in worlds) {
+                if (!m_worldIds.TryGetValue(key: work.World, value: out var id)) {
+                    id = m_worldNames.Count;
+                    m_worldNames.Add(item: work.World);
+                    m_worldIds.Add(key: work.World, value: id);
+                }
+                m_worlds.Add(item: new NativeWorldWork(WorldId: id, Steps: work.Steps, Ticks: work.Ticks));
+            }
+            m_worldCount = needed;
         }
         m_samples.Add(item: sample);
         Count++;
@@ -236,9 +245,17 @@ public sealed class HostFrameRecording : IDisposable {
     public ReadOnlySpan<HostWorldWork> Worlds(int iteration) {
         ref readonly var sample = ref Samples[iteration];
 
-        return ((sample.WorldCount == 0)
-            ? []
-            : m_worldChunks[sample.WorldChunk].AsSpan(start: sample.FirstWorld, length: sample.WorldCount));
+        if (sample.WorldCount == 0) { return []; }
+        if (m_readScratch.Length < sample.WorldCount) { m_readScratch = new HostWorldWork[sample.WorldCount]; }
+
+        var span = m_worlds.GetSpan().Slice(start: sample.FirstWorld, length: sample.WorldCount);
+
+        for (var i = 0; (i < span.Length); i++) {
+            ref readonly var entry = ref span[i];
+
+            m_readScratch[i] = new HostWorldWork(World: m_worldNames[entry.WorldId], Steps: entry.Steps, Ticks: entry.Ticks);
+        }
+        return m_readScratch.AsSpan(start: 0, length: sample.WorldCount);
     }
 
     /// <summary>Converts clock ticks to milliseconds.</summary>
