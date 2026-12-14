@@ -141,32 +141,68 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         }
 
         var highest = -1;
+        var taggedEnd = Math.Min(val1: Rows.Length, val2: MemberIndices.Length);
+        var sharedCount = 0;
 
-        for (var position = 0; (position < Math.Min(val1: Rows.Length, val2: MemberIndices.Length)); position++) {
-            highest = Math.Max(val1: highest, val2: MemberIndices[position]);
+        for (var position = 0; (position < taggedEnd); position++) {
+            var tag = MemberIndices[position];
+
+            if (tag < 0) {
+                sharedCount++;
+            } else if (tag > highest) {
+                highest = tag;
+            }
         }
+        sharedCount += (Rows.Length - taggedEnd);
 
-        int[] Keep(int member) {
-            var kept = new List<int>(capacity: Rows.Length);
+        MemberProjection projection;
 
-            for (var position = 0; (position < Rows.Length); position++) {
-                var tag = ((position < MemberIndices.Length) ? MemberIndices[position] : -1);
+        if (highest < 0) {
+            projection = new MemberProjection(ByMember: [], Indices: MemberIndices, Rows: Rows, Shared: Rows);
+        } else {
+            var counts = ((highest < 256) ? stackalloc int[(highest + 1)] : ((Span<int>)new int[(highest + 1)]));
 
-                if ((tag < 0) || (tag == member)) {
-                    kept.Add(item: Rows[position]);
+            for (var position = 0; (position < taggedEnd); position++) {
+                var tag = MemberIndices[position];
+
+                if (tag >= 0) {
+                    counts[tag]++;
                 }
             }
 
-            return [.. kept];
+            var shared = ((sharedCount == 0) ? [] : new int[sharedCount]);
+            var sharedWrite = 0;
+
+            for (var position = 0; (position < Rows.Length); position++) {
+                if ((position >= taggedEnd) || (MemberIndices[position] < 0)) {
+                    shared[sharedWrite++] = Rows[position];
+                }
+            }
+
+            var byMember = new int[(highest + 1)][];
+
+            for (var member = 0; (member <= highest); member++) {
+                var extra = counts[member];
+
+                if (extra == 0) {
+                    byMember[member] = shared;
+                    continue;
+                }
+
+                var kept = new int[(sharedCount + extra)];
+                var write = 0;
+
+                for (var position = 0; (position < Rows.Length); position++) {
+                    var tag = ((position < taggedEnd) ? MemberIndices[position] : -1);
+
+                    if ((tag < 0) || (tag == member)) {
+                        kept[write++] = Rows[position];
+                    }
+                }
+                byMember[member] = kept;
+            }
+            projection = new MemberProjection(ByMember: byMember, Indices: MemberIndices, Rows: Rows, Shared: shared);
         }
-
-        var byMember = new int[(highest + 1)][];
-
-        for (var member = 0; (member <= highest); member++) {
-            byMember[member] = Keep(member: member);
-        }
-
-        var projection = new MemberProjection(ByMember: byMember, Indices: MemberIndices, Rows: Rows, Shared: ((highest < 0) ? Rows : Keep(member: -1)));
 
         System.Threading.Volatile.Write(location: ref m_projection, value: projection);
 

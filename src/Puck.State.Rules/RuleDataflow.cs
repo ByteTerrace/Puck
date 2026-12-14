@@ -92,13 +92,19 @@ public static class RuleDataflow {
         CollectEffectFacts(effects: rule.Effects, includeSources: true, into: facts, queued: false);
 
         var needs = rule.Needs;
-        var onlyQueued = new RuleNeedsBuilder();
+        var onlyQueued = (QueuedNeedsScratch ?? new RuleNeedsBuilder());
+        QueuedNeedsScratch = null;
 
-        CollectQueuedFacts(effects: rule.Effects, into: onlyQueued);
-        foreach (var fact in needs.FacetFacts) {
-            if (!Contains(facts: onlyQueued.FacetFacts, fact: fact)) {
-                facts.AddFact(fact: fact);
+        try {
+            CollectQueuedFacts(effects: rule.Effects, into: onlyQueued);
+            foreach (var fact in needs.FacetFacts) {
+                if (!Contains(facts: onlyQueued.FacetFacts, fact: fact)) {
+                    facts.AddFact(fact: fact);
+                }
             }
+        } finally {
+            onlyQueued.Clear();
+            QueuedNeedsScratch = onlyQueued;
         }
         foreach (var row in needs.HostOwnedRows) {
             facts.AddHostOwnedRow(rowOrdinal: row);
@@ -159,6 +165,7 @@ public static class RuleDataflow {
     }
 
     [ThreadStatic] private static ReadSet? ReadScratch;
+    [ThreadStatic] private static RuleNeedsBuilder? QueuedNeedsScratch;
     [ThreadStatic] private static HashSet<CompiledExpressionToken[]>? BodyScratch;
     private sealed class ReadSet {
         internal readonly List<CellAccess> Reads = [];

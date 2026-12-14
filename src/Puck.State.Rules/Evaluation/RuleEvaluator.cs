@@ -103,6 +103,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     private readonly List<StateInstanceHandle>?[] m_poolHandleScratch = new List<StateInstanceHandle>[StateCapacity.MaxInstanceBindings];
     private readonly List<CellAccess> m_readScratch = [];
     private readonly HashSet<CellAccess> m_readSeen = [];
+    private readonly RuleNeedsBuilder m_needsScratch = new();
     private readonly List<int> m_writtenRows = [];
 
     private Puck.Abstractions.Counting.WorkCount m_settled;
@@ -263,7 +264,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     /// <summary>Gets the number of sweep declarations resolved for this evaluator.</summary>
     public long SweepBindings { get; private set; }
 
-    private CellAccess[] DistinctScratch() {
+    private CellAccess[] DistinctScratch(CellAccess[]? existing = null) {
         var count = 0;
 
         for (var index = 0; (index < m_readScratch.Count); index++) {
@@ -274,34 +275,44 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             }
         }
         m_readSeen.Clear();
-        return ((count == 0) ? [] : CollectionsMarshal.AsSpan(list: m_readScratch)[..count].ToArray());
+        if (count == 0) { return []; }
+        var span = CollectionsMarshal.AsSpan(list: m_readScratch)[..count];
+
+        return (((existing is not null) && span.SequenceEqual(other: existing)) ? existing : span.ToArray());
     }
 
     private ScheduleInputs CollectSchedule(CompiledRule rule) {
         ScheduleWalks++;
-        var needs = new RuleNeedsBuilder();
+        var needs = m_needsScratch;
         var deadline = rule.Gate.Deadline;
-        m_readScratch.Clear();
-        RuleDataflow.CollectJudgement(rule, m_readScratch, needs, deadline);
-        var check = new Observations(DistinctScratch(), needs.Build());
-        var locals = rule.Locals ?? [];
-        var inputs = new Observations[locals.Length];
-        for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
-            var local = locals[ordinal];
-            needs.Clear();
-            RuleDataflow.CollectExpressionSchedulingFacts(local.Expression, needs);
-            inputs[ordinal] = new Observations(local.Reads, needs.Build());
-        }
 
-        // Only a Level firing without a group rewind can settle.
-        Observations? fire = null;
-        if (rule.Mode != ActionTriggerMode.Edge && rule.Effects is not [RewindGroupEffect]) {
-            m_readScratch.Clear();
+        needs.Clear();
+        m_readScratch.Clear();
+        try {
+            RuleDataflow.CollectJudgement(rule, m_readScratch, needs, deadline);
+            var check = new Observations(DistinctScratch(), needs.Build());
+            var locals = rule.Locals ?? [];
+            var inputs = new Observations[locals.Length];
+            for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
+                var local = locals[ordinal];
+                needs.Clear();
+                RuleDataflow.CollectExpressionSchedulingFacts(local.Expression, needs);
+                inputs[ordinal] = new Observations(local.Reads, needs.Build());
+            }
+
+            // Only a Level firing without a group rewind can settle.
+            Observations? fire = null;
+            if (rule.Mode != ActionTriggerMode.Edge && rule.Effects is not [RewindGroupEffect]) {
+                m_readScratch.Clear();
+                needs.Clear();
+                RuleDataflow.CollectFiring(rule: rule, reads: m_readScratch, facts: needs, deadline: deadline);
+                fire = new Observations(DistinctScratch(existing: check.Reads), needs.Build());
+            }
+            return new ScheduleInputs(check, fire, inputs);
+        } finally {
             needs.Clear();
-            RuleDataflow.CollectFiring(rule: rule, reads: m_readScratch, facts: needs, deadline: deadline);
-            fire = new Observations(DistinctScratch(), needs.Build());
+            m_readScratch.Clear();
         }
-        return new ScheduleInputs(check, fire, inputs);
     }
 
     private RuleSchedule Schedule(CompiledRule rule, RuleLatch.RuleState state) {
