@@ -102,6 +102,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     private readonly List<int> m_eachMemberScratch = [];
     private readonly List<StateInstanceHandle>?[] m_poolHandleScratch = new List<StateInstanceHandle>[StateCapacity.MaxInstanceBindings];
     private readonly List<CellAccess> m_readScratch = [];
+    private readonly HashSet<CellAccess> m_readSeen = [];
     private readonly List<int> m_writtenRows = [];
 
     private Puck.Abstractions.Counting.WorkCount m_settled;
@@ -262,13 +263,27 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     /// <summary>Gets the number of sweep declarations resolved for this evaluator.</summary>
     public long SweepBindings { get; private set; }
 
+    private CellAccess[] DistinctScratch() {
+        var count = 0;
+
+        for (var index = 0; (index < m_readScratch.Count); index++) {
+            var access = m_readScratch[index];
+
+            if (m_readSeen.Add(item: access)) {
+                m_readScratch[count++] = access;
+            }
+        }
+        m_readSeen.Clear();
+        return ((count == 0) ? [] : CollectionsMarshal.AsSpan(list: m_readScratch)[..count].ToArray());
+    }
+
     private ScheduleInputs CollectSchedule(CompiledRule rule) {
         ScheduleWalks++;
         var needs = new RuleNeedsBuilder();
         var deadline = rule.Gate.Deadline;
         m_readScratch.Clear();
         RuleDataflow.CollectJudgement(rule, m_readScratch, needs, deadline);
-        var check = new Observations(m_readScratch.ToArray(), needs.Build());
+        var check = new Observations(DistinctScratch(), needs.Build());
         var locals = rule.Locals ?? [];
         var inputs = new Observations[locals.Length];
         for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
@@ -284,7 +299,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             m_readScratch.Clear();
             needs.Clear();
             RuleDataflow.CollectFiring(rule: rule, reads: m_readScratch, facts: needs, deadline: deadline);
-            fire = new Observations(m_readScratch.ToArray(), needs.Build());
+            fire = new Observations(DistinctScratch(), needs.Build());
         }
         return new ScheduleInputs(check, fire, inputs);
     }

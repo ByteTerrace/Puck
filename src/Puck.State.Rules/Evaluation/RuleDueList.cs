@@ -970,9 +970,24 @@ internal sealed class RuleDueList {
     }
     private static Dictionary<TKey, TReader[]> Freeze<TKey, TReader>(Dictionary<TKey, List<TReader>> index) where TKey : notnull {
         var frozen = new Dictionary<TKey, TReader[]>(capacity: index.Count);
+        HashSet<TReader>? seen = null;
 
         foreach (var (key, readers) in index) {
-            frozen[key] = [.. readers.Distinct()];
+            if (readers.Count == 1) {
+                frozen[key] = [readers[0]];
+                continue;
+            }
+            (seen ??= []).Clear();
+            var count = 0;
+
+            for (var position = 0; (position < readers.Count); position++) {
+                var reader = readers[position];
+
+                if (seen.Add(item: reader)) {
+                    readers[count++] = reader;
+                }
+            }
+            frozen[key] = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: readers)[..count].ToArray();
         }
 
         return frozen;

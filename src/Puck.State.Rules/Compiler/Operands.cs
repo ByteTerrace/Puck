@@ -692,39 +692,95 @@ public sealed class MemberOperand : RuleOperand, ICompositeFact {
     /// <inheritdoc/>
     public IReadOnlyList<ICompiledFact?> Parts => m_members;
 
+    [ThreadStatic] private static ReadScratch? MemberScratch;
+
+    private sealed class ReadScratch {
+        internal readonly List<CellAccess> AllReads = [];
+        internal readonly List<(int Member, int Start, int Count)> Ranges = [];
+        internal readonly List<CellAccess> Shared = [];
+        internal readonly HashSet<CellAccess> CurrentSet = [];
+        internal readonly HashSet<CellAccess> SharedSet = [];
+    }
+
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
-        var each = new List<CellAccess>[m_members.Length];
-        List<CellAccess>? shared = null;
-        var present = 0;
+        var scratch = (MemberScratch ?? new ReadScratch());
 
-        for (var index = 0; (index < m_members.Length); index++) {
-            if (m_members[index] is not { } member) {
-                continue;
-            }
+        MemberScratch = null;
+        try {
+            var allReads = scratch.AllReads;
+            var ranges = scratch.Ranges;
+            var shared = scratch.Shared;
+            var currentSet = scratch.CurrentSet;
+            var sharedSet = scratch.SharedSet;
 
-            member.CollectReads(into: (each[index] = []));
-            shared = ((shared is null) ? [.. each[index]] : shared.FindAll(match: each[index].Contains));
-            present++;
-        }
-        // A read every member's operand makes is every binding's; with one member there is no such read, since a binding
-        // of another index reads absent and nothing.
-        if (present < 2) {
-            shared = [];
-        }
-        foreach (var access in (shared ?? [])) {
-            into.Add(item: access);
-        }
-        // A read one member's operand makes is made by that member's bindings alone, at whatever cell it names: any cell
-        // of the row for those bindings covers it, a keyed read's included.
-        for (var index = 0; (index < each.Length); index++) {
-            foreach (var access in (each[index] ?? [])) {
-                if (!shared!.Contains(item: access)) {
-                    into.Add(item: (access with { Key = default, Member = index, Reach = CellReach.Member }));
+            for (var index = 0; (index < m_members.Length); index++) {
+                if (m_members[index] is not { } member) {
+                    continue;
+                }
+
+                var start = allReads.Count;
+
+                member.CollectReads(into: allReads);
+                var count = (allReads.Count - start);
+
+                ranges.Add(item: (index, start, count));
+                if (ranges.Count == 1) {
+                    for (var at = start; (at < (start + count)); at++) {
+                        shared.Add(item: allReads[at]);
+                    }
+                } else {
+                    currentSet.Clear();
+                    for (var at = start; (at < (start + count)); at++) {
+                        _ = currentSet.Add(item: allReads[at]);
+                    }
+                    var kept = 0;
+
+                    for (var at = 0; (at < shared.Count); at++) {
+                        var candidate = shared[at];
+
+                        if (currentSet.Contains(item: candidate)) {
+                            shared[kept++] = candidate;
+                        }
+                    }
+                    if (kept < shared.Count) {
+                        shared.RemoveRange(index: kept, count: (shared.Count - kept));
+                    }
                 }
             }
+            // A read every member's operand makes is every binding's; with one member there is no such read, since a
+            // binding of another index reads absent and nothing.
+            if (ranges.Count < 2) {
+                shared.Clear();
+            }
+            for (var at = 0; (at < shared.Count); at++) {
+                var access = shared[at];
+
+                _ = sharedSet.Add(item: access);
+                into.Add(item: access);
+            }
+            // A read one member's operand makes is made by that member's bindings alone, at whatever cell it names: any
+            // cell of the row for those bindings covers it, a keyed read's included.
+            for (var rangeIndex = 0; (rangeIndex < ranges.Count); rangeIndex++) {
+                var (memberIndex, start, count) = ranges[rangeIndex];
+
+                for (var at = start; (at < (start + count)); at++) {
+                    var access = allReads[at];
+
+                    if (!sharedSet.Contains(item: access)) {
+                        into.Add(item: (access with { Key = default, Member = memberIndex, Reach = CellReach.Member }));
+                    }
+                }
+            }
+        } finally {
+            scratch.AllReads.Clear();
+            scratch.Ranges.Clear();
+            scratch.Shared.Clear();
+            scratch.CurrentSet.Clear();
+            scratch.SharedSet.Clear();
+            MemberScratch = scratch;
         }
     }
     /// <inheritdoc/>
