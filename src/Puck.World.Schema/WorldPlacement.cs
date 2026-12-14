@@ -243,14 +243,14 @@ public sealed partial record WorldPrototype(
         }
 
         return (
-            (left.Id == right.Id) &&
+            Equals(objA: left.Id, objB: right.Id) &&
             MeshEquals(left: left.Mesh, right: right.Mesh) &&
             ListEquals(left: left.Lights, right: right.Lights, itemEquals: LightEquals) &&
             Equals(objA: left.Occlusion, objB: right.Occlusion) &&
             (left.LocalMaterials == right.LocalMaterials) &&
             ListEquals(left: left.Sockets, right: right.Sockets, itemEquals: SocketEquals) &&
             Equals(objA: left.Dig, objB: right.Dig) &&
-            string.Equals(a: left.AttachesTo, b: right.AttachesTo, comparisonType: StringComparison.Ordinal) &&
+            StringEquals(left: left.AttachesTo, right: right.AttachesTo) &&
             UnshadedDocumentEquals(left: left.Document, right: right.Document)
         );
     }
@@ -261,7 +261,7 @@ public sealed partial record WorldPrototype(
         }
 
         return (
-            string.Equals(a: left.Schema, b: right.Schema, comparisonType: StringComparison.Ordinal) &&
+            StringEquals(left: left.Schema, right: right.Schema) &&
             Equals(objA: left.Name, objB: right.Name) &&
             ListEquals(left: left.Shapes, right: right.Shapes, itemEquals: ShapeEquals) &&
             ListEquals(left: left.Frames, right: right.Frames, itemEquals: FrameEquals) &&
@@ -274,7 +274,7 @@ public sealed partial record WorldPrototype(
             ListEquals(left: left.Drivers, right: right.Drivers, itemEquals: DriverEquals) &&
             ListEquals(left: left.Effectors, right: right.Effectors, itemEquals: EffectorEquals) &&
             ListEquals(left: left.Volumes, right: right.Volumes, itemEquals: VolumeEquals) &&
-            string.Equals(a: left.SizeBy, b: right.SizeBy, comparisonType: StringComparison.Ordinal) &&
+            StringEquals(left: left.SizeBy, right: right.SizeBy) &&
             ListEquals(left: left.Clips, right: right.Clips, itemEquals: ClipEquals) &&
             Equals(objA: left.Contact, objB: right.Contact) &&
             Equals(objA: left.SizeAbout, objB: right.SizeAbout) &&
@@ -286,6 +286,13 @@ public sealed partial record WorldPrototype(
     }
 
     private static bool RecordEquals<T>(T? left, T? right) where T : class => Equals(objA: left, objB: right);
+
+    private static bool StringEquals(string? left, string? right) =>
+        string.Equals(a: left, b: right, comparisonType: StringComparison.Ordinal);
+
+    private static bool IntEquals(int left, int right) => (left == right);
+
+    private static bool Vector2Equals(Vector2 left, Vector2 right) => (left == right);
 
     private static bool ListEquals<T>(IReadOnlyList<T>? left, IReadOnlyList<T>? right, Func<T, T, bool> itemEquals) {
         if (ReferenceEquals(objA: left, objB: right)) {
@@ -314,101 +321,227 @@ public sealed partial record WorldPrototype(
         if ((left is null) || (right is null)) { return false; }
         if (Equals(objA: left, objB: right)) { return true; }
         if ((left is not WorldRenderLight.Directional ld) || (right is not WorldRenderLight.Directional rd)) { return false; }
-        if ((ld with { Source = null }) != (rd with { Source = null })) { return false; }
-        if (ReferenceEquals(objA: ld.Source, objB: rd.Source)) { return true; }
-        if ((ld.Source is null) || (rd.Source is null)) { return false; }
-        return ((ld.Source with { Orbits = null }) == (rd.Source with { Orbits = null })) &&
-            ListEquals(left: ld.Source.Orbits, right: rd.Source.Orbits, itemEquals: RecordEquals);
+        return (
+            Equals(objA: ld.Direction, objB: rd.Direction) &&
+            Equals(objA: ld.Color, objB: rd.Color) &&
+            Equals(objA: ld.Illuminance, objB: rd.Illuminance) &&
+            Equals(objA: ld.AngularRadius, objB: rd.AngularRadius) &&
+            (ld.Shadow == rd.Shadow) &&
+            StringEquals(left: ld.Name, right: rd.Name) &&
+            Equals(objA: ld.Temperature, objB: rd.Temperature) &&
+            LightSourceEquals(left: ld.Source, right: rd.Source)
+        );
     }
+
+    private static bool LightSourceEquals(WorldRenderLightSource? left, WorldRenderLightSource? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            Equals(objA: left.Position, objB: right.Position) &&
+            (left.Radius == right.Radius) &&
+            (left.Distance == right.Distance) &&
+            ListEquals(left: left.Orbits, right: right.Orbits, itemEquals: RecordEquals));
 
     private static bool SocketEquals(WorldSocket? left, WorldSocket? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { Accepts = null, Cells = null }) == (right with { Accepts = null, Cells = null })) &&
-            ListEquals(left: left.Accepts, right: right.Accepts, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)) &&
+            StringEquals(left: left.Name, right: right.Name) &&
+            (left.Position == right.Position) &&
+            (left.YawDegrees == right.YawDegrees) &&
+            StringEquals(left: left.Kind, right: right.Kind) &&
+            ListEquals(left: left.Accepts, right: right.Accepts, itemEquals: StringEquals) &&
+            (left.Turns == right.Turns) &&
+            (left.Clear == right.Clear) &&
             ((left.Cells is null && right.Cells is null) ||
                 ((left.Cells is not null) && (right.Cells is not null) &&
                     (left.Cells.Step == right.Cells.Step) &&
-                    ListEquals(left: left.Cells.Count, right: right.Cells.Count, itemEquals: static (a, b) => (a == b)))));
+                    ListEquals(left: left.Cells.Count, right: right.Cells.Count, itemEquals: IntEquals))));
 
-    private static bool ShapeEquals(ShapeDocument? left, ShapeDocument? right) {
-        if (ReferenceEquals(objA: left, objB: right)) { return true; }
-        if ((left is null) || (right is null)) { return false; }
-        return (
-            ((left with { Domain = null, Swings = null, Slides = null, Trims = null, Bumps = null }) ==
-                (right with { Domain = null, Swings = null, Slides = null, Trims = null, Bumps = null })) &&
+    private static bool ShapeEquals(ShapeDocument? left, ShapeDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            (left.Id == right.Id) &&
+            Equals(objA: left.Name, objB: right.Name) &&
+            (left.Type == right.Type) &&
+            Equals(objA: left.Position, objB: right.Position) &&
+            Equals(objA: left.Rotation, objB: right.Rotation) &&
+            Equals(objA: left.Scale, objB: right.Scale) &&
+            (left.Material == right.Material) &&
+            (left.Blend == right.Blend) &&
+            Equals(objA: left.Smooth, objB: right.Smooth) &&
+            (left.Group == right.Group) &&
+            (left.Twist == right.Twist) &&
+            (left.Onion == right.Onion) &&
+            (left.Bend == right.Bend) &&
+            (left.Dilate == right.Dilate) &&
             ListEquals(left: left.Domain, right: right.Domain, itemEquals: RecordEquals) &&
             ListEquals(left: left.Swings, right: right.Swings, itemEquals: RecordEquals) &&
             ListEquals(left: left.Slides, right: right.Slides, itemEquals: RecordEquals) &&
+            StringEquals(left: left.Parent, right: right.Parent) &&
+            Equals(objA: left.Joint, objB: right.Joint) &&
+            (left.Taper == right.Taper) &&
+            PrismProfileEquals(left: left.Profile, right: right.Profile) &&
+            (left.Lift == right.Lift) &&
+            (left.Rounding == right.Rounding) &&
+            Equals(objA: left.Panel, objB: right.Panel) &&
+            (left.Chamfer == right.Chamfer) &&
             ListEquals(left: left.Trims, right: right.Trims, itemEquals: RecordEquals) &&
-            ListEquals(left: left.Bumps, right: right.Bumps, itemEquals: RecordEquals)
-        );
-    }
+            (left.Detail == right.Detail) &&
+            Equals(objA: left.Flare, objB: right.Flare) &&
+            (left.Exponent == right.Exponent) &&
+            ListEquals(left: left.Bumps, right: right.Bumps, itemEquals: RecordEquals) &&
+            Equals(objA: left.Shear, objB: right.Shear) &&
+            Equals(objA: left.Curve, objB: right.Curve) &&
+            Equals(objA: left.Erode, objB: right.Erode) &&
+            Equals(objA: left.Cells, objB: right.Cells) &&
+            Equals(objA: left.Warp, objB: right.Warp) &&
+            Equals(objA: left.Displace, objB: right.Displace) &&
+            Equals(objA: left.Elongate, objB: right.Elongate) &&
+            (left.Steps == right.Steps) &&
+            Equals(objA: left.Morph, objB: right.Morph) &&
+            (left.LightsAs == right.LightsAs) &&
+            Equals(objA: left.Piece, objB: right.Piece) &&
+            (left.Polyhedron == right.Polyhedron));
+
+    private static bool PrismProfileEquals(Puck.SignedDistance.SdfPrismProfile? left, Puck.SignedDistance.SdfPrismProfile? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            (left.Kind == right.Kind) &&
+            (left.CornerRadius == right.CornerRadius) &&
+            (left.Sides == right.Sides) &&
+            ListEquals(left: left.Vertices, right: right.Vertices, itemEquals: Vector2Equals) &&
+            Equals(objA: left.Path, objB: right.Path));
 
     private static bool FrameEquals(FrameDocument? left, FrameDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            string.Equals(a: left.Name, b: right.Name, comparisonType: StringComparison.Ordinal) &&
+            StringEquals(left: left.Name, right: right.Name) &&
             ListEquals(left: left.Transforms, right: right.Transforms, itemEquals: RecordEquals));
 
     private static bool ChainEquals(ChainDocument? left, ChainDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { Shapes = Array.Empty<int>() }) == (right with { Shapes = Array.Empty<int>() })) &&
-            ListEquals(left: left.Shapes, right: right.Shapes, itemEquals: static (a, b) => (a == b)));
+            (left.Id == right.Id) &&
+            StringEquals(left: left.Name, right: right.Name) &&
+            ListEquals(left: left.Shapes, right: right.Shapes, itemEquals: IntEquals) &&
+            StringEquals(left: left.Kind, right: right.Kind) &&
+            Equals(objA: left.Goal, objB: right.Goal) &&
+            Equals(objA: left.Pole, objB: right.Pole));
 
     private static bool BehaviorEquals(CreationBehaviorDocument? left, CreationBehaviorDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { Faces = null, Sounds = null }) == (right with { Faces = null, Sounds = null })) &&
+            StringEquals(left: left.Locomotion, right: right.Locomotion) &&
             ListEquals(left: left.Faces, right: right.Faces, itemEquals: RecordEquals) &&
-            ListEquals(left: left.Sounds, right: right.Sounds, itemEquals: RecordEquals));
+            ListEquals(left: left.Sounds, right: right.Sounds, itemEquals: RecordEquals) &&
+            (left.ReducedRateAtDistance == right.ReducedRateAtDistance) &&
+            (left.RestRate == right.RestRate) &&
+            Equals(objA: left.FlowBend, objB: right.FlowBend));
 
     private static bool NoiseEquals(CreationNoiseDocument? left, CreationNoiseDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { Masks = null }) == (right with { Masks = null })) &&
-            ListEquals(left: left.Masks, right: right.Masks, itemEquals: static (a, b) =>
-                ReferenceEquals(objA: a, objB: b) ||
-                ((a is not null) && (b is not null) &&
-                    ((a with { Shapes = Array.Empty<ShapeDocument>() }) == (b with { Shapes = Array.Empty<ShapeDocument>() })) &&
-                    ListEquals(left: a.Shapes, right: b.Shapes, itemEquals: ShapeEquals))));
+            (left.Frequency == right.Frequency) &&
+            (left.Amplitude == right.Amplitude) &&
+            (left.Octaves == right.Octaves) &&
+            (left.Gain == right.Gain) &&
+            (left.Lacunarity == right.Lacunarity) &&
+            (left.Seed == right.Seed) &&
+            ListEquals(left: left.Masks, right: right.Masks, itemEquals: ReliefMaskEquals));
+
+    private static bool ReliefMaskEquals(CreationReliefMaskDocument? left, CreationReliefMaskDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            (left.Fade == right.Fade) &&
+            (left.Start == right.Start) &&
+            (left.Inside == right.Inside) &&
+            (left.Outside == right.Outside) &&
+            ListEquals(left: left.Shapes, right: right.Shapes, itemEquals: ShapeEquals));
 
     private static bool DriverEquals(CreationDriverDocument? left, CreationDriverDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { When = null, CadenceBy = null, WeightBy = null, Parts = null }) ==
-                (right with { When = null, CadenceBy = null, WeightBy = null, Parts = null })) &&
-            ListEquals(left: left.When, right: right.When, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)) &&
+            StringEquals(left: left.Name, right: right.Name) &&
+            StringEquals(left: left.Signal, right: right.Signal) &&
+            Equals(objA: left.Cadence, objB: right.Cadence) &&
+            ListEquals(left: left.When, right: right.When, itemEquals: StringEquals) &&
+            (left.BlendInSeconds == right.BlendInSeconds) &&
+            (left.BlendOutSeconds == right.BlendOutSeconds) &&
+            StringEquals(left: left.Dynamics, right: right.Dynamics) &&
             ListEquals(left: left.CadenceBy, right: right.CadenceBy, itemEquals: RecordEquals) &&
             ListEquals(left: left.WeightBy, right: right.WeightBy, itemEquals: RecordEquals) &&
-            ListEquals(left: left.Parts, right: right.Parts, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)));
+            ListEquals(left: left.Parts, right: right.Parts, itemEquals: StringEquals) &&
+            StringEquals(left: left.Mode, right: right.Mode) &&
+            StringEquals(left: left.Lead, right: right.Lead) &&
+            (left.LeadSeconds == right.LeadSeconds) &&
+            (left.Limit == right.Limit) &&
+            Equals(objA: left.Range, objB: right.Range));
 
     private static bool EffectorEquals(CreationEffectorDocument? left, CreationEffectorDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { Chain = Array.Empty<string>() }) == (right with { Chain = Array.Empty<string>() })) &&
-            ListEquals(left: left.Chain, right: right.Chain, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)));
+            StringEquals(left: left.Name, right: right.Name) &&
+            ListEquals(left: left.Chain, right: right.Chain, itemEquals: StringEquals) &&
+            StringEquals(left: left.Tip, right: right.Tip) &&
+            Equals(objA: left.Target, objB: right.Target) &&
+            ListEquals(left: left.When, right: right.When, itemEquals: StringEquals) &&
+            Equals(objA: left.Weight, objB: right.Weight) &&
+            Equals(objA: left.Plant, objB: right.Plant) &&
+            (left.Align == right.Align) &&
+            Equals(objA: left.WeightBy, objB: right.WeightBy) &&
+            (left.BlendInSeconds == right.BlendInSeconds) &&
+            (left.BlendOutSeconds == right.BlendOutSeconds));
 
     private static bool VolumeEquals(VolumeDocument? left, VolumeDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { Ramp = Array.Empty<VolumeDensityStopDocument>() }) == (right with { Ramp = Array.Empty<VolumeDensityStopDocument>() })) &&
-            ListEquals(left: left.Ramp, right: right.Ramp, itemEquals: RecordEquals));
+            StringEquals(left: left.Kind, right: right.Kind) &&
+            Equals(objA: left.Position, objB: right.Position) &&
+            Equals(objA: left.Rotation, objB: right.Rotation) &&
+            Equals(objA: left.HalfExtent, objB: right.HalfExtent) &&
+            ListEquals(left: left.Ramp, right: right.Ramp, itemEquals: RecordEquals) &&
+            StringEquals(left: left.Parent, right: right.Parent) &&
+            (left.Axis == right.Axis) &&
+            (left.Width == right.Width) &&
+            (left.Speed == right.Speed) &&
+            (left.Seed == right.Seed) &&
+            (left.Steps == right.Steps) &&
+            (left.Intensity == right.Intensity) &&
+            (left.Extinction == right.Extinction) &&
+            (left.PulseAmplitude == right.PulseAmplitude) &&
+            (left.PulseFrequency == right.PulseFrequency) &&
+            (left.IntensityLane == right.IntensityLane) &&
+            (left.Enabled == right.Enabled) &&
+            (left.Coverage == right.Coverage) &&
+            (left.Softness == right.Softness) &&
+            (left.Scatter == right.Scatter) &&
+            (left.Spread == right.Spread) &&
+            (left.Fade == right.Fade) &&
+            (left.NoiseScale == right.NoiseScale) &&
+            (left.NoiseDepth == right.NoiseDepth) &&
+            (left.Phase == right.Phase));
 
     private static bool ClipEquals(CreationClipDocument? left, CreationClipDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||
         ((left is not null) && (right is not null) &&
-            ((left with { Keys = Array.Empty<CreationClipKeyDocument>() }) == (right with { Keys = Array.Empty<CreationClipKeyDocument>() })) &&
-            ListEquals(left: left.Keys, right: right.Keys, itemEquals: static (a, b) =>
-                ReferenceEquals(objA: a, objB: b) ||
-                ((a is not null) && (b is not null) &&
-                    ((a with { Poses = Array.Empty<CreationClipPoseDocument>() }) == (b with { Poses = Array.Empty<CreationClipPoseDocument>() })) &&
-                    ListEquals(left: a.Poses, right: b.Poses, itemEquals: static (pa, pb) =>
-                        ReferenceEquals(objA: pa, objB: pb) ||
-                        ((pa is not null) && (pb is not null) &&
-                            ((pa with { Turn = null }) == (pb with { Turn = null })) &&
-                            ListEquals(left: pa.Turn, right: pb.Turn, itemEquals: RecordEquals))))));
+            StringEquals(left: left.Name, right: right.Name) &&
+            StringEquals(left: left.Driver, right: right.Driver) &&
+            (left.Wrap == right.Wrap) &&
+            (left.Period == right.Period) &&
+            ListEquals(left: left.Keys, right: right.Keys, itemEquals: ClipKeyEquals));
+
+    private static bool ClipKeyEquals(CreationClipKeyDocument? left, CreationClipKeyDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            (left.At == right.At) &&
+            StringEquals(left: left.Ease, right: right.Ease) &&
+            ListEquals(left: left.Poses, right: right.Poses, itemEquals: ClipPoseEquals));
+
+    private static bool ClipPoseEquals(CreationClipPoseDocument? left, CreationClipPoseDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            StringEquals(left: left.Shape, right: right.Shape) &&
+            (left.Slide == right.Slide) &&
+            ListEquals(left: left.Turn, right: right.Turn, itemEquals: RecordEquals));
 
     private static bool PaletteAttachEquals(PaletteAttachDocument? left, PaletteAttachDocument? right) =>
         ReferenceEquals(objA: left, objB: right) ||

@@ -85,13 +85,20 @@ public sealed class WorldPrototypeShadingLawTests {
             Id: "multi"
         );
 
-        var validationErrors = CreationCanonicalizer.Validate(document: installed.Document);
+        var rebuiltFresh = new WorldPrototype(
+            Document: installed.Document with {
+                Palette = [Slot(), Slot(roughness: 0.35f)],
+                Shapes = rebuiltShapes,
+            },
+            Id: "multi"
+        );
 
-        Assert.True(condition: installed.DiffersInShadingAlone(other: rebuilt), userMessage: $"validation=[{string.Join(separator: "; ", values: validationErrors.Select(static e => $"{e.Path}:{e.Message}"))}]");
+        Assert.True(condition: installed.DiffersInShadingAlone(other: rebuilt));
+        Assert.Equal(expected: 0L, actual: AllocationWindow.Measure(window: () => {
+            Assert.True(condition: installed.DiffersInShadingAlone(other: rebuiltFresh));
+        }));
         Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: () => {
-            var validationErrors = CreationCanonicalizer.Validate(document: installed.Document);
-
-        Assert.True(condition: installed.DiffersInShadingAlone(other: rebuilt), userMessage: $"validation=[{string.Join(separator: "; ", values: validationErrors.Select(static e => $"{e.Path}:{e.Message}"))}]");
+            Assert.True(condition: installed.DiffersInShadingAlone(other: rebuilt));
         }));
         Assert.True(condition: AllocationWindow.Measure(window: () => {
             var next = installed with {
