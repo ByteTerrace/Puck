@@ -1438,7 +1438,11 @@ carries the trace-parsing package. The report starts with the large objects'
 totals (objects of at least 85,000 bytes). `loh-after-bytes` gives the runtime's
 generation 3 size after that same collection, including gaps. It reads
 `unavailable` if the runtime omits the measurement. This generation size
-does not measure the operating system's page commitment. One `tenant` line
+does not measure the operating system's page commitment. On Windows,
+`loh-committed-bytes` sums committed pages in the post-collection LOH
+ranges reported by the runtime. This is a sample as the diagnostic reads
+the events. A missing range report or page query gives `unavailable`.
+One `tenant` line
 follows per type and first holder, largest first, for every tenant of at least `--min-mib` MiB
 (default 4), with its bytes and its largest object's; the holder is the type of
 the first referrer found, or the kind of root that keeps it. `--depth` (default

@@ -153,8 +153,9 @@ public static class HostCommand {
 
         var named = walk.Tenants.Sum(selector: static tenant => tenant.Bytes);
         var loh = walk.LargeHeapBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
+        var committed = walk.LargeHeapCommittedBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
 
-        Console.Out.WriteLine(value: FormattableString.Invariant($"[host heap: pid={processId} collection={walk.Collection} live-objects={walk.Nodes} | large objects (at least {ManagedHeapWalk.LargeObjectBytes} bytes) objects={walk.Objects} bytes={walk.Bytes} loh-after-bytes={loh} | tenants of at least {minimumMebibytes} MiB: {walk.Tenants.Count} holding {named} bytes | walk-ms={clock.ElapsedMilliseconds}"));
+        Console.Out.WriteLine(value: FormattableString.Invariant($"[host heap: pid={processId} collection={walk.Collection} live-objects={walk.Nodes} | large objects (at least {ManagedHeapWalk.LargeObjectBytes} bytes) objects={walk.Objects} bytes={walk.Bytes} loh-after-bytes={loh} loh-committed-bytes={committed} | tenants of at least {minimumMebibytes} MiB: {walk.Tenants.Count} holding {named} bytes | walk-ms={clock.ElapsedMilliseconds}"));
         foreach (var tenant in walk.Tenants) {
             Console.Out.WriteLine(value: FormattableString.Invariant($"tenant {System.Text.Json.JsonSerializer.Serialize(tenant.Type)} held-by={System.Text.Json.JsonSerializer.Serialize(tenant.Holder)} objects={tenant.Objects} bytes={tenant.Bytes} largest={tenant.Largest}"));
         }
@@ -190,7 +191,7 @@ public static class HostCommand {
             writes each live object and root to the stream, which this process reads: the target pays the collection's
             pause and nothing else, and no engine process carries the trace-parsing package. The report gives the
             large object totals (objects of at least 85,000 bytes), the LOH size after that collection when
-            reported by the runtime, and each tenant of at least --min-mib MiB by
+            reported by the runtime, committed pages of those ranges on Windows, and each tenant of at least --min-mib MiB by
             type and first holder (the type of an object referring to it, or the kind of root that keeps it), with
             the largest object's bytes, then the small objects' total beside every live byte and each group of
             small objects of at least --min-mib MiB summed by type and chain of first referrers (to --depth, at most

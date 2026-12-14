@@ -44,7 +44,7 @@ public static class ManagedHeapWalk {
     /// <exception cref="ServerNotAvailableException">The process exposes no diagnostics port.</exception>
     public static HeapWalk Run(int processId, long minimumBytes, int depth = 1, string? pathType = null) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: depth, other: 1);
-        var keywords = (long)(ClrTraceEventParser.Keywords.GC | ClrTraceEventParser.Keywords.GCHeapCollect | ClrTraceEventParser.Keywords.GCHeapDump | ClrTraceEventParser.Keywords.GCHeapAndTypeNames | ClrTraceEventParser.Keywords.Type);
+        var keywords = (long)(ClrTraceEventParser.Keywords.GC | ClrTraceEventParser.Keywords.GCHeapSurvivalAndMovement | ClrTraceEventParser.Keywords.GCHeapCollect | ClrTraceEventParser.Keywords.GCHeapDump | ClrTraceEventParser.Keywords.GCHeapAndTypeNames | ClrTraceEventParser.Keywords.Type);
         var client = new DiagnosticsClient(processId: processId);
         using var session = client.StartEventPipeSession(providers: [new EventPipeProvider(eventLevel: EventLevel.Verbose, keywords: keywords, name: RuntimeProvider)], requestRundown: false, circularBufferMB: 1024);
         using var source = new EventPipeEventSource(stream: session.EventStream);
@@ -58,6 +58,8 @@ public static class ManagedHeapWalk {
         var dumpCollection = -1;
         var done = false;
         long? largeHeapBytes = null;
+        long? committed = null;
+        var ranges = new List<(ulong Start, ulong Length)>();
         int? measuringRuntime = null;
 
         // HeapStats carries a runtime ID but no collection number. Take the dump's own
@@ -74,9 +76,18 @@ public static class ManagedHeapWalk {
         source.Clr.GCHeapStats += data => {
             if (data.ClrInstanceID == measuringRuntime) { largeHeapBytes ??= data.GenerationSize3; }
         };
+        // The runtime reports generation ranges both before and after the collection.
+        // The dump's object walk separates the two reports. Only the latter describes
+        // the surviving segments. Reserved length alone does not tell us commitment.
+        source.Clr.GCGenerationRange += data => {
+            if (nodes.Count != 0 && !done && data.ClrInstanceID == measuringRuntime && data.Generation == 3) {
+                ranges.Add((data.RangeStart, data.RangeReservedLength));
+            }
+        };
         source.Clr.GCStop += data => {
             if (!done && (data.Count == dumpCollection)) {
                 done = true;
+                if (OperatingSystem.IsWindows()) { committed = LargeHeapCommit.Read(processId, ranges); }
                 // Stopping from the reading thread would wait on itself; the stream ends once the session stops.
                 _ = Task.Run(action: session.Stop);
             }
@@ -249,7 +260,7 @@ public static class ManagedHeapWalk {
 
         var paths = ((pathType is null) ? [] : RetentionPaths(dependents: dependents, edges: edges, index: index, nodes: nodes, pathType: pathType, roots: roots, typeName: TypeName));
 
-        return new(Bytes: bytes, Collection: dumpCollection, Nodes: nodes.Count, Objects: objects, Tenants: tenants) { LargeHeapBytes = largeHeapBytes, LiveBytes = liveBytes, Paths = paths, SmallBytes = smallBytes, SmallTenants = smallTenants };
+        return new(Bytes: bytes, Collection: dumpCollection, Nodes: nodes.Count, Objects: objects, Tenants: tenants) { LargeHeapBytes = largeHeapBytes, LargeHeapCommittedBytes = committed, LiveBytes = liveBytes, Paths = paths, SmallBytes = smallBytes, SmallTenants = smallTenants };
     }
 
     // Each live object of the named type traced to the root that keeps it. One breadth-first pass from every root over
@@ -338,6 +349,9 @@ public sealed record HeapWalk(long Objects, long Bytes, int Nodes, int Collectio
     /// <summary>Gets the runtime's LOH size after the dump collection, including space between
     /// live objects, or null if the runtime did not report that collection's heap statistics.</summary>
     public long? LargeHeapBytes { get; init; }
+    /// <summary>Gets Windows committed bytes in the post-collection LOH ranges at the walk,
+    /// or null if the range or operating system reading is unavailable.</summary>
+    public long? LargeHeapCommittedBytes { get; init; }
     /// <summary>Gets the bytes of every live object the dump wrote, large and small.</summary>
     public long LiveBytes { get; init; }
     /// <summary>Gets the bytes of the live objects under <see cref="ManagedHeapWalk.LargeObjectBytes"/>.</summary>
