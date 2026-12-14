@@ -23,6 +23,9 @@ public sealed class WorldPlaces {
     /// attached to a body, whose volume follows its carrier.</param>
     public readonly record struct Row(WorldPlacement Placement, WorldPlacementRegion Region, FixedSpatialShape StaticShape);
 
+    private static readonly WorldDocumentDerivedTable<WorldPlaces> PerDefinition = new();
+    [ThreadStatic] private static List<(double Volume, int Ordinal, string Id)>? SortScratch;
+
     private readonly Row[] m_rows;
 
     private WorldPlaces(Row[] rows) {
@@ -41,6 +44,27 @@ public sealed class WorldPlaces {
     public static WorldPlaces Of(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
+        return PerDefinition.GetValue(definition: definition, derive: static compiled => Compile(definition: compiled));
+    }
+
+    internal static void CarryAcrossState(WorldDefinition source, WorldDefinition target) => _ = PerDefinition.Carry(source: source, target: target);
+
+    internal static void CarryAcrossHolding(WorldDefinition source, WorldDefinition target, ReadOnlySpan<(int Row, WorldResponseHolding Holding)> holdings) {
+        if (!PerDefinition.Holds(definition: source)) {
+            return;
+        }
+
+        var placements = source.Placements;
+
+        foreach (var (row, _) in holdings) {
+            if (placements[row].Region is not null) {
+                return;
+            }
+        }
+        _ = PerDefinition.Carry(source: source, target: target);
+    }
+
+    private static WorldPlaces Compile(WorldDefinition definition) {
         var rows = new List<Row>();
         var placements = definition.Placements;
 
@@ -63,7 +87,7 @@ public sealed class WorldPlaces {
             ));
         }
 
-        return new WorldPlaces(rows: [.. rows]);
+        return ((rows.Count == 0) ? None : new WorldPlaces(rows: [.. rows]));
     }
     /// <summary>Lists the places a predicate holds, innermost first: the smallest volume, so a room inside a wing lists
     /// before the wing, ties in placement order.</summary>
@@ -105,7 +129,12 @@ public sealed class WorldPlaces {
                 firstId = id;
                 hasFirst = true;
             } else {
-                many ??= [(firstVolume, firstOrdinal, firstId)];
+                if (many is null) {
+                    many = (SortScratch ?? new List<(double, int, string)>());
+                    SortScratch = null;
+                    many.Clear();
+                    many.Add(item: (firstVolume, firstOrdinal, firstId));
+                }
                 many.Add(item: (volume, ordinal, id));
             }
         }
@@ -116,13 +145,76 @@ public sealed class WorldPlaces {
             return [firstId];
         }
 
-        many.Sort(comparison: static (left, right) => ((left.Volume != right.Volume) ? left.Volume.CompareTo(value: right.Volume) : left.Ordinal.CompareTo(value: right.Ordinal)));
+        try {
+            many.Sort(comparison: static (left, right) => ((left.Volume != right.Volume) ? left.Volume.CompareTo(value: right.Volume) : left.Ordinal.CompareTo(value: right.Ordinal)));
 
-        var result = new string[many.Count];
+            var result = new string[many.Count];
 
-        for (var index = 0; (index < many.Count); index++) {
-            result[index] = many[index].Id;
+            for (var index = 0; (index < many.Count); index++) {
+                result[index] = many[index].Id;
+            }
+            return result;
+        } finally {
+            many.Clear();
+            SortScratch = many;
         }
-        return result;
+    }
+
+    /// <summary>Collects the ordinals of places in <see cref="Rows"/> that a stateful predicate holds into
+    /// <paramref name="ordinals"/>, innermost first, without allocating per call.</summary>
+    /// <typeparam name="TState">The caller state forwarded to <paramref name="holds"/>.</typeparam>
+    /// <param name="state">The state forwarded to <paramref name="holds"/>.</param>
+    /// <param name="holds">The predicate, given each place, its region ordinal, and <paramref name="state"/>.</param>
+    /// <param name="ordinals">Cleared and populated with matching place ordinals, innermost first.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="holds"/> or <paramref name="ordinals"/> is
+    /// <see langword="null"/>.</exception>
+    public void CollectHolding<TState>(TState state, Func<Row, int, TState, bool> holds, List<int> ordinals) {
+        ArgumentNullException.ThrowIfNull(argument: holds);
+        ArgumentNullException.ThrowIfNull(argument: ordinals);
+
+        ordinals.Clear();
+        var hasFirst = false;
+        var firstVolume = 0.0;
+        var firstOrdinal = 0;
+        List<(double Volume, int Ordinal, string Id)>? many = null;
+
+        for (var ordinal = 0; (ordinal < m_rows.Length); ordinal++) {
+            if (!holds(arg1: m_rows[ordinal], arg2: ordinal, arg3: state)) {
+                continue;
+            }
+
+            var volume = m_rows[ordinal].Region.Volume;
+
+            if (!hasFirst) {
+                firstVolume = volume;
+                firstOrdinal = ordinal;
+                hasFirst = true;
+            } else {
+                if (many is null) {
+                    many = (SortScratch ?? new List<(double, int, string)>());
+                    SortScratch = null;
+                    many.Clear();
+                    many.Add(item: (firstVolume, firstOrdinal, string.Empty));
+                }
+                many.Add(item: (volume, ordinal, string.Empty));
+            }
+        }
+        if (!hasFirst) {
+            return;
+        }
+        if (many is null) {
+            ordinals.Add(item: firstOrdinal);
+            return;
+        }
+
+        try {
+            many.Sort(comparison: static (left, right) => ((left.Volume != right.Volume) ? left.Volume.CompareTo(value: right.Volume) : left.Ordinal.CompareTo(value: right.Ordinal)));
+            for (var index = 0; (index < many.Count); index++) {
+                ordinals.Add(item: many[index].Ordinal);
+            }
+        } finally {
+            many.Clear();
+            SortScratch = many;
+        }
     }
 }

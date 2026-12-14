@@ -2,6 +2,7 @@ using Puck.Abstractions.Documents;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Puck.Text;
 using Puck.World.Protocol;
 using RuleGroupDeclaration = Puck.State.Rules.RuleGroupDeclaration;
@@ -1081,6 +1082,8 @@ public sealed partial record WorldDefinition(
         }
         WorldStateDocumentValues.CarryReferencedRows(source: this, target: updated);
         WorldFaceCatalog.CarryAcrossState(source: this, target: updated);
+        WorldShadeTable.CarryAcrossState(source: this, target: updated);
+        WorldPlaces.CarryAcrossState(source: this, target: updated);
 
         return updated;
     }
@@ -1098,20 +1101,47 @@ public sealed partial record WorldDefinition(
         if (holdings.Count == 0) {
             return this;
         }
+        if (holdings is (int Row, WorldResponseHolding Holding)[] array) {
+            return WithPlacementHoldingSpan(holdings: array.AsSpan());
+        }
+        if (holdings is List<(int Row, WorldResponseHolding Holding)> list) {
+            return WithPlacementHoldingSpan(holdings: CollectionsMarshal.AsSpan(list: list));
+        }
+
+        var copy = new (int Row, WorldResponseHolding Holding)[holdings.Count];
+
+        for (var index = 0; (index < copy.Length); index++) {
+            copy[index] = holdings[index];
+        }
+        return WithPlacementHoldingSpan(holdings: copy.AsSpan());
+    }
+
+    internal WorldDefinition WithPlacementHoldingSpan(ReadOnlySpan<(int Row, WorldResponseHolding Holding)> holdings) {
+        if (holdings.IsEmpty) {
+            return this;
+        }
 
         var section = (PlacementsRaw ?? new WorldPlacementsSection());
         var rows = Placements;
-        var next = new WorldPlacement[rows.Count];
-        var replaced = new Dictionary<WorldPlacement, WorldPlacement>(capacity: holdings.Count, comparer: ReferenceEqualityComparer.Instance);
+        IReadOnlyList<WorldPlacement> next;
+        Dictionary<WorldPlacement, WorldPlacement> replaced;
 
-        for (var index = 0; (index < rows.Count); index++) {
-            next[index] = rows[index];
-        }
-        foreach (var (row, holding) in holdings) {
-            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: ((uint)row), other: ((uint)rows.Count), paramName: nameof(holdings));
-            next[row] = (rows[row] with { Holding = holding });
-            replaced[rows[row]] = next[row];
-            WorldPlacementStamp.CarryAcrossHolding(rows[row], next[row]);
+        if (rows.Count > 64) {
+            next = PagedPlacementList.From(source: rows).WithHoldings(holdings: holdings, replaced: out replaced);
+        } else {
+            var flat = new WorldPlacement[rows.Count];
+
+            replaced = new Dictionary<WorldPlacement, WorldPlacement>(capacity: holdings.Length, comparer: ReferenceEqualityComparer.Instance);
+            for (var index = 0; (index < rows.Count); index++) {
+                flat[index] = rows[index];
+            }
+            foreach (var (row, holding) in holdings) {
+                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: ((uint)row), other: ((uint)rows.Count), paramName: nameof(holdings));
+                flat[row] = (rows[row] with { Holding = holding });
+                replaced[rows[row]] = flat[row];
+                WorldPlacementStamp.CarryAcrossHolding(rows[row], flat[row]);
+            }
+            next = flat;
         }
 
         var placements = (section with { Rows = next });
@@ -1125,7 +1155,9 @@ public sealed partial record WorldDefinition(
         WorldStateDocumentValues.CarryReferencedRows(source: this, target: updated);
         Client.WorldPresentationManifest.CarryAcrossHolding(source: this, target: updated);
         WorldFaceCatalog.CarryAcrossHolding(holdings: holdings, source: this, target: updated);
-        var move = new HoldingMove(new WeakReference<WorldDefinition>(this), [.. holdings]);
+        WorldShadeTable.CarryAcrossHolding(source: this, target: updated);
+        WorldPlaces.CarryAcrossHolding(holdings: holdings, source: this, target: updated);
+        var move = new HoldingMove(new WeakReference<WorldDefinition>(this), holdings.ToArray());
 
         HoldingMoves.Add(updated, move);
         HoldingRowMoves.Add(key: next, value: new HoldingRowsMove(Previous: new WeakReference<IReadOnlyList<WorldPlacement>>(target: rows), Rows: move.Rows));

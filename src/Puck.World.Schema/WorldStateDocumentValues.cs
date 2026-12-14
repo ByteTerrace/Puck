@@ -140,7 +140,7 @@ public static class WorldStateDocumentValues {
         // unrelated branches or keep the superseded document alive in Bound.
         if (shareUnchanged && definition.TryReadHoldingMove(out var source, out var moves) &&
             live.TryProjection(source, out var projected)) {
-            var updated = ReferenceEquals(source, projected) ? definition : projected.WithPlacementHoldings(moves.ToArray());
+            var updated = ReferenceEquals(source, projected) ? definition : projected.WithPlacementHoldingSpan(holdings: moves.Span);
             live.Bound.Remove(source);
             live.Bound.Remove(projected);
             live.Bound[definition] = updated;

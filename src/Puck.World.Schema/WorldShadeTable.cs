@@ -35,6 +35,17 @@ public static class WorldShadeTable {
 
         return Tables.GetValue(key: definition, derive: static definition => new Box(Table: Derive(graph: definition, stored: definition.StoredShades))).Table;
     }
+
+    internal static void CarryAcrossState(WorldDefinition source, WorldDefinition target) {
+        if (Tables.TryGetValue(key: source, value: out var box)) {
+            Tables.AddOrUpdate(key: target, value: box);
+        }
+    }
+    internal static void CarryAcrossHolding(WorldDefinition source, WorldDefinition target) {
+        if (Tables.TryGetValue(key: source, value: out var box)) {
+            Tables.AddOrUpdate(key: target, value: box);
+        }
+    }
     /// <summary>Returns every use in <paramref name="graph"/> holding its program from <paramref name="source"/>'s table.</summary>
     /// <typeparam name="T">The graph's type: a whole definition, or a row a mutation submits before it joins one.</typeparam>
     /// <param name="source">The definition whose table answers the uses; <paramref name="graph"/> itself for a whole
