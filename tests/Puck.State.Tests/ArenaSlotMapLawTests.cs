@@ -71,6 +71,22 @@ public sealed class ArenaSlotMapLawTests {
         );
     }
     [Fact]
+    public void AOneCellRowReusesItsInlineSlotAndRetainsItWhenAnotherKeyJoins() {
+        var map = new ArenaSlotMap();
+        Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: () => {
+            map.Clear();
+            map[100] = 0;
+            map[100] = 7;
+            map.Remove(key: 101);
+            map.Remove(key: 100);
+            map[103] = 0;
+        }));
+        Assert.False(condition: map.ContainsKey(key: 100));
+        map[101] = 2;
+        AssertAgrees(map: map, expected: new Dictionary<int, int> { [103] = 0, [101] = 2 }, probes: [100, 101, 102, 103]);
+    }
+
+    [Fact]
     public void ScatteredKeysLeaveTheArrayAndCloseKeysDoNot() {
         var close = new ArenaSlotMap();
 

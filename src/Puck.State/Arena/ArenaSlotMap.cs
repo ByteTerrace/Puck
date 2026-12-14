@@ -15,15 +15,28 @@ public sealed class ArenaSlotMap {
     // Slots are stored plus one, so a cleared array reads as holding nothing.
     private int[] m_dense = [];
     private int m_first;
+    // A one-cell row stays in the map object until a second key joins it.
+    private int m_single;
     private Dictionary<int, int>? m_sparse;
+
+    internal bool NeedsInitialSpan => ((m_dense.Length == 0) && (m_sparse is null));
+
+    // A rebuilt row already knows all its keys. Select the representation once from
+    // their extent, independent of the order the members happen to occupy.
+    internal void Prepare(int first, int last, int count) {
+        if ((count < 2) || !NeedsInitialSpan) { return; }
+        var span = ((long)last - first + 1);
+        if ((span > (((long)count * MaxSpanPerCell) + SpanSlack)) || (span > Array.MaxLength)) {
+            m_sparse = new Dictionary<int, int>(capacity: count);
+        } else {
+            m_first = first;
+            m_dense = new int[(int)span];
+        }
+    }
 
     private bool TryWiden(int key) {
         if (m_count == 0) {
             m_first = key;
-
-            if (m_dense.Length == 0) {
-                m_dense = new int[16];
-            }
 
             return true;
         }
@@ -78,6 +91,17 @@ public sealed class ArenaSlotMap {
                 return;
             }
 
+            if (m_dense.Length == 0) {
+                if ((m_count == 0) || (m_first == key)) {
+                    m_first = key;
+                    m_single = value;
+                    m_count = 1;
+                    return;
+                }
+                m_dense = new int[16];
+                m_dense[0] = (m_single + 1);
+            }
+
             var index = (((long)key) - m_first);
 
             // A cleared map keeps the span it had: a row that reindexes maps the same keys again, in whatever
@@ -129,6 +153,10 @@ public sealed class ArenaSlotMap {
     /// <param name="key">The key ordinal.</param>
     public void Remove(int key) {
         Version++;
+        if ((m_dense.Length == 0) && (m_sparse is null)) {
+            if (m_first == key) { m_count = 0; }
+            return;
+        }
         var index = ((long)key) - m_first;
         if (((ulong)index) < ((ulong)m_dense.Length)) {
             if (m_dense[index] != 0) { m_dense[index] = 0; m_count--; }
@@ -141,6 +169,11 @@ public sealed class ArenaSlotMap {
     /// <param name="value">The slot on success; otherwise <c>-1</c>.</param>
     /// <returns><see langword="true"/> when the key maps to a slot.</returns>
     public bool TryGetValue(int key, out int value) {
+        if ((m_dense.Length == 0) && (m_sparse is null)) {
+            var found = ((m_count != 0) && (m_first == key));
+            value = (found ? m_single : -1);
+            return found;
+        }
         var index = (((long)key) - m_first);
 
         if (((ulong)index) < ((ulong)m_dense.Length)) {

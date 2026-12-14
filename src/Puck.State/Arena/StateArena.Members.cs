@@ -755,6 +755,19 @@ public sealed partial class StateArena {
         // positions the new reservation owns during that transition; restoration reindexes the final contents.
         var extent = ((layout.Shape == RowShape.Slot) ? layout.CellCapacity : Math.Min(layout.CellCapacity, m_memberCounts[rowOrdinal]));
 
+        if ((extent > 1) && resolved.NeedsInitialSpan && !UsesLinks(layout: layout)) {
+            var first = int.MaxValue;
+            var last = -1;
+            var count = 0;
+            for (var position = 0; (position < extent); position++) {
+                var ordinal = m_memberKeys[layout.CellStart + position];
+                if (ordinal < 0) { continue; }
+                first = Math.Min(val1: first, val2: ordinal);
+                last = Math.Max(val1: last, val2: ordinal);
+                count++;
+            }
+            resolved.Prepare(first: first, last: last, count: count);
+        }
         Visit(lanes: extent);
         if (UsesLinks(layout: layout)) {
             // Restore and reservation apply can call this while the old position view still stands.
