@@ -125,6 +125,39 @@ public sealed class DueListParityLawTests {
         return trace;
     }
 
+    // Grow through several table sizes and cross a binding word boundary. A wake drains
+    // only part of the table each tick, including after one cancellation and one retiming.
+    [Fact]
+    public void StaggeredDeadlinesKeepEverySurvivingBinding() {
+        static StateRow Timers(string name, bool armed) => new(
+            Name: TransformFixture.Name(value: name), Kind: CellKind.Int, Capacity: 65,
+            Cells: [.. Enumerable.Range(0, 65).Select(i => TransformFixture.Cell(key: $"k{i}", value: (armed ? (2 + (i % 13)) : 0)))]);
+
+        static List<string> Trace(bool due) => Run(
+            authored: [new Rule(
+                Name: TransformFixture.Name(value: "alarm"), ForEach: "timer", Mode: ActionTriggerMode.Edge,
+                Gate: new ActionPredicate.CompareValue(Comparison: ExpressionOp.Equal,
+                    Left: RulesFixture.Program(text: RuleFacts.Tick), Right: RulesFixture.Program(text: "timer[$each]")),
+                Effects: [new ActionEffect.SetState(Key: "$each", State: "mark", Value: 1m)])],
+            due: due,
+            rows: ["mark"],
+            script: static (tick, changes) => {
+                if (tick == 3UL) {
+                    changes.Write(row: "timer", key: "k10", value: 0L);
+                    changes.Write(row: "timer", key: "k64", value: 4L);
+                }
+            },
+            section: new StateSection(Rows: [Timers("timer", true), Timers("mark", false)]),
+            ticks: 17
+        );
+
+        var expected = Trace(due: false);
+        Assert.Contains("k64=1", expected[4], StringComparison.Ordinal);
+        Assert.Contains("k10=0", expected[^1], StringComparison.Ordinal);
+        Assert.Contains("k12=1", expected[^1], StringComparison.Ordinal);
+        Assert.Equal(expected: expected, actual: Trace(due: true));
+    }
+
     // A Level binding whose firing changes nothing still spends its sweep's maxFirings every tick its gate holds, so
     // under a ceiling of one the first open binding keeps every later one waiting. A due list that takes the settled
     // binding off its list must still count its spend, or the later binding fires on a tick the in-place sweep never

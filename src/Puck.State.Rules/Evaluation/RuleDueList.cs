@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -55,40 +56,112 @@ internal sealed class RuleDueList : IDisposable {
         FamilySweep,
     }
 
+    private readonly record struct WakeEntry(int Key, ulong Wake);
+
+    // Binding indices are non-negative. A cancelled deadline keeps its slot until the next
+    // scan or growth so a lookup never stops in the middle of a probe chain.
+    private struct NativeWakeMap {
+        private OwnedBuffer<WakeEntry>? m_entries;
+        private int m_used;
+
+        public readonly bool Initialized => (m_entries is not null);
+
+        public void Clear() {
+            if (m_used == 0) { return; }
+            m_entries!.GetSpan().Fill(value: new WakeEntry(Key: -1, Wake: 0));
+            m_used = 0;
+        }
+
+        public void Set(int key, ulong wake, NativeStorage storage) {
+            if (m_entries is { } entries) {
+                var slot = Find(entries: entries, key: key);
+                if (entries[slot].Key == key) {
+                    entries[slot] = new WakeEntry(Key: key, Wake: wake);
+                    return;
+                }
+            }
+            if (wake == ulong.MaxValue) { return; }
+            if ((m_entries is null) || (m_used >= (m_entries.Length / 2))) {
+                var previous = m_entries;
+                m_entries = storage.Buffer<WakeEntry>(length: ArrayCapacity.TableSlots(count: (m_used + 1)));
+                m_entries.GetSpan().Fill(value: new WakeEntry(Key: -1, Wake: 0));
+                m_used = 0;
+                if (previous is not null) {
+                    foreach (var entry in previous) {
+                        if ((entry.Key >= 0) && (entry.Wake != ulong.MaxValue)) { Insert(entry: entry); }
+                    }
+                    storage.Free(held: previous);
+                }
+            }
+            Insert(entry: new WakeEntry(Key: key, Wake: wake));
+        }
+
+        private static int Find(OwnedBuffer<WakeEntry> entries, int key) {
+            var mask = (entries.Length - 1);
+            var slot = (int)(InvertibleBitMix.Mix64(value: (ulong)key) & (ulong)mask);
+            while ((entries[slot].Key >= 0) && (entries[slot].Key != key)) {
+                slot = ((slot + 1) & mask);
+            }
+            return slot;
+        }
+
+        private void Insert(WakeEntry entry) {
+            m_entries![Find(entries: m_entries, key: entry.Key)] = entry;
+            m_used++;
+        }
+
+        public void WakeDue(ulong tick, RuleDueList list, int ruleIndex, OwnedBuffer<WakeEntry> scratch, out ulong earliest) {
+            earliest = ulong.MaxValue;
+            if (m_used == 0) { return; }
+            scratch.Clear();
+            foreach (var entry in m_entries!) {
+                if ((entry.Key < 0) || (entry.Wake == ulong.MaxValue)) { continue; }
+                if (entry.Wake <= tick) {
+                    list.SetBinding(binding: entry.Key, index: ruleIndex);
+                } else {
+                    earliest = Math.Min(val1: earliest, val2: entry.Wake);
+                    scratch.Add(item: entry);
+                }
+            }
+            Clear();
+            foreach (var entry in scratch) { Insert(entry: entry); }
+        }
+    }
+
+    // The table owns each key's identity and generation. Snapshots only need its local ordinal.
+    private static void SnapshotKeys(List<CellKey> keys, OwnedBuffer<int> into) {
+        into.Resize(length: keys.Count, clear: false, preserve: false);
+        for (var index = 0; (index < keys.Count); index++) { into[index] = keys[index].Ordinal; }
+    }
+
     // The keys a swept row held when a sweep last snapshotted it, shared by every rule sweeping the row. It stands
     // while the row's structure version does: the row then holds the same cells in the same order, so a position
     // names the same binding for every rule and across ticks.
-    public sealed class RowSnapshot {
-        public CellKey[] Keys = [];
-        public int Count;
+    public sealed class RowSnapshot(NativeStorage storage) {
+        public readonly OwnedBuffer<int> KeyOrdinals = storage.Buffer<int>(length: 0);
+        public int Count => KeyOrdinals.Length;
         public ulong Structure = ulong.MaxValue;
-
-        private readonly Dictionary<int, int> m_positions = [];
+        private readonly OwnedLongMap<int> m_positions = storage.Hold(new OwnedLongMap<int>(allocator: storage.Allocator, observer: storage.Observer));
         private bool m_indexed;
 
         public void Take(List<CellKey> keys, ulong structure) {
-            if (Keys.Length < keys.Count) {
-                Keys = new CellKey[Math.Max(val1: keys.Count, val2: (Keys.Length * 2))];
-            }
-            keys.CopyTo(array: Keys);
-            Count = keys.Count;
+            SnapshotKeys(keys: keys, into: KeyOrdinals);
             Structure = structure;
             m_indexed = false;
         }
-        // Forgets the snapshot, as a new one holds none, keeping the storage it grew.
+
         public void Reset() {
-            Count = 0;
+            KeyOrdinals.Clear();
             Structure = ulong.MaxValue;
             m_positions.Clear();
             m_indexed = false;
         }
-        // A key's position in the snapshot, indexed on the first lookup after a snapshot. Keys are matched by
-        // ordinal, which names one key of the row while its structure stands whichever table handed the key out.
+
         public bool TryPositionOf(CellKey key, out int position) {
             if (!m_indexed) {
                 m_positions.Clear();
                 for (var index = 0; (index < Count); index++) {
-                    m_positions[Keys[index].Ordinal] = index;
+                    m_positions.Set(key: KeyOrdinals[index], value: index);
                 }
                 m_indexed = true;
             }
@@ -100,30 +173,23 @@ internal sealed class RuleDueList : IDisposable {
     // The (member, key) bindings a family's members held when a sweep last snapshotted them, shared by every rule
     // sweeping the family: in family order, then each member's cell order. It stands while every member's structure
     // version does, so a position names the same binding for every rule and across ticks.
-    public sealed class FamilySnapshot {
-        public CellKey[] Keys = [];
-        public int[] Members = [];
-        public int Count;
+    public sealed class FamilySnapshot(NativeStorage storage) {
+        public readonly OwnedBuffer<int> KeyOrdinals = storage.Buffer<int>(length: 0);
+        public readonly OwnedBuffer<int> Members = storage.Buffer<int>(length: 0);
+        public int Count => KeyOrdinals.Length;
         public long Generation;
-
-        private ulong[] m_structures = [];
-        private int[] m_starts = [];
-        private readonly Dictionary<(int Member, int Key), int> m_positions = [];
-        private readonly Dictionary<int, List<int>> m_byKey = [];
+        private readonly OwnedBuffer<ulong> m_structures = storage.Buffer<ulong>(length: 0);
+        private readonly OwnedBuffer<int> m_starts = storage.Buffer<int>(length: 0);
+        private readonly OwnedLongMap<int> m_positions = storage.Hold(new OwnedLongMap<int>(allocator: storage.Allocator, observer: storage.Observer));
+        private readonly OwnedLongMap<long> m_byKeyRanges = storage.Hold(new OwnedLongMap<long>(allocator: storage.Allocator, observer: storage.Observer));
+        private readonly OwnedBuffer<int> m_byKeyPositions = storage.Buffer<int>(length: 0);
         private bool m_indexed;
+        private bool m_rangesIndexed;
 
         public void Take(List<CellKey> keys, List<int> members, StateArena arena, RowFamily family, int span) {
-            if (Keys.Length < keys.Count) {
-                Keys = new CellKey[Math.Max(val1: keys.Count, val2: (Keys.Length * 2))];
-                Members = new int[Keys.Length];
-            }
-            keys.CopyTo(array: Keys);
-            members.CopyTo(array: Members);
-            Count = keys.Count;
-            if (m_starts.Length != (span + 2)) {
-                m_starts = new int[span + 2];
-            }
-            // m_starts[m] is member m's first position and m_starts[m + 1] one past its last; a gap holds none.
+            SnapshotKeys(keys: keys, into: KeyOrdinals);
+            Members.CopyFrom(source: CollectionsMarshal.AsSpan(list: members));
+            m_starts.Resize(length: (span + 2), clear: false, preserve: false);
             var position = 0;
 
             for (var member = 0; (member <= (span + 1)); member++) {
@@ -132,20 +198,23 @@ internal sealed class RuleDueList : IDisposable {
                 }
                 m_starts[member] = position;
             }
-            m_structures = Structures(arena: arena, family: family, into: m_structures);
+            m_structures.Clear();
+            foreach (var ordinal in family.Ordinals()) {
+                m_structures.Add(item: arena.RowStructureVersion(rowOrdinal: ordinal));
+            }
             Generation++;
-            m_indexed = false;
+            m_indexed = m_rangesIndexed = false;
         }
-        // Forgets the snapshot, as a new one holds none (no snapshot stands at generation zero), keeping the storage it
-        // grew.
+
         public void Reset() {
-            Count = 0;
+            KeyOrdinals.Clear();
+            Members.Clear();
             Generation = 0L;
             m_positions.Clear();
-            m_byKey.Clear();
-            m_indexed = false;
+            m_byKeyRanges.Clear();
+            m_indexed = m_rangesIndexed = false;
         }
-        // Whether every member still holds the cells, in the order, the snapshot was taken over.
+
         public bool Stands(StateArena arena, RowFamily family) {
             if (Generation == 0L) {
                 return false;
@@ -166,49 +235,47 @@ internal sealed class RuleDueList : IDisposable {
             ? (m_starts[member], m_starts[member + 1])
             : (0, 0));
         public bool TryPositionOf(int member, CellKey key, out int position) {
-            Index();
-
-            return m_positions.TryGetValue(key: (member, key.Ordinal), value: out position);
-        }
-        // Every position whose key is this key, one per member that holds it.
-        public List<int>? PositionsOf(CellKey key) {
-            Index();
-
-            return m_byKey.GetValueOrDefault(key: key.Ordinal);
-        }
-
-        private void Index() {
-            if (m_indexed) {
-                return;
-            }
-            m_positions.Clear();
-            m_byKey.Clear();
-            for (var index = 0; (index < Count); index++) {
-                m_positions[(Members[index], Keys[index].Ordinal)] = index;
-                if (!m_byKey.TryGetValue(key: Keys[index].Ordinal, value: out var positions)) {
-                    m_byKey[Keys[index].Ordinal] = positions = [];
+            if (!m_indexed) {
+                m_positions.Clear();
+                for (var index = 0; (index < Count); index++) {
+                    m_positions.Set(key: PositionKey(member: Members[index], ordinal: KeyOrdinals[index]), value: index);
                 }
-                positions.Add(item: index);
+                m_indexed = true;
             }
-            m_indexed = true;
+            return m_positions.TryGetValue(key: PositionKey(member: member, ordinal: key.Ordinal), value: out position);
         }
-        private static ulong[] Structures(StateArena arena, RowFamily family, ulong[] into) {
-            var count = 0;
 
-            foreach (var _ in family.Ordinals()) {
-                count++;
+        private static long PositionKey(int member, int ordinal) => (((long)member << 32) | (uint)ordinal);
+
+        public ReadOnlySpan<int> PositionsOf(CellKey key) {
+            if (!m_rangesIndexed) { IndexRanges(); }
+            return (m_byKeyRanges.TryGetValue(key: key.Ordinal, value: out var range)
+                ? m_byKeyPositions.AsSpan(start: (int)(range >> 32), length: (int)(uint)range)
+                : []);
+        }
+
+        // Each range holds the start in the upper word and the length in the lower. Reserve its
+        // end first, then fill backwards so each key visits its bindings in snapshot order.
+        private void IndexRanges() {
+            m_byKeyRanges.Clear();
+            m_byKeyPositions.Resize(length: Count, clear: false, preserve: false);
+            foreach (var ordinal in KeyOrdinals) {
+                m_byKeyRanges.TryGetValue(key: ordinal, value: out var length);
+                m_byKeyRanges.Set(key: ordinal, value: (length + 1));
             }
-            if (into.Length != count) {
-                into = new ulong[count];
+            var end = 0;
+            for (var index = (Count - 1); (index >= 0); index--) {
+                var key = KeyOrdinals[index];
+                m_byKeyRanges.TryGetValue(key: key, value: out var range);
+                var cursor = (int)(range >> 32);
+                if (cursor == 0) {
+                    end += (int)range;
+                    cursor = end;
+                }
+                m_byKeyPositions[--cursor] = index;
+                m_byKeyRanges.Set(key: key, value: (((long)cursor << 32) | (uint)range));
             }
-
-            var index = 0;
-
-            foreach (var ordinal in family.Ordinals()) {
-                into[index++] = arena.RowStructureVersion(rowOrdinal: ordinal);
-            }
-
-            return into;
+            m_rangesIndexed = true;
         }
     }
 
@@ -233,7 +300,8 @@ internal sealed class RuleDueList : IDisposable {
     // A keyed sweep's bindings' deadlines, by the binding the sweep's due bits name: what a deadline coming due marks,
     // so it judges the bindings whose deadline it is rather than the whole sweep. Every binding a visit judges records
     // its own (RuleEvaluator.SweepBinding), and a full visit judges every binding, so it starts the table afresh.
-    private readonly Dictionary<int, ulong>?[] m_bindingWakes;
+    private readonly NativeWakeMap[] m_bindingWakes;
+    private readonly OwnedBuffer<WakeEntry> m_wakeScratch;
     // The due bindings of a keyed sweep: by body index for a body sweep, by position in the row's snapshot for a row
     // sweep.
     private readonly ulong[]?[] m_bindings;
@@ -307,7 +375,8 @@ internal sealed class RuleDueList : IDisposable {
         m_fullRow = new int[rules.Length];
         m_wake = new ulong[rules.Length];
         Array.Fill(array: m_wake, value: ulong.MaxValue);
-        m_bindingWakes = new Dictionary<int, ulong>?[rules.Length];
+        m_bindingWakes = new NativeWakeMap[rules.Length];
+        m_wakeScratch = m_storage.Buffer<WakeEntry>(length: 0);
         m_bindings = new ulong[]?[rules.Length];
         m_live = new ulong[]?[rules.Length];
         m_setMoved = new bool[rules.Length];
@@ -334,10 +403,10 @@ internal sealed class RuleDueList : IDisposable {
                     continue;
                 }
                 if (kind == Visit.RowSweep) {
-                    m_snapshots[rule] = index.Snapshot(row: rules[rule].ForEachOrdinal);
+                    m_snapshots[rule] = index.Snapshot(storage: m_storage, row: rules[rule].ForEachOrdinal);
                 }
                 if ((kind == Visit.FamilySweep) && (rules[rule].ForEachFamily is { } swept)) {
-                    m_familySnapshots[rule] = index.FamilySnapshot(family: swept.Name.Value);
+                    m_familySnapshots[rule] = index.FamilySnapshot(storage: m_storage, family: swept.Name.Value);
                 }
                 // A Level firing taken as settled stands on everything the firing reads or writes, so a move of any of it
                 // puts the rule, or the binding it reaches, back on the list.
@@ -403,8 +472,8 @@ internal sealed class RuleDueList : IDisposable {
         private readonly Dictionary<string, FamilySnapshot> m_familySnapshots = new(comparer: StringComparer.Ordinal);
 
         // One snapshot per swept row and per swept family, shared by every rule sweeping it.
-        public RowSnapshot Snapshot(int row) => (m_snapshots.TryGetValue(key: row, value: out var held) ? held : (m_snapshots[row] = new RowSnapshot()));
-        public FamilySnapshot FamilySnapshot(string family) => (m_familySnapshots.TryGetValue(key: family, value: out var held) ? held : (m_familySnapshots[family] = new FamilySnapshot()));
+        public RowSnapshot Snapshot(NativeStorage storage, int row) => (m_snapshots.TryGetValue(key: row, value: out var held) ? held : (m_snapshots[row] = new RowSnapshot(storage: storage)));
+        public FamilySnapshot FamilySnapshot(NativeStorage storage, string family) => (m_familySnapshots.TryGetValue(key: family, value: out var held) ? held : (m_familySnapshots[family] = new FamilySnapshot(storage: storage)));
 
         public void Reset() {
             AnyRow.Clear();
@@ -586,8 +655,8 @@ internal sealed class RuleDueList : IDisposable {
         Array.Clear(array: m_fullCause);
         Array.Clear(array: m_fullRow);
         Array.Fill(array: m_wake, value: ulong.MaxValue);
-        foreach (var wakes in m_bindingWakes) {
-            wakes?.Clear();
+        foreach (ref var wakes in m_bindingWakes.AsSpan()) {
+            wakes.Clear();
         }
         Array.Clear(array: m_bindings);
         Array.Clear(array: m_live);
@@ -655,11 +724,7 @@ internal sealed class RuleDueList : IDisposable {
         if (m_kinds[index] is not (Visit.RowSweep or Visit.BodySweep or Visit.FamilySweep)) {
             return;
         }
-        if (wake == ulong.MaxValue) {
-            m_bindingWakes[index]?.Remove(key: binding);
-            return;
-        }
-        (m_bindingWakes[index] ??= [])[binding] = wake;
+        m_bindingWakes[index].Set(key: binding, wake: wake, storage: m_storage);
     }
     /// <summary>Marks what each deadline that has come due opens, so it is judged against the tick that may now open
     /// it: the bindings of a keyed sweep whose own deadline it is, while the positions they were recorded at still name
@@ -670,24 +735,14 @@ internal sealed class RuleDueList : IDisposable {
                 continue;
             }
             m_wake[index] = ulong.MaxValue;
-            if ((m_bindingWakes[index] is not { } wakes) || !BindingsStand(index: index)) {
-                m_bindingWakes[index]?.Clear();
+            if (!m_bindingWakes[index].Initialized || !BindingsStand(index: index)) {
+                m_bindingWakes[index].Clear();
                 MarkFull(cause: RuleFullCause.Deadline, index: index);
 
                 continue;
             }
 
-            var earliest = ulong.MaxValue;
-
-            foreach (var (binding, wake) in wakes) {
-                if (wake <= tick) {
-                    SetBinding(binding: binding, index: index);
-                    wakes.Remove(key: binding);
-                } else {
-                    earliest = Math.Min(val1: earliest, val2: wake);
-                }
-            }
-            m_wake[index] = earliest;
+            m_bindingWakes[index].WakeDue(tick: tick, list: this, ruleIndex: index, scratch: m_wakeScratch, earliest: out m_wake[index]);
         }
     }
     // Whether a keyed sweep's binding numbers still name the bindings they were recorded for: a body's index always
@@ -899,7 +954,7 @@ internal sealed class RuleDueList : IDisposable {
         }
         if (full) {
             // A full visit judges every binding, and each records its deadline afresh.
-            m_bindingWakes[index]?.Clear();
+            m_bindingWakes[index].Clear();
         }
 
         return full;
@@ -1188,12 +1243,9 @@ internal sealed class RuleDueList : IDisposable {
             case Visit.FamilySweep when m_full[index]:
                 return;
             case Visit.FamilySweep when FamilySnapshotStands(index: index):
-                if (m_familySnapshots[index]!.PositionsOf(key: key) is { } positions) {
-                    foreach (var held in positions) {
-                        SetBinding(binding: held, index: index);
-                    }
+                foreach (var held in m_familySnapshots[index]!.PositionsOf(key: key)) {
+                    SetBinding(binding: held, index: index);
                 }
-
                 return;
             case Visit.RowSweep when m_full[index]:
                 return;

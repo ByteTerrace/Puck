@@ -335,7 +335,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
                 if (inputs.Locals?[ordinal] is not { } localInput) { continue; }
                 var previousLocal = locals[ordinal];
-                var boundLocal = localInput.Bind(m_host, previousLocal);
+                var boundLocal = localInput.Bind(m_host, previousLocal, shareFrom: schedule);
 
                 locals[ordinal] = boundLocal;
                 if (!ReferenceEquals(objA: boundLocal, objB: previousLocal) || (localTokens[ordinal] == 0L)) {
@@ -419,7 +419,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                         reader: m_host,
                         reads: local.Reads,
                         readsSearchPly: needs.ReadsSearchPly,
-                        readsTick: needs.ReadsTick
+                        readsTick: needs.ReadsTick,
+                        shareFrom: schedule
                     );
 
                     locals[ordinal] = boundLocal;
@@ -527,20 +528,20 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // version unless a commit put its numbers back as they recently stood. A volatile schedule, a mismatch, or a dependency the host cannot answer for all count as
     // unproven, which is the safe default. `rows` is the schedule's rows the binding in flight depends on
     // (RuleSchedule.RowsFor), the array its capture was taken over, so the cache's length names the projection too.
-    private bool VersionsMatch(RuleSchedule schedule, int[] rows, ReadOnlySpan<ulong> cached) {
-        if (
-            schedule.Volatile ||
-            (cached.Length != (rows.Length + schedule.Facts.Length))
-        ) {
-            return false;
+    private bool VersionsMatch(RuleSchedule schedule, BindingRows rows, ReadOnlySpan<ulong> cached) {
+        if (schedule.Volatile) { return false; }
+        var position = 0;
+        var offset = 0;
+        while (rows.Next(position: ref position) is { IsEmpty: false } run) {
+            if ((run.Length > (cached.Length - offset)) || !m_host.Arena.ContentMatches(captured: cached[offset..], rows: run)) {
+                return false;
+            }
+            offset += run.Length;
         }
-        // The arena is asked for once: a host's accessor may guard each read (WorldServer.Arena refuses while a tick
-        // is pending), and a sweep's binding names a hundred rows.
-        if (!m_host.Arena.ContentMatches(captured: cached, rows: rows)) {
-            return false;
-        }
+        if ((cached.Length - offset) != schedule.Facts.Length) { return false; }
+
         for (var index = 0; (index < schedule.Facts.Length); index++) {
-            if (!TryFactVersion(fact: schedule.Facts[index], version: out var version) || (version != cached[(rows.Length + index)])) {
+            if (!TryFactVersion(fact: schedule.Facts[index], version: out var version) || (version != cached[(offset + index)])) {
                 return false;
             }
         }
@@ -550,12 +551,17 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // Overwrites a cached version slice in the latch's native slab, reusing it in place when its length already matches
     // the binding's dependency count; a dependency the host cannot answer for is recorded as zero, which VersionsMatch
     // never trusts on its own.
-    private void CaptureVersions(RuleLatch latch, RuleSchedule schedule, int[] rows, ref int slot, ref int length) {
-        var into = latch.WriteVersions(slot: ref slot, length: ref length, required: (rows.Length + schedule.Facts.Length));
+    private void CaptureVersions(RuleLatch latch, RuleSchedule schedule, BindingRows rows, ref int slot, ref int length) {
+        var into = latch.WriteVersions(slot: ref slot, length: ref length, required: (rows.Count + schedule.Facts.Length));
 
-        m_host.Arena.CaptureContent(into: into, rows: rows);
+        var position = 0;
+        var offset = 0;
+        while (rows.Next(position: ref position) is { IsEmpty: false } run) {
+            m_host.Arena.CaptureContent(into: into[offset..], rows: run);
+            offset += run.Length;
+        }
         for (var index = 0; (index < schedule.Facts.Length); index++) {
-            into[(rows.Length + index)] = (TryFactVersion(fact: schedule.Facts[index], version: out var version) ? version : 0UL);
+            into[(offset + index)] = (TryFactVersion(fact: schedule.Facts[index], version: out var version) ? version : 0UL);
         }
     }
     // The earliest tick a verdict captured now over a schedule's clock rows can no longer stand by its versions: the
@@ -583,13 +589,49 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         return (tick + Math.Max(val1: 1UL, val2: ((stepTicks == 0UL) ? 1UL : (ahead / stepTicks))));
     }
-    // The rows of a schedule the binding in flight depends on: every row when no row is one member's alone, else the
-    // projection for the family index the binding's own key selects (the twin of the due list's member marks).
-    private int[] BindingRows(RuleSchedule schedule) => (schedule.HasMemberRows
-        ? schedule.RowsFor(own: RuleReads.BoundOwnIndex(reader: m_host))
-        : schedule.Rows);
-    // One fact's version for the evaluation in flight; the host resolves a $each read against the binding in flight,
-    // since only its source knows what $each names (a body index, a placement id).
+    // Walk the selected runs in schedule order. An untagged schedule or an unbound
+    // key always yields the original span, including when the schedule is shared.
+    private readonly struct BindingRows(RuleSchedule schedule, long? own) {
+        private bool Includes(int index) => (
+            !own.HasValue || (index >= schedule.MemberIndices.Length) ||
+            (schedule.MemberIndices[index] < 0) || (schedule.MemberIndices[index] == own.Value)
+        );
+
+        public bool Contains(int row) {
+            var index = Array.BinarySearch(array: schedule.Rows, value: row);
+            return ((index >= 0) && Includes(index: index));
+        }
+
+        public int Count {
+            get {
+                if (!own.HasValue) { return schedule.Rows.Length; }
+                var count = 0;
+                for (var index = 0; (index < schedule.Rows.Length); index++) {
+                    if (Includes(index: index)) { count++; }
+                }
+                return count;
+            }
+        }
+
+        public ReadOnlySpan<int> Next(ref int position) {
+            var rows = schedule.Rows;
+            if (position == rows.Length) { return []; }
+            if (!own.HasValue) {
+                position = rows.Length;
+                return rows;
+            }
+            while ((position < rows.Length) && !Includes(index: position)) { position++; }
+            var start = position;
+            while ((position < rows.Length) && Includes(index: position)) { position++; }
+            return rows.AsSpan(start: start, length: (position - start));
+        }
+    }
+
+    private BindingRows RowsOf(RuleSchedule schedule) => new(
+        schedule: schedule,
+        own: (schedule.HasMemberRows ? RuleReads.BoundOwnIndex(reader: m_host) : null)
+    );
+
     private bool TryFactVersion(FactRead fact, out ulong version) => m_host.TryFactVersion(
         body: fact.Body,
         source: fact.Source,
@@ -1397,7 +1439,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                 (!refires || (entry.StepTicks == stepTicks)) &&
                 VersionsMatch(
                     cached: latch.ReadVersions(slot: entry.VersionSlot, length: entry.VersionLength),
-                    rows: BindingRows(schedule: standing),
+                    rows: RowsOf(schedule: standing),
                     schedule: standing
                 )
             );
@@ -1468,7 +1510,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             CaptureVersions(
                 latch: latch,
                 length: ref versionLength,
-                rows: BindingRows(schedule: reads),
+                rows: RowsOf(schedule: reads),
                 schedule: reads,
                 slot: ref versionSlot
             );
@@ -1556,7 +1598,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             CaptureVersions(
                 latch: latch,
                 length: ref versionLength,
-                rows: BindingRows(schedule: settles!),
+                rows: RowsOf(schedule: settles!),
                 schedule: settles!,
                 slot: ref versionSlot
             );
@@ -1672,7 +1714,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             (step == Step.Done) &&
             (m_deferred.Count == queued) &&
             (m_refusalSerial == refusals) &&
-            WritesWithin(arena: m_host.Arena, rows: BindingRows(schedule: settles))
+            WritesWithin(arena: m_host.Arena, rows: RowsOf(schedule: settles))
         );
 
         m_commitArenaOnly = false;
@@ -1712,7 +1754,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     }
     // Whether every row the open scopes wrote, whether or not a value moved, is a row the binding's schedule names
     // (ascending, RuleSchedule.RowsFor).
-    private bool WritesWithin(StateArena arena, int[] rows) {
+    private bool WritesWithin(StateArena arena, BindingRows rows) {
         if (m_writtenFlags.Length < arena.Layout.RowCount) {
             m_writtenFlags = new bool[arena.Layout.RowCount];
         }
@@ -1724,7 +1766,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         foreach (var row in m_writtenRows) {
             m_writtenFlags[row] = false;
-            within &= (Array.BinarySearch(array: rows, value: row) >= 0);
+            within &= rows.Contains(row: row);
         }
 
         return within;
@@ -1911,7 +1953,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                     (memo.OwnerToken == ownerToken) &&
                     VersionsMatch(
                         cached: latch.ReadVersions(slot: memo.VersionSlot, length: memo.VersionLength),
-                        rows: BindingRows(schedule: bindingSchedule),
+                        rows: RowsOf(schedule: bindingSchedule),
                         schedule: bindingSchedule
                     )
                 ) {
@@ -1958,7 +2000,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                 CaptureVersions(
                     latch: latch,
                     length: ref versionLength,
-                    rows: BindingRows(schedule: bindingSchedule),
+                    rows: RowsOf(schedule: bindingSchedule),
                     schedule: bindingSchedule,
                     slot: ref versionSlot
                 );

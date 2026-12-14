@@ -351,12 +351,12 @@ public sealed partial class RuleEvaluator {
             list.NoteSwept(index: index, structure: structure);
         }
 
-        return SweepPositions(count: snapshot.Count, full: full, index: index, keys: snapshot.Keys, list: list, members: null, stepTicks: stepTicks);
+        return SweepPositions(count: snapshot.Count, full: full, index: index, ordinals: snapshot.KeyOrdinals, list: list, members: [], stepTicks: stepTicks);
     }
     // Judges a positional sweep's bindings in order over the snapshot its visit stands on: every one from the start of
     // a full sweep, otherwise the due positions alone until a firing makes the rule due in full, from which every
     // later position is judged.
-    private bool SweepPositions(int index, RuleDueList list, bool full, int count, CellKey[] keys, int[]? members, ulong stepTicks) {
+    private bool SweepPositions(int index, RuleDueList list, bool full, int count, ReadOnlySpan<int> ordinals, ReadOnlySpan<int> members, ulong stepTicks) {
         var state = list.States[index];
         var latch = list.Latch;
         var applied = false;
@@ -378,14 +378,15 @@ public sealed partial class RuleEvaluator {
                 }
             }
 
-            var member = ((members is null) ? -1 : members[position]);
+            var key = m_host.Arena.Keys.KeyAt(ordinal: ordinals[position]);
+            var member = (members.IsEmpty ? -1 : members[position]);
 
             if (cap.Spent || Carries(rule: list.Rules[index])) {
-                Defer(binding: position, index: index, key: keys[position], list: list, member: member);
+                Defer(binding: position, index: index, key: key, list: list, member: member);
 
                 continue;
             }
-            applied |= SweepBinding(binding: position, cap: ref cap, full: full, index: index, key: keys[position], list: list, member: member, stepTicks: stepTicks);
+            applied |= SweepBinding(binding: position, cap: ref cap, full: full, index: index, key: key, list: list, member: member, stepTicks: stepTicks);
         }
 
         m_host.BoundEachKey = default;
@@ -434,7 +435,7 @@ public sealed partial class RuleEvaluator {
             list.NoteFamilySwept(index: index);
         }
 
-        return SweepPositions(count: snapshot.Count, full: full, index: index, keys: snapshot.Keys, list: list, members: snapshot.Members, stepTicks: stepTicks);
+        return SweepPositions(count: snapshot.Count, full: full, index: index, ordinals: snapshot.KeyOrdinals, list: list, members: snapshot.Members, stepTicks: stepTicks);
     }
 
     internal bool Owns(CompiledRule rule) => ((m_owner is { } owner) && owner.Owns(rule: rule));

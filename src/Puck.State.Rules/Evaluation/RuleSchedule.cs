@@ -94,7 +94,15 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     public CellAccess[] Cells { get; init; } = [];
     /// <summary>Gets, aligned with <see cref="Rows"/>, the family index of each row the judgement reaches as
     /// <see cref="RowReach.Member"/> alone, and <c>-1</c> for every other row.</summary>
-    public int[] MemberIndices { get; init; } = [];
+    public int[] MemberIndices {
+        get;
+        init {
+            field = value;
+            var first = value.AsSpan().IndexOfAnyInRange(0, int.MaxValue);
+            m_firstMember = ((first < 0) ? int.MaxValue : first);
+        }
+    } = [];
+    private readonly int m_firstMember = int.MaxValue;
     /// <summary>Gets the rows of <see cref="Rows"/> whose live read moves with the clocks (an advance or a cycle,
     /// <see cref="ArenaLayout.VariesWithTime"/>), ascending. Their versions prove a read unchanged only until the
     /// earliest tick one of them next moves by itself (<see cref="StateArena.NextLiveChange"/>), which a captured
@@ -107,7 +115,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     public int Dependencies => (Rows.Length + Facts.Length);
     /// <summary>Gets a value indicating whether some row of <see cref="Rows"/> is read only by the bindings whose own key
     /// selects one family member (<see cref="MemberIndices"/>), so a binding depends on fewer rows than the rule.</summary>
-    public bool HasMemberRows => ((MemberIndices.Length > 0) && (Projection().ByMember.Length > 0));
+    public bool HasMemberRows => (m_firstMember < Rows.Length);
 
     /// <summary>Returns the rows of <see cref="Rows"/> one binding's judgement depends on, ascending: every row but those
     /// only another member's bindings read. A row <see cref="MemberIndices"/> tags with family index <c>m</c> is reached
@@ -267,9 +275,13 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
 
             var resolved = (set ?? SweepSet.None);
 
-            return (((held is not null) && builder.Matches(deadline: deadline, held: held, set: resolved))
-                ? held
-                : builder.Schedule(deadline: deadline, set: resolved, shareFrom: shareFrom));
+            if ((held is not null) && builder.Matches(deadline: deadline, held: held, set: resolved)) {
+                return held;
+            }
+            if ((shareFrom is not null) && builder.Matches(deadline: deadline, held: shareFrom, set: resolved)) {
+                return shareFrom;
+            }
+            return builder.Schedule(deadline: deadline, set: resolved, shareFrom: shareFrom);
         } finally {
             builder.Clear();
             builder.InUse = false;
@@ -409,15 +421,10 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
                 !held.UnprovenRows.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_unproven)) ||
                 !held.ClockRows.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_clockRows)) ||
                 !held.Cells.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_cells)) ||
-                (held.UnversionedFacts.Length != m_unversioned.Count) ||
+                !SameUnversioned(held: held.UnversionedFacts) ||
                 (held.Reaches.Length != m_rows.Count)
             ) {
                 return false;
-            }
-            for (var index = 0; (index < m_unversioned.Count); index++) {
-                if (!ReferenceEquals(objA: held.UnversionedFacts[index], objB: m_unversioned[index])) {
-                    return false;
-                }
             }
             var heldMembers = held.MemberIndices;
             var hasMembers = (heldMembers.Length > 0);
@@ -434,6 +441,18 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             }
             return true;
         }
+        private bool SameUnversioned(ICompiledFact[] held) {
+            if (held.Length != m_unversioned.Count) { return false; }
+            for (var index = 0; (index < held.Length); index++) {
+                if (!ReferenceEquals(objA: held[index], objB: m_unversioned[index])) { return false; }
+            }
+            return true;
+        }
+
+        private static T[] Share<T>(List<T> source, T[]? held) => (
+            ((held is not null) && held.AsSpan().SequenceEqual(other: CollectionsMarshal.AsSpan(list: source))) ? held : [.. source]
+        );
+
         public RuleSchedule Schedule(SweepSet set, RuleDeadline? deadline, RuleSchedule? shareFrom = null) {
             int[] rows;
             RowReach[] reaches;
@@ -491,15 +510,15 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
 
             var created = new RuleSchedule(
                 Deadline: deadline,
-                Facts: [.. m_distinctFacts],
+                Facts: Share(source: m_distinctFacts, held: shareFrom?.Facts),
                 Rows: rows,
                 Set: set,
-                UnprovenRows: [.. m_unproven],
-                UnversionedFacts: [.. m_unversioned],
+                UnprovenRows: Share(source: m_unproven, held: shareFrom?.UnprovenRows),
+                UnversionedFacts: (((shareFrom is not null) && SameUnversioned(held: shareFrom.UnversionedFacts)) ? shareFrom.UnversionedFacts : [.. m_unversioned]),
                 Volatility: m_volatility
             ) {
-                Cells = [.. m_cells],
-                ClockRows = [.. m_clockRows],
+                Cells = Share(source: m_cells, held: shareFrom?.Cells),
+                ClockRows = Share(source: m_clockRows, held: shareFrom?.ClockRows),
                 Reaches = reaches,
                 MemberIndices = members,
             };

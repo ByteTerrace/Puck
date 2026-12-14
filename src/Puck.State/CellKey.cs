@@ -365,7 +365,10 @@ public sealed class CellKeyTable {
         ((m_source is not null) && m_source.TryResolve(key: out key, name: name))
     );
 
-    internal CellKey KeyAt(int ordinal) => m_keys[ordinal];
+    /// <summary>Returns the key currently held at a local ordinal. Discard saved ordinals on rewind.</summary>
+    /// <param name="ordinal">The ordinal of a key in this table.</param>
+    /// <returns>The interned key, including its table identity and generation.</returns>
+    public CellKey KeyAt(int ordinal) => m_keys[ordinal];
     internal void AddNameTo(ref ProbeHash hash, int ordinal) {
         hash.Add(value: ((ordinal < 0) ? AbsentNameDigest : m_nameDigests[ordinal]));
     }
