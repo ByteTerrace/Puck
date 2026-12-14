@@ -97,7 +97,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     private int m_revision;
     private int m_colorRevision;
 
-    private Slot[] m_slots = [];
+    private readonly SlotPages m_slots = new();
 
     private int m_slotCount;
     private ulong m_engineTick;
@@ -1071,8 +1071,34 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
             }
         }
     }
+    // A seat can register extra bindings after Install. Grow the directory without
+    // copying the manifest's records. Small camera-only mirrors start with a short page.
+    private sealed class SlotPages {
+        private const int Shift = 7;
+        private const int Size = (1 << Shift);
+        private Slot[][] m_pages = [];
+
+        public int Length { get; private set; }
+        public ref Slot this[int slot] => ref m_pages[slot >> Shift][slot & (Size - 1)];
+
+        public void Reserve(int capacity) {
+            Array.Resize(array: ref m_pages, newSize: (((capacity - 1) >> Shift) + 1));
+            if ((Length > 0) && (Length < Size)) {
+                Array.Resize(array: ref m_pages[0], newSize: Math.Min(capacity, Size));
+            }
+            Length = capacity;
+        }
+
+        public void EnsurePage(int slot) {
+            if ((slot & (Size - 1)) == 0) { m_pages[slot >> Shift] ??= new Slot[Math.Min(Size, Length)]; }
+        }
+    }
+
     private void ReserveSlots(int capacity) {
-        Array.Resize(array: ref m_slots, newSize: capacity);
+        // Keep the numeric columns and page directory geometric. Only slots actually
+        // claimed by a manifest, a registration or a holder need a record.
+        capacity = Math.Max(8, checked((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)capacity)));
+        m_slots.Reserve(capacity: capacity);
         Array.Resize(array: ref m_nextSlotOfOrdinal, newSize: capacity);
         Array.Resize(array: ref m_moving, newSize: capacity);
         Array.Resize(array: ref m_restless, newSize: capacity);
@@ -1090,6 +1116,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
                 ReserveSlots(capacity: Math.Max(val1: 8, val2: (m_slots.Length * 2)));
             }
 
+            m_slots.EnsurePage(slot: m_slotCount);
             slot = m_slotCount++;
         }
 
