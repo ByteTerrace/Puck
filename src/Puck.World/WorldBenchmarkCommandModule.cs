@@ -887,6 +887,9 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         // A run armed before the first tick starts from the boot image on ticks its caller chose, so its hashes compare
         // with another such run's; one armed later starts wherever the world stood.
         m_entry = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{((script.CompletedTick == 0UL) ? "fresh" : "attached")}: armed at tick {script.CompletedTick}, first line at tick {firstTick}; lockstep {(m_lockstepAtEntry ? "was on and is off for the run" : "off")}");
+        m_finishOwed?.Dispose();
+        m_finishOwed = null;
+        m_recording?.Dispose();
         m_recording = null;
         m_deadline = 0L;
         m_openingHeldSince = 0L;
@@ -1278,6 +1281,10 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         }
         script.Answered -= OnAnswered;
         if (openingRefused) {
+            if (ReferenceEquals(objA: m_recording, objB: recording)) {
+                m_recording = null;
+            }
+            recording?.Dispose();
             m_prepared = null;
             gpuTiming?.RequireRecording(false);
             Unstarted(reference: m_route, reason: reason!);

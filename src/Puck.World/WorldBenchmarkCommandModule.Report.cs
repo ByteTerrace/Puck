@@ -159,7 +159,8 @@ public sealed partial class WorldBenchmarkCommandModule {
     }
     // Writes the run's report and frames, whole or partial, and answers with the summary it also narrates on standard error.
     private CommandResult Finish(string? reason, int dropped, HostFrameRecording? recording) {
-        var provenance = Provenance();
+        try {
+            var provenance = Provenance();
         var text = new StringBuilder();
         var report = new JsonObject {
             ["schema"] = "puck.benchmark.run.v2",
@@ -255,6 +256,12 @@ public sealed partial class WorldBenchmarkCommandModule {
         Console.Error.WriteLine(value: m_summary);
 
         return new CommandResult(Output: m_summary) { IsError = (reason is not null) };
+        } finally {
+            if (ReferenceEquals(objA: m_recording, objB: recording)) {
+                m_recording = null;
+            }
+            recording?.Dispose();
+        }
     }
 
     // The host's first iterations through the first chapter's start: its boot. A host that began no chapter has none.

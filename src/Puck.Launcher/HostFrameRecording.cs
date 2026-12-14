@@ -1,6 +1,6 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Hosting;
-using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 
@@ -44,6 +44,7 @@ public struct HostFrameSample {
     public HostPrepareCounts Captures;
     /// <summary>The residency preparations produce began, by cause.</summary>
     public HostPrepareCounts Prepares;
+    internal int WorldChunk;
     internal int FirstWorld;
     internal int WorldCount;
     /// <summary>The garbage collector's pause time inside the iteration.</summary>
@@ -136,16 +137,20 @@ public readonly record struct HostFrameDistribution(double Mean, double P50, dou
 /// <see cref="Dropped"/>, never stored and never hidden.
 /// </summary>
 /// <remarks>The timeline writes on the host pump; a reader on that thread sees every completed iteration.</remarks>
-public sealed class HostFrameRecording {
+public sealed class HostFrameRecording : IDisposable {
     /// <summary>The most iterations one recording holds.</summary>
     public const int MaxCapacity = (1 << 20);
 
     /// <summary>The iterations a recording's storage holds before it first grows.</summary>
     public const int InitialStorage = 4096;
 
-    private HostFrameSample[] m_samples;
-    private readonly List<HostWorldWork> m_worlds = [];
+    private const int WorldChunkLength = 128;
+
+    private readonly OwnedBuffer<HostFrameSample> m_samples;
+    private readonly List<HostWorldWork[]> m_worldChunks = [];
+    private int m_chunkOffset;
     private long m_origin;
+    private int m_disposed;
 
     /// <summary>Creates a recording.</summary>
     /// <param name="capacity">The most iterations to hold, at most <see cref="MaxCapacity"/>.</param>
@@ -156,9 +161,10 @@ public sealed class HostFrameRecording {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: capacity, other: MaxCapacity);
 
         Capacity = capacity;
-        m_samples = new HostFrameSample[Math.Min(val1: capacity, val2: reserve)];
-        _ = m_worlds.EnsureCapacity(capacity: m_samples.Length);
+        m_samples = new OwnedBuffer<HostFrameSample>(allocator: null, capacity: Math.Min(val1: capacity, val2: reserve));
     }
+
+    ~HostFrameRecording() => Dispose();
 
     /// <summary>Gets the most iterations the recording holds.</summary>
     public int Capacity { get; }
@@ -176,7 +182,17 @@ public sealed class HostFrameRecording {
     /// <summary>Gets the clock ticks in a second, set when a timeline starts writing.</summary>
     public long Frequency { get; internal set; } = 1L;
     /// <summary>Gets the held iterations, oldest first.</summary>
-    public ReadOnlySpan<HostFrameSample> Samples => m_samples.AsSpan(start: 0, length: Count);
+    public ReadOnlySpan<HostFrameSample> Samples => m_samples.GetSpan();
+
+    /// <summary>Releases native sample storage and world chunk references held by the recording.</summary>
+    public void Dispose() {
+        if (Interlocked.Exchange(location1: ref m_disposed, value: 1) != 0) {
+            return;
+        }
+        m_samples.Dispose();
+        m_worldChunks.Clear();
+        GC.SuppressFinalize(obj: this);
+    }
 
     internal void Add(HostFrameSample sample, long start, ReadOnlySpan<HostWorldWork> worlds = default) {
         if (Count == 0) {
@@ -187,21 +203,42 @@ public sealed class HostFrameRecording {
 
             return;
         }
-        if (Count == m_samples.Length) { Array.Resize(array: ref m_samples, newSize: (int)Math.Min(val1: Capacity, val2: (2L * m_samples.Length))); }
+        if (Count == m_samples.Capacity) {
+            m_samples.Reserve(capacity: (int)Math.Min(val1: Capacity, val2: Math.Max(val1: 16L, val2: (2L * m_samples.Capacity))));
+        }
 
         sample.Start = (start - m_origin);
         sample.Flags = (Flags?.Invoke() ?? 0);
         sample.Tick = (Ticks?.Invoke() ?? 0UL);
-        sample.FirstWorld = m_worlds.Count;
-        sample.WorldCount = worlds.Length;
-        m_worlds.AddRange(worlds);
-        m_samples[Count++] = sample;
+        if (worlds.Length == 0) {
+            sample.WorldChunk = 0;
+            sample.FirstWorld = 0;
+            sample.WorldCount = 0;
+        } else {
+            if ((m_worldChunks.Count == 0) || ((m_chunkOffset + worlds.Length) > m_worldChunks[^1].Length)) {
+                m_worldChunks.Add(item: new HostWorldWork[Math.Max(val1: WorldChunkLength, val2: worlds.Length)]);
+                m_chunkOffset = 0;
+            }
+
+            var chunkIndex = (m_worldChunks.Count - 1);
+
+            sample.WorldChunk = chunkIndex;
+            sample.FirstWorld = m_chunkOffset;
+            sample.WorldCount = worlds.Length;
+            worlds.CopyTo(destination: m_worldChunks[chunkIndex].AsSpan(start: m_chunkOffset, length: worlds.Length));
+            m_chunkOffset += worlds.Length;
+        }
+        m_samples.Add(item: sample);
+        Count++;
     }
 
     /// <summary>Gets the per-world timings of one recorded iteration.</summary>
     public ReadOnlySpan<HostWorldWork> Worlds(int iteration) {
         ref readonly var sample = ref Samples[iteration];
-        return CollectionsMarshal.AsSpan(m_worlds).Slice(sample.FirstWorld, sample.WorldCount);
+
+        return ((sample.WorldCount == 0)
+            ? []
+            : m_worldChunks[sample.WorldChunk].AsSpan(start: sample.FirstWorld, length: sample.WorldCount));
     }
 
     /// <summary>Converts clock ticks to milliseconds.</summary>

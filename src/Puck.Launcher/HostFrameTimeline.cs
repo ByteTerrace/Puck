@@ -36,7 +36,7 @@ public enum HostFramePhase {
 /// both on the host pump thread; counters use atomic operations for the future thread split.
 /// </summary>
 /// <remarks>The frame ring uses fixed storage. World-detail buffers grow as needed. Only a reading formats text.</remarks>
-public sealed class HostFrameTimeline {
+public sealed class HostFrameTimeline : IDisposable {
     /// <summary>The iterations the ring holds.</summary>
     public const int Capacity = 4096;
     /// <summary>The iterations the boot recording holds: about four minutes at 60 iterations a second.</summary>
@@ -189,6 +189,12 @@ public sealed class HostFrameTimeline {
             destination[index] = ReadIteration(m_count - count + index, work);
         }
         return count;
+    }
+
+    /// <summary>Stops writing and releases the boot recording's native storage.</summary>
+    public void Dispose() {
+        m_recording = null;
+        Boot.Dispose();
     }
 
     /// <summary>Starts writing every iteration that closes from now on to a recording as well as the ring. The ring

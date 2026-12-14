@@ -107,6 +107,29 @@ public sealed class HostFrameTimelineLawTests {
         Assert.Equal(19.0, window["completionGapMs"]!["max"]!.GetValue<double>());
     }
 
+    [Fact]
+    public void ARecordingGrowsPastInitialStorageWithoutManagedSampleArraysAndDisposes() {
+        var clock = new StepClock();
+        using var timeline = new HostFrameTimeline(time: clock);
+        using var recording = new HostFrameRecording(capacity: (HostFrameRecording.InitialStorage * 2), reserve: 64);
+
+        timeline.StartRecording(recording: recording);
+        for (var index = 0; (index < (HostFrameRecording.InitialStorage + 512)); index++) {
+            clock.Advance(microseconds: 1_000L);
+            timeline.BeginIteration();
+        }
+        _ = timeline.StopRecording();
+
+        Assert.Equal(expected: (HostFrameRecording.InitialStorage + 511), actual: recording.Count);
+        Assert.Equal(expected: 0L, actual: recording.Dropped);
+        Assert.Equal(expected: (HostFrameRecording.InitialStorage + 511), actual: recording.Samples.Length);
+        Assert.Empty(collection: recording.Worlds(iteration: 0).ToArray());
+        Assert.Empty(collection: recording.Worlds(iteration: (recording.Count - 1)).ToArray());
+
+        recording.Dispose();
+        recording.Dispose();
+    }
+
     private static void Iteration(StepClock clock, HostFrameTimeline timeline, long produce, long wait, long late, int steps) {
         timeline.BeginIteration();
         timeline.Mark(phase: HostFramePhase.Input);
