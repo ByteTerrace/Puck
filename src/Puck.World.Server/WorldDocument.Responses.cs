@@ -30,7 +30,6 @@ public sealed partial class WorldDocument {
         }
 
         AdoptDefinition(definition: definition);
-        Host.CarryPlacementOrdinals(definition: definition, previous: previous);
         m_pendingStateDelivery = true;
 
         if (m_responseRows.Count == 0) {

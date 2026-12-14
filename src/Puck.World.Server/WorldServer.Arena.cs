@@ -649,47 +649,26 @@ public sealed partial class WorldServer {
         }
     }
 
-    // The placement ordinal a 'placement:<id>'/'placement:$each' reference resolves to: the id's index in the
-    // document's own placements list, rebuilt for a new list unless a mask-only response carried it across.
+    // The document's id index carries its ordinals across holding changes.
+    private WorldRowIndex<WorldPlacement, string>? m_placementIndex;
     private IReadOnlyList<WorldPlacement>? m_placementOrdinalsFrom;
 
-    private Dictionary<string, int> m_placementOrdinals = [];
-
-    // A response changes masks, never ids or row order. Keep the resolved addresses instead of rebuilding the
-    // whole dictionary on the following tick's first placement read.
-    internal void CarryPlacementOrdinals(WorldDefinition previous, WorldDefinition definition) {
-        if (ReferenceEquals(objA: m_placementOrdinalsFrom, objB: previous.Placements)) {
-            m_placementOrdinalsFrom = definition.Placements;
-        }
-    }
     internal int PlacementOrdinalOf(string id) {
         var placements = m_document.Definition.Placements;
-
-        if (!ReferenceEquals(
-            objA: m_placementOrdinalsFrom,
-            objB: placements
-        )) {
-            var ordinals = new Dictionary<string, int>(
-                capacity: placements.Count,
-                comparer: StringComparer.Ordinal
-            );
-
-            for (var ordinal = 0; (ordinal < placements.Count); ordinal++) {
-                ordinals[placements[ordinal].Id] = ordinal;
-            }
-
-            m_placementOrdinals = ordinals;
+        if (!ReferenceEquals(objA: m_placementOrdinalsFrom, objB: placements)) {
+            m_placementIndex = WorldPlacementIndex.ById(placements: placements);
             m_placementOrdinalsFrom = placements;
         }
-
-        return (m_placementOrdinals.TryGetValue(
-            key: id,
-            value: out var found
-        )
-            ? found
-            : -1
-        );
+        if (!m_placementIndex!.TryGetPosition(key: id, position: out var first)) { return -1; }
+        if (m_placementIndex.Count != placements.Count) {
+            // During composition a repeated id resolves to the last authored row.
+            for (var row = (placements.Count - 1); (row > first); row--) {
+                if (string.Equals(a: placements[row].Id, b: id, comparisonType: StringComparison.Ordinal)) { return row; }
+            }
+        }
+        return first;
     }
+
     /// <summary>Returns one cell's fixed-point reading, preserving an absent cell as an absent outcome.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="key">The interned cell key.</param>
