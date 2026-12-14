@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Documents;
 using Puck.Maths;
 using Puck.Physics;
@@ -80,7 +81,12 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
         public Document? NavigationDocument;
         public WorldDefinition? NavigationDefinition;
         public long NavigationRevision;
-        public readonly WorldDocumentProduct<WorldPlaces> Places = new();
+        public WorldDefinition? PlacesDefinition;
+        public WorldPlaces? PlacesValue;
+        public WorldPlaces? LastPlaceSource;
+        public readonly List<int> LastPlaceOrdinals = [];
+        public readonly List<int> ScratchPlaceOrdinals = [];
+        public string[] LastPlaceNames = [];
         public WorldStateLease? Scales;
     }
 
@@ -229,10 +235,43 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
     /// <param name="endpoint">The authority.</param>
     /// <param name="point">The world point.</param>
     /// <returns>The carrying placements' ids.</returns>
-    public IReadOnlyList<string> PlacesAt(WorldAuthorityEndpoint endpoint, FixedVector3 point) =>
-        PlacesOf(endpoint: endpoint).Holding(
+    public IReadOnlyList<string> PlacesAt(WorldAuthorityEndpoint endpoint, FixedVector3 point) {
+        var definition = endpoint.Definition;
+        var cache = EndpointOf(endpoint: endpoint);
+        var places = PlacesOf(cache: cache, definition: definition);
+
+        places.CollectHolding(
             state: (Endpoint: endpoint, Point: point),
-            holds: static (row, _, args) => (TryShape(endpoint: args.Endpoint, row: in row, shape: out var shape) && shape.Contains(point: args.Point)));
+            holds: static (row, _, args) => (TryShape(endpoint: args.Endpoint, row: in row, shape: out var shape) && shape.Contains(point: args.Point)),
+            ordinals: cache.ScratchPlaceOrdinals
+        );
+
+        var matched = CollectionsMarshal.AsSpan(list: cache.ScratchPlaceOrdinals);
+
+        if (ReferenceEquals(objA: cache.LastPlaceSource, objB: places) &&
+            matched.SequenceEqual(other: CollectionsMarshal.AsSpan(list: cache.LastPlaceOrdinals))) {
+            return cache.LastPlaceNames;
+        }
+
+        cache.LastPlaceOrdinals.Clear();
+        foreach (var ordinal in matched) {
+            cache.LastPlaceOrdinals.Add(item: ordinal);
+        }
+        cache.LastPlaceSource = places;
+
+        if (matched.IsEmpty) {
+            cache.LastPlaceNames = [];
+        } else {
+            var rows = places.Rows;
+            var names = new string[matched.Length];
+
+            for (var index = 0; (index < matched.Length); index++) {
+                names[index] = rows[matched[index]].Placement.Id;
+            }
+            cache.LastPlaceNames = names;
+        }
+        return cache.LastPlaceNames;
+    }
     /// <summary>Gets every portal door the endpoint's delivered document declares
     /// (<see cref="WorldFaceCatalog.PortalDoors"/>, cached per document by the catalog): the glass a body crossing carries
     /// it through, which only the authority decides.</summary>
@@ -328,15 +367,19 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
 
         return cache;
     }
-    private WorldPlaces PlacesOf(WorldAuthorityEndpoint endpoint) {
-        var definition = endpoint.Definition;
-        var cache = EndpointOf(endpoint: endpoint);
+    private static WorldPlaces PlacesOf(EndpointHold cache, WorldDefinition definition) {
+        if (ReferenceEquals(objA: cache.PlacesDefinition, objB: definition) && (cache.PlacesValue is { } held)) {
+            return held;
+        }
 
-        return cache.Places.Of(
-            document: definition,
-            build: () => WorldPlaces.Of(definition: definition)
-        );
+        var compiled = WorldPlaces.Of(definition: definition);
+
+        cache.PlacesDefinition = definition;
+        cache.PlacesValue = compiled;
+        return compiled;
     }
+    private WorldPlaces PlacesOf(WorldAuthorityEndpoint endpoint) =>
+        PlacesOf(cache: EndpointOf(endpoint: endpoint), definition: endpoint.Definition);
     private static bool SameNavigationGeometry(WorldDefinition before, WorldDefinition after, WorldDocumentInputs inputs) {
         var changed = WorldDocumentInputs.Changed(before: before, after: after).Intersect(other: inputs);
 
@@ -508,7 +551,7 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
 
         shape = row.Region.ShapeAt(
             origin: (FixedVector3.FromVector3(value: carrier.Position) + orientation.Rotate(vector: FixedVector3.FromVector3(value: attach.LocalOffset))),
-            yawRadians: (new FixedVector3(X: forward.X, Y: FixedQ4816.Zero, Z: forward.Z).Yaw() + FixedQ4816.FromDegrees(degrees: attach.LocalYawDegrees)),
+            yawRadians: (new FixedVector3(X: forward.X, Y: FixedQ4816.Zero, Z: forward.Z).Yaw() + ((attach.LocalYawDegrees == 0f) ? FixedQ4816.Zero : FixedQ4816.FromDegrees(degrees: attach.LocalYawDegrees))),
             scale: FixedQ4816.One
         );
         return true;

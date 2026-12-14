@@ -40,6 +40,7 @@ public sealed class WorldSeatDriver {
     private const int PoseLandSeconds = 45;
     // The heading error, in degrees, a crossing turns inside before it walks, and the ticks it gives the turn.
     private const double AlignDegrees = 3.0;
+    private static readonly FixedQ4816 AlignRadians = FixedQ4816.FromDegrees(degrees: AlignDegrees);
     private const int AlignTicks = 45;
     /// <summary>The authority ticks, as its deliveries report them, a deflected move stick may leave the body within
     /// <see cref="StallMetres"/> of where it stood before the chapter fails as stalled against a wall: long enough for
@@ -67,6 +68,10 @@ public sealed class WorldSeatDriver {
     private readonly List<Func<string>> m_lines = [];
     private readonly List<(int Index, WorldDeliveredBody Body)> m_solidScratch = [];
     private readonly List<WorldSeatSenses.SolidWalker> m_walkers = [];
+    private double m_deadbandDegrees = double.NaN;
+    private FixedQ4816 m_deadbandRadians;
+    private double m_cornerDegrees = double.NaN;
+    private FixedQ4816 m_cornerRadians;
 
     private WorldRouteChapter? m_chapter;
     private Phase m_phase;
@@ -911,7 +916,7 @@ public sealed class WorldSeatDriver {
             m_crossCarryEpoch = carryEpoch;
             m_crossBodyTick = read.Body.Tick;
             m_lastPosition = read.Position;
-            if ((error > FixedQ4816.FromDegrees(degrees: AlignDegrees)) && (elapsed < AlignTicks)) {
+            if ((error > AlignRadians) && (elapsed < AlignTicks)) {
                 return still with { Faces = true, Facing = heading };
             }
             m_pushing = true;
@@ -1748,17 +1753,33 @@ public sealed class WorldSeatDriver {
         }
     }
 
+    private FixedQ4816 DeadbandRadians(double degrees) {
+        if (m_deadbandDegrees != degrees) {
+            m_deadbandDegrees = degrees;
+            m_deadbandRadians = FixedQ4816.FromDegrees(degrees: degrees);
+        }
+        return m_deadbandRadians;
+    }
+
+    private FixedQ4816 CornerRadians(double degrees) {
+        if (m_cornerDegrees != degrees) {
+            m_cornerDegrees = degrees;
+            m_cornerRadians = FixedQ4816.FromDegrees(degrees: degrees);
+        }
+        return m_cornerRadians;
+    }
+
     // The X deflection that takes the turn's gain of the way from the camera's facing to the step's, centred inside its
     // deadband and never past full; rounded to the precision a control line carries, so the facing it predicts is the
     // facing the seat turns to.
-    private static FixedQ4816 TurnDeflection(WorldSeatProgramOp.Turn turn, in WorldSeatSenses.Reading read, in Steer steer) {
+    private FixedQ4816 TurnDeflection(WorldSeatProgramOp.Turn turn, in WorldSeatSenses.Reading read, in Steer steer) {
         if (!steer.Faces || (read.YawPerTick == FixedQ4816.Zero)) {
             return FixedQ4816.Zero;
         }
 
         var error = FixedQ4816.WrapAngle(radians: (steer.Facing - read.Yaw));
 
-        if (FixedQ4816.Abs(value: error) <= FixedQ4816.FromDegrees(degrees: turn.DeadbandDegrees)) {
+        if (FixedQ4816.Abs(value: error) <= DeadbandRadians(degrees: turn.DeadbandDegrees)) {
             return FixedQ4816.Zero;
         }
 
@@ -1850,7 +1871,7 @@ public sealed class WorldSeatDriver {
         var late = (brake * lag);
         var allowed = FixedQ4816.MaxValue;
 
-        if ((steer.CornerDistance != FixedQ4816.MaxValue) && (steer.CornerTurn > FixedQ4816.FromDegrees(degrees: move.CornerDegrees))) {
+        if ((steer.CornerDistance != FixedQ4816.MaxValue) && (steer.CornerTurn > CornerRadians(degrees: move.CornerDegrees))) {
             var corner = (FixedQ4816.FromDouble(value: move.CornerSpeed) * FixedQ4816.Max(x: FixedQ4816.FromDouble(value: 0.05), y: m_senses.BodyScale(reading: in read)));
             var turnLate = (brake * turnLag);
 

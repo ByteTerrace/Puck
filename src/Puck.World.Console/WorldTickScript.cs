@@ -60,12 +60,20 @@ public sealed class WorldTickScript(Func<ulong> completedTick, Func<TextCommandS
 
     private const string Pending = "pending";
 
+    private sealed class SeatSessionEntry {
+        public required TextCommandSource Source;
+        public required InputRouter Router;
+        public required TextCommandSession Session;
+        public readonly List<Line> Settling = [];
+    }
+
     private readonly LinkedList<Line> m_log = [];
     // Pending lines by tick, each tick's lines in arming order.
     private readonly WorldTickSchedule<Line> m_pending = new();
     // Simulation-routed lines submitted and not yet applied, in submission order: their answer arrives when their tick
     // applies, through the session's settled callback.
-    private readonly LinkedList<Line> m_settling = [];
+    private readonly List<Line> m_settling = [];
+    private readonly Dictionary<int, SeatSessionEntry> m_seatSessions = [];
 
     private TextCommandSession? m_session;
     private long m_publishedTick = unchecked((long)completedTick());
@@ -261,20 +269,23 @@ public sealed class WorldTickScript(Func<ulong> completedTick, Func<TextCommandS
     private void Answer(Line line, in CommandResult result) {
         line.Outcome = (result.Faulted ? "faulted" : (result.IsError ? "refused" : "ran"));
         Answered?.Invoke(arg1: line, arg2: result);
-        line.Answer = result.Output.ReplaceLineEndings(replacementText: " ");
+        line.Answer = (result.Output.AsSpan().IndexOfAny(value0: '\r', value1: '\n') >= 0)
+            ? result.Output.ReplaceLineEndings(replacementText: " ")
+            : result.Output;
         line.Session?.Dispose();
         if (line.Quiet && !result.IsError) {
             return;
         }
         Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.at] tick {line.Tick} {line.Outcome}: {line.Text}{((line.Answer.Length > 0) ? $" -> {line.Answer}" : string.Empty)}"));
     }
-    private void OnSettled(string text, CommandResult result) {
-        if (
-            (m_settling.First is { } first) &&
-            string.Equals(a: first.Value.Text, b: text, comparisonType: StringComparison.Ordinal)
-        ) {
-            m_settling.RemoveFirst();
-            Answer(line: first.Value, result: result);
+    private void OnSettled(string text, CommandResult result) => OnSettled(settling: m_settling, text: text, result: result);
+
+    private void OnSettled(List<Line> settling, string text, in CommandResult result) {
+        if ((settling.Count > 0) && string.Equals(a: settling[0].Text, b: text, comparisonType: StringComparison.Ordinal)) {
+            var first = settling[0];
+
+            settling.RemoveAt(index: 0);
+            Answer(line: first, result: in result);
         }
     }
     private string? RefusalOf(ulong tick, string line) {
@@ -303,12 +314,44 @@ public sealed class WorldTickScript(Func<ulong> completedTick, Func<TextCommandS
             ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"a World holds at most {MaxPending} armed lines")
             : null);
     }
+    private SeatSessionEntry SeatSession(InputRouter router, int slot) {
+        var currentSource = source();
+
+        if (m_seatSessions.TryGetValue(key: slot, value: out var existing) &&
+            ReferenceEquals(objA: existing.Router, objB: router) &&
+            ReferenceEquals(objA: existing.Source, objB: currentSource)) {
+            return existing;
+        }
+        if ((existing is not null) && (existing.Settling.Count == 0)) {
+            existing.Session.Dispose();
+        }
+
+        List<Line>? settling = null;
+        var created = currentSource.CreateSeatSession(
+            dueNextTick: true,
+            onSettled: (text, result) => OnSettled(settling: settling!, text: text, result: in result),
+            router: router,
+            slot: slot
+        );
+        var entry = new SeatSessionEntry { Router = router, Session = created, Source = currentSource };
+
+        settling = entry.Settling;
+        m_seatSessions[slot] = entry;
+        return entry;
+    }
+
     private void Run(Line line) {
         var commands = registry();
-        var session = ((line.Router is { } router)
-            ? line.Session = source().CreateSeatSession(router: router(), slot: line.Slot, dueNextTick: true,
-                onSettled: (_, result) => Answer(line: line, result: result))
-            : Session());
+        SeatSessionEntry? seat = null;
+        TextCommandSession session;
+
+        if (line.Router is { } router) {
+            seat = SeatSession(router: router(), slot: line.Slot);
+            session = seat.Session;
+        } else {
+            session = Session();
+        }
+
         var simulation = commands.RoutesToSimulation(line: line.Text, slot: session.Slot);
 
         line.Outcome = Pending;
@@ -316,15 +359,21 @@ public sealed class WorldTickScript(Func<ulong> completedTick, Func<TextCommandS
             Log(line: line);
         }
 
-        var settling = ((simulation && (line.Router is null)) ? m_settling.AddLast(value: line) : null);
+        var settling = (simulation ? (seat?.Settling ?? m_settling) : null);
+
+        settling?.Add(item: line);
         var result = commands.SubmitSession(line: line.Text, session: session);
 
         // A simulation line answers when its tick applies; one refused at submission answers now, and one whose
         // handler settles its answer later (work started off the pump) answers when it settles, after the lines
         // pinned behind it have run on their own ticks.
         if (!simulation || result.IsError) {
-            if (settling?.List is not null) {
-                m_settling.Remove(node: settling);
+            if (settling is not null) {
+                var last = settling.LastIndexOf(item: line);
+
+                if (last >= 0) {
+                    settling.RemoveAt(index: last);
+                }
             }
             if (!result.IsError && (result.Settlement is { } pending)) {
                 pending.OnSettled(continuation: verdict => Answer(line: line, result: verdict));

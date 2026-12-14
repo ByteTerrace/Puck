@@ -700,10 +700,12 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
         var next = (tick + 1UL);
         var index = m_chapters.IndexOf(item: chapter);
-        var read = ReadOf(read: driver.Read, tick: tick);
+        var needsStart = ((tick == (chapter.Start + 1UL)) || ((chapter.StartRead is null) && (tick > (chapter.Start + 1UL))));
+        var needsSample = (!ended && (((next - chapter.Start) % SampleTicks) == 0UL));
+        var read = ((needsStart || ended || needsSample) ? ReadOf(read: driver.Read, tick: tick) : null);
 
         // The chapter's first tick poses the body, so its start is read on the tick after.
-        if ((tick == (chapter.Start + 1UL)) || ((chapter.StartRead is null) && (tick > (chapter.Start + 1UL)))) {
+        if (needsStart) {
             chapter.StartRead = read;
         }
 
