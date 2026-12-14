@@ -536,7 +536,9 @@ public sealed partial class WorldColliderSet : IContactField {
             !SameStaticScreens(left: left.Screens, right: right.Screens, leftRaw: left.ScreensRaw, rightRaw: right.ScreensRaw)) {
             return false;
         }
-        if (ReferenceEquals(objA: left.PlacementsRaw, objB: right.PlacementsRaw) &&
+        // Geometry reads the rows. Comparing a cache candidate must not introduce a
+        // dependency on placement authoring policy that a cold build never reads.
+        if (ReferenceEquals(objA: left.PlacementRowsRaw, objB: right.PlacementRowsRaw) &&
             ReferenceEquals(objA: left.CreationsRaw, objB: right.CreationsRaw)) {
             return true;
         }

@@ -18,6 +18,7 @@ public sealed class DocumentDerivedReadsLawTests {
 
         rebuilt.Rebuild(definition: definition, solids: null);
         Assert.True(condition: held.Contains(input: WorldDocumentInput.InputModes), userMessage: $"the population read {held}");
+        Assert.False(condition: held.Contains(input: WorldDocumentInput.PlacementPolicy), userMessage: $"the population read {held}");
         Assert.Equal(expected: fresh, actual: held);
         Assert.Equal(expected: held, actual: rebuilt.BuiltFrom);
         Assert.Equal(expected: held, actual: fixture.Server.Population.BuiltFrom);
