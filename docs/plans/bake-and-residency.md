@@ -58,11 +58,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 4: Residency
 
-### 15. Step 3 hardware check on the RTX 2060
-- **Remaining:** Run the [lakeside gallery](../../worlds/debug/residency-pressure.puck) in the warm player on the RTX 2060. Follow the [device-budget check](../rendering/sdf/mesh-baking-and-residency.md#measuring-residency-under-pressure).
-- **Done when:** The 4,096 MiB device budget at `meadow` settles with `over-limit=0B` and `region-refused=0` and the lake draws from `glacier`.
-- **After:** none.
-
 ### 17. Step 5b: Priority eviction across residencies, pressure rungs 4–7, and in-device relocation
 - **Delivers:** Placed elastic detail evicts in `SdfResidencySelector` priority order (lowest first, letting fixed shader-pipeline replacements displace elastic bytes); `SdfWorldTables` sheds draw rows by distance and priority rather than list tail (`draws-shed`); pressure rungs 4–7 release unobserved worlds, drop observed windows to fallback (smallest display pixels first, never the occupied world), draw in occupied reach and haze (never nearer than interaction reach), and print shortfalls past device minimums; and kept meshes relocate via in-device GPU copy without host re-upload (`owed` flat, draws live).
 - **Done when:** Laws verify priority eviction, fixed-over-elastic displacement, distance-ordered `draws-shed`, rungs 4–7, and zero-bus-byte relocation; and on the RTX 4070 under a lowered device budget with fixed demand, `retiers` stays flat while evictions rise, `owed` does not rise during relocation, and 0 draws drop out of the frame.
