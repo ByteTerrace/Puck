@@ -31,9 +31,14 @@ public sealed partial class SdfMeshIrradianceScene {
         }
 
         public Reader Read() {
+            var held = ReadResident();
+            return held.Available ? held : Restore();
+        }
+
+        public Reader ReadResident() {
             while (true) {
                 var observed = Volatile.Read(ref m_readers);
-                if (observed == Absent) { return Restore(); }
+                if (observed == Absent) { return default; }
                 if (Interlocked.CompareExchange(ref m_readers, observed + 1, observed) == observed) { return new(this); }
             }
         }

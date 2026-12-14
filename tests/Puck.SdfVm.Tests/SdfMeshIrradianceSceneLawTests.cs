@@ -41,6 +41,10 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         first.ReleaseHierarchy();
         Assert.Equal(0L, first.HierarchyBytes);
         Assert.Equal(descriptors, first.DescriptorBytes);
+        var receiver = typeof(SdfMeshIrradianceScene).GetMethod("MayContainReceiver", BindingFlags.NonPublic | BindingFlags.Instance, [typeof(Vector3), typeof(Vector3)])!;
+        Assert.True((bool)receiver.Invoke(first, [new Vector3(-1000f), new Vector3(1000f)])!);
+        Assert.False((bool)receiver.Invoke(first, [new Vector3(1000f), new Vector3(2000f)])!);
+        Assert.Equal(0L, first.HierarchyBytes);
         Assert.Equal(0, second.GeometriesBuilt);
         Assert.Equal(before, second.ExportGpu(placements));
         second.ReleaseHierarchy();

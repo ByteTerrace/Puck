@@ -585,7 +585,12 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     // such receiver, including on later bounces. Leaf bounds may conservatively cover empty air.
     internal bool MayContainReceiver(Vector3 low, Vector3 high) {
         if (m_content.NodeCount == 0) { return false; }
-        using var top = m_content.Read();
+        // This is a conservative rejection test in every lighting pass, including GPU-only
+        // passes. Use the scene bounds after upload so a lighting tick cannot recreate and
+        // indefinitely retain the top-level hierarchy just to skip empty space.
+        ref readonly var root = ref m_content.Root;
+        if (!SdfBoundAlgebra.BoxesMeet(root.Low, root.High, low, high)) { return false; }
+        using var top = m_content.ReadResident();
         return !top.Available || MayContainReceiver(0, low, high);
     }
 
