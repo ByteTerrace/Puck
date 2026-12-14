@@ -96,6 +96,10 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
     // The earliest deadline any verdict a due list's visit kept or captured must be judged again at.
     private ulong m_minWake = ulong.MaxValue;
+    // Pure row membership depends only on the declared ordinals. Reuse the set
+    // across rules over the same row or family, leaving host facts to the host.
+    private readonly Dictionary<int, SweepSet> m_rowSets = [];
+    private readonly Dictionary<RowFamily, SweepSet> m_familySets = [];
     private readonly List<int> m_bodyIndexScratch = [];
     private readonly List<CellKey> m_eachKeyScratch = [];
     // For a sweep over a row family, the family index of the member each key of m_eachKeyScratch was bound from.
@@ -492,42 +496,38 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // the kinds it binds. A kind that declares nothing is swept every tick.
     private SweepSet SetOf(CompiledRule rule) {
         SweepBindings++;
-        var set = new SweepSet.Builder();
-
         if ((m_owner is { } owner) && owner.Owns(rule: rule)) {
+            var set = new SweepSet.Builder();
             return (owner.TryScheduleSet(rule: rule, set: set) ? set.Build() : SweepSet.Unversioned);
         }
         if (rule.Iteration is { } iteration) {
+            var set = new SweepSet.Builder();
             return (iteration.TrySchedule(reader: m_host, set: set) ? set.Build() : SweepSet.Unversioned);
         }
-        if (rule.EvaluatesOnce) {
-            return SweepSet.None;
-        }
-        // A pool's live instances and a zone table's entries are bound afresh every tick.
-        if ((rule.PoolForEach is not null) || rule.ForEachZones) {
-            return SweepSet.Unversioned;
-        }
+        if (rule.EvaluatesOnce) { return SweepSet.None; }
+        if ((rule.PoolForEach is not null) || rule.ForEachZones) { return SweepSet.Unversioned; }
         if (rule.ForEachBodies) {
+            var set = new SweepSet.Builder();
             return (m_host.TryScheduleLiveBodies(set: set) ? set.Build() : SweepSet.Unversioned);
         }
-        // A keyed sweep binds the keys its row holds, in cell order, and a family sweep every member's: a key joining,
-        // leaving or moving in any of them changes the set, and no cell's value does.
         if (rule.ForEachFamily is { } family) {
-            foreach (var member in family.Ordinals()) {
-                set.Members(rowOrdinal: member);
-            }
-        } else {
-            set.Members(rowOrdinal: rule.ForEachOrdinal);
+            if (m_familySets.TryGetValue(key: family, value: out var held)) { return held; }
+            var set = new SweepSet.Builder();
+            foreach (var member in family.Ordinals()) { set.Members(rowOrdinal: member); }
+            return m_familySets[family] = set.Build();
         }
-
-        return set.Build();
+        var row = rule.ForEachOrdinal;
+        if (m_rowSets.TryGetValue(key: row, value: out var rows)) { return rows; }
+        var single = new SweepSet.Builder();
+        single.Members(rowOrdinal: row);
+        return m_rowSets[row] = single.Build();
     }
     // The one door every elision and reuse passes: whether every dependency a schedule names — each row, then each
     // host fact, read for the body bound now where the fact is read for $each — reports the version it did when the
     // cache was captured. A row answers the number that names its content (StateArena.RowContent), which is its
     // version unless a commit put its numbers back as they recently stood. A volatile schedule, a mismatch, or a dependency the host cannot answer for all count as
     // unproven, which is the safe default. `rows` is the schedule's rows the binding in flight depends on
-    // (RuleSchedule.RowsFor), the array its capture was taken over, so the cache's length names the projection too.
+    // in schedule order, so the length of the captured span also identifies the projection.
     private bool VersionsMatch(RuleSchedule schedule, BindingRows rows, ReadOnlySpan<ulong> cached) {
         if (schedule.Volatile) { return false; }
         var position = 0;
