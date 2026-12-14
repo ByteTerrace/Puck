@@ -1342,32 +1342,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             packedNodes.Resize(length: m_nodeCount, clear: false, preserve: false);
             var packedFrames = copies.Buffer<BraidFrame>(length: m_braids.Count);
             var packedBraids = copies.Buffer<int>(length: m_braids.Count);
-            var packed = packedNodes.GetSpan();
-            var frames = packedFrames.GetSpan();
-            var braids = packedBraids.GetSpan();
-            Span<int> stack = stackalloc int[StackDepth];
-            var whole = BraidFrame.Over(high: At(node: 0).High, low: At(node: 0).Low);
-
-            for (var index = 0; (index < m_nodeCount); index++) { packed[index] = PackedNode.Of(frame: in whole, node: in At(node: index)); }
-            for (var braid = 0; (braid < frames.Length); braid++) {
-                var root = braids[braid] = m_braids[braid].Node;
-                var frame = frames[braid] = BraidFrame.Over(high: At(node: root).High, low: At(node: root).Low);
-                var top = 0;
-
-                stack[top++] = root;
-                while (top > 0) {
-                    var index = stack[--top];
-                    ref readonly var node = ref At(node: index);
-
-                    packed[index] = PackedNode.Of(frame: in frame, node: in node);
-                    // Children follow their parent; an empty geometry's root is a leaf of no primitives.
-                    if ((node.Count == 0) && (node.First > index)) {
-                        stack[top++] = node.First;
-                        stack[top++] = (node.First + 1);
-                    }
-                }
-            }
-
+            WriteTree(nodes: default, packed: packedNodes.GetSpan(), frames: packedFrames.GetSpan(), braids: packedBraids.GetSpan());
             return (packedNodes, packedFrames, packedBraids);
         }
 
@@ -1388,15 +1363,48 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
             return ref chunk[node & ChunkMask];
         }
-        // Every node below the count was written by the build before it ends, so a chunk's unwritten contents are never
-        // read.
         private void CopyNodes(OwnedBuffer<Node> into) {
             into.Resize(clear: false, length: m_nodeCount, preserve: false);
+            WriteTree(nodes: into.GetSpan(), packed: default, frames: default, braids: default);
+        }
 
-            var nodes = into.GetSpan();
+        // Parallel builders reserve sibling pairs in completion order. The device can still name the
+        // earlier build's braid roots, and an interrupted upload can already have sent a prefix of a
+        // block. Assign addresses in left-first tree order for both the original and every refill.
+        // Each child pair stays adjacent. Leaf ordinals already follow the partition order.
+        private void WriteTree(Span<Node> nodes, Span<PackedNode> packed, Span<BraidFrame> frames, Span<int> braids) {
+            Span<(int Source, int Target, int Braid)> stack = stackalloc (int, int, int)[StackDepth];
+            var whole = packed.IsEmpty ? default : BraidFrame.Over(high: At(node: 0).High, low: At(node: 0).Low);
+            var nextBraid = 0;
+            var nextPair = 1;
+            var top = 0;
 
-            for (var start = 0; (start < m_nodeCount); start += (1 << ChunkShift)) {
-                m_chunks[(start >> ChunkShift)]!.GetSpan()[..Math.Min(val1: (1 << ChunkShift), val2: (m_nodeCount - start))].CopyTo(destination: nodes[start..]);
+            stack[top++] = (0, 0, -1);
+            while (top > 0) {
+                var (source, target, braid) = stack[--top];
+                var node = At(node: source);
+
+                if (nextBraid < braids.Length && m_braids[nextBraid].Node == source) {
+                    braid = nextBraid++;
+                    braids[braid] = target;
+                    frames[braid] = BraidFrame.Over(high: node.High, low: node.Low);
+                }
+                if (node.Count == 0 && node.First > source) {
+                    var child = node.First;
+                    node.Link(first: nextPair, count: 0);
+                    stack[top++] = (child + 1, nextPair + 1, braid);
+                    stack[top++] = (child, nextPair, braid);
+                    nextPair += 2;
+                }
+                if (packed.IsEmpty) {
+                    nodes[target] = node;
+                } else {
+                    var frame = braid < 0 ? whole : frames[braid];
+                    packed[target] = PackedNode.Of(frame: in frame, node: in node);
+                }
+            }
+            if (nextPair != m_nodeCount || nextBraid != braids.Length) {
+                throw new InvalidOperationException("The trace tree did not cover every node and braid.");
             }
         }
         private void ReturnWorkspace() {

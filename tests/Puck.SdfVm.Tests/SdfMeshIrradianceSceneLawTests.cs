@@ -13,6 +13,20 @@ namespace Puck.SdfVm.Tests;
 /// </summary>
 public sealed class SdfMeshIrradianceSceneLawTests {
     [Fact]
+    public void AParallelGeometryKeepsItsDeviceAddressesWhenRefilledOnOneWorker() {
+        using var jobs = new Puck.Hosting.Jobs.JobPool(workers: new Puck.Hosting.Jobs.JobWorkers(requested: 3));
+        var draws = Draws(Sheet(144, 3), Cube());
+        var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
+        _ = SdfMeshRegion.Plan(draws, placements);
+        using var scene = SdfMeshIrradianceScene.Build(draws, jobs: jobs);
+        var original = scene.ExportGpu(placements);
+
+        scene.ReleaseHierarchy();
+        Assert.Equal(0L, scene.HierarchyBytes);
+        Assert.Equal(original, scene.ExportGpu(placements));
+    }
+
+    [Fact]
     public void ADeviceUploadCanReleaseEveryHierarchyAndAnotherDeviceRebuildsOnlyWhatItReads() {
         var draws = Draws(Sheet(8, 3), Cube());
         var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
