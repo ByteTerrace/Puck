@@ -124,12 +124,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `SdfMeshIrradiance`, `SdfWorldResidency`, `WorldFramePresenter`, `SdfLightingHold`, `SdfWorldPackage`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `worlds/standard/quality.puck`.
 - **After:** 24.
 
-### 26. Step 6: Evictable CPU copies, deferred restore on workspace refusal, and CPU trace-hierarchy removal
-- **Delivers:** `SdfMeshLibrary` charges cached-only payloads to `MemoryCategory.Cached` while keeping claimed payloads findable with 0 duplicate decodes; `SdfMesh` restore defers and retries on `SdfMeshStore.WorkspaceRefusal` instead of ending lost and rebaking; `WorldDefinitionFileSource.ForgetComposedDocuments` releases post-boot composed documents (`WorldComposedDocument`) where no reload reads them; `SdfMeshIrradianceScene` frees its CPU hierarchy and traced-level copies; and frame-thread readers never block on restores.
-- **Done when:** A cold `worlds/debug/debug.puck` boot beside a solution build logs 0 `[sdf.mesh-bake] lost` lines; across turns, relocations, second-residency landings, and device loss, duplicate payload count equals 0 and frame-thread restore waits equal 0; and settled physical native bytes track `region-named` without holding a CPU trace-scene hierarchy.
-- **Touches:** `SdfMesh`, `src/Puck.SdfVm/SdfMesh.Restore.cs`, `SdfMeshLibrary`, `SdfMeshStore`, `SdfMeshIrradianceScene`, `WorldDefinitionFileSource`.
-- **After:** 17, 24.
-
 ### 27. Step 8: Observed-use feedback from `SdfMeshOcclusion` into `SdfMeshPathBake.Retier`
 - **Delivers:** Per-phase GPU selection marks from `SdfMeshOcclusion` (read via `SdfWorldTables.ObserveSelectionMarks` and `RenderGraphSlotResults`, keyed by row generation and table epoch, carrying consumer class) split wanted detail into observed (used or within near eye reach) and speculative (unused past grace, admitted only into spare past observed demand, evicted first, and gated on re-admission by doubling `SdfMeshTier.BiasQuietFrames`).
 - **Done when:** Laws prove stale or dropped batches classify as unknown (never unused) and evicted speculative detail does not thrash; and on the RTX 4070 at the meadow under a lowered device budget, `detail-bias` drops by >= 1 half-rung versus before Step 8 with 0 eviction/re-request loops across a half turn.
@@ -146,7 +140,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Terrain source tiles (`WorldPlacementStamper.SourceTilesOf`) reach authored 1.56 m relief spacing cleanly across the valley/north-west wall with verified mixed-tier seams; routed moon residency (`worlds/moon/moon.puck`) runs on the unified area/tier pipeline; and the benchmark crossing route drives free-flight and mixed-sound recording across all three crossings.
 - **Done when:** `puck mesh audit` reads 0 open and 0 non-manifold edges on all source-tile tiers with 0 rim or flight border cracks under mixed neighbor tiers; and the full seam walk (forecourt-to-gallery, painting-to-garden/routed world, gallery lift at walk, run, dash, and free flight) on the RTX 4070 (Direct3D 12 and Vulkan) and RTX 2060 warm player build passes with worst frame <= 16.67 ms, `steps.shed=0`, every residency degradation counter equal to 0, held plus reserved within device bars (4070: 8192 MiB host and device; 2060: 6144 MiB host and 4608 MiB device), 0 audio cuts or restarts, 0 dropped controls, 0 visual seams against settled captures, and `world.nesting`, `world.residency`, `host.memory owners`, plus `world.wait residency` confirming a seat, window, and full-scene sky with equivalent delivery share one routed destination.
 - **Touches:** `WorldPlacementStamper`, `SdfWorldResidency`, `WorldBenchmarks`, `worlds/moon/moon.puck`, `worlds/debug/debug.puck`.
-- **After:** 12, 20, 23, 25, 26, 28.
+- **After:** 12, 20, 23, 25, 28.
 
 ### 34. Parked text-bearing routed world across two kernel reloads
 - **Delivers:** A parked text-bearing routed world adopts two successive kernel reloads on wake, rebinds its glyph atlas, and draws current geometry and kernel generations.
@@ -172,7 +166,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** `SdfFieldEvaluator` side data (including `WorldQueryField.PartOf` and `WorldCameraClearance`) moves to reference-free native tables (`OwnedBuffer`) guarded by `ReaderEpochs` on `WorldClient.StaticField`; `SdfMeshPlanarMerge.Merge`, `SdfMeshCollapse.Levels`, `SdfMeshChunks.Bake`, and `SdfMeshCluster.Build` write directly into `SdfMeshStorage` with per-place tables and stage outputs charged to each bake group's `MemoryAccount` peak; and `CanonicalJsonDocument.SerializeCompact`, `CreationDocumentJsonConverter.Write`, and `CreationDocumentJson.Read` stream without growing multi-megabyte byte arrays or pinning 2–64 MiB `ArrayPool` buffers.
 - **Done when:** On the RTX 2060 warm player build over the `gallery` route, host memory stays <= 6144 MiB, `puck host heap` reports no increase in committed LOH bytes from loop 2 to loop 3 at the same point on the route, `sdf.mesh-cache` `loads-declined=0`, and `world.reload` serialization allocates <= 50 MiB (down from ~520 MiB).
 - **Touches:** `SdfFieldEvaluator`, `WorldQueryField`, `WorldClient`, `WorldCameraClearance`, `ReaderEpochs`, `SdfMeshStorage`, `SdfMeshPlanarMerge`, `SdfMeshCollapse`, `SdfMeshChunks`, `SdfMeshCluster`, `MemoryAccount`, `CanonicalJsonDocument`, `CreationDocumentJsonConverter`, `CreationDocumentJson`.
-- **After:** 26.
+- **After:** none.
 
 ### 33. Native allocator slack and arrival-window managed churn (Step 11 closure)
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.

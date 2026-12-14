@@ -1003,7 +1003,11 @@ public sealed partial class SdfMeshPathBake {
             return TierStart.Baking;
         }
         if (resident) {
-            CompleteDraw(group, SdfProductOutcome.Ready, baked, tables: eviction ? m_observedTables : null, numbering: numbering);
+            // A kept floor already has a name in the region. On a return to that floor, check its
+            // current pages now, as for an eviction. A view that no longer reads the detail may
+            // never submit another upload. SetDraw still stages any piece that needs to land.
+            var tables = eviction || floor is not null ? m_observedTables : null;
+            CompleteDraw(group, SdfProductOutcome.Ready, baked, tables: tables, numbering: numbering);
             group.Stored = true;
             group.Took = true;
             return TierStart.Landed;

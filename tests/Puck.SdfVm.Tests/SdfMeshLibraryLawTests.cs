@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
+// These tests drain the process-wide idle list and read the shared restore counters.
+[Collection(ProcessWorkCollection.Name)]
 public sealed class SdfMeshLibraryLawTests {
     [Fact]
     public void ACacheClaimMovesItsPayloadBetweenCachedAndLive() {

@@ -1075,7 +1075,7 @@ public sealed partial class SdfMeshPathBake {
 
         // Where the group's demand stands: the tier it asked at the latest decision, the pixel it was measured at, its
         // floor and planned box, the frames in a row it has owed a finer tier, and what holds a finer one back.
-        static string Standing(Group group) {
+        string Standing(Group group) {
             var box = (group.High - group.Low);
             var middle = (0.5f * (group.High + group.Low));
             var held = string.Concat(values: new[] {
@@ -1084,6 +1084,8 @@ public sealed partial class SdfMeshPathBake {
                 (group.Evicted ? " evicted" : null),
                 (group.Failed ? " failed" : null),
                 ((group.Replaces is not null) ? " replacing" : null),
+                (group.Ahead && group.Mesh is { } next && m_observedTables is { } tables
+                    ? $" ahead={PlacementOf(tables, next)} ahead-frames={group.AheadFrames}" : null),
                 (group.InView ? null : " out-of-view"),
             }.Where(predicate: static fact => (fact is not null)));
 
