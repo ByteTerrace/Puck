@@ -6,6 +6,29 @@ namespace Puck.World.Schema.Tests;
 
 public sealed class PagedPlacementHoldingsLawTests {
     [Fact]
+    public void ACarriedSpaceIndexFindsTheNearestMovingAncestorInEitherRowOrder() {
+        var live = System.Text.Json.JsonSerializer.Deserialize<DocumentScalar>(json: "\"state.zoom\"", jsonTypeInfo: Puck.World.Authoring.CreationJsonContext.Document.DocumentScalar)!;
+        WorldPlacement Row(string id, string? parent = null, bool moving = false) => new(
+            Id: id, PrototypeId: "box", Parent: parent, YawDegrees: 0f, Scale: (moving ? live : new DocumentScalar(1f)),
+            Position: new DocumentVector3(x: 0f, y: 0f, z: 0f),
+            Respond: [new WorldPlacementResponse(When: new WorldPlacementResponseCondition.StateCondition(State: "flag", Comparison: ExpressionOp.Equal, Value: 1L), PrototypeId: "open")]);
+        var definition = new WorldDefinition() with {
+            PlacementRowsRaw = [Row("child", "inner"), Row("outer", moving: true), Row("fixed"), Row("inner", "outer", true), Row("sibling", "outer")],
+        };
+        var spaces = WorldPlacementFrameCompilation.MovingSpaces(definition: definition);
+
+        Assert.Equal(expected: 4, actual: spaces.Count);
+        Assert.False(condition: spaces.ContainsKey("fixed"));
+        Assert.False(condition: spaces.ContainsKey("absent"));
+        Assert.Equal(expected: "inner", actual: spaces["child"]);
+        Assert.Equal(expected: "outer", actual: spaces["sibling"]);
+        Assert.Equal(expected: ["child", "outer", "inner", "sibling"], actual: spaces.Keys.ToArray());
+        Assert.Equal(expected: ["inner", "outer", "inner", "outer"], actual: spaces.Values.ToArray());
+        var next = definition.WithPlacementHoldings(holdings: [(0, WorldResponseHolding.Single(entry: 0))]);
+        Assert.Same(expected: spaces, actual: WorldPlacementFrameCompilation.MovingSpaces(definition: next));
+    }
+
+    [Fact]
     public void HoldingMovesOverLargeDefinitionsShareRowsAndCarryDerivedPlacesAndShades() {
         var rows = new WorldPlacement[150];
 

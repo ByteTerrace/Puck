@@ -118,30 +118,69 @@ public static class WorldPlacementFrameCompilation {
         new FrameInputs(Live: [.. (rows.Rows ?? []).Where(predicate: IsLive)])).Live;
     internal static bool HasLiveInputs(WorldPlacementsSection section) => (LiveRows(section: section).Length != 0);
 
-    private static readonly CodeDerivedTable<WorldPlacementsSection, Dictionary<string, string>> MovingRoots = new();
+    private static readonly CodeDerivedTable<WorldPlacementsSection, IReadOnlyDictionary<string, string>> MovingRoots = new();
+    private static readonly Dictionary<string, string> EmptySpaces = new(StringComparer.Ordinal);
 
     /// <summary>Finds the nearest placement on each parent chain whose translation or uniform scale reads live state.
     /// The membership stands when the values move. Each owner's current transform is in the document's frame table.</summary>
     public static IReadOnlyDictionary<string, string> MovingSpaces(WorldDefinition definition) {
         var section = definition.PlacementRowsSection;
-        return section is null ? EmptySpaces : MovingRoots.GetValue(section, static rows => {
-            if (!HasLiveInputs(rows)) { return EmptySpaces; }
-            var membership = new Dictionary<string, string>(StringComparer.Ordinal);
-            var placements = WorldPlacementIndex.ById(rows.Rows ?? []);
-            foreach (var row in rows.Rows ?? []) {
-                var node = row;
-                for (var depth = 0; depth <= placements.Count; depth++) {
-                    if (node.Position.Reference is not null || node.Scale.Reference is not null) {
-                        membership[row.Id] = node.Id;
+        return section is null ? EmptySpaces : MovingRoots.GetValue(section, static rows =>
+            HasLiveInputs(rows) ? new SpaceMembership(rows.Rows ?? []) : EmptySpaces);
+    }
+
+    // A holding edit keeps every id and parent edge. Share the placement index and keep
+    // only the owner's ordinal plus one per row. A zero marks a stationary chain.
+    private sealed class SpaceMembership : IReadOnlyDictionary<string, string> {
+        private readonly WorldRowIndex<WorldPlacement, string> m_index;
+        private readonly IReadOnlyList<WorldPlacement> m_rows;
+        private readonly int[] m_owners;
+
+        public SpaceMembership(IReadOnlyList<WorldPlacement> rows) {
+            m_rows = rows;
+            m_index = WorldPlacementIndex.ById(placements: rows);
+            m_owners = new int[rows.Count];
+            for (var row = 0; (row < rows.Count); row++) {
+                var owner = row;
+                for (var depth = 0; (depth <= m_index.Count); depth++) {
+                    var node = rows[owner];
+                    if ((node.Position.Reference is not null) || (node.Scale.Reference is not null)) {
+                        var slot = row;
+                        if ((m_index.Count != rows.Count) && !m_index.TryGetPosition(key: rows[row].Id, position: out slot)) { break; }
+                        if (m_owners[slot] == 0) { Count++; }
+                        m_owners[slot] = (owner + 1);
                         break;
                     }
-                    if (node.Parent is not { } parent || !placements.TryGetValue(parent, out node)) { break; }
+                    if ((node.Parent is not { } parent) || !m_index.TryGetPosition(key: parent, position: out owner)) { break; }
                 }
             }
-            return membership;
-        });
+        }
+
+        public int Count { get; }
+        public IEnumerable<string> Keys => this.Select(static pair => pair.Key);
+        public IEnumerable<string> Values => this.Select(static pair => pair.Value);
+        public string this[string key] => TryGetValue(key, out var value) ? value : throw new KeyNotFoundException(key);
+        public bool ContainsKey(string key) => TryGetValue(key, out _);
+
+        public bool TryGetValue(string key, out string value) {
+            if (m_index.TryGetPosition(key, out var slot) && (m_owners[slot] != 0)) {
+                value = m_rows[m_owners[slot] - 1].Id;
+                return true;
+            }
+            value = null!;
+            return false;
+        }
+
+        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() {
+            for (var row = 0; (row < m_owners.Length); row++) {
+                if (m_owners[row] != 0) {
+                    yield return new(m_rows[row].Id, m_rows[m_owners[row] - 1].Id);
+                }
+            }
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
-    private static readonly Dictionary<string, string> EmptySpaces = new(StringComparer.Ordinal);
 
     /// <summary>What one live row's bindings read: its translation, scale and lattice steps.</summary>
     internal readonly record struct LiveReading(FixedVector3 Position, float Scale, bool Finite, Vector3 StepA, Vector3 StepB);
