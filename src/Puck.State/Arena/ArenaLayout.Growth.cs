@@ -122,21 +122,7 @@ public sealed partial class ArenaLayout {
         if ((layout.CellStart != from.CellStart) || (layout.CellCapacity != from.CellCapacity) || (m_extents[row] != from.Extent)) {
             throw new InvalidOperationException(message: $"A placement step for row {row} does not start where the row stands.");
         }
-        if (m_rowOfCellSlot.Length < to.CellSlotCount) {
-            var owners = new int[Math.Max(val1: to.CellSlotCount, val2: (2 * m_rowOfCellSlot.Length))];
-
-            m_rowOfCellSlot.AsSpan(start: 0, length: CellSlotCount).CopyTo(destination: owners);
-            owners.AsSpan(start: CellSlotCount).Fill(value: -1);
-            m_rowOfCellSlot = owners;
-        }
-        if (step.Moves) {
-            m_rowOfCellSlot.AsSpan(start: from.CellStart, length: from.CellCapacity).Fill(value: -1);
-            m_rowOfCellSlot.AsSpan(start: to.CellStart, length: to.CellCapacity).Fill(value: row);
-        } else if (to.CellCapacity > from.CellCapacity) {
-            m_rowOfCellSlot.AsSpan(start: (to.CellStart + from.CellCapacity), length: (to.CellCapacity - from.CellCapacity)).Fill(value: row);
-        } else {
-            m_rowOfCellSlot.AsSpan(start: (to.CellStart + to.CellCapacity), length: (from.CellCapacity - to.CellCapacity)).Fill(value: -1);
-        }
+        UpdateCellRange(row: row, fromStart: from.CellStart, fromCapacity: from.CellCapacity, toStart: to.CellStart, toCapacity: to.CellCapacity);
         layout = layout with { CellStart = to.CellStart, CellCapacity = to.CellCapacity, VectorByteStart = to.VectorByteStart };
         m_extents[row] = to.Extent;
         CellSlotCount = to.CellSlotCount;
@@ -146,13 +132,82 @@ public sealed partial class ArenaLayout {
         IsCompact = false;
     }
 
-    internal void ReserveCellSlots(int totalCellSlots) {
-        if (m_rowOfCellSlot.Length >= totalCellSlots) { return; }
-        var owners = new int[Math.Max(val1: totalCellSlots, val2: (2 * m_rowOfCellSlot.Length))];
+    private static CellRange[] BuildCellRanges(ArenaRowLayout[] rows, out int count) {
+        count = 0;
+        for (var i = 0; (i < rows.Length); i++) {
+            if (rows[i].IsStored && (rows[i].CellCapacity > 0)) { count++; }
+        }
+        if (count == 0) { return []; }
+        var ranges = new CellRange[count];
+        var next = 0;
 
-        m_rowOfCellSlot.AsSpan(start: 0, length: CellSlotCount).CopyTo(destination: owners);
-        owners.AsSpan(start: CellSlotCount).Fill(value: -1);
-        m_rowOfCellSlot = owners;
+        for (var i = 0; (i < rows.Length); i++) {
+            ref readonly var row = ref rows[i];
+
+            if (row.IsStored && (row.CellCapacity > 0)) {
+                ranges[next++] = new CellRange(start: row.CellStart, end: (row.CellStart + row.CellCapacity), row: row.Ordinal);
+            }
+        }
+        Array.Sort(array: ranges, comparison: static (left, right) => left.Start.CompareTo(value: right.Start));
+        return ranges;
+    }
+
+    private void UpdateCellRange(int row, int fromStart, int fromCapacity, int toStart, int toCapacity) {
+        if ((fromCapacity == 0) && (toCapacity == 0)) { return; }
+        if ((fromCapacity > 0) && (toCapacity > 0) && (fromStart == toStart)) {
+            var existing = IndexOfCellRangeStart(start: fromStart);
+
+            m_cellRanges[existing] = new CellRange(start: toStart, end: (toStart + toCapacity), row: row);
+            return;
+        }
+        if (fromCapacity > 0) {
+            var removeAt = IndexOfCellRangeStart(start: fromStart);
+            var tail = ((m_cellRangeCount - 1) - removeAt);
+
+            if (tail > 0) {
+                Array.Copy(sourceArray: m_cellRanges, sourceIndex: (removeAt + 1), destinationArray: m_cellRanges, destinationIndex: removeAt, length: tail);
+            }
+            m_cellRangeCount--;
+        }
+        if (toCapacity > 0) {
+            if (m_cellRangeCount == m_cellRanges.Length) {
+                Array.Resize(array: ref m_cellRanges, newSize: Math.Max(val1: 4, val2: (m_cellRanges.Length * 2)));
+            }
+            var insertAt = m_cellRangeCount;
+
+            if ((insertAt > 0) && (m_cellRanges[(insertAt - 1)].Start > toStart)) {
+                insertAt = InsertionIndexOfCellRange(start: toStart);
+                Array.Copy(sourceArray: m_cellRanges, sourceIndex: insertAt, destinationArray: m_cellRanges, destinationIndex: (insertAt + 1), length: (m_cellRangeCount - insertAt));
+            }
+            m_cellRanges[insertAt] = new CellRange(start: toStart, end: (toStart + toCapacity), row: row);
+            m_cellRangeCount++;
+        }
+    }
+
+    private int IndexOfCellRangeStart(int start) {
+        var lo = 0;
+        var hi = (m_cellRangeCount - 1);
+
+        while (lo <= hi) {
+            var mid = ((int)((((uint)lo) + ((uint)hi)) >> 1));
+            var candidate = m_cellRanges[mid].Start;
+
+            if (candidate == start) { return mid; }
+            if (candidate < start) { lo = (mid + 1); } else { hi = (mid - 1); }
+        }
+        throw new InvalidOperationException(message: $"Missing cell range starting at {start}.");
+    }
+
+    private int InsertionIndexOfCellRange(int start) {
+        var lo = 0;
+        var hi = m_cellRangeCount;
+
+        while (lo < hi) {
+            var mid = ((int)((((uint)lo) + ((uint)hi)) >> 1));
+
+            if (m_cellRanges[mid].Start < start) { lo = (mid + 1); } else { hi = mid; }
+        }
+        return lo;
     }
 
     // What Bytes measures moves with a row's capacity: the cell slots, the row's cell-indexed optional columns, its text
@@ -190,15 +245,11 @@ public sealed partial class ArenaLayout {
             cells = checked(cells + capacity);
             vectors = checked(vectors + (capacity * row.Dimensions));
         }
-        var owners = new int[cells];
-
-        foreach (var row in rows) {
-            if (row.IsStored) { owners.AsSpan(start: row.CellStart, length: row.CellCapacity).Fill(value: row.Ordinal); }
-        }
-        var compact = new ArenaLayout(rows: rows, rowColumns: m_rowColumns, columns: m_columns, columnRows: m_columnRows, rowOfCellSlot: owners,
-            rowOfLaneSlot: m_rowOfLaneSlot, rowOfMaskWord: m_rowOfMaskWord, laneRosterBase: m_laneRosterBase, dependents: m_dependents, codeDependents: m_codeDependents,
-            cellSlotCount: cells, vectorByteCount: vectors, laneSlotCount: LaneSlotCount, laneRosterCount: LaneRosterCount, maskWordCount: MaskWordCount,
-            poolCount: m_poolCount, poolWordCount: m_poolWordCount, spaces: m_spaces, options: Options);
+        var cellRanges = BuildCellRanges(rows: rows, count: out var cellRangeCount);
+        var compact = new ArenaLayout(rows: rows, rowColumns: m_rowColumns, columns: m_columns, columnRows: m_columnRows, cellRanges: cellRanges,
+            cellRangeCount: cellRangeCount, rowOfLaneSlot: m_rowOfLaneSlot, rowOfMaskWord: m_rowOfMaskWord, laneRosterBase: m_laneRosterBase,
+            dependents: m_dependents, codeDependents: m_codeDependents, cellSlotCount: cells, vectorByteCount: vectors, laneSlotCount: LaneSlotCount,
+            laneRosterCount: LaneRosterCount, maskWordCount: MaskWordCount, poolCount: m_poolCount, poolWordCount: m_poolWordCount, spaces: m_spaces, options: Options);
 
         RequireFits(bytes: compact.Bytes, what: "The restored reservations");
         return compact;
@@ -208,11 +259,12 @@ public sealed partial class ArenaLayout {
     /// before the arena that owns this layout applies it.</summary>
     /// <returns>A new layout no arena stores.</returns>
     internal ArenaLayout Detach() {
+        var copiedRanges = (m_cellRangeCount == 0 ? [] : m_cellRanges.AsSpan(start: 0, length: m_cellRangeCount).ToArray());
         var copy = new ArenaLayout(rows: (ArenaRowLayout[])m_rows.Clone(), rowColumns: m_rowColumns, columns: m_columns, columnRows: m_columnRows,
-            rowOfCellSlot: (int[])m_rowOfCellSlot.Clone(), rowOfLaneSlot: m_rowOfLaneSlot, rowOfMaskWord: m_rowOfMaskWord, laneRosterBase: m_laneRosterBase,
-            dependents: m_dependents, codeDependents: m_codeDependents, cellSlotCount: CellSlotCount, vectorByteCount: VectorByteCount,
-            laneSlotCount: LaneSlotCount, laneRosterCount: LaneRosterCount, maskWordCount: MaskWordCount, poolCount: m_poolCount,
-            poolWordCount: m_poolWordCount, spaces: m_spaces, options: Options);
+            cellRanges: copiedRanges, cellRangeCount: m_cellRangeCount, rowOfLaneSlot: m_rowOfLaneSlot, rowOfMaskWord: m_rowOfMaskWord,
+            laneRosterBase: m_laneRosterBase, dependents: m_dependents, codeDependents: m_codeDependents, cellSlotCount: CellSlotCount,
+            vectorByteCount: VectorByteCount, laneSlotCount: LaneSlotCount, laneRosterCount: LaneRosterCount, maskWordCount: MaskWordCount,
+            poolCount: m_poolCount, poolWordCount: m_poolWordCount, spaces: m_spaces, options: Options);
 
         m_extents.CopyTo(array: copy.m_extents, index: 0);
         copy.IsCompact = IsCompact;

@@ -287,4 +287,90 @@ public sealed class ArenaLayoutLawTests {
             );
         }
     }
+    [Fact]
+    public void CellSlotOwnersFollowGrowthMoveShrinkDetachAndCompact() {
+        var section = new StateSection(Rows: [
+            new StateRow(Name: CellName.Parse(candidate: "first"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance),
+            new StateRow(Name: CellName.Parse(candidate: "fixed"), Kind: CellKind.Int, Capacity: 4, Cells: [
+                new StateCell(Key: CellName.Parse(candidate: "f0"), Value: CellValue.Int(value: 0L)),
+            ]),
+            new StateRow(Name: CellName.Parse(candidate: "second"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance),
+        ]);
+        var catalog = StateCatalog.Compile(section: section);
+
+        Assert.True(condition: catalog.TryResolve(handle: out var firstHandle, lane: StateLane.Document, name: "first"));
+        Assert.True(condition: catalog.TryResolve(handle: out var fixedHandle, lane: StateLane.Document, name: "fixed"));
+        Assert.True(condition: catalog.TryResolve(handle: out var secondHandle, lane: StateLane.Document, name: "second"));
+
+        var first = firstHandle.Ordinal;
+        var fixedRow = fixedHandle.Ordinal;
+        var second = secondHandle.Ordinal;
+        var arena = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
+
+        void AssertSlotOwners() {
+            var layout = arena.Layout;
+            var expected = new int[layout.CellSlotCount];
+
+            Array.Fill(array: expected, value: -1);
+            for (var r = 0; (r < layout.RowCount); r++) {
+                var rowLayout = layout[r];
+
+                if (rowLayout.IsStored && (rowLayout.CellCapacity > 0)) {
+                    expected.AsSpan(start: rowLayout.CellStart, length: rowLayout.CellCapacity).Fill(value: r);
+                }
+            }
+            for (var slot = 0; (slot < layout.CellSlotCount); slot++) {
+                Assert.Equal(expected: expected[slot], actual: layout.RowOf(column: ArenaColumn.Number, index: slot));
+            }
+            Assert.Equal(expected: -1, actual: layout.RowOf(column: ArenaColumn.Number, index: -1));
+            Assert.Equal(expected: -1, actual: layout.RowOf(column: ArenaColumn.Number, index: layout.CellSlotCount));
+        }
+        void Mint(int row, int count, string prefix) {
+            for (var i = 0; (i < count); i++) {
+                var key = arena.Keys.Intern(name: CellName.Parse(candidate: $"{prefix}{i}"));
+
+                Assert.True(condition: arena.TryWriteOrMint(rowOrdinal: row, key: key, value: CellValue.Int(value: i), evicted: out _, reason: out var reason), userMessage: reason);
+            }
+        }
+
+        AssertSlotOwners();
+        Assert.Equal(expected: fixedRow, actual: arena.Layout.RowOf(column: ArenaColumn.Number, index: arena.Layout[fixedRow].CellStart));
+
+        // Grow first from 0 -> 3 (moves to end).
+        Mint(row: first, count: 3, prefix: "a");
+        AssertSlotOwners();
+
+        // Grow second from 0 -> 2, then grow first past second (leaving a gap that returns -1).
+        Mint(row: second, count: 2, prefix: "b");
+        Mint(row: first, count: 10, prefix: "c");
+        AssertSlotOwners();
+
+        // Scope + rewind restores prior layout and cell ranges; snapshot restore builds compact ranges.
+        var mark = arena.BeginScope();
+
+        Mint(row: second, count: 8, prefix: "d");
+        AssertSlotOwners();
+        arena.Rewind(mark: mark);
+        AssertSlotOwners();
+
+        // Shrink first within a scope, then regrow in place within its extent.
+        Assert.True(condition: arena.TryReserveCells(rowOrdinal: first, required: 4, reason: out _));
+        AssertSlotOwners();
+        Assert.True(condition: arena.TryReserveCells(rowOrdinal: first, required: 8, reason: out _));
+        AssertSlotOwners();
+
+        var snapshot = arena.CaptureSnapshot();
+        var fresh = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
+
+        fresh.RestoreSnapshot(snapshot: snapshot);
+        for (var r = 0; (r < fresh.Layout.RowCount); r++) {
+            var rl = fresh.Layout[r];
+
+            if (rl.IsStored && (rl.CellCapacity > 0)) {
+                for (var s = rl.CellStart; (s < (rl.CellStart + rl.CellCapacity)); s++) {
+                    Assert.Equal(expected: r, actual: fresh.Layout.RowOf(column: ArenaColumn.Number, index: s));
+                }
+            }
+        }
+    }
 }

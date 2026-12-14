@@ -179,7 +179,6 @@ public sealed class ArenaFenceLawTests {
         "ExchangeFence(ArenaFence)", "TakeFenceFault()", "FenceAdmits(ArenaFence,Int32)",
         // Frees the arena's native storage whole; it reads no row.
         "Dispose()",
-        "ReserveProjectionSlots(Int32)",
         // Its reads go through the arena's own members.
         "RestrictReads(Func`2)",
         // Declarations, never what a row holds.

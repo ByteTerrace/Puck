@@ -116,9 +116,15 @@ public sealed partial class ArenaLayout {
     private readonly Dictionary<int, int[]> m_codeDependents;
     private readonly Dictionary<int, int[]> m_dependents;
     private readonly ReadOnlyCollection<ArenaColumnRange> m_readOnlyColumns;
-    // The row owning each cell slot, -1 for a slot no row's live range [CellStart, CellStart + CellCapacity) covers.
-    // At least CellSlotCount long; a placement change grows it by doubling.
-    private int[] m_rowOfCellSlot;
+    private readonly struct CellRange(int start, int end, int row) {
+        public readonly int Start = start;
+        public readonly int End = end;
+        public readonly int Row = row;
+    }
+
+    // The sorted [Start, End) cell-slot interval of each stored row with positive capacity, disjoint by construction.
+    private CellRange[] m_cellRanges;
+    private int m_cellRangeCount;
     private readonly int[] m_rowOfLaneSlot;
     private readonly int[] m_rowOfMaskWord;
     private readonly ArenaRowLayout[] m_rows;
@@ -140,7 +146,8 @@ public sealed partial class ArenaLayout {
         ulong[] rowColumns,
         ArenaColumnRange[] columns,
         int[] columnRows,
-        int[] rowOfCellSlot,
+        CellRange[] cellRanges,
+        int cellRangeCount,
         int[] rowOfLaneSlot,
         int[] rowOfMaskWord,
         int[] laneRosterBase,
@@ -163,7 +170,8 @@ public sealed partial class ArenaLayout {
         m_dependents = dependents;
         m_laneRosterBase = laneRosterBase;
         m_readOnlyColumns = Array.AsReadOnly(array: columns);
-        m_rowOfCellSlot = rowOfCellSlot;
+        m_cellRanges = cellRanges;
+        m_cellRangeCount = cellRangeCount;
         m_rowOfLaneSlot = rowOfLaneSlot;
         m_rowOfMaskWord = rowOfMaskWord;
         m_rows = rows;
@@ -752,7 +760,6 @@ public sealed partial class ArenaLayout {
             }
         }
 
-        var rowOfCellSlot = new int[cellSlots];
         var rowOfLaneSlot = new int[laneSlots];
         var rowOfMaskWord = new int[maskWords];
         var dependents = new Dictionary<int, int[]>();
@@ -762,16 +769,6 @@ public sealed partial class ArenaLayout {
 
         for (var ordinal = 0; (ordinal < layouts.Length); ordinal++) {
             var layout = layouts[ordinal];
-
-            if (
-                layout.IsStored &&
-                (layout.CellCapacity > 0)
-            ) {
-                rowOfCellSlot.AsSpan(
-                    length: layout.CellCapacity,
-                    start: layout.CellStart
-                ).Fill(value: ordinal);
-            }
 
             if (layout.LaneSlotStart >= 0) {
                 rowOfLaneSlot.AsSpan(
@@ -817,7 +814,11 @@ public sealed partial class ArenaLayout {
             codeDependents[codes] = [.. boards];
         }
 
+        var cellRanges = BuildCellRanges(rows: layouts, count: out var cellRangeCount);
+
         return new ArenaLayout(
+            cellRangeCount: cellRangeCount,
+            cellRanges: cellRanges,
             cellSlotCount: cellSlots,
             codeDependents: codeDependents,
             columnRows: [.. columnRows],
@@ -830,7 +831,6 @@ public sealed partial class ArenaLayout {
             options: built,
             poolCount: poolCount,
             poolWordCount: checked((int)poolWords),
-            rowOfCellSlot: rowOfCellSlot,
             rowOfLaneSlot: rowOfLaneSlot,
             rowOfMaskWord: rowOfMaskWord,
             rows: layouts,
@@ -895,12 +895,30 @@ public sealed partial class ArenaLayout {
     /// <param name="index">The position within that column's index space.</param>
     /// <returns>The owning row's catalog ordinal, or <c>-1</c>.</returns>
     public int RowOf(ArenaColumn column, int index) => (ArenaColumns.Space(column: column) switch {
-        ArenaIndexSpace.Cell => m_rowOfCellSlot[index],
+        ArenaIndexSpace.Cell => RowOfCellSlot(index: index),
         ArenaIndexSpace.Row => index,
         ArenaIndexSpace.MaskWord => m_rowOfMaskWord[index],
         ArenaIndexSpace.LaneSlot => m_rowOfLaneSlot[index],
         _ => -1,
     });
+    private int RowOfCellSlot(int index) {
+        var lo = 0;
+        var hi = (m_cellRangeCount - 1);
+
+        while (lo <= hi) {
+            var mid = ((int)((((uint)lo) + ((uint)hi)) >> 1));
+            ref readonly var range = ref m_cellRanges[mid];
+
+            if (index < range.Start) {
+                hi = (mid - 1);
+            } else if (index >= range.End) {
+                lo = (mid + 1);
+            } else {
+                return range.Row;
+            }
+        }
+        return -1;
+    }
     /// <summary>Returns how many positions one column addresses.</summary>
     /// <param name="column">The column to size.</param>
     /// <returns>The column's position count.</returns>
