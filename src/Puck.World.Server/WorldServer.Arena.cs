@@ -296,11 +296,11 @@ public sealed partial class WorldServer {
         return true;
     }
     [Replaces(root: typeof(StateArena))]
-    internal void AdoptPreparedArena(StateArena arena, WorldDefinition definition, WorldArenaContinuity continuity) {
+    internal void AdoptPreparedArena(StateArena arena, WorldDefinition definition, WorldArenaContinuity continuity, bool oweWholeCells = true) {
         ContinueArena(arena: arena, continuity: continuity, previous: m_arena);
         AssignArena(arena: arena);
         AdoptSearch(arena: arena);
-        AdoptLayout(definition: definition);
+        AdoptLayout(definition: definition, oweWholeCells: oweWholeCells);
         m_ruleHost.InvalidateArenaScheduling();
     }
 
@@ -770,7 +770,7 @@ public sealed partial class WorldServer {
     }
 
     [Replaces(root: typeof(StateArena))]
-    public WorldDefinition RecompileRules(WorldDefinition definition, WorldArenaContinuity continuity, WorldRuleCompilation? compilation = null, StateArena? arena = null) {
+    public WorldDefinition RecompileRules(WorldDefinition definition, WorldArenaContinuity continuity, WorldRuleCompilation? compilation = null, StateArena? arena = null, bool oweWholeCells = true) {
         if (arena is null) {
             definition = SettleInstalledRows(definition: definition);
         }
@@ -793,7 +793,7 @@ public sealed partial class WorldServer {
         if (arena is null) {
             SyncArena(continuity: continuity, definition: definition);
         } else {
-            AdoptPreparedArena(arena: arena, continuity: continuity, definition: definition);
+            AdoptPreparedArena(arena: arena, continuity: continuity, definition: definition, oweWholeCells: oweWholeCells);
         }
         m_ruleHost.ConfigureUndo(plans: compilation!.Groups.Where(predicate: group => (group.Undo is not null)).Select(selector: group => group.Undo!).ToArray());
         m_ruleHost.PruneLatches();

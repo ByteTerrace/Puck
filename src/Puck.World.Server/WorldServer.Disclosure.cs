@@ -234,7 +234,7 @@ public sealed class WorldDeliveryRows {
             }
             if (m_cells.Length == 0) {
                 if (wanted >= 4096) {
-                    m_cells = new DocumentCellDelta[wanted];
+                    m_cells = new DocumentCellDelta[checked(wanted + (wanted >> 3))];
                 } else {
                     ArrayCapacity.EnsureLength(array: ref m_cells, required: wanted);
                 }
@@ -243,7 +243,7 @@ public sealed class WorldDeliveryRows {
         }
         if (m_cells.Length < required) {
             if (wanted >= 4096) {
-                Array.Resize(array: ref m_cells, newSize: wanted);
+                Array.Resize(array: ref m_cells, newSize: checked(wanted + (wanted >> 3)));
             } else {
                 ArrayCapacity.EnsureLength(array: ref m_cells, required: wanted);
             }
