@@ -56,9 +56,11 @@ public static class RuleDataflow {
                     CompiledCellRef.CollectFacts(reference: addressed.KeyFrom, into: into);
                 }
             }
-            foreach (var arm in effect.Arms) {
+            var arms = effect.Arms;
+
+            for (var armIndex = 0; (armIndex < arms.Count); armIndex++) {
                 CollectEffectFacts(
-                    effects: arm,
+                    effects: arms[armIndex],
                     into: into,
                     includeSources: includeSources,
                     queued: queued
@@ -87,7 +89,7 @@ public static class RuleDataflow {
                 CollectExpressionSchedulingFacts(into: facts, tokens: locals[ordinal].Expression);
             }
         }
-        rule.CollectReads(into: reads);
+        rule.CollectFiringReads(into: reads);
         rule.CollectWrites(into: reads);
         CollectEffectFacts(effects: rule.Effects, includeSources: true, into: facts, queued: false);
 
@@ -135,8 +137,10 @@ public static class RuleDataflow {
 
                 continue;
             }
-            foreach (var arm in effect.Arms) {
-                CollectQueuedFacts(effects: arm, into: into);
+            var arms = effect.Arms;
+
+            for (var armIndex = 0; (armIndex < arms.Count); armIndex++) {
+                CollectQueuedFacts(effects: arms[armIndex], into: into);
             }
         }
     }
@@ -178,6 +182,20 @@ public static class RuleDataflow {
         ArgumentNullException.ThrowIfNull(argument: into);
 
         if (tokens is not { Length: > 0 }) { return; }
+        var hasNested = false;
+
+        foreach (var token in tokens) {
+            if ((token.Fold is not null) || ((token.Operation != ExpressionOp.LetRead) && (token.Call is not null))) {
+                hasNested = true;
+                break;
+            }
+        }
+        if (!hasNested) {
+            foreach (var token in tokens) {
+                CollectOperand(into: into, operand: token.Operand);
+            }
+            return;
+        }
         // An operand can start an independent walk. Lend the set to just this
         // walk and its nested bodies, returning it empty even after a refusal.
         var visited = BodyScratch ?? [];

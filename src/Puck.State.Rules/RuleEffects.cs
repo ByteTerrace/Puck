@@ -42,9 +42,13 @@ public static class RuleEffects {
             CompiledCellRef.CollectReference(into: into, reference: addressed.KeyFrom);
             addressed.RowFrom?.CollectIndexReads(into: into);
         }
-        foreach (var arm in effect.Arms) {
-            foreach (var nested in arm) {
-                CollectResolved(effect: nested, into: into);
+        var arms = effect.Arms;
+
+        for (var armIndex = 0; (armIndex < arms.Count); armIndex++) {
+            var arm = arms[armIndex];
+
+            for (var nestedIndex = 0; (nestedIndex < arm.Length); nestedIndex++) {
+                CollectResolved(effect: arm[nestedIndex], into: into);
             }
         }
     }
@@ -70,9 +74,13 @@ public static class RuleEffects {
 
             return;
         }
-        foreach (var arm in effect.Arms) {
-            foreach (var nested in arm) {
-                CollectWritesWhere(effect: nested, into: into, matches: matches);
+        var arms = effect.Arms;
+
+        for (var armIndex = 0; (armIndex < arms.Count); armIndex++) {
+            var arm = arms[armIndex];
+
+            for (var nestedIndex = 0; (nestedIndex < arm.Length); nestedIndex++) {
+                CollectWritesWhere(effect: arm[nestedIndex], into: into, matches: matches);
             }
         }
     }
@@ -89,8 +97,10 @@ public static class RuleEffects {
             if (effect is RewindGroupEffect rewind) {
                 yield return rewind;
             }
-            foreach (var arm in effect.Arms) {
-                foreach (var nested in Rewinds(effects: arm)) {
+            var arms = effect.Arms;
+
+            for (var armIndex = 0; (armIndex < arms.Count); armIndex++) {
+                foreach (var nested in Rewinds(effects: arms[armIndex])) {
                     yield return nested;
                 }
             }

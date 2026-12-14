@@ -76,6 +76,16 @@ public sealed record CompiledWorldFactsRule : CompiledRule {
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
         base.CollectReads(into: into);
+        CollectExtensionReads(into: into);
+    }
+
+    /// <inheritdoc/>
+    public override void CollectFiringReads(List<CellAccess> into) {
+        base.CollectFiringReads(into: into);
+        CollectExtensionReads(into: into);
+    }
+
+    private void CollectExtensionReads(List<CellAccess> into) {
         if (Interaction is { } interaction) {
             if (interaction.LeftPool is { } left) {
                 into.Add(item: new CellAccess(RowOrdinal: left.DomainRowOrdinal, Key: default));

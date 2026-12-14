@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.State.Rules;
@@ -35,7 +36,7 @@ namespace Puck.State.Rules;
 /// <para>Order: a mark lands where the walk has not yet reached (this tick) or has passed (next tick), which is exactly
 /// where an in-place version check would first see the move.</para>
 /// </remarks>
-internal sealed class RuleDueList {
+internal sealed class RuleDueList : IDisposable {
     /// <summary>How a rule is visited when it is due.</summary>
     public enum Visit : byte {
         /// <summary>Every tick, in full.</summary>
@@ -256,29 +257,31 @@ internal sealed class RuleDueList {
     // than something a judgement or a settled firing reads.
     private readonly record struct Reader(int Rule, bool Set);
 
-    // Readers by how they reach a row: every cell (any move of the row), the cell under $each (the binding the moved
-    // key names), a literal cell (that cell's moves), and every reader of the row for a move that names it whole.
-    private readonly Dictionary<int, Reader[]> m_anyRowReaders;
-    private readonly Dictionary<int, int[]> m_eachRowReaders;
-    private readonly Dictionary<(int Row, int Key), Reader[]> m_cellReaders;
-    private readonly Dictionary<int, Reader[]> m_wholeRowReaders;
+    private readonly NativeStorage m_storage = new();
+    private readonly FrozenEdges<int, Reader> m_anyRowReaders;
+    private readonly FrozenEdges<int, int> m_eachRowReaders;
+    private readonly FrozenEdges<(int Row, int Key), Reader> m_cellReaders;
+    private readonly FrozenEdges<int, Reader> m_wholeRowReaders;
     // The keyed sweeps that read a row as the family member one binding's key selects, with that member's index.
-    private readonly Dictionary<int, (int Rule, int Member)[]> m_memberRowReaders;
+    private readonly FrozenEdges<int, (int Rule, int Member)> m_memberRowReaders;
     // The family sweeps that read the cell under $each of the member $member selects: a move of cell k of member m's row
     // reaches member m's binding keyed k, and a move of the row whole member m's bindings.
-    private readonly Dictionary<int, (int Rule, int Member)[]> m_memberEachRowReaders;
+    private readonly FrozenEdges<int, (int Rule, int Member)> m_memberEachRowReaders;
     // The family sweeps that read a row's cell under $member: a move of the cell whose key spells index m reaches
     // member m's bindings.
-    private readonly Dictionary<int, int[]> m_memberKeyRowReaders;
+    private readonly FrozenEdges<int, int> m_memberKeyRowReaders;
     // Readers by the scope they read a host source for: one scope the host names (that scope's moves), the body bound
     // to $each (the binding the moved body is), and the source as a whole (any move of it).
-    private readonly Dictionary<(int Source, int Body), Reader[]> m_scopedFactReaders;
+    private readonly FrozenEdges<(int Source, int Body), Reader> m_scopedFactReaders;
     // Every reader of one scope of a source, whatever scope it names: a move the host reports for the source as a
     // whole (FactRead.Whole) reaches each of them, as it reaches the source's $each and whole readers.
-    private readonly Dictionary<int, Reader[]> m_scopedFactReadersBySource;
-    private readonly Dictionary<int, int[]> m_eachFactReaders;
-    private readonly Dictionary<int, Reader[]> m_wholeFactReaders;
+    private readonly FrozenEdges<int, Reader> m_scopedFactReadersBySource;
+    private readonly FrozenEdges<int, int> m_eachFactReaders;
+    private readonly FrozenEdges<int, Reader> m_wholeFactReaders;
     private readonly List<ArenaCellMove> m_moves = [];
+
+    /// <summary>Releases native CSR index storage held by the due list.</summary>
+    public void Dispose() => m_storage.Dispose();
 
     private StateArena? m_arena;
     // The list's place in the arena's cell moves: every cell that moved before it has been pushed onto the list.
@@ -330,9 +333,6 @@ internal sealed class RuleDueList {
                 if (kind == Visit.Always) {
                     continue;
                 }
-                if (kind is (Visit.RowSweep or Visit.BodySweep or Visit.FamilySweep)) {
-                    m_bindingWakes[rule] = [];
-                }
                 if (kind == Visit.RowSweep) {
                     m_snapshots[rule] = index.Snapshot(row: rules[rule].ForEachOrdinal);
                 }
@@ -344,17 +344,17 @@ internal sealed class RuleDueList {
                 Follow(firing: m_followedFirings[rule], index: index, kind: kind, rule: rule, schedule: schedule);
             }
 
-            m_anyRowReaders = Freeze(edges: index.AnyRow, seen: ref index.ReaderSeen);
-            m_eachRowReaders = Freeze(edges: index.EachRow, seen: ref index.IntSeen);
-            m_cellReaders = Freeze(edges: index.Cell, seen: ref index.ReaderSeen);
-            m_wholeRowReaders = Freeze(edges: index.WholeRow, seen: ref index.ReaderSeen);
-            m_scopedFactReaders = Freeze(edges: index.ScopedFact, seen: ref index.ReaderSeen);
-            m_scopedFactReadersBySource = Freeze(edges: index.ScopedFactBySource, seen: ref index.ReaderSeen);
-            m_eachFactReaders = Freeze(edges: index.EachFact, seen: ref index.IntSeen);
-            m_wholeFactReaders = Freeze(edges: index.WholeFact, seen: ref index.ReaderSeen);
-            m_memberRowReaders = Freeze(edges: index.MemberRow, seen: ref index.MemberSeen);
-            m_memberEachRowReaders = Freeze(edges: index.MemberEachRow, seen: ref index.MemberSeen);
-            m_memberKeyRowReaders = Freeze(edges: index.MemberKeyRow, seen: ref index.IntSeen);
+            m_anyRowReaders = Freeze(edges: index.AnyRow, seen: ref index.ReaderSeen, storage: m_storage);
+            m_eachRowReaders = Freeze(edges: index.EachRow, seen: ref index.IntSeen, storage: m_storage);
+            m_cellReaders = Freeze(edges: index.Cell, seen: ref index.ReaderSeen, storage: m_storage);
+            m_wholeRowReaders = Freeze(edges: index.WholeRow, seen: ref index.ReaderSeen, storage: m_storage);
+            m_scopedFactReaders = Freeze(edges: index.ScopedFact, seen: ref index.ReaderSeen, storage: m_storage);
+            m_scopedFactReadersBySource = Freeze(edges: index.ScopedFactBySource, seen: ref index.ReaderSeen, storage: m_storage);
+            m_eachFactReaders = Freeze(edges: index.EachFact, seen: ref index.IntSeen, storage: m_storage);
+            m_wholeFactReaders = Freeze(edges: index.WholeFact, seen: ref index.ReaderSeen, storage: m_storage);
+            m_memberRowReaders = Freeze(edges: index.MemberRow, seen: ref index.MemberSeen, storage: m_storage);
+            m_memberEachRowReaders = Freeze(edges: index.MemberEachRow, seen: ref index.MemberSeen, storage: m_storage);
+            m_memberKeyRowReaders = Freeze(edges: index.MemberKeyRow, seen: ref index.IntSeen, storage: m_storage);
         } finally {
             index.Reset();
             ThreadIndex = index;
@@ -364,20 +364,36 @@ internal sealed class RuleDueList {
 
     [ThreadStatic] private static Index? ThreadIndex;
 
-    // The dependency index as it is gathered into reusable flat edge lists per thread, then sorted and deduplicated
-    // in place per key into exact-sized frozen arrays.
+    // The dependency index as it is gathered into reusable flat native edge buffers per thread, then sorted and
+    // deduplicated into compact native CSR runs per key.
     private sealed class Index {
-        public readonly List<(int Key, Reader Reader)> AnyRow = [];
-        public readonly List<(int Key, int Reader)> EachRow = [];
-        public readonly List<((int Row, int Key) Key, Reader Reader)> Cell = [];
-        public readonly List<(int Key, Reader Reader)> WholeRow = [];
-        public readonly List<(int Key, (int Rule, int Member) Reader)> MemberRow = [];
-        public readonly List<(int Key, (int Rule, int Member) Reader)> MemberEachRow = [];
-        public readonly List<(int Key, int Reader)> MemberKeyRow = [];
-        public readonly List<((int Source, int Body) Key, Reader Reader)> ScopedFact = [];
-        public readonly List<(int Key, Reader Reader)> ScopedFactBySource = [];
-        public readonly List<(int Key, int Reader)> EachFact = [];
-        public readonly List<(int Key, Reader Reader)> WholeFact = [];
+        private readonly NativeStorage m_storage;
+        public readonly OwnedBuffer<(int Key, Reader Reader)> AnyRow;
+        public readonly OwnedBuffer<(int Key, int Reader)> EachRow;
+        public readonly OwnedBuffer<((int Row, int Key) Key, Reader Reader)> Cell;
+        public readonly OwnedBuffer<(int Key, Reader Reader)> WholeRow;
+        public readonly OwnedBuffer<(int Key, (int Rule, int Member) Reader)> MemberRow;
+        public readonly OwnedBuffer<(int Key, (int Rule, int Member) Reader)> MemberEachRow;
+        public readonly OwnedBuffer<(int Key, int Reader)> MemberKeyRow;
+        public readonly OwnedBuffer<((int Source, int Body) Key, Reader Reader)> ScopedFact;
+        public readonly OwnedBuffer<(int Key, Reader Reader)> ScopedFactBySource;
+        public readonly OwnedBuffer<(int Key, int Reader)> EachFact;
+        public readonly OwnedBuffer<(int Key, Reader Reader)> WholeFact;
+
+        public Index() {
+            m_storage = new NativeStorage();
+            AnyRow = m_storage.Buffer<(int Key, Reader Reader)>(length: 0);
+            EachRow = m_storage.Buffer<(int Key, int Reader)>(length: 0);
+            Cell = m_storage.Buffer<((int Row, int Key) Key, Reader Reader)>(length: 0);
+            WholeRow = m_storage.Buffer<(int Key, Reader Reader)>(length: 0);
+            MemberRow = m_storage.Buffer<(int Key, (int Rule, int Member) Reader)>(length: 0);
+            MemberEachRow = m_storage.Buffer<(int Key, (int Rule, int Member) Reader)>(length: 0);
+            MemberKeyRow = m_storage.Buffer<(int Key, int Reader)>(length: 0);
+            ScopedFact = m_storage.Buffer<((int Source, int Body) Key, Reader Reader)>(length: 0);
+            ScopedFactBySource = m_storage.Buffer<(int Key, Reader Reader)>(length: 0);
+            EachFact = m_storage.Buffer<(int Key, int Reader)>(length: 0);
+            WholeFact = m_storage.Buffer<(int Key, Reader Reader)>(length: 0);
+        }
 
         public HashSet<Reader>? ReaderSeen;
         public HashSet<int>? IntSeen;
@@ -409,7 +425,9 @@ internal sealed class RuleDueList {
             m_familySnapshots.Clear();
         }
 
-        public static void Add<TKey, TReader>(List<(TKey Key, TReader Reader)> edges, TKey key, TReader reader) =>
+        public static void Add<TKey, TReader>(OwnedBuffer<(TKey Key, TReader Reader)> edges, TKey key, TReader reader)
+            where TKey : unmanaged
+            where TReader : unmanaged =>
             edges.Add(item: (key, reader));
     }
 
@@ -634,14 +652,14 @@ internal sealed class RuleDueList {
     /// <param name="binding">The binding, as the sweep's due bits name it: a body's index, or a snapshot position.</param>
     /// <param name="wake">The binding's deadline.</param>
     public void RecordBindingWake(int index, int binding, ulong wake) {
-        if (m_bindingWakes[index] is not { } wakes) {
+        if (m_kinds[index] is not (Visit.RowSweep or Visit.BodySweep or Visit.FamilySweep)) {
             return;
         }
         if (wake == ulong.MaxValue) {
-            wakes.Remove(key: binding);
-        } else {
-            wakes[binding] = wake;
+            m_bindingWakes[index]?.Remove(key: binding);
+            return;
         }
+        (m_bindingWakes[index] ??= [])[binding] = wake;
     }
     /// <summary>Marks what each deadline that has come due opens, so it is judged against the tick that may now open
     /// it: the bindings of a keyed sweep whose own deadline it is, while the positions they were recorded at still name
@@ -734,9 +752,10 @@ internal sealed class RuleDueList {
             m_arena = arena;
             m_movesRead = -1L;
             // Every row a schedule names is one the list follows; the read below takes every row as moved.
-            foreach (var row in m_wholeRowReaders.Keys.Concat(m_memberRowReaders.Keys).Concat(m_memberEachRowReaders.Keys).Concat(m_memberKeyRowReaders.Keys)) {
-                arena.WatchCellMoves(rowOrdinal: row);
-            }
+            WatchRows(arena: arena, keys: m_wholeRowReaders.Keys);
+            WatchRows(arena: arena, keys: m_memberRowReaders.Keys);
+            WatchRows(arena: arena, keys: m_memberEachRowReaders.Keys);
+            WatchRows(arena: arena, keys: m_memberKeyRowReaders.Keys);
             // Another arena counts its structure versions from its own start, so no snapshot stands against it.
             Array.Fill(array: m_sweptStructure, value: ulong.MaxValue);
             foreach (var snapshot in m_snapshots) {
@@ -755,12 +774,17 @@ internal sealed class RuleDueList {
             MarkAll();
         } else {
             foreach (var move in m_moves) {
-                if (m_memberRowReaders.TryGetValue(key: move.Row, value: out var members)) {
+                var members = m_memberRowReaders.Get(key: move.Row);
+
+                if (!members.IsEmpty) {
                     foreach (var (reader, member) in members) {
                         MarkMember(index: reader, member: member);
                     }
                 }
-                if (m_memberEachRowReaders.TryGetValue(key: move.Row, value: out var cells)) {
+
+                var cells = m_memberEachRowReaders.Get(key: move.Row);
+
+                if (!cells.IsEmpty) {
                     foreach (var (reader, member) in cells) {
                         if (move.NamesCell) {
                             MarkMemberKey(index: reader, key: move.Key, member: member);
@@ -773,11 +797,14 @@ internal sealed class RuleDueList {
                 // every such move as a move of its set, since a member joining or leaving adds or drops one of its
                 // bindings, and a reader of the row's cells takes it whole.
                 if (!move.NamesCell) {
-                    MarkReaders(index: m_wholeRowReaders, key: move.Row, row: move.Row);
+                    MarkReaders(index: in m_wholeRowReaders, key: move.Row, row: move.Row);
 
                     continue;
                 }
-                if (m_memberKeyRowReaders.TryGetValue(key: move.Row, value: out var keyReaders)) {
+
+                var keyReaders = m_memberKeyRowReaders.Get(key: move.Row);
+
+                if (!keyReaders.IsEmpty) {
                     var member = (m_host.Arena.Keys.TryKeyInteger(integer: out var spelled, key: move.Key) ? spelled : -1L);
 
                     foreach (var reader in keyReaders) {
@@ -786,9 +813,12 @@ internal sealed class RuleDueList {
                         }
                     }
                 }
-                MarkReaders(index: m_anyRowReaders, key: move.Row, row: move.Row);
-                MarkReaders(index: m_cellReaders, key: (move.Row, move.Key.Ordinal), row: move.Row);
-                if (m_eachRowReaders.TryGetValue(key: move.Row, value: out var readers)) {
+                MarkReaders(index: in m_anyRowReaders, key: move.Row, row: move.Row);
+                MarkReaders(index: in m_cellReaders, key: (move.Row, move.Key.Ordinal), row: move.Row);
+
+                var readers = m_eachRowReaders.Get(key: move.Row);
+
+                if (!readers.IsEmpty) {
                     foreach (var reader in readers) {
                         MarkKey(index: reader, key: move.Key);
                     }
@@ -799,6 +829,15 @@ internal sealed class RuleDueList {
         m_evaluator.DrainFactMoves();
     }
 
+    private static void WatchRows(StateArena arena, Dictionary<int, (int Start, int Length)>.KeyCollection? keys) {
+        if (keys is null) {
+            return;
+        }
+        foreach (var row in keys) {
+            arena.WatchCellMoves(rowOrdinal: row);
+        }
+    }
+
     internal void ApplyFactMoves(bool all, List<FactRead> moves) {
         if (all) {
             MarkAll();
@@ -807,14 +846,17 @@ internal sealed class RuleDueList {
         }
         foreach (var moved in moves) {
             // A reader of the source as a whole takes every move of it, whichever scope the move names.
-            MarkReaders(cause: RuleFullCause.Whole, index: m_wholeFactReaders, key: moved.Source);
+            MarkReaders(cause: RuleFullCause.Whole, index: in m_wholeFactReaders, key: moved.Source);
             if (moved.Body >= 0) {
-                MarkReaders(cause: RuleFullCause.Fact, index: m_scopedFactReaders, key: (moved.Source, moved.Body));
+                MarkReaders(cause: RuleFullCause.Fact, index: in m_scopedFactReaders, key: (moved.Source, moved.Body));
             }
             if (moved.Body == FactRead.Whole) {
-                MarkReaders(cause: RuleFullCause.Fact, index: m_scopedFactReadersBySource, key: moved.Source);
+                MarkReaders(cause: RuleFullCause.Fact, index: in m_scopedFactReadersBySource, key: moved.Source);
             }
-            if (m_eachFactReaders.TryGetValue(key: moved.Source, value: out var each)) {
+
+            var each = m_eachFactReaders.Get(key: moved.Source);
+
+            if (!each.IsEmpty) {
                 // A source that names its moves by key reaches the keyed sweep's binding under that key; any other
                 // rule reading it for $each is judged whole.
                 if ((moved.Body >= 0) && m_host.TryFactKey(body: moved.Body, key: out var movedKey, source: moved.Source)) {
@@ -1004,79 +1046,107 @@ internal sealed class RuleDueList {
 
         return (((rule.ForEachOrdinal >= 0) && (rule.Iteration is null)) ? Visit.RowSweep : Visit.Whole);
     }
-    private static class EmptyMap<TKey, TReader> where TKey : notnull {
-        public static readonly Dictionary<TKey, TReader[]> Instance = [];
+    private readonly struct FrozenEdges<TKey, TReader>(
+        OwnedBuffer<TReader>? values,
+        Dictionary<TKey, (int Start, int Length)>? ranges
+    ) where TKey : notnull where TReader : unmanaged {
+        public Dictionary<TKey, (int Start, int Length)>.KeyCollection? Keys => ranges?.Keys;
+
+        public ReadOnlySpan<TReader> Get(TKey key) =>
+            (((ranges is not null) && (values is not null) && ranges.TryGetValue(key: key, value: out var range))
+                ? values.AsSpan(start: range.Start, length: range.Length)
+                : []);
     }
 
-    private static Dictionary<TKey, TReader[]> Freeze<TKey, TReader>(List<(TKey Key, TReader Reader)> edges, ref HashSet<TReader>? seen)
-        where TKey : notnull, IComparable<TKey>
-        where TReader : IEquatable<TReader> {
-        if (edges.Count == 0) {
-            return EmptyMap<TKey, TReader>.Instance;
+    private static FrozenEdges<TKey, TReader> Freeze<TKey, TReader>(
+        NativeStorage storage,
+        OwnedBuffer<(TKey Key, TReader Reader)> edges,
+        ref HashSet<TReader>? seen
+    )
+        where TKey : unmanaged, IComparable<TKey>, IEquatable<TKey>
+        where TReader : unmanaged, IEquatable<TReader> {
+        var count = edges.Length;
+
+        if (count == 0) {
+            return default;
         }
-        if (edges.Count == 1) {
-            return new Dictionary<TKey, TReader[]>(capacity: 1) {
-                [edges[0].Key] = [edges[0].Reader],
-            };
+        if (count == 1) {
+            var entry = edges[0];
+            var single = storage.Buffer<TReader>(length: 1, capacity: 1);
+
+            single[0] = entry.Reader;
+            return new FrozenEdges<TKey, TReader>(
+                ranges: new Dictionary<TKey, (int Start, int Length)>(capacity: 1) {
+                    [entry.Key] = (0, 1),
+                },
+                values: single
+            );
         }
-        edges.Sort(comparison: static (left, right) => left.Key.CompareTo(other: right.Key));
+
+        var span = edges.GetSpan();
+
+        span.Sort(comparison: static (left, right) => left.Key.CompareTo(other: right.Key));
 
         var distinctKeys = 1;
-        var comparer = EqualityComparer<TKey>.Default;
 
-        for (var position = 1; (position < edges.Count); position++) {
-            if (!comparer.Equals(x: edges[(position - 1)].Key, y: edges[position].Key)) {
+        for (var position = 1; (position < count); position++) {
+            if (!span[(position - 1)].Key.Equals(other: span[position].Key)) {
                 distinctKeys++;
             }
         }
 
-        var frozen = new Dictionary<TKey, TReader[]>(capacity: distinctKeys);
+        var ranges = new Dictionary<TKey, (int Start, int Length)>(capacity: distinctKeys);
+        var values = storage.Buffer<TReader>(length: 0, capacity: count);
         var start = 0;
 
-        while (start < edges.Count) {
-            var key = edges[start].Key;
+        while (start < count) {
+            var key = span[start].Key;
             var end = (start + 1);
 
-            while ((end < edges.Count) && comparer.Equals(x: edges[end].Key, y: key)) {
+            while ((end < count) && span[end].Key.Equals(other: key)) {
                 end++;
             }
 
             var run = (end - start);
+            var offset = values.Length;
 
             if (run == 1) {
-                frozen[key] = [edges[start].Reader];
+                values.Add(item: span[start].Reader);
+                ranges[key] = (offset, 1);
             } else if (run == 2) {
-                var first = edges[start].Reader;
-                var second = edges[(start + 1)].Reader;
+                var first = span[start].Reader;
+                var second = span[(start + 1)].Reader;
 
-                frozen[key] = (first.Equals(other: second) ? [first] : [first, second]);
+                values.Add(item: first);
+                if (first.Equals(other: second)) {
+                    ranges[key] = (offset, 1);
+                } else {
+                    values.Add(item: second);
+                    ranges[key] = (offset, 2);
+                }
             } else {
                 (seen ??= []).Clear();
-                var count = 0;
+                var added = 0;
 
                 for (var position = start; (position < end); position++) {
-                    var reader = edges[position].Reader;
+                    var reader = span[position].Reader;
 
                     if (seen.Add(item: reader)) {
-                        edges[(start + count)] = (key, reader);
-                        count++;
+                        values.Add(item: reader);
+                        added++;
                     }
                 }
-
-                var result = new TReader[count];
-
-                for (var i = 0; (i < count); i++) {
-                    result[i] = edges[(start + i)].Reader;
-                }
-                frozen[key] = result;
+                ranges[key] = (offset, added);
             }
             start = end;
         }
 
-        return frozen;
+        return new FrozenEdges<TKey, TReader>(ranges: ranges, values: values);
     }
-    private void MarkReaders<TKey>(Dictionary<TKey, Reader[]> index, TKey key, int row = -1, RuleFullCause cause = RuleFullCause.Row) where TKey : notnull {
-        if (index.TryGetValue(key: key, value: out var readers)) {
+    private void MarkReaders<TKey>(in FrozenEdges<TKey, Reader> index, TKey key, int row = -1, RuleFullCause cause = RuleFullCause.Row) where TKey : notnull {
+        var readers = index.Get(key: key);
+
+        if (!readers.IsEmpty) {
             foreach (var reader in readers) {
                 if (reader.Set) {
                     MarkSet(cause: cause, index: reader.Rule, row: row);

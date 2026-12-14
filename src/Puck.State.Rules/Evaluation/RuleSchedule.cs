@@ -107,7 +107,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     public int Dependencies => (Rows.Length + Facts.Length);
     /// <summary>Gets a value indicating whether some row of <see cref="Rows"/> is read only by the bindings whose own key
     /// selects one family member (<see cref="MemberIndices"/>), so a binding depends on fewer rows than the rule.</summary>
-    public bool HasMemberRows => (Projection().ByMember.Length > 0);
+    public bool HasMemberRows => ((MemberIndices.Length > 0) && (Projection().ByMember.Length > 0));
 
     /// <summary>Returns the rows of <see cref="Rows"/> one binding's judgement depends on, ascending: every row but those
     /// only another member's bindings read. A row <see cref="MemberIndices"/> tags with family index <c>m</c> is reached
@@ -120,9 +120,13 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     /// <returns>The rows; <see cref="Rows"/> itself when no row is tagged or <paramref name="own"/> is
     /// <see langword="null"/>. Each array is built once per schedule and member and kept.</returns>
     public int[] RowsFor(long? own) {
+        if ((own is not { } index) || (MemberIndices.Length == 0)) {
+            return Rows;
+        }
+
         var projection = Projection();
 
-        if ((own is not { } index) || (projection.ByMember.Length == 0)) {
+        if (projection.ByMember.Length == 0) {
             return Rows;
         }
 
@@ -248,7 +252,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         return BuildCore(reads: copy.AsSpan(), readsTick: needs.ReadsTick, readsSearchPly: needs.ReadsSearchPly, hostOwnedRows: needs.HostOwnedRows, facts: facts, reader: reader, hostDependent: out _, set: set, deadline: deadline, held: held);
     }
 
-    internal static RuleSchedule BuildCore(ReadOnlySpan<CellAccess> reads, bool readsTick, bool readsSearchPly, IReadOnlyList<int> hostOwnedRows, IReadOnlyList<ICompiledFact> facts, IStateReader reader, out bool hostDependent, SweepSet? set = null, RuleDeadline? deadline = null, RuleSchedule? held = null) {
+    internal static RuleSchedule BuildCore(ReadOnlySpan<CellAccess> reads, bool readsTick, bool readsSearchPly, IReadOnlyList<int> hostOwnedRows, IReadOnlyList<ICompiledFact> facts, IStateReader reader, out bool hostDependent, SweepSet? set = null, RuleDeadline? deadline = null, RuleSchedule? held = null, RuleSchedule? shareFrom = null) {
         // A derivation the host's own answers start (a host that schedules a fact by building another schedule) takes a
         // builder of its own; every other one runs on the thread's.
         var builder = (ThreadBuilder ??= new Builder());
@@ -265,7 +269,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
 
             return (((held is not null) && builder.Matches(deadline: deadline, held: held, set: resolved))
                 ? held
-                : builder.Schedule(deadline: deadline, set: resolved));
+                : builder.Schedule(deadline: deadline, set: resolved, shareFrom: shareFrom));
         } finally {
             builder.Clear();
             builder.InUse = false;
@@ -406,8 +410,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
                 !held.ClockRows.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_clockRows)) ||
                 !held.Cells.AsSpan().SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_cells)) ||
                 (held.UnversionedFacts.Length != m_unversioned.Count) ||
-                (held.Reaches.Length != m_rows.Count) ||
-                (held.MemberIndices.Length != m_rows.Count)
+                (held.Reaches.Length != m_rows.Count)
             ) {
                 return false;
             }
@@ -416,26 +419,80 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
                     return false;
                 }
             }
+            var heldMembers = held.MemberIndices;
+            var hasMembers = (heldMembers.Length > 0);
+
+            if (hasMembers && (heldMembers.Length != m_rows.Count)) {
+                return false;
+            }
             for (var index = 0; (index < m_rows.Count); index++) {
-                if ((held.Reaches[index] != ReachOf(ordinal: m_rows[index])) || (held.MemberIndices[index] != MemberOf(ordinal: m_rows[index]))) {
+                var member = MemberOf(ordinal: m_rows[index]);
+
+                if ((held.Reaches[index] != ReachOf(ordinal: m_rows[index])) || ((hasMembers ? heldMembers[index] : -1) != member)) {
                     return false;
                 }
             }
             return true;
         }
-        public RuleSchedule Schedule(SweepSet set, RuleDeadline? deadline) {
-            var reaches = ((m_rows.Count == 0) ? [] : new RowReach[m_rows.Count]);
-            var members = ((m_rows.Count == 0) ? [] : new int[m_rows.Count]);
+        public RuleSchedule Schedule(SweepSet set, RuleDeadline? deadline, RuleSchedule? shareFrom = null) {
+            int[] rows;
+            RowReach[] reaches;
+            int[] members;
+            var anyMember = false;
 
-            for (var index = 0; (index < m_rows.Count); index++) {
-                reaches[index] = ReachOf(ordinal: m_rows[index]);
-                members[index] = MemberOf(ordinal: m_rows[index]);
+            if (m_rows.Count == 0) {
+                rows = [];
+                reaches = [];
+                members = [];
+            } else if ((shareFrom is not null) && shareFrom.Rows.AsSpan().SequenceEqual(other: CollectionsMarshal.AsSpan(list: m_rows))) {
+                rows = shareFrom.Rows;
+
+                var reachesMatch = (shareFrom.Reaches.Length == m_rows.Count);
+                var membersMatch = true;
+                var sharedHasMembers = (shareFrom.MemberIndices.Length > 0);
+
+                if (sharedHasMembers && (shareFrom.MemberIndices.Length != m_rows.Count)) {
+                    membersMatch = false;
+                }
+                for (var index = 0; (index < m_rows.Count); index++) {
+                    var ordinal = m_rows[index];
+
+                    if (reachesMatch && (shareFrom.Reaches[index] != ReachOf(ordinal: ordinal))) {
+                        reachesMatch = false;
+                    }
+                    var member = MemberOf(ordinal: ordinal);
+
+                    if (member >= 0) {
+                        anyMember = true;
+                    }
+                    if (membersMatch && ((sharedHasMembers ? shareFrom.MemberIndices[index] : -1) != member)) {
+                        membersMatch = false;
+                    }
+                }
+                reaches = (reachesMatch ? shareFrom.Reaches : BuildReaches());
+                if (membersMatch) {
+                    members = shareFrom.MemberIndices;
+                } else {
+                    members = (anyMember ? BuildMembers() : []);
+                }
+            } else {
+                rows = [.. m_rows];
+                reaches = new RowReach[m_rows.Count];
+                for (var index = 0; (index < m_rows.Count); index++) {
+                    var ordinal = m_rows[index];
+
+                    reaches[index] = ReachOf(ordinal: ordinal);
+                    if (MemberOf(ordinal: ordinal) >= 0) {
+                        anyMember = true;
+                    }
+                }
+                members = (anyMember ? BuildMembers() : []);
             }
 
-            return new RuleSchedule(
+            var created = new RuleSchedule(
                 Deadline: deadline,
                 Facts: [.. m_distinctFacts],
-                Rows: [.. m_rows],
+                Rows: rows,
                 Set: set,
                 UnprovenRows: [.. m_unproven],
                 UnversionedFacts: [.. m_unversioned],
@@ -446,6 +503,29 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
                 Reaches = reaches,
                 MemberIndices = members,
             };
+
+            if ((shareFrom is not null) && ReferenceEquals(objA: rows, objB: shareFrom.Rows) && ReferenceEquals(objA: members, objB: shareFrom.MemberIndices)) {
+                created.m_projection = System.Threading.Volatile.Read(location: ref shareFrom.m_projection);
+            }
+            return created;
+        }
+
+        private RowReach[] BuildReaches() {
+            var reaches = new RowReach[m_rows.Count];
+
+            for (var index = 0; (index < m_rows.Count); index++) {
+                reaches[index] = ReachOf(ordinal: m_rows[index]);
+            }
+            return reaches;
+        }
+
+        private int[] BuildMembers() {
+            var members = new int[m_rows.Count];
+
+            for (var index = 0; (index < m_rows.Count); index++) {
+                members[index] = MemberOf(ordinal: m_rows[index]);
+            }
+            return members;
         }
         public void Clear() {
             m_reaches.Clear();

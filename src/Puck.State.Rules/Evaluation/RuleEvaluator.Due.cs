@@ -55,6 +55,7 @@ public sealed partial class RuleEvaluator {
 
         var slot = Array.IndexOf(m_additionalFamilies, latch) + 1;
         if (!SchedulingEnabled) {
+            m_dueLists[slot]?.Dispose();
             m_dueLists[slot] = null;
 
             return Evaluate(latch: latch, rules: rules, stepTicks: stepTicks);
@@ -68,6 +69,7 @@ public sealed partial class RuleEvaluator {
             list?.SettleElided();
             // A list whose schedules all stand under the new epoch starts over in place rather than being built again.
             if ((list is null) || !list.TryRestart(epoch: m_host.FactScheduleEpoch, latch: latch, rules: rules)) {
+                list?.Dispose();
                 m_dueLists[slot] = list = new RuleDueList(evaluator: this, latch: latch, rules: rules);
             }
         }

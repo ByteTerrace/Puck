@@ -253,8 +253,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // The program determines the reads. Only their interpretation (host fact addresses,
     // row traits and host-selected binding sets) can change while the program stands.
     internal readonly record struct Observations(CellAccess[] Reads, RuleNeeds Needs) {
-        internal RuleSchedule Bind(IStateReader host, RuleSchedule? held, RuleDeadline? deadline = null, SweepSet? set = null) =>
-            RuleSchedule.Build(Reads, Needs, Needs.FacetFacts, host, set, deadline, held);
+        internal RuleSchedule Bind(IStateReader host, RuleSchedule? held, RuleDeadline? deadline = null, SweepSet? set = null, RuleSchedule? shareFrom = null) =>
+            RuleSchedule.BuildCore(reads: Reads.AsSpan(), readsTick: Needs.ReadsTick, readsSearchPly: Needs.ReadsSearchPly, hostOwnedRows: Needs.HostOwnedRows, facts: Needs.FacetFacts, reader: host, hostDependent: out _, set: set, deadline: deadline, held: held, shareFrom: shareFrom);
     }
 
     internal sealed record ScheduleInputs(Observations? Check, Observations? Fire, Observations?[]? Locals);
@@ -345,7 +345,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         }
 
         var prevFiring = (again ? state.FiringSchedule : null);
-        var firingSchedule = ((inputs.Fire is { } fire) ? fire.Bind(m_host, prevFiring, deadline) : prevFiring);
+        var firingSchedule = ((inputs.Fire is { } fire) ? fire.Bind(m_host, prevFiring, deadline, shareFrom: schedule) : prevFiring);
 
         if (firingSchedule is null) {
             state.FiringToken = 0L;
@@ -450,7 +450,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                     reader: m_host,
                     reads: CollectionsMarshal.AsSpan(list: m_readScratch),
                     readsSearchPly: needs.ReadsSearchPly,
-                    readsTick: needs.ReadsTick
+                    readsTick: needs.ReadsTick,
+                    shareFrom: schedule
                 );
                 if (fireHostDependent) {
                     fireObs = new Observations(DistinctScratch(existing: checkObs?.Reads), needs.Build());

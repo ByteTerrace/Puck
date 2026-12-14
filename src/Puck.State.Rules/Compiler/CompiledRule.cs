@@ -348,6 +348,28 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
     /// <param name="into">The read set being collected.</param>
     public virtual void CollectReads(List<CellAccess> into) {
         CollectControls(into: into);
+        CollectEffectArmReads(into: into);
+    }
+    /// <summary>Appends every state cell a firing reads beyond what judgement already collected: the sweep binding
+    /// controls (excluding <see cref="Gate"/> and <see cref="Locals"/>) and <see cref="EffectArms"/>.</summary>
+    /// <param name="into">The read set being collected.</param>
+    public virtual void CollectFiringReads(List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+
+        if (ForEachOrdinal >= 0) {
+            into.Add(new CellAccess(Key: default, Reach: CellReach.Members, RowOrdinal: ForEachOrdinal));
+        }
+        if (ForEachFamily is { } family) {
+            LiveRow.CollectMembers(each: true, family: family, into: into, isSet: false, reach: CellReach.Members);
+        }
+        if (PoolForEach is { } pool) {
+            into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.DomainRowOrdinal));
+            into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.GenerationRowOrdinal));
+        }
+        Iteration?.CollectReads(into: into);
+        CollectEffectArmReads(into: into);
+    }
+    private void CollectEffectArmReads(List<CellAccess> into) {
         var arms = EffectArms();
 
         if (arms is IRuleEffect[] array) {
