@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.SignedDistance.Queries;
@@ -44,11 +45,11 @@ public sealed partial class SdfFieldEvaluator {
     // Every cullable instance, in First order, with its certificate over the candidates it can join the answer with and
     // its lowering members' certificates (m_members). Both certificates of an instance share one centre, the mean of its
     // shapes'.
-    private static (CullBound[] Bounds, Reach[] Members) BuildCullBounds(ISdfFieldSource source, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
-        var bounds = new List<CullBound>(capacity: source.Instances.Count);
-        var members = new List<Reach>();
-        var lowering = new List<ShapeReach>();
-        var steps = new List<ScopeStep>();
+    private (OwnedBuffer<CullBound> Bounds, OwnedBuffer<Reach> Members) BuildCullBounds(NativeStorage scratch, ISdfFieldSource source, ReadOnlySpan<CompiledInstruction> compiled, OwnedBuffer<Certificate> reaches) {
+        var bounds = m_storage.Buffer<CullBound>(0, source.Instances.Count);
+        var members = m_storage.Buffer<Reach>(0);
+        var lowering = scratch.Buffer<ShapeReach>(0);
+        var steps = scratch.Buffer<ScopeStep>(0);
 
         foreach (var instance in source.Instances) {
             if (instance.IsDynamic || !TryCertifyInstance(boxed: out var boxed, compiled: compiled, instance: instance, lowering: lowering, reaches: reaches, scoped: out var scoped, seedFloor: out var seedFloor, steps: steps)) {
@@ -64,13 +65,13 @@ public sealed partial class SdfFieldEvaluator {
                 continue;
             }
 
-            var memberFirst = members.Count;
+            var memberFirst = members.Length;
 
             foreach (var member in lowering) {
                 if (Reach.TryOf(reach: out var memberReach, shape: member)) {
                     members.Add(item: memberReach);
                 } else {
-                    members.RemoveRange(index: memberFirst, count: (members.Count - memberFirst));
+                    members.Resize(memberFirst);
 
                     break;
                 }
@@ -79,7 +80,7 @@ public sealed partial class SdfFieldEvaluator {
             bounds.Add(item: new CullBound(
                 End: instance.End,
                 First: instance.First,
-                MemberCount: (members.Count - memberFirst),
+                MemberCount: (members.Length - memberFirst),
                 MemberFirst: memberFirst,
                 Reach: reach,
                 Scoped: scoped,
@@ -87,13 +88,11 @@ public sealed partial class SdfFieldEvaluator {
             ));
         }
 
-        var boundRows = bounds.ToArray();
 
-        CountArrayPayload(rows: boundRows, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
-        var memberRows = members.ToArray();
+        CountTable(rows: bounds, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
 
-        CountArrayPayload(rows: memberRows, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
-        return (boundRows, memberRows);
+        CountTable(rows: members, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
+        return (bounds, members);
     }
     // Whether an instance joins the answer by hard union, every shape certified: outside a scope only point transforms
     // and union shapes; each scope one level deep, popping by union, holding union, smooth union, subtraction or
@@ -101,7 +100,7 @@ public sealed partial class SdfFieldEvaluator {
     // and its pop's scale applied), the instance's scope edges and shapes in stream order, and whether every shape has a
     // box certificate. SdfProgram guarantees independent point state at segment boundaries; finite scope seeds are
     // bounded separately from the geometric lowering members.
-    private static bool TryCertifyInstance(CompiledInstruction[] compiled, SdfInstanceRange instance, ShapeReach?[] reaches, List<ShapeReach> lowering, List<ScopeStep> steps, out bool scoped, out bool boxed, out long seedFloor) {
+    private static bool TryCertifyInstance(ReadOnlySpan<CompiledInstruction> compiled, SdfInstanceRange instance, OwnedBuffer<Certificate> reaches, OwnedBuffer<ShapeReach> lowering, OwnedBuffer<ScopeStep> steps, out bool scoped, out bool boxed, out long seedFloor) {
         var depth = 0;
         var scopeStart = 0;
         // A scope's slack: its lowering blends' depths summed, or their widest run when every one has a run and that is
@@ -133,7 +132,7 @@ public sealed partial class SdfFieldEvaluator {
 
                         depth = 1;
                         scoped = true;
-                        scopeStart = lowering.Count;
+                        scopeStart = lowering.Length;
                         (depthRaws, runRaws, runs, roundingRaws) = (0L, 0L, true, 0L);
                         steps.Add(item: new ScopeStep(Blend: SdfBlendOp.Union, Structure: SdfFieldStructureAction.PushField, ScaleLow: 0.0, ScaleHigh: 0.0, Shape: default, Radius: FixedQ4816.Zero));
                         continue;
@@ -157,7 +156,7 @@ public sealed partial class SdfFieldEvaluator {
 
                         seedFloor = Math.Min(val1: seedFloor, val2: ScopeSeedFloor(scale: scaleLow, slack: slack));
 
-                        for (var member = scopeStart; (member < lowering.Count); member++) {
+                        for (var member = scopeStart; (member < lowering.Length); member++) {
                             lowering[member] = lowering[member].Scaled(high: scaleHigh, low: scaleLow, slack: slack);
                         }
 
@@ -170,7 +169,7 @@ public sealed partial class SdfFieldEvaluator {
                             continue;
                         }
 
-                        if (reaches[index] is not { } shape) {
+                        if (reaches[index].Shape is not { } shape) {
                             return false;
                         }
 
@@ -234,7 +233,7 @@ public sealed partial class SdfFieldEvaluator {
             }
         }
 
-        return ((depth == 0) && (lowering.Count > 0));
+        return ((depth == 0) && (lowering.Length > 0));
     }
     // The most a relief (EditField's NoiseDisplace) can lower the field it edits, in raws: its scale, rounded as the point
     // rule rounds it, times the octave sum enclosed over every lattice point (Pcg3dLatticeNoise.Fbm3Bounds over an
@@ -257,7 +256,7 @@ public sealed partial class SdfFieldEvaluator {
             ? floor.Value : long.MinValue);
     }
     // The mean of an instance's shapes' centres.
-    private static (double X, double Y, double Z) MeanCentre(List<ScopeStep> steps) {
+    private static (double X, double Y, double Z) MeanCentre(OwnedBuffer<ScopeStep> steps) {
         var (x, y, z, count) = (0.0, 0.0, 0.0, 0);
 
         foreach (var step in steps) {
@@ -278,8 +277,8 @@ public sealed partial class SdfFieldEvaluator {
     // operation-for-operation enclosure, which a radius enclosure a raw wide can lower by a raw, and its corner answers
     // to the raw, so it adds 2A. A pop by union scales the scope's lower end by its candidate scale and rounds it down by
     // a raw.
-    private static ShapeReach ScopeBoxReach((double X, double Y, double Z) centre, List<ScopeStep> steps, out long seedFloor) {
-        var shapes = new List<ShapeReach>();
+    private static ShapeReach ScopeBoxReach((double X, double Y, double Z) centre, OwnedBuffer<ScopeStep> steps, out long seedFloor) {
+        using var shapes = new OwnedBuffer<ShapeReach>(null);
 
         foreach (var step in steps) {
             if (step.Structure == SdfFieldStructureAction.ShapeBlend) {
@@ -394,22 +393,22 @@ public sealed partial class SdfFieldEvaluator {
     // (SdfFieldBlends.GuardOf). Its guard is the most every shape in it needs: a margin past the answer, a margin past the
     // answer's negation and a floor, each its shapes' greatest, absent where none imposes it. A chain never crosses an
     // instance boundary, so a walk still meets every instance it tests in First order.
-    private static (int[] Slots, SegmentBound[] Bounds, List<ShapeReach> Enclosures) BuildSegments(ISdfFieldSource source, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
+    private (OwnedBuffer<int> Slots, OwnedBuffer<SegmentBound> Bounds, OwnedBuffer<ShapeReach> Enclosures) BuildSegments(NativeStorage scratch, ISdfFieldSource source, ReadOnlySpan<CompiledInstruction> compiled, OwnedBuffer<Certificate> reaches) {
         var count = compiled.Length;
-        var slots = new int[count];
+        var slots = m_storage.Buffer<int>(count);
 
-        CountArrayPayload(rows: slots, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
-        var bounds = new List<SegmentBound>();
-        var enclosures = new List<ShapeReach>();
-        var boundary = new bool[(count + 1)];
-        var shapes = new List<ShapeReach>();
+        CountTable(rows: slots, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
+        var bounds = m_storage.Buffer<SegmentBound>(0);
+        var enclosures = scratch.Buffer<ShapeReach>(0);
+        var boundary = scratch.Buffer<bool>((count + 1));
+        var shapes = scratch.Buffer<ShapeReach>(0);
 
         foreach (var instance in source.Instances) {
             boundary[instance.First] = true;
             boundary[instance.End] = true;
         }
 
-        Array.Fill(array: slots, value: -1);
+        slots.GetSpan().Fill(-1);
 
         for (var start = 0; (start < count); start++) {
             if (compiled[start].Op != SdfOp.ResetPoint) {
@@ -442,7 +441,7 @@ public sealed partial class SdfFieldEvaluator {
                 }
 
                 if (!instruction.Detail) {
-                    if (reaches[end] is not { } shape) {
+                    if (reaches[end].Shape is not { } shape) {
                         qualifies = false;
                         break;
                     }
@@ -463,7 +462,7 @@ public sealed partial class SdfFieldEvaluator {
                 end++;
             }
 
-            if (!qualifies || (shapes.Count == 0)) {
+            if (!qualifies || (shapes.Length == 0)) {
                 continue;
             }
 
@@ -473,16 +472,15 @@ public sealed partial class SdfFieldEvaluator {
                 continue;
             }
 
-            slots[start] = bounds.Count;
+            slots[start] = bounds.Length;
             bounds.Add(item: new SegmentBound(End: end, Guard: guard, Reach: reach));
             enclosures.Add(item: enclosure);
         }
 
-        var segmentRows = bounds.ToArray();
 
-        CountArrayPayload(rows: segmentRows, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
+        CountTable(rows: bounds, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
         PointWork.Count(kind: CullTableBuilds);
-        return (slots, segmentRows, enclosures);
+        return (slots, bounds, enclosures);
     }
     // The segment hierarchy over every run of chains that follow one another with nothing between (each chain's end the
     // next one's ResetPoint) outside every cullable instance: nodes of up to SegmentGroupFanout consecutive chains, then
@@ -492,42 +490,42 @@ public sealed partial class SdfFieldEvaluator {
     // member's, and a skipped chain leaves the answer bitwise, so each later member meets the same threshold. A walk at a
     // chain's ResetPoint tests the largest node starting there first (Heads), then the next smaller (Next), then the chain.
     // No node spans a cullable instance or a scope edge, so a skip passes no cull bound's First and no point read.
-    private static (int[] Heads, SegmentBound[] Groups, int[] Next) BuildSegmentGroups(CompiledInstruction[] compiled, int[] slots, SegmentBound[] bounds, List<ShapeReach> enclosures, CullBound[] cullBounds) {
-        var heads = new int[bounds.Length];
+    private (OwnedBuffer<int> Heads, OwnedBuffer<SegmentBound> Groups, OwnedBuffer<int> Next) BuildSegmentGroups(NativeStorage scratch, ReadOnlySpan<CompiledInstruction> compiled, ReadOnlySpan<int> slots, ReadOnlySpan<SegmentBound> bounds, ReadOnlySpan<ShapeReach> enclosures, ReadOnlySpan<CullBound> cullBounds) {
+        var heads = m_storage.Buffer<int>(bounds.Length);
 
-        CountArrayPayload(rows: heads, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
-        var groups = new List<SegmentBound>();
-        var next = new List<int>();
-        var culled = new bool[compiled.Length];
-        var starts = new int[bounds.Length];
+        CountTable(rows: heads, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
+        var groups = m_storage.Buffer<SegmentBound>(0);
+        var next = m_storage.Buffer<int>(0);
+        var culled = scratch.Buffer<bool>(compiled.Length);
+        var starts = scratch.Buffer<int>(bounds.Length);
 
-        Array.Fill(array: heads, value: -1);
+        heads.GetSpan().Fill(-1);
         foreach (var bound in cullBounds) {
-            Array.Fill(array: culled, value: true, startIndex: bound.First, count: (bound.End - bound.First));
+            culled.AsSpan(bound.First, bound.End - bound.First).Fill(true);
         }
         for (var index = 0; (index < slots.Length); index++) {
             if (slots[index] >= 0) { starts[slots[index]] = index; }
         }
 
-        var level = new List<(int Slot, SegmentBound Bound, ShapeReach Enclosure)>();
-        var above = new List<(int Slot, SegmentBound Bound, ShapeReach Enclosure)>();
-        var members = new List<ShapeReach>();
+        var level = scratch.Buffer<(int Slot, SegmentBound Bound, ShapeReach Enclosure)>(0);
+        var above = scratch.Buffer<(int Slot, SegmentBound Bound, ShapeReach Enclosure)>(0);
+        var members = scratch.Buffer<ShapeReach>(0);
         var slot = 0;
 
         while (slot < bounds.Length) {
             level.Clear();
-            while ((slot < bounds.Length) && !culled[starts[slot]] && ((level.Count == 0) || (level[^1].Bound.End == starts[slot]))) {
+            while ((slot < bounds.Length) && !culled[starts[slot]] && ((level.Length == 0) || (level[^1].Bound.End == starts[slot]))) {
                 level.Add(item: (slot, bounds[slot], enclosures[slot]));
                 slot++;
             }
-            if (level.Count == 0) {
+            if (level.Length == 0) {
                 slot++;
                 continue;
             }
-            while (level.Count > 1) {
+            while (level.Length > 1) {
                 above.Clear();
-                for (var first = 0; (first < level.Count); first += SegmentGroupFanout) {
-                    var last = Math.Min(val1: level.Count, val2: (first + SegmentGroupFanout));
+                for (var first = 0; (first < level.Length); first += SegmentGroupFanout) {
+                    var last = Math.Min(val1: level.Length, val2: (first + SegmentGroupFanout));
 
                     if ((last - first) < 2) {
                         above.Add(item: level[first]);
@@ -548,7 +546,7 @@ public sealed partial class SdfFieldEvaluator {
 
                     if (certified) {
                         next.Add(item: heads[level[first].Slot]);
-                        heads[level[first].Slot] = groups.Count;
+                        heads[level[first].Slot] = groups.Length;
                         groups.Add(item: group);
                     }
                     above.Add(item: (level[first].Slot, group, enclosure));
@@ -557,12 +555,10 @@ public sealed partial class SdfFieldEvaluator {
             }
         }
 
-        var groupRows = groups.ToArray();
-        var nextRows = next.ToArray();
 
-        CountArrayPayload(rows: groupRows, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
-        CountArrayPayload(rows: nextRows, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
-        return (heads, groupRows, nextRows);
+        CountTable(rows: groups, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
+        CountTable(rows: next, work: PointWork, arrays: CullArraysCreated, bytes: CullPayloadCreated);
+        return (heads, groups, next);
     }
 
     // How many consecutive chains, or nodes, one node of the segment hierarchy holds.
@@ -570,7 +566,7 @@ public sealed partial class SdfFieldEvaluator {
 
     // Only scope edges may follow before the next segment. SdfProgram.RequireSegmentsStartAtTheWorldPoint separately
     // guarantees that no segment inherits a moved point, including across instance boundaries.
-    private static bool ClosesAtScopeEdge(CompiledInstruction[] compiled, bool[] boundary, int edge) {
+    private static bool ClosesAtScopeEdge(ReadOnlySpan<CompiledInstruction> compiled, ReadOnlySpan<bool> boundary, int edge) {
         for (var index = edge; ((index < compiled.Length) && !boundary[index] && (compiled[index].Op != SdfOp.ResetPoint)); index++) {
             if (SdfFieldOps.FieldStructureOf(value: compiled[index].Op) is not (SdfFieldStructureAction.PushField or SdfFieldStructureAction.PopField)) {
                 return false;

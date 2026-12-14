@@ -138,6 +138,26 @@ public sealed class CreationLocomotionLawTests {
             ]
         );
     }
+    [Fact]
+    public void AFieldReadProtectsBothPartsAcrossTwoPublications() {
+        var client = ClientFixtures.Client(definition: Fixtures.BuildGradientUpDocument(gradientUp: false));
+        var floor = new SdfFieldEvaluator(program: FloorProgram());
+        var moving = new SdfFieldEvaluator(program: FloorProgram());
+        client.PublishStaticField(new WorldQueryField(floor, moving));
+        using (var old = client.StaticField) {
+            var point = Puck.Maths.FixedPosition.Zero;
+            Assert.True(old.Field!.TryDistance(point, out var before));
+            client.PublishStaticField(new WorldQueryField(floor));
+            using var next = client.StaticField;
+            client.PublishStaticField(null);
+            Assert.True(old.Field.TryDistance(point, out var held));
+            Assert.Equal(before, held);
+            Assert.True(next.Field!.TryDistance(point, out _));
+        }
+        Assert.Throws<ObjectDisposedException>(() => floor.TryDistance(Puck.Maths.FixedPosition.Zero, out _, out _));
+        Assert.Throws<ObjectDisposedException>(() => moving.TryDistance(Puck.Maths.FixedPosition.Zero, out _, out _));
+    }
+
     private static (WorldClient Client, WorldCreationInstances Pool, DynamicTransform[] Transforms) Stage(float? align = null, float toe = 0f) {
         var creation = CreationFixtures.Prototype(document: Legs(align: align, toe: toe), id: "rig");
         var definition = (Fixtures.BuildGradientUpDocument(gradientUp: false) with {

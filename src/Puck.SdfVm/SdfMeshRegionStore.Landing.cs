@@ -450,13 +450,16 @@ public sealed partial class SdfMeshRegionStore {
             AbandonLandingJob(job: job);
             return;
         }
-        job.Packer = m_landingPacker;
+        job.Packer = m_landingPacker ??= new MeshWords(m_hostCopies);
         job.Wake = wake;
         m_landingPacking = job;
         SubmitPack(job: job, jobs: jobs);
     }
     // Lets go of the claims a packing job held on its meshes, once its pack has settled or been stopped.
-    private static void ReleasePackClaims(LandingJob job) {
+    private void ReleasePackClaims(LandingJob job) {
+        // Exchange uploads own their packer. Ordinary landings borrow the store's.
+        if (!ReferenceEquals(job.Packer, m_landingPacker)) { job.Packer?.Dispose(); }
+        job.Packer = null;
         foreach (var mesh in job.Claimed) { mesh.Release(cached: false); }
         job.Claimed.Clear();
     }
@@ -464,7 +467,7 @@ public sealed partial class SdfMeshRegionStore {
     // them. A buffer comes back free only when the job that read it has completed.
     private readonly Stack<IGpuStorageBuffer> m_landingFree = new();
     private readonly List<IGpuStorageBuffer> m_landingBuffers = [];
-    private readonly MeshWords m_landingPacker = new();
+    private MeshWords? m_landingPacker;
     private LandingJob? m_landingPacking;
 
     /// <summary>Gets whether the next landing's words are being packed on the pool: until the packing ends no service
@@ -513,6 +516,8 @@ public sealed partial class SdfMeshRegionStore {
             ReleasePackClaims(job: packing);
             m_landingPacking = null;
         }
+        m_landingPacker?.Dispose();
+        m_landingPacker = null;
         foreach (var buffer in m_landingBuffers) { buffer.Dispose(); }
         m_landingBuffers.Clear();
         m_landingFree.Clear();
@@ -799,11 +804,11 @@ public sealed partial class SdfMeshRegionStore {
     // triangle materials, the only words placed for it. The words are read through a hold (SdfMesh.Hold), the one door to its normals and levels.
     // A mesh the store could not restore writes zeros; its groups bake again (SdfMeshLibrary.Lose). One instance serves
     // one thread at a time: the landing's packer.
-    private sealed class MeshWords {
-        private static readonly uint[] ZeroWords = new uint[(1 << 16)];
-
+    private sealed class MeshWords(IAllocationObserver owner) : IDisposable {
         private SdfMesh? m_mesh;
-        private uint[] m_words = [];
+        private readonly OwnedBuffer<uint> m_words = new(allocator: null, observer: owner);
+
+        public void Dispose() => m_words.Dispose();
 
         public ReadOnlySpan<uint> Of(SdfMesh mesh) {
             var placed = SdfMeshRegion.PlacedWordsOf(mesh: mesh);
@@ -816,12 +821,12 @@ public sealed partial class SdfMeshRegionStore {
 
             using var held = mesh.Hold();
 
-            if (!held.Readable) { return ((placed <= ZeroWords.Length) ? ZeroWords.AsSpan(length: placed, start: 0) : new uint[placed]); }
             // The scratch answers for no mesh while it is written, so a write that fails part way leaves it answering
             // for none rather than for the mesh written before.
             m_mesh = null;
-            ArrayCapacity.EnsureScratch(ref m_words, words);
-            SdfMeshRegion.WriteMesh(destination: m_words.AsSpan(length: words, start: 0), held: in held, placement: layout);
+            m_words.Resize(held.Readable ? words : placed, clear: !held.Readable, preserve: false);
+            if (!held.Readable) { return m_words.GetSpan(); }
+            SdfMeshRegion.WriteMesh(destination: m_words.GetSpan(), held: in held, placement: layout);
             m_mesh = mesh;
 
             return m_words.AsSpan(length: placed, start: first);

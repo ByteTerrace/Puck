@@ -54,11 +54,12 @@ public sealed partial class SdfFieldEvaluator {
             return false;
         }
 
-        if ((m_regions is not null) && TryRegionTape(point: centre, tape: out var tape) && TryWideGradient(centre: centre, gradient: out var wide, tape: tape)) {
-            normal = Vector3.Normalize(value: wide);
-
-            if (VectorFunctions.IsFinite(vector: normal)) {
-                return true;
+        if ((m_regions is not null) && TryRegionTape(point: centre, tape: out var tape)) {
+            var answered = TryWideGradient(centre: centre, gradient: out var wide, tape: tape.Tape.Span);
+            GC.KeepAlive(tape);
+            if (answered) {
+                normal = Vector3.Normalize(value: wide);
+                if (VectorFunctions.IsFinite(vector: normal)) { return true; }
             }
         }
 
@@ -206,7 +207,7 @@ public sealed partial class SdfFieldEvaluator {
                             distance: result,
                             instruction: in instruction,
                             p: local,
-                            weight: ((compiled.ReliefMasks is { } masks) ? MaskProduct(masks: masks, q: local) : Wide.One)
+                            weight: ((compiled.ReliefMasks.In(m_masks) is { IsEmpty: false } masks) ? MaskProduct(masks: masks, q: local) : Wide.One)
                         );
                         break;
                     }
@@ -290,13 +291,13 @@ public sealed partial class SdfFieldEvaluator {
     }
     // The product of a masked relief's weights at each lane's point: per mask, the least distance of its regions, read
     // against the band's shared formula. The point walk's early exits change no value, so the wide walk takes none.
-    private static Wide MaskProduct(ReliefMaskFixed[] masks, Wide3 q) {
+    private Wide MaskProduct(ReadOnlySpan<ReliefMaskFixed> masks, Wide3 q) {
         var weight = Wide.One;
 
         foreach (var mask in masks) {
             var distance = ((Wide)double.MaxValue);
 
-            foreach (var region in mask.Regions) {
+            foreach (var region in mask.Regions.In(m_maskRegions)) {
                 ref readonly var primitive = ref region.Primitive;
                 var u = (q - Uniform(value: region.Origin));
 
@@ -319,7 +320,7 @@ public sealed partial class SdfFieldEvaluator {
         (double.IsFinite(d: value) ? FixedQ4816.FromDouble(value: Math.Clamp(value: value, max: 1.0e12, min: -1.0e12)) : FixedQ4816.Zero);
     private static FixedVector3 LaneToFixed(Wide3 value, int lane) =>
         new(X: LaneToFixed(value: value.X.Lanes[lane]), Y: LaneToFixed(value: value.Y.Lanes[lane]), Z: LaneToFixed(value: value.Z.Lanes[lane]));
-    private static Wide EvaluateShapeEscape(in WideOperands instruction, Wide3 p) {
+    private Wide EvaluateShapeEscape(in WideOperands instruction, Wide3 p) {
         Span<double> lanes = stackalloc double[Vector<double>.Count];
 
         lanes.Clear();
@@ -342,12 +343,12 @@ public sealed partial class SdfFieldEvaluator {
         return new Wide(lanes: new Vector<double>(values: lanes));
     }
     // The sweep's side-table operands (SdfFieldFormulas.Sweep), the same in every lane.
-    private static Wide3 SweepA(in WideOperands instruction) => Uniform(value: SweepCurveOf(instruction: in instruction.Compiled).A);
-    private static Wide3 SweepB(in WideOperands instruction) => Uniform(value: SweepCurveOf(instruction: in instruction.Compiled).B);
-    private static Wide3 SweepC(in WideOperands instruction) => Uniform(value: SweepCurveOf(instruction: in instruction.Compiled).C);
-    private static Wide SweepRadiusStart(in WideOperands instruction) => ((double)SweepCurveOf(instruction: in instruction.Compiled).RadiusStart);
-    private static Wide SweepRadiusEnd(in WideOperands instruction) => ((double)SweepCurveOf(instruction: in instruction.Compiled).RadiusEnd);
-    private static Wide SweepBulge(in WideOperands instruction) => ((double)SweepCurveOf(instruction: in instruction.Compiled).Bulge);
+    private Wide3 SweepA(in WideOperands instruction) => Uniform(value: SweepCurveOf(instruction: in instruction.Compiled).A);
+    private Wide3 SweepB(in WideOperands instruction) => Uniform(value: SweepCurveOf(instruction: in instruction.Compiled).B);
+    private Wide3 SweepC(in WideOperands instruction) => Uniform(value: SweepCurveOf(instruction: in instruction.Compiled).C);
+    private Wide SweepRadiusStart(in WideOperands instruction) => ((double)SweepCurveOf(instruction: in instruction.Compiled).RadiusStart);
+    private Wide SweepRadiusEnd(in WideOperands instruction) => ((double)SweepCurveOf(instruction: in instruction.Compiled).RadiusEnd);
+    private Wide SweepBulge(in WideOperands instruction) => ((double)SweepCurveOf(instruction: in instruction.Compiled).Bulge);
     private static Wide3 Uniform(FixedVector3 value) => new(X: ((double)value.X), Y: ((double)value.Y), Z: ((double)value.Z));
     private static Wide SdfSweepSearch(Wide3 p, Wide3 a, Wide3 b, Wide3 c, Wide radiusStart, Wide radiusEnd, Wide bulge, Wide strands, Wide twist, Wide strandOffset) {
         Span<double> lanes = stackalloc double[Vector<double>.Count];

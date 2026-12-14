@@ -134,7 +134,8 @@ public sealed partial class WorldCreationInstances {
             var root = transforms[rootSlot];
 
             if (play.Pieces is { } pieces) {
-                pieces.Step(bands: m_bandScratch, deltaSeconds: deltaSeconds, elapsed: elapsed, field: client.StaticField, firstSlot: rootSlot, moved: moved, root: in root, table: transforms);
+                using var fieldRead = client.StaticField;
+                pieces.Step(bands: m_bandScratch, deltaSeconds: deltaSeconds, elapsed: elapsed, field: fieldRead.Field, firstSlot: rootSlot, moved: moved, root: in root, table: transforms);
                 if (elapsed > pieces.Length) { m_formEnded.Add(item: live); }
             } else {
                 m_bandScratch.Add(item: play.Play.Band(clock: m_formClock, firstSlot: rootSlot, slotCount: live.SeatLength, origin: root.Position, rotation: root.Orientation, scale: root.Scale));

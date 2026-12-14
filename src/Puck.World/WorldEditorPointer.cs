@@ -109,7 +109,7 @@ public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient
     // nothing relates to the world it is routed to.
     private WorldEditorPointerHit? PresentedSurface(int slot, WorldEditorRay ray, float maxDistance) {
         if ((presenter?.Invoke() is { } frames) && frames.TrySeatScene(index: out var view, scene: out var scene, slot: slot)) {
-            return (scene.TrySurface(
+            if (!scene.TrySurface(
                 normal: out var normal,
                 point: out var point,
                 ray: new SourceRay(
@@ -117,19 +117,20 @@ public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient
                     Origin: FixedVector3.FromVector3(value: ray.Origin)
                 ),
                 view: view
-            )
-                ? new WorldEditorPointerHit(
-                    Normal: normal,
-                    Placement: ((scene.QueryField() is { } routed) ? OwnerOf(direction: ray.Direction, field: routed, normal: normal, point: point.ToVector3()) : null),
-                    Point: point.ToVector3())
-                : null);
+            )) { return null; }
+            using var sceneRead = scene.QueryField();
+            return new WorldEditorPointerHit(
+                Normal: normal,
+                Placement: sceneRead.Field is { } routed ? OwnerOf(direction: ray.Direction, field: routed, normal: normal, point: point.ToVector3()) : null,
+                Point: point.ToVector3());
         }
 
         if ((continuum is { } frameOf) && !frameOf.TryEditingPath(path: out _, slot: slot)) {
             return null;
         }
 
-        return ((client.StaticField is { } field)
+        using var fieldRead = client.StaticField;
+        return ((fieldRead.Field is { } field)
             ? Remembered(
                 field: field,
                 maxDistance: maxDistance,

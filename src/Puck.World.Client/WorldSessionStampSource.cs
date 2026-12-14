@@ -87,11 +87,11 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     /// <summary>Gets what answers <see cref="StaticField"/>: the destination's presentation query field as its scene last
     /// adopted it (<see cref="WorldSessionSceneEmitter.QueryField"/>). <see langword="null"/>, the default, answers
     /// none.</summary>
-    public Func<WorldQueryField?>? Field { get; init; }
+    public Func<WorldFieldRead>? Field { get; init; }
     /// <inheritdoc/>
     /// <remarks>The destination's presentation query field (<see cref="Field"/>); without one an effector finds no ground
     /// to plant on and holds its authored pose.</remarks>
-    public WorldQueryField? StaticField => Field?.Invoke();
+    public WorldFieldRead StaticField => Field?.Invoke() ?? default;
 
     /// <summary>Opens a frame: takes the mirror's latest complete body image, the one every body read answers from until
     /// the next frame opens, and the alpha its endpoints are blended by, and closes a journal frame over what moved since

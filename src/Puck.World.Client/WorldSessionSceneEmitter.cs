@@ -51,6 +51,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <summary>Releases the environment's delivered-tick subscription and the claim its frame holds on its program
     /// (<see cref="SdfFrame.Writer.Release"/>).</summary>
     public void Dispose() {
+        lock (m_queryFieldGate) { m_published.Publish(null); }
         m_shadowObservation.Dispose();
         m_environment.Dispose();
         m_frameWriter.Release();
@@ -127,6 +128,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private float m_dressedFarDistance;
     // The destination's presentation query field (QueryField), the definition revision and faces it was last followed
     // to, and the gate its callers on the frame and pick threads share.
+    private readonly WorldFieldSlot m_published = new();
     private readonly WorldPresentationField m_queryField;
     private int m_queryFieldDefinition = -1;
     private IReadOnlyList<WorldScreen>? m_queryFieldFaces;
@@ -177,8 +179,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_effectiveCameraName = effectiveCameraName;
         m_fieldOfViewRadians = fieldOfViewRadians;
         m_meshDraws = new WorldSceneMeshDraws(pool: m_pool);
-        m_queryField = new WorldPresentationField(jobs: jobs, world: mirror.Definition.DocumentId);
-        m_source = new WorldSessionStampSource(mirror: mirror) { Field = () => m_queryField.Field };
+        m_queryField = new WorldPresentationField(publish: m_published.Publish, jobs: jobs, world: mirror.Definition.DocumentId);
+        m_source = new WorldSessionStampSource(mirror: mirror) { Field = m_published.Read };
         var initial = Scoped(mirror.Definition);
         m_faces = WorldPrototypeFacets.Seated(initial);
         m_screenSlots.Reconcile(initial.ScreenFrames, m_faces);
@@ -188,6 +190,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     }
 
     internal void FollowMirror(WorldSessionMirror mirror) {
+        lock (m_queryFieldGate) { m_published.Publish(null); }
         m_shadowObservation.Dispose();
         m_mirror = mirror;
         m_source.FollowMirror(mirror);
@@ -678,9 +681,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         point = default;
         normal = Vector3.Zero;
 
+        using var read = QueryField(wait: true);
         if (
-            (m_lastProgram is null) ||
-            (QueryField(wait: true) is not { } field) ||
+            (read.Field is not { } field) ||
             !WorldFieldSurface.TryMeet(farDistance: m_dressedFarDistance, field: field, from: from, point: out var met, ray: ray)
         ) {
             return false;
@@ -701,11 +704,11 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// as a pick that must answer from the first field does.</param>
     /// <returns>The field, or <see langword="null"/> before the scene has dressed a frame, while the first build runs, or
     /// after a build that left none.</returns>
-    public WorldQueryField? QueryField(bool wait = false) {
+    public WorldFieldRead QueryField(bool wait = false) {
         // The scene's first program read the placements' live bound values, which the destination's state delivers; until
         // it has dressed one, a build would find them missing.
         if (m_lastProgram is null) {
-            return null;
+            return default;
         }
 
         lock (m_queryFieldGate) {
@@ -729,7 +732,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 m_queryField.Adopt(finish: true);
             }
 
-            return m_queryField.Field;
+            return m_published.Read();
         }
     }
 

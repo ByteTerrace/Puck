@@ -13,15 +13,15 @@ public sealed partial class SdfFieldEvaluator {
     /// interval over every box inside it, so a box inside one its interval proves clear is proved clear by its own.</summary>
     internal bool BoxBoundsIsotonic {
         get {
-            foreach (ref readonly var instruction in m_instructions.AsSpan()) {
+            foreach (ref readonly var instruction in m_instructions.GetSpan()) {
                 if ((instruction.PointAction == SdfPointAction.ShapeBlend) && !ShapeBoundsIsotonic(instruction: in instruction)) {
                     return false;
                 }
-                if (instruction.ReliefMasks is not { } masks) {
+                if (instruction.ReliefMasks.In(m_masks) is not { IsEmpty: false } masks) {
                     continue;
                 }
                 foreach (var mask in masks) {
-                    foreach (var region in mask.Regions) {
+                    foreach (var region in mask.Regions.In(m_maskRegions)) {
                         if (!ShapeBoundsIsotonic(instruction: region.Primitive)) {
                             return false;
                         }

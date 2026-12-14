@@ -1,3 +1,5 @@
+using System.Numerics;
+using Puck.Abstractions.Memory;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Puck.Abstractions.Counting;
@@ -63,7 +65,13 @@ public sealed partial class SdfFieldEvaluator {
     private static readonly int[] EmptyTape = [0, 0];
 
     [ThreadStatic]
-    private static List<(int First, int End)>? RegionRecord;
+    private static OwnedBuffer<(int First, int End)>? RegionRecord;
+    [ThreadStatic]
+    private static OwnedBuffer<int>? RegionTape;
+    [ThreadStatic]
+    private static OwnedBuffer<int>? OtherTape;
+    [ThreadStatic]
+    private static OwnedBuffer<int>? RegionBounds;
 
     private readonly RegionIndex? m_regions;
     // Whether a point walk marks a region no walk has reached before a later one records it; a walk of an evaluator
@@ -111,21 +119,21 @@ public sealed partial class SdfFieldEvaluator {
     // root region before. A region is recorded on the second point walk that reaches it and only marked on the first,
     // which reads the region around it (the whole stream, for a root): a point no later walk comes near costs one walk,
     // and an index that drops its regions loses only those walks came back to.
-    private bool TryRegionTape(FixedVector3 point, out ReadOnlySpan<int> tape) {
+    private bool TryRegionTape(FixedVector3 point, out RegionNode tape) {
         var region = RegionAt(least: RegionLeafShift, record: !m_marksRegions, x: point.X.Value, y: point.Y.Value, z: point.Z.Value, edge: out _, settled: out _);
 
-        tape = ((region is null) ? default : region.Tape);
+        tape = region!;
 
         return (region is not null);
     }
     // TryRegionTape through a cursor: a point inside the cube of the settled region the cursor holds reads that region's
     // tape with no lookup; any other point looks its region up and leaves the cursor on it when it is settled.
-    private bool TryRegionTape(FixedVector3 point, ref RegionCursor cursor, out ReadOnlySpan<int> tape) {
+    private bool TryRegionTape(FixedVector3 point, ref RegionCursor cursor, out RegionNode tape) {
         var (x, y, z) = (point.X.Value, point.Y.Value, point.Z.Value);
 
         if (cursor.TryHeld(index: m_regions!, x: x, y: y, z: z, node: out var held)) {
             RegionWork.Count(kind: RegionCursorKept);
-            tape = held.Tape;
+            tape = held;
 
             return true;
         }
@@ -133,7 +141,7 @@ public sealed partial class SdfFieldEvaluator {
         var region = RegionAt(least: RegionLeafShift, record: !m_marksRegions, x: x, y: y, z: z, edge: out var edge, settled: out var settled);
 
         cursor = (((region is not null) && settled) ? new RegionCursor(index: m_regions!, node: region, edge: edge, x: x, y: y, z: z) : default);
-        tape = ((region is null) ? default : region.Tape);
+        tape = region!;
 
         return (region is not null);
     }
@@ -293,7 +301,7 @@ public sealed partial class SdfFieldEvaluator {
                     if (!reaches.IsEmpty) {
                         SdfBoundsCache.ProcessWork.Add(amount: region.Bounds.Length, kind: SdfBoundsCache.PrepassBounds);
 
-                        foreach (var bound in region.Bounds) {
+                        foreach (var bound in region.Bounds.Span) {
                             RankBoxReach(bound: bound, primer: ref primer, query: in query, reaches: BoxReaches());
                         }
                     }
@@ -307,11 +315,12 @@ public sealed partial class SdfFieldEvaluator {
                         query: in query,
                         reaches: reaches,
                         rotationsExpanded: ref expanded,
-                        tape: region.Tape,
+                        tape: region.Tape.Span,
                         walked: ref walked,
                         world: part
                     );
 
+                    GC.KeepAlive(region);
                     if (progress.Cursor is { Paused: true }) {
                         progress.Parts = ordinal - 1;
                         progress.Hull = result;
@@ -422,12 +431,12 @@ public sealed partial class SdfFieldEvaluator {
         ));
         Span<uint> words = [unchecked((uint)m_stepScale.Value), unchecked((uint)(m_stepScale.Value >> 32)), (m_primeable ? 1u : 0u)];
         using var operands = Puck.Abstractions.Memory.ScratchContext.OfThread.List<UInt128>(capacity: 64);
-        var included = new bool[tables.Ranges.Length];
+        using var included = OwnedBuffer<bool>.OfLength(null, tables.Ranges.Count, clear: true);
         var any = (tables.RootRows > 0);
 
         operands.Add(item: m_readingKey);
         operands.Add(item: tables.RootKey);
-        for (var instance = 0; (instance < tables.Ranges.Length); instance++) {
+        for (var instance = 0; (instance < tables.Ranges.Count); instance++) {
             if (Clears(instance: instance, query: in query, tables: tables)) { continue; }
             if (tables.Sampled[instance]) { return false; }
             included[instance] = true;
@@ -469,7 +478,8 @@ public sealed partial class SdfFieldEvaluator {
         var walked = 0L;
         var found = -1;
 
-        if ((m_regions is not null) && TryRegionTape(point: point, tape: out var tape)) {
+        if ((m_regions is not null) && TryRegionTape(point: point, tape: out var node)) {
+            var tape = node.Tape.Span;
             // The instances a row of the tape belongs to, each asked once: a tape's ranges stand in stream order, so the
             // rows of one instance are met together.
             var asked = -1;
@@ -489,8 +499,9 @@ public sealed partial class SdfFieldEvaluator {
                     row = Math.Max(val1: (row + 1), val2: ranges[index].End);
                 }
             }
+            GC.KeepAlive(node);
         } else {
-            for (var index = 0; (index < ranges.Length); index++) {
+            for (var index = 0; (index < ranges.Count); index++) {
                 if ((ranges[index].End > ranges[index].First) && !SphereMisses(instance: ranges[index], point: point, radius: tables.Radii[index])) {
                     Ask(index: index, distance: ref distance);
                 }
@@ -531,14 +542,14 @@ public sealed partial class SdfFieldEvaluator {
 
     // An evaluator of the instructions outside every instance and the included instances, which keep their ranges so it
     // culls them by certificate as this evaluator does, regional as the presentation field is.
-    private static SdfFieldEvaluator Restricted(PartTables tables, bool[] included) {
-        var instances = new List<int>(capacity: included.Length);
+    private static SdfFieldEvaluator Restricted(PartTables tables, OwnedBuffer<bool> included) {
+        using var instances = new OwnedBuffer<int>(null, capacity: included.Length);
 
         for (var instance = 0; (instance < included.Length); instance++) {
             if (included[instance]) { instances.Add(item: instance); }
         }
 
-        return new SdfFieldEvaluator(projection: tables.Whole.ProjectInstances(instances: instances), reading: SdfFieldReading.Contact, regional: true);
+        return new SdfFieldEvaluator(projection: tables.Whole.ProjectInstances(new MemoryList<int>(instances.Memory)), reading: SdfFieldReading.Contact, regional: true);
     }
     // Whether an instance's solid provably cannot reach a box: only where every compose outside a scope is a hard union,
     // by its certificate (its field at least a raw throughout the box) or by its packed bound sphere missing the box.
@@ -568,7 +579,25 @@ public sealed partial class SdfFieldEvaluator {
     // instruction that reads a sampled field, how many instructions stand outside every instance, whether one of them
     // reads a sampled field, the key of those instructions in stream order, the whole program's projection the parts are
     // projected from, and the part evaluators by key.
-    private sealed record PartTables(IReadOnlyList<UInt128> Keys, int[] InstanceOfRow, SdfInstanceRange[] Ranges, float[] Radii, int[] BoundOf, bool[] Sampled, int RootRows, bool RootSampled, UInt128 RootKey, SdfFieldProjection Whole) {
+    // Query projections need only the instance interval, sphere and identity. Renderer-only lists,
+    // displacements and glyph runs must not keep the original program alive.
+    private readonly record struct Instance(int First, int End, bool Dynamic, Vector3 Center, float Radius, int Slot, ulong Part);
+
+    private sealed class InstanceTable(OwnedBuffer<Instance> rows) : IReadOnlyList<SdfInstanceRange> {
+        public int Count => rows.Length;
+        public SdfInstanceRange this[int index] {
+            get {
+                ref readonly var row = ref rows[index];
+                return new(row.First, row.End, row.Dynamic, row.Center, row.Radius, row.Slot) { Part = row.Part };
+            }
+        }
+        public IEnumerator<SdfInstanceRange> GetEnumerator() {
+            for (var i = 0; i < Count; i++) { yield return this[i]; }
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private sealed record PartTables(OwnedBuffer<UInt128> Keys, OwnedBuffer<int> InstanceOfRow, InstanceTable Ranges, OwnedBuffer<float> Radii, OwnedBuffer<int> BoundOf, OwnedBuffer<bool> Sampled, int RootRows, bool RootSampled, UInt128 RootKey, SdfFieldProjection Whole) {
         // At most this many at once, built once a key and dropped whole past it, as the region index is.
         public Puck.Abstractions.CodeDerivedMemo<UInt128, SdfFieldEvaluator> Restricted { get; } = new(bound: 256);
     }
@@ -583,28 +612,35 @@ public sealed partial class SdfFieldEvaluator {
             return null;
         }
 
-        var instanceOfRow = new int[m_instructions.Length];
-        var radii = new float[ranges.Count];
+        using var scratch = new NativeStorage();
+        var keys = m_storage.Buffer<UInt128>(parts.Count);
+        for (var index = 0; index < parts.Count; index++) { keys[index] = parts[index]; }
+        var rows = m_storage.Buffer<Instance>(ranges.Count);
+        var saved = new InstanceTable(rows);
+        var instanceOfRow = m_storage.Buffer<int>(m_instructions.Length);
+        var radii = m_storage.Buffer<float>(ranges.Count);
 
-        Array.Fill(array: instanceOfRow, value: -1);
+        instanceOfRow.GetSpan().Fill(-1);
         for (var index = 0; (index < ranges.Count); index++) {
             for (var row = ranges[index].First; (row < ranges[index].End); row++) { instanceOfRow[row] = index; }
+            var range = ranges[index];
+            rows[index] = new(range.First, range.End, range.IsDynamic, range.Center, range.Radius, range.Slot, range.Part);
             radii[index] = program.InstanceBoundRadius(index: index);
         }
 
         var instances = ranges.Count;
-        var boundOf = new int[instances];
-        var sampled = new bool[instances];
+        var boundOf = m_storage.Buffer<int>(instances);
+        var sampled = m_storage.Buffer<bool>(instances);
         var rootSampled = false;
-        var first = new int[instances];
-        var end = new int[instances];
-        var roots = new List<UInt128>();
+        var first = scratch.Buffer<int>(instances);
+        var end = scratch.Buffer<int>(instances);
+        var roots = scratch.Buffer<UInt128>(0);
 
-        Array.Fill(array: boundOf, value: -1);
-        Array.Fill(array: first, value: int.MaxValue);
+        boundOf.GetSpan().Fill(-1);
+        first.GetSpan().Fill(int.MaxValue);
         for (var row = 0; (row < instanceOfRow.Length); row++) {
             var instance = instanceOfRow[row];
-            var reads = (m_instructions[row].SampledRegion is not null);
+            var reads = (m_instructions[row].SampledRegion != 0);
 
             if (instance < 0) {
                 roots.Add(item: parts[row]);
@@ -626,14 +662,14 @@ public sealed partial class SdfFieldEvaluator {
         return new PartTables(
             BoundOf: boundOf,
             InstanceOfRow: instanceOfRow,
-            Keys: parts,
+            Keys: keys,
             Radii: radii,
-            Ranges: [.. ranges],
-            RootKey: Puck.Abstractions.Compilation.StructuralKey.Of(immediate: 0u, kind: BoxKeyKind, operands: [.. roots], type: 0u, words: []),
-            RootRows: roots.Count,
+            Ranges: saved,
+            RootKey: Puck.Abstractions.Compilation.StructuralKey.Of(immediate: 0u, kind: BoxKeyKind, operands: roots.GetSpan(), type: 0u, words: []),
+            RootRows: roots.Length,
             RootSampled: rootSampled,
             Sampled: sampled,
-            Whole: program.Project()
+            Whole: SdfFieldProjection.ProjectFrom(program, null, SdfFieldRootMode.None, null, null, null, saved, m_storage)
         );
     }
     // A side's width in raws: its ends lie inside the frame, so their difference fits unsigned.
@@ -647,7 +683,7 @@ public sealed partial class SdfFieldEvaluator {
             Y: CellSide(cell: y, least: -m_frameRaw, most: m_frameRaw, pad: RegionPad, shift: shift),
             Z: CellSide(cell: z, least: -m_frameRaw, most: m_frameRaw, pad: RegionPad, shift: shift)
         )), walked: out var walked);
-        var tape = TapeOf(instructions: out var instructions, length: m_instructions.Length, record: record, within: parent?.Tape);
+        var tape = TapeOf(RegionTape ??= Scratch.Buffer<int>(0), instructions: out var instructions, length: m_instructions.Length, record: record, within: parent?.Tape);
 
         RegionWork.Count(kind: RegionsBuilt);
         RegionWork.Add(amount: walked, kind: RegionBuildInstructions);
@@ -655,7 +691,9 @@ public sealed partial class SdfFieldEvaluator {
 
         // Only a region whose tape is long hands its instances on: to a child's record when it divides, and to a box
         // query's walk over it (BoundsOverRegions) at any edge.
-        return new RegionNode(bounds: ((instructions > RegionShortTape) ? BoundsIn(candidates: parent?.Bounds, tape: tape) : []), instructions: instructions, tape: tape);
+        var bounds = instructions > RegionShortTape ? BoundsIn(tape, parent?.Bounds) : default;
+        GC.KeepAlive(parent);
+        return m_regions!.Save(tape, bounds, instructions);
     }
     // The regional box walk over a box (the walk a region's tape is recorded by), over the whole stream or a parent's tape,
     // with the primer chosen among the instances that walk can meet; the ranges it kept, in this thread's record list, which
@@ -675,22 +713,22 @@ public sealed partial class SdfFieldEvaluator {
             new FixedInterval(box.Minimum.X, box.Maximum.X),
             new FixedInterval(box.Minimum.Y, box.Maximum.Y),
             new FixedInterval(box.Minimum.Z, box.Maximum.Z)));
-        var left = Tape(this, in query);
-        var right = Tape(other, in query);
+        var left = Tape(this, in query, RegionTape ??= Scratch.Buffer<int>(0));
+        var right = Tape(other, in query, OtherTape ??= Scratch.Buffer<int>(0));
         int a = 0, b = 0, i = 0, j = 0;
         while (true) {
             var x = Next(left, ref a, ref i);
             var y = Next(right, ref b, ref j);
             if (x < 0 || y < 0) { return x == y; }
-            if (m_instructions[x].SampledRegion is not null || m_instructions[x] != other.m_instructions[y] ||
+            if (m_instructions[x].HasSideData || m_instructions[x] != other.m_instructions[y] ||
                 (!m_rootFrames.IsEmpty ? m_rootFrames.Span[x] : default) !=
                 (!other.m_rootFrames.IsEmpty ? other.m_rootFrames.Span[y] : default)) { return false; }
         }
 
-        static int[] Tape(SdfFieldEvaluator field, in BoxQuery query) => TapeOf(
+        static ReadOnlySpan<int> Tape(SdfFieldEvaluator field, in BoxQuery query, OwnedBuffer<int> rows) => TapeOf(rows,
             record: field.RecordWalk(in query, null, out _), within: null, length: field.m_instructions.Length, instructions: out _);
 
-        static int Next(int[] tape, ref int range, ref int index) {
+        static int Next(ReadOnlySpan<int> tape, ref int range, ref int index) {
             while (range < tape.Length) {
                 index = Math.Max(index, tape[range]);
                 if (index < tape[range + 1]) { return index++; }
@@ -700,11 +738,11 @@ public sealed partial class SdfFieldEvaluator {
         }
     }
 
-    private List<(int First, int End)> RecordWalk(in BoxQuery query, RegionNode? parent, out int walked) {
+    private OwnedBuffer<(int First, int End)> RecordWalk(in BoxQuery query, RegionNode? parent, out int walked) {
         var cullBounds = m_cullBounds;
         var reaches = BoxReaches();
         var primer = BoxPrimer.None;
-        var record = (RegionRecord ??= []);
+        var record = (RegionRecord ??= Scratch.Buffer<(int First, int End)>(0));
         var expanded = 0;
 
         walked = 0;
@@ -714,7 +752,7 @@ public sealed partial class SdfFieldEvaluator {
                 RankBoxReach(bound: bound, primer: ref primer, query: in query, reaches: reaches, regional: true);
             }
         } else {
-            foreach (var bound in parent.Bounds) {
+            foreach (var bound in parent.Bounds.Span) {
                 RankBoxReach(bound: bound, primer: ref primer, query: in query, reaches: reaches, regional: true);
             }
         }
@@ -727,11 +765,12 @@ public sealed partial class SdfFieldEvaluator {
             reaches: reaches.AsSpan(start: 0, length: cullBounds.Length),
             record: record,
             rotationsExpanded: ref expanded,
-            tape: ((parent is null) ? default : parent.Tape.AsSpan()),
+            tape: ((parent is null) ? default : parent.Tape.Span),
             walked: ref walked,
             world: query.Box
         );
 
+        GC.KeepAlive(parent);
         return record;
     }
     // One side of a region cell on an axis: the cell's raws and a pad either side, held between two raws.
@@ -745,12 +784,12 @@ public sealed partial class SdfFieldEvaluator {
     }
     // A walk's record as a tape: its ranges in stream order, joined where they meet or overlap (the primer's own walk
     // records its instance ahead of its place), held inside the stream and, for a child, inside its parent's tape.
-    private static int[] TapeOf(List<(int First, int End)> record, int[]? within, int length, out int instructions) {
-        record.Sort(comparison: static (left, right) => left.First.CompareTo(value: right.First));
+    private static ReadOnlySpan<int> TapeOf(OwnedBuffer<int> tape, OwnedBuffer<(int First, int End)> record, ReadOnlyMemory<int>? within, int length, out int instructions) {
+        record.GetSpan().Sort(comparison: static (left, right) => left.First.CompareTo(value: right.First));
 
         var joined = 0;
 
-        for (var read = 0; (read < record.Count); read++) {
+        for (var read = 0; (read < record.Length); read++) {
             var (first, end) = record[read];
             var last = Math.Min(val1: end, val2: length);
 
@@ -765,7 +804,9 @@ public sealed partial class SdfFieldEvaluator {
             }
         }
 
-        var tape = new List<int>(capacity: (2 * joined));
+        tape.Clear();
+        tape.Reserve(checked(2 * joined));
+        var parent = within.GetValueOrDefault().Span;
         var at = 0;
 
         instructions = 0;
@@ -781,13 +822,13 @@ public sealed partial class SdfFieldEvaluator {
                 continue;
             }
 
-            while ((at < within.Length) && (within[(at + 1)] <= first)) {
+            while ((at < parent.Length) && (parent[(at + 1)] <= first)) {
                 at += 2;
             }
 
-            for (var held = at; ((held < within.Length) && (within[held] < end)); held += 2) {
-                var from = Math.Max(val1: first, val2: within[held]);
-                var to = Math.Min(val1: end, val2: within[(held + 1)]);
+            for (var held = at; ((held < parent.Length) && (parent[held] < end)); held += 2) {
+                var from = Math.Max(val1: first, val2: parent[held]);
+                var to = Math.Min(val1: end, val2: parent[(held + 1)]);
 
                 if (from < to) {
                     tape.Add(item: from);
@@ -797,17 +838,18 @@ public sealed partial class SdfFieldEvaluator {
             }
         }
 
-        return ((tape.Count == 0) ? EmptyTape : [.. tape]);
+        return tape.Length == 0 ? EmptyTape : tape.GetSpan();
     }
     // The cullable instances whose first instruction a tape holds, of a parent's or of them all, in First order: the
     // instances a walk over the tape can test.
-    private int[] BoundsIn(int[] tape, int[]? candidates) {
+    private ReadOnlySpan<int> BoundsIn(ReadOnlySpan<int> tape, ReadOnlyMemory<int>? candidates) {
         var cullBounds = m_cullBounds;
-        var held = new List<int>();
+        var held = RegionBounds ??= Scratch.Buffer<int>(0);
+        held.Clear();
         var at = 0;
 
         for (var index = 0; (index < (candidates?.Length ?? cullBounds.Length)); index++) {
-            var bound = ((candidates is null) ? index : candidates[index]);
+            var bound = ((candidates is null) ? index : candidates.Value.Span[index]);
             var first = cullBounds[bound].First;
 
             while ((at < tape.Length) && (tape[(at + 1)] <= first)) {
@@ -819,7 +861,7 @@ public sealed partial class SdfFieldEvaluator {
             }
         }
 
-        return [.. held];
+        return held.GetSpan();
     }
 
     // The regions a regional evaluator has recorded: its root regions by cell, each the head of its own octree.
@@ -827,6 +869,23 @@ public sealed partial class SdfFieldEvaluator {
         public readonly ConcurrentDictionary<RegionKey, RegionNode> Roots = new();
 
         private int m_count;
+        private readonly Lock m_pages = new();
+        private Memory<int> m_free;
+
+        // Immutable slices share a page. When the index resets, outstanding cursors and in-flight
+        // walks keep their pages alive without retaining the entire previous index.
+        public RegionNode Save(ReadOnlySpan<int> tape, ReadOnlySpan<int> bounds, int instructions) {
+            var length = checked(tape.Length + bounds.Length);
+            Memory<int> rows;
+            lock (m_pages) {
+                if (m_free.Length < length) { m_free = OwnedBuffer<int>.Detached(Math.Max(4096, length)); }
+                rows = m_free[..length];
+                m_free = m_free[length..];
+            }
+            tape.CopyTo(rows.Span);
+            bounds.CopyTo(rows.Span[tape.Length..]);
+            return new RegionNode(rows[..tape.Length], rows[tape.Length..], instructions);
+        }
 
         // Counts one region marked or recorded, and drops every region when the index has reached its limit. The walk
         // that takes the count from the limit's far side back to zero is the one that drops them, so a count another
@@ -843,13 +902,13 @@ public sealed partial class SdfFieldEvaluator {
     // One region: its tape as pairs of a range's first instruction and the one after its last, the cullable instances
     // the tape holds (of a region whose tape is long), the instructions it holds, and its eight children by the low bit of
     // each axis's cell, each null until a walk reaches it and Reached until a second walk records it.
-    internal sealed class RegionNode(int[] tape, int[] bounds, int instructions) {
+    internal sealed class RegionNode(ReadOnlyMemory<int> tape, ReadOnlyMemory<int> bounds, int instructions) {
         // The mark of a region one walk has reached and none has recorded.
-        public static readonly RegionNode Reached = new(bounds: [], instructions: 0, tape: EmptyTape);
+        public static readonly RegionNode Reached = new(bounds: default, instructions: 0, tape: EmptyTape);
 
-        public readonly int[] Bounds = bounds;
+        public readonly ReadOnlyMemory<int> Bounds = bounds;
         public readonly int Instructions = instructions;
-        public readonly int[] Tape = tape;
+        public readonly ReadOnlyMemory<int> Tape = tape;
 
         public RegionNode?[]? Children;
     }

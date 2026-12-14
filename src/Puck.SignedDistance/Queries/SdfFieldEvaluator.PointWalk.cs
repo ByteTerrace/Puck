@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -10,7 +11,7 @@ namespace Puck.SignedDistance.Queries;
 public sealed partial class SdfFieldEvaluator {
     // Per thread, the reach of every cullable instance from the point being walked, filled once per walk.
     [ThreadStatic]
-    private static FixedQ4816[]? PointReachScratch;
+    private static OwnedBuffer<FixedQ4816>? PointReachScratch;
 
     /// <inheritdoc/>
     /// <remarks>The evaluated point is the exact world-space displacement from the world origin — <c>position</c>
@@ -67,7 +68,8 @@ public sealed partial class SdfFieldEvaluator {
         }
 
         if ((m_regions is not null) && TryRegionTape(cursor: ref cursor, point: worldPosition, tape: out var tape)) {
-            (distance, material, instructionsWalked) = WalkPoint(candidate: -1, reaches: [], tape: tape, worldPosition: worldPosition);
+            (distance, material, instructionsWalked) = WalkPoint(candidate: -1, reaches: [], tape: tape.Tape.Span, worldPosition: worldPosition);
+            GC.KeepAlive(tape);
 
             return true;
         }
@@ -99,7 +101,7 @@ public sealed partial class SdfFieldEvaluator {
         var cullBounds = m_cullBounds;
         var scratch = (((PointReachScratch is { } held) && (held.Length >= cullBounds.Length))
             ? held
-            : (PointReachScratch = CreateReachScratch(length: cullBounds.Length, work: PointWork, arrays: PointScratchArraysCreated, bytes: PointScratchPayloadCreated)));
+            : (PointReachScratch = GrowReaches(PointReachScratch, length: cullBounds.Length, work: PointWork, arrays: PointScratchArraysCreated, bytes: PointScratchPayloadCreated)));
         var candidate = -1;
 
         for (var bound = 0; (bound < cullBounds.Length); bound++) {
@@ -412,24 +414,24 @@ public sealed partial class SdfFieldEvaluator {
     // A relief at its masks' weight (MaskProduct), one for an unmasked relief. The shared formula adds nothing, and
     // reads no noise, at a weight of exactly zero.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static FixedQ4816 WeightedRelief(in CompiledInstruction instruction, FixedVector3 localPosition, FixedQ4816 resultDistance, ref PowerWork powerWork) =>
+    private FixedQ4816 WeightedRelief(in CompiledInstruction instruction, FixedVector3 localPosition, FixedQ4816 resultDistance, ref PowerWork powerWork) =>
         NoiseDisplaceField(
             distance: resultDistance,
             instruction: in instruction,
             p: localPosition,
-            weight: ((instruction.ReliefMasks is { } masks) ? MaskProduct(masks: masks, powerWork: ref powerWork, q: localPosition) : FixedQ4816.One)
+            weight: ((instruction.ReliefMasks.In(m_masks) is { IsEmpty: false } masks) ? MaskProduct(masks: masks, powerWork: ref powerWork, q: localPosition) : FixedQ4816.One)
         );
     // The product of a masked relief's weights at its point q: per mask, the least distance of its regions, each its
     // primitive (EvaluateShape) at u = turn_back(q - origin), read against the band. Once a mask's distance is at or below
     // its start its weight is its inside whatever its remaining regions read, so they are not evaluated; once the product
     // is exactly zero, neither are the remaining masks. The kernels' row walk is sdfMaskProduct (field/sdf-map.hlsli); the band's weight is the shared formula.
-    private static FixedQ4816 MaskProduct(ReliefMaskFixed[] masks, FixedVector3 q, ref PowerWork powerWork) {
+    private FixedQ4816 MaskProduct(ReadOnlySpan<ReliefMaskFixed> masks, FixedVector3 q, ref PowerWork powerWork) {
         var weight = FixedQ4816.One;
 
         foreach (var mask in masks) {
             var distance = FixedQ4816.MaxValue;
 
-            foreach (var region in mask.Regions) {
+            foreach (var region in mask.Regions.In(m_maskRegions)) {
                 // A region the point stands past its band's end from cannot lower the weight (ReliefRegionFixed.Far).
                 if (region.Far(q: q)) { continue; }
 

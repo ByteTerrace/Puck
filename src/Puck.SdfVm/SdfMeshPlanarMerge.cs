@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
@@ -248,7 +247,7 @@ public static class SdfMeshPlanarMerge {
         private OwnedBuffer<int> m_vertexRegion = null!;
         private OwnedBuffer<int> m_siteRegion = null!;
         private OwnedBuffer<int> m_siteOther = null!;
-        private readonly List<(Vector3 Normal, double Offset)> m_planes = [];
+        private OwnedBuffer<(Vector3 Normal, double Offset)> m_planes = null!;
         private OwnedBuffer<int> m_claimedSites = null!;
         private OwnedBuffer<int> m_claimedVertices = null!;
         private OwnedBuffer<int> m_queue = null!;
@@ -356,7 +355,8 @@ public static class SdfMeshPlanarMerge {
             m_members = mesh.VertexMembers;
             m_cosine = MathF.Cos(x: float.DegreesToRadians(degrees: m_degrees));
             // The flattening's tables are native scratch, so a bake's flattening of every level gives the collector nothing.
-            m_scope = new RentedScope();
+            m_scope = new RentedScope(mesh.Products?.Owner, mesh.Products?.Allocator);
+            m_planes = m_scope.RentList<(Vector3 Normal, double Offset)>();
             m_faces = m_scope.Buffer<Vector3>(length: triangles);
             m_across = m_scope.Buffer<int>(length: (3 * triangles));
             m_keys = m_scope.Buffer<(long Key, int Half)>(length: (3 * triangles));
@@ -427,7 +427,7 @@ public static class SdfMeshPlanarMerge {
             var scope = m_scope!;
             var vertices = m_positions.Length;
 
-            m_site = m_mesh.Sites();
+            m_site = m_mesh.Sites(scope);
             m_regionOf = scope.Buffer<int>(length: triangles);
             m_vertexRegion = scope.Buffer<int>(length: vertices);
             m_siteRegion = scope.Buffer<int>(length: vertices);
@@ -582,7 +582,7 @@ public static class SdfMeshPlanarMerge {
                 var normal = m_faces[seed];
                 var (sa, sb, sc) = (positions[((int)indices[(3 * seed)])], positions[((int)indices[((3 * seed) + 1)])], positions[((int)indices[((3 * seed) + 2)])]);
 
-                m_region = m_planes.Count;
+                m_region = m_planes.Length;
                 m_normal = normal;
                 m_offset = (((VectorFunctions.DotWide(first: normal, second: sa) + VectorFunctions.DotWide(first: normal, second: sb)) + VectorFunctions.DotWide(first: normal, second: sc)) / 3.0);
                 m_material = (materials.IsEmpty ? 0u : materials[seed]);
@@ -594,14 +594,14 @@ public static class SdfMeshPlanarMerge {
                 Claim(triangle: seed);
                 m_growing = true;
             }
-            if (m_planes.Count == 0) { return End(flattened: m_mesh); }
-            m_moved = RentedScope.Allocate<Vector3>(m_mesh.Products, m_positions.Length);
+            if (m_planes.Length == 0) { return End(flattened: m_mesh); }
+            m_moved = SdfMeshStorage.WritePlane<Vector3>(m_mesh.Products, m_positions.Length);
 
             return Enter(phase: Phase.Positions);
         }
         private bool Positions(WorkBudget budget) {
             if (!SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_moved.Span, source: m_positions.Span)) { return false; }
-            m_turned = RentedScope.Allocate<Vector3>(m_mesh.Products, m_normals.Length);
+            m_turned = SdfMeshStorage.WritePlane<Vector3>(m_mesh.Products, m_normals.Length);
 
             return Enter(phase: Phase.Normals);
         }
@@ -657,8 +657,8 @@ public static class SdfMeshPlanarMerge {
 
             var mesh = m_mesh;
 
-            m_check ??= new SdfMesh.Construction(indices: (mesh.LetsGoPlanes ? m_indices.ToArray() : m_indices), members: mesh.Members, normals: m_turned, positions: m_moved,
-                triangleMaterials: (mesh.LetsGoPlanes ? m_materials.ToArray() : m_materials), vertexMembers: mesh.VertexMembers, influences: mesh.Influences);
+            m_check ??= new SdfMesh.Construction(indices: (mesh.LetsGoPlanes ? SdfMeshStorage.Copy(mesh.Products, m_indices) : m_indices), members: mesh.Members, normals: m_turned, positions: m_moved,
+                triangleMaterials: (mesh.LetsGoPlanes ? SdfMeshStorage.Copy(mesh.Products, m_materials) : m_materials), vertexMembers: mesh.VertexMembers, influences: mesh.Influences);
             if (!m_check.Advance(budget)) { return false; }
             return End(flattened: new SdfMesh(m_check) {
                 BakeCell = mesh.BakeCell,
@@ -704,21 +704,21 @@ public static class SdfMeshPlanarMerge {
         // How far a dropped crease vertex may lie off the chord that replaces it, in metres (Merge's creaseTolerance), and
         // per chord between two sites (CreaseKey) the most a vertex dropped under it lies off it.
         private readonly float m_creaseTolerance;
-        private readonly Dictionary<long, float> m_chordError = [];
-        private readonly List<(int A, int B, int C)> m_firstEars = [];
-        private readonly List<int> m_firstRing = [];
-        private readonly List<int> m_firstPolygon = [];
-        private readonly List<int> m_firstOuter = [];
+        private readonly OwnedLongMap<float> m_chordError;
+        private readonly OwnedBuffer<(int A, int B, int C)> m_firstEars;
+        private readonly OwnedBuffer<int> m_firstRing;
+        private readonly OwnedBuffer<int> m_firstPolygon;
+        private readonly OwnedBuffer<int> m_firstOuter;
 
         // Scratch every removal reuses.
-        private readonly List<int> m_ring = [];
-        private readonly List<int> m_polygon = [];
-        private readonly List<int> m_outer = [];
-        private readonly List<(int A, int B, int C)> m_ears = [];
+        private readonly OwnedBuffer<int> m_ring;
+        private readonly OwnedBuffer<int> m_polygon;
+        private readonly OwnedBuffer<int> m_outer;
+        private readonly OwnedBuffer<(int A, int B, int C)> m_ears;
         private readonly Stack<int> m_flips = new();
-        private int[] m_previous = [];
-        private int[] m_following = [];
-        private int[] m_outside = [];
+        private readonly OwnedBuffer<int> m_previous;
+        private readonly OwnedBuffer<int> m_following;
+        private readonly OwnedBuffer<int> m_outside;
 
         // Twins' tables: each vertex's first half-edge in the outgoing list, the outgoing half-edges vertex by vertex, and
         // how many of each vertex's are filled.
@@ -781,12 +781,24 @@ public static class SdfMeshPlanarMerge {
             m_indices = held.Indices;
             m_materials = held.TriangleMaterials;
             m_scope = scope;
+            m_chordError = scope.LongMap<float>();
+            m_firstEars = scope.RentList<(int A, int B, int C)>();
+            m_firstRing = scope.RentList<int>();
+            m_firstPolygon = scope.RentList<int>();
+            m_firstOuter = scope.RentList<int>();
+            m_ring = scope.RentList<int>();
+            m_polygon = scope.RentList<int>();
+            m_outer = scope.RentList<int>();
+            m_ears = scope.RentList<(int A, int B, int C)>();
+            m_previous = scope.RentList<int>();
+            m_following = scope.RentList<int>();
+            m_outside = scope.RentList<int>();
             m_triangles = mesh.TriangleCount;
 
             var vertices = m_positions.Length;
 
             m_vertices = vertices;
-            m_site = mesh.Sites();
+            m_site = mesh.Sites(scope);
             m_u = scope.Buffer<float>(length: vertices);
             m_w = scope.Buffer<float>(length: vertices);
             m_corners = scope.Buffer<int>(length: (3 * m_triangles));
@@ -952,8 +964,8 @@ public static class SdfMeshPlanarMerge {
 
             var remaining = (m_triangles - m_removedTriangles);
 
-            m_builtIndices = RentedScope.Allocate<uint>(m_mesh.Products, 3 * remaining);
-            m_builtMaterials = RentedScope.Allocate<uint>(m_mesh.Products, m_materials.IsEmpty ? 0 : remaining);
+            m_builtIndices = SdfMeshStorage.WritePlane<uint>(m_mesh.Products, 3 * remaining);
+            m_builtMaterials = SdfMeshStorage.WritePlane<uint>(m_mesh.Products, m_materials.IsEmpty ? 0 : remaining);
             m_remap = m_scope.Buffer<int>(length: m_vertices);
             m_remap.GetSpan().Fill(value: -1);
             m_at = 0;
@@ -987,22 +999,22 @@ public static class SdfMeshPlanarMerge {
 
             // Both fans must fill before either is replaced, so a refused one leaves the crease as it was.
             FanPolygon(fan: m_firstRing, polygon: m_firstPolygon, outer: m_firstOuter);
-            if (!Triangulate(polygon: CollectionsMarshal.AsSpan(list: m_firstPolygon))) { return false; }
+            if (!Triangulate(polygon: m_firstPolygon.GetSpan())) { return false; }
             m_firstEars.Clear();
-            m_firstEars.AddRange(collection: m_ears);
+            m_firstEars.AddRange(m_ears);
             FanPolygon(fan: m_ring, polygon: m_polygon, outer: m_outer);
-            if (!Triangulate(polygon: CollectionsMarshal.AsSpan(list: m_polygon))) { return false; }
+            if (!Triangulate(polygon: m_polygon.GetSpan())) { return false; }
 
-            Replace(ears: CollectionsMarshal.AsSpan(list: m_firstEars), outer: CollectionsMarshal.AsSpan(list: m_firstOuter), polygon: CollectionsMarshal.AsSpan(list: m_firstPolygon), ring: CollectionsMarshal.AsSpan(list: m_firstRing));
-            Replace(ears: CollectionsMarshal.AsSpan(list: m_ears), outer: CollectionsMarshal.AsSpan(list: m_outer), polygon: CollectionsMarshal.AsSpan(list: m_polygon), ring: CollectionsMarshal.AsSpan(list: m_ring));
-            m_chordError[PackedIntPair.PackUnordered(a: sites[start], b: sites[end])] = error;
+            Replace(ears: m_firstEars.GetSpan(), outer: m_firstOuter.GetSpan(), polygon: m_firstPolygon.GetSpan(), ring: m_firstRing.GetSpan());
+            Replace(ears: m_ears.GetSpan(), outer: m_outer.GetSpan(), polygon: m_polygon.GetSpan(), ring: m_ring.GetSpan());
+            m_chordError.Set(PackedIntPair.PackUnordered(a: sites[start], b: sites[end]), error);
 
             return true;
         }
         // The half-edges leaving a vertex whose triangles fan open about it, counter-clockwise from the one whose edge out
         // of the vertex no triangle shares to the one whose edge into it no triangle shares; false for a closed ring or a
         // vertex whose triangles do not make one fan.
-        private bool OpenFan(int vertex, List<int> fan) {
+        private bool OpenFan(int vertex, OwnedBuffer<int> fan) {
             var start = m_leave[vertex];
             var steps = 0;
 
@@ -1017,11 +1029,11 @@ public static class SdfMeshPlanarMerge {
             do {
                 fan.Add(item: half);
                 half = m_twins[Previous(half: half)];
-            } while ((half >= 0) && (fan.Count < m_degree[vertex]));
+            } while ((half >= 0) && (fan.Length < m_degree[vertex]));
 
-            return ((half < 0) && (fan.Count == m_degree[vertex]));
+            return ((half < 0) && (fan.Length == m_degree[vertex]));
         }
-        private bool InRegion(List<int> fan, int region) {
+        private bool InRegion(OwnedBuffer<int> fan, int region) {
             foreach (var half in fan) {
                 if (m_regionOf[(half / 3)] != region) { return false; }
             }
@@ -1030,10 +1042,10 @@ public static class SdfMeshPlanarMerge {
         }
         // The outline places either side of an open fan's vertex: the far end of its first triangle's open edge, and the
         // near end of its last triangle's.
-        private (int Start, int End) Ends(List<int> fan) => (m_corners[Next(half: fan[0])], m_corners[Previous(half: fan[^1])]);
+        private (int Start, int End) Ends(OwnedBuffer<int> fan) => (m_corners[Next(half: fan[0])], m_corners[Previous(half: fan[^1])]);
         // The polygon an open fan's removal leaves, from its first outline place round to its last, and the half-edge outside
         // each of its edges: the fan's outer edges' twins, and none across the chord that closes it.
-        private void FanPolygon(List<int> fan, List<int> polygon, List<int> outer) {
+        private void FanPolygon(OwnedBuffer<int> fan, OwnedBuffer<int> polygon, OwnedBuffer<int> outer) {
             polygon.Clear();
             outer.Clear();
             foreach (var half in fan) {
@@ -1303,7 +1315,7 @@ public static class SdfMeshPlanarMerge {
             return Enter(phase: Phase.Paired);
         }
         // The half-edges leaving a vertex, counter-clockwise about it, when its triangles close one ring about it.
-        private bool Ring(int vertex, List<int> ring) {
+        private bool Ring(int vertex, OwnedBuffer<int> ring) {
             var start = m_leave[vertex];
             var half = start;
 
@@ -1311,9 +1323,9 @@ public static class SdfMeshPlanarMerge {
             do {
                 ring.Add(item: half);
                 half = m_twins[Previous(half: half)];
-            } while ((half >= 0) && (half != start) && (ring.Count < m_degree[vertex]));
+            } while ((half >= 0) && (half != start) && (ring.Length < m_degree[vertex]));
 
-            return ((half == start) && (ring.Count == m_degree[vertex]) && (m_corners[start] == vertex));
+            return ((half == start) && (ring.Length == m_degree[vertex]) && (m_corners[start] == vertex));
         }
         // Removes a vertex whose triangles close a ring about it, filling the hole with the ears of the polygon about it.
         private void Remove(int vertex) {
@@ -1325,11 +1337,11 @@ public static class SdfMeshPlanarMerge {
                 m_polygon.Add(item: m_corners[Next(half: half)]);
                 m_outer.Add(item: m_twins[Next(half: half)]);
             }
-            if (!Triangulate(polygon: CollectionsMarshal.AsSpan(list: m_polygon))) { return; }
-            Replace(ears: CollectionsMarshal.AsSpan(list: m_ears), outer: CollectionsMarshal.AsSpan(list: m_outer), polygon: CollectionsMarshal.AsSpan(list: m_polygon), ring: CollectionsMarshal.AsSpan(list: m_ring));
+            if (!Triangulate(polygon: m_polygon.GetSpan())) { return; }
+            Replace(ears: m_ears.GetSpan(), outer: m_outer.GetSpan(), polygon: m_polygon.GetSpan(), ring: m_ring.GetSpan());
         }
         // Whether a ring's triangles turn once about its vertex in their plane: a ring that winds twice is no hole to fill.
-        private bool Turns(List<int> ring, int vertex) {
+        private bool Turns(OwnedBuffer<int> ring, int vertex) {
             var angle = 0.0;
 
             var (cu, cw) = (((double)m_u[vertex]), ((double)m_w[vertex]));
@@ -1354,8 +1366,8 @@ public static class SdfMeshPlanarMerge {
 
             m_ears.Clear();
             if (m_previous.Length < count) {
-                m_previous = new int[(2 * count)];
-                m_following = new int[(2 * count)];
+                m_previous.Resize(2 * count, clear: false, preserve: false);
+                m_following.Resize(2 * count, clear: false, preserve: false);
             }
             for (var at = 0; (at < count); at++) {
                 m_previous[at] = (((at + count) - 1) % count);
@@ -1429,7 +1441,7 @@ public static class SdfMeshPlanarMerge {
             // The ears replay in the order they were clipped: each polygon edge still standing, from a position to the one
             // following it, holds the half-edge outside it (the twin of the ring's outer edge, or the far side of a diagonal
             // an earlier ear cut), which the ear that takes it links.
-            if (m_outside.Length < count) { m_outside = new int[(2 * count)]; }
+            if (m_outside.Length < count) { m_outside.Resize(2 * count, clear: false, preserve: false); }
 
             var outside = m_outside.AsSpan(length: count, start: 0);
 
@@ -1560,13 +1572,13 @@ public static class SdfMeshPlanarMerge {
 
                 if (m_remap[vertex] == 0) { m_remap[vertex] = m_kept++; }
             }
-            m_keptSites = RentedScope.Allocate<int>(m_mesh.Products, m_kept);
+            m_keptSites = SdfMeshStorage.WritePlane<int>(m_mesh.Products, m_kept);
             m_firstKept = m_scope.Buffer<int>(length: m_vertices);
             m_firstKept.GetSpan().Fill(value: -1);
-            m_keptPositions = RentedScope.Allocate<Vector3>(m_mesh.Products, m_kept);
-            m_keptNormals = RentedScope.Allocate<Vector3>(m_mesh.Products, m_kept);
-            m_keptMembers = RentedScope.Allocate<byte>(m_mesh.Products, m_mesh.VertexMembers.IsEmpty ? 0 : m_kept);
-            m_keptInfluences = RentedScope.Allocate<SdfMeshInfluence>(m_mesh.Products, m_mesh.Influences.IsEmpty ? 0 : m_kept);
+            m_keptPositions = SdfMeshStorage.WritePlane<Vector3>(m_mesh.Products, m_kept);
+            m_keptNormals = SdfMeshStorage.WritePlane<Vector3>(m_mesh.Products, m_kept);
+            m_keptMembers = SdfMeshStorage.WritePlane<byte>(m_mesh.Products, m_mesh.VertexMembers.IsEmpty ? 0 : m_kept);
+            m_keptInfluences = SdfMeshStorage.WritePlane<SdfMeshInfluence>(m_mesh.Products, m_mesh.Influences.IsEmpty ? 0 : m_kept);
 
             return Enter(phase: Phase.Copied);
         }

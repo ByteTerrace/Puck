@@ -237,14 +237,18 @@ public sealed class SdfFarProduct : IDisposable {
 
             var plan = inputs.Plan;
             var geometry = new SdfMeshGeometry(Dynamic: false, Hash: plan.Key);
-            var derived = Derive(inputs: inputs, library: library, plan: plan, sourcePieces: out var pieces, sourceTriangles: out var sourceTriangles);
+            using var owner = library?.Account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "far-product");
+            // The library takes its own claim at Store. A degraded or standalone mesh instead
+            // keeps its independent planes after the clustering workspace has gone.
+            using var products = library is not null && !inputs.Degraded ? new RentedScope(owner, library.Allocator) : null;
+            var derived = Derive(owner, products, inputs: inputs, library: library, plan: plan, sourcePieces: out var pieces, sourceTriangles: out var sourceTriangles);
 
             if (derived is null) {
                 if (!inputs.Degraded) { library?.StoreEmpty(geometry: geometry, identity: identity, persist: true); }
                 return null;
             }
             return new SdfFarProduct(derived: true, key: plan.Key, materialIds: plan.Ids, palette: inputs.Materials, sourcePieces: pieces, sourceTriangles: sourceTriangles,
-                mesh: ((library is null || inputs.Degraded) ? derived : library.Store(geometry: geometry, identity: identity, materials: MaterialPlaces(count: plan.Ids.Length), mesh: derived)));
+                mesh: ((library is null || inputs.Degraded) ? derived : library.Store(geometry: geometry, identity: identity, materials: MaterialPlaces(count: plan.Ids.Length), mesh: derived, workspace: owner)));
         }
     }
 
@@ -391,12 +395,11 @@ public sealed class SdfFarProduct : IDisposable {
     // native and charged to one owner in the library's account, so a refusal ends the derivation with nothing held. A
     // placed group draws the mesh its bake draws for it; one the bake draws nothing for (no surface, or none landed) adds
     // nothing.
-    private static SdfMesh? Derive(Inputs inputs, Planned plan, SdfMeshLibrary? library, out int sourcePieces, out long sourceTriangles) {
+    private static SdfMesh? Derive(IAllocationObserver? owner, RentedScope? products, Inputs inputs, Planned plan, SdfMeshLibrary? library, out int sourcePieces, out long sourceTriangles) {
         var options = inputs.Options;
         var ids = plan.Ids;
-        using var owner = library?.Account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "far-product");
         using var cluster = new SdfMeshCluster(allocator: library?.Allocator, cell: options.Cell, owner: owner);
-        var remap = Array.Empty<int>();
+        using var remap = new OwnedBuffer<int>(library?.Allocator, owner);
         var pieces = 0;
         var triangles = 0L;
 
@@ -411,7 +414,7 @@ public sealed class SdfFarProduct : IDisposable {
         foreach (var piece in inputs.Authored) { Place(material: piece.Material, piece: piece.Mesh, placement: piece.Placement); }
         sourcePieces = pieces;
         sourceTriangles = triangles;
-        return ((cluster.TriangleCount == 0) ? null : SdfMeshChunks.Bake(allocator: library?.Allocator, mesh: cluster.Build(), owner: owner));
+        return ((cluster.TriangleCount == 0) ? null : SdfMeshChunks.Bake(allocator: library?.Allocator, mesh: cluster.Build(products), owner: owner));
 
         // Adds one placed piece's coarsest level, its triangles' ids each the material base plus the id they carry.
         void Place(SdfMesh piece, Matrix4x4 placement, int material) {
@@ -433,7 +436,7 @@ public sealed class SdfFarProduct : IDisposable {
 
             pieces++;
             triangles += (pieceIndices.Length / 3);
-            if (remap.Length < piecePositions.Length) { remap = new int[piecePositions.Length]; }
+            if (remap.Length < piecePositions.Length) { remap.Resize(piecePositions.Length, clear: false, preserve: false); }
             remap.AsSpan(start: 0, length: piecePositions.Length).Fill(value: -1);
 
             for (var corner = 0; (corner < pieceIndices.Length); corner += 3) {
@@ -480,7 +483,7 @@ public sealed class SdfFarProduct : IDisposable {
         return (VectorFunctions.MaxComponent(value: (high - low)) >= size);
     }
     // The cluster a piece's vertex joins, placed in the world: each vertex joins once, however many triangles name it.
-    private static int ClusterOf(SdfMeshCluster cluster, int[] remap, int vertex, ReadOnlySpan<Vector3> positions, ReadOnlySpan<Vector3> normals, in Matrix4x4 placement) {
+    private static int ClusterOf(SdfMeshCluster cluster, Span<int> remap, int vertex, ReadOnlySpan<Vector3> positions, ReadOnlySpan<Vector3> normals, in Matrix4x4 placement) {
         if (remap[vertex] < 0) {
             remap[vertex] = cluster.Add(
                 normal: Normalized(normal: Vector3.TransformNormal(normal: normals[vertex], matrix: placement)),

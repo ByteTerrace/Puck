@@ -242,7 +242,7 @@ public sealed class SdfMeshStore {
     /// <param name="refusal">Why a held entry was refused, or <see langword="null"/> when there was none to read.</param>
     /// <returns><see langword="true"/> when the store held a sound entry.</returns>
     public bool TryRead(UInt128 identity, SdfMeshGeometry geometry, out SdfMesh? mesh, out int[] materials, out string? refusal) =>
-        TryReadInto(declined: out _, geometry: geometry, identity: identity, materials: out materials, mesh: out mesh, refusal: out refusal, storage: new SdfMeshManagedStorage(), taking: null);
+        TryReadInto(declined: out _, geometry: geometry, identity: identity, materials: out materials, mesh: out mesh, refusal: out refusal, storage: new SdfMeshPlaneStorage(), taking: null);
 
     // Reads a geometry's entry into a storage as TryRead does, its resumable read (EntryRead) run to its end in one call:
     // the entry is stamped when it is sound, and deleted when its bytes are refused. `taking` is the taking group's ids,
@@ -278,7 +278,7 @@ public sealed class SdfMeshStore {
     /// <param name="refusal">Why a held entry was refused, or <see langword="null"/> when there was none to read.</param>
     /// <returns><see langword="true"/> when the store held a sound entry.</returns>
     public bool TryPeek(UInt128 identity, SdfMeshGeometry geometry, out SdfMesh? mesh, out int[] materials, out string? refusal) =>
-        ReadToEnd(declined: out _, materials: out materials, mesh: out mesh, read: BeginRead(geometry: geometry, identity: identity, storage: new SdfMeshManagedStorage(), taking: null, tends: false), refusal: out refusal);
+        ReadToEnd(declined: out _, materials: out materials, mesh: out mesh, read: BeginRead(geometry: geometry, identity: identity, storage: new SdfMeshPlaneStorage(), taking: null, tends: false), refusal: out refusal);
     /// <summary>Returns the files of the entries the store holds, whatever bake identity wrote them, in ordinal order of
     /// their paths.</summary>
     /// <returns>The entries' paths; none when the directory does not exist.</returns>
@@ -348,7 +348,7 @@ public sealed class SdfMeshStore {
 
         var bytes = entry.GetSpan();
 
-        return ((bytes.Length >= (HeaderBytes + ChecksumBytes)) && SdfMeshStoreDecoder.TryDecode(bytes: entry.Memory, declined: out _, key: BinaryPrimitives.ReadUInt128LittleEndian(source: bytes[8..]), materials: out materials, mesh: out mesh, refusal: out _, storage: new SdfMeshManagedStorage(), taking: null, owner: owner, workspace: in workspace));
+        return ((bytes.Length >= (HeaderBytes + ChecksumBytes)) && SdfMeshStoreDecoder.TryDecode(bytes: entry.Memory, declined: out _, key: BinaryPrimitives.ReadUInt128LittleEndian(source: bytes[8..]), materials: out materials, mesh: out mesh, refusal: out _, storage: new SdfMeshPlaneStorage(), taking: null, owner: owner, workspace: in workspace));
     }
 
     /// <summary>How long a store read waits for its account to have room for its workspace before it declines the
@@ -949,8 +949,8 @@ public sealed class SdfMeshStore {
 
     internal bool MayHoldCheckpoint(UInt128 identity, SdfMeshGeometry geometry) => EntrySetOf(identity, CheckpointExtension).MayHold(KeyOf(identity, geometry));
 
-    internal EntryRead OpenCheckpoint(UInt128 identity, SdfMeshGeometry geometry) =>
-        BeginRead(identity, geometry, new SdfMeshManagedStorage(), null, CheckpointExtension);
+    internal EntryRead OpenCheckpoint(UInt128 identity, SdfMeshGeometry geometry, RentedScope products) =>
+        BeginRead(identity, geometry, new SdfMeshPlaneStorage(products), null, CheckpointExtension);
 
     internal void WriteCheckpoint(UInt128 identity, SdfMeshGeometry geometry, SdfMesh? mesh) {
         var (capacity, peak) = SdfMeshStoreCodec.PayloadSize(mesh, exact: true);

@@ -26,7 +26,8 @@ public sealed partial class WorldFramePresenter {
     public bool TrySurface(SourceRay ray, Vector3 from, out FixedVector3 point) {
         point = default;
 
-        if (!WorldFieldSurface.TryMeet(farDistance: WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render), field: m_client.StaticField, from: from, point: out var met, ray: ray)) {
+        using var fieldRead = m_client.StaticField;
+        if (!WorldFieldSurface.TryMeet(farDistance: WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render), field: fieldRead.Field, from: from, point: out var met, ray: ray)) {
             return false;
         }
 

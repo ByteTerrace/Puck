@@ -38,6 +38,14 @@ slot for presentation-cache invalidation. It reuses finite instance certificates
 for unskippable chains and reports an infinite bound for an unsupported dynamic
 dependency; an unrelated static plane affects no dynamic slot.
 
+`SdfFieldEvaluator` owns native instruction, culling, rotation and instance
+tables. Each instruction names its variable data by an index or a range in
+the same evaluator. A relink reuses plain rows and recompiles references to
+side tables, so releasing the previous field cannot invalidate the next.
+The atlas and immutable voxel snapshots remain source assets. Regional
+walks share immutable slices of native pages. A cursor keeps its page alive
+if the regional index resets during a walk.
+
 The fixed-point superellipsoid's factored powers use a process-shared, bounded
 exact-result memo (`SdfFieldEvaluator.PowerMemoRetainedBytes`). Each atomically
 published cell holds the complete input key and result; a collision or concurrent

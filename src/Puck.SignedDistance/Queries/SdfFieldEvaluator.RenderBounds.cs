@@ -159,13 +159,13 @@ public sealed partial class SdfFieldEvaluator {
     // distance. An unbounded step answers the unbounded interval, so the frame search sees it (FindFrame) rather than
     // the hull of the weights hiding it. A mask whose distance is certainly at or below its start skips its remaining
     // regions, and an exactly zero product the remaining masks, as the point rule does.
-    private static FixedInterval MaskProductBounds(ReliefMaskFixed[] masks, IntervalVector3 q) {
+    private FixedInterval MaskProductBounds(ReadOnlySpan<ReliefMaskFixed> masks, IntervalVector3 q) {
         var weight = Point(value: FixedQ4816.One);
 
         foreach (var mask in masks) {
             FixedInterval? distance = null;
 
-            foreach (var region in mask.Regions) {
+            foreach (var region in mask.Regions.In(m_maskRegions)) {
                 // A box wholly past the region's band end reads its outside there (ReliefRegionFixed.Far).
                 if (region.Far(box: q)) { continue; }
 

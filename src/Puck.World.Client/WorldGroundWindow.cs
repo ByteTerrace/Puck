@@ -99,7 +99,7 @@ public sealed class WorldGroundWindow(JobPool? jobs = null) : IDisposable {
             fault = exception.Message;
         }
         m_derivation?.Cancel();
-        m_derivation = ((heights is null) ? null : new Derivation(draw: drawer(), heights: heights, width: Math.Max(val1: 1, val2: reach.Workers)));
+        m_derivation = ((heights is null) ? null : new Derivation(field: field, draw: drawer(), heights: heights, width: Math.Max(val1: 1, val2: reach.Workers)));
         lock (m_gate) {
             m_field = field;
             m_reach = reach;
@@ -139,7 +139,7 @@ public sealed class WorldGroundWindow(JobPool? jobs = null) : IDisposable {
             }
         }
         derivation.Drawing = null;
-        if ((result.Fault is null) && !derivation.Heights.Complete) {
+        if (!derivation.Superseded && (result.Fault is null) && !derivation.Heights.Complete) {
             m_jobs.Submit(job: derivation);
         } else {
             m_derivation = null;
@@ -153,12 +153,19 @@ public sealed class WorldGroundWindow(JobPool? jobs = null) : IDisposable {
     // One window's derivation: a unit lands a batch of tiles in landing order as one fork, at most `width` at once, then
     // asks the reader's drawing whether one is due; a drawing settles the job, which the follower lands and sets going
     // again while tiles are left.
-    private sealed class Derivation(WorldGroundHeights heights, int width, Func<WorldGroundHeights, WorldMap?> draw) : BackgroundJob {
+    private sealed class Derivation(WorldQueryField field, WorldGroundHeights heights, int width, Func<WorldGroundHeights, WorldMap?> draw) : BackgroundJob {
         public WorldGroundHeights Heights { get; } = heights;
         // The drawing this run handed back; the follower takes it as it lands the run.
         public WorldMap? Drawing { get; set; }
 
+        public bool Superseded { get; private set; }
+
         protected override JobStep RunUnit(JobUnit unit) {
+            using var read = field.ReadCurrent();
+            if (!ReferenceEquals(field, read.Field)) {
+                Superseded = true;
+                return JobStep.Done;
+            }
             while (!unit.CancellationRequested && !Heights.Complete) {
                 var batch = Heights.TakeTiles(count: width, partitions: out var partitions);
 

@@ -48,7 +48,7 @@ public sealed class CreationLeadGuessLawTests {
     private sealed class GuessingSource(WorldClient inner, IWorldSeatGuess? guess) : IWorldStampSource {
         public WorldDefinition Definition => inner.Definition;
         public WorldStateMirror StateMirror => inner.StateMirror;
-        public WorldQueryField? StaticField => inner.StaticField;
+        public WorldFieldRead StaticField => inner.StaticField;
         public IWorldSeatGuess? SeatGuess => guess;
         public WorldPoseCarries Carries => inner.Carries;
         public int EntityCapacity => inner.EntityCapacity;

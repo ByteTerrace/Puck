@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using System.Runtime.CompilerServices;
 using Puck.Abstractions.Counting;
 using Puck.Maths;
@@ -53,26 +54,21 @@ public sealed partial class SdfFieldEvaluator {
         CullTableBuilds, CullArraysCreated, CullPayloadCreated,
         PowerMemoHits, PowerMemoMisses, PowerMemoFallbacks, PowerMemoBypasses, PowerMemoAllocations, PowerMemoAllocatedBytes]);
 
-    // Count only this named array payload, once at its creation door. Empty shared ToArray results have no new payload.
-    private static void CountArrayPayload<T>(T[] rows, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
+    // Count logical rows at the same construction boundary as the managed tables they replace.
+    private static void CountTable<T>(OwnedBuffer<T> rows, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) where T : unmanaged {
         if (rows.Length == 0) { return; }
-        CountArray(arrays: arrays, bytes: bytes, rows: rows, work: work);
-    }
-    // Counts one array created and its element payload, an empty one included.
-    private static void CountArray<T>(T[] rows, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
         var shard = work.ThreadShard;
-
         shard.Count(kind: arrays);
-        shard.Add(kind: bytes, amount: (rows.LongLength * Unsafe.SizeOf<T>()));
+        shard.Add(kind: bytes, amount: (long)rows.Length * Unsafe.SizeOf<T>());
     }
+    [ThreadStatic]
+    private static NativeStorage? ScratchStorage;
+    private static NativeStorage Scratch => ScratchStorage ??= new();
 
-    // A reach scratch array, counted at its creation whatever its length.
-    private static FixedQ4816[] CreateReachScratch(int length, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
-        var rows = new FixedQ4816[length];
-
-        CountArray(arrays: arrays, bytes: bytes, rows: rows, work: work);
+    private static OwnedBuffer<FixedQ4816> GrowReaches(OwnedBuffer<FixedQ4816>? rows, int length, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
+        rows ??= Scratch.Buffer<FixedQ4816>(0);
+        rows.Resize(length, clear: false, preserve: false);
+        CountTable(rows, work, arrays, bytes);
         return rows;
     }
-
-
 }

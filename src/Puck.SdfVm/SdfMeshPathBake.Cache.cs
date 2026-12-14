@@ -1,3 +1,4 @@
+using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
@@ -455,13 +456,22 @@ public sealed partial class SdfMeshPathBake {
     private void WriteFill(Group group, SdfMeshStore disk, SdfMesh mesh, int[] materials) {
         if (!group.QueueWork()) { mesh.Release(); return; }
         group.Contouring = true;
-        EnqueueStage(group, urgent: true, dropped: () => mesh.Release(), work: () => {
+        var peak = group.Memory.Bytes + SdfMeshStoreCodec.PayloadSize(mesh, exact: false).Peak;
+        EnqueueStage(group, urgent: true, admission: new JobAdmission(group.Memory, peak), dropped: () => mesh.Release(), work: () => {
             var written = false;
+            var lost = false;
 
             try {
-                var key = group.Dynamic ? SdfMeshLibrary.FormGeometry(group.Form) : group.Sealed;
-
-                written = !group.Retired && StageCodeCurrent(group) && disk.Write(group.Identity, key, mesh, materials);
+                if (!group.Retired && StageCodeCurrent(group)) {
+                    // The library claim keeps the payload alive but its planes may have gone
+                    // idle since the take. Restore and pin them before opening a new entry.
+                    using var held = mesh.Hold();
+                    lost = !held.Readable;
+                    if (!lost) {
+                        var key = group.Dynamic ? SdfMeshLibrary.FormGeometry(group.Form) : group.Sealed;
+                        written = disk.Write(group.Identity, key, mesh, materials, workspace: group.Memory);
+                    }
+                }
             } catch {
                 mesh.Release();
                 throw;
@@ -471,6 +481,9 @@ public sealed partial class SdfMeshPathBake {
                 try {
                     group.Contouring = false;
                     if (GroupList.Holds(group)) {
+                        // A failed restore invalidated the library take. Start as a miss, just
+                        // as if it had failed before StartReplacement took the mesh.
+                        if (lost) { CountStarted(Start(group)); return; }
                         if (!group.Fill) { CompleteDraw(group, SdfProductOutcome.Ready, mesh.Acquire(), numbering: new SdfMeshNumbering(materials, Closed: false)); }
                         else { CompleteDraw(group, written ? SdfProductOutcome.Ready : SdfProductOutcome.Failed, reason: written ? null : "store write failed"); }
                     }

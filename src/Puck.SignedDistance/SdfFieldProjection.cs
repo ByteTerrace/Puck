@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using Puck.Abstractions.Memory;
 using System.Numerics;
 
 namespace Puck.SignedDistance;
@@ -49,9 +49,9 @@ internal interface ISdfFieldSource {
 public sealed class SdfFieldProjection : ISdfFieldSource {
     private readonly record struct SampledEntry(int DimX, int DimY, int DimZ, SdfSampledSnapshot Snapshot);
 
-    private readonly SdfInstruction[] m_instructions;
-    private readonly ReadOnlyCollection<SdfInstruction> m_instructionsView;
-    private readonly SdfInstanceRange[] m_instances;
+    private readonly ReadOnlyMemory<SdfInstruction> m_instructions;
+    private readonly MemoryList<SdfInstruction> m_instructionsView;
+    private readonly IReadOnlyList<SdfInstanceRange> m_instances;
     private readonly bool m_primeable;
     private readonly bool m_scopesIntact;
     private readonly (int InstructionIndex, Vector2[] Vertices)[] m_convexPolygonProfiles;
@@ -62,12 +62,12 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
     private readonly Dictionary<int, SampledEntry>? m_sampled;
 
     private SdfFieldProjection(
-        SdfInstruction[] instructions,
+        ReadOnlyMemory<SdfInstruction> instructions,
         SdfFieldRootMode rootMode,
         ulong glyphAtlas,
         float glyphStroke,
         float stepScale,
-        SdfInstanceRange[] instances,
+        IReadOnlyList<SdfInstanceRange> instances,
         bool primeable,
         bool scopesIntact,
         (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles,
@@ -78,7 +78,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         Dictionary<int, SampledEntry>? sampled
     ) {
         m_instructions = instructions;
-        m_instructionsView = Array.AsReadOnly(array: instructions);
+        m_instructionsView = new MemoryList<SdfInstruction>(instructions);
         RootMode = rootMode;
         GlyphAtlas = glyphAtlas;
         GlyphStroke = glyphStroke;
@@ -108,9 +108,9 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
     public float StepScale { get; }
 
     IReadOnlyList<SdfInstanceRange> ISdfFieldSource.Instances => m_instances;
-    ReadOnlySpan<SdfInstruction> ISdfFieldSource.InstructionsSpan => m_instructions;
+    ReadOnlySpan<SdfInstruction> ISdfFieldSource.InstructionsSpan => m_instructions.Span;
     bool ISdfFieldSource.Primeable => m_primeable;
-    ReadOnlyMemory<SdfProgram.RootFrame> ISdfFieldSource.RootFrames => SdfProgram.FindRootFrames(instructions: m_instructions);
+    ReadOnlyMemory<SdfProgram.RootFrame> ISdfFieldSource.RootFrames => SdfProgram.FindRootFrames(instructions: m_instructions.Span);
     bool ISdfFieldSource.ScopesIntact => m_scopesIntact;
 
     /// <summary>Returns the admitted candidate-local step scale of a projected instruction, or 1 when unscaled.</summary>
@@ -203,20 +203,21 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
     public SdfFieldProjection ProjectInstances(IReadOnlyList<int> instances) {
         ArgumentNullException.ThrowIfNull(argument: instances);
 
-        var keep = new bool[m_instances.Length];
-        var owner = new int[m_instructions.Length];
+        using var scratch = new NativeStorage();
+        var keep = scratch.Buffer<bool>(m_instances.Count);
+        var owner = scratch.Buffer<int>(m_instructions.Length);
 
         foreach (var instance in instances) {
             ArgumentOutOfRangeException.ThrowIfNegative(value: instance, paramName: nameof(instances));
-            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: instance, other: m_instances.Length, paramName: nameof(instances));
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: instance, other: m_instances.Count, paramName: nameof(instances));
             keep[instance] = true;
         }
-        Array.Fill(array: owner, value: -1);
-        for (var instance = 0; (instance < m_instances.Length); instance++) {
+        owner.GetSpan().Fill(-1);
+        for (var instance = 0; (instance < m_instances.Count); instance++) {
             for (var row = m_instances[instance].First; (row < m_instances[instance].End); row++) { owner[row] = instance; }
         }
 
-        var indices = new List<int>(capacity: m_instructions.Length);
+        var indices = scratch.Buffer<int>(0, m_instructions.Length);
         var kept = new List<SdfInstanceRange>(capacity: instances.Count);
 
         for (var row = 0; (row < m_instructions.Length);) {
@@ -231,7 +232,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
             var range = m_instances[instance];
 
             if (keep[instance]) {
-                var first = indices.Count;
+                var first = indices.Length;
 
                 for (var held = range.First; (held < range.End); held++) { indices.Add(item: held); }
                 kept.Add(item: (range with { End = (first + (range.End - range.First)), First = first }));
@@ -240,7 +241,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         }
 
         return ProjectFrom(
-            indices: indices,
+            indices: new MemoryList<int>(indices.Memory),
             keptInstances: [.. kept],
             poses: null,
             rootMode: SdfFieldRootMode.None,
@@ -284,15 +285,16 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         IReadOnlyDictionary<int, DynamicTransform>? poses,
         IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled,
         IReadOnlySet<int>? unionShapes,
-        SdfInstanceRange[]? keptInstances = null
+        IReadOnlyList<SdfInstanceRange>? keptInstances = null,
+        NativeStorage? storage = null
     ) where TSource : ISdfFieldSource {
         var sourceInstructions = source.InstructionsSpan;
         var count = (indices?.Count ?? sourceInstructions.Length);
         var includeDetail = ((rootMode & SdfFieldRootMode.IncludeDetail) != 0);
-        var preserveInstances = ((keptInstances is { Length: > 0 }) ||
+        var preserveInstances = ((keptInstances is { Count: > 0 }) ||
             ((indices is null) && ((rootMode & SdfFieldRootMode.Unculled) == 0) && (poses is null) && (unionShapes is null) && (source.Instances.Count > 0)));
-        var projected = new List<SdfInstruction>(capacity: count);
-
+        // A retained query projection follows its field. An independent projection can outlive its source.
+        var projected = storage?.Buffer<SdfInstruction>(0, count) ?? OwnedBuffer<SdfInstruction>.Standalone(0, count);
         List<(int InstructionIndex, Vector2[] Vertices)>? polygons = null;
         List<SdfSweepCurve>? sweeps = null;
         List<SdfCompiledPath>? paths = null;
@@ -349,7 +351,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
                 if (scopeDepth == 0) { expectedSourceIndex = (sourceIndex + 1); }
                 scopeDepth++;
                 if (scopeDepth > SdfProgramBuilder.MaxFieldScopeDepth) {
-                    throw new ArgumentException(message: $"Projected instruction {projected.Count} opens field-scope depth {scopeDepth}, above the supported maximum {SdfProgramBuilder.MaxFieldScopeDepth}.", paramName: nameof(indices));
+                    throw new ArgumentException(message: $"Projected instruction {projected.Length} opens field-scope depth {scopeDepth}, above the supported maximum {SdfProgramBuilder.MaxFieldScopeDepth}.", paramName: nameof(indices));
                 }
                 shapeCountAtOpen[(scopeDepth - 1)] = shapeCount;
                 projected.Add(item: instruction);
@@ -358,10 +360,10 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
 
             if (instruction.Op == SdfOp.PopField) {
                 if (scopeDepth == 0) {
-                    throw new ArgumentException(message: $"Projected instruction {projected.Count} closes a field scope when no PushField is open.", paramName: nameof(indices));
+                    throw new ArgumentException(message: $"Projected instruction {projected.Length} closes a field scope when no PushField is open.", paramName: nameof(indices));
                 }
                 if (shapeCount == shapeCountAtOpen[(scopeDepth - 1)]) {
-                    throw new ArgumentException(message: $"Projected instruction {projected.Count} closes a field scope that emitted no shape.", paramName: nameof(indices));
+                    throw new ArgumentException(message: $"Projected instruction {projected.Length} closes a field scope that emitted no shape.", paramName: nameof(indices));
                 }
                 scopeDepth--;
                 if (scopeDepth == 0) {
@@ -382,7 +384,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
                     instruction = instruction with { Blend = ((uint)SdfBlendOp.Union) };
                 }
 
-                var projectedIndex = projected.Count;
+                var projectedIndex = projected.Length;
 
                 projected.Add(item: instruction);
                 shapeCount++;
@@ -437,7 +439,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
             }
 
             if (stream == SdfReliefStreamRole.ReliefOwner) {
-                var projectedIndex = projected.Count;
+                var projectedIndex = projected.Length;
                 var masks = source.ReliefMasksAt(instructionIndex: sourceIndex);
 
                 if (masks.Count > 0) {
@@ -454,9 +456,9 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
             throw new ArgumentException(message: "The projected instruction stream ends with an open PushField scope.", paramName: nameof(indices));
         }
 
-        var rows = projected.ToArray();
-        var instances = (keptInstances ?? (preserveInstances ? [.. source.Instances] : Array.Empty<SdfInstanceRange>()));
-        var primeable = ((instances.Length > 0) && SdfProgram.ComposesByHardUnion(instructions: rows, parts: false));
+        ReadOnlyMemory<SdfInstruction> rows = projected.Memory;
+        var instances = keptInstances ?? (preserveInstances ? source.Instances.ToArray() : Array.Empty<SdfInstanceRange>());
+        var primeable = ((instances.Count > 0) && SdfProgram.ComposesByHardUnion(instructions: rows.Span, parts: false));
         var projectedStepScale = (((source.StepScale >= 1f) || rootStepScaleUnit) ? 1f : source.StepScale);
 
         return new SdfFieldProjection(

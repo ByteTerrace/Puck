@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using Puck.Abstractions.Memory;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Puck.Abstractions.Jobs;
@@ -45,11 +45,11 @@ public sealed partial class SdfFieldEvaluator {
 
     // Per thread, the reach of every cullable instance from the box being walked, filled once per walk.
     [ThreadStatic]
-    private static FixedQ4816[]? BoxReachScratch;
+    private static OwnedBuffer<FixedQ4816>? BoxReachScratch;
 
     // Per instruction, the slot of its RotationBounds in m_rotationBounds; minus one for every other op.
-    private readonly int[] m_rotationSlots;
-    private readonly RotationBounds[] m_rotationBounds;
+    private readonly OwnedBuffer<int> m_rotationSlots;
+    private readonly OwnedBuffer<RotationBounds> m_rotationBounds;
 
     /// <summary>Encloses every distance <see cref="TryDistance(FixedPosition, out FixedQ4816, out int)"/> answers at a point of the box
     /// <c>[<paramref name="lower"/>, <paramref name="upper"/>]</c>, corners included.</summary>
@@ -302,9 +302,9 @@ public sealed partial class SdfFieldEvaluator {
         }
     }
     // This thread's reach scratch, long enough to hold a reach for every cullable instance of this evaluator.
-    private FixedQ4816[] BoxReaches() => (((BoxReachScratch is { } scratch) && (scratch.Length >= m_cullBounds.Length))
+    private OwnedBuffer<FixedQ4816> BoxReaches() => (((BoxReachScratch is { } scratch) && (scratch.Length >= m_cullBounds.Length))
         ? scratch
-        : (BoxReachScratch = CreateReachScratch(length: m_cullBounds.Length, work: SdfBoundsCache.ProcessWork, arrays: SdfBoundsCache.ScratchArraysCreated, bytes: SdfBoundsCache.ScratchPayloadCreated)));
+        : (BoxReachScratch = GrowReaches(BoxReachScratch, length: m_cullBounds.Length, work: SdfBoundsCache.ProcessWork, arrays: SdfBoundsCache.ScratchArraysCreated, bytes: SdfBoundsCache.ScratchPayloadCreated)));
     // The bounds over a box whose every point the frame holds, and the instructions the walk visited. A culling walk
     // skips what the cull tables prove cannot change its interval (SdfFieldEvaluator.Cull.cs); the frame's own walks
     // skip nothing, so a frame rests on every instruction.
@@ -343,7 +343,7 @@ public sealed partial class SdfFieldEvaluator {
     }
     // Files one cullable instance's cheap reach from a box, and takes it as the primer's candidate when it is the least
     // so far and the program is primeable. A regional walk files the point certificate's reach over the box.
-    private void RankBoxReach(int bound, in BoxQuery query, FixedQ4816[] reaches, ref BoxPrimer primer, bool regional = false) {
+    private void RankBoxReach(int bound, in BoxQuery query, OwnedBuffer<FixedQ4816> reaches, ref BoxPrimer primer, bool regional = false) {
         ref readonly var reach = ref m_cullBounds[bound].Reach;
 
         // An instance with no box certificate is never skipped, and its key only orders the primer's choice.
@@ -369,7 +369,7 @@ public sealed partial class SdfFieldEvaluator {
     // the same point values, so each step meets the two (Meet) and both readings walk on from the tighter. A step the
     // affine reading has no rule for lifts its interval as fresh noise, and the culls and skips stay the interval's, read
     // from the met interval. The primer's walk and a regional walk read intervals alone.
-    private FixedInterval WalkBounds(int first, int end, IntervalVector3 world, in BoxQuery query, ReadOnlySpan<FixedQ4816> reaches, ref BoxPrimer primer, bool cull, ref int walked, ref int rotationsExpanded, ReadOnlySpan<int> tape = default, List<(int First, int End)>? record = null, bool nested = false, bool affine = false, DirectionalBounds? directional = null, WalkCheckpoint? cursor = null) {
+    private FixedInterval WalkBounds(int first, int end, IntervalVector3 world, in BoxQuery query, ReadOnlySpan<FixedQ4816> reaches, ref BoxPrimer primer, bool cull, ref int walked, ref int rotationsExpanded, ReadOnlySpan<int> tape = default, OwnedBuffer<(int First, int End)>? record = null, bool nested = false, bool affine = false, DirectionalBounds? directional = null, WalkCheckpoint? cursor = null) {
         var visited = 0;
         var expanded = 0;
         var cullBounds = m_cullBounds;
@@ -456,7 +456,7 @@ public sealed partial class SdfFieldEvaluator {
                 var bound = cullIndex++;
 
                 if (inert) {
-                    record!.RemoveRange(count: (record.Count - chainMark), index: chainMark);
+                    record!.Resize(chainMark);
                     record.Add(item: (chainLive, chain));
                     live = index;
                     inert = false;
@@ -530,7 +530,7 @@ public sealed partial class SdfFieldEvaluator {
                         laneErodeAmount = FixedInterval.FromPoint(value: FixedQ4816.Zero);
 
                         if (inert) {
-                            record!.RemoveRange(count: (record.Count - chainMark), index: chainMark);
+                            record!.Resize(chainMark);
                             record.Add(item: (chainLive, chain));
                             live = index;
                         }
@@ -546,7 +546,7 @@ public sealed partial class SdfFieldEvaluator {
                         inert = (regional && (skipped < 0));
 
                         chainLive = live;
-                        chainMark = (record?.Count ?? 0);
+                        chainMark = (record?.Length ?? 0);
 
                         if (skipped >= 0) {
                             record?.Add(item: (live, index));
@@ -649,7 +649,7 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfIntervalAction.WeightedRelief: {
-                        var weight = ((instruction.ReliefMasks is { } masks) ? MaskProductBounds(masks: masks, q: local) : (FixedInterval?)null);
+                        var weight = ((instruction.ReliefMasks.In(m_masks) is { IsEmpty: false } masks) ? MaskProductBounds(masks: masks, q: local) : (FixedInterval?)null);
                         directional?.Noise(in instruction, weight);
                         result = NoiseDisplaceBounds(instruction: in instruction, local: local, result: result, weight: weight);
                         if (affine) { affineResult = FixedAffineForm.FromInterval(interval: result); }
@@ -753,13 +753,13 @@ public sealed partial class SdfFieldEvaluator {
                         ) {
                             var kept = 0;
 
-                            for (var entry = 0; (entry < record!.Count); entry++) {
+                            for (var entry = 0; (entry < record!.Length); entry++) {
                                 if (record[entry].End > chain) {
                                     record[kept++] = (Math.Max(val1: record[entry].First, val2: chain), record[entry].End);
                                 }
                             }
 
-                            record.RemoveRange(count: (record.Count - kept), index: kept);
+                            record.Resize(kept);
                             live = Math.Max(val1: live, val2: chain);
                         }
 
@@ -793,7 +793,7 @@ public sealed partial class SdfFieldEvaluator {
         rotationsExpanded += expanded;
 
         if (inert) {
-            record!.RemoveRange(count: (record.Count - chainMark), index: chainMark);
+            record!.Resize(chainMark);
             record.Add(item: (chainLive, chain));
             live = int.MaxValue;
         }
@@ -1020,8 +1020,8 @@ public sealed partial class SdfFieldEvaluator {
     // The rotation constants every expansion of one Rotate instruction reads, enclosed once at construction: the
     // conjugate's components as points and the linear map M's entries (see RotateBoundsByInverseQuaternion). Each is a
     // function of the instruction alone, so the enclosure an expansion reads is the one it would have formed itself.
-    private static (int[] Slots, RotationBounds[] Bounds) BuildRotationBounds(CompiledInstruction[] instructions) {
-        var slots = new int[instructions.Length];
+    private (OwnedBuffer<int> Slots, OwnedBuffer<RotationBounds> Bounds) BuildRotationBounds(ReadOnlySpan<CompiledInstruction> instructions) {
+        var slots = m_storage.Buffer<int>(instructions.Length);
         var count = 0;
 
         // Numbered first, so the table is allocated once at its size.
@@ -1029,7 +1029,7 @@ public sealed partial class SdfFieldEvaluator {
             slots[index] = ((instructions[index].Op == SdfOp.Rotate) ? count++ : -1);
         }
 
-        var bounds = new RotationBounds[count];
+        var bounds = m_storage.Buffer<RotationBounds>(count);
 
         for (var index = 0; (index < instructions.Length); index++) {
             if (slots[index] >= 0) { bounds[slots[index]] = RotationBounds.Of(instruction: in instructions[index]); }
@@ -1317,7 +1317,7 @@ public sealed partial class SdfFieldEvaluator {
             Z: (Point(value: (FixedQ4816.FromInteger(value: z) + Half)) + (randomness * (Point(value: FixedQ4816.FromRawBits(value: (h.Z >> 16))) - Point(value: Half))))
         );
     }
-    private static FixedInterval ShapeBounds(in CompiledInstruction instruction, IntervalVector3 p) {
+    private FixedInterval ShapeBounds(in CompiledInstruction instruction, IntervalVector3 p) {
         return instruction.ShapeIntervalAction switch {
             // The shape's own formula over intervals (SdfFormula's interval lowering, EvaluateShapeInterval).
             SdfShapeIntervalAction.Lowered => EvaluateShapeInterval(instruction: in instruction, p: p),
@@ -1327,12 +1327,12 @@ public sealed partial class SdfFieldEvaluator {
                 capChamfer: instruction.Bounds1Z
             ) - instruction.Bounds1W),
             SdfShapeIntervalAction.Superellipsoid => SuperellipsoidBounds(p: p, radii: instruction.BoundsVector, exponent: instruction.Bounds0W),
-            SdfShapeIntervalAction.Sweep => SweepBounds(p: p, curve: (instruction.SweepCurve ?? throw new UnreachableException(message: "Compile always attaches a SweepCurve to a Sweep instruction.")), strandOffset: instruction.Bounds0W, inexact: instruction.TableInexact),
+            SdfShapeIntervalAction.Sweep => SweepBounds(p: p, curve: SweepCurveOf(in instruction), strandOffset: instruction.Bounds0W, inexact: instruction.TableInexact),
             SdfShapeIntervalAction.Path => PathBounds(instruction: in instruction, p: p),
             SdfShapeIntervalAction.Glyph => EscapeMagnitude(p.Length + FixedInterval.Abs(instruction.Bounds0Z) +
                 FixedInterval.Abs(instruction.Bounds0W) + FixedInterval.Abs(instruction.Bounds1Y) + FixedInterval.Abs(instruction.Bounds1Z) +
-                Point(instruction.Glyph?.HalfDepth ?? FixedQ4816.Zero)),
-            SdfShapeIntervalAction.SampledRegion => instruction.SampledRegion?.Bounds(p, in instruction) ?? Point(FarDistance),
+                Point(instruction.Glyph == 0 ? FixedQ4816.Zero : m_glyphs![instruction.Glyph - 1].HalfDepth)),
+            SdfShapeIntervalAction.SampledRegion => instruction.SampledRegion == 0 ? Point(FarDistance) : m_samples![instruction.SampledRegion - 1].Bounds(p, in instruction),
             // A shape with no rule proves nothing: the unbounded interval, which shrinks the frame and never grants it.
             SdfShapeIntervalAction.Entire => FixedInterval.Entire,
             _ => throw new InvalidOperationException(message: "Invalid ShapeInterval action."),
@@ -1479,7 +1479,7 @@ public sealed partial class SdfFieldEvaluator {
     // and the profile is chosen by a switch on the instruction's shape rather than a delegate, so a bounds walk, which a
     // moving body's certified sweep runs every tick, allocates nothing. The lift (Data1.y) chooses extrusion above one
     // half; an enclosure straddling that test joins both readings.
-    private static FixedInterval LiftedBounds(IntervalVector3 p, in CompiledInstruction instruction, FixedInterval capChamfer) {
+    private FixedInterval LiftedBounds(IntervalVector3 p, in CompiledInstruction instruction, FixedInterval capChamfer) {
         var (liftAmount, lift) = (instruction.Bounds0W, instruction.Bounds1Y);
         var extruded = (lift.IsUnbounded || (lift.Upper > Half));
         var revolved = (lift.IsUnbounded || (lift.Lower <= Half));
@@ -1495,10 +1495,10 @@ public sealed partial class SdfFieldEvaluator {
 
         return joined!.Value;
     }
-    private static FixedInterval ProfileBounds(in CompiledInstruction instruction, IntervalVector2 p) => SdfFieldShapes.ProfileIntervalOf(value: ((SdfShapeType)instruction.Shape)) switch {
+    private FixedInterval ProfileBounds(in CompiledInstruction instruction, IntervalVector2 p) => SdfFieldShapes.ProfileIntervalOf(value: ((SdfShapeType)instruction.Shape)) switch {
         SdfProfileIntervalAction.Ellipse => (Ellipse2DBounds(p: p, semiX: instruction.Data0X, semiY: instruction.Data0Y) + ParameterSlack(first: instruction.Bounds0X, second: instruction.Bounds0Y)),
         SdfProfileIntervalAction.Trapezoid => Trapezoid2DBounds(p: p, r1: instruction.Bounds0X, r2: instruction.Bounds0Y, halfHeight: instruction.Bounds0Z),
-        SdfProfileIntervalAction.ConvexPolygon => (ConvexPolygon2DBounds(p: p, vertices: (instruction.ConvexPolygonVertices ?? [])) + TableReach(inexact: instruction.TableInexact)),
+        SdfProfileIntervalAction.ConvexPolygon => (ConvexPolygon2DBounds(p: p, vertices: instruction.ConvexPolygonVertices.In(m_vertices)) + TableReach(inexact: instruction.TableInexact)),
         SdfProfileIntervalAction.Unsupported => throw new NotSupportedException(message: $"The bounds interpreter has no profile for shape {((SdfShapeType)instruction.Shape)}."),
         _ => throw new InvalidOperationException(message: "Invalid ProfileInterval action."),
     };
@@ -1536,7 +1536,7 @@ public sealed partial class SdfFieldEvaluator {
     }
     // The exact polygon field over a box: the edge-list core (Polygon2DBounds) walked from each vertex back to the one
     // before it.
-    private static FixedInterval ConvexPolygon2DBounds(IntervalVector2 p, FixedVector2[] vertices) =>
+    private static FixedInterval ConvexPolygon2DBounds(IntervalVector2 p, ReadOnlySpan<FixedVector2> vertices) =>
         Polygon2DBounds(edges: new PolygonEdges(vertices: vertices), p: p);
     // What an outline compiled from a side table off the grid can move its field by: each coordinate lies within half a
     // raw of its raw, so each point of an edge (a vertex, or a stroke's end and radius) moves by at most a raw, and a

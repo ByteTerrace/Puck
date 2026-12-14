@@ -278,10 +278,11 @@ public sealed class WorldRigReads {
     /// <exception cref="ArgumentException"><paramref name="read"/> is not one of the rig's probe reads.</exception>
     public bool TryProbe(CreationRigRead read, ref WorldFieldAnswer<WorldSurfaceQuery, WorldSurfaceAnswer> answer, Vector3 origin, Vector3 towards, Quaternion rootRotation, float reach, float standoff, out Vector3 target, out Vector3 normal) {
         Require(kind: CreationRigReadKind.Probe, read: read);
+        using var fieldRead = m_client?.StaticField ?? default;
 
         return WorldEffectorSolver.TryProbeSurface(
             answer: ref answer,
-            field: m_client?.StaticField,
+            field: fieldRead.Field,
             normal: out normal,
             origin: origin,
             reach: reach,
@@ -306,20 +307,22 @@ public sealed class WorldRigReads {
     /// <exception cref="ArgumentException"><paramref name="read"/> is not one of the rig's probe reads.</exception>
     public bool StanceDrifted(CreationRigRead read, ref WorldFieldAnswer<WorldSurfaceQuery, WorldSurfaceAnswer> answer, Vector3 origin, Vector3 towards, Quaternion rootRotation, float reach, Vector3 latch, float distance) {
         Require(kind: CreationRigReadKind.Probe, read: read);
+        using var fieldRead = m_client?.StaticField ?? default;
 
-        return WorldEffectorSolver.StanceDrifted(answer: ref answer, distance: distance, field: m_client?.StaticField, latch: latch, origin: origin, reach: reach,
+        return WorldEffectorSolver.StanceDrifted(answer: ref answer, distance: distance, field: fieldRead.Field, latch: latch, origin: origin, reach: reach,
             rootRotation: rootRotation, towards: towards);
     }
 
-    /// <summary>Returns the field a probe read asks this frame, which stays the same field through a frame in which one
+    /// <summary>Returns the identity of the field a probe read asks this frame, which stays the same field through a frame in which one
     /// probe misses.</summary>
     /// <param name="read">One of the rig's <see cref="CreationRigReadKind.Probe"/> reads.</param>
     /// <returns>The presentation query field, or <see langword="null"/> when the client has none.</returns>
     /// <exception cref="ArgumentException"><paramref name="read"/> is not one of the rig's probe reads.</exception>
-    public WorldQueryField? ProbeField(CreationRigRead read) {
+    public object? ProbeField(CreationRigRead read) {
         Require(kind: CreationRigReadKind.Probe, read: read);
+        using var fieldRead = m_client?.StaticField ?? default;
 
-        return m_client?.StaticField;
+        return fieldRead.Field;
     }
 
     private void Require(CreationRigRead read, CreationRigReadKind kind) {

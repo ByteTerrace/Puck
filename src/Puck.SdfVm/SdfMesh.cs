@@ -23,7 +23,14 @@ public sealed partial record SdfMesh {
     /// <returns>One canonical vertex index per position.</returns>
     public static int[] WeldSites(ReadOnlySpan<Vector3> positions) => SdfMeshWeld.Sites(positions);
 
-    internal ReadOnlyMemory<int> Sites() => BakedSites ?? SdfMeshWeld.Sites(m_positions.Span);
+    internal ReadOnlyMemory<int> Sites(Puck.Abstractions.Memory.RentedScope scope) {
+        if (BakedSites is { } held) { return held; }
+        using var weld = new SdfMeshWeld(m_positions.Length, scope.Allocator, scope.Owner);
+        var sites = scope.Buffer<int>(m_positions.Length);
+        var positions = m_positions.Span;
+        for (var vertex = 0; vertex < sites.Length; vertex++) { sites[vertex] = weld.Site(positions[vertex], vertex); }
+        return sites.Memory;
+    }
 
     /// <summary>The actual contour lattice spacing in object space; zero for an authored triangle mesh.</summary>
     public Vector3 BakeCell { get; init; }

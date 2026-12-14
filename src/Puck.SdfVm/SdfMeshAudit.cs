@@ -512,9 +512,10 @@ public static class SdfMeshAudit {
         ArgumentNullException.ThrowIfNull(argument: shapes);
         ArgumentNullException.ThrowIfNull(argument: options);
 
+        using var sites = new Puck.Abstractions.Memory.RentedScope();
         var reference = mesh;
         using var referenceHeld = reference.Hold();
-        var referenceCell = ((options.Level == 0) ? 0f : MedianEdge(edges: Edges(indices: referenceHeld.Indices.Span, welded: mesh.Sites()), positions: referenceHeld.Positions.Span));
+        var referenceCell = ((options.Level == 0) ? 0f : MedianEdge(edges: Edges(indices: referenceHeld.Indices.Span, welded: mesh.Sites(sites)), positions: referenceHeld.Positions.Span));
 
         mesh = Surface(mesh: mesh, level: options.Level);
         using var surfaceHeld = mesh.Hold();
@@ -522,7 +523,7 @@ public static class SdfMeshAudit {
         var positions = surfaceHeld.Positions.Span;
         var indices = surfaceHeld.Indices.Span;
         var triangles = mesh.TriangleCount;
-        var welded = mesh.Sites();
+        var welded = mesh.Sites(sites);
         var edges = Edges(indices: indices, welded: welded);
         var cell = ((options.Level == 0) ? MedianEdge(edges: edges, positions: positions) : referenceCell);
         var threshold = (options.ErrorCells * cell);
@@ -882,8 +883,9 @@ public static class SdfMeshAudit {
     public static (int Open, int NonManifold, bool[] OpenTriangles) EdgeCounts(SdfMesh mesh) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
 
+        using var sites = new Puck.Abstractions.Memory.RentedScope();
         using var surface = mesh.Hold();
-        var edges = Edges(indices: surface.Indices.Span, welded: mesh.Sites());
+        var edges = Edges(indices: surface.Indices.Span, welded: mesh.Sites(sites));
         var openTriangles = new bool[mesh.TriangleCount];
         var open = 0;
         var nonManifold = 0;

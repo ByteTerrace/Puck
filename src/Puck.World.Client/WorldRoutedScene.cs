@@ -461,7 +461,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// <summary>Returns the world's presentation query field, which a seat presented in it clears its chase camera
     /// against and walks its cut through (<see cref="WorldSessionSceneEmitter.QueryField"/>).</summary>
     /// <returns>The field, or <see langword="null"/> while its first build runs or after a build that left none.</returns>
-    public WorldQueryField? QueryField() => m_emitter.QueryField();
+    public WorldFieldRead QueryField() => m_emitter.QueryField();
 
     // Attaches a window after every window already attached.
     internal WorldRoutedWindow Attach() {

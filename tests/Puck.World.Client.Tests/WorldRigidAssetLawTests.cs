@@ -173,7 +173,7 @@ public sealed class WorldRigidAssetLawTests {
         public int EntityCapacity => m_client.EntityCapacity;
         public WorldDefinition Definition => m_client.Definition;
         public WorldStateMirror StateMirror => m_client.StateMirror;
-        public WorldQueryField? StaticField => null;
+        public WorldFieldRead StaticField => default;
 
         public WorldEntityAddress EntityAddress(int index) => new("rigid", index, 0);
         public FixedWorldCollider? Collider(int index) => null;

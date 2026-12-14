@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Abstractions;
 using Puck.Maths;
 
@@ -33,7 +34,7 @@ public sealed partial class SdfFieldEvaluator {
         private const ulong ResultMask = ((1UL << BaseBits) - 1UL);
         private const ulong Valid = (1UL << 63);
         private const long OneRaw = (1L << FixedQ4816.FractionBitCount);
-        private readonly ulong[] m_slots = new ulong[PowerMemoCapacity];
+        private readonly Memory<ulong> m_slots = OwnedBuffer<ulong>.Detached(PowerMemoCapacity);
 
         public ExactPowerMemo() {
             PointWork.Count(kind: PowerMemoAllocations);
@@ -60,7 +61,7 @@ public sealed partial class SdfFieldEvaluator {
 
             var key = (((ulong)raw) | (((ulong)exponent) << BaseBits));
             var index = ((int)(InvertibleBitMix.Mix64(value: key) & (PowerMemoCapacity - 1UL)));
-            ref var slot = ref m_slots[index];
+            ref var slot = ref m_slots.Span[index];
             var held = Volatile.Read(location: ref slot);
 
             if (((held & Valid) != 0UL) && ((held & KeyMask) == key)) {
@@ -78,6 +79,7 @@ public sealed partial class SdfFieldEvaluator {
             }
 
             Volatile.Write(location: ref slot, value: (Valid | key | (((ulong)result.Value) << KeyBits)));
+            GC.KeepAlive(this);
             return result;
         }
     }

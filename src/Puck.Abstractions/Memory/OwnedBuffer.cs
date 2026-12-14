@@ -131,6 +131,24 @@ public sealed unsafe class OwnedBuffer<T> : MemoryManager<T> where T : unmanaged
         return buffer;
     }
 
+    // A detached product can be sliced and handed out independently of the object that made it.
+    // Its MemoryManager keeps the recovery owner reachable through every such slice.
+    private NativeStorage? m_lifetime;
+
+    /// <summary>Allocates a standalone native plane for a value with no explicit disposal boundary.
+    /// The memory and every slice root its storage. Keep the memory alive for the duration of a span
+    /// borrow. Prefer an explicit scope wherever a job or a consumer owns the lifetime.</summary>
+    public static Memory<T> Detached(int length) => length == 0 ? default : Standalone(length, length).Memory;
+
+    /// <summary>Creates a growable native buffer whose manager roots the storage for its lifetime.
+    /// A published memory view requires that all growth has already ended.</summary>
+    public static OwnedBuffer<T> Standalone(int length, int capacity) {
+        var storage = new NativeStorage();
+        var block = storage.Buffer<T>(length, capacity);
+        block.m_lifetime = storage;
+        return block;
+    }
+
     // The row this buffer's charges name.
     private const MemoryBacking NativeBacking = MemoryBacking.NativeAllocator;
 

@@ -96,10 +96,6 @@ public sealed class WorldMapCommandModule(WorldClient client) : ICommandModule, 
                 return Forms.Refuse();
             }
         }
-        if (client.StaticField is not { } queryField) {
-            return CommandResult.Error(output: $"[{Verb}: the World holds no presentation query field yet]");
-        }
-
         lock (m_gate) {
             if (m_drawing is { IsCompleted: false }) { return CommandResult.Error(output: $"[{Verb}: a map is still being drawn; read world.map status]"); }
 
@@ -109,6 +105,11 @@ public sealed class WorldMapCommandModule(WorldClient client) : ICommandModule, 
             var extent = (bounds ?? WorldMap.ExtentOf(cameras: cameras, definition: definition));
             var request = new WorldMapRequest(Field: field, MaxX: extent.MaxX, MaxZ: extent.MaxZ, MinX: extent.MinX, MinZ: extent.MinZ, Paint: WorldMapProducer.PaintIn(definition: definition), Pixels: pixels, Scatter: scatter);
 
+            var read = client.StaticField;
+            if (read.Field is not { } queryField) {
+                read.Dispose();
+                return CommandResult.Error(output: $"[{Verb}: the World holds no presentation query field yet]");
+            }
             m_status = $"[{Verb}: drawing {path}]";
             m_drawing = Task.Run(action: () => {
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -122,7 +123,7 @@ public sealed class WorldMapCommandModule(WorldClient client) : ICommandModule, 
                         handler: $"[{Verb}: wrote {path} {map.Width}x{map.Height} {map.Cell:F3} m a pixel, west {extent.MinX:F1} north {extent.MinZ:F1} east {extent.MaxX:F1} south {extent.MaxZ:F1}, north up, in {System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s]")));
                 } catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException) {
                     status = $"[{Verb}: drawing {path} failed: {exception.Message}]";
-                }
+                } finally { read.Dispose(); }
                 lock (m_gate) { m_status = status; }
             });
         }

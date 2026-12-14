@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.SignedDistance.Queries;
@@ -252,8 +253,8 @@ public sealed partial class SdfFieldEvaluator {
         // the exact image of the world box, so its least distance to the shape's centre is at least the image's, Scale⁻¹
         // times the world gap, less |c − z| and those. Through |z| ≤ d/Scale + |c_l| (plus ω/Scale for the gap) each term
         // becomes a multiple of d, of ω, or a constant, and the running distance scale's range turns local into world.
-        public readonly ShapeReach? Certify(in CompiledInstruction instruction) {
-            if (!Known || (TryLocalCertificate(instruction: in instruction) is not { } sphere)) {
+        public readonly ShapeReach? Certify(SdfFieldEvaluator field, in CompiledInstruction instruction) {
+            if (!Known || (field.TryLocalCertificate(instruction: in instruction) is not { } sphere)) {
                 return null;
             }
 
@@ -302,10 +303,14 @@ public sealed partial class SdfFieldEvaluator {
     // Every shape's certificate, by instruction; none for a shape whose chain or geometry admits none. The chain state
     // starts from the world point at the stream's start, at every ResetPoint and at every instance boundary: the
     // program refuses a segment that reads a point moved before it (SdfProgram.RequireSegmentsStartAtTheWorldPoint).
-    private static ShapeReach?[] BuildShapeReaches(ISdfFieldSource source, CompiledInstruction[] compiled) {
-        var reaches = new ShapeReach?[compiled.Length];
-        CountArrayPayload(rows: reaches, work: PointWork, arrays: CertificateArraysCreated, bytes: CertificatePayloadCreated);
-        var boundary = new bool[(compiled.Length + 1)];
+    private struct Certificate {
+        public ShapeReach? Shape;
+    }
+
+    private OwnedBuffer<Certificate> BuildShapeReaches(NativeStorage scratch, ISdfFieldSource source, ReadOnlySpan<CompiledInstruction> compiled) {
+        var reaches = scratch.Buffer<Certificate>(compiled.Length);
+        CountTable(rows: reaches, work: PointWork, arrays: CertificateArraysCreated, bytes: CertificatePayloadCreated);
+        var boundary = scratch.Buffer<bool>(compiled.Length + 1);
         var chain = ChainCertificate.Identity;
 
         foreach (var instance in source.Instances) {
@@ -344,7 +349,7 @@ public sealed partial class SdfFieldEvaluator {
                     }
                 case SdfCertificateChainAction.ShapeBlend: {
                         if (!instruction.Detail && (instruction.ScopeScale == 0L)) {
-                            reaches[index] = chain.Certify(instruction: in instruction);
+                            reaches[index].Shape = chain.Certify(this, instruction: in instruction);
                         }
 
                         break;
@@ -367,7 +372,7 @@ public sealed partial class SdfFieldEvaluator {
     // Under the render reading, a shape whose lanes or side table lie off the grid: its certificate over its raws, widened
     // by what its floats can move the field by (ParameterReach) and by the point rule's own slack once more, since that
     // slack bounds the rounded raws' field and the floats' field is exact.
-    private static LocalCertificate? TryLocalCertificate(in CompiledInstruction instruction) {
+    private LocalCertificate? TryLocalCertificate(in CompiledInstruction instruction) {
         var raw = RawCertificate(instruction: in instruction);
 
         if ((raw is not { } certificate) || instruction.Exact) {
@@ -393,7 +398,7 @@ public sealed partial class SdfFieldEvaluator {
 
         static double Width(FixedInterval lane) => (lane.IsUnbounded ? double.PositiveInfinity : (((double)lane.Upper) - ((double)lane.Lower)));
     }
-    private static LocalCertificate? RawCertificate(in CompiledInstruction instruction) {
+    private LocalCertificate? RawCertificate(in CompiledInstruction instruction) {
         const double Slack = (4.0 * RawUnit);
 
         switch (SdfFieldShapes.CertificateOf(value: (SdfShapeType)instruction.Shape)) {
@@ -478,10 +483,11 @@ public sealed partial class SdfFieldEvaluator {
     // the larger end radius plus a positive bulge (the profile's power is at most one). So v >= |p - C| - R -
     // strandOffset - max(radiusStart, radiusEnd) - max(bulge, 0). The point side's Lerps, the orbit's frame and power and
     // the final root round a few raws apiece: the offset and the bulge take a hundredth of themselves, and the slack 32 raws.
-    private static LocalCertificate? TrySweepCertificate(in CompiledInstruction instruction) {
-        if (instruction.SweepCurve is not { } curve) {
+    private LocalCertificate? TrySweepCertificate(in CompiledInstruction instruction) {
+        if (instruction.SweepCurve == 0) {
             return null;
         }
+        var curve = SweepCurveOf(in instruction);
 
         var (ax, ay, az) = (((double)curve.A.X), ((double)curve.A.Y), ((double)curve.A.Z));
         var (bx, by, bz) = (((double)curve.B.X), ((double)curve.B.Y), ((double)curve.B.Z));
@@ -830,7 +836,7 @@ public sealed partial class SdfFieldEvaluator {
     // and each member's radius grown by its gain times its centre's distance from the centre, which the triangle
     // inequality allows. Its box terms read the box centre's distance when any member's do; a member that reads the gap
     // then counts one more half-diagonal per unit of gain, since the gap is at least the centre's distance less it.
-    private static ShapeReach Enclose(IReadOnlyList<ShapeReach> members, (double X, double Y, double Z)? centre = null) {
+    private static ShapeReach Enclose(ReadOnlySpan<ShapeReach> members, (double X, double Y, double Z)? centre = null) {
         var (x, y, z) = (0.0, 0.0, 0.0);
         var centred = false;
 
@@ -841,7 +847,7 @@ public sealed partial class SdfFieldEvaluator {
             centred |= member.BoxCentred;
         }
 
-        (x, y, z) = (centre ?? ((x / members.Count), (y / members.Count), (z / members.Count)));
+        (x, y, z) = (centre ?? ((x / members.Length), (y / members.Length), (z / members.Length)));
 
         var enclosure = new ShapeReach(
             BoxCentred: centred,

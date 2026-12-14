@@ -147,7 +147,8 @@ public sealed class WorldMapProducer(WorldClient client, Puck.Hosting.Jobs.JobPo
     // the colours' heights, once its last tile has landed and been drawn.
     private WorldMap? MapNow(Window window, Vector3 focus, out string? fault) {
         lock (m_gate) {
-            if (client.StaticField is { } field) {
+            using var fieldRead = client.StaticField;
+            if (fieldRead.Field is { } field) {
                 var key = window.Key;
                 // A window round the focus takes this one's place once the focus has walked half a tile.
                 var reach = new WorldGroundReach(Bottom: Bottom, Cell: key.Cell, Top: key.Top, Reach: key.Reach, Slack: ((WorldGroundHeights.TileColumns * key.Cell) / 2f));

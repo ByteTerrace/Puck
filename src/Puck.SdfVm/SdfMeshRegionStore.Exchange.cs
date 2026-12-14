@@ -152,7 +152,7 @@ public sealed partial class SdfMeshRegionStore {
     }
 
     private void BeginExchange(ExchangeKey key, Puck.Hosting.Jobs.JobPool? jobs) {
-        var upload = new LandingJob(this) { Packer = new MeshWords() };
+        var upload = new LandingJob(this) { Packer = new MeshWords(m_hostCopies) };
         try {
             foreach (var mesh in m_exchangeArriving) {
                 if (!mesh.TryAcquire(cached: false)) { return; }

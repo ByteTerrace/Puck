@@ -314,7 +314,8 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
                 : signature;
             string Dispatch(SdfFormula formula) => wide ? formula.DispatchWide() : formula.Dispatch(shader: false);
             void Switch(string signature, string subject, string property, string fallback, Func<SdfFormula, bool>? admits = null) {
-                source.AppendLine($"    private static {Carried(signature)} => {subject} switch {{");
+                var modifier = discriminator == "SdfShapeType" ? "" : "static ";
+                source.AppendLine($"    private {modifier}{Carried(signature)} => {subject} switch {{");
                 foreach (var (entry, _, formula) in held.Where(item => item.Property == property && admits?.Invoke(item.Formula) != false)) {
                     source.AppendLine($"        {discriminator}.{entry.Name} => {Dispatch(formula)},");
                 }
@@ -380,7 +381,8 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
         // takes the stencil.
         var duals = SdfFormula.EmitAllFixedDual(out var covered, formulas.Select(static item => item.Formula).Distinct().ToArray());
         void DualSwitch(string signature, string subject, string property, string fallback, Func<SdfFormula, bool>? admits = null) {
-            source.AppendLine($"    private static {signature} => {subject} switch {{");
+            var modifier = discriminator == "SdfShapeType" ? "" : "static ";
+            source.AppendLine($"    private {modifier}{signature} => {subject} switch {{");
             foreach (var (entry, _, formula) in formulas.Where(item => item.Property == property && covered.Contains(item.Formula) && admits?.Invoke(item.Formula) != false)) {
                 source.AppendLine($"        {discriminator}.{entry.Name} => {formula.Dispatch(shader: false)},");
             }

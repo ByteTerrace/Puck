@@ -85,7 +85,8 @@ public sealed partial class WorldCreationInstances {
                 var play = state.Plays[at];
                 var elapsed = play.Play.Elapsed(clock: m_formClock);
 
-                play.Pieces.Step(bands: m_bandScratch, deltaSeconds: deltaSeconds, elapsed: elapsed, field: client.StaticField, firstSlot: rootSlot, moved: moved, root: transforms[rootSlot], table: transforms);
+                using var fieldRead = client.StaticField;
+                play.Pieces.Step(bands: m_bandScratch, deltaSeconds: deltaSeconds, elapsed: elapsed, field: fieldRead.Field, firstSlot: rootSlot, moved: moved, root: transforms[rootSlot], table: transforms);
                 if (elapsed > play.Pieces.Length) {
                     state.Plays.RemoveAt(index: at);
                     WakeEntry(index: index);

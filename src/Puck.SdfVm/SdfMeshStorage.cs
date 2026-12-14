@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using System.Numerics;
 
 namespace Puck.SdfVm;
@@ -57,11 +58,24 @@ internal sealed record SdfMeshShape(bool Chunked, bool Encloses, SdfMeshPieceSha
 /// <summary>
 /// Where a decode of a store entry, or a copy of a mesh, puts each plane: the one decoder (<see cref="SdfMeshStoreCodec"/>)
 /// writes every plane into the span a storage hands out, so the mesh a host keeps in native blocks and the mesh an offline
-/// tool reads into arrays come from the same plane readers. A storage is told the shape of the whole mesh first
+/// tool reads into independent planes come from the same plane readers. A storage is told the shape of the whole mesh first
 /// (<see cref="Begin"/>), takes the planes it keeps, and answers <see langword="false"/> for a plane it does not take, which
 /// the decoder skips by its stated length: a restore takes only the normals and the coarser levels' indices.
 /// </summary>
 internal abstract class SdfMeshStorage {
+    // A resumable producer learns each count separately (surviving faces before vertices,
+    // each level before the next). Write its final plane as soon as the count is known.
+    // The group keeps these planes through publication, independently of the stage scratch.
+    internal static Memory<T> WritePlane<T>(RentedScope? products, int count) where T : unmanaged =>
+        count == 0 ? default : products is null ? OwnedBuffer<T>.Detached(count) : products.Buffer<T>(count, clear: true).Memory;
+
+    internal static ReadOnlyMemory<T> Copy<T>(RentedScope? products, ReadOnlyMemory<T> source) where T : unmanaged {
+        var plane = WritePlane<T>(products, source.Length);
+        source.Span.CopyTo(plane.Span);
+        return plane;
+    }
+
+
     /// <summary>Sizes the storage for a mesh. A storage that holds a published mesh's parts answers <see langword="false"/>
     /// when the shape is not the one its parts were sized for, before it has written any.</summary>
     /// <param name="shape">The counts of every plane, in the entry's order.</param>
@@ -100,21 +114,21 @@ internal abstract class SdfMeshStorage {
     public abstract void Abandon();
 }
 
-// Arrays an offline caller keeps: each plane its own array, a chunked mesh joined as SdfMeshChunks.Join joins it.
-internal sealed class SdfMeshManagedStorage : SdfMeshStorage {
+// A checkpoint belongs to the product scope. A standalone decode owns each plane independently.
+internal sealed class SdfMeshPlaneStorage(RentedScope? products = null) : SdfMeshStorage {
     private SdfMeshShape? m_shape;
     private Piece[] m_pieces = [];
 
     private sealed class Piece {
-        public Vector3[] Positions = [];
-        public Vector3[] Normals = [];
-        public uint[] Indices = [];
-        public uint[] Materials = [];
-        public SdfMeshMember[] Members = [];
-        public byte[] VertexMembers = [];
-        public SdfMeshInfluence[] Influences = [];
-        public uint[][] LevelIndices = [];
-        public uint[][] LevelMaterials = [];
+        public Memory<Vector3> Positions;
+        public Memory<Vector3> Normals;
+        public Memory<uint> Indices;
+        public Memory<uint> Materials;
+        public Memory<SdfMeshMember> Members;
+        public Memory<byte> VertexMembers;
+        public Memory<SdfMeshInfluence> Influences;
+        public Memory<uint>[] LevelIndices = [];
+        public Memory<uint>[] LevelMaterials = [];
     }
 
     public override bool Begin(SdfMeshShape shape) {
@@ -126,8 +140,8 @@ internal sealed class SdfMeshManagedStorage : SdfMeshStorage {
             m_pieces[index] = new Piece {
                 Indices = Of<uint>(count: piece.Indices),
                 Influences = Of<SdfMeshInfluence>(count: piece.Influences),
-                LevelIndices = [.. piece.Levels.Select(selector: static level => Of<uint>(count: level.Indices))],
-                LevelMaterials = [.. piece.Levels.Select(selector: static level => Of<uint>(count: level.Materials))],
+                LevelIndices = [.. piece.Levels.Select(selector: level => Of<uint>(count: level.Indices))],
+                LevelMaterials = [.. piece.Levels.Select(selector: level => Of<uint>(count: level.Materials))],
                 Materials = Of<uint>(count: piece.Materials),
                 Members = Of<SdfMeshMember>(count: piece.Members),
                 Normals = Of<Vector3>(count: piece.Normals),
@@ -138,17 +152,17 @@ internal sealed class SdfMeshManagedStorage : SdfMeshStorage {
 
         return true;
     }
-    private static T[] Of<T>(int count) => ((count == 0) ? [] : GC.AllocateUninitializedArray<T>(length: count));
+    private Memory<T> Of<T>(int count) where T : unmanaged => WritePlane<T>(products, count);
 
-    public override bool Positions(int piece, out Span<Vector3> destination) { destination = m_pieces[piece].Positions; return true; }
-    public override bool Normals(int piece, out Span<Vector3> destination) { destination = m_pieces[piece].Normals; return true; }
-    public override bool Indices(int piece, out Span<uint> destination) { destination = m_pieces[piece].Indices; return true; }
-    public override bool Materials(int piece, out Span<uint> destination) { destination = m_pieces[piece].Materials; return true; }
-    public override bool Members(int piece, out Span<SdfMeshMember> destination) { destination = m_pieces[piece].Members; return true; }
-    public override bool VertexMembers(int piece, out Span<byte> destination) { destination = m_pieces[piece].VertexMembers; return true; }
-    public override bool Influences(int piece, out Span<SdfMeshInfluence> destination) { destination = m_pieces[piece].Influences; return true; }
-    public override bool LevelIndices(int piece, int level, out Span<uint> destination) { destination = m_pieces[piece].LevelIndices[level]; return true; }
-    public override bool LevelMaterials(int piece, int level, out Span<uint> destination) { destination = m_pieces[piece].LevelMaterials[level]; return true; }
+    public override bool Positions(int piece, out Span<Vector3> destination) { destination = m_pieces[piece].Positions.Span; return true; }
+    public override bool Normals(int piece, out Span<Vector3> destination) { destination = m_pieces[piece].Normals.Span; return true; }
+    public override bool Indices(int piece, out Span<uint> destination) { destination = m_pieces[piece].Indices.Span; return true; }
+    public override bool Materials(int piece, out Span<uint> destination) { destination = m_pieces[piece].Materials.Span; return true; }
+    public override bool Members(int piece, out Span<SdfMeshMember> destination) { destination = m_pieces[piece].Members.Span; return true; }
+    public override bool VertexMembers(int piece, out Span<byte> destination) { destination = m_pieces[piece].VertexMembers.Span; return true; }
+    public override bool Influences(int piece, out Span<SdfMeshInfluence> destination) { destination = m_pieces[piece].Influences.Span; return true; }
+    public override bool LevelIndices(int piece, int level, out Span<uint> destination) { destination = m_pieces[piece].LevelIndices[level].Span; return true; }
+    public override bool LevelMaterials(int piece, int level, out Span<uint> destination) { destination = m_pieces[piece].LevelMaterials[level].Span; return true; }
 
     public override SdfMesh? Finish() {
         var shape = m_shape!;
@@ -162,6 +176,7 @@ internal sealed class SdfMeshManagedStorage : SdfMeshStorage {
                 levels[level] = new SdfMeshLevel(piece.LevelIndices[level], piece.LevelMaterials[level], shape.Pieces[index].Levels[level].Error);
             }
             meshes[index] = new SdfMesh(indices: piece.Indices, influences: piece.Influences, members: piece.Members, normals: piece.Normals, positions: piece.Positions, triangleMaterials: piece.Materials, vertexMembers: piece.VertexMembers) {
+                Products = products,
                 BakeCell = shape.Pieces[index].BakeCell,
                 Clusters = shape.Pieces[index].Clusters,
                 Levels = levels,
@@ -170,7 +185,7 @@ internal sealed class SdfMeshManagedStorage : SdfMeshStorage {
         }
         Abandon();
 
-        return ((meshes.Length == 0) ? null : (shape.Chunked ? SdfMeshChunks.Join(chunks: meshes, grid: shape.Pieces[0].Grid) : meshes[0]));
+        return ((meshes.Length == 0) ? null : (shape.Chunked ? SdfMeshChunks.Join(chunks: meshes, products: products, grid: shape.Pieces[0].Grid) : meshes[0]));
     }
     public override void Abandon() {
         m_shape = null;

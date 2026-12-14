@@ -332,6 +332,20 @@ Rigid creation copies share one local bake and palette. Each live copy owns one 
   owners, which the scene, adjacency and session emitters and the stamp pool
   use to repack only what moved (see `SdfMovedTransforms` in `Puck.SdfVm`).
 
+## Presentation field lifetime
+
+Read the static scene with `using var read = client.StaticField` and keep the
+borrow open for every use of `read.Field`. Publication transfers ownership to
+the scene. A responding-only rebuild shares the fixed evaluator across
+revisions. `ReaderEpochs` lets readers finish while a replacement becomes
+visible, and each part is released after the last publication using it drains.
+Routed scenes follow the same rule.
+
+A remembered field identifies a previous answer. Comparing its geometry
+requires a fresh borrow. Camera clearance keeps numeric sweeps in native
+storage and invalidates them if the previous geometry is unavailable. A
+ground tile job borrows for the whole fork and stops when its field changes.
+
 ## Camera programs
 
 - `WorldCameraRigCompiler.cs` translates an authored `WorldCameraProgram` into

@@ -128,7 +128,7 @@ public sealed partial class SdfMeshPathBake {
 
         void Read(UInt128 identity, bool simplified) {
             if (!store.MayHoldCheckpoint(identity, current.Geometry)) { LandRead(simplified, false, null); return; }
-            var read = store.OpenCheckpoint(identity, current.Geometry);
+            var read = store.OpenCheckpoint(identity, current.Geometry, group.MeshProducts);
             Advance(read, () => {
                 using (read) { LandRead(simplified, read.Found, read.Mesh); }
             }, read.Dispose);

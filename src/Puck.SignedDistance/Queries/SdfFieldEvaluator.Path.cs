@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Puck.Maths;
 
 namespace Puck.SignedDistance.Queries;
@@ -17,22 +16,24 @@ public sealed partial class SdfFieldEvaluator {
 
         (FixedVector2 A, FixedVector2 B) this[int index] { get; }
     }
-    private readonly struct PolygonEdges(FixedVector2[] vertices) : IEdges {
-        public int Count => vertices.Length;
+    private readonly ref struct PolygonEdges(ReadOnlySpan<FixedVector2> vertices) : IEdges {
+        private readonly ReadOnlySpan<FixedVector2> m_vertices = vertices;
+        public int Count => m_vertices.Length;
 
-        public (FixedVector2 A, FixedVector2 B) this[int index] => (vertices[index], vertices[((index == 0) ? (vertices.Length - 1) : (index - 1))]);
+        public (FixedVector2 A, FixedVector2 B) this[int index] => (m_vertices[index], m_vertices[((index == 0) ? (m_vertices.Length - 1) : (index - 1))]);
     }
-    private readonly struct PathEdges(PathEdgeFixed[] edges) : IEdges {
-        public int Count => edges.Length;
+    private readonly ref struct PathEdges(ReadOnlySpan<PathEdgeFixed> edges) : IEdges {
+        private readonly ReadOnlySpan<PathEdgeFixed> m_edges = edges;
+        public int Count => m_edges.Length;
 
-        public (FixedVector2 A, FixedVector2 B) this[int index] => (edges[index].A, edges[index].B);
+        public (FixedVector2 A, FixedVector2 B) this[int index] => (m_edges[index].A, m_edges[index].B);
     }
     // One compiled path edge, pre-converted once, with the stroke's radius at each end.
     private readonly record struct PathEdgeFixed(FixedVector2 A, FixedVector2 B, FixedQ4816 RadiusA, FixedQ4816 RadiusB);
 
-    private static PathEdgeFixed[] CompilePathEdges(ISdfFieldSource source, int instructionIndex) {
+    private Slice CompilePathEdges(ISdfFieldSource source, int instructionIndex) {
         if (source.TryPathEdges(instructionIndex: instructionIndex, edges: out var sourceEdges)) {
-            var edges = new PathEdgeFixed[sourceEdges.Count];
+            var slice = Reserve(ref m_edges, sourceEdges.Count, out var edges);
 
             for (var index = 0; (index < edges.Length); index++) {
                 var edge = sourceEdges[index];
@@ -45,7 +46,7 @@ public sealed partial class SdfFieldEvaluator {
                 );
             }
 
-            return edges;
+            return slice;
         }
 
         throw new ArgumentException(
@@ -72,7 +73,7 @@ public sealed partial class SdfFieldEvaluator {
     // roots it once; each candidate is rooted as a length here, because a squared millimetre distance is a few Q48.16 ulps
     // and its root would step by whole ulps across a centimetre of field, flattening the gradient the mesh bake reads near
     // every edge.
-    private static FixedQ4816 SdfPolygon2D<TEdges>(FixedVector2 p, TEdges edges) where TEdges : struct, IEdges {
+    private static FixedQ4816 SdfPolygon2D<TEdges>(FixedVector2 p, TEdges edges) where TEdges : struct, IEdges, allows ref struct {
         var d = FarDistance;
         var negate = false;
 
@@ -124,7 +125,7 @@ public sealed partial class SdfFieldEvaluator {
 
         return (((x * k) + (y * c)) - ra);
     }
-    private static FixedQ4816 SdfPathStroke2D(FixedVector2 p, PathEdgeFixed[] edges) {
+    private static FixedQ4816 SdfPathStroke2D(FixedVector2 p, ReadOnlySpan<PathEdgeFixed> edges) {
         var distance = FarDistance;
 
         foreach (var edge in edges) {
@@ -134,7 +135,7 @@ public sealed partial class SdfFieldEvaluator {
         return distance;
     }
     // sdfPathSolid: the profile's distance extruded to halfDepth through the plain join (no cap chamfer).
-    private static FixedQ4816 SdfPathSolid(FixedVector3 p, PathEdgeFixed[] edges, bool stroke, FixedQ4816 halfDepth) {
+    private static FixedQ4816 SdfPathSolid(FixedVector3 p, ReadOnlySpan<PathEdgeFixed> edges, bool stroke, FixedQ4816 halfDepth) {
         var q = new FixedVector2(X: p.X, Y: p.Y);
         var distance2D = (stroke ? SdfPathStroke2D(edges: edges, p: q) : SdfPolygon2D(edges: new PathEdges(edges: edges), p: q));
 
@@ -143,7 +144,7 @@ public sealed partial class SdfFieldEvaluator {
     // The exact edge-list field over a box: the least distance enclosed edge by edge, and the crossing parity followed
     // while every edge's three tests keep one answer over the box; once one does not, the sign is either, and the bound is
     // the hull of both.
-    private static FixedInterval Polygon2DBounds<TEdges>(IntervalVector2 p, TEdges edges) where TEdges : struct, IEdges {
+    private static FixedInterval Polygon2DBounds<TEdges>(IntervalVector2 p, TEdges edges) where TEdges : struct, IEdges, allows ref struct {
         var d = FixedInterval.FromPoint(value: FarDistance);
         var negate = false;
         var parityKnown = true;
@@ -179,7 +180,7 @@ public sealed partial class SdfFieldEvaluator {
     // A stroke's field over a box: the exact answer at the box's centre widened by the box's half-diagonal, since the
     // least distance to a union of convex hulls is 1-Lipschitz. A box past the frame limit (frame discovery's) proves
     // nothing, as a point of it cannot be answered without overflow.
-    private static FixedInterval PathStroke2DBounds(IntervalVector2 p, PathEdgeFixed[] edges) {
+    private static FixedInterval PathStroke2DBounds(IntervalVector2 p, ReadOnlySpan<PathEdgeFixed> edges) {
         if (p.X.IsUnbounded || p.Y.IsUnbounded || Wide(interval: p.X) || Wide(interval: p.Y)) {
             return FixedInterval.Entire;
         }
@@ -199,8 +200,8 @@ public sealed partial class SdfFieldEvaluator {
     // The farthest coordinate a stroke's box rule answers at: a point of a wider box could not be read without overflow.
     private static readonly FixedQ4816 StrokeFrameLimit = FixedQ4816.FromInteger(value: (1L << 30));
 
-    private static FixedInterval PathBounds(IntervalVector3 p, in CompiledInstruction instruction) {
-        var edges = (instruction.PathEdges ?? throw new UnreachableException(message: "Compile always attaches the edge table to a Path instruction."));
+    private FixedInterval PathBounds(IntervalVector3 p, in CompiledInstruction instruction) {
+        var edges = instruction.PathEdges.In(m_edges);
         var profile = new IntervalVector2(X: p.X, Y: p.Y);
         // The stroke flag (Data1.y above one half) over its enclosure, both outlines where it straddles; an edge table off
         // the grid moves either outline's field by at most TableReach.

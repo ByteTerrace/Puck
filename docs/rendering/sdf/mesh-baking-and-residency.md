@@ -47,6 +47,8 @@ Each group goes through five stages on the engine's job pool, as background `Bak
 
 A group retains its refinement plan, sign blocks, sorted crossing keys and contour planes between worker turns. The same lattice and contour operations also run synchronously for offline consumers. Refinement follows the original cell order, including the sheet pass's sorted distinct revisit list. Crease projection builds adjacency once and moves vertices in order, so later projections see earlier moves.
 
+A bake group charges both scratch and completed planes to its memory owner. Welds, fan edges, reverse witnesses and sample tables belong to the stage that uses them. As each plane's count becomes known, the stage writes directly into `SdfMeshStorage`. The group keeps those native planes through publication, including any planes read from a checkpoint. Parallel pieces take child scopes so one worker can grow its tables without changing another worker's list of allocations.
+
 The material cut, flattening, merge, chunk split and level builders validate immutable planes in blocks through `SdfMesh.Construction`. Cluster selection partitions centroids at the median, preserving the paired sort's equal-key decisions. A pass over the original ordinals restores each half's triangle order.
 
 The [bake on the pool](../../reference/jobs.md#the-bake-on-the-pool) describes ownership during readback, checkpoint capture, shared loads and asynchronous publication.

@@ -682,7 +682,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         // Advances the read under the turn; once it has ended, holds the mesh it read for the run and answers what it made.
         private StoredMesh? Step(WorkBudget budget) {
             // A native mesh lets its parts go and restores them from this set, so the set stays while this process runs.
-            m_read ??= disk.BeginRead(geometry: geometry, identity: identity, storage: ((library.Allocator is { } native) ? SdfMesh.Native(allocator: native, account: library.Account, restore: (library, identity, geometry)) : new SdfMeshManagedStorage()), taking: taking);
+            m_read ??= disk.BeginRead(geometry: geometry, identity: identity, storage: ((library.Allocator is { } native) ? SdfMesh.Native(allocator: native, account: library.Account, restore: (library, identity, geometry)) : new SdfMeshPlaneStorage()), taking: taking);
 
             var read = m_read;
 

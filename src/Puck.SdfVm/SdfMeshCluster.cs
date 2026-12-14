@@ -104,11 +104,21 @@ public sealed class SdfMeshCluster : IDisposable {
     }
     /// <summary>Returns the clustered mesh: each cluster's mean position and normal, the triangles kept and their
     /// materials, its <see cref="SdfMesh.BakeCell"/> the cell, with no levels.</summary>
-    /// <returns>The mesh, in arrays of its own; one of no triangles when every triangle collapsed.</returns>
-    public SdfMesh Build() {
+    /// <returns>The mesh in independent planes, with no triangles when every triangle collapsed.</returns>
+    public SdfMesh Build() => Build(products: null);
+
+    internal SdfMesh Build(RentedScope? products) {
         var sums = m_sums.GetSpan();
-        var positions = new Vector3[sums.Length];
-        var normals = new Vector3[sums.Length];
+        var cell = new Vector3(m_cell);
+        var storage = new SdfMeshPlaneStorage(products);
+        var piece = new SdfMeshPieceShape(cell, default, sums.Length, sums.Length, m_indices.Length, m_materials.Length, 0, 0, 0, [], null);
+        storage.Begin(new SdfMeshShape(false, true, [piece]));
+        storage.Positions(0, out var positions);
+        storage.Normals(0, out var normals);
+        storage.Indices(0, out var indices);
+        storage.Materials(0, out var materials);
+        m_indices.GetSpan().CopyTo(indices);
+        m_materials.GetSpan().CopyTo(materials);
 
         for (var cluster = 0; (cluster < sums.Length); cluster++) {
             var (position, normal, count) = sums[cluster];
@@ -117,9 +127,8 @@ public sealed class SdfMeshCluster : IDisposable {
             positions[cluster] = (position / count);
             normals[cluster] = ((length > 0f) ? (normal / length) : Vector3.UnitY);
         }
-        return new SdfMesh(indices: m_indices.ToArray(), normals: normals, positions: positions, triangleMaterials: m_materials.ToArray()) {
-            BakeCell = new Vector3(value: m_cell),
-        };
+        var mesh = storage.Finish()!;
+        return mesh with { VertexGrid = SdfMeshVertexGrid.Of(mesh.PositionLow, mesh.PositionHigh) };
     }
     /// <summary>Releases the tables.</summary>
     public void Dispose() {

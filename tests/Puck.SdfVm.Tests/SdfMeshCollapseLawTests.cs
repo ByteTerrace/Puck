@@ -301,6 +301,45 @@ public sealed class SdfMeshCollapseLawTests {
         Assert.Throws<ArgumentNullException>(testCode: static () => SdfMeshCollapse.Levels(mesh: null!));
     }
 
+    [Fact]
+    public void DerivedPlanesAreNativeAndScratchIsReturnedToTheAccount() {
+        var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => 8L << 30, installedPhysicalBytes: 16L << 30);
+        using var owner = account.CreateOwner("mesh-test", memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace);
+        var sphere = Sphere(24);
+        var levelled = SdfMeshCollapse.Levels(sphere, owner: owner);
+        Assert.NotEmpty(levelled.Levels);
+        Assert.True(owner.HeldPeak > sphere.StorageBytes);
+        Assert.Equal(0L, owner.Bytes);
+        using var levels = levelled.Hold();
+        for (var level = 1; level <= levelled.Levels.Count; level++) { Native(levels.LevelIndices(level)); }
+
+        var merged = SdfMeshPlanarMerge.Merge(Cube(24), owner: owner);
+        using var surface = merged.Hold();
+        Native(surface.Positions);
+        Native(surface.Indices);
+        Assert.Equal(0L, owner.Bytes);
+
+        SdfMesh built;
+        using (var cluster = new SdfMeshCluster(0.1f, owner: owner)) {
+            var a = cluster.Add(Vector3.Zero, Vector3.UnitZ);
+            var b = cluster.Add(Vector3.UnitX, Vector3.UnitZ);
+            var c = cluster.Add(Vector3.UnitY, Vector3.UnitZ);
+            cluster.AddTriangle(a, b, c, 12);
+            built = cluster.Build();
+        }
+        Assert.Equal(0L, owner.Bytes);
+        using var clustered = built.Hold();
+        Native(clustered.Positions);
+        Native(clustered.TriangleMaterials);
+        Assert.Equal(12u, clustered.TriangleMaterials.Span[0]);
+        Assert.Equal(SdfMeshVertexGrid.Of(built.PositionLow, built.PositionHigh), built.VertexGrid);
+
+        static void Native<T>(ReadOnlyMemory<T> plane) {
+            Assert.False(plane.IsEmpty);
+            Assert.False(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(plane, out _));
+        }
+    }
+
     // A sphere of radius one, each face of a cube about it a grid of cells by cells whose vertices are pushed out onto it,
     // shared across the cube's edges, with its own normals.
     private static SdfMesh Sphere(int cells) {

@@ -1,11 +1,12 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.SignedDistance.Queries;
 
 public sealed partial class SdfFieldEvaluator {
     private InfluenceWalk? m_influenceWalk;
-    private FixedQ4816[] m_influenceLow = [];
-    private FixedQ4816[] m_influenceHigh = [];
+    private OwnedBuffer<FixedQ4816>? m_influenceLow;
+    private OwnedBuffer<FixedQ4816>? m_influenceHigh;
 
     /// <summary>Reads the gradient of the second owner's share after the selected pair is renormalized, by central
     /// differences a fixed step either way along each axis: a function of the field and the point alone, independent of
@@ -21,7 +22,10 @@ public sealed partial class SdfFieldEvaluator {
     /// <returns>False when a tap leaves the field or the pair holds no share there.</returns>
     public bool ReadInfluenceGradient(FixedPosition position, IReadOnlyList<int> shapeOwners, int ownerCount, int first, int second, FixedQ4816 step, out FixedVector3 gradient) {
         gradient = FixedVector3.Zero;
-        if (m_influenceLow.Length != ownerCount) { m_influenceLow = new FixedQ4816[ownerCount]; m_influenceHigh = new FixedQ4816[ownerCount]; }
+        m_influenceLow ??= m_storage.Buffer<FixedQ4816>(0);
+        m_influenceHigh ??= m_storage.Buffer<FixedQ4816>(0);
+        m_influenceLow.Resize(ownerCount, clear: false, preserve: false);
+        m_influenceHigh.Resize(ownerCount, clear: false, preserve: false);
         Span<FixedQ4816> derivatives = stackalloc FixedQ4816[3];
 
         for (var axis = 0; (axis < 3); axis++) {
@@ -47,8 +51,8 @@ public sealed partial class SdfFieldEvaluator {
         if (!TryWorldPoint(position: position, worldPosition: out var point)) { return false; }
         var influence = m_influenceWalk;
 
-        if ((influence is null) || (influence.Count != shares.Length)) { m_influenceWalk = influence = new(count: shares.Length); }
-        influence.Reset(owners: shapeOwners);
+        if (influence is null) { m_influenceWalk = influence = new(m_storage); }
+        influence.Reset(shapeOwners, shares.Length);
         var primer = PointPrimer.None;
         var power = new PowerWork();
         var walked = 0L;
@@ -60,42 +64,45 @@ public sealed partial class SdfFieldEvaluator {
 
     // The vector is kept beside the existing interpreter, never a second field walk. One reader belongs to one
     // evaluator, just like its power memo. Scope slots own their arrays so a nested candidate cannot overwrite a parent.
-    private sealed class InfluenceWalk(int count) {
-        private readonly FixedQ4816[][] m_vectors = Enumerable.Range(count: (SdfProgramBuilder.MaxFieldScopeDepth + 1), start: 0).Select(selector: _ => new FixedQ4816[count]).ToArray();
+    private sealed class InfluenceWalk(NativeStorage storage) {
+        private readonly OwnedBuffer<FixedQ4816> m_vectors = storage.Buffer<FixedQ4816>(0);
+        private int m_count;
+        private Span<FixedQ4816> Row(int depth) => m_vectors.AsSpan(depth * m_count, m_count);
         private IReadOnlyList<int> m_owners = [];
 
         private int m_leaf;
         private int m_depth;
 
-        public int Count => count;
-        public ReadOnlySpan<FixedQ4816> Result => m_vectors[0];
+        public ReadOnlySpan<FixedQ4816> Result => Row(0);
         public bool Valid { get; private set; }
 
-        public void Reset(IReadOnlyList<int> owners) {
+        public void Reset(IReadOnlyList<int> owners, int length) {
             m_owners = owners; m_leaf = 0; m_depth = 0; Valid = true;
-            foreach (var vector in m_vectors) { Array.Clear(array: vector); }
+            m_count = length;
+            m_vectors.Resize(checked(length * (SdfProgramBuilder.MaxFieldScopeDepth + 1)), clear: false, preserve: false);
+            Row(0).Clear();
         }
         public int NextLeaf() => ((m_leaf < m_owners.Count) ? m_owners[m_leaf++] : -1);
-        public void Push() => Array.Clear(array: m_vectors[++m_depth]);
+        public void Push() => Row(++m_depth).Clear();
         public void Leaf(in CompiledInstruction instruction, FixedQ4816 current, FixedQ4816 candidate, int owner) {
-            if ((owner < 0) || (owner >= count)) { Valid = false; return; }
-            var vector = m_vectors[m_depth];
+            if ((owner < 0) || (owner >= m_count)) { Valid = false; return; }
+            var vector = Row(m_depth);
             var alone = true;
 
-            for (var at = 0; (alone && (at < count)); at++) { alone = ((at == owner) || (vector[at] == FixedQ4816.Zero)); }
+            for (var at = 0; (alone && (at < m_count)); at++) { alone = ((at == owner) || (vector[at] == FixedQ4816.Zero)); }
             var share = Share(instruction.Blend, instruction.Data1X, current, candidate, FixedQ4816.Zero, alone);
 
-            for (var at = 0; (at < count); at++) {
+            for (var at = 0; (at < m_count); at++) {
                 vector[at] = FixedQ4816.Lerp(vector[at], ((at == owner) ? FixedQ4816.One : FixedQ4816.Zero), share);
             }
         }
         public void Pop(in CompiledInstruction instruction, FixedQ4816 current, FixedQ4816 candidate) {
             if (instruction.ScopeScale > 0L) { candidate = ScaleScope(candidate: candidate, scale: instruction.ScopeScale); }
-            var child = m_vectors[m_depth--];
-            var parent = m_vectors[m_depth];
-            var share = Share(instruction.Blend, instruction.Data1X, current, candidate, PopOperand(instruction: in instruction), (parent.AsSpan().SequenceEqual(other: child) || !parent.AsSpan().ContainsAnyExcept(value: FixedQ4816.Zero)));
+            var child = Row(m_depth--);
+            var parent = Row(m_depth);
+            var share = Share(instruction.Blend, instruction.Data1X, current, candidate, PopOperand(instruction: in instruction), (parent.SequenceEqual(other: child) || !parent.ContainsAnyExcept(value: FixedQ4816.Zero)));
 
-            for (var at = 0; (at < count); at++) { parent[at] = FixedQ4816.Lerp(parent[at], child[at], share); }
+            for (var at = 0; (at < m_count); at++) { parent[at] = FixedQ4816.Lerp(parent[at], child[at], share); }
         }
 
         private FixedQ4816 Share(uint blend, FixedQ4816 smooth, FixedQ4816 current, FixedQ4816 candidate, FixedQ4816 operand, bool sameOwner) {

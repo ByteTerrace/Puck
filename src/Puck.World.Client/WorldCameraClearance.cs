@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using System.Globalization;
 using System.Numerics;
 using Puck.Maths;
@@ -67,7 +68,45 @@ public sealed class WorldCameraClearance {
     private const int FirstPersonQuestion = (FaceQuestion + 1);
     private const int Questions = (FirstPersonQuestion + 1);
 
-    private readonly WorldFieldAnswer<ClearanceQuery, float>[] m_answers = new WorldFieldAnswer<ClearanceQuery, float>[Questions];
+    private readonly Answers m_answers = new();
+
+    // A camera remembers numbers and one field identity. A retained identity never authorizes
+    // a read of retired geometry. Validate the old sweeps under a borrow on a revision change.
+    private sealed class Answers {
+        private readonly NativeStorage m_storage = new();
+        private readonly OwnedBuffer<Answer> m_rows;
+        private WorldQueryField? m_field;
+
+        public Answers() => m_rows = m_storage.Buffer<Answer>(Questions);
+
+        private readonly record struct Answer(ClearanceQuery Query, float Room, bool Valid);
+
+        public float Ask(int question, WorldQueryField field, in ClearanceQuery asked) {
+            var family = WorldFieldQueryWork.Clearance;
+            WorldFieldQueryWork.Process.Count(family.Requests);
+            if (!ReferenceEquals(m_field, field)) {
+                if (m_field is { } previous) {
+                    using var read = previous.ReadCurrent();
+                    foreach (ref var row in m_rows.GetSpan()) {
+                        if (row.Valid && (!ReferenceEquals(read.Field, previous) || !row.Query.SharesField(previous, field))) {
+                            row = default;
+                        }
+                    }
+                }
+                m_field = field;
+            }
+            ref var held = ref m_rows[question];
+            if (held.Valid && held.Query.Covers(asked)) {
+                WorldFieldQueryWork.Process.Count(family.Reused);
+                return held.Room;
+            }
+            WorldFieldQueryWork.Process.Count(family.Marched);
+            var room = asked.March(field);
+            held = new(asked, room, true);
+            GC.KeepAlive(m_storage);
+            return room;
+        }
+    }
 
     private SdfCameraDynamics m_cachedDynamics;
     private SecondOrderResponse m_cachedResponse;
@@ -112,7 +151,7 @@ public sealed class WorldCameraClearance {
     /// <param name="retractionSkin">The full-size distance, in metres, short of a hit the room is reported.</param>
     /// <returns>The room, in world units, at most <paramref name="length"/>.</returns>
     public float AvailableRoom(WorldQueryField? field, Vector3 head, Vector3 backward, float length, float scale, float eyeRadius, float retractionSkin) =>
-        Clear(answer: ref m_answers[FirstPersonQuestion], field: field, targetObstructed: false, target: head, direction: backward, length: length,
+        Clear(answers: m_answers, question: FirstPersonQuestion, field: field, targetObstructed: false, target: head, direction: backward, length: length,
             radius: FixedQ4816.FromDouble(value: (eyeRadius * scale)), scale: scale, retractionSkin: retractionSkin, obstructedSkin: 0f);
 
     /// <summary>Publishes the seat's first-person transition through the same view-local fade and read-back.</summary>
@@ -132,14 +171,14 @@ public sealed class WorldCameraClearance {
     // How far along the boom the eye can travel from the target before geometry, swept by a sphere of radius, stops it or
     // its sightline, up to the boom's whole length (all of it with no field): the held answer where it covers the question,
     // otherwise a sweep.
-    private static float Clear(ref WorldFieldAnswer<ClearanceQuery, float> answer, WorldQueryField? field, bool targetObstructed, Vector3 target, Vector3 direction, float length, FixedQ4816 radius, float scale, float retractionSkin, float obstructedSkin) {
+    private static float Clear(Answers answers, int question, WorldQueryField? field, bool targetObstructed, Vector3 target, Vector3 direction, float length, FixedQ4816 radius, float scale, float retractionSkin, float obstructedSkin) {
         if (field is null) {
             WorldFieldQueryWork.Clearance.Skip();
 
             return length;
         }
 
-        return answer.Ask(asked: new ClearanceQuery(Direction: direction, Field: field, Length: length, Radius: radius.Value, Scale: scale, Target: target, TargetObstructed: targetObstructed,
+        return answers.Ask(question, field, new ClearanceQuery(Direction: direction, Length: length, Radius: radius.Value, Scale: scale, Target: target, TargetObstructed: targetObstructed,
             RetractionSkin: retractionSkin, ObstructedSkin: obstructedSkin,
             // A target inside geometry answers through an overlap test a wider sphere would change, so it keeps exact inputs.
             Margin: ((targetObstructed || !float.IsFinite(f: scale) || (scale <= 0f)) ? 0f : (ReuseMargin * scale))));
@@ -151,22 +190,19 @@ public sealed class WorldCameraClearance {
     // drift within Margin, and one blocked within Radius + 2 * Margin stays blocked within Radius + Margin. The held room
     // therefore lies between the rooms a sweep of the asked question finds at Radius and at Radius + 2 * Margin, as a fresh
     // sweep's does: the eye never comes nearer geometry than its asked radius, and stands off at most 2 * Margin more.
-    private readonly record struct ClearanceQuery(WorldQueryField Field, bool TargetObstructed, Vector3 Target, Vector3 Direction, float Length, long Radius, float Scale,
-        float RetractionSkin, float ObstructedSkin, float Margin) : IWorldFieldQuery<ClearanceQuery, float> {
-        public static WorldFieldQueryFamily Family => WorldFieldQueryWork.Clearance;
-
-        public bool SharesField(WorldQueryField field) {
-            if (ReferenceEquals(Field, field)) { return true; }
+    private readonly record struct ClearanceQuery(bool TargetObstructed, Vector3 Target, Vector3 Direction, float Length, long Radius, float Scale,
+        float RetractionSkin, float ObstructedSkin, float Margin) {
+        public bool SharesField(WorldQueryField previous, WorldQueryField field) {
             var start = FixedVector3.FromVector3(Target);
             var end = start + FixedVector3.FromVector3(Direction).Normalize() * FixedQ4816.FromDouble(Length);
             var swept = SdfEditReach.Padded(new FixedAabb(start, start), new FixedAabb(end, end),
                 FixedQ4816.FromRawBits(Radius) + FixedQ4816.FromDouble(Margin) + FixedQ4816.Epsilon);
-            return Field.Fixed.SameDistancesOver(field.Fixed, swept) &&
-                (ReferenceEquals(Field.Responding, field.Responding) || (Field.Responding is { } before &&
+            return previous.Fixed.SameDistancesOver(field.Fixed, swept) &&
+                (ReferenceEquals(previous.Responding, field.Responding) || (previous.Responding is { } before &&
                     field.Responding is { } after && before.SameDistancesOver(after, swept)));
         }
 
-        public bool Covers(in ClearanceQuery asked, in float room) {
+        public bool Covers(in ClearanceQuery asked) {
             if (
                 (TargetObstructed != asked.TargetObstructed) ||
                 (Radius != asked.Radius) ||
@@ -196,12 +232,7 @@ public sealed class WorldCameraClearance {
             return ((drift + ((4f + (8f * Length)) / 65536f)) <= Margin);
         }
         // A room is a bound on a whole swept path, which nothing carries to another path short of sweeping it.
-        public bool TryProject(in ClearanceQuery asked, in float held, out float answer) {
-            answer = held;
-
-            return false;
-        }
-        public float March() => WorldCameraClearance.March(field: Field, targetObstructed: TargetObstructed, target: Target, direction: Direction, length: Length,
+        public float March(WorldQueryField field) => WorldCameraClearance.March(field: field, targetObstructed: TargetObstructed, target: Target, direction: Direction, length: Length,
             radius: (FixedQ4816.FromRawBits(value: Radius) + FixedQ4816.FromDouble(value: Margin)), scale: Scale, retractionSkin: RetractionSkin, obstructedSkin: ObstructedSkin);
 
         private static bool Same(float left, float right) => (BitConverter.SingleToInt32Bits(value: left) == BitConverter.SingleToInt32Bits(value: right));
@@ -256,7 +287,7 @@ public sealed class WorldCameraClearance {
     // One frame's clearance question, asked of the geometry and the body along any direction of the boom.
     private readonly ref struct Probe {
         private readonly bool m_cutaway;
-        private readonly Span<WorldFieldAnswer<ClearanceQuery, float>> m_answers;
+        private readonly Answers m_answers;
         private readonly WorldQueryField? m_field;
         private readonly float m_minimumBoom;
         private readonly float m_obstructedSkin;
@@ -265,7 +296,7 @@ public sealed class WorldCameraClearance {
         private readonly Vector3 m_target;
         private readonly bool m_targetObstructed;
 
-        public Probe(Span<WorldFieldAnswer<ClearanceQuery, float>> answers, WorldQueryField? field, bool targetObstructed, Vector3 target, in WorldChaseBody subject, float length, float scale, in SdfCameraClearance clearance) {
+        public Probe(Answers answers, WorldQueryField? field, bool targetObstructed, Vector3 target, in WorldChaseBody subject, float length, float scale, in SdfCameraClearance clearance) {
             EyeRadius = (clearance.EyeRadius * scale);
             m_answers = answers;
             m_cutaway = clearance.Cutaway;
@@ -291,7 +322,8 @@ public sealed class WorldCameraClearance {
             : m_minimumBoom);
         // How far out geometry lets an eye of the given radius stand, through the held answer of one of the frame's questions.
         public float Room(Vector3 direction, FixedQ4816 radius, int question) => Clear(
-            answer: ref m_answers[question],
+            answers: m_answers,
+            question: question,
             direction: direction,
             field: m_field,
             length: Length,

@@ -835,7 +835,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var presentedHere = (elsewhere is null);
         var presentedScene = ((elsewhere is null) ? null : SceneOf(endpoint: elsewhere));
         var presentedSource = (presentedScene?.Source ?? m_client);
-        var presentedField = ((presentedScene is null) ? m_client.StaticField : presentedScene.QueryField());
+        using var fieldRead = presentedScene is null ? m_client.StaticField : presentedScene.QueryField();
+        var presentedField = fieldRead.Field;
 
         if (m_continuum.TryResolvePresentedSeatPose(
             interpolationAlpha: interpolationAlpha,
@@ -1490,7 +1491,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         target = pose.Target;
         program = cameraRow.Rig;
-        clip = cut.Apply(cut: pose.Cut, deltaSeconds: deltaSeconds, dynamics: pose.Dynamics, eye: pose.Eye, field: m_client.StaticField, forward: (target - pose.Eye), weight: 1f);
+        using var fieldRead = m_client.StaticField;
+        clip = cut.Apply(cut: pose.Cut, deltaSeconds: deltaSeconds, dynamics: pose.Dynamics, eye: pose.Eye, field: fieldRead.Field, forward: (target - pose.Eye), weight: 1f);
         camera = pose.Project(height: placed.Y, width: placed.X);
 
         return true;

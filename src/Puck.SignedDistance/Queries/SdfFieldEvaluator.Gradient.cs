@@ -33,7 +33,7 @@ public sealed partial class SdfFieldEvaluator {
     // A hand-written shape's value is its point reading's; its slope is its dual's (SdfFieldEvaluator.EscapeDuals.cs).
     // A shape with no dual rule there (none today) reads its own tetrahedral stencil in local coordinates, composed with
     // the point's Jacobian.
-    private static FixedGradient EvaluateShapeEscape(in CompiledInstruction instruction, FixedGradient3 p, FixedQ4816 spacing) {
+    private FixedGradient EvaluateShapeEscape(in CompiledInstruction instruction, FixedGradient3 p, FixedQ4816 spacing) {
         if (instruction.ShapePointAction is SdfShapePointAction.Formula or SdfShapePointAction.Unsupported) { return DualUncovered(); }
 
         var point = p.Value;
@@ -81,13 +81,13 @@ public sealed partial class SdfFieldEvaluator {
 
     // The point walk's MaskProduct over a dual point: the masks' weight with its slope, each region's distance the winning
     // region's dual and each band's weight the shared formula's dual, so a masked relief's gradient is exact.
-    private static FixedGradient MaskProduct(ReliefMaskFixed[] masks, FixedGradient3 q, FixedQ4816 spacing, ref PowerWork powerWork) {
+    private FixedGradient MaskProduct(ReadOnlySpan<ReliefMaskFixed> masks, FixedGradient3 q, FixedQ4816 spacing, ref PowerWork powerWork) {
         var weight = (FixedGradient)FixedQ4816.One;
 
         foreach (var mask in masks) {
             var distance = (FixedGradient)FixedQ4816.MaxValue;
 
-            foreach (var region in mask.Regions) {
+            foreach (var region in mask.Regions.In(m_maskRegions)) {
                 // Past its band's end the region leaves the weight and its slope alike (ReliefRegionFixed.Far).
                 if (region.Far(q: q.Value)) { continue; }
 
@@ -194,7 +194,7 @@ public sealed partial class SdfFieldEvaluator {
                                 distance: result,
                                 instruction: in instruction,
                                 p: local,
-                                weight: ((instruction.ReliefMasks is { } masks) ? MaskProduct(masks: masks, powerWork: ref powerWork, q: local, spacing: spacing) : FixedQ4816.One)
+                                weight: ((instruction.ReliefMasks.In(m_masks) is { IsEmpty: false } masks) ? MaskProduct(masks: masks, powerWork: ref powerWork, q: local, spacing: spacing) : FixedQ4816.One)
                             );
                             break;
                         }
@@ -275,7 +275,9 @@ public sealed partial class SdfFieldEvaluator {
         var spacing = (localSpacing > FixedQ4816.Zero) ? localSpacing : DefaultLocalSpacing;
 
         if ((m_regions is not null) && TryRegionTape(point: world, tape: out var tape)) {
-            if (!TryWalkGradient(distance: out distance, reaches: [], spacing: spacing, tape: tape, world: world)) { return false; }
+            var answered = TryWalkGradient(distance: out distance, reaches: [], spacing: spacing, tape: tape.Tape.Span, world: world);
+            GC.KeepAlive(tape);
+            if (!answered) { return false; }
         } else {
             _ = FillPointReaches(margin: 0L, reaches: out var reaches, worldPosition: world);
 

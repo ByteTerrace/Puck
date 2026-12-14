@@ -330,7 +330,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     // here so every presentation consumer reads ONE evaluator: the chase camera's clearance sweep and the stamp
     // pool's limb probes ask the same geometry the same way. Unsupported placements are excluded individually;
     // null means no program has been composed yet, or the remaining combined field could not be built.
-    private WorldQueryField? m_staticField;
+    private readonly WorldFieldSlot m_staticField = new();
     private WorldTargetRegisterTable m_targets;
     private ulong m_tick;
     private ulong m_engineTick;
@@ -409,8 +409,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public WorldDocumentVersion DocumentVersion => m_documentVersion;
     /// <summary>The client seat table.</summary>
     public PlayerRoster Roster => m_roster;
-    /// <summary>Gets the static-scene query field, or <see langword="null"/> when none is resolved.</summary>
-    public WorldQueryField? StaticField => m_staticField;
+    /// <summary>Borrows the current static scene. Dispose the borrow when its last query has returned.</summary>
+    public WorldFieldRead StaticField => m_staticField.Read();
     /// <summary>The latest snapshot's tick.</summary>
     public ulong Tick => m_tick;
     /// <summary>Gets the span of the stream the latest snapshot came in: the authority's own fan-out (stream zero) on its
@@ -1790,10 +1790,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <summary>The entity's per-frame render position (interpolated and correction-eased).</summary>
     /// <param name="index">The 0-based entity index.</param>
     public Vector3 Position(int index) => ArrayCapacity.ElementOr(array: m_renderPosition, index: index);
-    /// <summary>Publishes the static-scene query field every presentation consumer shares.</summary>
+    /// <summary>Transfers the field to this client. Superseded parts are released after their last reader exits.</summary>
     /// <param name="field">The evaluator built over the composed program's static layers, or <see langword="null"/>
     /// when the program admits no fixed-point query.</param>
-    public void PublishStaticField(WorldQueryField? field) => m_staticField = field;
+    public void PublishStaticField(WorldQueryField? field) => m_staticField.Publish(field);
     /// <summary>Submits each joined, active seat's device intent (and live-held lane image) for this tick — the
     /// client's per-tick outbound half, run immediately before the server step. A pending seat submits nothing (its
     /// inputs drive the profile picker, not locomotion), and a seat submits only under

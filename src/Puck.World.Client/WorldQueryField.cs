@@ -12,7 +12,19 @@ namespace Puck.World.Client;
 /// alone (<c>WorldFramePresenter.RebuildStaticField</c>). Each query asks every part with that part's own march and
 /// answers the union: the nearer hit, any overlap, and the normal of the part nearer the point.
 /// </summary>
-public sealed class WorldQueryField {
+public sealed class WorldQueryField : Puck.Abstractions.Memory.EpochRetired<WorldQueryField> {
+    private WorldFieldSlot? m_slot;
+
+    internal void Attach(WorldFieldSlot slot) {
+        if (Interlocked.CompareExchange(ref m_slot, slot, null) is not null) {
+            throw new InvalidOperationException("A query field belongs to a single publication.");
+        }
+    }
+
+    // A cached identity is not a borrow. Re-enter before touching its native tables and check that
+    // the publication is still current. Fields constructed for a synchronous query have no publisher.
+    internal WorldFieldRead ReadCurrent() => Volatile.Read(ref m_slot)?.Read() ?? new(null, default, this);
+
     /// <summary>Compiles one part's regional contact evaluator from a builder's emission. The program is built into native
     /// storage and released once the evaluator has compiled it, since the evaluator keeps none of the program's storage, so
     /// a rebuild of the field leaves no program on the managed heap.</summary>

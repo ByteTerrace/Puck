@@ -4,7 +4,7 @@ using Puck.Text;
 namespace Puck.SignedDistance.Queries;
 
 public sealed partial class SdfFieldEvaluator {
-    private static GlyphFixed CompileGlyph(SdfInstruction instruction, FontAtlasImageData atlas, float glyphCell, float glyphStroke) {
+    private static GlyphFixed CompileGlyph(SdfInstruction instruction, float glyphCell, float glyphStroke) {
         var distanceScale = FixedQ4816.FromDouble(value: instruction.Data0.Z);
         var halfDepth = FixedQ4816.FromDouble(value: Math.Max(instruction.Data0.W, glyphCell));
         var halfSize = new FixedVector2(X: FixedQ4816.FromDouble(value: instruction.Data1.Y), Y: FixedQ4816.FromDouble(value: instruction.Data1.Z));
@@ -14,7 +14,7 @@ public sealed partial class SdfFieldEvaluator {
         // A stroke the cell cannot hold leaves the letter out of the tier (sdfGlyph): the field stands at least a cell clear.
         var blank = (glyphCell > 0f) && (((glyphStroke * instruction.Data0.Z) + (2f * (float)(double)widen)) < (SdfProgramBuilder.GlyphHoldCells * glyphCell));
 
-        return new(Atlas: atlas, Low: GlyphUv(instruction.Data0.X), High: GlyphUv(instruction.Data0.Y),
+        return new(Low: GlyphUv(instruction.Data0.X), High: GlyphUv(instruction.Data0.Y),
             HalfSize: halfSize, HalfDepth: halfDepth, Band: band, DistanceScale: distanceScale, Widen: widen,
             Correction: FixedQ4816.FromDouble(value: instruction.Data1.W), Blank: (blank ? FixedQ4816.FromDouble(value: glyphCell) : FixedQ4816.Zero));
     }
@@ -24,8 +24,8 @@ public sealed partial class SdfFieldEvaluator {
         return new(X: FixedQ4816.FromDouble(value: ((bits & 0xffff) / 65535d)), Y: FixedQ4816.FromDouble(value: ((bits >> 16) / 65535d)));
     }
 
-    private static FixedQ4816 SdfGlyph(in CompiledInstruction instruction, FixedVector3 p) {
-        if (instruction.Glyph is { } glyph) { return glyph.Distance(p); }
+    private FixedQ4816 SdfGlyph(in CompiledInstruction instruction, FixedVector3 p) {
+        if (instruction.Glyph != 0) { return m_glyphs![instruction.Glyph - 1].Distance(p, m_glyphAtlas!); }
 
         var quad = SdfBoxDistance2(new FixedVector2(X: (FixedQ4816.Abs(value: p.X) - instruction.Data1Y), Y: (FixedQ4816.Abs(value: p.Y) - instruction.Data1Z)));
         return SdfExtrudeChamfer2D(d: quad, pz: p.Z, h: instruction.Data0W, c: FixedQ4816.Zero);
@@ -33,9 +33,9 @@ public sealed partial class SdfFieldEvaluator {
 
     // The bound-atlas branch of sdfGlyph uses the same clamped four alpha texels at pixel centres. Blank is the cell a letter
     // left out of its tier stands clear by (zero for one drawn).
-    private sealed record GlyphFixed(FontAtlasImageData Atlas, FixedVector2 Low, FixedVector2 High, FixedVector2 HalfSize,
+    private readonly record struct GlyphFixed(FixedVector2 Low, FixedVector2 High, FixedVector2 HalfSize,
         FixedQ4816 HalfDepth, FixedQ4816 Band, FixedQ4816 DistanceScale, FixedQ4816 Widen, FixedQ4816 Correction, FixedQ4816 Blank) {
-        public FixedQ4816 Distance(FixedVector3 point) {
+        public FixedQ4816 Distance(FixedVector3 point, FontAtlasImageData Atlas) {
             var quad = SdfBoxDistance2(new FixedVector2(X: (FixedQ4816.Abs(value: point.X) - HalfSize.X), Y: (FixedQ4816.Abs(value: point.Y) - HalfSize.Y)));
 
             if (Blank > FixedQ4816.Zero) { return FixedQ4816.Max(x: SdfExtrudeChamfer2D(d: quad, pz: point.Z, h: HalfDepth, c: FixedQ4816.Zero), y: Blank); }
@@ -66,7 +66,7 @@ public sealed partial class SdfFieldEvaluator {
         }
     }
 
-    private static SampledRegionFixed? CompileSampledRegion(ISdfFieldSource source, SdfInstruction instruction) {
+    private SampledRegionFixed? CompileSampledRegion(ISdfFieldSource source, SdfInstruction instruction) {
         var handle = ((int)BitConverter.SingleToUInt32Bits(value: instruction.Data1.Z));
         if (!source.TrySampledRegion(dimX: out var dimX, dimY: out var dimY, dimZ: out var dimZ, handle: handle, snapshot: out var snapshot)) { return null; }
         var cell = FixedQ4816.FromDouble(value: instruction.Data0.W);
@@ -78,14 +78,15 @@ public sealed partial class SdfFieldEvaluator {
             low = MathF.Min(low, value);
             high = MathF.Max(high, value);
         }
+        (m_snapshots ??= []).Add(snapshot);
         return new(Low: FixedVector3.FromVector3(new(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z)),
             Cell: cell, Floor: FixedQ4816.FromDouble(value: instruction.Data1.W),
-            X: dimX, Y: dimY, Z: dimZ, Snapshot: snapshot,
+            X: dimX, Y: dimY, Z: dimZ, Snapshot: m_snapshots.Count - 1,
             Range: new(lower: FixedInterval.Enclosing(low).Lower, upper: FixedInterval.Enclosing(high).Upper));
     }
 
     // The centres of sdfSampledRegion's voxels start half a cell into the box.
-    private sealed record SampledRegionFixed(FixedVector3 Low, FixedQ4816 Cell, FixedQ4816 Floor, int X, int Y, int Z, SdfSampledSnapshot Snapshot, FixedInterval Range) {
+    private readonly record struct SampledRegionFixed(FixedVector3 Low, FixedQ4816 Cell, FixedQ4816 Floor, int X, int Y, int Z, int Snapshot, FixedInterval Range) {
         private FixedVector3 Extent { get; } = new FixedVector3(X: FixedQ4816.FromInteger(X), Y: FixedQ4816.FromInteger(Y), Z: FixedQ4816.FromInteger(Z)) * Cell;
 
         public FixedInterval Bounds(IntervalVector3 point, in CompiledInstruction instruction) {
@@ -103,7 +104,7 @@ public sealed partial class SdfFieldEvaluator {
             return new(lower: FixedQ4816.Min(outside.Lower, Range.Lower), upper: FixedQ4816.Max(outside.Upper, Range.Upper));
         }
 
-        public FixedQ4816 Distance(FixedVector3 point) {
+        public FixedQ4816 Distance(FixedVector3 point, List<SdfSampledSnapshot> snapshots) {
             var offset = (point - Low);
             var outside = new FixedVector3(
                 X: FixedQ4816.Max(x: -offset.X, y: (offset.X - Extent.X)),
@@ -122,8 +123,10 @@ public sealed partial class SdfFieldEvaluator {
             var fy = (sample.Y - FixedQ4816.FromInteger(y));
             var fz = (sample.Z - FixedQ4816.FromInteger(z));
 
-            FixedQ4816 Voxel(int a, int b, int c) => FixedQ4816.FromDouble(value: Snapshot.Values[Math.Clamp(a, 0, X - 1) +
-                X * (Math.Clamp(b, 0, Y - 1) + Y * Math.Clamp(c, 0, Z - 1))]);
+            var values = snapshots[Snapshot];
+            var (width, height, depth) = (X, Y, Z);
+            FixedQ4816 Voxel(int a, int b, int c) => FixedQ4816.FromDouble(value: values.Values[Math.Clamp(a, 0, width - 1) +
+                width * (Math.Clamp(b, 0, height - 1) + height * Math.Clamp(c, 0, depth - 1))]);
             FixedQ4816 Row(int b, int c) => FixedQ4816.Lerp(from: Voxel(x, b, c), to: Voxel(x + 1, b, c), amount: fx);
             FixedQ4816 Plane(int c) => FixedQ4816.Lerp(from: Row(y, c), to: Row(y + 1, c), amount: fy);
 

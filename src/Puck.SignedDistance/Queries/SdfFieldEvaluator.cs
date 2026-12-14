@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -50,7 +51,7 @@ namespace Puck.SignedDistance.Queries;
 // Skipping also skips the skipped slice's own point-transform chain, which nothing after it can observe: the program
 // refuses a stream whose next segment reads a point without a ResetPoint of its own
 // (SdfProgram.RequireSegmentsStartAtTheWorldPoint).
-public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, ISdfFieldMarcher {
+public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, ISdfFieldMarcher, IDisposable {
     // SDF_FAR_DISTANCE (field/sdf-program.hlsli): the accumulator's seed value — "nothing found yet," farther than any real
     // program's geometry, so the first SHAPE candidate always wins the initial compose.
     private static readonly FixedQ4816 FarDistance = FixedQ4816.FromInteger(value: 1_000_000_000L);
@@ -89,7 +90,45 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     // fixed-point subtraction on bitwise-mirrored taps. Through Rotate/Scale the rounding of r(c+d) and r(c-d) is
     // independent (a yaw-90 quaternion quantizes to |q|^2 = 1 + 2.1e-6), leaving a systematic tangential residual of
     // order 1e-3 in the normalized gradient — sub-perceptual at feel scale, and zero on unrotated geometry.
-    private readonly CompiledInstruction[] m_instructions;
+    private readonly NativeStorage m_storage = new();
+    private readonly OwnedBuffer<CompiledInstruction> m_instructions;
+    private readonly FontAtlasImageData? m_glyphAtlas;
+    // The glyph atlas and immutable sampler snapshots are source assets. All compiled rows carry only
+    // numbers. A relink can copy a plain row verbatim, but must compile a local index for an auxiliary row.
+    private List<SdfSampledSnapshot>? m_snapshots;
+    private OwnedBuffer<FixedVector2>? m_vertices;
+    private OwnedBuffer<PathEdgeFixed>? m_edges;
+    private OwnedBuffer<ReliefMaskFixed>? m_masks;
+    private OwnedBuffer<ReliefRegionFixed>? m_maskRegions;
+    private OwnedBuffer<SweepCurveFixed>? m_curves;
+    private OwnedBuffer<GlyphFixed>? m_glyphs;
+    private OwnedBuffer<SampledRegionFixed>? m_samples;
+
+    private readonly record struct Slice(int Start, int Length) {
+        public ReadOnlySpan<T> In<T>(OwnedBuffer<T>? table) where T : unmanaged =>
+            Length == 0 ? [] : table!.AsSpan(Start, Length);
+    }
+
+    private Slice Reserve<T>(ref OwnedBuffer<T>? table, int count, out Span<T> rows) where T : unmanaged {
+        table ??= m_storage.Buffer<T>(0, count);
+        var slice = new Slice(table.Length, count);
+        rows = table.Extend(count);
+        return slice;
+    }
+
+    private int Store<T>(ref OwnedBuffer<T>? table, T value) where T : unmanaged {
+        table ??= m_storage.Buffer<T>(0, 1);
+        table.Add(value);
+        return table.Length;
+    }
+
+    /// <summary>Releases the compiled field after its last reader has left.</summary>
+    public void Dispose() {
+        m_regions?.Roots.Clear();
+        m_snapshots?.Clear();
+        m_storage.Dispose();
+    }
+
     // Whether the compiled stream declares any shape at all. A program with none has nothing to answer against, which
     // is a DIFFERENT answer from "this point cannot be expressed against the program's frame" — March must be able to
     // tell the two apart, since only the second is a non-convergence.
@@ -105,17 +144,17 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     private readonly FixedQ4816 m_stepScale;
     // One certified bound per cullable instance (see BuildCullBounds), sorted by First ascending — the order
     // program.Instances declares them in, since only one instance is open at a time.
-    private readonly CullBound[] m_cullBounds;
+    private readonly OwnedBuffer<CullBound> m_cullBounds;
     // The lowering members' certificates of every instance in m_cullBounds, each instance's a contiguous run.
-    private readonly Reach[] m_members;
+    private readonly OwnedBuffer<Reach> m_members;
     // Per instruction, the slot of the skippable chain a ResetPoint opens in m_segmentBounds; minus one otherwise.
-    private readonly int[] m_segmentSlots;
-    private readonly SegmentBound[] m_segmentBounds;
+    private readonly OwnedBuffer<int> m_segmentSlots;
+    private readonly OwnedBuffer<SegmentBound> m_segmentBounds;
     // The segment hierarchy (see BuildSegmentGroups): per chain slot the largest node starting at its ResetPoint, minus
     // one for none; the nodes; and per node the next smaller node starting there, minus one for the chain itself.
-    private readonly int[] m_segmentGroupHeads;
-    private readonly SegmentBound[] m_segmentGroups;
-    private readonly int[] m_segmentGroupNext;
+    private readonly OwnedBuffer<int> m_segmentGroupHeads;
+    private readonly OwnedBuffer<SegmentBound> m_segmentGroups;
+    private readonly OwnedBuffer<int> m_segmentGroupNext;
     // Whether every compose outside a scope is a hard union, so the answer is the least of the instances' own answers
     // and a walk may evaluate its nearest instance first (see ComposesByHardUnion).
     private readonly bool m_primeable;
@@ -210,41 +249,51 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             throw new ArgumentException(message: "The glyph atlas differs from the atlas named by the program.", paramName: nameof(glyphAtlas));
         }
 
-        m_rootFrames = source.RootFrames;
-        m_regions = (regional ? new RegionIndex() : null);
-        m_marksRegions = (regional && !recordsRegions);
+        try {
+            m_glyphAtlas = glyphAtlas;
+            var frames = source.RootFrames;
+            var frameRows = m_storage.Buffer<SdfProgram.RootFrame>(frames.Length);
+            frames.Span.CopyTo(frameRows);
+            m_rootFrames = frameRows.Memory;
+            m_regions = (regional ? new RegionIndex() : null);
+            m_marksRegions = (regional && !recordsRegions);
 
-        m_reading = reading;
-        m_fieldKey = KeyOf(glyphAtlas: glyphAtlas, glyphCell: glyphCell, reading: reading, readingKey: out m_readingKey, source: source);
-        m_instructions = Compile(source, reading, glyphAtlas, glyphCell, prior, previous, out var linked);
-        ReusedInstructions = linked;
-        m_stepScale = CertifiedStepScale(compiled: m_instructions, source: source);
-        m_marchIterations = SdfFieldMarch.IterationsFor(stepScale: m_stepScale);
-        var reaches = BuildShapeReaches(compiled: m_instructions, source: source);
+            m_reading = reading;
+            m_fieldKey = KeyOf(glyphAtlas: glyphAtlas, glyphCell: glyphCell, reading: reading, readingKey: out m_readingKey, source: source);
+            m_instructions = Compile(source, reading, glyphAtlas, glyphCell, prior, previous, out var linked);
+            ReusedInstructions = linked;
+            m_stepScale = CertifiedStepScale(compiled: m_instructions, source: source);
+            m_marchIterations = SdfFieldMarch.IterationsFor(stepScale: m_stepScale);
+            using var scratch = new NativeStorage();
+            var reaches = BuildShapeReaches(scratch, compiled: m_instructions, source: source);
 
-        (m_cullBounds, m_members) = BuildCullBounds(compiled: m_instructions, reaches: reaches, source: source);
-        (m_segmentSlots, m_segmentBounds, var segmentEnclosures) = BuildSegments(compiled: m_instructions, reaches: reaches, source: source);
-        (m_segmentGroupHeads, m_segmentGroups, m_segmentGroupNext) = BuildSegmentGroups(bounds: m_segmentBounds, compiled: m_instructions, cullBounds: m_cullBounds, enclosures: segmentEnclosures, slots: m_segmentSlots);
-        m_primeable = source.Primeable;
-        (m_rotationSlots, m_rotationBounds) = BuildRotationBounds(instructions: m_instructions);
-        m_parts = ((keepsParts && (source is SdfProgram program)) ? PartTablesOf(program: program) : null);
+            (m_cullBounds, m_members) = BuildCullBounds(scratch, compiled: m_instructions, reaches: reaches, source: source);
+            (m_segmentSlots, m_segmentBounds, var segmentEnclosures) = BuildSegments(scratch, compiled: m_instructions, reaches: reaches, source: source);
+            (m_segmentGroupHeads, m_segmentGroups, m_segmentGroupNext) = BuildSegmentGroups(scratch, bounds: m_segmentBounds, compiled: m_instructions, cullBounds: m_cullBounds, enclosures: segmentEnclosures, slots: m_segmentSlots);
+            m_primeable = source.Primeable;
+            (m_rotationSlots, m_rotationBounds) = BuildRotationBounds(instructions: m_instructions);
+            m_parts = ((keepsParts && (source is SdfProgram program)) ? PartTablesOf(program: program) : null);
 
-        for (var index = 0; (index < m_instructions.Length); index++) {
-            // A Detail-flagged shape never reaches the field this evaluator computes (see the ShapeBlend case
-            // below), so it does not count as the program having contact geometry.
-            if (
-                (m_instructions[index].Op == SdfOp.ShapeBlend) &&
-                !m_instructions[index].Detail
-            ) {
-                m_hasShape = true;
+            for (var index = 0; (index < m_instructions.Length); index++) {
+                // A Detail-flagged shape never reaches the field this evaluator computes (see the ShapeBlend case
+                // below), so it does not count as the program having contact geometry.
+                if (
+                    (m_instructions[index].Op == SdfOp.ShapeBlend) &&
+                    !m_instructions[index].Detail
+                ) {
+                    m_hasShape = true;
 
-                break;
+                    break;
+                }
             }
-        }
 
-        if (!deferFrame) {
-            var search = new FrameSearch(this);
-            while (!search.Advance(this, Puck.Abstractions.Jobs.WorkBudget.Unbounded)) { }
+            if (!deferFrame) {
+                var search = new FrameSearch(this);
+                while (!search.Advance(this, Puck.Abstractions.Jobs.WorkBudget.Unbounded)) { }
+            }
+        } catch {
+            m_storage.Dispose();
+            throw;
         }
     }
 
@@ -347,12 +396,12 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
     // Validates and converts a field's instruction stream ONCE — see the type remarks' excluded-ops rule for what
     // throws and why.
-    private static CompiledInstruction[] Compile(ISdfFieldSource source, SdfFieldReading reading, FontAtlasImageData? glyphAtlas, float glyphCell,
+    private OwnedBuffer<CompiledInstruction> Compile(ISdfFieldSource source, SdfFieldReading reading, FontAtlasImageData? glyphAtlas, float glyphCell,
         SdfFieldEvaluator? prior, SdfProgram? previous, out int linked) {
         linked = 0;
         var instructions = source.InstructionsSpan;
-        var compiled = new CompiledInstruction[instructions.Length];
-        var deferred = DeferredScopes(instructions: instructions, reading: reading);
+        var compiled = m_storage.Buffer<CompiledInstruction>(instructions.Length);
+        using var deferred = DeferredScopes(instructions: instructions, reading: reading);
 
         for (var index = 0; (index < instructions.Length); index++) {
             var instruction = instructions[index];
@@ -363,7 +412,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                     old += prior.m_instructions.Length - instructions.Length;
                 }
                 if ((uint)old < (uint)prior.m_instructions.Length && previous.PartKeys[old] == current.PartKeys[index] &&
-                    previous.Instructions[old] == instruction &&
+                    !prior.m_instructions[old].HasSideData && previous.Instructions[old] == instruction &&
                     (instruction.Op != SdfOp.ShapeBlend || ((ISdfFieldSource)previous).ShapeStepScaleAt(old) == source.ShapeStepScaleAt(index))) {
                     compiled[index] = prior.m_instructions[old];
                     linked++;
@@ -441,12 +490,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                 ? FixedQ4816.FromDouble(value: BitConverter.UInt32BitsToSingle(value: instruction.Shape))
                 : FixedQ4816.Zero),
                 Blend: instruction.Blend,
-                ConvexPolygonVertices: (isConvexPolygon
-                ? CompileConvexPolygonVertices(
-                        instructionIndex: index,
-                        source: source
-                    )
-                : null),
+                ConvexPolygonVertices: isConvexPolygon ? CompileConvexPolygonVertices(source, index) : default,
                 Data0W: Scalar(instruction.Data0.W, SdfOperandLanes.Data0W),
                 Data0X: Scalar(instruction.Data0.X, SdfOperandLanes.Data0X),
                 Data0Y: Scalar(instruction.Data0.Y, SdfOperandLanes.Data0Y),
@@ -459,23 +503,13 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                 Material: ((int)instruction.Material),
                 Op: instruction.Op,
                 Shape: instruction.Shape,
-                SweepCurve: (isSweep
-                ? CompileSweepCurve(
-                        instructionIndex: index,
-                        source: source
-                    )
-                : null),
-                PathEdges: (isPath
-                ? CompilePathEdges(
-                        instructionIndex: index,
-                        source: source
-                    )
-                : null),
-                SampledRegion: (sampled ? CompileSampledRegion(instruction: instruction, source: source) : null),
-                Glyph: ((glyph && (glyphAtlas is not null)) ? CompileGlyph(instruction, glyphAtlas, glyphCell, source.GlyphStroke) : null),
-                ReliefMasks: (((SdfFieldOps.StreamOf(value: instruction.Op) == SdfReliefStreamRole.ReliefOwner) && (source.ReliefMasksAt(instructionIndex: index) is { Count: > 0 } masks))
-                    ? CompileReliefMasks(masks: masks, reading: reading)
-                    : null),
+                SweepCurve: isSweep ? Store(ref m_curves, CompileSweepCurve(source, index)) : 0,
+                PathEdges: isPath ? CompilePathEdges(source, index) : default,
+                SampledRegion: sampled && CompileSampledRegion(instruction: instruction, source: source) is { } sample
+                    ? Store(ref m_samples, sample) : 0,
+                Glyph: glyph && glyphAtlas is not null ? Store(ref m_glyphs, CompileGlyph(instruction, glyphCell, source.GlyphStroke)) : 0,
+                ReliefMasks: SdfFieldOps.StreamOf(instruction.Op) == SdfReliefStreamRole.ReliefOwner && source.ReliefMasksAt(index) is { Count: > 0 } masks
+                    ? CompileReliefMasks(masks, reading) : default,
                 ScopeScale: (instruction.Op switch {
                     SdfOp.PopField when !deferred[index] => CompileScopeScale(scale: instruction.Data1.Y),
                     SdfOp.ShapeBlend when (source.ShapeStepScaleAt(instructionIndex: index) is < 1f and var scale) => CompileScopeScale(scale: scale),
@@ -571,7 +605,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     // and a few raws, so q at least FarRaws from the centre's image (origin + rotation·C) reads past the end once the
     // walk's own share, 2⁻⁸ of the squared distance, is set aside (ReliefRegionFixed.Far). A region without a
     // certificate is never passed by (FarRaws long.MaxValue).
-    private static (FixedVector3 Centre, long Raws) ReliefRegionReach(float end, FixedVector3 origin, in CompiledInstruction primitive, FixedQuaternion rotation) {
+    private (FixedVector3 Centre, long Raws) ReliefRegionReach(float end, FixedVector3 origin, in CompiledInstruction primitive, FixedQuaternion rotation) {
         if ((TryLocalCertificate(instruction: in primitive) is not { } certificate) || !(certificate.PointGain > 0.0)) {
             return (origin, long.MaxValue);
         }
@@ -589,12 +623,12 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     }
     // A relief's masks in fixed point, each region's primitive compiled as a shape instruction's lanes are compiled, so
     // EvaluateShape and ShapeBounds read it as they read any shape, and its turn's interval constants built once.
-    private static ReliefMaskFixed[] CompileReliefMasks(IReadOnlyList<SdfReliefMask> masks, SdfFieldReading reading) {
-        var compiled = new ReliefMaskFixed[masks.Count];
+    private Slice CompileReliefMasks(IReadOnlyList<SdfReliefMask> masks, SdfFieldReading reading) {
+        var slice = Reserve(ref m_masks, masks.Count, out var compiled);
 
         for (var index = 0; (index < masks.Count); index++) {
             var mask = masks[index];
-            var regions = new ReliefRegionFixed[mask.Regions.Count];
+            var regionSlice = Reserve(ref m_maskRegions, mask.Regions.Count, out var regions);
 
             for (var at = 0; (at < regions.Length); at++) {
                 var region = mask.Regions[at];
@@ -647,12 +681,12 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                 End: FixedQ4816.FromDouble(value: mask.Band.End),
                 Inside: FixedQ4816.FromDouble(value: mask.Band.Inside),
                 Outside: FixedQ4816.FromDouble(value: mask.Band.Outside),
-                Regions: regions,
+                Regions: regionSlice,
                 Start: FixedQ4816.FromDouble(value: mask.Band.Start)
             );
         }
 
-        return compiled;
+        return slice;
     }
     // A scope's baked 1/L on the 2⁻³² grid: floored, so the scaled candidate stays within the bound the program's
     // analysis gave it, and at least one tick, so a scale below the grid still scales rather than reading as none.
@@ -678,16 +712,16 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     // at the pop instead. Only the contact reading defers; the render reading scales as the kernels do. One forward pass
     // finds each pop's push and the shapes between them; one backward pass: ok[d] says the depth-d accumulator, from the
     // current position on, is never read by magnitude.
-    private static bool[] DeferredScopes(ReadOnlySpan<SdfInstruction> instructions, SdfFieldReading reading) {
-        var deferred = new bool[instructions.Length];
+    private static OwnedBuffer<bool> DeferredScopes(ReadOnlySpan<SdfInstruction> instructions, SdfFieldReading reading) {
+        var deferred = OwnedBuffer<bool>.OfLength(null, instructions.Length, clear: true);
 
         if (reading != SdfFieldReading.Contact) {
             return deferred;
         }
 
-        var depths = new int[instructions.Length];
+        using var depths = OwnedBuffer<int>.OfLength(null, instructions.Length, clear: true);
         // Per pop, the shapes its scope holds; -1 for every other instruction.
-        var held = new int[instructions.Length];
+        using var held = OwnedBuffer<int>.OfLength(null, instructions.Length, clear: true);
         Span<int> shapesAtPush = stackalloc int[(SdfProgramBuilder.MaxFieldScopeDepth + 1)];
         var depth = 0;
         var shapes = 0;
@@ -762,7 +796,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     // reciprocal steeper, a scope scale raised to one tick its compiled scale over its baked one, and a scope's content
     // carries the factor its own deferred scopes left; every composition is at most as steep as its steepest operand
     // times that factor, so the factors multiply down a nesting and take the greatest across siblings.
-    private static FixedQ4816 CertifiedStepScale(ISdfFieldSource source, CompiledInstruction[] compiled) {
+    private static FixedQ4816 CertifiedStepScale(ISdfFieldSource source, ReadOnlySpan<CompiledInstruction> compiled) {
         var instructions = source.InstructionsSpan;
         Span<double> content = stackalloc double[(SdfProgramBuilder.MaxFieldScopeDepth + 1)];
         var depth = 0;
@@ -815,9 +849,9 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             paramName: nameof(source)
         );
     }
-    private static FixedVector2[] CompileConvexPolygonVertices(ISdfFieldSource source, int instructionIndex) {
+    private Slice CompileConvexPolygonVertices(ISdfFieldSource source, int instructionIndex) {
         if (source.TryConvexPolygonVertices(instructionIndex: instructionIndex, vertices: out var vertices)) {
-            var compiledVertices = new FixedVector2[vertices.Length];
+            var slice = Reserve(ref m_vertices, vertices.Length, out var compiledVertices);
 
             for (var vertexIndex = 0; (vertexIndex < vertices.Length); vertexIndex++) {
                 compiledVertices[vertexIndex] = new FixedVector2(
@@ -826,7 +860,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                 );
             }
 
-            return compiledVertices;
+            return slice;
         }
 
         throw new ArgumentException(
@@ -866,22 +900,22 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     // other contact shape is a target escape read here, each KEEP IN SYNC with its hand-written sdf* function in
     // Assets/Shaders/Sdf/field/sdf-shapes.hlsli.
 
-    private static FixedQ4816 EvaluateShapeEscape(in CompiledInstruction instruction, FixedVector3 p) {
+    private FixedQ4816 EvaluateShapeEscape(in CompiledInstruction instruction, FixedVector3 p) {
         return instruction.ShapePointAction switch {
             SdfShapePointAction.ConvexPolygon => (SdfConvexPolygonSolid(
             p: p,
-            vertices: (instruction.ConvexPolygonVertices ?? []),
+            vertices: instruction.ConvexPolygonVertices.In(m_vertices),
             liftAmount: instruction.Data0W,
             lift: instruction.Data1Y,
             capChamfer: instruction.Data1Z
         ) - instruction.Data1W),
             SdfShapePointAction.Path => SdfPathSolid(
             p: p,
-            edges: (instruction.PathEdges ?? throw new UnreachableException(message: "Compile always attaches the edge table to a Path instruction.")),
+            edges: instruction.PathEdges.In(m_edges),
             stroke: (instruction.Data1Y > Half),
             halfDepth: instruction.Data0W
         ),
-            SdfShapePointAction.SampledRegion => (instruction.SampledRegion?.Distance(point: p) ?? FarDistance),
+            SdfShapePointAction.SampledRegion => (instruction.SampledRegion == 0 ? FarDistance : m_samples![instruction.SampledRegion - 1].Distance(p, m_snapshots!)),
             SdfShapePointAction.Glyph => SdfGlyph(instruction: in instruction, p: p),
             SdfShapePointAction.Formula => throw new UnreachableException(message: $"Shape {((SdfShapeType)instruction.Shape)} has a shared formula, which the generated EvaluateShape runs."),
             SdfShapePointAction.Unsupported => throw new UnreachableException(message: $"The constructor validated every shape is supported; shape {((SdfShapeType)instruction.Shape)} reached EvaluateShape unvalidated."),
@@ -919,11 +953,11 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         FusedArithmetic.MultiplyDivide(divisor: radius, multiplicand: magnitude, multiplier: minRadius);
     // KEEP IN SYNC with sdfConvexPolygon2D in field/sdf-shapes.hlsli: the edge-list core (SdfPolygon2D) walked from each
     // vertex back to the one before it.
-    private static FixedQ4816 SdfConvexPolygon2D(FixedVector2 p, FixedVector2[] vertices) =>
+    private static FixedQ4816 SdfConvexPolygon2D(FixedVector2 p, ReadOnlySpan<FixedVector2> vertices) =>
         SdfPolygon2D(edges: new PolygonEdges(vertices: vertices), p: p);
     // KEEP IN SYNC with sdfConvexPolygonSolid in field/sdf-shapes.hlsli: the profile lifted by the formulas' shared
     // extrude and revolve (SdfExtrudeChamfer2D, SdfRevolve2D).
-    private static FixedQ4816 SdfConvexPolygonSolid(FixedVector3 p, FixedVector2[] vertices, FixedQ4816 liftAmount, FixedQ4816 lift, FixedQ4816 capChamfer) =>
+    private static FixedQ4816 SdfConvexPolygonSolid(FixedVector3 p, ReadOnlySpan<FixedVector2> vertices, FixedQ4816 liftAmount, FixedQ4816 lift, FixedQ4816 capChamfer) =>
         ((lift > Half)
             ? SdfExtrudeChamfer2D(
                 d: SdfConvexPolygon2D(p: new FixedVector2(X: p.X, Y: p.Y), vertices: vertices),
@@ -934,14 +968,14 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             : SdfConvexPolygon2D(p: SdfRevolve2D(p: p, o: liftAmount), vertices: vertices));
     // The sweep's operands from its side table, which SdfFieldFormulas.Sweep reads as sdfSweepA(data0) and the rest read
     // the packed table in the kernels.
-    private static SweepCurveFixed SweepCurveOf(in CompiledInstruction instruction) =>
-        (instruction.SweepCurve ?? throw new UnreachableException(message: "Compile always attaches a SweepCurve to a Sweep instruction."));
-    private static FixedVector3 SweepA(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).A;
-    private static FixedVector3 SweepB(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).B;
-    private static FixedVector3 SweepC(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).C;
-    private static FixedQ4816 SweepRadiusStart(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).RadiusStart;
-    private static FixedQ4816 SweepRadiusEnd(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).RadiusEnd;
-    private static FixedQ4816 SweepBulge(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).Bulge;
+    private SweepCurveFixed SweepCurveOf(in CompiledInstruction instruction) =>
+        m_curves![instruction.SweepCurve - 1];
+    private FixedVector3 SweepA(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).A;
+    private FixedVector3 SweepB(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).B;
+    private FixedVector3 SweepC(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).C;
+    private FixedQ4816 SweepRadiusStart(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).RadiusStart;
+    private FixedQ4816 SweepRadiusEnd(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).RadiusEnd;
+    private FixedQ4816 SweepBulge(in CompiledInstruction instruction) => SweepCurveOf(instruction: in instruction).Bulge;
 
     // The general search a sweep's formula reads for a bulging or orbiting strand, KEEP IN SYNC with sdfSweepSearch
     // (field/sdf-shapes.hlsli): the least gap over t of each strand, the nearest of SweepSamples + 1 samples, then
@@ -1143,7 +1177,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             return false;
         }
 
-        (distance, _, _) = WalkPoint(candidate: shared.Candidate, reaches: PointReachScratch.AsSpan(start: 0, length: m_cullBounds.Length), worldPosition: worldPosition);
+        (distance, _, _) = WalkPoint(candidate: shared.Candidate, reaches: PointReachScratch!.AsSpan(start: 0, length: m_cullBounds.Length), worldPosition: worldPosition);
 
         return true;
     }
@@ -1398,26 +1432,29 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         // Only for SdfShapeType.ConvexPolygon: the shape's own vertex list, pre-converted once (matching every other
         // baked lane above). Data0X carries no usable value for this shape (the packed program reinterprets it as a
         // table offset, not a float), so this field is what SdfConvexPolygon2D actually reads.
-        FixedVector2[]? ConvexPolygonVertices = null,
+        Slice ConvexPolygonVertices = default,
         // Only for SdfShapeType.Sweep (strands == 1 only — see the constructor's Compile-time refusal for strands >
         // 1): the curve's own control points and radius endpoints, pre-converted once. Data0X carries no usable
         // value for this shape either (a packed table offset, not a float).
-        SweepCurveFixed? SweepCurve = null,
+        int SweepCurve = 0,
         // Only for SdfShapeType.Path: the shape's own edge table at its scale, pre-converted once; Data0X is a packed
         // table offset for this shape too.
-        PathEdgeFixed[]? PathEdges = null,
+        Slice PathEdges = default,
         // A shape or scope candidate's 1/L on a 2⁻³² grid, floored and never
         // below one tick, so a scale under the Q48.16 grid still scales; zero for an unscaled scope and for one whose
         // scale the certified step scale carries instead (DefersScope).
         long ScopeScale = 0L,
         // Only for a masked SdfOp.NoiseDisplace: its masks, decoded by the program's door from the rows before it.
-        ReliefMaskFixed[]? ReliefMasks = null,
+        Slice ReliefMasks = default,
         // Under the render reading, where each lane's float lies against the raw the lane holds (LaneSides): zero under
         // the contact reading, and for every lane the raw holds exactly.
         uint Sides = 0u,
-        SampledRegionFixed? SampledRegion = null,
-        GlyphFixed? Glyph = null
+        int SampledRegion = 0,
+        int Glyph = 0
     ) {
+        public bool HasSideData => ConvexPolygonVertices.Length != 0 || PathEdges.Length != 0 ||
+            ReliefMasks.Length != 0 || SweepCurve != 0 || SampledRegion != 0 || Glyph != 0;
+
         public Vector3 RepeatEndpoint(bool start) => SdfRepeatRange.DecodeEnd(Shape, Blend, (uint)Material,
             (uint)((start ? Data0W : Data1W).Value >> FixedQ4816.FractionBitCount), start ? 0 : 16);
 
@@ -1465,12 +1502,12 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             ? SdfFieldShapes.ShapeIntervalOf(value: ((SdfShapeType)Shape)) : SdfShapeIntervalAction.Entire);
     }
     // A relief mask in fixed point: its band on the grids both carriers hold exactly (SdfReliefBand), and its regions.
-    private sealed record ReliefMaskFixed(FixedQ4816 Start, FixedQ4816 End, FixedQ4816 Inside, FixedQ4816 Outside, ReliefRegionFixed[] Regions);
+    private readonly record struct ReliefMaskFixed(FixedQ4816 Start, FixedQ4816 End, FixedQ4816 Inside, FixedQ4816 Outside, Slice Regions);
     // One region in fixed point: its pose (the turn's interval constants built once, for the box walk) and its primitive.
     // Inexact marks a pose off the raw grid under the render reading, whose origin a bound reads within a raw. Fields,
     // not properties: every mask walk reads the primitive and the turn's constants in place (an in argument), where a
     // property would copy them, the primitive through the write-barrier helper since it holds references.
-    private sealed class ReliefRegionFixed(FixedVector3 Origin, FixedQuaternion Rotation, bool Identity, bool Inexact, RotationBounds Bounds, CompiledInstruction Primitive,
+    private readonly struct ReliefRegionFixed(FixedVector3 Origin, FixedQuaternion Rotation, bool Identity, bool Inexact, RotationBounds Bounds, CompiledInstruction Primitive,
         FixedVector3 FarCentre, long FarRaws) {
         public readonly FixedVector3 Origin = Origin;
         public readonly FixedQuaternion Rotation = Rotation;
@@ -1507,5 +1544,5 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             ((centre < lower) ? Gap(value: ((Int128)lower - centre)) : ((centre > upper) ? Gap(value: ((Int128)centre - upper)) : 0L));
     }
     // The compiled, fixed-point form of one SdfSweepCurve.
-    private sealed record SweepCurveFixed(FixedVector3 A, FixedVector3 B, FixedVector3 C, FixedQ4816 RadiusStart, FixedQ4816 RadiusEnd, FixedQ4816 Bulge);
+    private readonly record struct SweepCurveFixed(FixedVector3 A, FixedVector3 B, FixedVector3 C, FixedQ4816 RadiusStart, FixedQ4816 RadiusEnd, FixedQ4816 Bulge);
 }

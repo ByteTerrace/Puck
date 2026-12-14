@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Puck.Maths;
 
 namespace Puck.SignedDistance.Queries;
@@ -14,11 +13,11 @@ namespace Puck.SignedDistance.Queries;
 // arithmetic on raws, deterministic on every machine.
 public sealed partial class SdfFieldEvaluator {
     // An escape's slope at a dual point (its gradient along the world axes), or false for a shape with no dual rule here.
-    private static bool TryEscapeSlope(in CompiledInstruction instruction, FixedGradient3 p, out FixedVector3 slope) {
+    private bool TryEscapeSlope(in CompiledInstruction instruction, FixedGradient3 p, out FixedVector3 slope) {
         var dual = instruction.ShapePointAction switch {
             SdfShapePointAction.ConvexPolygon => DualConvexPolygonSolid(instruction: in instruction, p: p),
             SdfShapePointAction.Path => DualPathSolid(instruction: in instruction, p: p),
-            SdfShapePointAction.SampledRegion => ((instruction.SampledRegion is { } region) ? DualSampledRegion(p: p, region: region) : FarDistance),
+            SdfShapePointAction.SampledRegion => (instruction.SampledRegion != 0 ? DualSampledRegion(p, m_samples![instruction.SampledRegion - 1]) : FarDistance),
             SdfShapePointAction.Glyph => DualGlyph(instruction: in instruction, p: p),
             _ => (FixedGradient?)null,
         };
@@ -49,7 +48,7 @@ public sealed partial class SdfFieldEvaluator {
 
     // SdfPolygon2D over a dual point: the least distance to an edge, by the envelope of the nearest edge's projection,
     // negated by the crossing parity the point reading counts.
-    private static FixedGradient DualPolygon2D<TEdges>(FixedGradient2 p, TEdges edges) where TEdges : struct, IEdges {
+    private static FixedGradient DualPolygon2D<TEdges>(FixedGradient2 p, TEdges edges) where TEdges : struct, IEdges, allows ref struct {
         var d = (FixedGradient)FarDistance;
         var negate = false;
         var point = p.Value;
@@ -103,8 +102,8 @@ public sealed partial class SdfFieldEvaluator {
         return FixedGradients.Subtract(a: FixedGradients.Add(a: FixedGradients.Multiply(a: x, b: k), b: FixedGradients.Multiply(a: y, b: c)), b: ra);
     }
     // SdfPathSolid over a dual point: the fill or the stroke, extruded to the half-depth through the plain join.
-    private static FixedGradient DualPathSolid(in CompiledInstruction instruction, FixedGradient3 p) {
-        var edges = (instruction.PathEdges ?? throw new UnreachableException(message: "Compile always attaches the edge table to a Path instruction."));
+    private FixedGradient DualPathSolid(in CompiledInstruction instruction, FixedGradient3 p) {
+        var edges = instruction.PathEdges.In(m_edges);
         var q = FixedGradients.Vec2(x: p.X, y: p.Y);
         FixedGradient distance2D;
 
@@ -120,8 +119,8 @@ public sealed partial class SdfFieldEvaluator {
         return DualExtrudeChamfer2D(c: FixedQ4816.Zero, d: distance2D, h: instruction.Data0W, pz: p.Z);
     }
     // SdfConvexPolygonSolid over a dual point, less its rounding: the profile extruded or revolved.
-    private static FixedGradient DualConvexPolygonSolid(in CompiledInstruction instruction, FixedGradient3 p) {
-        var edges = new PolygonEdges(vertices: (instruction.ConvexPolygonVertices ?? []));
+    private FixedGradient DualConvexPolygonSolid(in CompiledInstruction instruction, FixedGradient3 p) {
+        var edges = new PolygonEdges(vertices: instruction.ConvexPolygonVertices.In(m_vertices));
         var solid = ((instruction.Data1Y > Half)
             ? DualExtrudeChamfer2D(c: instruction.Data1Z, d: DualPolygon2D(edges: edges, p: FixedGradients.Vec2(x: p.X, y: p.Y)), h: instruction.Data0W, pz: p.Z)
             : DualPolygon2D(edges: edges, p: DualRevolve2D(o: instruction.Data0W, p: p)));
@@ -130,8 +129,8 @@ public sealed partial class SdfFieldEvaluator {
     }
     // SdfGlyph over a dual point: the atlas letter's bilinear field inside its band, met with its quad, extruded; the
     // quad alone for a glyph read without an atlas.
-    private static FixedGradient DualGlyph(in CompiledInstruction instruction, FixedGradient3 p) {
-        if (instruction.Glyph is not { } glyph) {
+    private FixedGradient DualGlyph(in CompiledInstruction instruction, FixedGradient3 p) {
+        if (instruction.Glyph == 0) {
             var plain = DualBoxDistance2(q: FixedGradients.Vec2(
                 x: FixedGradients.Subtract(a: FixedGradients.Abs(a: p.X), b: instruction.Data1Y),
                 y: FixedGradients.Subtract(a: FixedGradients.Abs(a: p.Y), b: instruction.Data1Z)));
@@ -139,6 +138,7 @@ public sealed partial class SdfFieldEvaluator {
             return DualExtrudeChamfer2D(c: FixedQ4816.Zero, d: plain, h: instruction.Data0W, pz: p.Z);
         }
 
+        var glyph = m_glyphs![instruction.Glyph - 1];
         var quad = DualBoxDistance2(q: FixedGradients.Vec2(
             x: FixedGradients.Subtract(a: FixedGradients.Abs(a: p.X), b: glyph.HalfSize.X),
             y: FixedGradients.Subtract(a: FixedGradients.Abs(a: p.Y), b: glyph.HalfSize.Y)));
@@ -150,7 +150,7 @@ public sealed partial class SdfFieldEvaluator {
         var distance = FixedGradients.Subtract(a: quad, b: glyph.Widen);
 
         if (quad.Value < glyph.Band) {
-            var atlas = glyph.Atlas;
+            var atlas = m_glyphAtlas!;
             var x = FixedGradients.Subtract(
                 a: FixedGradients.Multiply(a: FixedGradients.Lerp(a: glyph.Low.X, b: glyph.High.X, t: DualUvAmount(coordinate: p.X, size: glyph.HalfSize.X)), b: FixedQ4816.FromInteger(value: atlas.Width)),
                 b: Half);
@@ -185,7 +185,7 @@ public sealed partial class SdfFieldEvaluator {
     );
     // SampledRegionFixed.Distance over a dual point: the distance to the box outside it plus its floor, else the
     // trilinear blend of the voxels about the point.
-    private static FixedGradient DualSampledRegion(FixedGradient3 p, SampledRegionFixed region) {
+    private FixedGradient DualSampledRegion(FixedGradient3 p, SampledRegionFixed region) {
         var offset = FixedGradients.Subtract(a: p, b: region.Low);
         var extent = (new FixedVector3(X: FixedQ4816.FromInteger(value: region.X), Y: FixedQ4816.FromInteger(value: region.Y), Z: FixedQ4816.FromInteger(value: region.Z)) * region.Cell);
         var outside = FixedGradients.Vec3(
@@ -211,7 +211,7 @@ public sealed partial class SdfFieldEvaluator {
         var fy = FixedGradients.Subtract(a: sample.Y, b: FixedQ4816.FromInteger(value: y));
         var fz = FixedGradients.Subtract(a: sample.Z, b: FixedQ4816.FromInteger(value: z));
 
-        FixedQ4816 Voxel(int a, int b, int c) => FixedQ4816.FromDouble(value: region.Snapshot.Values[Math.Clamp(a, 0, region.X - 1) +
+        FixedQ4816 Voxel(int a, int b, int c) => FixedQ4816.FromDouble(value: m_snapshots![region.Snapshot].Values[Math.Clamp(a, 0, region.X - 1) +
             region.X * (Math.Clamp(b, 0, region.Y - 1) + region.Y * Math.Clamp(c, 0, region.Z - 1))]);
         FixedGradient Row(int b, int c) => FixedGradients.Lerp(a: Voxel(a: x, b: b, c: c), b: Voxel(a: (x + 1), b: b, c: c), t: fx);
         FixedGradient Plane(int c) => FixedGradients.Lerp(a: Row(b: y, c: c), b: Row(b: (y + 1), c: c), t: fy);

@@ -334,13 +334,13 @@ public static class SdfMeshChunks {
 
             var mesh = m_mesh;
 
-            m_joinedPositions = RentedScope.Allocate<Vector3>(mesh.Products, m_vertexCount);
-            m_joinedNormals = RentedScope.Allocate<Vector3>(mesh.Products, m_normals.IsEmpty ? 0 : m_vertexCount);
-            m_joinedIndices = RentedScope.Allocate<uint>(mesh.Products, m_indices.Length);
-            m_joinedMaterials = RentedScope.Allocate<uint>(mesh.Products, m_materials.Length);
+            m_joinedPositions = SdfMeshStorage.WritePlane<Vector3>(mesh.Products, m_vertexCount);
+            m_joinedNormals = SdfMeshStorage.WritePlane<Vector3>(mesh.Products, m_normals.IsEmpty ? 0 : m_vertexCount);
+            m_joinedIndices = SdfMeshStorage.WritePlane<uint>(mesh.Products, m_indices.Length);
+            m_joinedMaterials = SdfMeshStorage.WritePlane<uint>(mesh.Products, m_materials.Length);
             m_chunks = new SdfMesh[m_parts];
             m_localOf = m_scope!.Buffer<int>(length: m_positions.Length);
-            m_sourceSites = mesh.Sites();
+            m_sourceSites = mesh.Sites(m_scope);
             m_siteOf = m_scope.Buffer<int>(length: m_positions.Length);
             m_siteOf.GetSpan().Fill(value: -1);
             m_seen.GetSpan().Clear();
@@ -370,8 +370,8 @@ public static class SdfMeshChunks {
                 var binTriangles = (m_starts[(part + 1)] - m_starts[part]);
 
                 if (!m_open) {
-                    m_localIndices = RentedScope.Allocate<uint>(mesh.Products, 3 * binTriangles);
-                    m_localSites = RentedScope.Allocate<int>(mesh.Products, m_vertexCounts[part]);
+                    m_localIndices = SdfMeshStorage.WritePlane<uint>(mesh.Products, 3 * binTriangles);
+                    m_localSites = SdfMeshStorage.WritePlane<int>(mesh.Products, m_vertexCounts[part]);
                     m_count = 0;
                     m_cursor = 0;
                     m_open = true;
@@ -559,10 +559,10 @@ public static class SdfMeshChunks {
         if (chunks.Count == 0) { throw new ArgumentException(message: "A chunked mesh needs chunks.", paramName: nameof(chunks)); }
         var vertices = chunks.Sum(selector: static chunk => chunk.VertexCount);
         var triangles = chunks.Sum(selector: static chunk => chunk.TriangleCount);
-        var positions = RentedScope.Allocate<Vector3>(products, vertices);
-        var normals = RentedScope.Allocate<Vector3>(products, chunks[0].HasNormals ? vertices : 0);
-        var indices = RentedScope.Allocate<uint>(products, 3 * triangles);
-        var materials = RentedScope.Allocate<uint>(products, chunks[0].HasTriangleMaterials ? triangles : 0);
+        var positions = SdfMeshStorage.WritePlane<Vector3>(products, vertices);
+        var normals = SdfMeshStorage.WritePlane<Vector3>(products, chunks[0].HasNormals ? vertices : 0);
+        var indices = SdfMeshStorage.WritePlane<uint>(products, 3 * triangles);
+        var materials = SdfMeshStorage.WritePlane<uint>(products, chunks[0].HasTriangleMaterials ? triangles : 0);
         var chunkIndices = new ReadOnlyMemory<uint>[chunks.Count];
         var vertex = 0;
         var triangle = 0;
