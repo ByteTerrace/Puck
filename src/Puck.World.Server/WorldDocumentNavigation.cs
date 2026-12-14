@@ -19,14 +19,16 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
     private readonly WorldColliderSet? m_colliders;
     private readonly List<NavigationRouteNode> m_cornerNodes = [];
     private readonly IContactField? m_field;
+    private readonly IContactField? m_geometry;
     private readonly List<NavigationRouteNode> m_routeNodes = [];
     private readonly NavigationRuntime m_runtime;
     // The scratch every contact sweep a plan asks borrows from: the instance's own, held by the one thread that owns it.
     private readonly ScratchContext m_scratch = new();
 
-    private WorldDocumentNavigation(WorldDefinition definition, WorldColliderSet? colliders, IContactField? field, NavigationRuntime runtime) {
+    private WorldDocumentNavigation(WorldDefinition definition, WorldColliderSet? colliders, IContactField? geometry, IContactField? field, NavigationRuntime runtime) {
         Definition = definition;
         m_colliders = colliders;
+        m_geometry = geometry;
         m_field = field;
         m_runtime = runtime;
     }
@@ -59,8 +61,12 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
         var areas = WorldNavigationAreas.Compile(definition: definition);
 
         if (!WorldContactSelection.RequiresField(collision: definition.Collision)) {
-            colliders = WorldColliderSet.Build(definition: definition, previous: previous?.m_colliders, previousDefinition: previous?.Definition);
-            geometry = colliders.StaticField;
+            if (WorldColliderSet.TryGetSharedStaticField(definition: definition, field: out var cached)) {
+                geometry = cached;
+            } else {
+                colliders = WorldColliderSet.Build(definition: definition, previous: previous?.m_colliders, previousDefinition: previous?.Definition);
+                geometry = colliders.StaticField;
+            }
         } else if (WorldSolidField.TryBuild(built: out var solids, definition: definition, reason: out _)) {
             geometry = solids!.StaticField;
         }
@@ -68,7 +74,7 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
         var domains = WorldPopulation.CompileNavigationDomains(areas: areas, definition: definition);
         var runtime = (((previous is not null) &&
             (geometry is not null) &&
-            ReferenceEquals(objA: geometry, objB: previous.m_colliders?.StaticField) &&
+            ReferenceEquals(objA: geometry, objB: previous.m_geometry) &&
             previous.m_runtime.Areas.Equals(other: areas.Set) &&
             SameDomains(runtime: previous.m_runtime, domains: domains))
                 ? previous.m_runtime
@@ -89,6 +95,7 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
             colliders: colliders,
             definition: definition,
             field: ((geometry is null) ? null : WorldPortalHoleContactField.Wrap(definition: definition, inner: geometry)),
+            geometry: geometry,
             runtime: runtime
         );
     }

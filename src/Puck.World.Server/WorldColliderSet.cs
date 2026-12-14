@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Puck.World.Authoring;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
@@ -443,7 +444,79 @@ public sealed partial class WorldColliderSet : IContactField {
             return m_static;
         }
     }
-    private bool m_sharedGeometry;
+    private volatile bool m_sharedGeometry;
+
+    private static readonly Lock StaticCacheLock = new();
+    private static readonly (WeakReference<WorldDefinition>? Definition, WeakReference<FixedStaticContactField>? Field)[] StaticCache =
+        new (WeakReference<WorldDefinition>?, WeakReference<FixedStaticContactField>?)[4];
+    private static int StaticCacheNext;
+
+    internal static bool TryGetSharedStaticField(WorldDefinition definition, [NotNullWhen(true)] out FixedStaticContactField? field) {
+        lock (StaticCacheLock) {
+            for (var index = 0; (index < StaticCache.Length); index++) {
+                var (defRef, fieldRef) = StaticCache[index];
+
+                if ((defRef is not null) && (fieldRef is not null) &&
+                    defRef.TryGetTarget(target: out var cachedDef) &&
+                    fieldRef.TryGetTarget(target: out var cachedField) &&
+                    SameStaticGeometry(left: cachedDef, right: definition)) {
+                    field = cachedField;
+                    return true;
+                }
+            }
+        }
+        field = null;
+        return false;
+    }
+
+    private static void CacheStaticField(WorldDefinition definition, WorldColliderSet set) {
+        set.m_sharedGeometry = true;
+        lock (StaticCacheLock) {
+            var emptySlot = -1;
+
+            for (var index = 0; (index < StaticCache.Length); index++) {
+                var (defRef, fieldRef) = StaticCache[index];
+
+                if ((defRef is null) || (fieldRef is null) ||
+                    !defRef.TryGetTarget(target: out var cachedDef) ||
+                    !fieldRef.TryGetTarget(target: out _)) {
+                    if (emptySlot < 0) {
+                        emptySlot = index;
+                    }
+                    continue;
+                }
+                if (SameStaticGeometry(left: cachedDef, right: definition)) {
+                    StaticCache[index] = (new WeakReference<WorldDefinition>(definition), new WeakReference<FixedStaticContactField>(set.m_static));
+                    return;
+                }
+            }
+
+            var targetSlot = ((emptySlot >= 0) ? emptySlot : (StaticCacheNext++ & 3));
+
+            StaticCache[targetSlot] = (new WeakReference<WorldDefinition>(definition), new WeakReference<FixedStaticContactField>(set.m_static));
+        }
+    }
+
+    private static bool SameStaticGeometry(WorldDefinition left, WorldDefinition right) => (
+        ReferenceEquals(objA: left.CreationsRaw, objB: right.CreationsRaw) &&
+        ReferenceEquals(objA: left.ScreensRaw, objB: right.ScreensRaw) &&
+        Equals(objA: left.Collision, objB: right.Collision) &&
+        ((left.Generation?.WorldSeed ?? 0UL) == (right.Generation?.WorldSeed ?? 0UL)) &&
+        (ReferenceEquals(objA: left.PlacementsRaw, objB: right.PlacementsRaw) ||
+         SamePlacementReferences(left: left.Placements, right: right.Placements))
+    );
+
+    private static bool SamePlacementReferences(IReadOnlyList<WorldPlacement> left, IReadOnlyList<WorldPlacement> right) {
+        if (left.Count != right.Count) {
+            return false;
+        }
+        for (var index = 0; (index < left.Count); index++) {
+            if (!ReferenceEquals(objA: left[index], objB: right[index])) {
+                return false;
+            }
+        }
+        return true;
+    }
     private readonly record struct ResponseRange(int First, int Holdable, int Moving, int Count, int Space = -1);
     private Dictionary<int, ResponseRange> m_responseRanges = [];
     private IReadOnlyList<WorldPlacement>? m_rows;
@@ -970,6 +1043,9 @@ public sealed partial class WorldColliderSet : IContactField {
         }
 
         set.m_scatter = WorldScatterContact.Of(defaultGrip: worldDefaultGrip, definition: definition, materialBase: attachedRows.Count);
+        if (!movingOnly) {
+            CacheStaticField(definition: definition, set: set);
+        }
 
         return set;
     }
