@@ -16,6 +16,45 @@ public sealed class SdfMeshStoreLawTests {
     private static readonly SdfMeshGeometry Geometry = new(Dynamic: false, Hash: 0x0123_4567_89AB_CDEFul);
     private static readonly UInt128 Identity = 7;
 
+    private sealed class Messages : Puck.Abstractions.IEngineDiagnosticSink {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Lines = new();
+        public void WriteLine(string source, string? value) {
+            if (value?.StartsWith("[sdf.mesh-store]", StringComparison.Ordinal) == true) { Lines.Enqueue(value); }
+        }
+    }
+
+    [Fact]
+    public void AShortVolumeReportsEachSkippedMeshButOnlyOnePauseAndRecovery() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-mesh-reserve-");
+        var clock = VirtualClock.ForDevice();
+        var space = new Puck.Hosting.HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: 14L << 30);
+        var store = new SdfMeshStore(scratch.PathOf("meshes"), readVolume: _ => space, time: clock);
+        var messages = new Messages();
+        using var capture = Puck.Abstractions.EngineDiagnostics.Capture(messages);
+        var identity = SdfMeshStore.IdentityOf(new SdfKernelSet(SdfKernelSet.Kernels.Select(
+            kernel => new ReadOnlyMemory<byte>([((byte)kernel)])).ToArray()));
+        store.Record(identity);
+        Assert.False(store.Write(identity.Value, Geometry, Mesh(), []));
+        Assert.False(store.Write(identity.Value, Geometry, Mesh(), []));
+        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
+        Assert.Empty(store.EntryPaths());
+        Assert.False(Directory.Exists(store.SetDirectoryOf(identity.Value)));
+        Assert.Contains("below the volume reserve", store.ExplainMisses(identity));
+        Assert.Contains("store-finished-skipped=2 ", store.DescribeReads());
+        Assert.Contains("store-volume-shortfall=2147483648B", store.DescribeReads());
+        Assert.Contains("store-writes-dropped=0 ", store.DescribeReads());
+        Assert.Contains("writes paused", Assert.Single(messages.Lines));
+        space = space with { AvailableBytes = 17L << 30 };
+        clock.Advance(TimeSpan.FromSeconds(3));
+        Assert.True(store.Write(identity.Value, Geometry, Mesh(), []));
+        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
+        Assert.Single(store.EntryPaths());
+        Assert.Contains("store-finished-written=1 ", store.DescribeReads());
+        Assert.Contains("store-volume-shortfall=0B", store.DescribeReads());
+        Assert.Collection(messages.Lines, line => Assert.Contains("writes paused", line),
+            line => Assert.Contains("writes resumed", line));
+    }
+
     [Fact]
     public void PaletteRegistrationNeverChangesStoredBytesAndLoadsIntoTheReadersPalette() {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-store-");
@@ -180,6 +219,7 @@ public sealed class SdfMeshStoreLawTests {
         // Nor will it write there; the store is a cache, and says so rather than throwing.
         Assert.False(condition: store.Write(geometry: Geometry, identity: Identity, materials: [], mesh: Mesh()));
         Assert.True(condition: Directory.Exists(path: path));
+        Assert.Contains("store-finished-failed=1 ", store.DescribeReads());
     }
     // The store codes every position on its whole mesh's vertex grid (SdfMeshVertexGrid), whatever the mesh's bake cell:
     // a decoded position lies within one step of the grid of the original, a step on each axis.

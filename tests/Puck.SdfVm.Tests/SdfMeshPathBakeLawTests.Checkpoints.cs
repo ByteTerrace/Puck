@@ -9,6 +9,57 @@ namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfMeshPathBakeLawTests {
     [Fact]
+    public void ASecondBootLoadsTheFinishedSetWithoutBakingOrReplayingAnyCheckpoint() {
+        // Native restores pin a lease file until process exit.
+        using var scratch = new TemporaryDirectory(prefix: "puck-mesh-boots-", bestEffortDelete: true);
+        var path = scratch.PathOf("meshes");
+        var kernels = SdfKernelSet.Kernels.Select(kernel => new ReadOnlyMemory<byte>([(byte)kernel])).ToArray();
+        var identity = SdfMeshStore.IdentityOf(new SdfKernelSet(kernels));
+        Shape[] shapes = [Shapes[0]];
+        int Boot(bool cold) {
+            var allocator = new SystemAllocator();
+            var disk = new SdfMeshStore(path, allocator: allocator);
+            var (program, materials) = Program(shapes);
+            var bake = new SdfMeshPathBake {
+                Identity = identity, Library = new SdfMeshLibrary(store: disk, allocator: allocator),
+                PlannedTier = MeshBakeTestRun.PlannedTier,
+            };
+            using var run = new MeshBakeTestRun(bake);
+            var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+            var dispatches = 0;
+            TestLiveness.Until(reason: bake.Describe, step: () => {
+                _ = run.Dresser.Dress(frame);
+                if (bake.TryTake(bake.Program, out var batch)) {
+                    dispatches += batch.Lattices.Length;
+                    bake.Complete(batch, Answer(batch, materials, shapes));
+                }
+                return !bake.Pending;
+            });
+            Assert.True(bake.TryLandedMesh(-1, out var mesh), bake.Describe());
+            Assert.NotNull(mesh);
+            Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
+            Assert.True(Directory.Exists(disk.SetDirectoryOf(identity.Value)));
+            Assert.Single(disk.EntryPaths());
+            Assert.True(File.Exists(disk.SetDirectoryOf(identity.Value) + ".lease"));
+            if (cold) { Assert.Contains("store-finished-written=1 ", disk.DescribeReads()); }
+            else {
+                Assert.Contains("store-reads=1 ", disk.DescribeReads());
+                Assert.Contains("store-finished-written=0 ", disk.DescribeReads());
+            }
+            return dispatches;
+        }
+        Assert.True(Boot(cold: true) > 0);
+        // Only the published entry can supply the second boot.
+        var checkpoints = new SdfMeshStore(path).IntermediateDirectory;
+        if (Directory.Exists(checkpoints)) {
+            foreach (var entry in Directory.EnumerateFiles(checkpoints, "*", SearchOption.AllDirectories)) {
+                File.Delete(entry);
+            }
+        }
+        Assert.Equal(0, Boot(cold: false));
+    }
+
+    [Fact]
     public void StoredStagesResumeWithoutChangingTheLandedMesh() {
         using var scratch = new TemporaryDirectory(prefix: "puck-bake-checkpoints-");
         var account = new MemoryAccount(availablePhysicalBytes: static () => 8L << 30, installedPhysicalBytes: 16L << 30, reclaim: static () => { });

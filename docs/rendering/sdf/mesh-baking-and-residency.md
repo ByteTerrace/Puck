@@ -80,7 +80,11 @@ An **LOD collapse chain** then simplifies each mesh across doubling error budget
 Every finished group is keyed by a 128-bit geometry hash covering its instructions, side tables, canonical material order, bounds, and relative poses, then cached in two tiers:
 
 - **In-memory library (`SdfMeshLibrary`):** Shared across every residency in the process so portal worlds and returning bodies reuse meshes instantly, remapping only triangle materials when palette IDs differ.
-- **Persistent disk store (`SdfMeshStore`):** An 8 GiB LRU cache keyed by geometry hash plus the build's bake identity (shader bytecode and IL/type-layout closure of the baking code). Unchanged worlds reboot straight from disk on the engine's job pool with zero baking, each entry read and decoded in bounded units, and corrupt entries are deleted and re-baked automatically.
+- **Persistent disk store.** `SdfMeshStore` keys a finished mesh by geometry and bake identity. A later boot can read it without sampling again. A newly requested detail tier can still require a bake. The store retains complete sets, protects those leased by running processes and replaces corrupt entries by baking again.
+
+By default, the store leaves a sixteenth of its volume free, up to 16 GiB. Below that reserve the bake can still record its identity, but the store skips new mesh files. A lone `.identity` file therefore does not prove that a set was evicted. The store logs a pause with the directory, available bytes, reserve and shortfall, then logs recovery when a later write sees enough space.
+
+In `world.residency`, `store-finished-written` counts completed file writes, `store-finished-skipped` counts writes skipped for the volume reserve, and `store-finished-failed` counts failed attempts. `store-volume-available`, `store-volume-reserve` and `store-volume-shortfall` report the last volume reading in bytes. `store-writes-dropped` counts discarded background work such as sampling and contour checkpoints. It cannot tell whether a finished mesh was saved.
 
 Cache-only native planes count as cached memory. A residency claim moves them to live memory. Trimming removes the cache claim while leaving the mesh discoverable for as long as another consumer holds it, even with a zero-byte retention budget. The library shares in-flight disk reads across trims. The counter `sdf.mesh-cache.duplicate-decodes` records any completed decode that finds the geometry already published.
 

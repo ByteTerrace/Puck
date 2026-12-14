@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Hashing;
+using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting;
@@ -99,11 +100,14 @@ public sealed class SdfMeshStore {
     /// store also leaves the volume its reserve (<see cref="ReserveOf"/>).</param>
     /// <param name="allocator">The host allocator for decode scratch, or null for managed offline decoding.</param>
     /// <param name="intermediateCapacityBytes">The bytes the intermediates hold at most.</param>
+    /// <param name="readVolume">Reads free space on the cache volume. Defaults to the host volume query.</param>
+    /// <param name="time">The monotonic clock for refreshing the volume reading.</param>
     /// <exception cref="ArgumentException"><paramref name="directory"/> is <see langword="null"/>, empty or white
     /// space.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacityBytes"/> or
     /// <paramref name="intermediateCapacityBytes"/> is not positive.</exception>
-    public SdfMeshStore(string directory, long? capacityBytes = null, IAllocator? allocator = null, long intermediateCapacityBytes = DefaultIntermediateCapacityBytes) {
+    public SdfMeshStore(string directory, long? capacityBytes = null, IAllocator? allocator = null, long intermediateCapacityBytes = DefaultIntermediateCapacityBytes,
+        Func<string, HostVolumeReading?>? readVolume = null, TimeProvider? time = null) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: directory);
         if (capacityBytes is { } named) { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: named, paramName: nameof(capacityBytes)); }
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: intermediateCapacityBytes);
@@ -112,38 +116,46 @@ public sealed class SdfMeshStore {
         Directory = Path.GetFullPath(path: directory);
         IntermediateDirectory = (Path.TrimEndingDirectorySeparator(path: Directory) + IntermediateSuffix);
         m_followsVolume = (capacityBytes is null);
-        CapacityBytes = (capacityBytes ?? CapacityOf(volume: HostVolume.Read(directory: Directory)));
+        m_readVolume = readVolume ?? HostVolume.Read;
+        m_time = time ?? TimeProvider.System;
+        CapacityBytes = capacityBytes ?? CapacityOf(m_readVolume(Directory));
         m_allocator = allocator;
     }
 
     // Whether the store sizes itself from its volume: its byte bound is the volume's share and it keeps the volume's
     // reserve free (Shortfall). A store whose owner named its bytes reads no volume.
     private readonly bool m_followsVolume;
-    // The volume's shortfall as last read and when, in Environment.TickCount64 milliseconds, so the writes of a bake
-    // (thousands a minute) read the volume once in VolumeInterval; and when each kind's enforcement last ran to give
-    // bytes back, since a short volume asks at every write and a listing of the store is not cheap.
-    private long m_shortfall;
-    private long m_shortfallAt = long.MinValue;
+    // Publish one coherent reading. Concurrent writer threads may race to
+    // sample it, but only the publisher announces a change in writability.
+    private sealed record Space(long At, long Available, long Reserve) {
+        public long Shortfall => Math.Max(0L, Reserve - Available);
+    }
+
+    private readonly Func<string, HostVolumeReading?> m_readVolume;
+    private readonly TimeProvider m_time;
+    private Space? m_space;
     private long m_relievedMeshesAt = long.MinValue;
     private long m_relievedIntermediatesAt = long.MinValue;
-    private const long VolumeIntervalMilliseconds = 2_000L;
+    private static readonly TimeSpan VolumeInterval = TimeSpan.FromSeconds(2);
 
-    // The bytes the volume lacks of its reserve (ReserveOf), zero when it has them, when the volume cannot be read or
-    // when the store's owner named its bound.
     private long Shortfall() {
         if (!m_followsVolume) { return 0L; }
 
-        var now = Environment.TickCount64;
-        var at = Volatile.Read(location: ref m_shortfallAt);
+        var now = m_time.GetTimestamp();
+        var last = Volatile.Read(ref m_space);
+        if (last is not null && m_time.GetElapsedTime(last.At, now) < VolumeInterval) { return last.Shortfall; }
+        var next = m_readVolume(Directory) is { } volume
+            ? new Space(now, volume.AvailableBytes, ReserveOf(volume))
+            : new Space(now, last?.Available ?? 0L, last?.Reserve ?? 0L);
+        var published = Interlocked.CompareExchange(ref m_space, next, last);
+        if (!ReferenceEquals(published, last)) { return published!.Shortfall; }
 
-        if ((at != long.MinValue) && ((now - at) < VolumeIntervalMilliseconds)) { return Volatile.Read(location: ref m_shortfall); }
-
-        var shortfall = ((HostVolume.Read(directory: Directory) is { } volume) ? Math.Max(val1: 0L, val2: (ReserveOf(volume: volume) - volume.AvailableBytes)) : 0L);
-
-        Volatile.Write(location: ref m_shortfall, value: shortfall);
-        Volatile.Write(location: ref m_shortfallAt, value: now);
-
-        return shortfall;
+        if ((next.Shortfall > 0) != (last is { Shortfall: > 0 })) {
+            var action = next.Shortfall > 0 ? "writes paused below the free-space reserve" : "writes resumed";
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(
+                $"[sdf.mesh-store] {action} directory={Directory} available={next.Available}B reserve={next.Reserve}B shortfall={next.Shortfall}B");
+        }
+        return next.Shortfall;
     }
 
     /// <summary>Gets the sets the store keeps whole whatever their bytes: the most recently used, the writer's own and
@@ -392,16 +404,24 @@ public sealed class SdfMeshStore {
     private long m_readBytes;
     private long m_readTicks;
     private long m_decodeTicks;
+    private long m_finishedWritten;
+    private long m_finishedSkipped;
+    private long m_finishedFailed;
 
     /// <summary>Describes the entries this store has read: their count, their file bytes, and the seconds its readers
     /// spent reading files and decoding them, each summed over the threads that read concurrently; and the bytes its
     /// writer holds for writes it has not finished, with the sample sets it kept none of for want of room
     /// (<see cref="MostPendingWriteBytes"/>).</summary>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
-    public string DescribeReads() => string.Create(
-        provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"store-reads={Interlocked.Read(location: ref m_reads)} store-read-bytes={Interlocked.Read(location: ref m_readBytes)}B store-read-thread-seconds={(((double)Interlocked.Read(location: ref m_readTicks)) / System.Diagnostics.Stopwatch.Frequency):0.000}s store-decode-thread-seconds={(((double)Interlocked.Read(location: ref m_decodeTicks)) / System.Diagnostics.Stopwatch.Frequency):0.000}s store-writes-pending={Interlocked.Read(location: ref m_pendingWriteBytes)}B store-writes-dropped={Interlocked.Read(location: ref m_droppedWrites)}"
-    );
+    public string DescribeReads() {
+        // The frame thread reports the writer's last reading without a volume query.
+        var space = Volatile.Read(ref m_space);
+        return string.Create(
+            provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $"store-reads={Interlocked.Read(location: ref m_reads)} store-read-bytes={Interlocked.Read(location: ref m_readBytes)}B store-read-thread-seconds={(((double)Interlocked.Read(location: ref m_readTicks)) / System.Diagnostics.Stopwatch.Frequency):0.000}s store-decode-thread-seconds={(((double)Interlocked.Read(location: ref m_decodeTicks)) / System.Diagnostics.Stopwatch.Frequency):0.000}s store-writes-pending={Interlocked.Read(location: ref m_pendingWriteBytes)}B store-writes-dropped={Interlocked.Read(location: ref m_droppedWrites)} " +
+                $"store-finished-written={Interlocked.Read(ref m_finishedWritten)} store-finished-skipped={Interlocked.Read(ref m_finishedSkipped)} store-finished-failed={Interlocked.Read(ref m_finishedFailed)} " +
+                $"store-volume-available={space?.Available ?? 0L}B store-volume-reserve={space?.Reserve ?? 0L}B store-volume-shortfall={space?.Shortfall ?? 0L}B");
+    }
 
     /// <summary>
     /// A read of one entry into a storage (<see cref="TryReadInto"/>) as resumable work (<see cref="IResumableWork"/>): the
@@ -759,9 +779,16 @@ public sealed class SdfMeshStore {
         if (written) {
             try {
                 Puck.Confinement.AtomicFile.WriteVerifiedCache(path: path, state: state, write: encode);
+                if (!queued) { _ = Interlocked.Increment(ref m_finishedWritten); }
             } catch (Exception exception) when (Refused(exception: exception)) {
+                if (!queued && Interlocked.Increment(ref m_finishedFailed) == 1L) {
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(
+                        $"[sdf.mesh-store] finished mesh write failed path={path} reason={exception.Message}");
+                }
                 return false;
             }
+        } else if (!queued) {
+            _ = Interlocked.Increment(ref m_finishedSkipped);
         }
         if (queued) {
             Enforce(path: path);
@@ -1207,6 +1234,8 @@ public sealed class SdfMeshStore {
 
             reason = own switch {
                 null => $"identity {value} unchanged: geometry new to its set, which is still being listed",
+                0 when Shortfall() is > 0 and var shortfall =>
+                    $"identity {value} unchanged, no finished set and writes paused {shortfall}B below the volume reserve",
                 0 => $"identity {value} unchanged: its set was evicted, or it never stored one (a store of {CapacityBytes} bytes that keeps its {RetainedSets} most recent sets whole)",
                 _ => $"identity {value} unchanged: geometry new to its set of {own} entries (a store of {CapacityBytes} bytes that keeps its {RetainedSets} most recent sets whole)",
             };

@@ -280,8 +280,11 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             return existing;
         }
 
-        var written = ((Allocator is not null) && (Disk is { } disk) && !HoldsAny(geometry: geometry, identity: identity) &&
-            disk.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: mesh));
+        // Native storage needs a successful write before it may release its
+        // planes. A refused write keeps them and is counted once, with no
+        // second attempt against the same volume reading after Hold.
+        var attempted = Allocator is not null && Disk is not null && !HoldsAny(geometry, identity);
+        var written = attempted && Disk!.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: mesh);
 
         // A published mesh restores its parts from its identity's set, which this process pins (a lease the store could not
         // open leaves a restore that misses to bake the group again).
@@ -298,7 +301,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
 
         try {
             if (Hold(form: form, geometry: geometry, identity: identity, materials: materials, mesh: owned)) {
-                if (!written) { _ = Disk?.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: owned); }
+                if (!attempted) { _ = Disk?.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: owned); }
             } else if (Allocator is not null && TryTake(geometry: geometry, identity: identity, materials: materials, mesh: out var winner)) {
                 owned.Release();
                 return winner;
