@@ -359,6 +359,10 @@ public sealed partial class RuleEvaluator {
 
         var cap = new FiringCap(limit: list.Rules[index].MaxFirings);
 
+        if (full && (count > 0)) {
+            state.Bindings.EnsureCapacity(capacity: count);
+        }
+
         latch.BeginSweep();
         for (var position = 0; (position < count); position++) {
             every |= list.IsFull(index: index);
