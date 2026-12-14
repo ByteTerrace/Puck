@@ -6,6 +6,91 @@ namespace Puck.SdfVm.Tests;
 
 public sealed class SdfMeshLibraryLawTests {
     [Fact]
+    public void ACacheClaimMovesItsPayloadBetweenCachedAndLive() {
+        using var library = new SdfMeshLibrary(allocator: new Puck.Abstractions.Memory.SystemAllocator());
+        var geometry = new SdfMeshGeometry(Dynamic: false, Hash: 0x5EED_0012ul);
+        var mesh = library.Store(geometry: geometry, materials: [10, 20], mesh: Piece(offset: 0f, skinned: false));
+        var held = library.Account.Read();
+
+        mesh.Release();
+        var cached = library.Account.Read();
+        Assert.True(cached.Cached > held.Cached);
+        Assert.Equal(held.Live - cached.Live, cached.Cached - held.Cached);
+        Assert.True(library.TryTake(geometry: geometry, materials: [10, 20], mesh: out var live));
+        try {
+            Assert.Same(mesh, live);
+            Assert.Equal(held.Cached, library.Account.Read().Cached);
+        } finally { live.Release(); }
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(1048576L)]
+    public void AClaimSurvivesEvictionAndAnotherResidencyTakesTheSamePayload(long budget) {
+        using var scratch = new Puck.Testing.TemporaryDirectory(bestEffortDelete: true, prefix: "puck-mesh-share-");
+        var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes"));
+        var geometry = new SdfMeshGeometry(Dynamic: true, Hash: 0x5EED_0010ul);
+        using var library = new SdfMeshLibrary(allocator: new Puck.Abstractions.Memory.SystemAllocator(), byteBudget: budget, store: store);
+        var original = library.Store(form: 11, geometry: geometry, identity: 7, materials: [10, 20], mesh: Piece(offset: 0f, skinned: false));
+
+        try {
+            library.Account.TrimCaches();
+            Assert.Equal(expected: 0L, actual: library.RetainedBytes);
+            Assert.True(condition: library.TryTakeForm(form: 11, identity: 7, materials: [10, 20], mesh: out var dynamicMesh));
+            try { Assert.Same(expected: original, actual: dynamicMesh); } finally { dynamicMesh.Release(); }
+            library.Account.TrimCaches();
+            Assert.True(condition: library.TryLoad(geometry: geometry, identity: 7, materials: [10, 20], mesh: out var other, refusal: out _, declined: out _));
+            try { Assert.Same(expected: original, actual: other); } finally { other!.Release(); }
+            Assert.True(library.TryTake(geometry: geometry, identity: 7, materials: [30, 40], mesh: out var renumbered));
+            try {
+                library.Account.TrimCaches();
+                Assert.True(library.TryTake(geometry: geometry, identity: 7, materials: [30, 40], mesh: out var second));
+                try { Assert.Same(renumbered, second); } finally { second.Release(); }
+            } finally { renumbered.Release(); }
+            Assert.Equal(0L, library.Cache.Read(kind: SdfMeshCache.DuplicateDecodes));
+            Assert.True(condition: (library.RetainedBytes <= budget));
+        } finally { original.Release(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AWorkspaceRefusalLeavesOneRestorableMeshForTheNextFrame(bool pump) {
+        using var scratch = new Puck.Testing.TemporaryDirectory(bestEffortDelete: true, prefix: "puck-mesh-retry-");
+        var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
+        var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes")) { Account = account, WorkspacePatience = TimeSpan.Zero };
+        using var library = new SdfMeshLibrary(allocator: new Puck.Abstractions.Memory.SystemAllocator(), store: store);
+        var geometry = new SdfMeshGeometry(Dynamic: false, Hash: 0x5EED_0011ul);
+        var original = library.Store(geometry: geometry, identity: 7, materials: [10, 20], mesh: Piece(offset: 0f, skinned: false));
+
+        try {
+            Vector3[] positions;
+
+            using (var held = original.Hold()) { positions = held.Positions.ToArray(); }
+            SdfMesh.ReleaseIdle(all: true);
+            account.SetBudget(bytes: account.Headroom);
+            using var other = account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace, name: "competing build");
+            Assert.True(condition: other.TryReserveWithin(patience: TimeSpan.Zero, peak: (1L << 20), reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room")));
+            if (pump) { Puck.Abstractions.Waiting.HostWaits.BeginPumpIteration(allowance: TimeSpan.Zero); }
+            try {
+                using var pending = original.Hold();
+                Assert.False(condition: pending.Readable);
+                Assert.Equal(expected: 0L, actual: library.LostRevision);
+                other.Dispose();
+                Assert.True(condition: SpinWait.SpinUntil(condition: () => {
+                    using var held = original.Hold();
+                    return held.Readable && held.Positions.Span.SequenceEqual(positions);
+                }, millisecondsTimeout: 10000));
+                Assert.False(condition: pending.Readable);
+                Assert.Equal(expected: 0L, actual: library.LostRevision);
+                Assert.Contains(expectedSubstring: "mesh-frame-restore-waits=0", actualString: SdfMesh.DescribeRestores());
+            } finally {
+                if (pump) { Puck.Abstractions.Waiting.HostWaits.EndPump(); }
+            }
+        } finally { original.Release(); }
+    }
+
+    [Fact]
     public void TwoFactsWhosePayloadsShareTheirBytesKeyTwoGeometries() {
         // A glass group and a clamped opaque group of the same shapes: before facts were tagged, the glass marker and a
         // reach of the same bits appended the same four bytes, so the glass group could load the chunked opaque mesh.

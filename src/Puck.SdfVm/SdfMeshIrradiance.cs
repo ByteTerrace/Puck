@@ -563,7 +563,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public string DescribeCache() {
         var (table, blocks, capacity, count) = CacheFigures();
 
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-cache-probes={count} probe-cache-capacity={capacity} probe-cache-table={table}B probe-cache-blocks={blocks}B probe-cache-bytes={(table + blocks)}B trace-scene-cpu-array-bytes={(m_scene?.HierarchyBytes ?? 0)} {GpuTrace?.DescribeMemory()}");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-cache-probes={count} probe-cache-capacity={capacity} probe-cache-table={table}B probe-cache-blocks={blocks}B probe-cache-bytes={(table + blocks)}B trace-scene-cpu-array-bytes={(m_scene?.HierarchyBytes ?? 0)} trace-scene-descriptor-bytes={(m_scene?.DescriptorBytes ?? 0)} {GpuTrace?.DescribeMemory()}");
     }
 
     // The probe caches' table bytes over every level; the blocks their entries name are read apart (m_blockOwner), since

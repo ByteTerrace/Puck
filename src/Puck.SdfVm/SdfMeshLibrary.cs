@@ -39,7 +39,6 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <summary>Gets the single process byte-accounting authority.</summary>
     public MemoryAccount Account => MemoryAccount.Shared;
 
-    private bool m_clearing;
     private bool m_listening;
 
     /// <summary>Gets the storage bytes of the meshes the library retains.</summary>
@@ -141,7 +140,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <returns><see langword="true"/> when a group of the form would take or load a mesh.</returns>
     public bool HoldsForm(UInt128 identity, UInt128 form) {
         lock (m_gate) {
-            if (m_forms.ContainsKey(key: (identity, form))) { return true; }
+            if (m_forms.TryGetValue(key: (identity, form), value: out var latest) && HoldsAny(geometry: latest, identity: identity)) { return true; }
         }
 
         return (Disk?.Holds(geometry: FormGeometry(form: form), identity: identity) ?? false);
@@ -267,6 +266,11 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         ArgumentNullException.ThrowIfNull(argument: mesh);
         ArgumentNullException.ThrowIfNull(argument: materials);
 
+        if (Allocator is not null && TryTake(geometry: geometry, identity: identity, materials: materials, mesh: out var existing)) {
+            if (form is { } latest) { lock (m_gate) { SetForm(form: latest, geometry: geometry, identity: identity); } }
+            return existing;
+        }
+
         var written = ((Allocator is not null) && (Disk is { } disk) && !HoldsAny(geometry: geometry, identity: identity) &&
             disk.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: mesh));
 
@@ -284,8 +288,11 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             : CopyUnstored(mesh));
 
         try {
-            if (Hold(form: form, geometry: geometry, identity: identity, materials: materials, mesh: owned) && !written) {
-                _ = Disk?.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: owned);
+            if (Hold(form: form, geometry: geometry, identity: identity, materials: materials, mesh: owned)) {
+                if (!written) { _ = Disk?.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: owned); }
+            } else if (Allocator is not null && TryTake(geometry: geometry, identity: identity, materials: materials, mesh: out var winner)) {
+                owned.Release();
+                return winner;
             }
             return owned;
         } catch { owned.Release(); throw; }
@@ -335,7 +342,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <paramref name="identity"/>, to be kept between runs.</param>
     public void StoreEmpty(SdfMeshGeometry geometry, UInt128 identity = default, bool persist = false) {
         lock (m_gate) {
-            if (m_held.Contains(hash: (identity, geometry))) { return; }
+            if (HoldsAny(geometry: geometry, identity: identity)) { return; }
 
             Admit(held: new Held(geometry: geometry, identity: identity, library: this, variants: []));
         }
@@ -571,7 +578,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         }
     }
 
-    // One store read every group of a geometry shares until a load takes what it made (or the library empties): the read
+    // One store read every group of a geometry shares until a load takes what it made: the read
     // (SdfMeshStore.EntryRead) of the geometry's entry into the storage its mesh keeps, with the first load's ids written in
     // it when the mesh can be renumbered back from them (SdfMeshStoreDecoder.TryDecode), advanced by whichever of the loads
     // holds its turn, which then holds the mesh for the run. The read's own claim outlives the hold, for the groups that
@@ -681,6 +688,11 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
 
         // Advances the read under the turn; once it has ended, holds the mesh it read for the run and answers what it made.
         private StoredMesh? Step(WorkBudget budget) {
+            // A load can miss just before a previous read publishes and leaves the index. Check again
+            // under the new read's turn before opening the entry, including across a cache trim.
+            if (m_read is null && library.TryTake(geometry: geometry, identity: identity, materials: taking, mesh: out var held)) {
+                return new StoredMesh(declined: false, found: true, materials: taking, mesh: held, refusal: null);
+            }
             // A native mesh lets its parts go and restores them from this set, so the set stays while this process runs.
             m_read ??= disk.BeginRead(geometry: geometry, identity: identity, storage: ((library.Allocator is { } native) ? SdfMesh.Native(allocator: native, account: library.Account, restore: (library, identity, geometry)) : new SdfMeshPlaneStorage()), taking: taking);
 
@@ -697,7 +709,9 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             read.Dispose();
             if (read.Found && (read.Mesh is { } mesh)) {
                 if (library.Allocator is not null) { _ = disk.Hold(identity: identity); }
-                _ = library.Hold(form: form, geometry: geometry, identity: identity, materials: read.Materials, mesh: mesh);
+                if (!library.Hold(form: form, geometry: geometry, identity: identity, materials: read.Materials, mesh: mesh)) {
+                    library.Cache.Count(kind: SdfMeshCache.DuplicateDecodes);
+                }
             }
             return new StoredMesh(declined: read.Declined, found: read.Found, materials: read.Materials, mesh: read.Mesh, refusal: read.Refusal);
         }
@@ -842,7 +856,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             if (m_renumbering is { } renumbering) {
                 m_renumbering = null;
                 if (!renumbering.TryTake(renumbered: out m_mesh)) {
-                    m_library.Cache.Count(kind: SdfMeshCache.TakesLost);
+                    if (m_source!.Mesh.Lost) { m_library.Cache.Count(kind: SdfMeshCache.TakesLost); }
                     renumbering.Dispose();
                     ReleaseSource();
                     return;
@@ -852,16 +866,20 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             ReleaseSource();
             if (m_mesh is not { } renumbered) { return; }
             lock (m_library.m_gate) {
-                if (m_library.m_held.TryPeek(hash: (m_identity, m_geometry!.Value), value: out var held) && (held.Variants.Count > 0)) {
+                var key = (m_identity, m_geometry!.Value);
+                var revived = !m_library.m_held.Contains(hash: key) && m_library.Reclaim(key: key);
+                try {
+                    if (!m_library.m_held.TryPeek(hash: key, value: out var held) || held.Variants.Count == 0) { return; }
                     foreach (var variant in held.Variants) {
-                        if (variant.Materials.AsSpan().SequenceEqual(other: m_materials)) {
-                            m_mesh = variant.Mesh.Acquire();
-                            renumbered.Release();
-                            return;
-                        }
+                        if (!variant.Materials.AsSpan().SequenceEqual(other: m_materials)) { continue; }
+                        m_mesh = variant.Mesh.Acquire();
+                        renumbered.Release();
+                        return;
                     }
                     held.Variants.Add(item: new Variant(Materials: m_materials, Mesh: renumbered.Acquire(cached: true)));
                     m_library.Grow(held: held, bytes: renumbered.StorageBytes);
+                } finally {
+                    if (revived) { m_library.m_held.TrimTo(weight: m_library.ByteBudget); }
                 }
             }
         }
@@ -925,11 +943,21 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     // made from (claimed when asked), or none when the library holds no readable mesh of the geometry. Every variant
     // views the first one's restorable planes, so one lost is all lost.
     private bool TakeHeld((UInt128 Identity, SdfMeshGeometry Geometry) key, SdfMeshNumbering wanted, bool shifts, out SdfMesh? mesh, out SdfMeshNumbering carried, out Variant? source, bool claimSource) {
-        mesh = null;
-        carried = wanted;
-        source = null;
         lock (m_gate) {
-            if (!m_held.Contains(hash: key)) { _ = Revive(key: key); }
+            // The take must own its claim before the budget can trim this geometry again.
+            // A zero budget still permits sharing all payloads another consumer holds.
+            var revived = !m_held.Contains(hash: key) && Reclaim(key: key);
+            try {
+                return Select(out mesh, out carried, out source);
+            } finally {
+                if (revived) { m_held.TrimTo(weight: ByteBudget); }
+            }
+        }
+
+        bool Select(out SdfMesh? mesh, out SdfMeshNumbering carried, out Variant? source) {
+            mesh = null;
+            carried = wanted;
+            source = null;
             if (!m_held.TryGet(hash: key, value: out var held) || (held.Variants.Count == 0)) { return false; }
             if (held.Variants[0].Mesh.Lost) {
                 Cache.Count(kind: SdfMeshCache.TakesLost);
@@ -981,7 +1009,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         _ = m_held.Reweigh(delta: bytes, hash: (held.Identity, held.Geometry));
         m_held.TrimTo(weight: ByteBudget);
     }
-    // Drops a geometry's cache claims, its pending read and the forms it answers, under the gate.
+    // Drops the geometry's cache claims under the gate. Loads own the in-flight read independently.
     private void Evict((UInt128 Identity, SdfMeshGeometry Geometry) key) => m_held.Remove(hash: key);
 
     // The geometries the cache let go of (its budget, or a trim) whose meshes a residency or the mesh region may still
@@ -1004,10 +1032,19 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     // mesh and each renumbered mesh still living are claimed again. False when the cache never held it, or its first
     // mesh has gone, and the caller reads the store. Under m_gate.
     private bool Revive((UInt128 Identity, SdfMeshGeometry Geometry) key) {
+        if (!Reclaim(key: key)) { return false; }
+        m_held.TrimTo(weight: ByteBudget);
+        return true;
+    }
+
+    private bool Reclaim((UInt128 Identity, SdfMeshGeometry Geometry) key) {
         if (!m_let.Remove(key: key, value: out var let)) { return false; }
         if (m_held.Contains(hash: key)) { return true; }
         // A mesh whose store could not restore its planes is left for its Lose, never claimed again.
-        if (let.Variants[0].Mesh.Lost || !let.Variants[0].Mesh.TryAcquire(cached: true)) { return false; }
+        if (let.Variants[0].Mesh.Lost || !let.Variants[0].Mesh.TryAcquire(cached: true)) {
+            ForgetForms(key: key);
+            return false;
+        }
 
         var variants = new List<Variant>(capacity: let.Variants.Count) { let.Variants[0] };
         var bytes = let.Variants[0].Mesh.StorageBytes;
@@ -1018,26 +1055,31 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             bytes += let.Variants[index].Mesh.StorageBytes;
         }
         _ = Interlocked.Increment(location: ref m_revived);
-        Admit(held: new Held(geometry: key.Geometry, identity: key.Identity, library: this, variants: variants) { Bytes = bytes });
-
-        return m_held.Contains(hash: key);
+        m_held.Set(hash: key, value: new Held(geometry: key.Geometry, identity: key.Identity, library: this, variants: variants) { Bytes = bytes });
+        return true;
     }
     // What leaving the cache takes with a geometry, run by the cache under the gate.
     private void Release(Held held) {
         var key = (held.Identity, held.Geometry);
 
         foreach (var variant in held.Variants) { variant.Mesh.Release(cached: true); }
-        _ = m_reads.TryRemove(key: key, value: out _);
         // Only a mesh whose native storage its claims own can be known to live (SdfMesh.OwnsNativeStorage): a managed mesh
         // has no claims to count, so remembering it would hold it alive for good and the budget would free nothing.
-        if (!m_losing && (held.Variants.Count > 0) && held.Variants[0].Mesh.OwnsNativeStorage) {
+        if (!m_losing && (held.Variants.Count > 0) && held.Variants[0].Mesh.OwnsNativeStorage && !held.Variants[0].Mesh.IsReleased) {
             m_let[key] = held;
             // The meshes nothing holds any more leave the table once it has grown well past what the cache holds.
             if (m_let.Count > ((4 * m_held.Count) + 4096)) {
-                foreach (var (gone, entry) in m_let) { if (entry.Variants[0].Mesh.IsReleased) { _ = m_let.Remove(key: gone); } }
+                foreach (var (gone, entry) in m_let) {
+                    if (!entry.Variants[0].Mesh.IsReleased) { continue; }
+                    _ = m_let.Remove(key: gone);
+                    ForgetForms(key: gone);
+                }
             }
+            return;
         }
-        if (m_clearing) { return; }
+        ForgetForms(key: key);
+    }
+    private void ForgetForms((UInt128 Identity, SdfMeshGeometry Geometry) key) {
         if (m_formsOf.Remove(key: key, value: out var forms)) {
             foreach (var form in forms) { _ = m_forms.Remove(key: (key.Identity, form)); }
         }
@@ -1073,6 +1115,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             m_losing = true;
             try { Evict(key: (identity, geometry)); } finally { m_losing = false; }
             _ = m_let.Remove(key: (identity, geometry));
+            ForgetForms(key: (identity, geometry));
         }
         var lost = Interlocked.Increment(location: ref m_lostRevision);
 
@@ -1094,11 +1137,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     // their payloads, and the store keeps its entries.
     private void Trim() {
         lock (m_gate) {
-            m_clearing = true;
-            try { m_held.Clear(); } finally { m_clearing = false; }
-            m_reads.Clear();
-            m_forms.Clear();
-            m_formsOf.Clear();
+            m_held.Clear();
         }
     }
     // The mesh with each triangle material that `from` holds at a place renumbered to what `to` holds there; one neither

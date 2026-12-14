@@ -89,11 +89,11 @@ public sealed partial class SdfMeshIrradianceScene {
             var nodes = placement.Word;
             var written = placement.WrittenWords;
             if (written < count) { changed.Add((nodes + written, count - written)); }
-            var triangles = checked(nodes + geometry.Nodes.Length * SdfMeshProbeTrace.PackedNodeWords);
-            var frames = checked(triangles + geometry.Triangles.Length);
+            var triangles = checked(nodes + geometry.NodeCount * SdfMeshProbeTrace.PackedNodeWords);
+            var frames = checked(triangles + geometry.OrdinalCount);
             geometries.Add(geometry, (nodes, triangles, frames));
-            segments.Add(new(nodes, geometry.Nodes.Length * SdfMeshProbeTrace.PackedNodeWords, GpuSegmentKind.Nodes, geometry, triangles));
-            segments.Add(new(triangles, geometry.Triangles.Length, GpuSegmentKind.Triangles, geometry, 0));
+            segments.Add(new(nodes, geometry.NodeCount * SdfMeshProbeTrace.PackedNodeWords, GpuSegmentKind.Nodes, geometry, triangles));
+            segments.Add(new(triangles, geometry.OrdinalCount, GpuSegmentKind.Triangles, geometry, 0));
             segments.Add(new(frames, geometry.Frames.Length * SdfMeshProbeTrace.FrameWords, GpuSegmentKind.Frames, geometry, 0));
         }
         // Otherwise the prefix is allocated last, so a geometry that cannot be placed throws before anything only this
@@ -115,7 +115,7 @@ public sealed partial class SdfMeshIrradianceScene {
         segments.Sort(static (a, b) => a.Word.CompareTo(b.Word));
         return new GpuExport(arena.Words, Read) { Changed = changed, Root = root, Instances = (uint)instances, Prefix = rootWord, Geometries = geometries };
 
-        void Read(int word, Span<uint> destination) {
+        bool Read(int word, Span<uint> destination) {
             var low = PartitionPoint.Of(span: CollectionsMarshal.AsSpan(segments), state: word, isBefore: static (at, segment) => (segment.Word + segment.Count <= at));
             // One record of any kind the export holds, the widest an instance's.
             Span<uint> record = stackalloc uint[SdfMeshProbeTrace.InstanceWords];
@@ -129,6 +129,16 @@ public sealed partial class SdfMeshIrradianceScene {
                     continue;
                 }
                 var segment = segments[low++];
+                TraceRows? table = segment.Kind switch {
+                    GpuSegmentKind.Prefix => content,
+                    GpuSegmentKind.Nodes or GpuSegmentKind.Triangles => segment.Geometry,
+                    _ => null,
+                };
+                using var rows = table is null ? default : table.Read();
+                if (table is not null && !rows.Available) {
+                    if (segment.Geometry?.Mesh.Lost == true) { throw new InvalidOperationException("The trace upload lost its backing mesh."); }
+                    return false;
+                }
                 var offset = word - segment.Word;
                 var take = Math.Min(destination.Length, segment.Count - offset);
                 var target = destination[..take];
@@ -166,6 +176,7 @@ public sealed partial class SdfMeshIrradianceScene {
                 word += take;
                 destination = destination[take..];
             }
+            return true;
         }
         // Which part of the prefix holds an offset (nodes, then entries, then instance records), where that part starts,
         // and how wide its records are; zero wide past them, in an empty scene's one zero word.
@@ -300,7 +311,7 @@ public sealed partial class SdfMeshIrradianceScene {
     // A run of the export's words: word zero's root, the prefix, or one geometry's packed nodes (whose leaves start at
     // Leaves), triangle ordinals or braid frames.
     private readonly record struct GpuSegment(int Word, int Count, GpuSegmentKind Kind, Geometry? Geometry, int Leaves);
-    internal delegate void GpuWordWriter(int word, Span<uint> destination);
+    internal delegate bool GpuWordWriter(int word, Span<uint> destination);
     internal sealed class GpuExport(int words, GpuWordWriter read) {
         public int Words { get; } = words;
         internal required List<(int Word, int Count)> Changed { get; init; }
@@ -310,7 +321,10 @@ public sealed partial class SdfMeshIrradianceScene {
         internal required int Prefix { get; init; }
         // Each geometry the export names, with its node, triangle and frame words' addresses.
         internal required IReadOnlyDictionary<Geometry, (int Nodes, int Triangles, int Frames)> Geometries { get; init; }
-        public void Read(int word, Span<uint> destination) => read(word, destination);
+        public bool TryRead(int word, Span<uint> destination) => read(word, destination);
+        public void Read(int word, Span<uint> destination) {
+            if (!TryRead(word, destination)) { throw new InvalidOperationException("The trace upload needs a mesh restore."); }
+        }
     }
 
     private static void WriteNodes(ReadOnlySpan<Node> nodes, Span<uint> words, int nodeBase, int leafBase, int leafStride) {

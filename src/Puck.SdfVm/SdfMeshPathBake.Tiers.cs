@@ -952,7 +952,7 @@ public sealed partial class SdfMeshPathBake {
         group.Generation = m_plan!;
         var baked = floor;
         // A mesh the library holds for these materials, or under ids an offset carries onto them, is taken here. One it
-        // holds under other material ids is renumbered, which copies arrays as large as the mesh, so outside an eviction
+        // holds under other material ids is renumbered, which copies arrays as large as the mesh, so even for eviction
         // that take runs on the workers (TakeLanded, as a follower's does) and the replacement lands from there.
         var renumbers = false;
         var takesForm = false;
@@ -960,9 +960,9 @@ public sealed partial class SdfMeshPathBake {
         var resident = baked is not null;
 
         if (!resident) {
-            resident = TakeFor(copies: eviction, form: false, group: group, identity: group.Identity, mesh: out baked, numbering: out var carried, renumbers: out renumbers);
+            resident = TakeFor(copies: false, form: false, group: group, identity: group.Identity, mesh: out baked, numbering: out var carried, renumbers: out renumbers);
             if (!resident && !renumbers && group.Dynamic) {
-                resident = TakeFor(copies: eviction, form: true, group: group, identity: group.Identity, mesh: out baked, numbering: out carried, renumbers: out renumbers);
+                resident = TakeFor(copies: false, form: true, group: group, identity: group.Identity, mesh: out baked, numbering: out carried, renumbers: out renumbers);
                 takesForm = renumbers;
             }
             if (resident) { numbering = carried; }

@@ -46,6 +46,8 @@ public sealed partial class SdfMeshIrradianceScene {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: spacing);
         token.ThrowIfCancellationRequested();
 
+        using var top = m_content.Read();
+        if (!top.Available) { return []; }
         var count = m_content.InstanceCount;
         // Per ordered pair (the sampled draw, the draw it found): the area found, the samples and the first witness.
         var found = new Dictionary<(int From, int To), (double Area, int Samples, Vector3 Witness, Vector3 Normal, (Vector3, Vector3, Vector3) Sampled, (Vector3, Vector3, Vector3) Found)>();
@@ -66,6 +68,8 @@ public sealed partial class SdfMeshIrradianceScene {
             var indices = mesh.LevelIndices(geometry.Level).Span;
             var seen = new HashSet<int>();
 
+            using var rows = geometry.Read();
+            if (!rows.Available) { return; }
             foreach (var triangle in geometry.Triangles) {
                 if (!seen.Add(item: triangle)) { continue; }
                 token.ThrowIfCancellationRequested();
@@ -160,7 +164,7 @@ public sealed partial class SdfMeshIrradianceScene {
         using var mesh = geometry.Mesh.Hold();
 
         if (!mesh.Readable) { return default; }
-        Geometry.Corner(e1: out var e1, e2: out var e2, indices: mesh.LevelIndices(geometry.Level).Span, positions: mesh.Positions.Span, triangle: geometry.Triangles[slot], v0: out var v0);
+        Geometry.Corner(e1: out var e1, e2: out var e2, indices: mesh.LevelIndices(geometry.Level).Span, positions: mesh.Positions.Span, triangle: slot, v0: out var v0);
         return (Vector3.Transform(v0, held.ObjectToWorld), Vector3.Transform((v0 + e1), held.ObjectToWorld), Vector3.Transform((v0 + e2), held.ObjectToWorld));
     }
 }

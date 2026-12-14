@@ -961,6 +961,9 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         host.Dispose();
         return 1;
     }
+    // The shipped player reads its boot inputs from the package. Keep composition images
+    // for source builds, where the watcher and incremental reloads reuse the layer index.
+    if (runsAsPlayer) { Puck.World.WorldDefinitionFileSource.ForgetComposedDocuments(); }
     ProcessClock.Mark(name: "wired");
     if (connectTarget is null && hostSettings.Listen is null && batchHost is null &&
         parseResult.GetValue(scheduleDirOption) is null &&

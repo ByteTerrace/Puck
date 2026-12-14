@@ -2757,7 +2757,7 @@ public sealed partial class SdfMeshPathBake {
         if (
             (old is not null) &&
             Renumbers(group: group, identity: identity, old: old) &&
-            Library.TryTake(geometry: old.Sealed, identity: identity, materials: group.MaterialOrder, mesh: out var renumber)
+            Library.TryTakeCarried(geometry: old.Sealed, identity: identity, wanted: new SdfMeshNumbering(Order: group.MaterialOrder, Closed: false), mesh: out var renumber, carried: out _, renumbers: out _)
         ) {
             old.Renumber(materials: group.MaterialOrder, mesh: renumber);
             old.AdoptPlanned(planned: group);

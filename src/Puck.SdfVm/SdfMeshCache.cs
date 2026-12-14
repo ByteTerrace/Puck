@@ -68,8 +68,11 @@ public static class SdfMeshCache {
     public static readonly WorkKind RungsShared = new(name: "sdf.mesh-cache.rungs-shared", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Counts each take of a mesh the library held whose store could not restore its planes
     /// (<see cref="SdfMeshLibrary.LostRevision"/>): a miss, after which the taking group reads its entry again or bakes.
-    /// Zero unless restores fail, as a restore refused workspace memory under host-memory pressure does.</summary>
+    /// A temporary workspace shortage defers restoration and does not count as a lost mesh.</summary>
     public static readonly WorkKind TakesLost = new(name: "sdf.mesh-cache.takes-lost", unit: "takes", workClass: WorkClass.Pacing);
+    /// <summary>Counts disk decodes completed while a payload already answers the same geometry and identity.
+    /// Restoring released planes in place and renumbering a mesh do not create a duplicate.</summary>
+    public static readonly WorkKind DuplicateDecodes = new(name: "sdf.mesh-cache.duplicate-decodes", unit: "meshes", workClass: WorkClass.Pacing);
     /// <summary>Counts each geometry whose final lattice showed tiers of its ladder that a coarser rung equals, which no
     /// demand asks from then on (the bake's <c>CanonicalTier</c>).</summary>
     public static readonly WorkKind LaddersMerged = new(name: "sdf.mesh-cache.ladders-merged", unit: "geometries", workClass: WorkClass.Pacing);
@@ -90,7 +93,7 @@ public static class SdfMeshCache {
     /// <inheritdoc cref="BegunArrival"/>
     public static readonly WorkKind BegunOther = new(name: "sdf.mesh-cache.begun.other", unit: "groups", workClass: WorkClass.Pacing);
 
-    private static readonly WorkKind[] DeclaredKinds = [Dispatches, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost, LaddersMerged, RungsEqual, BegunArrival, BegunFirstDetail, BegunFiner, BegunCoarser, BegunOther];
+    private static readonly WorkKind[] DeclaredKinds = [Dispatches, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost, DuplicateDecodes, LaddersMerged, RungsEqual, BegunArrival, BegunFirstDetail, BegunFiner, BegunCoarser, BegunOther];
 
     /// <summary>Gets the kinds the counters count, in report order, for a reader that registers the source before a
     /// library exists.</summary>

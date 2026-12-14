@@ -82,7 +82,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     // returns the arrays to the pool and leaves the content empty, so a reader that outlived every claim reads no scene
     // rather than another renter's words. Every reader of a scene therefore holds a scene claim (Acquire), as its mesh
     // claims already require.
-    private sealed class Content {
+    private sealed class Content : TraceRows {
         private ClaimCount m_claims = new(claims: 1);
 
         public readonly MemoryAccount.Owner Memory = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
@@ -94,6 +94,18 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         public int EntryCount;
         public OwnedBuffer<Node>? NodeStorage;
         public int NodeCount;
+
+        public Node Root;
+        public long HierarchyBytes => Present ? NodeCount * (long)Unsafe.SizeOf<Node>() + EntryCount * (long)Unsafe.SizeOf<Entry>() : 0;
+        protected override void Free() {
+            EntryStorage?.Free();
+            NodeStorage?.Free();
+        }
+        protected override bool Rebuild() {
+            using var workspace = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace);
+            _ = BuildTop(this, workspace, default);
+            return true;
+        }
 
         public Content() => Native = new RentedScope(owner: Memory);
 
@@ -107,6 +119,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         public void Release() {
             if (!m_claims.Release()) { return; }
 
+            Close();
             var instances = Instances;
 
             (Instances, EntryStorage, NodeStorage) = ([], null, null);
@@ -179,15 +192,14 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     /// <summary>Traversal assertion counters, shared with the owning volume when built for presentation.</summary>
     public WorkCounterSet Counters { get; private init; } = null!;
 
-    /// <summary>Gets the bytes this scene's hierarchy holds on the host, including retained geometry hierarchies and the
-    /// whole of the array rented for the top level's draws, its unused tail included. Excludes object headers,
-    /// dictionaries, mesh arrays shared with the bake, and temporary build workspace.</summary>
-    public long HierarchyBytes => m_content.Nodes.Length * (long)System.Runtime.CompilerServices.Unsafe.SizeOf<Node>() +
-        m_content.Entries.Length * (long)System.Runtime.CompilerServices.Unsafe.SizeOf<Entry>() +
-        m_content.Instances.LongLength * System.Runtime.CompilerServices.Unsafe.SizeOf<Instance>() + Materials.LongLength * sizeof(int) +
-        m_geometries.Values.Sum(static geometry => geometry.HierarchyBytes) + m_retained.Sum(static entry => entry.Value.HierarchyBytes);
+    /// <summary>Gets the currently allocated node, entry and triangle-ordinal bytes, including retained geometries.</summary>
+    public long HierarchyBytes => m_content.HierarchyBytes + m_geometries.Values.Sum(static geometry => geometry.HierarchyBytes) +
+        m_retained.Sum(static entry => entry.Value.HierarchyBytes);
 
-    // 28 bytes: the bounds, then one word holding the first index above the count's CountBits.
+    /// <summary>Gets the resident descriptors for placements and for rebuilding the hierarchy.</summary>
+    public long DescriptorBytes => m_content.Instances.LongLength * Unsafe.SizeOf<Instance>() + Materials.LongLength * sizeof(int) +
+        m_geometries.Values.Sum(static geometry => geometry.DescriptorBytes) + m_retained.Sum(static entry => entry.Value.DescriptorBytes);
+
     internal struct Node {
         private const int CountBits = SdfMeshProbeTrace.NodeCountBits;
 
@@ -285,8 +297,8 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     /// <param name="traceError">The most a traced surface may stand from a mesh's own triangles, in the mesh's object
     /// units: each mesh traces its coarsest level whose measured error is within it (<see cref="SdfMeshLevel.Error"/>),
     /// or its own triangles. Zero, the default, traces every mesh's own triangles.</param>
-    /// <param name="allocator">The native allocator a geometry's copies of its mesh level (positions, indices, triangle
-    /// materials) take their storage from, or <see langword="null"/> to keep them in the managed heap.</param>
+    /// <param name="allocator">The native allocator for geometry descriptors and traversal tables, or
+    /// <see langword="null"/> for the process allocator. The scene borrows mesh planes under a hold.</param>
     /// <param name="emits">The test of whether a program material emits light the volume samples as an emitter
     /// (<see cref="Emitters"/>), or <see langword="null"/> to gather none.</param>
     /// <param name="jobs">The pool the build's independent parts fork across (its geometries, their triangles' pieces and
@@ -407,7 +419,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     public int[] Materials { get; private init; } = [];
 
     // Takes the content, whose draws Build filled, and fills its entries and nodes; Build releases it if this throws.
-    private SdfMeshIrradianceScene(Content content, MemoryAccount.Owner workspace, Dictionary<GeometryKey, Geometry> geometries, IReadOnlyList<SdfMeshDraw> draws, List<KeyValuePair<GeometryKey, Geometry>> retained, int geometriesBuilt, long trianglesBuilt, ForkTarget fork) {
+    private static (int Depth, int Medians, long Triangles) BuildTop(Content content, MemoryAccount.Owner workspace, ForkTarget fork) {
         var instances = content.Instances.AsSpan(start: 0, length: content.InstanceCount);
         var count = 0;
         var triangles = 0L;
@@ -442,8 +454,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                     entryAt[at++] = new Entry(Instance: index, Node: braids[braid], Braid: braid);
                 }
             }
-            content.NodeStorage = content.Native.RentList<Node>();
-            content.EntryStorage = content.Native.Buffer<Entry>(length: count);
+            content.NodeStorage ??= content.Native.RentList<Node>();
+            content.EntryStorage ??= content.Native.RentList<Entry>();
+            content.EntryStorage.Resize(length: count, clear: false, preserve: false);
             if (count > 0) {
                 var (nodeCount, order, topDepth, topMedians) = Hierarchy.Build(braid: 0, count: count, highs: highs, leaf: 1, lows: lows, name: "mesh GI static scene", nodes: content.NodeStorage, workspace: workspace, fork: fork);
 
@@ -458,6 +471,12 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             content.EntryCount = count;
         }
 
+        return (depth, medians, triangles);
+    }
+
+    private SdfMeshIrradianceScene(Content content, MemoryAccount.Owner workspace, Dictionary<GeometryKey, Geometry> geometries, IReadOnlyList<SdfMeshDraw> draws, List<KeyValuePair<GeometryKey, Geometry>> retained, int geometriesBuilt, long trianglesBuilt, ForkTarget fork) {
+        var (depth, medians, triangles) = BuildTop(content, workspace, fork);
+        if (content.NodeCount != 0) { content.Root = content.Nodes[0]; }
         m_content = content;
         TopDepth = depth;
         GeometryDepth = geometries.Values.Select(static geometry => geometry.Depth).DefaultIfEmpty().Max();
@@ -538,16 +557,17 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     /// <summary>Finds the nearest hit, also returning its scene instance and original mesh triangle ordinal, or -1 for a miss.</summary>
     public bool Intersect(Vector3 origin, Vector3 direction, float maximum, out float distance, out Vector3 normal, out int material, out float bakeHalfDiagonal, out int instance, out int triangle) {
         var content = m_content;
+        using var top = content.Read();
         var inverse = Reciprocal(direction: direction);
         var nearest = new DrawLeaves(any: false, direction: direction, entries: content.Entries, instances: content.Instances, inverse: inverse, origin: origin, counters: Counters, toward: false);
 
         distance = maximum;
         bakeHalfDiagonal = 0;
-        if ((content.NodeCount > 0) && Slab(low: content.Nodes[0].Low, high: content.Nodes[0].High, origin: origin, inverse: inverse, maximum: distance, entry: out _)) {
+        if (top.Available && (content.NodeCount > 0) && Slab(low: content.Nodes[0].Low, high: content.Nodes[0].High, origin: origin, inverse: inverse, maximum: distance, entry: out _)) {
             Walk(distance: ref distance, inverse: inverse, leaves: ref nearest, nodes: new FloatNodes(nodes: content.Nodes), origin: origin, start: 0, counters: Counters);
         }
         instance = nearest.Instance;
-        triangle = instance < 0 ? -1 : content.Instances[instance].Geometry.Triangles[nearest.Triangle];
+        triangle = nearest.Triangle;
         if (nearest.Instance < 0) {
             normal = default;
             material = 0;
@@ -563,7 +583,11 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     }
     // A bounce samples the volume at a front hit on this tree. A box disjoint from every leaf contains no
     // such receiver, including on later bounces. Leaf bounds may conservatively cover empty air.
-    internal bool MayContainReceiver(Vector3 low, Vector3 high) => m_content.NodeCount != 0 && MayContainReceiver(0, low, high);
+    internal bool MayContainReceiver(Vector3 low, Vector3 high) {
+        if (m_content.NodeCount == 0) { return false; }
+        using var top = m_content.Read();
+        return !top.Available || MayContainReceiver(0, low, high);
+    }
 
     private bool MayContainReceiver(int index, Vector3 low, Vector3 high) {
         ref readonly var node = ref m_content.Nodes[index];
@@ -573,7 +597,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     // A ray already outside a face of the scene and pointing away from that face cannot hit a caster.
     internal bool PointsOutside(Vector3 origin, Vector3 direction) {
         if (m_content.NodeCount == 0) { return true; }
-        ref readonly var root = ref m_content.Nodes[0];
+        ref readonly var root = ref m_content.Root;
         for (var axis = 0; axis < 3; axis++) {
             if ((origin[axis] < root.Low[axis] && direction[axis] <= 0f) ||
                 (origin[axis] > root.High[axis] && direction[axis] >= 0f)) { return true; }
@@ -599,11 +623,12 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     public bool ReachesLight(Vector3 origin, Vector3 direction, float maximum) => Unblocked(direction: direction, maximum: maximum, origin: origin, toward: true);
     private bool Unblocked(Vector3 origin, Vector3 direction, float maximum, bool toward) {
         var content = m_content;
+        using var top = content.Read();
         var inverse = Reciprocal(direction: direction);
         var any = new DrawLeaves(any: true, direction: direction, entries: content.Entries, instances: content.Instances, inverse: inverse, origin: origin, counters: Counters, toward: toward);
         var distance = maximum;
 
-        if ((content.NodeCount > 0) && Slab(low: content.Nodes[0].Low, high: content.Nodes[0].High, origin: origin, inverse: inverse, maximum: distance, entry: out _)) {
+        if (top.Available && (content.NodeCount > 0) && Slab(low: content.Nodes[0].Low, high: content.Nodes[0].High, origin: origin, inverse: inverse, maximum: distance, entry: out _)) {
             Walk(distance: ref distance, inverse: inverse, leaves: ref any, nodes: new FloatNodes(nodes: content.Nodes), origin: origin, start: 0, counters: Counters);
         }
         return (any.Instance < 0);
@@ -720,6 +745,8 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 var local = (instance.Identity ? direction : Vector3.TransformNormal(normal: direction, matrix: instance.WorldToObject));
                 using var held = instance.Geometry.Mesh.Hold();
                 if (!held.Readable) { continue; }
+                using var rows = instance.Geometry.Read();
+                if (!rows.Available) { continue; }
                 var triangles = new TriangleLeaves(any: any, direction: local, geometry: instance.Geometry, positions: held.Positions, indices: held.LevelIndices(instance.Geometry.Level),
                     origin: (instance.Identity ? origin : Vector3.Transform(position: origin, matrix: instance.WorldToObject)), leaving: (toward && instance.Solid));
 
@@ -750,7 +777,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 if (leaving && (Vector3.Dot(vector1: Vector3.Cross(vector1: e1, vector2: e2), vector2: Direction) <= 0f)) { continue; }
                 if (HitTriangle(distance: out var t, e1: e1, e2: e2, maximum: distance, v0: v0)) {
                     distance = t;
-                    Hit = index;
+                    Hit = triangles[index];
                     if (any) { return true; }
                 }
             }
@@ -917,7 +944,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             if (offsets.Length == 1) { return Material + (int)offsets[0]; }
             using var held = Mesh.Hold();
             var materials = held.LevelMaterials(Geometry.Level).Span;
-            return Material + (materials.IsEmpty ? 0 : (int)materials[Geometry.Triangles[triangle]]);
+            return Material + (materials.IsEmpty ? 0 : (int)materials[triangle]);
         }
     }
     // One geometry's triangles in its mesh's frame, in leaf order under its own hierarchy: the mesh triangle each leaf
@@ -925,7 +952,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     // braid subtrees: the widest nodes at most BraidTriangles wide, which together hold every leaf position once. A
     // triangle whose box is loose about it (a long thin one a merged polygon leaves, SdfMeshPlanarMerge) holds several
     // leaf positions, each bounded by a piece of it, so a ray tests it only where it passes near.
-    internal sealed class Geometry(MemoryAccount.Owner storage, RentedScope copies) {
+    internal sealed class Geometry(MemoryAccount.Owner storage, RentedScope copies) : TraceRows {
         // Every geometry a scene holds, by its mesh's buffers, across every residency in the process: a second scene of
         // a world (its meshes the same SdfMesh objects, which the mesh region store places once) takes the first's
         // geometry instead of building its hierarchy again. A geometry leaves at its last release.
@@ -967,7 +994,8 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 }
             }
             // A GPU placement can still use the geometry as an identity after its last scene reader leaves.
-            (m_braids, m_frames, m_nodes, m_triangles) = (default, default, default, default);
+            Close();
+            (m_braids, m_frames) = (default, default);
 
             // The copies hold every table of the geometry, each charged to the owner's native row.
             copies.Dispose();
@@ -978,13 +1006,31 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         // The hierarchy's tables, native storage of the geometry's copies; empty once its last claim is released.
         private ReadOnlyMemory<int> m_braids;
         private ReadOnlyMemory<BraidFrame> m_frames;
-        private ReadOnlyMemory<PackedNode> m_nodes;
-        private ReadOnlyMemory<int> m_triangles;
+        private OwnedBuffer<PackedNode> m_nodes = null!;
+        private OwnedBuffer<int> m_triangles = null!;
+        public int NodeCount { get; private init; }
+        public int OrdinalCount { get; private init; }
+        public long HierarchyBytes => Present ? NodeCount * (long)Unsafe.SizeOf<PackedNode>() + (long)OrdinalCount * sizeof(int) : 0;
+        public long DescriptorBytes => m_frames.Length * (long)Unsafe.SizeOf<BraidFrame>() + (long)m_braids.Length * sizeof(int);
+        public int GpuWords => checked(NodeCount * SdfMeshProbeTrace.PackedNodeWords + OrdinalCount + m_frames.Length * SdfMeshProbeTrace.FrameWords);
 
-        public long HierarchyBytes => m_nodes.Length * (long)System.Runtime.CompilerServices.Unsafe.SizeOf<PackedNode>() +
-            m_frames.Length * (long)System.Runtime.CompilerServices.Unsafe.SizeOf<BraidFrame>() + (m_triangles.Length + (long)m_braids.Length) * sizeof(int);
-        // The words the geometry's GPU block holds: its packed nodes, its triangle ordinals, then its braids' frames.
-        public int GpuWords => checked(m_nodes.Length * SdfMeshProbeTrace.PackedNodeWords + m_triangles.Length + m_frames.Length * SdfMeshProbeTrace.FrameWords);
+        protected override void Free() {
+            m_nodes.Free();
+            m_triangles.Free();
+        }
+
+        protected override bool Rebuild() {
+            using var workspace = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace);
+            using var scratch = new RentedScope(owner: workspace, allocator: copies.Allocator);
+
+            try {
+                return Build(new GeometryKey(Mesh, Level), Mesh, workspace, storage, scratch, default, this) is not null;
+            } catch {
+                Free();
+                throw;
+            }
+        }
+
         public ReadOnlySpan<int> Braids => m_braids.Span;
         // Each braid's frame, in the order of Braids; every node of a braid's subtree is packed in it.
         public ReadOnlySpan<BraidFrame> Frames => m_frames.Span;
@@ -1002,9 +1048,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         // whether the mesh counts as live.
         public required SdfMesh Mesh { get => m_mesh; init => m_mesh = value.Acquire(cached: true); }
         private readonly SdfMesh m_mesh = null!;
-        public ReadOnlySpan<PackedNode> Nodes => m_nodes.Span;
+        public ReadOnlySpan<PackedNode> Nodes => m_nodes.GetSpan();
 
-        public ReadOnlySpan<int> Triangles => m_triangles.Span;
+        public ReadOnlySpan<int> Triangles => m_triangles.GetSpan();
         public int Depth { get; init; }
         public int MedianSplits { get; init; }
 
@@ -1019,7 +1065,8 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         }
         public void Corner(int index, out Vector3 v0, out Vector3 e1, out Vector3 e2) {
             using var held = Mesh.Hold();
-            Corner(e1: out e1, e2: out e2, indices: held.LevelIndices(Level).Span, positions: held.Positions.Span, triangle: Triangles[index], v0: out v0);
+            if (!held.Readable) { v0 = e1 = e2 = default; return; }
+            Corner(e1: out e1, e2: out e2, indices: held.LevelIndices(Level).Span, positions: held.Positions.Span, triangle: index, v0: out v0);
         }
         // Null when the mesh's traced level reads as nothing: a level the collapse emptied, or a mesh whose store could
         // not restore its planes (SdfMesh.Lost), which reads empty through its hold and whose group bakes again. Such a
@@ -1042,7 +1089,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             return geometry;
         }
 
-        private static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, MemoryAccount.Owner storage, RentedScope copies, ForkTarget fork) {
+        private static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, MemoryAccount.Owner storage, RentedScope copies, ForkTarget fork, Geometry? refill = null) {
             var level = key.Level;
             var first = 0;
 
@@ -1085,19 +1132,25 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
                 foreach (var piece in pieces) { at += piece!.MoveTo(at: at, highs: highs.GetSpan(), lows: lows.GetSpan(), owners: owners.GetSpan()); }
 
-                var (nodes, frames, order, braids, depth, medians) = Hierarchy.BuildPacked(workspace: workspace, copies: copies, braid: BraidTriangles, count: total, highs: highs, leaf: LeafTriangles, lows: lows, name: $"mesh GI geometry ({count} triangles)", fork: fork);
+                var (nodes, frames, order, braids, depth, medians) = Hierarchy.BuildPacked(workspace: workspace, copies: copies, into: refill?.m_nodes, braid: BraidTriangles, count: total, highs: highs, leaf: LeafTriangles, lows: lows, name: $"mesh GI geometry ({count} triangles)", fork: fork);
 
                 using (order) {
-                    var triangles = copies.Buffer<int>(length: total);
+                    if (refill is not null && (nodes.Length != refill.NodeCount || total != refill.OrdinalCount ||
+                        !braids.GetSpan().SequenceEqual(refill.Braids) || !frames.GetSpan().SequenceEqual(refill.Frames))) {
+                        throw new InvalidOperationException("Reconstructed trace geometry disagrees with its device layout.");
+                    }
+                    var triangles = refill?.m_triangles ?? copies.RentList<int>();
+                    triangles.Resize(length: total, clear: false, preserve: false);
                     var into = triangles.GetSpan();
                     var ordered = order.GetSpan();
                     var from = owners.GetSpan();
 
                     for (var index = 0; (index < total); index++) { into[index] = from[ordered[index]]; }
 
-                    var geometry = new Geometry(storage, copies) { Count = count, Level = level, FirstTriangle = first, Error = error, Mesh = mesh, Depth = depth, MedianSplits = medians };
+                    if (refill is not null) { return refill; }
+                    var geometry = new Geometry(storage, copies) { NodeCount = nodes.Length, OrdinalCount = total, Count = count, Level = level, FirstTriangle = first, Error = error, Mesh = mesh, Depth = depth, MedianSplits = medians };
 
-                    (geometry.m_braids, geometry.m_frames, geometry.m_nodes, geometry.m_triangles) = (braids.Memory, frames.Memory, nodes.Memory, triangles.Memory);
+                    (geometry.m_braids, geometry.m_frames, geometry.m_nodes, geometry.m_triangles) = (braids.Memory, frames.Memory, nodes, triangles);
 
                     return geometry;
                 }
@@ -1257,9 +1310,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             Build(braid: braid, count: count, highs: highs, leaf: leaf, lows: lows, name: name, workspace: workspace, fork: fork, take: hierarchy => hierarchy.CopyNodes(into: nodes));
         // As Build, with each braid's subtree packed in that braid's frame straight from the build's chunks, and the braids'
         // root nodes in the order of their first leaf positions: the nodes, frames and braids are buffers of `copies`.
-        public static (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Order, OwnedBuffer<int> Braids, int Depth, int MedianSplits) BuildPacked(IAllocationObserver workspace, RentedScope copies, OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name, ForkTarget fork) {
+        public static (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Order, OwnedBuffer<int> Braids, int Depth, int MedianSplits) BuildPacked(IAllocationObserver workspace, RentedScope copies, OwnedBuffer<PackedNode>? into, OwnedBuffer<Vector3> lows, OwnedBuffer<Vector3> highs, int count, int leaf, int braid, string name, ForkTarget fork) {
             (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Braids) packed = default;
-            var (_, order, depth, medians) = Build(braid: braid, count: count, highs: highs, leaf: leaf, lows: lows, name: name, workspace: workspace, fork: fork, take: hierarchy => packed = hierarchy.Pack(copies: copies));
+            var (_, order, depth, medians) = Build(braid: braid, count: count, highs: highs, leaf: leaf, lows: lows, name: name, workspace: workspace, fork: fork, take: hierarchy => packed = hierarchy.Pack(copies: copies, into: into));
 
             return (packed.Nodes!, packed.Frames!, order, packed.Braids!, depth, medians);
         }
@@ -1284,8 +1337,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         }
         // Packs each braid's subtree in that braid's frame (its root's box); the nodes above the braids, which no walk
         // reads (the top level enters a geometry at its braids), are packed in the root's frame.
-        private (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Braids) Pack(RentedScope copies) {
-            var packedNodes = copies.Buffer<PackedNode>(length: m_nodeCount);
+        private (OwnedBuffer<PackedNode> Nodes, OwnedBuffer<BraidFrame> Frames, OwnedBuffer<int> Braids) Pack(RentedScope copies, OwnedBuffer<PackedNode>? into) {
+            var packedNodes = into ?? copies.RentList<PackedNode>();
+            packedNodes.Resize(length: m_nodeCount, clear: false, preserve: false);
             var packedFrames = copies.Buffer<BraidFrame>(length: m_braids.Count);
             var packedBraids = copies.Buffer<int>(length: m_braids.Count);
             var packed = packedNodes.GetSpan();

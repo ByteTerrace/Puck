@@ -14,13 +14,13 @@ public sealed partial class SdfMeshIrradianceScene {
     /// <param name="bakeHalfDiagonal">The nearest triangle's own contour precision.</param>
     /// <returns>Whether a finite, nondegenerate nearest triangle was found.</returns>
     public bool TryNearestSurface(Vector3 point, float radius, out Vector3 surface, out Vector3 normal, out float bakeHalfDiagonal) {
-        if (!TryNearestSurface(accept: null, instance: out var instance, point: point, radius: radius, surface: out surface, triangle: out _, leaf: out var leaf)) {
+        if (!TryNearestSurface(accept: null, instance: out var instance, point: point, radius: radius, surface: out surface, triangle: out var triangle)) {
             normal = default;
             bakeHalfDiagonal = 0;
             return false;
         }
         ref readonly var nearest = ref m_content.Instances[instance];
-        normal = nearest.NormalOf(leaf);
+        normal = nearest.NormalOf(triangle);
         bakeHalfDiagonal = nearest.BakeHalfDiagonal;
         return true;
     }
@@ -36,19 +36,16 @@ public sealed partial class SdfMeshIrradianceScene {
     /// <param name="instance">The draw holding it.</param>
     /// <param name="triangle">The draw mesh's triangle holding it.</param>
     /// <returns>Whether a finite, nondegenerate accepted triangle was found.</returns>
-    public bool TryNearestSurface(Vector3 point, float radius, Func<int, int, Vector3, bool>? accept, out Vector3 surface, out int instance, out int triangle) =>
-        TryNearestSurface(accept: accept, instance: out instance, leaf: out _, point: point, radius: radius, surface: out surface, triangle: out triangle);
-
-    private bool TryNearestSurface(Vector3 point, float radius, Func<int, int, Vector3, bool>? accept, out Vector3 surface, out int instance, out int triangle, out int leaf) {
+    public bool TryNearestSurface(Vector3 point, float radius, Func<int, int, Vector3, bool>? accept, out Vector3 surface, out int instance, out int triangle) {
         var content = m_content;
+        using var top = content.Read();
         var nearest = new NearestSurface { Squared = radius * radius, Instance = -1, Triangle = -1, Accept = accept, Skip = -1 };
-        if (content.NodeCount > 0 && float.IsFinite(nearest.Squared) && radius >= 0 && float.IsFinite(point.LengthSquared())) {
+        if (top.Available && content.NodeCount > 0 && float.IsFinite(nearest.Squared) && radius >= 0 && float.IsFinite(point.LengthSquared())) {
             NearestNode(new FloatNodes(nodes: content.Nodes), 0, -1, point, ref nearest);
         }
         surface = nearest.Point;
         instance = nearest.Instance;
-        leaf = nearest.Triangle;
-        triangle = (instance < 0) ? -1 : content.Instances[instance].Geometry.Triangles[leaf];
+        triangle = nearest.Triangle;
         return (instance >= 0);
     }
 
@@ -91,6 +88,8 @@ public sealed partial class SdfMeshIrradianceScene {
                 var entry = m_content.Entries[i];
                 if (entry.Instance == nearest.Skip) { continue; }
                 var held = m_content.Instances[entry.Instance].Geometry;
+                using var rows = held.Read();
+                if (!rows.Available) { continue; }
                 NearestNode(new PackedNodes(frame: held.Frames[entry.Braid], nodes: held.Nodes), entry.Node, entry.Instance, point, ref nearest);
             }
             return;
@@ -124,7 +123,7 @@ public sealed partial class SdfMeshIrradianceScene {
             nearest.Squared = squared;
             nearest.Point = closest;
             nearest.Instance = instanceIndex;
-            nearest.Triangle = i;
+            nearest.Triangle = geometry.Triangles[i];
         }
     }
 

@@ -532,6 +532,9 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                         m_pending = null;
                     }
                     if (m_run == export.Changed.Count) {
+                        // Every byte the device still needs is now owned by a chunk. The arena
+                        // retains placement descriptors, not a second copy of the traversal tables.
+                        Scene.ReleaseHierarchy();
                         Volatile.Write(ref m_root, new Chunk(upload: this, word: export.Prefix, root: [export.Root, export.Instances]));
                         m_chunks.Writer.Complete();
                         _ = m_work.TrySetResult();
@@ -544,7 +547,10 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                     var chunk = new Chunk(upload: this, word: word + m_offset, words: OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: take));
 
                     try {
-                        export.Read(word + m_offset, chunk.Written);
+                        if (!export.TryRead(word + m_offset, chunk.Written)) {
+                            chunk.Dispose();
+                            return JobStep.Continue;
+                        }
                     } catch {
                         chunk.Dispose();
                         throw;

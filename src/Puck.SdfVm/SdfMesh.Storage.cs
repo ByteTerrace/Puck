@@ -456,6 +456,7 @@ public sealed partial record SdfMesh {
         m_payload = payload;
         m_restorable = source.m_restorable;
         GeometrySource = (source.GeometrySource ?? source);
+        if (m_restorable is not null) { KeepPalette(); }
     }
 
     /// <summary>Gets the mesh whose positions, normals, indices and members this mesh shares, for a mesh renumbered for
@@ -524,6 +525,11 @@ public sealed partial record SdfMesh {
             if (m_phase == 2) { return true; }
             try {
                 if (m_phase == 0) {
+                    if (!m_held) {
+                        m_source.m_restorable?.NeedResident();
+                        m_held = true;
+                    }
+                    if (!m_source.Resident && !m_source.Lost && budget.Bounded) { return false; }
                     Begin();
                     if (!m_readable) {
                         End();
@@ -585,9 +591,7 @@ public sealed partial record SdfMesh {
 
         // The first step: the source's planes held resident for the copy, and every block allocated in the one-shot's order.
         private void Begin() {
-            m_source.m_restorable?.NeedResident();
-            m_held = true;
-            m_readable = !m_source.Lost;
+            m_readable = m_source.Resident;
             if (!m_readable) { return; }
 
             var payload = new Payload(owner: m_account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Elastic, name: "mesh-materials"));

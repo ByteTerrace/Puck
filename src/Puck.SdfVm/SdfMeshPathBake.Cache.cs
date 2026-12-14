@@ -460,14 +460,16 @@ public sealed partial class SdfMeshPathBake {
         EnqueueStage(group, urgent: true, admission: new JobAdmission(group.Memory, peak), dropped: () => mesh.Release(), work: () => {
             var written = false;
             var lost = false;
+            var deferred = false;
 
             try {
                 if (!group.Retired && StageCodeCurrent(group)) {
                     // The library claim keeps the payload alive but its planes may have gone
                     // idle since the take. Restore and pin them before opening a new entry.
                     using var held = mesh.Hold();
-                    lost = !held.Readable;
-                    if (!lost) {
+                    lost = mesh.Lost;
+                    deferred = !held.Readable && !lost;
+                    if (held.Readable) {
                         var key = group.Dynamic ? SdfMeshLibrary.FormGeometry(group.Form) : group.Sealed;
                         written = disk.Write(group.Identity, key, mesh, materials, workspace: group.Memory);
                     }
@@ -483,6 +485,7 @@ public sealed partial class SdfMeshPathBake {
                     if (GroupList.Holds(group)) {
                         // A failed restore invalidated the library take. Start as a miss, just
                         // as if it had failed before StartReplacement took the mesh.
+                        if (deferred) { WriteFill(group, disk, mesh.Acquire(), materials); return; }
                         if (lost) { CountStarted(Start(group)); return; }
                         if (!group.Fill) { CompleteDraw(group, SdfProductOutcome.Ready, mesh.Acquire(), numbering: new SdfMeshNumbering(materials, Closed: false)); }
                         else { CompleteDraw(group, written ? SdfProductOutcome.Ready : SdfProductOutcome.Failed, reason: written ? null : "store write failed"); }

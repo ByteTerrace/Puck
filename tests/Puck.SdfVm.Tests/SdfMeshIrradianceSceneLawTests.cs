@@ -13,6 +13,33 @@ namespace Puck.SdfVm.Tests;
 /// </summary>
 public sealed class SdfMeshIrradianceSceneLawTests {
     [Fact]
+    public void ADeviceUploadCanReleaseEveryHierarchyAndAnotherDeviceRebuildsOnlyWhatItReads() {
+        var draws = Draws(Sheet(8, 3), Cube());
+        var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
+        _ = SdfMeshRegion.Plan(draws, placements);
+        using var first = SdfMeshIrradianceScene.Build(draws);
+        using var second = SdfMeshIrradianceScene.Build(draws, previous: first);
+        var before = first.ExportGpu(placements);
+        var hierarchy = first.HierarchyBytes;
+        var descriptors = first.DescriptorBytes;
+
+        Assert.True(hierarchy > 0 && descriptors > 0);
+        first.ReleaseHierarchy();
+        Assert.Equal(0L, first.HierarchyBytes);
+        Assert.Equal(descriptors, first.DescriptorBytes);
+        Assert.Equal(0, second.GeometriesBuilt);
+        Assert.Equal(before, second.ExportGpu(placements));
+        second.ReleaseHierarchy();
+        Assert.Equal(0L, second.HierarchyBytes);
+        AnswersAsTheSearch(first, draws);
+        Assert.Equal(before, first.ExportGpu(placements));
+        Assert.Equal(hierarchy, first.HierarchyBytes);
+        SdfMesh.ReleaseIdle(all: true);
+        Assert.Equal(0L, first.HierarchyBytes);
+        Assert.Equal(0L, second.HierarchyBytes);
+    }
+
+    [Fact]
     public void DegenerateBoundsReachTheDepthLimitWithoutLosingNearestOrAnyHits() {
         // Zero-area point triangles span almost the entire FP32 exponent range. Every SAH cost ties at zero,
         // so the first bin peels one seven-triangle group at a time until only balanced splits can fit.

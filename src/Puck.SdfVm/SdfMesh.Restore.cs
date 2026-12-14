@@ -50,6 +50,13 @@ public sealed partial record SdfMesh {
         return Interlocked.CompareExchange(ref levels[level], palette, null) ?? palette;
     }
 
+    // Shading reads the palette on the frame thread, possibly long after a landing.
+    // Compute it while publication still owns the planes. A later read needs no restore.
+    private void KeepPalette() {
+        if (!HasTriangleMaterials) { return; }
+        for (var level = 0; level <= Levels.Count; level++) { _ = MaterialOffsets(level: level); }
+    }
+
     private Restorable? m_restorable;
 
     // A mesh prints its counts: its joined indices may be absent and its planes let go.
@@ -73,9 +80,8 @@ public sealed partial record SdfMesh {
     internal void Need() => m_restorable?.Need();
     /// <summary>Releases a need <see cref="Need"/> took; the last one lets the planes go.</summary>
     internal void Unneed() => m_restorable?.Unneed();
-    /// <summary>Holds a need and returns once the mesh's planes are resident or lost, running a restore that has not
-    /// started on the caller's thread (a read and decode of the mesh's store entry): the one way to read the mesh's
-    /// positions, indices, normals and triangle materials.</summary>
+    /// <summary>Holds a need on the mesh's planes. A host pump only requests missing planes. Other callers can
+    /// help a restore, but leave a deferred read to pool admission. Check <see cref="Held.Readable"/> before use.</summary>
     /// <returns>The hold, which releases its need when disposed.</returns>
     public Held Hold() {
         m_restorable?.NeedResident();
@@ -84,16 +90,15 @@ public sealed partial record SdfMesh {
 
     /// <summary>A need on a mesh's planes, released when disposed: the one door to the mesh's positions, indices, normals
     /// and triangle materials and its levels' (<see cref="SdfMeshRegion.WriteMesh"/>). Only <see cref="Hold"/> creates
-    /// one, which waits until the planes are resident. A memory view taken from a hold is read only while the hold
-    /// stands.</summary>
+    /// one. Read a memory view only while its hold stands.</summary>
     public readonly ref struct Held {
-        internal Held(SdfMesh mesh) => Mesh = mesh;
+        internal Held(SdfMesh mesh) => (Mesh, Readable) = (mesh, mesh.Resident);
 
         /// <summary>Gets the held mesh.</summary>
         public SdfMesh Mesh { get; }
-        /// <summary>Gets whether the mesh's planes are readable: false only for a mesh whose store could not restore
-        /// them, whose planes then read as nothing.</summary>
-        public bool Readable => !Mesh.Lost;
+        /// <summary>Gets whether the planes were resident when this hold began. A pending or lost mesh reads empty
+        /// for the whole hold, even if an asynchronous restore finishes meanwhile.</summary>
+        public bool Readable { get; }
 
         /// <summary>Gets the object-space vertex positions.</summary>
         public ReadOnlyMemory<Vector3> Positions => (Readable ? Mesh.m_positions : default);
@@ -124,7 +129,7 @@ public sealed partial record SdfMesh {
     /// restores the store could not answer.</summary>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public static string DescribeRestores() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"mesh-releases={Interlocked.Read(location: ref Releases)} mesh-released-bytes={Interlocked.Read(location: ref ReleasedBytes)}B mesh-restores={Interlocked.Read(location: ref Restores)} mesh-restored-bytes={Interlocked.Read(location: ref RestoredBytes)}B mesh-restore-misses={Interlocked.Read(location: ref RestoreMisses)} mesh-released-now={Interlocked.Read(location: ref ReleasedNow)}B");
+        handler: $"mesh-releases={Interlocked.Read(location: ref Releases)} mesh-released-bytes={Interlocked.Read(location: ref ReleasedBytes)}B mesh-restores={Interlocked.Read(location: ref Restores)} mesh-restored-bytes={Interlocked.Read(location: ref RestoredBytes)}B mesh-restore-deferrals={Interlocked.Read(location: ref RestoreDeferrals)} mesh-frame-restore-requests={Interlocked.Read(location: ref FrameRequests)} mesh-frame-restore-waits={Interlocked.Read(location: ref FrameWaits)} mesh-restore-misses={Interlocked.Read(location: ref RestoreMisses)} mesh-released-now={Interlocked.Read(location: ref ReleasedNow)}B");
 
     /// <summary>The seconds a published mesh's planes stand resident with no need before they go
     /// (<see cref="ReleaseIdle"/>): long enough for the reads that follow a landing to find them resident.</summary>
@@ -147,6 +152,7 @@ public sealed partial record SdfMesh {
     public static void ReleaseIdle(bool all = false) {
         var cutoff = (all ? long.MaxValue : (System.Diagnostics.Stopwatch.GetTimestamp() - ((long)(IdleSeconds * System.Diagnostics.Stopwatch.Frequency))));
 
+        SdfMeshIrradianceScene.TraceRows.ReleaseIdle(cutoff);
         while (true) {
             Restorable next;
 
@@ -166,6 +172,9 @@ public sealed partial record SdfMesh {
     private static long Restores;
     private static long RestoredBytes;
     private static long RestoreMisses;
+    private static long RestoreDeferrals;
+    private static long FrameRequests;
+    private static long FrameWaits;
     private static long ReleasedNow;
 
     // The parts one NativeCopy of a store-published mesh may let go, shared by its chunks and every renumbered variant,
@@ -196,6 +205,8 @@ public sealed partial record SdfMesh {
         // Whether a job's attempt or a NeedResident caller has claimed the restore, the attempt while a job's holds it, and
         // the event the others wait on: set as the restore ends, and as an attempt's turn comes free or its bytes come in.
         private bool m_running;
+        // A refused caller must not steal the read again before pool admission.
+        private bool m_deferred;
         private Attempt? m_attempt;
         private ManualResetEventSlim? m_done;
 
@@ -220,8 +231,12 @@ public sealed partial record SdfMesh {
         public static SdfMesh Attach(Restorable? restorable, SdfMesh mesh) {
             var kept = (((restorable is not null) && (restorable.m_bytes > 0)) ? restorable : null);
 
+            if (kept is not null) { mesh.KeepPalette(); }
             mesh.m_restorable = kept;
-            foreach (var chunk in mesh.Chunks) { chunk.m_restorable = kept; }
+            foreach (var chunk in mesh.Chunks) {
+                if (kept is not null) { chunk.KeepPalette(); }
+                chunk.m_restorable = kept;
+            }
             return mesh;
         }
         // Forgets a payload's blocks as its last claim goes, before it disposes them.
@@ -242,6 +257,9 @@ public sealed partial record SdfMesh {
                 if (m_state != State.Released) { return; }
                 m_state = State.Restoring;
             }
+            Enqueue();
+        }
+        private void Enqueue() {
             if (RestoreQueue.Of(library: library) is { } queue) {
                 queue.Enqueue(restorable: this);
             } else {
@@ -286,6 +304,11 @@ public sealed partial record SdfMesh {
         // caller) holds its turn, each of which ends without the pool.
         public void NeedResident() {
             Need();
+            if (m_state != State.Restoring) { return; }
+            if (HostWaits.PumpAllowance is not null) {
+                _ = Interlocked.Increment(location: ref FrameRequests);
+                return;
+            }
             while (true) {
                 ManualResetEventSlim? waits = null;
                 Attempt? helps = null;
@@ -293,7 +316,7 @@ public sealed partial record SdfMesh {
                 var runs = false;
 
                 lock (m_gate) {
-                    if (m_state != State.Restoring) { return; }
+                    if ((m_state != State.Restoring) || m_deferred) { return; }
                     if (!m_running) {
                         m_running = true;
                         runs = true;
@@ -317,6 +340,7 @@ public sealed partial record SdfMesh {
                     return;
                 }
                 // The fetch or the turn another holds ends without the pool: the caller settles for it through the door.
+                if (HostWaits.PumpAllowance is not null) { _ = Interlocked.Increment(location: ref FrameWaits); }
                 HostWaits.Settle(reason: in RestoreTurnReason, signal: waits!, source: "Puck.SdfVm");
             }
         }
@@ -348,8 +372,8 @@ public sealed partial record SdfMesh {
         // payload keeps its blocks from being disposed. The decode skips every plane the storage did not let go (the members,
         // vertex members and influences) and checks the entry's counts against the blocks' before it writes any (Refill).
         // The store answers what it answered at publication (the published mesh and its entry both hold what its vertex grid
-        // decodes, SdfMeshVertexGrid), so the words a region writes again are the words it wrote first. Any failure, an
-        // allocation's included, ends the storage Lost, which bakes its groups again; nothing escapes to a worker.
+        // decodes, SdfMeshVertexGrid), so the words a region writes again are the words it wrote first. Workspace pressure
+        // returns the read to admission. Only a terminal failure loses the geometry.
         //
         // A NeedResident caller that finds the restore unclaimed runs it on its own thread (RunClaimed), reading and
         // decoding the entry as TryReadInto does. Otherwise a job of the restores' owner on the library's job pool claims it
@@ -407,9 +431,12 @@ public sealed partial record SdfMesh {
                 );
             }
         }
-        // Publishes a restore's end: Resident once the blocks are refilled, Lost otherwise, which loses the geometry; and
-        // gives back the payload claims. An attempt's ends with it.
+        // A sound entry that lacked workspace is still the backing for every claim. Release the failed
+        // attempt's scratch and let the queue admit a fresh read. One queued attempt covers all needs.
         private void Publish(Attempt? attempt, List<Payload> claimed, bool filled, string? failure) {
+            var deferred = !filled && (failure?.EndsWith(SdfMeshStore.WorkspaceRefusal, StringComparison.Ordinal) == true);
+            var retry = false;
+
             lock (m_gate) {
                 if (attempt is not null) {
                     attempt.Step = AttemptStep.Ended;
@@ -418,19 +445,25 @@ public sealed partial record SdfMesh {
                     m_attempt = null;
                 }
                 m_running = false;
+                retry = deferred && (m_needs != 0) && (m_bytes > 0);
+                m_deferred = retry;
                 if (filled) {
                     m_state = State.Resident;
                     _ = Interlocked.Increment(location: ref Restores);
                     _ = Interlocked.Add(location1: ref RestoredBytes, value: m_bytes);
                     _ = Interlocked.Add(location1: ref ReleasedNow, value: -m_bytes);
                     if ((m_needs == 0) && (m_bytes > 0)) { IdleUnderGate(); }
+                } else if (deferred) {
+                    m_state = retry ? State.Restoring : State.Released;
+                    _ = Interlocked.Increment(location: ref RestoreDeferrals);
                 } else {
                     m_state = State.Lost;
                 }
                 m_done?.Set();
             }
             foreach (var owner in claimed) { owner.Release(cached: false); }
-            if (!filled) { Missed(failure: (failure ?? "unknown")); }
+            if (retry) { Enqueue(); }
+            if (!filled && !deferred) { Missed(failure: (failure ?? "unknown")); }
         }
         // Counts a restore that ended lost and loses its geometry, whose groups bake again.
         private void Missed(string failure) {
