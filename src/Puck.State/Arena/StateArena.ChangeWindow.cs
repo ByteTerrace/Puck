@@ -7,7 +7,7 @@ public sealed partial class StateArena {
     private long m_windowEpoch;
     private bool m_windowOpen;
     private long[] m_windowOpaqueStamp = [];
-    private readonly ArenaNumberColumn<long>?[] m_windowStamp = new ArenaNumberColumn<long>?[ArenaColumns.All.Length];
+    private readonly HashSet<ulong> m_windowSeen = [];
 
     /// <summary>Gets a value indicating whether a change window is open.</summary>
     public bool ChangeWindowOpen => m_windowOpen;
@@ -30,6 +30,7 @@ public sealed partial class StateArena {
         m_windowEpoch++;
         m_windowEntries.Clear();
         m_windowOpaqueRows.Clear();
+        m_windowSeen.Clear();
         m_windowOpen = true;
     }
     /// <summary>Closes the open change window and reports whether any row of <paramref name="rows"/> holds, at a
@@ -56,6 +57,7 @@ public sealed partial class StateArena {
             // A closed window holds no entries, so no change of room re-addresses or prices what it no longer reads.
             m_windowEntries.Clear();
             m_windowOpaqueRows.Clear();
+            m_windowSeen.Clear();
         }
     }
     private bool WindowDiffers(CellSet rows) {
@@ -90,14 +92,10 @@ public sealed partial class StateArena {
                 continue;
             }
 
-            var stamps = (m_windowStamp[(int)entry.Column] ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: m_layout, column: entry.Column));
-            var slot = entry.Index;
-
-            if (stamps[slot] == m_windowEpoch) {
+            if (!m_windowSeen.Add(item: TouchKey(column: entry.Column, index: entry.Index))) {
                 continue;
             }
 
-            stamps[slot] = m_windowEpoch;
             m_windowEntries.Add(item: entry);
         }
     }

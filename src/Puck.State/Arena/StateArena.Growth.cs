@@ -424,6 +424,10 @@ public sealed partial class StateArena {
                 m_windowEntries.RemoveAt(index: index);
             }
         }
+        m_windowSeen.Clear();
+        foreach (var entry in m_windowEntries) {
+            _ = m_windowSeen.Add(item: TouchKey(column: entry.Column, index: entry.Index));
+        }
     }
     private void ChangeRowBuffers(int row) {
         m_clockSet.ChangeRow(row: row);
@@ -442,10 +446,6 @@ public sealed partial class StateArena {
         m_observations?.ChangeRow(row: row);
         m_drawCursors?.ChangeRow(row: row);
         m_phaseSequences?.ChangeRow(row: row);
-        m_memberKeysBefore?.ChangeRow(row: row);
-        foreach (var buffer in m_changeStamp) { buffer?.ChangeRow(row: row); }
-        foreach (var buffer in m_changeDiffers) { buffer?.ChangeRow(row: row); }
-        foreach (var buffer in m_windowStamp) { buffer?.ChangeRow(row: row); }
     }
 
     // Replaces the layout whole (a checkpoint restore, through CommitReservation): every row is placed afresh, gaps
@@ -511,18 +511,6 @@ public sealed partial class StateArena {
         m_observations?.ChangeLayout(next: next);
         m_drawCursors?.ChangeLayout(next: next);
         m_phaseSequences?.ChangeLayout(next: next);
-        foreach (var column in m_changeStamp) { m_storage.Free(held: column); }
-        Array.Clear(array: m_changeStamp);
-        foreach (var column in m_changeDiffers) { m_storage.Free(held: column); }
-        Array.Clear(array: m_changeDiffers);
-        m_storage.Free(held: m_memberKeysBefore);
-        m_memberKeysBefore = null;
-        foreach (var column in m_windowStamp) { m_storage.Free(held: column); }
-        Array.Clear(array: m_windowStamp);
-        foreach (var entry in m_windowEntries) {
-            var stamps = m_windowStamp[(int)entry.Column] ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: next, column: entry.Column);
-            stamps[entry.Index] = m_windowEpoch;
-        }
         Array.Clear(array: m_positions);
         for (var row = 0; row < next.RowCount; row++) { Reindex(rowOrdinal: row, layout: next[row]); }
         if (m_catalog.Pools.Count != 0) { m_poolAddresses = BuildPoolAddresses(catalog: m_catalog, layout: next, occupancy: m_poolOccupancy); }

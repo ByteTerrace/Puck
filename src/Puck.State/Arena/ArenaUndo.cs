@@ -489,7 +489,7 @@ public sealed partial class StateArena {
         for (var index = mark; (index < m_journal.Length); index++) {
             var entry = m_journal[index];
 
-            RetainWrite(entry, ((entry.Column == ArenaColumn.Vector) ? m_journal.Components(entry: entry) : default), differs: m_changeDiffers[((int)entry.Column)]![entry.Index]);
+            RetainWrite(entry, ((entry.Column == ArenaColumn.Vector) ? m_journal.Components(entry: entry) : default), differs: TouchedDiffers(column: entry.Column, index: entry.Index));
         }
     }
 

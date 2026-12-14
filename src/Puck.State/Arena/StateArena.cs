@@ -94,15 +94,8 @@ public sealed partial class StateArena : IDisposable {
     private long m_visibilityBytes;
     private ArenaColumnBuffer<string?>? m_texts;
 
-    private ArenaNumberColumn<bool>?[] m_changeDiffers = new ArenaNumberColumn<bool>?[ArenaColumns.All.Length];
-    // What each MemberKey position held when the closing scope opened, for the move that names the key that left
-    // (MembershipMove); written by SettleVersions' walk, read only for positions it just wrote.
-    private ArenaNumberColumn<long>? m_memberKeysBefore;
-
     private long m_changeEpoch;
     private readonly bool m_constructing;
-
-    private ArenaNumberColumn<long>?[] m_changeStamp = new ArenaNumberColumn<long>?[ArenaColumns.All.Length];
 
     private long[] m_rowChangeStamp;
     private int[] m_reindexRow;
@@ -116,6 +109,11 @@ public sealed partial class StateArena : IDisposable {
 
     private int[] m_touchedIndex = new int[64];
     private int[] m_touchedSlot = new int[64];
+    private bool[] m_touchedDiffers = new bool[64];
+    // What each MemberKey position held when the closing scope opened, for the move that names the key that left
+    // (MembershipMove); written by SettleVersions' walk, read only for positions it just wrote.
+    private long[] m_touchedMemberKeyBefore = new long[64];
+    private readonly Dictionary<ulong, int> m_touchedPositions = [];
 
     /// <summary>Initializes an arena over one compiled catalog, seeded with the section's authored values.</summary>
     /// <param name="catalog">The compiled catalog the arena stores.</param>
@@ -637,9 +635,13 @@ public sealed partial class StateArena : IDisposable {
         m_admitted = null;
         try {
             if (m_journal.Scopes == 1) {
-                SettleVersions(mark: mark);
-                RetainCommittedEntries(mark: mark);
-                WindowCommitted(mark: mark);
+                try {
+                    SettleVersions(mark: mark);
+                    RetainCommittedEntries(mark: mark);
+                    WindowCommitted(mark: mark);
+                } finally {
+                    ClearTouched();
+                }
             }
 
             m_journal.CommitScope(mark: mark);
@@ -771,6 +773,36 @@ public sealed partial class StateArena : IDisposable {
         m_journal.RewindScope(mark: mark);
     }
 
+    private static ulong TouchKey(ArenaColumn column, int index) => ((((ulong)(byte)column) << 32) | ((uint)index));
+
+    private int FindTouched(ArenaColumn column, int index, bool useMap) {
+        if (useMap) {
+            return (m_touchedPositions.TryGetValue(key: TouchKey(column: column, index: index), value: out var pos) ? pos : -1);
+        }
+
+        var col = ((byte)column);
+
+        for (var i = 0; (i < m_touchedCount); i++) {
+            if ((m_touchedColumn[i] == col) && (m_touchedIndex[i] == index)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    internal bool TouchedDiffers(ArenaColumn column, int index) {
+        var pos = FindTouched(column: column, index: index, useMap: (m_touchedPositions.Count > 0));
+
+        return ((pos >= 0) && m_touchedDiffers[pos]);
+    }
+
+    internal void ClearTouched() {
+        m_touchedCount = 0;
+        if (m_touchedPositions.Count > 0) {
+            m_touchedPositions.Clear();
+        }
+    }
+
     private void AddTouched(int slot, ArenaColumn column, int index) {
         if (m_touchedCount == m_touchedSlot.Length) {
             var size = (m_touchedSlot.Length * 2);
@@ -785,6 +817,14 @@ public sealed partial class StateArena : IDisposable {
             );
             Array.Resize(
                 array: ref m_touchedSlot,
+                newSize: size
+            );
+            Array.Resize(
+                array: ref m_touchedDiffers,
+                newSize: size
+            );
+            Array.Resize(
+                array: ref m_touchedMemberKeyBefore,
                 newSize: size
             );
         }
@@ -1012,27 +1052,33 @@ public sealed partial class StateArena : IDisposable {
         var epoch = ++m_changeEpoch;
 
         m_touchedCount = 0;
+        if (m_touchedPositions.Count > 0) {
+            m_touchedPositions.Clear();
+        }
+
+        var useMap = ((m_journal.Length - mark) > 16);
 
         for (var index = (m_journal.Length - 1); (index >= mark); index--) {
             var entry = m_journal[index];
-            var stamps = (m_changeStamp[((int)entry.Column)] ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: m_layout, column: entry.Column));
-            var differs = (m_changeDiffers[((int)entry.Column)] ??= ArenaNumberColumn<bool>.Of(storage: m_storage, layout: m_layout, column: entry.Column));
             var slot = entry.Index;
+            var pos = FindTouched(column: entry.Column, index: slot, useMap: useMap);
 
-            if (stamps[slot] != epoch) {
-                stamps[slot] = epoch;
-
+            if (pos < 0) {
+                pos = m_touchedCount;
                 AddTouched(
                     column: entry.Column,
-                    index: entry.Index,
+                    index: slot,
                     slot: slot
                 );
+                if (useMap) {
+                    m_touchedPositions[TouchKey(column: entry.Column, index: slot)] = pos;
+                }
             }
 
-            differs[slot] = Differs(entry: entry);
+            m_touchedDiffers[pos] = Differs(entry: entry);
             if (entry.Column == ArenaColumn.MemberKey) {
                 // The last entry seen is the scope's first write, whose recorded key the slot held when it opened.
-                (m_memberKeysBefore ??= ArenaNumberColumn<long>.Of(storage: m_storage, layout: m_layout, column: ArenaColumn.MemberKey))[slot] = entry.Number;
+                m_touchedMemberKeyBefore[pos] = entry.Number;
             }
         }
 
@@ -1040,7 +1086,7 @@ public sealed partial class StateArena : IDisposable {
         // door the versions move through knows which rows changed in their numbers alone (SettleContent).
         EnsureContentRoom();
         for (var index = 0; (index < m_touchedCount); index++) {
-            if (m_changeDiffers[m_touchedColumn[index]]![m_touchedIndex[index]]) {
+            if (m_touchedDiffers[index]) {
                 MarkContentOpaque(
                     column: ((ArenaColumn)m_touchedColumn[index]),
                     index: m_touchedIndex[index]
@@ -1050,20 +1096,18 @@ public sealed partial class StateArena : IDisposable {
         m_valueSettleEpoch = epoch;
         try {
             for (var index = 0; (index < m_touchedCount); index++) {
-                if (m_changeDiffers[m_touchedColumn[index]]![m_touchedIndex[index]]) {
+                if (m_touchedDiffers[index]) {
                     var column = ((ArenaColumn)m_touchedColumn[index]);
 
                     MarkVersion(
                         column: column,
                         index: m_touchedIndex[index],
-                        previousMemberKey: ((column == ArenaColumn.MemberKey) ? m_memberKeysBefore![m_touchedIndex[index]] : -1L)
+                        previousMemberKey: ((column == ArenaColumn.MemberKey) ? m_touchedMemberKeyBefore[index] : -1L)
                     );
                 }
             }
         } finally {
             m_valueSettleEpoch = -1L;
         }
-
-        m_touchedCount = 0;
     }
 }
