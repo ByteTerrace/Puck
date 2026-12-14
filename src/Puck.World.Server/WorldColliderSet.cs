@@ -113,12 +113,14 @@ public sealed partial class WorldColliderSet : IContactField {
     private readonly bool[] m_attachedRowMoved;
 
     // m_attachedSet less the live rows the sweep in progress leaves out (Excludes), with the holdable subset and its
-    // grip overrides, rebuilt from the latest refresh whenever what is left out changes (RefreshExcluded).
+    // grip overrides, populated lazily only when a fallback path (scatter or TryNearestSurfaceAlongDirection) asks for them.
     private readonly FixedStaticColliderSet m_excludedSet = new();
     private readonly FixedStaticColliderSet m_excludedHoldableSet = new();
     private readonly List<bool> m_excludedGripOverrides = [];
+    private bool m_excludedDirty;
+    private bool m_excludedHoldableDirty;
 
-    // Whether a row is kept by the sweep in progress, the filter RefreshExcluded copies the sets through.
+    // Whether a row is kept by the sweep in progress, the filter EnsureExcluded copies the sets through.
     private readonly Func<int, bool> m_keepsRow;
 
     private int m_rideExcludedRow = -1;
@@ -127,7 +129,13 @@ public sealed partial class WorldColliderSet : IContactField {
     private ulong m_heldPasses;
     private bool m_excluding;
 
-    private FixedStaticColliderSet QueryAttachedSet => (m_excluding ? m_excludedSet : m_attachedSet);
+    private FixedStaticColliderSet QueryAttachedSet {
+        get {
+            if (!m_excluding) { return m_attachedSet; }
+            EnsureExcluded();
+            return m_excludedSet;
+        }
+    }
 
     // The pass registers the live rows name (WorldSolid.Passes), one bit each in first-named order: each register's slot
     // in the register file, and each live row's mask of the registers that let a body through it.
@@ -171,14 +179,33 @@ public sealed partial class WorldColliderSet : IContactField {
     private void RefreshExcluded() {
         m_dynamicVersion++;
         m_excluding = ((m_rideExcludedRow >= 0) || (m_heldPasses != 0UL) || (m_passedSidesName != 0UL));
-        if (!m_excluding) { return; }
+        m_excludedDirty = m_excluding;
+        m_excludedHoldableDirty = m_excluding;
+    }
+
+    private void EnsureExcluded() {
+        if (!m_excludedDirty) { return; }
+        m_excludedSet.RefreshFrom(keeps: m_keepsRow, source: m_attachedSet);
+        m_excludedDirty = false;
+    }
+
+    private void EnsureExcludedHoldable() {
+        if (!m_excludedHoldableDirty) { return; }
         m_excludedGripOverrides.Clear();
+        m_excludedGripOverrides.EnsureCapacity(capacity: m_movingGripOverrides.Count);
         for (var index = 0; (index < m_movingHoldableRows.Count); index++) {
             if (!Excludes(row: m_movingHoldableRows[index])) { m_excludedGripOverrides.Add(item: m_movingGripOverrides[index]); }
         }
-        // Copies of the published sets less the rows left out, their bounds carried rather than computed again.
-        m_excludedSet.RefreshFrom(keeps: m_keepsRow, source: m_attachedSet);
         m_excludedHoldableSet.RefreshFrom(keeps: m_keepsRow, source: m_movingHoldableSet);
+        m_excludedHoldableDirty = false;
+    }
+
+    private readonly struct ActiveRowFilter(WorldColliderSet owner) : IColliderGroupFilter {
+        public bool Keeps(int key) => !owner.Excludes(row: key);
+    }
+
+    private readonly struct FilteredOpeningFilter(FixedQ4816 girth, FixedQ4816[] openings, WorldColliderSet owner) : IColliderGroupFilter {
+        public bool Keeps(int key) => (!owner.Excludes(row: key) && ((((uint)key) >= ((uint)openings.Length)) || (openings[key] <= girth)));
     }
 
     // During a ride only the support being displaced is omitted: its new pose may already enclose the start.
@@ -497,21 +524,139 @@ public sealed partial class WorldColliderSet : IContactField {
         }
     }
 
-    private static bool SameStaticGeometry(WorldDefinition left, WorldDefinition right) => (
-        ReferenceEquals(objA: left.CreationsRaw, objB: right.CreationsRaw) &&
-        ReferenceEquals(objA: left.ScreensRaw, objB: right.ScreensRaw) &&
-        Equals(objA: left.Collision, objB: right.Collision) &&
-        ((left.Generation?.WorldSeed ?? 0UL) == (right.Generation?.WorldSeed ?? 0UL)) &&
-        (ReferenceEquals(objA: left.PlacementsRaw, objB: right.PlacementsRaw) ||
-         SamePlacementReferences(left: left.Placements, right: right.Placements))
-    );
+    private static bool SameStaticGeometry(WorldDefinition left, WorldDefinition right) {
+        if (!Equals(objA: left.Collision, objB: right.Collision) ||
+            ((left.Generation?.WorldSeed ?? 0UL) != (right.Generation?.WorldSeed ?? 0UL)) ||
+            !SameStaticScreens(left: left.Screens, right: right.Screens, leftRaw: left.ScreensRaw, rightRaw: right.ScreensRaw)) {
+            return false;
+        }
+        if (ReferenceEquals(objA: left.PlacementsRaw, objB: right.PlacementsRaw) &&
+            ReferenceEquals(objA: left.CreationsRaw, objB: right.CreationsRaw)) {
+            return true;
+        }
 
-    private static bool SamePlacementReferences(IReadOnlyList<WorldPlacement> left, IReadOnlyList<WorldPlacement> right) {
+        var leftPlacements = left.Placements;
+        var rightPlacements = right.Placements;
+
+        if (leftPlacements.Count != rightPlacements.Count) {
+            return false;
+        }
+
+        var sameCreations = ReferenceEquals(objA: left.CreationsRaw, objB: right.CreationsRaw);
+
+        try {
+            for (var index = 0; (index < leftPlacements.Count); index++) {
+                var lp = leftPlacements[index];
+                var rp = rightPlacements[index];
+
+                if (!ReferenceEquals(objA: lp, objB: rp)) {
+                    if (!WorldStateDocumentValues.SameBindingSource(left: lp, right: rp) ||
+                        !Equals(objA: lp.Holding, objB: rp.Holding) ||
+                        !string.Equals(a: lp.Id, b: rp.Id, comparisonType: StringComparison.Ordinal) ||
+                        !string.Equals(a: lp.PrototypeId, b: rp.PrototypeId, comparisonType: StringComparison.Ordinal) ||
+                        !string.Equals(a: lp.Parent, b: rp.Parent, comparisonType: StringComparison.Ordinal) ||
+                        !Equals(objA: lp.Solid, objB: rp.Solid) ||
+                        !Equals(objA: lp.Grip, objB: rp.Grip) ||
+                        ((lp.Attach is null) != (rp.Attach is null)) ||
+                        ((lp.Deal is null) != (rp.Deal is null)) ||
+                        ((lp.Scatter is null) != (rp.Scatter is null)) ||
+                        !Equals(objA: lp.Turn, objB: rp.Turn) ||
+                        !Equals(objA: lp.Surface, objB: rp.Surface) ||
+                        !Equals(objA: lp.Mirror, objB: rp.Mirror) ||
+                        !Equals(objA: lp.Distribution, objB: rp.Distribution) ||
+                        (lp.YawDegrees != rp.YawDegrees) ||
+                        (lp.PitchDegrees != rp.PitchDegrees) ||
+                        (lp.RollDegrees != rp.RollDegrees) ||
+                        (lp.DealSlot != rp.DealSlot) ||
+                        !((ReferenceEquals(objA: lp.Position, objB: rp.Position) && ReferenceEquals(objA: lp.Scale, objB: rp.Scale)) ||
+                            (WorldDefinitionRows.ResolvedFrame(definition: left, placement: lp) == WorldDefinitionRows.ResolvedFrame(definition: right, placement: rp)))) {
+                        return false;
+                    }
+                }
+                if (!sameCreations && (lp.Solid is not null) && (lp.Deal is null) && (lp.Scatter is null)) {
+                    var lc = WorldDefinitionRows.FindCreation(creations: left.Creations, id: lp.ShownPrototypeId);
+                    var rc = WorldDefinitionRows.FindCreation(creations: right.Creations, id: rp.ShownPrototypeId);
+
+                    if (!SameStaticCreation(left: lc, right: rc)) {
+                        return false;
+                    }
+                }
+            }
+        } catch (InvalidOperationException) {
+            return false;
+        }
+        return true;
+    }
+
+    private static bool SameStaticScreens(IReadOnlyList<WorldScreen> left, IReadOnlyList<WorldScreen> right, object? leftRaw, object? rightRaw) {
+        if (ReferenceEquals(objA: leftRaw, objB: rightRaw)) {
+            return true;
+        }
         if (left.Count != right.Count) {
             return false;
         }
+        try {
+            for (var index = 0; (index < left.Count); index++) {
+                var ls = left[index];
+                var rs = right[index];
+
+                if (ReferenceEquals(objA: ls, objB: rs)) { continue; }
+                if ((ls.Solid is null) && (rs.Solid is null)) { continue; }
+                if ((ls.Solid is null) || (rs.Solid is null)) { return false; }
+                if (!WorldStateDocumentValues.SameBindingSource(left: ls, right: rs) ||
+                    !Equals(objA: ls.Solid, objB: rs.Solid) ||
+                    !string.Equals(a: ls.Parent, b: rs.Parent, comparisonType: StringComparison.Ordinal) ||
+                    (ls.Index != rs.Index) ||
+                    (ls.HalfWidth != rs.HalfWidth) ||
+                    (ls.HalfHeight != rs.HalfHeight) ||
+                    (ls.HalfDepth != rs.HalfDepth) ||
+                    (ls.Round != rs.Round) ||
+                    !(ReferenceEquals(objA: ls.Origin, objB: rs.Origin) || (ls.Origin.Value == rs.Origin.Value)) ||
+                    !(ReferenceEquals(objA: ls.Right, objB: rs.Right) || (ls.Right.Value == rs.Right.Value)) ||
+                    !(ReferenceEquals(objA: ls.Up, objB: rs.Up) || (ls.Up.Value == rs.Up.Value))) {
+                    return false;
+                }
+            }
+        } catch (InvalidOperationException) {
+            return false;
+        }
+        return true;
+    }
+
+    private static bool SameStaticCreation(WorldPrototype? left, WorldPrototype? right) {
+        if (ReferenceEquals(objA: left, objB: right)) {
+            return true;
+        }
+        if ((left is null) || (right is null) ||
+            !WorldStateDocumentValues.SameBindingSource(left: left, right: right) ||
+            !Equals(objA: left.Id, objB: right.Id) ||
+            !ReferenceEquals(objA: left.Document.Noise, objB: right.Document.Noise) ||
+            !Equals(objA: left.Document.Contact, objB: right.Document.Contact) ||
+            !string.Equals(a: left.Document.SizeBy, b: right.Document.SizeBy, comparisonType: StringComparison.Ordinal) ||
+            !ReferenceEquals(objA: left.Document.SizeAbout, objB: right.Document.SizeAbout)) {
+            return false;
+        }
+        return SameStaticShapes(left: left.Document.Shapes, right: right.Document.Shapes);
+    }
+
+    private static bool SameStaticShapes(IReadOnlyList<Authoring.ShapeDocument>? left, IReadOnlyList<Authoring.ShapeDocument>? right) {
+        if (ReferenceEquals(objA: left, objB: right)) {
+            return true;
+        }
+        if ((left is null) || (right is null) || (left.Count != right.Count)) {
+            return false;
+        }
         for (var index = 0; (index < left.Count); index++) {
-            if (!ReferenceEquals(objA: left[index], objB: right[index])) {
+            var ls = left[index];
+            var rs = right[index];
+
+            if (ReferenceEquals(objA: ls, objB: rs)) { continue; }
+            if (!WorldStateDocumentValues.SameBindingSource(left: ls, right: rs) ||
+                !ReferenceEquals(objA: ls.Domain, objB: rs.Domain) ||
+                !(ReferenceEquals(objA: ls.Position, objB: rs.Position) || (ls.Position.Value == rs.Position.Value)) ||
+                !(ReferenceEquals(objA: ls.Rotation, objB: rs.Rotation) || (ls.Rotation.Value == rs.Rotation.Value)) ||
+                !(ReferenceEquals(objA: ls.Scale, objB: rs.Scale) || (ls.Scale.Value == rs.Scale.Value)) ||
+                (ls.SmoothRadius != rs.SmoothRadius)) {
                 return false;
             }
         }
@@ -1193,6 +1338,7 @@ public sealed partial class WorldColliderSet : IContactField {
         }
         var movingChanged = false;
         var staticChanged = false;
+        var holdableChanged = false;
         foreach (var (row, _) in moves) {
             var after = definition.Placements[row];
             if (after.Solid is null || after.Deal is not null) { continue; }
@@ -1210,6 +1356,7 @@ public sealed partial class WorldColliderSet : IContactField {
                     next.Colliders.Length != range.Count || next.Boxes != prior.Boxes || next.Spheres != prior.Spheres ||
                     next.Cylinders != prior.Cylinders || next.Fields != prior.Fields || next.Planes != prior.Planes) { return false; }
                 staticChanged = true;
+                if (range.Holdable >= 0) { holdableChanged = true; }
             }
         }
         if (staticChanged && m_sharedGeometry) {
@@ -1217,7 +1364,11 @@ public sealed partial class WorldColliderSet : IContactField {
             var all = ReferenceEquals(m_static, m_holdable);
             m_colliders = [.. m_colliders];
             m_static = new FixedStaticContactField(m_colliders, m_solver);
-            m_holdable = all ? m_static : new FixedStaticContactField(m_holdable.Set.Colliders.ToArray(), m_solver);
+            if (all) {
+                m_holdable = m_static;
+            } else if (holdableChanged) {
+                m_holdable = new FixedStaticContactField(m_holdable.Set.Colliders.ToArray(), m_solver);
+            }
             m_sharedGeometry = false;
         }
         foreach (var (row, _) in moves) {
@@ -1569,9 +1720,13 @@ public sealed partial class WorldColliderSet : IContactField {
         var placement = m_attachedRows[row].Placement;
 
         if (Nets.TryPanel(id: placement.Id, panel: out var panel)) {
+            var panelColliders = panel.Colliders();
+            var panelHoldColliders = panel.HoldColliders();
+
+            EnsureAttachedRoom(contactCount: panelColliders.Length, holdableCount: panelHoldColliders.Length);
             m_attachedNetRevisions[row] = panel.Net.Revision;
-            foreach (ref readonly var collider in panel.Colliders()) { RecordAttachedCollider(attached: collider, holdable: false); }
-            foreach (ref readonly var collider in panel.HoldColliders()) { RecordAttachedCollider(attached: collider, contact: false); }
+            foreach (ref readonly var collider in panelColliders) { RecordAttachedCollider(attached: collider, holdable: false); }
+            foreach (ref readonly var collider in panelHoldColliders) { RecordAttachedCollider(attached: collider, contact: false); }
             return;
         }
         var moving = m_attachedRows[row];
@@ -1582,11 +1737,25 @@ public sealed partial class WorldColliderSet : IContactField {
         var strands = NetScratch(count: rest.FreeStrandCount, scratch: ref m_netStrands);
         var cells = NetScratch(count: rest.CellCount, scratch: ref m_netCells);
 
+        EnsureAttachedRoom(contactCount: strands.Length, holdableCount: cells.Length);
         rest.StrandColliders(destination: strands, radius: radius);
         rest.CellColliders(destination: cells, radius: radius);
         m_attachedNetRevisions[row] = 0;
         foreach (var collider in strands) { RecordAttachedCollider(attached: collider, holdable: false); }
         foreach (var collider in cells) { RecordAttachedCollider(attached: collider, contact: false); }
+    }
+
+    private void EnsureAttachedRoom(int contactCount, int holdableCount) {
+        if (contactCount > 0) {
+            m_attachedColliders.EnsureCapacity(capacity: (m_attachedColliders.Count + contactCount));
+            m_attachedColliderRows.EnsureCapacity(capacity: (m_attachedColliderRows.Count + contactCount));
+        }
+        if ((holdableCount > 0) && MovingHoldable(grantedByOverride: out _, row: m_refreshRow)) {
+            m_movingHoldable.EnsureCapacity(capacity: (m_movingHoldable.Count + holdableCount));
+            m_movingHoldableRows.EnsureCapacity(capacity: (m_movingHoldableRows.Count + holdableCount));
+            m_movingGripOverrides.EnsureCapacity(capacity: (m_movingGripOverrides.Count + holdableCount));
+        }
+        m_capturing?.EnsureCapacity(count: (contactCount + holdableCount));
     }
     private FixedStaticCollider[] m_netStrands = [];
     private FixedStaticCollider[] m_netCells = [];
@@ -1873,6 +2042,7 @@ public sealed partial class WorldColliderSet : IContactField {
     // The holdable subset a probe starts from, with the holdable scatter cells its bounds can reach, their grip overrides
     // parallel, and the composition that names each collider's identity (null when no cell was composed).
     private FixedStaticColliderSet HoldableQuerySetFor(in FixedAabb bounds, ScratchContext scratch, out IReadOnlyList<bool> dynamicGripOverrides, out WorldScatterContact.Composed? composed) {
+        if (m_excluding) { EnsureExcludedHoldable(); }
         var baseSet = (m_excluding ? m_excludedHoldableSet : m_movingHoldableSet);
         var baseGrips = (m_excluding ? m_excludedGripOverrides : m_movingGripOverrides);
 
@@ -1936,19 +2106,27 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <inheritdoc/>
     public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
         ScratchContext scratch) {
-        var dynamic = ((m_scatter is null)
-            ? QueryAttachedSet
-            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: (m_solver.ContactSkin + FixedQ4816.One), position: in position, volumes: volumes), scratch: scratch));
+        if (m_scatter is null) {
+            return (m_excluding
+                ? m_static.Resolve(dynamicColliders: m_attachedSet, dynamicFilter: new ActiveRowFilter(owner: this), orientation: in orientation, position: ref position, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes)
+                : m_static.Resolve(dynamicColliders: m_attachedSet, orientation: in orientation, position: ref position, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes));
+        }
+
+        var dynamic = QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: (m_solver.ContactSkin + FixedQ4816.One), position: in position, volumes: volumes), scratch: scratch);
 
         return m_static.Resolve(dynamicColliders: dynamic, orientation: in orientation, position: ref position, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes);
     }
     /// <inheritdoc/>
     public int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
         Span<FixedSurfaceContact> destination, ScratchContext scratch) {
-        var dynamic = ((m_scatter is null)
-            ? QueryAttachedSet
-            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: margin)) + FixedQ4816.One), position: in position, volumes: new ReadOnlySpan<FixedBodyColliderVolume>(reference: in volume)),
-                scratch: scratch));
+        if (m_scatter is null) {
+            return (m_excluding
+                ? m_static.CollectContacts(destination: destination, dynamicColliders: m_attachedSet, dynamicFilter: new ActiveRowFilter(owner: this), margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume)
+                : m_static.CollectContacts(destination: destination, dynamicColliders: m_attachedSet, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume));
+        }
+
+        var dynamic = QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: margin)) + FixedQ4816.One), position: in position, volumes: new ReadOnlySpan<FixedBodyColliderVolume>(reference: in volume)),
+            scratch: scratch);
 
         return m_static.CollectContacts(destination: destination, dynamicColliders: dynamic, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume);
     }
@@ -1978,7 +2156,7 @@ public sealed partial class WorldColliderSet : IContactField {
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
         in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) {
         var dynamic = ((m_scatter is null)
-            ? QueryAttachedSet
+            ? m_attachedSet
             : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: (m_solver.ContactSkin + FixedQ4816.One), position: in position, volumes: new ReadOnlySpan<FixedBodyColliderVolume>(reference: in volume)),
                 scratch: scratch));
 
@@ -1987,15 +2165,16 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <inheritdoc/>
     public ContactResolution ResolveSweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity,
         in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, ScratchContext scratch) {
-        var dynamic = QueryAttachedSet;
-
-        if (m_scatter is not null) {
-            var pad = (m_solver.ContactSkin + FixedQ4816.One);
-            var sweepBox = VolumesAabb(orientation: in orientation, padding: pad, position: in previousPosition, volumes: volumes)
-                .Enclose(other: VolumesAabb(orientation: in orientation, padding: pad, position: in position, volumes: volumes));
-
-            dynamic = QuerySetFor(bounds: in sweepBox, scratch: scratch);
+        if (m_scatter is null) {
+            return (m_excluding
+                ? m_static.ResolveSweep(dynamicColliders: m_attachedSet, dynamicFilter: new ActiveRowFilter(owner: this), orientation: in orientation, position: ref position, previousPosition: in previousPosition, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes)
+                : m_static.ResolveSweep(dynamicColliders: m_attachedSet, orientation: in orientation, position: ref position, previousPosition: in previousPosition, scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes));
         }
+
+        var pad = (m_solver.ContactSkin + FixedQ4816.One);
+        var sweepBox = VolumesAabb(orientation: in orientation, padding: pad, position: in previousPosition, volumes: volumes)
+            .Enclose(other: VolumesAabb(orientation: in orientation, padding: pad, position: in position, volumes: volumes));
+        var dynamic = QuerySetFor(bounds: in sweepBox, scratch: scratch);
 
         return m_static.ResolveSweep(dynamicColliders: dynamic, orientation: in orientation, position: ref position, previousPosition: in previousPosition,
             scratch: scratch, up: in up, velocity: ref velocity, volumes: volumes);
@@ -2003,10 +2182,14 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <inheritdoc/>
     public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
         in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
-        var dynamic = ((m_scatter is null)
-            ? QueryAttachedSet
-            : QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: reach)) + FixedQ4816.One), position: in position, volumes: volumes),
-                scratch: scratch));
+        if (m_scatter is null) {
+            return (m_excluding
+                ? m_static.TrySupportDistance(descent: out descent, dynamicColliders: m_attachedSet, dynamicFilter: new ActiveRowFilter(owner: this), orientation: in orientation, position: in position, reach: reach, scratch: scratch, up: in up, volumes: volumes)
+                : m_static.TrySupportDistance(descent: out descent, dynamicColliders: m_attachedSet, orientation: in orientation, position: in position, reach: reach, scratch: scratch, up: in up, volumes: volumes));
+        }
+
+        var dynamic = QuerySetFor(bounds: VolumesAabb(orientation: in orientation, padding: ((m_solver.ContactSkin + FixedQ4816.Max(x: FixedQ4816.Zero, y: reach)) + FixedQ4816.One), position: in position, volumes: volumes),
+            scratch: scratch);
 
         return m_static.TrySupportDistance(descent: out descent, dynamicColliders: dynamic, orientation: in orientation, position: in position,
             reach: reach, scratch: scratch, up: in up, volumes: volumes);
@@ -2023,12 +2206,22 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <returns><see langword="true"/> when the ray meets a surface within <paramref name="maxDistance"/>.</returns>
     public bool TrySurfaceAlong(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, out FixedSurfaceAttachCandidate candidate, out string? placement,
         ScratchContext scratch) {
-        var dirNorm = ((direction.LengthSquared > FixedQ4816.Zero) ? direction.Normalize() : FixedVector3.Zero);
-        var end = (origin + (dirNorm * FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance)));
-        var rayBox = new FixedAabb(Maximum: FixedVector3.Max(left: origin, right: end), Minimum: FixedVector3.Min(left: origin, right: end)).Grow(margin: FixedQ4816.One);
-        var dynamic = ((m_scatter is null) ? QueryAttachedSet : QuerySetFor(bounds: rayBox, scratch: scratch));
+        bool hit;
 
-        if (!m_static.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: dynamic, maxDistance: maxDistance, origin: in origin, scratch: scratch)) {
+        if (m_scatter is null) {
+            hit = (m_excluding
+                ? m_static.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: m_attachedSet, filter: new ActiveRowFilter(owner: this), maxDistance: maxDistance, origin: in origin, scratch: scratch)
+                : m_static.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: m_attachedSet, maxDistance: maxDistance, origin: in origin, scratch: scratch));
+        } else {
+            var dirNorm = ((direction.LengthSquared > FixedQ4816.Zero) ? direction.Normalize() : FixedVector3.Zero);
+            var end = (origin + (dirNorm * FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance)));
+            var rayBox = new FixedAabb(Maximum: FixedVector3.Max(left: origin, right: end), Minimum: FixedVector3.Min(left: origin, right: end)).Grow(margin: FixedQ4816.One);
+            var dynamic = QuerySetFor(bounds: rayBox, scratch: scratch);
+
+            hit = m_static.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: dynamic, maxDistance: maxDistance, origin: in origin, scratch: scratch);
+        }
+
+        if (!hit) {
             placement = null;
             return false;
         }
@@ -2044,6 +2237,25 @@ public sealed partial class WorldColliderSet : IContactField {
     // asking body's girth is passed over (OpeningFilter), so a body small enough to slip through a net never takes it.
     public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride,
         ScratchContext scratch) {
+        if (m_scatter is null) {
+            var hit = (m_excluding
+                ? m_holdable.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: m_movingHoldableSet,
+                    filter: new FilteredOpeningFilter(girth: girth, openings: m_rowOpenings, owner: this), maxDistance: maxDistance, origin: in origin, scratch: scratch)
+                : m_holdable.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: m_movingHoldableSet,
+                    filter: new OpeningFilter(Girth: girth, Openings: m_rowOpenings), maxDistance: maxDistance, origin: in origin, scratch: scratch));
+
+            if (!hit) {
+                candidate = default;
+                grantedByOverride = false;
+                return false;
+            }
+
+            grantedByOverride = ((candidate.Source == FixedSurfaceColliderSource.Static)
+                ? m_holdableGrantedByOverride[candidate.ColliderIndex]
+                : m_movingGripOverrides[candidate.ColliderIndex]);
+            return true;
+        }
+
         var dirNorm = ((direction.LengthSquared > FixedQ4816.Zero) ? direction.Normalize() : FixedVector3.Zero);
         var end = (origin + (dirNorm * FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance)));
         var rayBox = new FixedAabb(Maximum: FixedVector3.Max(left: origin, right: end), Minimum: FixedVector3.Min(left: origin, right: end))

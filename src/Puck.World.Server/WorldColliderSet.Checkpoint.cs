@@ -99,6 +99,11 @@ public sealed partial class WorldColliderSet {
         public FixedQ4816 SideTop;
         public FixedAabb SideBox = FixedAabb.Empty;
 
+        public void EnsureCapacity(int count) {
+            Colliders.EnsureCapacity(capacity: (Colliders.Count + count));
+            Kinds.EnsureCapacity(capacity: (Kinds.Count + count));
+        }
+
         public void Record(in FixedStaticCollider collider, bool contact, bool holdable) {
             Colliders.Add(item: collider);
             Kinds.Add(item: (byte)((contact ? ContactKind : 0) | (holdable ? HoldableKind : 0)));

@@ -85,6 +85,11 @@ public static class WorldStateDocumentValues {
 
     internal static object SourceOfBinding(object value) => (BindingSources.TryGetValue(key: value, value: out var source) ? source : value);
 
+    /// <summary>Returns whether two objects are the same instance or live-bound copies of the same authored object.</summary>
+    public static bool SameBindingSource(object? left, object? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) && ReferenceEquals(objA: SourceOfBinding(value: left), objB: SourceOfBinding(value: right)));
+
     // The rows each definition's document values name, collected once per definition. A rewrite can drop a reference
     // (a flattening) but never add one, so a set collected earlier is never missing a row the definition names.
     private static readonly WorldDocumentDerivedTable<HashSet<string>> ReferencedRowSets = new();
