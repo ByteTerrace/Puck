@@ -1083,7 +1083,8 @@ public sealed partial class SdfMeshPathBake {
             // The copies are indexed and the frame's inputs copied in before anything plans: a plan measures a shared
             // geometry where they stand (Tiers).
             // Every group stands planned at m_planDistance: a frame planned at another distance plans every group again.
-            var replanned = (frame.PlanDistance != m_planDistance);
+            var replanned = m_unattended || frame.PlanDistance != m_planDistance;
+            if (m_unattended) { Volatile.Write(ref m_unattended, false); }
 
             m_planDistance = frame.PlanDistance;
             Volatile.Write(location: ref m_picks, value: frame.HostPickMap);
@@ -1168,7 +1169,7 @@ public sealed partial class SdfMeshPathBake {
     private bool StandsWhileMeasuring(SdfFrame frame) {
         if (frame.TickLocked || frame.ConvergesLighting || (Puck.Abstractions.Waiting.HostWaits.PumpAllowance is null)) { return false; }
         if (!m_measure.Running) { return false; }
-        if (KernelIdentityPending || !ReferenceEquals(objA: frame.Program, objB: m_program) || (Library.LostRevision != m_lostRevision) || (frame.PlanDistance != m_planDistance)) { return false; }
+        if (m_unattended || KernelIdentityPending || !ReferenceEquals(objA: frame.Program, objB: m_program) || (Library.LostRevision != m_lostRevision) || (frame.PlanDistance != m_planDistance)) { return false; }
         if ((frame.MeshCopyChanges is not { } changes) || !ReferenceEquals(objA: changes, objB: m_copyChangesSeen) || (frame.MeshCopyChangesSerial != m_copyChangesSerialSeen)) { return false; }
         if ((m_copyLayout.Length != frame.MeshInstances.Count) || (m_copyAssetSlots.Length != frame.MeshAssetSlots.Count) || (m_copyTemplateRanges.Length != frame.MeshTemplateRanges.Count)) { return false; }
         for (var index = 0; (index < m_copyTemplateRanges.Length); index++) { if (m_copyTemplateRanges[index] != frame.MeshTemplateRanges[index]) { return false; } }

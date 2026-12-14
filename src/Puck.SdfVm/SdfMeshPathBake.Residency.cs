@@ -50,6 +50,39 @@ public sealed partial class SdfMeshPathBake {
     private bool m_allResident;
     private SdfWorldTables? m_observedTables;
 
+    // A parked presentation has no pump to complete a lattice. Keeping an admission open
+    // here can exhaust the host account and prevent another residency from restoring.
+    // Keep completed groups and the last complete draw of any unfinished replacement.
+    // A retired group's workers and outstanding GPU tickets own its storage until they
+    // finish. The first frame after a wake replans the missing places.
+    internal void ParkWorkspace() {
+        JoinDemandMeasure();
+        using (EnterGate(site: BakeGate.Observe)) {
+            if (HasSharedDemand) { return; }
+            var interrupted = false;
+            for (var index = m_groups.Count - 1; index >= 0; index--) {
+                var group = m_groups[index];
+                if (group.Done) { continue; }
+                interrupted = true;
+                if (group.Replaces is { Done: true } previous) {
+                    GiveBack(group, previous, index);
+                    continue;
+                }
+                DropSuccessor(group);
+                CountHoles(group, listed: false);
+                _ = m_groups.RemoveAt(index);
+                m_retiredGroups.Add(group);
+                group.Retired = true;
+            }
+            if (!interrupted) { return; }
+            Volatile.Write(ref m_unattended, true);
+            m_reloads.Clear();
+            foreach (var (_, _, room, _) in m_parked) { room.Dispose(); }
+            m_parked.Clear();
+            m_doneThrough = m_stillThrough = 0;
+        }
+    }
+
     internal void ForgetTables(SdfWorldTables tables) {
         using (EnterGate(site: BakeGate.Observe)) {
             if (ReferenceEquals(m_aheadTables, tables)) { m_aheadTables = null; }
@@ -222,9 +255,8 @@ public sealed partial class SdfMeshPathBake {
 
             m_owner.m_gate.Exit();
             SdfMeshBakeReport.GateLeft();
-            // A retired bake's publication made while this hold applied the queue is applied now, since no frame enters
-            // the gate again (ApplyRetired).
-            if (outermost && Volatile.Read(location: ref m_owner.m_publishesRetired) && !m_owner.m_publications.IsEmpty) { m_owner.ApplyRetired(); }
+            // A parked or retired bake has no next frame to drain a late publication.
+            if (outermost && Volatile.Read(location: ref m_owner.m_unattended) && !m_owner.m_publications.IsEmpty) { m_owner.ApplyUnattended(); }
             // A frame-thread entry this hold refused is owed its offer, made outside the gate as every offer is.
             if (outermost && (Interlocked.Exchange(location1: ref m_owner.m_deferredEntry, value: 0) != 0)) { m_owner.Offered?.Invoke(); }
         }
@@ -565,7 +597,7 @@ public sealed partial class SdfMeshPathBake {
         m_measure.Retire();
         using (EnterGate(site: BakeGate.Read)) {
             m_retiring = true;
-            Volatile.Write(location: ref m_publishesRetired, value: true);
+            Volatile.Write(location: ref m_unattended, value: true);
             foreach (var group in m_groups.Concat(second: m_retiredGroups)) {
                 group.Retired = true;
                 group.InFlight = false;

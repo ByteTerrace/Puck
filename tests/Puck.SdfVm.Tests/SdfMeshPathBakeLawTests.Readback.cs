@@ -77,6 +77,31 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.DoesNotContain(collection: account.ReadOwners().Owners, filter: static owner => ((owner.Name == "mesh-bake-group") && (owner.ReservationPeak > 0L)));
     }
 
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "ParkWorkspace")]
+    private static extern void ParkWorkspace(SdfMeshPathBake bake);
+
+    [Fact]
+    public void ParkingReturnsTheLatticeAfterItsLastTicketAndReplansOnWake() {
+        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: 64L << 30);
+        Shape[] shapes = [new(new Vector3(2f, 0.5f, 0f), new Vector3(0.5f), Quaternion.Identity, 0)];
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "parked" });
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+
+        var batch = TakeAdmittingBatch(run.Bake, run.Dresser, frame, materials, shapes);
+        ParkWorkspace(run.Bake);
+        Assert.Equal(SdfMeshPathBake.ReadbackBytes, ReadbackReserved(account));
+        run.Bake.Abandon(batch);
+        Assert.Equal(0L, ReadbackReserved(account));
+        Assert.DoesNotContain(account.ReadOwners().Owners, static owner => owner.Name == "mesh-bake-group" && owner.ReservationPeak > 0);
+        DriveWithoutTakingWhileWorking(run.Bake, run.Dresser, frame, materials, shapes);
+        Assert.True(run.Bake.DrawsOwn);
+        var complete = Assert.Single(run.Dresser.Dress(frame).DressedDraws()).Mesh;
+        ParkWorkspace(run.Bake);
+        Assert.Same(complete, Assert.Single(run.Dresser.Dress(frame).DressedDraws()).Mesh);
+        Assert.Equal(0L, ReadbackReserved(account));
+    }
+
     // The bytes the bake's readback owner reserves now: its window, or zero.
     private static long ReadbackReserved(MemoryAccount account) {
         foreach (var owner in account.ReadOwners().Owners) {

@@ -202,7 +202,8 @@ public sealed partial class SdfWorldResidency {
     /// <summary>Gives the residency's tables back on a live device: the tables, their regions and draw records, their
     /// shadows and their background work (the lighting's trace scene, hit cache and feedback among it) go to the device's
     /// retirement, which disposes them once every submission recorded before now has completed, and the residency's names
-    /// leave the presentation's mesh region with them. The residency keeps its bake, its lighting's measured volume (for
+    /// leave the presentation's mesh region with them. It returns unfinished bake workspace after the last reader,
+    /// keeps completed products for the wake, and retains its lighting's measured volume (for
     /// <see cref="SdfResidencyParking.ForgetLightingSeconds"/>), its exposures, its frame and its pipeline set, and
     /// builds its tables again when it is next read (<see cref="Prepare"/>). Called on the frame thread between frames,
     /// before any residency is staged.</summary>
@@ -221,6 +222,7 @@ public sealed partial class SdfWorldResidency {
         m_lightingForgotten = false;
         m_parks++;
         GiveBack(tables: tables, device: device);
+        MeshPathBake.ParkWorkspace();
         ParkDemand();
 
         return true;

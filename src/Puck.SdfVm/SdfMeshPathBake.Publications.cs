@@ -35,25 +35,25 @@ public sealed partial class SdfMeshPathBake {
         group?.HoldWork();
         m_publications.Enqueue(item: new Publication(Apply: apply, Group: group, Site: site));
         Offer();
-        if (Volatile.Read(location: ref m_publishesRetired)) { ApplyRetired(); }
+        if (Volatile.Read(location: ref m_unattended)) { ApplyUnattended(); }
     }
 
-    // Whether the bake has retired (Retire): no frame enters its gate again, so what its running units still publish is
-    // applied by whichever thread finds the gate free (ApplyRetired), and lets go of the groups' work and claims.
-    private bool m_publishesRetired;
-    // Whether the calling thread is applying a retired bake's publications, whose own releases leave the rest to it.
-    [ThreadStatic] private static bool ApplyingRetired;
+    // While parked with interrupted work or retired, no frame enters the gate, so what its running units still publish is
+    // applied by whichever thread finds the gate free (ApplyUnattended), and lets go of the groups' work and claims.
+    private bool m_unattended;
+    // Whether the calling thread is applying an unattended bake's publications, whose own releases leave the rest to it.
+    [ThreadStatic] private static bool ApplyingUnattended;
 
-    // Applies a retired bake's publications on the calling thread while the gate is free, never waiting for it: a holder
+    // Applies an unattended bake's publications on the calling thread while the gate is free, never waiting for it: a holder
     // finds what is queued as it releases (GateScope.Dispose), and a publisher after it, so each queued publication is
-    // applied by one or the other. Only after retirement, when the frame no longer takes the gate.
-    private void ApplyRetired() {
-        if (ApplyingRetired || m_gate.IsHeldByCurrentThread) { return; }
-        ApplyingRetired = true;
+    // applied by one or the other. A waking frame takes the gate before resuming normal publication.
+    private void ApplyUnattended() {
+        if (ApplyingUnattended || m_gate.IsHeldByCurrentThread) { return; }
+        ApplyingUnattended = true;
         try {
             while (!m_publications.IsEmpty && TryEnterGateNow(scope: out var scope, site: BakeGate.Read)) { scope.Dispose(); }
         } finally {
-            ApplyingRetired = false;
+            ApplyingUnattended = false;
         }
     }
 
