@@ -146,6 +146,15 @@ public sealed partial class ArenaLayout {
         IsCompact = false;
     }
 
+    internal void ReserveCellSlots(int totalCellSlots) {
+        if (m_rowOfCellSlot.Length >= totalCellSlots) { return; }
+        var owners = new int[Math.Max(val1: totalCellSlots, val2: (2 * m_rowOfCellSlot.Length))];
+
+        m_rowOfCellSlot.AsSpan(start: 0, length: CellSlotCount).CopyTo(destination: owners);
+        owners.AsSpan(start: CellSlotCount).Fill(value: -1);
+        m_rowOfCellSlot = owners;
+    }
+
     // What Bytes measures moves with a row's capacity: the cell slots, the row's cell-indexed optional columns, its text
     // slots and its vector components.
     private void Account(ref long cells, long[] positions, int row, ref long text, ref long vectors, int delta) {

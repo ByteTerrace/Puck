@@ -458,6 +458,21 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     private int ApplyDocumentCells(ReadOnlySpan<DocumentCellDelta> cells, Span<int> moved) {
         var count = 0;
 
+        if (cells.Length > 64) {
+            var extraSlots = 0L;
+
+            foreach (ref readonly var delta in cells) {
+                if ((delta.Cell == -1) && (((uint)delta.Row) < ((uint)m_arena.Rows.Count))) {
+                    var target = Math.Max(val1: 0L, val2: delta.Raw);
+
+                    if (target > m_arena.RowCapacity(rowOrdinal: delta.Row)) { extraSlots += target; }
+                }
+            }
+            if (extraSlots > 0L) {
+                m_arena.ReserveProjectionSlots(additionalSlots: (int)Math.Min(val1: extraSlots, val2: int.MaxValue));
+            }
+        }
+
         for (var index = 0; (index < cells.Length); index++) {
             var delta = cells[index];
 

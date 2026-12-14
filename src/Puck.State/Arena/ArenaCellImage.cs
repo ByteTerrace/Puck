@@ -34,6 +34,18 @@ public sealed partial class StateArena {
         Behavior: m_behaviors is null ? StateCellBehavior.Inherit : (StateCellBehavior)m_behaviors[slot],
         Clock: ClockAt(slot));
 
+    /// <summary>Gets the number of cell slots currently reserved for <paramref name="rowOrdinal"/>.</summary>
+    public int RowCapacity(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+        return m_layout[rowOrdinal].CellCapacity;
+    }
+
+    /// <summary>Pre-sizes slot-owner storage for a batch of projection row growths.</summary>
+    public void ReserveProjectionSlots(int additionalSlots) {
+        if ((additionalSlots <= 0) || (Journal.Scopes != 0)) { return; }
+        m_layout.ReserveCellSlots(totalCellSlots: checked(m_layout.CellSlotCount + additionalSlots));
+    }
+
     /// <summary>Starts replacing a mirror row from a committed snapshot, outside gameplay transaction execution.</summary>
     public void BeginProjectionRow(int rowOrdinal, int count) {
         Admit(rowOrdinal: rowOrdinal);
