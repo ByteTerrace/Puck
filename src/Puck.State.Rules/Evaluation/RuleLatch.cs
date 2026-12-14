@@ -421,6 +421,7 @@ public sealed class RuleLatch : IJournalParticipant, IDisposable {
         m_storage = storage;
         m_entries = storage.Hold(held: new OwnedBuffer<BindingEntry>(allocator: storage.Allocator, observer: storage.Observer));
         m_memos = storage.Hold(held: new OwnedBuffer<BindingMemoSlot>(allocator: storage.Allocator, observer: storage.Observer));
+        m_hashScratch = storage.Buffer<HashEntry>(length: 0);
         m_versions = storage.Hold(held: new OwnedBuffer<ulong>(allocator: storage.Allocator, observer: storage.Observer));
     }
 
@@ -586,7 +587,7 @@ public sealed class RuleLatch : IJournalParticipant, IDisposable {
     private readonly Stack<int> m_freeOrdinals = [];
     // Starts above zero, the sweep a fresh or reset binding schedule reads as last touched in, so it reads untouched.
     private ulong m_sweep = 1UL;
-    private readonly List<HashEntry> m_hashScratch = [];
+    private readonly OwnedBuffer<HashEntry> m_hashScratch;
 
     /// <summary>Gets how many rule-state slots the latch holds, live or free: a dropped rule's slot is reused, so it is
     /// bounded by the most rules ever live at once.</summary>
@@ -711,7 +712,7 @@ public sealed class RuleLatch : IJournalParticipant, IDisposable {
             if (ReadHeld(state: m_entries[slot.EntryIndex].HeldState) is not { } held) { continue; }
             m_hashScratch.Add(new HashEntry(slot.Key, held, LeftIdentity(slot.Key, keys)));
         }
-        var ordered = CollectionsMarshal.AsSpan(m_hashScratch);
+        var ordered = m_hashScratch.GetSpan();
         ordered.Sort(comparison: static (left, right) => {
             var result = left.Left.CompareTo(right.Left);
             if (result != 0) { return result; }
