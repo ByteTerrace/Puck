@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Hosting.Telemetry;
@@ -158,7 +159,9 @@ public sealed class AdapterTelemetryRecorder : IDisposable {
     public const int MaxSamples = 32768;
 
     private readonly IAdapterTelemetry m_telemetry;
-    private readonly List<(long Timestamp, AdapterTelemetryReading Reading)> m_samples = [];
+    private readonly OwnedBuffer<(long Timestamp, AdapterTelemetryReading Reading)> m_samples = new(allocator: null);
+    private readonly Lock m_reader = new();
+    private bool m_disposed;
     private readonly Timer m_timer;
     private readonly Lock m_gate = new();
     private readonly int m_capacity;
@@ -175,8 +178,13 @@ public sealed class AdapterTelemetryRecorder : IDisposable {
         m_telemetry = telemetry;
         m_capacity = Math.Max(val1: capacity, val2: 4);
         m_keepLatest = keepLatest;
-        Take();
-        m_timer = new Timer(callback: _ => Take(), dueTime: interval, period: interval, state: null);
+        try {
+            Take();
+            m_timer = new Timer(callback: _ => Take(), dueTime: interval, period: interval, state: null);
+        } catch {
+            m_samples.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Gets the provider and the ceilings the recorder's spans are judged against.</summary>
@@ -185,17 +193,23 @@ public sealed class AdapterTelemetryRecorder : IDisposable {
     /// thread.</summary>
     public AdapterTelemetryReading? Latest {
         get {
-            lock (m_gate) { return ((m_samples.Count == 0) ? null : m_samples[^1].Reading); }
+            lock (m_gate) { return ((m_disposed || (m_samples.Length == 0)) ? null : m_samples[^1].Reading); }
         }
     }
 
     private void Take() {
-        var reading = m_telemetry.Read();
-
+        AdapterTelemetryReading reading;
+        lock (m_reader) {
+            if (m_disposed) { return; }
+            reading = m_telemetry.Read();
+        }
         lock (m_gate) {
-            if (m_samples.Count >= m_capacity) {
+            if (m_disposed) { return; }
+            if (m_samples.Length >= m_capacity) {
                 if (!m_keepLatest) { return; }
-                m_samples.RemoveRange(index: 0, count: (m_capacity / 4));
+                var remaining = m_samples.AsSpan(start: (m_capacity / 4));
+                remaining.CopyTo(destination: m_samples.GetSpan());
+                m_samples.Resize(length: remaining.Length);
             }
             m_samples.Add(item: (Stopwatch.GetTimestamp(), reading));
         }
@@ -206,20 +220,32 @@ public sealed class AdapterTelemetryRecorder : IDisposable {
     /// <param name="to">The span's last tick; zero for now.</param>
     /// <returns>The summary of those readings.</returns>
     public AdapterTelemetrySummary Summarize(long from, long to) {
-        AdapterTelemetryReading[] readings;
-
+        // Copy only the selected window while holding the sample lock. Sorting and
+        // statistics run on the snapshot so the sampling timer can keep appending.
+        using var readings = new OwnedBuffer<AdapterTelemetryReading>(allocator: null);
         lock (m_gate) {
-            var last = ((to == 0) ? long.MaxValue : to);
-
-            readings = [.. m_samples.Where(predicate: sample => (sample.Timestamp >= from) && (sample.Timestamp <= last)).Select(selector: static sample => sample.Reading)];
+            if (!m_disposed) {
+                var last = ((to == 0) ? long.MaxValue : to);
+                foreach (ref readonly var sample in m_samples.GetSpan()) {
+                    if ((sample.Timestamp >= from) && (sample.Timestamp <= last)) {
+                        readings.Add(item: sample.Reading);
+                    }
+                }
+            }
         }
-
-        return AdapterTelemetrySummary.Of(info: m_telemetry.Info, readings: readings);
+        return AdapterTelemetrySummary.Of(info: m_telemetry.Info, readings: new MemoryList<AdapterTelemetryReading>(readings.Memory));
     }
 
     /// <summary>Stops the timer and disposes the telemetry.</summary>
     public void Dispose() {
         m_timer.Dispose();
-        m_telemetry.Dispose();
+        lock (m_reader) {
+            lock (m_gate) {
+                if (m_disposed) { return; }
+                m_disposed = true;
+                m_samples.Dispose();
+            }
+            m_telemetry.Dispose();
+        }
     }
 }
