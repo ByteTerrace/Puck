@@ -216,7 +216,18 @@ public sealed partial class WorldOutputHub {
         private ReadOnlyMemory<T> HoldReferences<T>(ReadOnlyMemory<T> source, ref T[] scratch, out int length) {
             length = source.Length;
             if (source.IsEmpty) { return source; }
-            var copy = ArrayCapacity.EnsureScratch(ref scratch, source.Length);
+
+            T[] copy;
+
+            if (scratch.Length < source.Length) {
+                if ((((long)source.Length) * Unsafe.SizeOf<T>()) >= 65_536L) {
+                    copy = scratch = new T[source.Length];
+                } else {
+                    copy = ArrayCapacity.EnsureScratch(ref scratch, source.Length);
+                }
+            } else {
+                copy = scratch;
+            }
             source.Span.CopyTo(copy);
             Bytes += ((long)source.Length * Unsafe.SizeOf<T>());
             return copy.AsMemory(0, source.Length);

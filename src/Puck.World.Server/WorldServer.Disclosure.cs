@@ -205,9 +205,9 @@ public sealed class WorldDeliveryRows {
     // the delivery's carrier (m_carried, which a delivery copies at most of), so a tick's few cells leave a whole
     // world's scratch to the delivery that needs it, else the largest, which grows.
     private void EnsureRoom(int required) {
-        if (m_cells.Length == 0) {
-            var wanted = Math.Max(val1: required, val2: m_carried);
+        var wanted = Math.Max(val1: required, val2: m_carried);
 
+        if (m_cells.Length == 0) {
             lock (Free) {
                 var chosen = -1;
 
@@ -227,13 +227,27 @@ public sealed class WorldDeliveryRows {
                         chosen = index;
                     }
                 }
-                if (chosen >= 0) {
+                if ((chosen >= 0) && ((Free[chosen]!.Length >= wanted) || (wanted < 4096))) {
                     m_cells = Free[chosen]!;
                     Free[chosen] = null;
                 }
             }
+            if (m_cells.Length == 0) {
+                if (wanted >= 4096) {
+                    m_cells = new DocumentCellDelta[wanted];
+                } else {
+                    ArrayCapacity.EnsureLength(array: ref m_cells, required: wanted);
+                }
+                return;
+            }
         }
-        ArrayCapacity.EnsureLength(array: ref m_cells, required: required);
+        if (m_cells.Length < required) {
+            if (wanted >= 4096) {
+                Array.Resize(array: ref m_cells, newSize: wanted);
+            } else {
+                ArrayCapacity.EnsureLength(array: ref m_cells, required: wanted);
+            }
+        }
     }
 
     /// <summary>Discloses one snapshot's lattice runs to the stream: a field the view reads whole travels whole, any other
@@ -297,6 +311,7 @@ public sealed class WorldDeliveryRows {
                 // A row becoming wholly readable replaces its prior restricted image once, even when the raw
                 // carrier also included that row's writes.
                 RemoveRow(replacement.Row);
+                EnsureRoom(required: checked(m_count + 1 + image.Cells.Count));
                 Append(new DocumentCellDelta(replacement.Row, -1, image.Cells.Count,
                     Observation: view.ReadsWhole(replacement.Row) ? null : image.Observation));
                 for (var position = 0; position < image.Cells.Count; position++) {

@@ -1041,12 +1041,19 @@ public sealed partial class WorldDocument {
         // The columns this carrier's lattice runs are taken into.
         public WorldFieldChangeBuffer Fields => m_storage.Fields;
 
-        // Returns the first count document cells of this carrier's storage, growing it to the next power of two when short.
+        // Returns the first count document cells of this carrier's storage, sizing large LOH requests directly without
+        // power-of-two overshoots.
         public Memory<DocumentCellDelta> ReserveCells(int count) {
             var cells = m_storage.Cells;
 
-            _ = ArrayCapacity.EnsureScratch(ref cells, count);
-            m_storage.Cells = cells;
+            if (cells.Length < count) {
+                if (count >= 4096) {
+                    cells = new DocumentCellDelta[count];
+                } else {
+                    _ = ArrayCapacity.EnsureScratch(ref cells, count);
+                }
+                m_storage.Cells = cells;
+            }
 
             return cells.AsMemory(length: count, start: 0);
         }

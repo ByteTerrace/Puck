@@ -205,11 +205,13 @@ public sealed partial class WorldServer {
             throw new InvalidOperationException(message: $"the world's state section does not load into the arena: {reason}");
         }
 
+        var hadArena = (m_arena is not null);
+
         // Construction normally has no earlier arena. Keeping the copy here makes an explicitly rebuilt host carry
         // its session lanes through the same routine as a prepared replacement.
         m_arena?.CopyLanesTo(target: built);
         AssignArena(arena: built);
-        AdoptLayout(definition: definition);
+        AdoptLayout(definition: definition, oweWholeCells: hadArena);
     }
     // The one assignment of the live arena: the work counters and the store bound document values read follow it.
     [Replaces(root: typeof(StateArena))]
@@ -320,13 +322,13 @@ public sealed partial class WorldServer {
     // ladder folds, the per-row version marks, the bodies' action-state slot lanes, and the host that carries them.
     // The host's clock is the rule host's, not the layout's: a layout adopted mid-tick (a rule's placement removal
     // installs a document) keeps answering as of the tick in flight, so a verdict a later firing stamps names it.
-    private void AdoptLayout(WorldDefinition definition) {
+    private void AdoptLayout(WorldDefinition definition, bool oweWholeCells = true) {
         m_arenaCatalog = definition.StateCatalog;
         m_drawSites = WorldDrawSites.Of(catalog: m_arenaCatalog);
         m_documentRowCount = m_arenaCatalog.Lane(lane: StateLane.Document).Count;
         m_publicationRows = new bool[m_arena.Layout.RowCount];
         m_snapshotRows = new bool[m_documentRowCount];
-        m_wholeCellsOwed = true;
+        m_wholeCellsOwed = oweWholeCells;
         m_publishedVersions = new ulong[m_arena.Layout.RowCount];
         MarkPublished();
         m_arena.CopyChangedRows(m_publicationRows, clear: true);
