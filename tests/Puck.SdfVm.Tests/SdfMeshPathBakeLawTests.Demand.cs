@@ -14,6 +14,91 @@ public sealed partial class SdfMeshPathBakeLawTests {
     ) { Elsewhere = elsewhere };
 
     [Fact]
+    public void AHiddenFloorWaitsBehindTheVisibleFloorAndOwesNoFrame() {
+        var (program, _) = Program([Shapes[0], Shapes[1], Shapes[2] with { Center = new Vector3(32f, 0.5f, 0f) }]);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "floor-order" });
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(32f, 0.5f, 1f))]) { FarDistance = 100f };
+        run.Bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        var batch = run.TakeOffered(frame);
+        Assert.Equal(-3, batch.Lattices[0].Selector);
+        Assert.Equal(1, run.Bake.OwedGroups);
+        var floors = run.Bake.DescribeFloors();
+        Assert.Contains("floor-not-ready=2 ", floors);
+        Assert.Contains("floor-bake-failed=0 ", floors);
+        Assert.Contains("floor-evicted=0 ", floors);
+    }
+
+    [Fact]
+    public void AThinSheetPastItsFloorUsesTheOutwardSurfaceThroughoutTheSearch() {
+        Shape[] shapes = [Shapes[2] with { Half = new Vector3(1f, 0.001f, 1f) }];
+        var (program, materials) = Program(shapes);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            PlannedTier = group => group.FloorTier + 2,
+            Residency = "sheet",
+        });
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+        var iso = 0f;
+        TestLiveness.Until(reason: run.Bake.Describe, step: () => {
+            _ = run.Dresser.Dress(frame);
+            if (run.Bake.TryTake(run.Bake.Program, out var batch)) {
+                foreach (var lattice in batch.Lattices) {
+                    if (lattice.Searches) {
+                        Assert.True(lattice.SurfaceIso > 0f);
+                        if (iso == 0f) { iso = lattice.SurfaceIso; }
+                        Assert.Equal(iso, lattice.SurfaceIso);
+                    }
+                }
+                run.Bake.Complete(batch: batch, samples: Answer(batch, materials, shapes));
+            }
+            return !run.Bake.Pending;
+        });
+        Assert.True(iso > 0f, run.Bake.Describe());
+        var faces = run.Dresser.Dress(frame).DressedDraws().SelectMany(d => d.Mesh.Positions.ToArray()).ToArray();
+        Assert.NotEmpty(faces);
+        Assert.Contains(faces, p => p.Y > shapes[0].Center.Y + 0.5f * iso);
+        Assert.Contains(faces, p => p.Y < shapes[0].Center.Y - 0.5f * iso);
+    }
+
+    [Fact]
+    public void AnEmptyNominalFloorIsCheckedOneRungFinerEvenAtADistance() {
+        Shape[] shapes = [Shapes[2]];
+        var (program, materials) = Program(shapes);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            Residency = "nominal-floor",
+            PlannedTier = group => group.FloorTier,
+        });
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, 150f))]) { FarDistance = 200f };
+        run.Bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        // The coarse grid missed the part. Only the finer grid finds it.
+        var nominal = Assert.Single(SdfMeshBakeGroup.Plan(program, frame.DynamicTransforms, 200f,
+            static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+            tier: group => group.FloorTier));
+        run.Bake.Library.StoreEmpty(nominal.Sealed);
+        Drive(run.Bake, run.Dresser, frame, materials, shapes);
+        Assert.Contains("floor-empty=1 ", run.Bake.DescribeFloors());
+        var frames = 0;
+        TestLiveness.Until(reason: run.Bake.DescribeUnsettled, step: () => {
+            Drive(run.Bake, run.Dresser, frame, materials, shapes);
+            return ++frames >= SdfMeshTier.SettleFrames && run.Bake.DetailSettled;
+        });
+        Assert.NotEmpty(run.Dresser.Dress(frame).DressedDraws());
+        Assert.Contains("floor-promoted=1 ", run.Bake.DescribeFloors());
+    }
+
+    [Fact]
+    public void OnlyAColdCutNeedsThePreviousImage() {
+        var seat = ViewAt(Vector3.Zero);
+        var other = ViewAt(new Vector3(0f, 0f, 80f));
+        var previous = SdfDisplayDemand.Capture([seat], 720);
+        Assert.False(SdfDisplayDemand.Capture([other], 720).UnpredictedCutFrom(previous));
+        var cut = SdfDisplayDemand.Capture([other with { CutRevision = 1 }], 720);
+        Assert.True(cut.UnpredictedCutFrom(previous));
+        Assert.False(cut.UnpredictedCutFrom(SdfDisplayDemand.Capture([seat, other], 720)));
+        Assert.True(cut.UnpredictedCutFrom(SdfDisplayDemand.Capture([seat, other with { DisplayHeight = 40f }], 720)));
+        Assert.False(cut.UnpredictedCutFrom(SdfDisplayDemand.Empty));
+    }
+
+    [Fact]
     public void ASettledViewLoopReusesItsTiersUntilTheBakeIdentityChanges() {
         Shape[] shapes = [Shapes[2]];
         var (program, materials) = Program(shapes);

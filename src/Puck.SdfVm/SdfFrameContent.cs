@@ -47,8 +47,6 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     }
     /// <summary>Gets the moved-set endpoint captured with this frame's borrowed transform table.</summary>
     public long MovedTransformsSerial { get; private init; }
-    /// <summary>Display demand from another residency showing this scene in the same coordinates.</summary>
-    public SdfDisplayDemand? BorrowedDemand { get; init; }
     internal SdfDisplayDemand? DisplayDemand { get; init; }
     /// <summary>Where this frame's views are heading: each a view of this frame whose camera is easing toward another
     /// (a cut moving to another wall, a zoom narrowing), at the camera it is heading to. They render nothing and are

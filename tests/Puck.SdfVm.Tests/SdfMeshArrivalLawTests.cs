@@ -84,6 +84,54 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
         Assert.Contains(relocations, rig.Engine.DescribeLanding());
     }
     [Fact]
+    public void ARefusedCachedFloorIsEvictedAndDoesNotCountAsPendingOrFailed() {
+        var (program, _) = SdfMeshPathBakeLawTests.Program([SdfMeshPathBakeLawTests.Shapes[2]]);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            Residency = "cached-floor",
+            PlannedTier = group => group.FloorTier,
+        });
+        var nominal = Assert.Single(SdfMeshBakeGroup.Plan(program, frame.DynamicTransforms, 100f,
+            static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
+            tier: group => group.FloorTier));
+        var large = new SdfMesh(new Vector3[1 << 21], new uint[] { 0, 1, 2 });
+        try {
+            run.Bake.Library.Store(nominal.Sealed, large, nominal.MaterialOrder).Release();
+            var draw = Assert.Single(run.Dresser.Dress(frame).DressedDraws());
+            Assert.Contains("floor-not-ready=1 ", run.Bake.DescribeFloors());
+
+            using var rig = new Rig(1);
+            rig.Engine.ForceMeshLimit(0);
+            var packed = Frame(rig.LiveProgram, 0f, Transforms(1)) with {
+                MeshDraws = [HostDraw("floor", 1f) with { Mesh = draw.Mesh }],
+            };
+            RenderRootCut(rig, packed);
+            Assert.True(rig.Engine.RefusesMesh(draw.Mesh));
+            run.Bake.ObserveResidency(rig.Engine);
+            var counts = run.Bake.DescribeFloors();
+            Assert.Contains("floor-not-ready=0 ", counts);
+            Assert.Contains("floor-bake-failed=0 ", counts);
+            Assert.Contains("floor-evicted=1 ", counts);
+        } finally { large.Release(); }
+    }
+
+    [Fact]
+    public void EachDrainedLandingReturnsItsStagingPromise() {
+        using var rig = new Rig(1);
+        var frame = Frame(program: rig.LiveProgram, time: 0, transforms: Transforms(slots: 1));
+        string Reserved() => rig.Engine.DescribeLanding().Split(' ').Single(word =>
+            word.StartsWith("staging-reserved=", StringComparison.Ordinal));
+        var before = Reserved();
+        for (var i = 1; i <= 8; i++) {
+            var draw = HostDraw(identity: $"arrival-{i}", x: i);
+            LandRootCut(frame: frame with { MeshDraws = new[] { draw } }, rig: rig);
+            rig.Engine.GpuWork.Pump(tables: rig.Engine);
+            Assert.True(rig.Engine.MeshStands(draw.Mesh));
+            Assert.Equal(before, Reserved());
+        }
+    }
+
+    [Fact]
     public void LandingCompletionAndStandingRequireTheRecordedPageGeneration() {
         var pages = new GpuBufferPages((16L << 20), GpuBufferPages.MinimumPageBytes);
         using var rig = new Rig(1, meshPages: pages);

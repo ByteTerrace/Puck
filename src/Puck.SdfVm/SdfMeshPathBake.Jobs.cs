@@ -250,7 +250,7 @@ public sealed partial class SdfMeshPathBake {
     // Takes what the bake's jobs settled into its channel since the frame before, at the frame's preparation: a floor
     // judgement that refused its floor declines it as the frames see it (TraceVerdict.Declined), and a job whose unit
     // threw is reported and its cleanup run (BakeJob.Discard; nothing for a job that ran to its end). Answers whether a
-    // verdict declined a floor. Under the gate, on the frame's thread.
+    // verdict changed the display or trace choice for a floor. Under the gate, on the frame's thread.
     private bool DrainJobs() {
         if (Volatile.Read(location: ref m_jobResults) is not { } results) { return false; }
 
@@ -259,18 +259,25 @@ public sealed partial class SdfMeshPathBake {
         if ((m_drainThread != 0) && (m_drainThread != thread)) { return false; }
         m_drainThread = thread;
 
-        var declined = false;
+        var changed = false;
 
         while (results.TryRead(result: out var result)) {
             if (result.Fault is { } fault) {
                 SdfMeshBakeReport.WorkFailed(exception: fault.SourceException);
-            } else if ((result.Job is FloorJudgement judgement) && (judgement.Verdict.State == TraceVerdict.Refused)) {
-                judgement.Verdict.Declined = true;
-                declined = true;
+            } else if (result.Job is FloorJudgement { Verdict: var verdict } && verdict.State is TraceVerdict.Admitted or TraceVerdict.Refused) {
+                verdict.Declined = verdict.State == TraceVerdict.Refused;
+                verdict.Drawable = verdict.Covers;
+                if (!verdict.Covers) {
+                    // The comparison product is already drawn. It becomes the
+                    // coarsest permitted draw until the shape changes.
+                    verdict.DisplayLimit = verdict.FinerTier;
+                    Interlocked.Increment(ref m_promotedFloors);
+                }
+                changed = true;
             }
             result.Job.Discard();
         }
-        return declined;
+        return changed;
     }
     // Describes the bake's jobs on the pool for its work line (DescribeWork): the stages queued every bake's, this bake's
     // jobs unsettled, the units they ran and those past the pool's bound with the longest, and the pool's background work.

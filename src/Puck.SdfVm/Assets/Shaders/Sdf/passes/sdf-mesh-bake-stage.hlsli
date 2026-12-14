@@ -73,6 +73,7 @@ struct SdfBakeSurfaceRow {
     uint Answer;
     // The thread's walks (sdfWorkSteps) when the row started, so the row counts its own.
     uint Steps;
+    float Iso;
 };
 groupshared SdfBakeSurfaceRow sdfBakeRows[64];
 // The next of the workgroup's SDF_EDGE_ROOT_GROUP_ROWS rows no thread has taken: each thread starts on its own slot's
@@ -220,7 +221,7 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
         SdfHit hit = mapCore(probe, maskBase, false);
         sdfWorkSteps++;
         if (tap == 0u) {
-            meshBakeSamplesRW[word] = asuint(hit.distance);
+            meshBakeSamplesRW[word] = asuint(hit.distance - cell.z);
             covered = sdfFieldDualCovered;
             if (covered) {
                 gradient = rotatePointByInverseQuaternion(hit.gradient, orientation);
@@ -271,7 +272,7 @@ bool sdfBakeSurfaceStart(uint sample, uint count, uint slot, inout float4 orient
     bool framed = sdfBakeEnter(rowBase, orientation, translation);
     maskBase = worldInstanceMaskBase(lattice);
     // A surface lattice's cell row holds its tap spacing and the field's step scale (SdfMeshBakeBlock.WriteLattice).
-    float2 cell = asfloat(passGroup.meshBakeLattices[rowBase + 1u].xy);
+    float3 cell = asfloat(passGroup.meshBakeLattices[rowBase + 1u].xyz);
     sdfDualLocalSpacing = cell.x;
     uint outputBase = passGroup.meshBakeLattices[rowBase + 4u].w >> 2u;
     uint code = (uint)edge.w;
@@ -284,6 +285,7 @@ bool sdfBakeSurfaceStart(uint sample, uint count, uint slot, inout float4 orient
     row.Shift = translation;
     row.Axis = (code & SDF_EDGE_ROOT_AXIS_MASK) | (framed ? SDF_BAKE_SURFACE_FRAMED : 0u);
     row.Value = 0.0;
+    row.Iso = cell.z;
     row.Word = outputBase + local;
     row.Answer = outputBase + dims.z + SDF_EDGE_ROOT_ANSWER_WORDS * local;
     row.Steps = sdfWorkSteps;
@@ -331,7 +333,7 @@ void sdfBakeSurface(uint base, uint count, uint slot) {
         GroupMemoryBarrier();
         bool answered = false;
         if (tap == 0u) {
-            sdfBakeRows[slot].Value = hit.distance;
+            sdfBakeRows[slot].Value = hit.distance - sdfBakeRows[slot].Iso;
             if (sdfFieldDualCovered) {
                 gradient = rotatePointByInverseQuaternion(hit.gradient, orientation);
                 answered = true;

@@ -50,7 +50,7 @@ public sealed partial class SdfWorldResidency {
     // view moved, else writes a frame of the held content with the views and settings the dresser fitted, which the
     // tables pack as any captured frame. Called after a capture path's film gate, never under a converging capture.
     private bool TryHoldContent(in FrameContext context) {
-        if (!m_contentStill || HoldsFrame || m_programPending || MeshPathBake.KernelIdentityPending || (m_pendingFrame is not null) || (m_pipelineWaiting is not null) ||
+        if (!m_contentStill || HoldingCut || HoldsFrame || m_programPending || MeshPathBake.KernelIdentityPending || (m_pendingFrame is not null) || (m_pipelineWaiting is not null) ||
             m_parked || (m_tables is null) || (SourceWaiting is not null) || (m_frameSource is not SdfCompositionFrameSource source) ||
             (m_frame is not { TickLocked: false, ConvergesLighting: false } held) || !ReferenceEquals(objA: held, objB: m_packedFrame) ||
             ((held.UpdateRates & SdfUpdateRates.Views) == 0)) {

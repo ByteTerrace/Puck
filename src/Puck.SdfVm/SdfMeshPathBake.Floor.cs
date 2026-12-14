@@ -18,8 +18,8 @@ namespace Puck.SdfVm;
 // door every drawn mesh passes is Group.Shown, read by the dresser through FrameAccess.MeshOf; the floor reaches it as
 // the arrival's own product, as the replaced group's shown mesh while a finer tier lands ahead (ShowReplaced, the one
 // place a replacement keeps its predecessor's floor), and as the product an eviction puts in a refused group's place.
-// Nothing enforces that a group has a floor: one taken whole from the library, or replanned with nothing shown, keeps
-// none until it arrives again, and the floor counts name such groups (DescribeFloors).
+// A library hit or replan may supply detail first. FillFloors restores its floor behind demand. A failed display
+// comparison keeps the finer product as the display floor independently of the lighting verdict.
 //
 // The floor is also the mesh the irradiance volume traces in the group's place (Group.Trace, read by the dresser through
 // FrameAccess.TraceOf into SdfMeshDraw.Trace): the plan alone chooses it, so a view's retier or the budget's bias leaves
@@ -49,8 +49,36 @@ public sealed partial class SdfMeshPathBake {
     // hold theirs.
     private void ListKeepers() {
         m_keepers.Clear();
+        m_missingFloors.Clear();
         foreach (var group in m_groups) {
             if (group.KeptFloor is not null) { Keep(group: group); }
+            QueueFloor(group);
+        }
+    }
+
+    // A ready detail can arrive straight from the library or survive a replan.
+    // Give it a floor through the existing replacement pipeline. Its detail keeps
+    // the draws, even when sampling or restoring the candidate fails.
+    private readonly Queue<Group> m_missingFloors = new();
+
+    private void QueueFloor(Group group) {
+        if (LandsAhead && Selection is null && group.NeedsFloor) { m_missingFloors.Enqueue(group); }
+    }
+
+    private void FillFloors(int active) {
+        var left = Math.Min(m_missingFloors.Count, SdfMeshTier.EvictionPieces);
+        while (left-- > 0 && active < SdfMeshTier.MaxInFlight) {
+            var drawing = m_missingFloors.Dequeue();
+            if (!drawing.NeedsFloor || !GroupList.Holds(drawing)) { continue; }
+            if (drawing.Ahead || drawing.Replaces is not null) { m_missingFloors.Enqueue(drawing); continue; }
+            if (RungOf(drawing, drawing.FloorTier) is not { } floor) {
+                drawing.FloorOutcome = SdfProductOutcome.ShapeRefused;
+                continue;
+            }
+            floor.FillingFloor = true;
+            floor.InView = false;
+            _ = StartReplacement(group: floor, old: drawing, index: drawing.Index);
+            active++;
         }
     }
     // Finds each group whose drawn finer tier the mesh region refuses while the floor it keeps stands there: its draws
@@ -71,7 +99,7 @@ public sealed partial class SdfMeshPathBake {
 
             if (++at == count) { at = 0; }
             spent++;
-            if (group.Retired || !group.Listed || !group.Done || (group.Replaces is not null) || group.Ahead || (group.KeptFloor is not { } floor) || (group.Mesh is not { } mesh)) { continue; }
+            if (group.Retired || !group.Listed || !group.Done || (group.Replaces is not null) || group.Ahead || !group.FloorDrawable || (group.KeptFloor is not { } floor) || (group.Mesh is not { } mesh)) { continue; }
             spent += (mesh.PieceCount + floor.PieceCount);
             if (!AnyPiece(mesh: mesh, tables: tables, test: static (region, piece) => region.RefusesMesh(mesh: piece)) || AnyPiece(mesh: floor, tables: tables, test: static (region, piece) => !region.MeshStands(mesh: piece))) { continue; }
             m_evictions.Add(item: group);
@@ -100,7 +128,7 @@ public sealed partial class SdfMeshPathBake {
                 program: frame.Program,
                 sampled: m_sampled,
                 stale: static _ => true,
-                tier: static planned => planned.FloorTier,
+                tier: _ => group.KeptFloorTier,
                 transforms: frame.DynamicTransforms
             );
 
@@ -135,12 +163,21 @@ public sealed partial class SdfMeshPathBake {
 
         public int State { get => Volatile.Read(location: ref m_state); set => Volatile.Write(location: ref m_state, value: value); }
         public bool Declined { get; set; }
+        public float DisplayReach { get; set; }
+        public int FinerTier { get; set; }
+        public bool TestsLighting { get; set; }
+        // The worker publishes through the result channel. Only the frame
+        // thread changes the visibility of a floor already held by a dress.
+        public bool Covers { get; set; }
+        public bool Drawable { get; set; }
+        public int DisplayLimit { get; set; } = SdfMeshTier.Last;
     }
 
     // The judgement queued last, which the next runs after, so the judge takes one floor after another and its work never
     // takes more than a worker; and the verdicts given. Written on the frame's thread under the gate (JudgeFloors).
     private FloorJudgement? m_lastJudgement;
     private long m_admittedFloors;
+    private long m_promotedFloors;
     private long m_declinedFloors;
     // The verdicts the library or its store already held, which cost no judging.
     private long m_keptVerdicts;
@@ -163,16 +200,21 @@ public sealed partial class SdfMeshPathBake {
 
         while (m_judgeable.TryDequeue(result: out var group)) {
             group.ClearJudging();
-            // An emitting group traces what it draws whatever a verdict says (TraceOf), so it owes none.
-            if (group.Retired || group.Glass || group.Dynamic || Emits(group: group) || !group.OwesVerdict) { continue; }
-            group.FloorVerdict!.State = TraceVerdict.Judging;
+            if (group.Retired || !group.OwesVerdict) { continue; }
+            var verdict = group.FloorVerdict!;
+            verdict.State = TraceVerdict.Judging;
+            verdict.FinerTier = group.Tier;
+            // At the nearest distance at which this rung is drawable its cell
+            // spans half a display pixel. The draw tolerates twice that error.
+            verdict.DisplayReach = 2f * SdfMeshTier.Cell(group.KeptFloorTier);
+            verdict.TestsLighting = !group.Glass && !group.Dynamic && !Emits(group);
             // The pair's verdict is the library's to keep where both meshes are named by a geometry under one bake
             // identity: the floor's, which a floor carried across a replan no longer has, and the group's own.
             (UInt128 Bake, SdfMeshGeometry Floor, SdfMeshGeometry Finer)? key = (((group.FloorGeometry is { } floorGeometry) && (group.Identity == Identity.Value))
                 ? (Identity.Value, floorGeometry, group.Sealed)
                 : null);
 
-            QueueJudgement(finer: group.JudgedAgainst!.Acquire(), floor: group.CurrentFloor!.Acquire(), key: key, verdict: group.FloorVerdict);
+            QueueJudgement(finer: group.JudgedAgainst!.Acquire(), floor: group.CurrentFloor!.Acquire(), key: key, verdict: verdict);
         }
     }
     // Queues the judgement of one floor against the finer product it is held to, both claimed until judged, as a job of
@@ -193,25 +235,21 @@ public sealed partial class SdfMeshPathBake {
     // until the judgement ends, or until the pool discards it (Dispose), which leaves the floor unjudged and traced.
     private sealed class FloorJudging(SdfMeshPathBake bake, SdfMesh floor, SdfMesh finer, TraceVerdict verdict, (UInt128 Bake, SdfMeshGeometry Floor, SdfMeshGeometry Finer)? key) : Puck.Abstractions.Jobs.IResumableWork, IDisposable {
         private SdfMeshTraceJudge.Judging? m_check;
+        private bool? m_coverage;
         private bool m_ended;
 
         public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
             if (m_ended) { return true; }
             try {
-                if (m_check is null) {
-                    if ((key is { } known) && (bake.Library?.TraceVerdict(finer: known.Finer, floor: known.Floor, identity: known.Bake) is { } kept)) {
-                        Interlocked.Increment(location: ref bake.m_keptVerdicts);
-                        End(admitted: kept);
-                        return true;
-                    }
-                    m_check = new SdfMeshTraceJudge.Judging(finer: finer, floor: floor);
+                m_coverage ??= Check(verdict.DisplayReach, budget);
+                if (m_coverage is not { } covers) { return false; }
+                verdict.Covers = covers;
+                if (verdict.TestsLighting && verdict.DisplayReach != SdfMeshTraceJudge.Tolerance) {
+                    if (Check(SdfMeshTraceJudge.Tolerance, budget) is not { } admitted) { return false; }
+                    End(admitted);
+                } else {
+                    End(covers);
                 }
-                if (!m_check.Advance(budget: budget)) { return false; }
-
-                var admitted = m_check.Admitted;
-
-                if (key is { } judged) { bake.Library?.KeepTraceVerdict(admitted: admitted, finer: judged.Finer, floor: judged.Floor, identity: judged.Bake); }
-                End(admitted: admitted);
             } catch (Exception exception) {
                 // A floor the judge cannot read stays unjudged and traced; the failure is reported, never thrown at a frame.
                 verdict.State = TraceVerdict.Unjudged;
@@ -220,6 +258,24 @@ public sealed partial class SdfMeshPathBake {
             }
             return true;
         }
+        private bool? Check(float reach, Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (m_check is null) {
+                if (key is { } known && bake.Library?.TraceVerdict(known.Bake, known.Floor, known.Finer, reach) is { } kept) {
+                    if (reach == SdfMeshTraceJudge.Tolerance && verdict.TestsLighting) {
+                        Interlocked.Increment(ref bake.m_keptVerdicts);
+                    }
+                    return kept;
+                }
+                m_check = new SdfMeshTraceJudge.Judging(floor, finer) { Reach = reach };
+            }
+            if (!m_check.Advance(budget)) { return null; }
+            var admitted = m_check.Admitted;
+            m_check.Dispose();
+            m_check = null;
+            if (key is { } judged) { bake.Library?.KeepTraceVerdict(judged.Bake, judged.Floor, judged.Finer, reach, admitted); }
+            return admitted;
+        }
+
         // Lets go of a floor the pool discarded before it was judged: it stays unjudged and traced.
         public void Dispose() {
             if (m_ended) { return; }
@@ -229,10 +285,9 @@ public sealed partial class SdfMeshPathBake {
 
         private void End(bool admitted) {
             verdict.State = (admitted ? TraceVerdict.Admitted : TraceVerdict.Refused);
-            if (admitted) {
-                Interlocked.Increment(location: ref bake.m_admittedFloors);
-            } else {
-                Interlocked.Increment(location: ref bake.m_declinedFloors);
+            if (verdict.TestsLighting) {
+                if (admitted) { Interlocked.Increment(ref bake.m_admittedFloors); }
+                else { Interlocked.Increment(ref bake.m_declinedFloors); }
             }
             Finish();
         }
@@ -282,8 +337,10 @@ public sealed partial class SdfMeshPathBake {
     /// and at their drawn mesh, the floors the trace judge admitted and declined, and those it still owes.</summary>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public string DescribeFloors() {
+        m_measure.JoinMeasure();
         using (EnterGate(site: BakeGate.Read)) {
             int shown = 0, owed = 0, pending = 0, empty = 0, refused = 0, failed = 0, kept = 0, none = 0;
+            int notReady = 0, bakeFailed = 0, evicted = 0;
             var owedError = 0f;
             Span<long> bytes = stackalloc long[6];
             Span<int> floors = stackalloc int[6];
@@ -297,7 +354,7 @@ public sealed partial class SdfMeshPathBake {
                 if (group.Shown is not null) {
                     var showing = (group.Replaces ?? group);
 
-                    if (showing.AtFloor) {
+                    if (showing.AtDisplayFloor) {
                         shown++;
                         // A floor a view reads whose demand asks a finer tier: facets on screen, whatever the tier
                         // decisions owe.
@@ -318,7 +375,21 @@ public sealed partial class SdfMeshPathBake {
                         case SdfProductOutcome.Empty: empty++; break;
                     }
                 }
-                if ((group.Floor is not { } floor) || !counted.Add(item: floor)) { continue; }
+                // Count groups before de-duplicating the storage they share. An
+                // intentionally empty field owes no surface.
+                if (group.Floor is not { } floor) {
+                    if ((atFloor ? group.CpuOutcome : group.FloorOutcome) is SdfProductOutcome.Failed or SdfProductOutcome.ShapeRefused) { bakeFailed++; }
+                    else if (group.CpuOutcome != SdfProductOutcome.Empty) { notReady++; }
+                    continue;
+                }
+                if (m_observedTables is not { } tables) { notReady++; }
+                else {
+                    switch (PlacementOf(tables, floor)) {
+                        case AheadState.Landing: notReady++; break;
+                        case AheadState.Refused: evicted++; break;
+                    }
+                }
+                if (!counted.Add(item: floor)) { continue; }
 
                 var kind = ((int)ClassOf(floor: floor, group: group));
 
@@ -335,7 +406,7 @@ public sealed partial class SdfMeshPathBake {
                 if (TraceOf(group: group) is null) { drawn++; } else { traced++; }
             }
             judging = (Volatile.Read(location: ref m_judgeOwner)?.Unsettled ?? 0);
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-not-ready={notReady} floor-bake-failed={bakeFailed} floor-evicted={evicted} floor-promoted={Interlocked.Read(ref m_promotedFloors)} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-floor={traced} trace-drawn={drawn} trace-admitted={Interlocked.Read(location: ref m_admittedFloors)} trace-declined={Interlocked.Read(location: ref m_declinedFloors)} trace-kept={Interlocked.Read(location: ref m_keptVerdicts)} trace-judging={judging}");
             for (var kind = 0; (kind < bytes.Length); kind++) {
                 var name = ((FloorClass)kind).ToString().ToLowerInvariant();

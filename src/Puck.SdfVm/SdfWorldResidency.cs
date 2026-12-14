@@ -264,7 +264,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         return [
             MeshPathBake.DescribeResidency(radius: radius),
             MeshPathBake.DescribeWork(),
-            MeshPathBake.DescribeFloors(),
+            $"{MeshPathBake.DescribeFloors()} floor-hold={(HoldingCut ? 1 : 0)} floor-held-frames={m_heldFloorFrames}",
             $"{(MeshPathBake.Library.Disk?.DescribeReads() ?? "store=none")} {SdfMesh.DescribeRestores()}",
             (m_tables?.DescribeLanding() ?? "region=none"),
             (m_tables?.DescribeRegionFlushes() ?? "region-flushes=none"),
@@ -296,6 +296,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>The mapped display inputs of the latest captured scene.</summary>
     public SdfDisplayDemand DisplayDemand => MeshDemand.Display;
     private SdfDisplayDemand m_lastDisplayDemand = SdfDisplayDemand.Empty;
+    private bool m_cutPending;
+    private bool m_coveredView;
+    private long m_heldFloorFrames;
+    internal bool HoldingCut { get; private set; }
     /// <summary>Reads readiness on the frame thread, including the dependency used by static lighting.</summary>
     public SdfResidencyReadiness Readiness {
         get {
@@ -346,7 +350,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
     public bool OwesPreparation => MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null) ||
-        (!m_parked && !SightLetGo && (SourceWaiting is not null || OwesFirstFrame || PackRefused || MeshPathBake.KernelIdentityPending ||
+        (!m_parked && !SightLetGo && (SourceWaiting is not null || OwesFirstFrame || HoldingCut || PackRefused || MeshPathBake.KernelIdentityPending ||
             MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
     /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
     /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
@@ -597,7 +601,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // The signals reset before the tables go, as a park's do (Park).
         ResetReady();
         Reset(source: ref m_tablesBuilt);
-        m_tables?.Dispose();
+        if (m_tables is { } tables) {
+            if (deviceLost) {
+                MeshPathBake.ForgetTables(tables);
+                HoldingCut = m_cutPending = m_coveredView = false;
+                m_heldFloorFrames = 0;
+            }
+            tables.Dispose();
+        }
         Volatile.Write(location: ref m_tables, value: null);
         m_probeTables = null;
         ForgetContent();
@@ -1129,6 +1140,16 @@ public sealed partial class SdfWorldResidency : IDisposable {
         PrepareShade(device: device, frame: m_frame!);
         FollowRunningCode();
         MeshPathBake.ObserveResidency(tables: tables);
+        // A moving eye can outpace its prediction, just as a hard cut can.
+        // Preserve the last complete view in either case. A first binding
+        // has no such image and can still follow a warm residency in place.
+        var rendered = MeshDemand.Display.RenderedCount > 0;
+        var missing = MeshPathBake.MissingVisibleMeshes;
+        HoldingCut = rendered && ((m_coveredView && missing) ||
+            ((m_cutPending || HoldingCut) && (missing || MeshPathBake.DressOwed() || tables.DrawsAwaitMeshes)));
+        if (HoldingCut) { m_heldFloorFrames++; }
+        else if (rendered && !missing && !tables.DrawsAwaitMeshes && MeshPathBake.Program is not null) { m_coveredView = true; }
+        m_cutPending = false;
         EnsureProbeWork(tables: tables);
         using (HostFrameWork.Measure(HostFrameWorkPart.Lighting)) {
             // Only a frame whose lighting converges waits for the bake's gate to read its static meshes exactly; any other
@@ -1648,6 +1669,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // Every view draws the program's baked meshes, landed first where its views stand.
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         var demand = frame.CaptureDemandIfNeeded(height: m_height, previous: m_lastDisplayDemand);
+        if (demand.UnpredictedCutFrom(m_lastDisplayDemand)) { m_cutPending = true; }
         m_lastDisplayDemand = demand;
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         var rows = frame.Settings.Tolerance.BakeRows;

@@ -79,7 +79,7 @@ public static class SdfMeshBakeBlock {
 
         WriteVector3(block: block, offset: 0, value: lattice.Origin);
         WriteUInt32(block: block, offset: 12, value: first);
-        WriteVector3(block: block, offset: 16, value: (lattice.Points.IsEmpty ? lattice.Cell : new Vector3(x: lattice.TapSpacing, y: lattice.StepScale, z: 0f)));
+        WriteVector3(block: block, offset: 16, value: (lattice.Points.IsEmpty ? lattice.Cell : new Vector3(x: lattice.TapSpacing, y: lattice.StepScale, z: lattice.SurfaceIso)));
         WriteUInt32(block: block, offset: 28, value: (lattice.SamplesWorld ? SdfMeshBakeLattice.WorldSelection : ((uint)selectionBase)));
         WriteUInt32(block: block, offset: 32, value: ((uint)lattice.Dims.X));
         WriteUInt32(block: block, offset: 36, value: (lattice.Searches ? ((uint)edgeBase) : ((uint)lattice.Dims.Y)));

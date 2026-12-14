@@ -122,6 +122,15 @@ public static class WorldWindowFrustumFit {
     /// <returns>The height in display pixels; zero when the viewer's resolution is unknown.</returns>
     public static float ShownHeight(in CameraSnapshot fitted, float viewerPixelsPerMetre) =>
         MathF.Max(x: 0f, y: ((2f * fitted.TanHalfFieldOfView) * viewerPixelsPerMetre));
+
+    /// <summary>Bounds a fitted window by its visible height on the display.
+    /// Before a fit or a viewer is available, no ray demands destination detail.</summary>
+    public static float DisplayDemand(WorldWindowFit? fit, float viewerPixelsPerMetre, float? displayedHeight) {
+        if (fit is not { } window) { return 0f; }
+        var height = ShownHeight(window.Camera, viewerPixelsPerMetre);
+        return displayedHeight is { } shown ? Math.Clamp(shown, 0f, height) : height;
+    }
+
     /// <summary>Returns the fit a window session renders through, against any viewer: a window inside a world another view
     /// renders fits to the camera that view renders with (a seat's presented there, or a window's one level up), as the
     /// boot world's windows fit to the presentation's viewer (<see cref="WorldSeatViewports.Viewer"/>). The fit's

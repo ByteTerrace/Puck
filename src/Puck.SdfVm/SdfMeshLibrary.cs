@@ -70,20 +70,21 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     // The trace judge's verdicts every bake holding the library reads and gives, by bake identity and the two
     // geometries: a verdict is a function of the two meshes and the judge alone, so a floor one residency judged is
     // judged for every other, and the store keeps it between runs.
-    private readonly ConcurrentDictionary<(UInt128 Identity, SdfMeshGeometry Floor, SdfMeshGeometry Finer), bool> m_verdicts = new();
+    private readonly ConcurrentDictionary<(UInt128 Identity, SdfMeshGeometry Floor, SdfMeshGeometry Finer, float Reach), bool> m_verdicts = new();
 
     /// <summary>Returns the trace judge's verdict on a floor and a finer mesh of one group, where a bake holding the
     /// library gave it in this run or the store kept it from an earlier one.</summary>
     /// <param name="identity">The identity of the bake that meshed both meshes.</param>
     /// <param name="floor">The floor's geometry.</param>
     /// <param name="finer">The finer mesh's geometry.</param>
+    /// <param name="reach">The coverage tolerance in mesh units.</param>
     /// <returns>Whether the floor was admitted, or <see langword="null"/> when no verdict on the pair is known.</returns>
     /// <remarks>Reads the judge's code identity (<see cref="SdfMeshTraceJudge.CodeIdentity"/>), whose first read walks
     /// the running build's modules: call it off the frame's thread.</remarks>
-    internal bool? TraceVerdict(UInt128 identity, SdfMeshGeometry floor, SdfMeshGeometry finer) {
-        if (m_verdicts.TryGetValue(key: (identity, floor, finer), value: out var known)) { return known; }
-        if (Disk?.TraceVerdict(finer: finer, floor: floor, identity: identity, judge: SdfMeshTraceJudge.CodeIdentity) is not { } kept) { return null; }
-        _ = m_verdicts.TryAdd(key: (identity, floor, finer), value: kept);
+    internal bool? TraceVerdict(UInt128 identity, SdfMeshGeometry floor, SdfMeshGeometry finer, float reach) {
+        if (m_verdicts.TryGetValue(key: (identity, floor, finer, reach), value: out var known)) { return known; }
+        if (Disk?.TraceVerdict(finer: finer, floor: floor, identity: identity, judge: JudgeAt(reach)) is not { } kept) { return null; }
+        _ = m_verdicts.TryAdd(key: (identity, floor, finer, reach), value: kept);
 
         return kept;
     }
@@ -92,10 +93,14 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <param name="identity">The identity of the bake that meshed both meshes.</param>
     /// <param name="floor">The floor's geometry.</param>
     /// <param name="finer">The finer mesh's geometry.</param>
+    /// <param name="reach">The coverage tolerance in mesh units.</param>
     /// <param name="admitted">The verdict.</param>
-    internal void KeepTraceVerdict(UInt128 identity, SdfMeshGeometry floor, SdfMeshGeometry finer, bool admitted) {
-        if (m_verdicts.TryAdd(key: (identity, floor, finer), value: admitted)) { Disk?.KeepTraceVerdict(admitted: admitted, finer: finer, floor: floor, identity: identity, judge: SdfMeshTraceJudge.CodeIdentity); }
+    internal void KeepTraceVerdict(UInt128 identity, SdfMeshGeometry floor, SdfMeshGeometry finer, float reach, bool admitted) {
+        if (m_verdicts.TryAdd(key: (identity, floor, finer, reach), value: admitted)) { Disk?.KeepTraceVerdict(admitted: admitted, finer: finer, floor: floor, identity: identity, judge: JudgeAt(reach)); }
     }
+    // The same geometry can stand in for probes but miss the display tolerance.
+    private static UInt128 JudgeAt(float reach) => SdfMeshTraceJudge.CodeIdentity ^ BitConverter.SingleToUInt32Bits(reach);
+
     /// <summary>Gets the counts of the groups planned again as a frame input moved (<see cref="SdfMeshInputs"/>) every bake
     /// holding the library counts into, so one source reads a presentation's residencies together.</summary>
     public WorkCounterSet Inputs { get; } = SdfMeshInputs.Counters();

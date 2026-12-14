@@ -421,14 +421,15 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
         m_dressedCamera = camera;
         m_dressedFarDistance = WorldRenderFarDistance.Resolve(defaults: m_mirror.Definition.Render);
+        float? display = m_windowFit is null ? null :
+            WorldWindowFrustumFit.DisplayDemand(fitted, ViewerPixelsPerMetre?.Invoke() ?? 0f, null);
         m_views.Clear();
         m_views.Add(item: new SdfViewSnapshot(
             Camera: camera,
             Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)
         ) {
-            DemandHeight = ((fitted is null)
-                ? 0f
-                : WorldWindowFrustumFit.ShownHeight(fitted: in camera, viewerPixelsPerMetre: (ViewerPixelsPerMetre?.Invoke() ?? 0f))),
+            DisplayHeight = display,
+            DemandHeight = display ?? height,
             ImageWindow = (fitted?.Window ?? default),
             Quality = (Session?.NestedViewQuality(view: ViewName) ?? default),
             RenderScale = (((Session is { } settings) && (ViewName is { } name)) ? settings.Ceiling(view: name) : 1f),

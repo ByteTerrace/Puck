@@ -79,6 +79,10 @@ internal sealed class SdfMeshTriangleGrid : IDisposable {
     private OwnedBuffer<int>? m_counts;
     private int m_occupied;
     private int m_total;
+    // A long slanted triangle can cover a cubic number of grid cells even
+    // when the number of surface witnesses is small. Audits have no cap.
+    public long ReferenceLimit { get; init; } = long.MaxValue;
+    public bool OverLimit { get; private set; }
     private int m_at;
 
     private enum BuildPhase { Box, Count, Starts, Lay, Built }
@@ -132,6 +136,10 @@ internal sealed class SdfMeshTriangleGrid : IDisposable {
 
             while (m_cursor < m_triangleCount) {
                 var (cellLow, cellHigh) = CellsOf(indices: indices, positions: positions, triangle: m_cursor);
+                if (VisitsOf(cellLow, cellHigh) > ReferenceLimit - m_total) {
+                    OverLimit = true;
+                    return true;
+                }
 
                 for (var z = cellLow.Z; (z <= cellHigh.Z); z++) {
                     for (var y = cellLow.Y; (y <= cellHigh.Y); y++) {
@@ -192,27 +200,58 @@ internal sealed class SdfMeshTriangleGrid : IDisposable {
     private static int VisitsOf((int X, int Y, int Z) low, (int X, int Y, int Z) high) =>
         (int)Math.Min(val1: int.MaxValue, val2: ((((long)high.X - low.X) + 1L) * (((long)high.Y - low.Y) + 1L) * (((long)high.Z - low.Z) + 1L)));
 
-    // The distance to the nearest triangle within the reach, or the reach when none lies within it.
-    public float Nearest(Vector3 point, float reach, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices) {
-        var low = Cell(point: (point - new Vector3(value: reach)));
-        var high = Cell(point: (point + new Vector3(value: reach)));
+    // Adjacent witnesses of a broad face often have the same supporting triangle.
+    // The previous hit is only a hint. Every failure still visits the full search box.
+    private int m_lastHit = -1;
+
+    public bool Covers(Vector3 point, float reach, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices) {
+        if (m_lastHit >= 0 && Distance(point, positions, indices, m_lastHit) < reach) { return true; }
+        return Search(point, reach, positions, indices, stopWithin: reach) < reach;
+    }
+
+    // An audit needs the minimum. A coverage witness can stop at its first hit.
+    public float Nearest(Vector3 point, float reach, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices) =>
+        Search(point, reach, positions, indices, stopWithin: 0f);
+
+    private float Search(Vector3 point, float reach, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float stopWithin) {
+        var low = Cell(point - new Vector3(reach));
+        var high = Cell(point + new Vector3(reach));
         var nearest = reach;
+        var centre = Cell(point);
+        if (stopWithin > 0f && centre.X >= m_low.X && centre.X <= m_high.X &&
+            centre.Y >= m_low.Y && centre.Y <= m_high.Y && centre.Z >= m_low.Z && centre.Z <= m_high.Z &&
+            TestCell(Key(centre.X, centre.Y, centre.Z), point, positions, indices, stopWithin, ref nearest)) {
+            return nearest;
+        }
 
-        // No triangle reaches a cell outside the mesh's own cell box.
-        for (var z = Math.Max(val1: low.Z, val2: m_low.Z); (z <= Math.Min(val1: high.Z, val2: m_high.Z)); z++) {
-            for (var y = Math.Max(val1: low.Y, val2: m_low.Y); (y <= Math.Min(val1: high.Y, val2: m_high.Y)); y++) {
-                for (var x = Math.Max(val1: low.X, val2: m_low.X); (x <= Math.Min(val1: high.X, val2: m_high.X)); x++) {
-                    if (!m_cells.TryGetValue(key: Key(x: x, y: y, z: z), value: out var slot)) { continue; }
-                    for (var at = m_starts[slot]; (at < m_starts[(slot + 1)]); at++) {
-                        var (a, b, c) = SdfMeshTriangle.Corners(indices: indices, positions: positions, triangle: m_triangles[at]);
-
-                        nearest = MathF.Min(x: nearest, y: Vector3.Distance(value1: point, value2: SdfMeshTriangle.Closest(a: a, b: b, c: c, p: point)));
-                    }
+        for (var z = Math.Max(low.Z, m_low.Z); z <= Math.Min(high.Z, m_high.Z); z++) {
+            for (var y = Math.Max(low.Y, m_low.Y); y <= Math.Min(high.Y, m_high.Y); y++) {
+                for (var x = Math.Max(low.X, m_low.X); x <= Math.Min(high.X, m_high.X); x++) {
+                    if (stopWithin > 0f && (x, y, z) == centre) { continue; }
+                    if (TestCell(Key(x, y, z), point, positions, indices, stopWithin, ref nearest)) { return nearest; }
                 }
             }
         }
-
         return nearest;
+    }
+
+    private bool TestCell(long key, Vector3 point, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float stopWithin, ref float nearest) {
+        if (!m_cells.TryGetValue(key, out var slot)) { return false; }
+        for (var at = m_starts[slot]; at < m_starts[slot + 1]; at++) {
+            var triangle = m_triangles[at];
+            var distance = Distance(point, positions, indices, triangle);
+            nearest = MathF.Min(nearest, distance);
+            if (distance < stopWithin) {
+                m_lastHit = triangle;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static float Distance(Vector3 point, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, int triangle) {
+        var (a, b, c) = SdfMeshTriangle.Corners(indices, positions, triangle);
+        return Vector3.Distance(point, SdfMeshTriangle.Closest(a: a, b: b, c: c, p: point));
     }
 
     // Frees the grid's native storage, a build's unfinished counts included.

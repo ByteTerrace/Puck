@@ -174,9 +174,9 @@ routes [
         steps [
           { $type: "pose", spawn: meadow }
           { $type: "line", text: "player.camera.view first" }
-          { $type: "go", point: galleryWorld(meadowX, 0, naveMid), pace: "walk", within: 0.35 }
-          { $type: "go", point: galleryWorld(galleryForecourt[0], 0, naveMid), pace: "walk", within: 0.35 }
-          { $type: "go", point: galleryWorld(entranceInside[0], 0, naveMid), pace: "walk", within: 0.35 }
+          { $type: "go", point: galleryWorld(meadowX, 0, naveMid), pace: "walk", within: 0.35, direct: true }
+          { $type: "go", point: galleryWorld(galleryForecourt[0], 0, naveMid), pace: "walk", within: 0.35, direct: true }
+          { $type: "go", point: galleryWorld(entranceInside[0], 0, naveMid), pace: "walk", within: 0.35, direct: true }
           { $type: "rest", seconds: 2 }
         ]
       }

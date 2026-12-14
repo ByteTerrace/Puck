@@ -67,6 +67,8 @@ internal static class SdfMeshTraceJudge {
     /// <param name="floor">The group's mesh at its coarsest tier.</param>
     /// <param name="finer">A mesh of the same geometry at a finer tier, in the same frame.</param>
     internal sealed class Judging(SdfMesh floor, SdfMesh finer) : IResumableWork, IDisposable {
+        // Both the grid and the witness spacing use the tolerance of this consumer.
+        public float Reach { get; init; } = Tolerance;
         private Phase m_phase;
         // Whether the first step took each mesh's need, which Release gives back; and their joined planes.
         private bool m_floorNeed;
@@ -108,8 +110,9 @@ internal static class SdfMeshTraceJudge {
                     case Phase.Grid: {
                         var (positions, indices) = Planes(mesh: (1 - m_direction));
 
-                        m_grid ??= new SdfMeshTriangleGrid(cellSize: Tolerance, triangleCount: (indices.Length / 3));
+                        m_grid ??= new SdfMeshTriangleGrid(cellSize: Reach, triangleCount: (indices.Length / 3)) { ReferenceLimit = MostWitnesses };
                         if (!m_grid.Build(budget: budget, indices: indices.Span, positions: positions.Span)) { return false; }
+                        if (m_grid.OverLimit) { End(admitted: false); break; }
                         (m_phase, m_triangle, m_row, m_column) = (Phase.Within, 0, 0, 0);
                         break;
                     }
@@ -163,9 +166,10 @@ internal static class SdfMeshTraceJudge {
 
                 while (m_triangle < (indices.Length / 3)) {
                     var (a, b, c) = SdfMeshTriangle.Corners(indices: indices.Span, positions: positions.Span, triangle: m_triangle);
-                    var steps = (long)StepsOf(a: a, b: b, c: c);
+                    var steps = (long)StepsOf(a, b, c, Reach);
 
                     m_witnesses += (((steps + 1) * (steps + 2)) / 2);
+                    if (m_witnesses > MostWitnesses) { return true; }
                     m_triangle++;
                     if (Stops(budget: budget, done: ref done)) { return false; }
                 }
@@ -183,18 +187,18 @@ internal static class SdfMeshTraceJudge {
 
             while (m_triangle < (fromIndices.Length / 3)) {
                 var (a, b, c) = SdfMeshTriangle.Corners(indices: fromIndices, positions: fromPositions, triangle: m_triangle);
-                var steps = StepsOf(a: a, b: b, c: c);
+                var steps = StepsOf(a, b, c, Reach);
 
                 // A triangle no wider than the tolerance is witnessed by its centroid, which every point of it lies within
                 // the tolerance of; a wider one by a grid of the tolerance over it, corners included.
                 if (steps == 0) {
-                    if (grid.Nearest(indices: toIndices, point: ((a + b + c) / 3f), positions: toPositions, reach: Tolerance) >= Tolerance) { return false; }
+                    if (!grid.Covers(indices: toIndices, point: ((a + b + c) / 3f), positions: toPositions, reach: Reach)) { return false; }
                 } else {
                     while (m_row <= steps) {
                         while (m_column <= (steps - m_row)) {
                             var witness = ((a + ((b - a) * (m_row / (float)steps))) + ((c - a) * (m_column / (float)steps)));
 
-                            if (grid.Nearest(indices: toIndices, point: witness, positions: toPositions, reach: Tolerance) >= Tolerance) { return false; }
+                            if (!grid.Covers(indices: toIndices, point: witness, positions: toPositions, reach: Reach)) { return false; }
                             m_column++;
                             if ((m_column <= (steps - m_row)) && Stops(budget: budget, done: ref done)) { return null; }
                         }
@@ -240,22 +244,12 @@ internal static class SdfMeshTraceJudge {
     }
     // The grid steps a triangle's witnesses take along its edges so that no two neighbours lie farther than the tolerance
     // apart: zero for a triangle no edge of which is longer than it.
-    private static int StepsOf(Vector3 a, Vector3 b, Vector3 c) {
+    private static int StepsOf(Vector3 a, Vector3 b, Vector3 c, float reach) {
         var longest = MathF.Max(x: Vector3.Distance(value1: a, value2: b), y: MathF.Max(x: Vector3.Distance(value1: b, value2: c), y: Vector3.Distance(value1: c, value2: a)));
 
-        return ((longest <= Tolerance) ? 0 : (int)MathF.Ceiling(x: (longest / Tolerance)));
-    }
-    // The witnesses a mesh's triangles take.
-    private static long Witnesses(ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices) {
-        var total = 0L;
-
-        for (var triangle = 0; (triangle < (indices.Length / 3)); triangle++) {
-            var (a, b, c) = SdfMeshTriangle.Corners(indices: indices, positions: positions, triangle: triangle);
-            var steps = (long)StepsOf(a: a, b: b, c: c);
-
-            total += (((steps + 1) * (steps + 2)) / 2);
-        }
-        return total;
+        if (longest <= reach) { return 0; }
+        var steps = MathF.Ceiling(longest / reach);
+        return steps < MostWitnesses ? (int)steps : (int)MostWitnesses;
     }
     // A held mesh's pieces as one triangle list: a published chunked mesh keeps no joined indices. A one-piece mesh is
     // read where it lies, for as long as its hold stands; a chunked one is joined into native buffers the check frees

@@ -127,8 +127,6 @@ public sealed partial class SdfMeshPathBake {
             return group.FloorTier;
         };
     }
-    // Whether a group planned past its floor tier finished with no surface and nothing else to show: its lattice's cells
-    // are wider than the group's parts, which a finer rung, at the latest its floor, resolves.
     // Takes an owed error and interval into the warm-up's worst until every group has landed once, and into the settled
     // worst after: a coarse floor drawing beside the camera while its first detail bakes says nothing of the scene once
     // it has landed. The scan runs only until the first time it finds every group landed.
@@ -150,8 +148,10 @@ public sealed partial class SdfMeshPathBake {
             m_warmupWorstOwedFrames = Math.Max(val1: m_warmupWorstOwedFrames, val2: frames);
         }
     }
-    private static bool MeshedNothingPastFloor(Group group) =>
-        (group.EmptyResult && group.Replaces is null && group.Tier > group.FloorTier);
+    // Take one step finer even at the nominal floor. An empty result below
+    // that tier settles unless the view itself demands still more detail.
+    private static bool MissedFloor(Group group) =>
+        group.EmptyResult && group.Replaces is null && group.AtFloor && group.Tier > group.FinestTier;
     // Whether a group the bake held has nothing to draw: none, or one still bringing its floor with nothing shown yet. A
     // planned group whose shape only such groups held plans its floor first (Tiers, HeldTiers.PlansFloor).
     private static bool Arrives(Group? old) => ((old is null) || ((old.Shown is null) && old.AtFloor));
@@ -267,13 +267,14 @@ public sealed partial class SdfMeshPathBake {
             if (group.Fill) {
                 if (!group.Done) { continue; }
                 m_replacing.RemoveAt(index: at);
-                FinishFill(fill: group, index: index, replaced: replaced);
+                if (group.FillingFloor) { GiveBack(group, replaced, index); }
+                else { FinishFill(fill: group, index: index, replaced: replaced); }
                 continue;
             }
             if (!group.Done || group.RetryPending || group.Ahead) { continue; }
             m_replacing.RemoveAt(index: at);
             // A finer rung taken because the replaced one meshed nothing takes its place whatever it meshed, so the next
-            // decision steps down from it (MeshedNothingPastFloor).
+            // decision steps down from it (MissedFloor).
             var placementGiveBack = group.PlacementRefused && replaced.Shown is { } prior &&
                 m_observedTables is { } tables && PlacementOf(tables, prior) == AheadState.Stands;
             if (((group.Failed || group.ShapeRefused || placementGiveBack || group.EmptyResult) &&
@@ -288,6 +289,9 @@ public sealed partial class SdfMeshPathBake {
                 };
                 GiveBack(index: index, replaced: replaced, replacement: group);
                 continue;
+            }
+            if (group.Shown is not null && replaced.EmptyResult && replaced.AtFloor && group.Tier < replaced.Tier) {
+                Interlocked.Increment(ref m_promotedFloors);
             }
             // The landed mesh replaces the drawn one: the replaced group retires here, its one place, and releases its mesh
             // once its last work ends. The tier the group's draws carry is its own from now on (FrameAccess.TierOf), a
@@ -439,16 +443,15 @@ public sealed partial class SdfMeshPathBake {
             if (float.IsPositiveInfinity(pixel) && (demanded > resident)) {
                 // A reader can return on a cut. Release detail to the floor already held for this shape.
                 // Keep the current product until a reader or a real eviction requires another bake.
-                demanded = (group.CurrentFloor is not null && !group.Live && group.FloorVerdict?.Declined != true)
+                demanded = (group.FloorDrawable && !group.Live)
                     ? Math.Clamp(value: group.KeptFloorTier, min: resident, max: demanded)
                     : resident;
             }
 
-            // A lattice past the floor steps over a part thinner than its cells, and one that meshed nothing covers
-            // nothing: a group a view reads owes the rung below it, down to its floor, whatever its demand asks. One no
-            // view reads owes nothing, since an unread rung the library lacks never starts (StartReplacement); a reader
-            // that comes back asks the rung then.
-            if (!float.IsPositiveInfinity(pixel) && MeshedNothingPastFloor(group: group)) { demanded = Math.Min(val1: demanded, val2: (resident - 1)); }
+            // A reader needs a surface even if a coarse cell stepped over the
+            // entire part. A missing floor with no reader waits for demand.
+            if (!float.IsPositiveInfinity(pixel) && MissedFloor(group: group)) { demanded = Math.Min(val1: demanded, val2: (resident - 1)); }
+            else if (group.CurrentFloor is not null && !group.FloorDrawable) { demanded = Math.Min(demanded, resident); }
 
             Decide(group: group, index: index, pixel: pixel, demanded: demanded, resident: resident);
             if ((demanded == resident) && !group.FirstDetailOwed && (group.Replaces is null)) {
@@ -650,6 +653,10 @@ public sealed partial class SdfMeshPathBake {
                 Over: over,
                 DemandRevision: Demand.Revision
             )));
+        }
+        if (m_missingFloors.Count != 0 && !over && OwedGroups == 0 && firstsOwed == 0 && firstsInFlight == 0 &&
+            inFlight == 0 && landing == 0 && owedWaiting == 0 && !replaced && Library.Policy != SdfMeshCachePolicy.Ladder) {
+            FillFloors(fills);
         }
         // A ladder bake's detail is settled once every drawn geometry's other rungs stand in the store too.
         var ladders = ((Library.Policy == SdfMeshCachePolicy.Ladder) ? FillLadders(fills: fills) : default);
@@ -935,7 +942,7 @@ public sealed partial class SdfMeshPathBake {
             group.Retired = true;
             return TierStart.None;
         }
-        if (!retry && !eviction && floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group, pressed: pressed) is { } rung) {
+        if (!retry && !eviction && !fill && floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group, pressed: pressed) is { } rung) {
             rung.FirstDetail = group.FirstDetail;
             rung.RetierDeltaBytes = group.RetierDeltaBytes;
             rung.OwedFrames = group.OwedFrames;
@@ -997,7 +1004,7 @@ public sealed partial class SdfMeshPathBake {
             group.Took = true;
             return TierStart.Landed;
         }
-        if (resident && fill && Library.Disk is { } disk && baked is not null) {
+        if (resident && group.Filling is not null && Library.Disk is { } disk && baked is not null) {
             // The previous write may have failed after the mesh landed in memory. Retry the write on a worker.
             WriteFill(group, disk, baked, numbering?.Order ?? group.MaterialOrder);
             return TierStart.Baking;

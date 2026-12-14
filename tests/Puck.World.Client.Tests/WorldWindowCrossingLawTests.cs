@@ -14,6 +14,18 @@ namespace Puck.World.Client.Tests;
 /// (<see cref="WorldSeatViewState.Cross"/>). Both must agree for any authored pair, including one that turns the
 /// traveler.</summary>
 public sealed class WorldWindowCrossingLawTests {
+    [Fact]
+    public void AWindowDemandsOnlyTheHeightItsViewerCanRead() {
+        var camera = new Puck.Abstractions.Cameras.CameraSnapshot(AspectRatio: 1f, Forward: -Vector3.UnitZ,
+            Position: Vector3.Zero, Right: Vector3.UnitX, TanHalfFieldOfView: 0.25f, Up: Vector3.UnitY);
+        var fit = new WorldWindowFit(camera, new Vector4(0f, 0f, 1f, 1f));
+        Assert.Equal(0f, WorldWindowFrustumFit.DisplayDemand(null, 800f, 720f));
+        Assert.Equal(0f, WorldWindowFrustumFit.DisplayDemand(fit, 0f, 720f));
+        Assert.Equal(0f, WorldWindowFrustumFit.DisplayDemand(fit, 800f, 0f));
+        Assert.Equal(400f, WorldWindowFrustumFit.DisplayDemand(fit, 800f, null));
+        Assert.Equal(35f, WorldWindowFrustumFit.DisplayDemand(fit, 800f, 35f));
+    }
+
     // THE LAW: a seat that walks through a door looks along what the door's window showed it. The window maps the
     // seat camera's eye and view direction through the pair's isometry; the crossing maps the body through it, and
     // the seat's view follows. A pair 180 degrees apart (the identity) agrees without any turn; a pair authored at one

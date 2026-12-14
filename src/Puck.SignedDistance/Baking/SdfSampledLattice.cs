@@ -3110,9 +3110,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <param name="first">The first sample the run answers, in that round's order.</param>
     /// <param name="values">The run's field values.</param>
     /// <param name="materials">The run's materials, one per value.</param>
+    /// <param name="iso">The field value sought by the contour, in the units of the samples.</param>
     /// <exception cref="ArgumentException">The run's arrays differ in length or reach past the round's fine
     /// samples.</exception>
-    public void AnswerRefinement(int first, ReadOnlySpan<float> values, ReadOnlySpan<int> materials) {
+    public void AnswerRefinement(int first, ReadOnlySpan<float> values, ReadOnlySpan<int> materials, float iso = 0f) {
         if ((values.Length != materials.Length) || (first < 0) || ((first + values.Length) > (m_fineValues.Length - m_roundStart))) {
             throw new ArgumentException(message: "A refinement answer holds one value and material per fine sample it names.");
         }
@@ -3120,7 +3121,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var start = (m_roundStart + first);
 
         for (var index = 0; (index < values.Length); index++) {
-            m_fineValues[(start + index)] = values[index];
+            m_fineValues[(start + index)] = values[index] - iso;
             m_fineMaterials[(start + index)] = materials[index];
         }
         m_signKnown.Resize(0);

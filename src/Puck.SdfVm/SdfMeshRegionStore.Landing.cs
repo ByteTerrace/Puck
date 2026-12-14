@@ -428,7 +428,9 @@ public sealed partial class SdfMeshRegionStore {
         if ((m_landingPacking is not null) || m_disposed) { return; }
         if (!TryTakeLanding(job: out var job, uploadBytes: uploadBytes)) {
             // A landing with nothing owed keeps no packed buffer: the region holds no word it could land.
-            if (m_owed.Count == 0) { while (m_landingFree.TryPop(result: out var free)) { _ = m_landingBuffers.Remove(item: free); free.Dispose(); } }
+            if (m_owed.Count == 0) {
+                while (m_landingFree.TryPop(out var free)) { ReleaseLandingBuffer(free); }
+            }
             return;
         }
 
@@ -488,6 +490,7 @@ public sealed partial class SdfMeshRegionStore {
         }
 
         public string Name => m_hold.Owner;
+        public long Reserved => m_hold.Peak;
         public bool TryAcquire(long bytes, MemoryBacking backing) => m_hold.TryReserve(checked(m_hold.Peak + bytes), Headers);
         public void Change(long bytes, MemoryBacking backing) {
             if (!TryAcquire(bytes, backing)) { throw new GpuMemoryRefusedException(bytes, "host", Name, byDevice: false); }
@@ -510,8 +513,7 @@ public sealed partial class SdfMeshRegionStore {
 
         while (m_landingFree.TryPop(result: out var free)) {
             if (free.SizeBytes >= size) { return free; }
-            _ = m_landingBuffers.Remove(item: free);
-            m_staging.Release(free);
+            ReleaseLandingBuffer(free);
         }
 
         // The take runs on the frame thread, which never makes a device memory block: a buffer whose block is not made yet
@@ -536,12 +538,18 @@ public sealed partial class SdfMeshRegionStore {
     private void ReturnLandingBuffer(IGpuStorageBuffer? buffer, bool used, bool retire = false) {
         if (buffer is null) { return; }
         if (retire || (m_landingFree.Count >= LandingFreeBuffers)) {
-            _ = m_landingBuffers.Remove(item: buffer);
-            if (retire && used) { m_retired.Hold(item: new RetiredLanding(m_staging, buffer)); } else { m_staging.Release(buffer); }
+            ReleaseLandingBuffer(buffer, pending: retire && used);
             return;
         }
         m_landingFree.Push(item: buffer);
     }
+
+    private void ReleaseLandingBuffer(IGpuStorageBuffer buffer, bool pending = false) {
+        _ = m_landingBuffers.Remove(buffer);
+        if (pending) { m_retired.Hold(new RetiredLanding(m_staging, buffer)); }
+        else { m_staging.Release(buffer); }
+    }
+
     // Stops the pack of a job, if any, waiting for the unit writing it at most, and releases what the landing holds:
     // called as the store goes, after the last residency's service has waited and handed back every job in flight, so no
     // submission reads a buffer.
@@ -642,7 +650,7 @@ public sealed partial class SdfMeshRegionStore {
     internal static int UploadBytes(object job) => (((LandingJob)job).Words * sizeof(uint));
     // The landing's counts for Describe.
     private string DescribeLandingJobs() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"landing-jobs={m_landingJobs} landing-bytes={m_landingBytes}B landing-most={m_landingMostBytes}B landing-stale={m_landingStale} landing-set-aside={m_landingSetAside} landing-job-most={SdfGpuWork.MostUploadJobBytes}B");
+        handler: $"staging-reserved={m_staging.Reserved}B landing-jobs={m_landingJobs} landing-bytes={m_landingBytes}B landing-most={m_landingMostBytes}B landing-stale={m_landingStale} landing-set-aside={m_landingSetAside} landing-job-most={SdfGpuWork.MostUploadJobBytes}B");
     /// <summary>Describes what keeps a residency's named meshes from standing, for its residency line: the meshes in
     /// landing, those waiting on a restore from the mesh store, and the meshes the arena refuses.</summary>
     /// <returns>A few <c>key=value</c> pairs.</returns>

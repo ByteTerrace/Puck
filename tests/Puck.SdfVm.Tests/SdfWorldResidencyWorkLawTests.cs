@@ -54,6 +54,9 @@ public sealed class SdfWorldResidencyWorkLawTests {
         var before = sample.Submission;
 
         rig.Node.OnDeviceLost();
+        var afterLoss = rig.Node.MeshPathBake.DescribeResidency(1f);
+        Assert.Contains(" resident=0 ", afterLoss);
+        Assert.Contains(" all-resident=pending", afterLoss);
         Assert.False(condition: rig.Node.IsReady);
         Assert.False(condition: rig.Node.Work.TryReadCompleted(sample: sample));
 

@@ -149,8 +149,6 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     public int ViewCount => m_views.Count;
     /// <summary>Gets how many windows are attached to the scene.</summary>
     public int WindowCount => m_windows.Count;
-    /// <summary>Demand from the presentation's own frame when both scenes use the same world coordinates.</summary>
-    public Func<SdfDisplayDemand>? HostDemand { get; set; }
     private SdfDisplayDemand m_displayDemand = SdfDisplayDemand.Empty;
     /// <summary>Gets or sets what films the world's cameras into each dressed frame: handed the frame's views, the seats'
     /// and windows' first, it adds a view of each camera of the world a screen shows, at an index the caller records.
@@ -235,8 +233,10 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             foreach (var window in m_latchedWindows) {
                 m_dressedViews.Add(item: (window.View ?? ((window.FallbackResolution is { } resolve) ? resolve(frame.Views[0]) : frame.Views[0])));
             }
-        } else if (m_dressedViews.Count == 0) {
-            m_dressedViews.AddRange(collection: frame.Views);
+        } else {
+            // Keep a projection for the frame writer without reviving an old reader.
+            m_dressedViews.Clear();
+            m_dressedViews.Add(frame.Views[0] with { DisplayHeight = 0f });
         }
 
         m_frameViews.Clear();
@@ -250,8 +250,6 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         // presentation time of the world it shows.
         var host = m_hostFrame();
         var content = frame.WithViews(m_frameViews);
-
-        content = content with { BorrowedDemand = HostDemand?.Invoke() };
 
         if (host is not null) {
             content = (content with {
@@ -289,14 +287,13 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// (<see cref="WorldCreationInstances.Rests(double)"/>), the presentation's levers stand, and the presentation is neither
     /// tick-locked nor converging. The views are the windows' then the cameras <see cref="Film"/> adds, with the sky layers
     /// fitted to them (<see cref="FitSkyViews"/>) against the held sky; the settings are the held frame's under this
-    /// frame's interest. A scene a seat is presented in, or a second scene of the presentation's own world
-    /// (<see cref="HostDemand"/>), never answers.</remarks>
+    /// frame's interest. A scene a seat is presented in never answers.</remarks>
     public bool TryRefit(SdfFrame held, uint width, uint height, out IReadOnlyList<SdfViewSnapshot> views, out SdfFrameSettings settings) {
         ArgumentNullException.ThrowIfNull(argument: held);
 
         views = m_frameViews;
         settings = held.Settings;
-        if ((m_latchedSeatCount != 0) || (m_latchedWindows.Count == 0) || (HostDemand is not null) || (m_hostFrame() is not { TickLocked: false, ConvergesLighting: false } host) ||
+        if ((m_latchedSeatCount != 0) || (m_latchedWindows.Count == 0) || (m_hostFrame() is not { TickLocked: false, ConvergesLighting: false } host) ||
             !ReferenceEquals(objA: Mirror.Document, objB: m_dressedDocument) || (RecordOf() != m_dressRecord) || (Mirror.MovingBodyCount != 0) ||
             !BodyStamps.Rests(seconds: (1d / Puck.SdfVm.SdfWorldResidency.ContentHoldHertz)) ||
             (host.EnableCadenceGate != held.EnableCadenceGate) || (host.MeshCull != held.MeshCull) || (host.MeshDetail != held.MeshDetail) ||

@@ -939,7 +939,8 @@ public sealed partial class SdfMeshPathBake {
         demanded: CanonicalTier(generation: generation, group: group, tier: ViewTierOf(group, pixel, Volatile.Read(ref m_bias))));
 
     private int ViewTierOf(SdfMeshBakeGroup group, float pixel, int bias) =>
-        SdfMeshTier.ViewTier(pixel, bias, FinestTierNow(group), group.FloorTier, group.CoarsestTier, ((Group)group).ViewTier);
+        Math.Min(((Group)group).DisplayLimit,
+            SdfMeshTier.ViewTier(pixel, bias, FinestTierNow(group), group.FloorTier, group.CoarsestTier, ((Group)group).ViewTier));
     // The tier half a rung finer than the bias asks, held to the group's rungs: what the bias would demand one step back.
     private int FinerTierOf(int bias, Group group, float pixel) =>
         CanonicalTier(group, ViewTierOf(group, pixel, bias - 1));

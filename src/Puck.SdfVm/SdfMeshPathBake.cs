@@ -103,13 +103,23 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
 
         var words = MemoryMarshal.Cast<byte, float>(output[..OutputBytes]);
 
-        return SdfEdgeRoot.Search(answers: words[Samples..], edges: Edges.Span, points: Points.Span, probe: probe, stepScale: StepScale, tapped: tapped, values: words[..Samples]);
+        var iso = SurfaceIso;
+        return SdfEdgeRoot.Search(answers: words[Samples..], edges: Edges.Span, points: Points.Span,
+            probe: iso == 0f ? probe : Shifted, stepScale: StepScale, tapped: tapped, values: words[..Samples]);
+
+        void Shifted(ReadOnlySpan<Vector3> points, Span<float> values, Span<Vector3> gradients, Span<byte> taps) {
+            probe(points, values, gradients, taps);
+            for (var i = 0; i < values.Length; i++) { values[i] -= iso; }
+        }
     }
 
     /// <summary>Gets the step scale of the field a surface lattice searches, in its frame: the reciprocal of the field's
     /// Lipschitz bound (<see cref="SdfProgram.StepScale"/>), so a measured end's value proves an edge holds no root
     /// (<see cref="SdfEdgeRoot.Search"/>); zero proves nothing.</summary>
     public float StepScale { get; init; }
+
+    /// <summary>Gets the field value sought by this lattice's surface probes.</summary>
+    public float SurfaceIso { get; init; }
 
     /// <summary>The work a sample that measures the gradient costs, in samples that do not: one walk of the field in
     /// forward mode (sdf-mesh-bake-gradient.comp.hlsl), whose value carries three partials through every operation. A
@@ -1472,8 +1482,9 @@ public sealed partial class SdfMeshPathBake {
 
     // A visible refinement owes the frame the selected tier, even one rung from the mesh on screen. A follower
     // lends its priority to its leader. A joined group offers no lattice here.
-    private static bool OwesFrame(Group group) => !group.Done && !group.Retired && group.Leader is null && group.Joined is null &&
-        (!group.DrawsOwn || group.FirstDetail || (group.InView && !group.Fill && group.Replaces is { } drawn && group.Tier < drawn.Tier));
+    private static bool OwesFrame(Group group) => !group.Done && !group.Retired && !group.Fill &&
+        group.Leader is null && group.Joined is null && (group.InView || group.Share is { HasWaiters: true }) &&
+        (!group.DrawsOwn || group.FirstDetail || (group.Replaces is { } drawn && group.Tier < drawn.Tier));
 
     // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
     // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
@@ -2771,6 +2782,7 @@ public sealed partial class SdfMeshPathBake {
         // came or went) hands the group its own landed product, which already stands in the mesh region.
         if ((old is not null) && group.TryAdopt(old: old)) {
             group.KeepFloorOf(old: old);
+            QueueFloor(group);
             return true;
         }
         // Geometry the library holds a mesh of, baked at another index or slot, in an earlier program (a body that left
@@ -3200,6 +3212,15 @@ public sealed partial class SdfMeshPathBake {
     private static FinalLattice FinalFor(Group group, int tier) =>
         (group.Members.Count > 1) ? UnionFinal(group: group, tier: tier) : OwnFinal(group: group, tier: tier);
 
+    // A narrowed sheet may be thinner than the offset on both sides. Use
+    // the same exterior samples as ContourLevel to close the shifted surface.
+    private static SdfMeshBakeRequest EncloseOffset(Group group, SdfMeshBakeRequest lattice) {
+        var cell = VectorFunctions.MaxComponent(lattice.Cell);
+        var spacing = new Vector3(cell);
+        var (origin, dims) = SdfMeshLattice.Over(group.Low, group.High, cell, spacing.Length() * 0.5f);
+        return lattice with { Origin = origin, Cell = spacing, Dims = dims };
+    }
+
     private static void StartFinal(Group group, FinalLattice? final = null) {
         group.Final = final ?? FinalFor(group, tier: group.Tier);
         group.Next = SlabOf(group: group);
@@ -3241,6 +3262,7 @@ public sealed partial class SdfMeshPathBake {
             coarse = VectorFunctions.MaxComponent(value: lattice.Cell);
         }
 
+        if (tier > group.FloorTier) { lattice = EncloseOffset(group, lattice); }
         // A detail at or past the lattice's own spacing is one the lattice already resolves, as a union's member's is.
         var regions = new List<SdfLatticeRegion>(capacity: 2);
         var low = Vector3.Max(value1: group.Low, value2: group.DetailLow);
@@ -3316,6 +3338,7 @@ public sealed partial class SdfMeshPathBake {
         var samples = FinalLongest(group: group, tier: tier);
         var widest = (longest / (samples - 1));
         var lattice = BudgetedLattice(finest: ((samples < FinalSamples) ? widest : finest), group: group, minimum: Math.Min(val1: FinalMinimum, val2: samples), widest: widest);
+        if (tier > group.FloorTier) { lattice = EncloseOffset(group, lattice); }
         var spacing = lattice.Cell;
         var coarse = VectorFunctions.MaxComponent(value: spacing);
         var regions = new List<SdfLatticeRegion>();
@@ -3401,8 +3424,36 @@ public sealed partial class SdfMeshPathBake {
             return;
         }
         var mixed = false;
-        var signs = final.Samples!.BeginSigns((inside, outside, _) => mixed = inside && outside);
-        Advance(signs, CheckSheets, signs.Dispose);
+        if (final.PastFloor) {
+            var shift = new SdfLatticeSteps(OffsetFloor());
+            Advance(shift, CheckSigns, shift.Dispose);
+        } else {
+            CheckSigns();
+        }
+
+        // ContourLevel measures its offset in field units using the unshifted surface.
+        // Shift the group's own decoded blocks once, before checking for an empty
+        // lattice. The bounds exclude three diagonals around the surface, so the
+        // constant fill of a skipped block keeps its certified sign.
+        IEnumerable<bool> OffsetFloor() {
+            var lattice = final.Lattice;
+            var sampled = final.Sampled = new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
+                cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!);
+            using var slope = sampled.BeginSurfaceSlope();
+            while (!slope.Advance(StageJob.Budget)) { yield return false; }
+            var iso = final.Iso = 0.5f * lattice.Cell.Length() * sampled.SurfaceSlope();
+            for (var block = 0; block < final.Band.BlockCount; block++) {
+                if ((block & 15) == 15) { yield return false; }
+                if (final.Band.Skipped(block)) { continue; }
+                var values = final.Samples!.BlockValues(block);
+                for (var i = 0; i < values.Length; i++) { values[i] -= iso; }
+            }
+        }
+
+        void CheckSigns() {
+            var signs = final.Samples!.BeginSigns((inside, outside, _) => mixed = inside && outside);
+            Advance(signs, CheckSheets, signs.Dispose);
+        }
 
         void CheckSheets() {
             if (mixed) { PublishSlab(group, final, samples, true, false, false); return; }
@@ -3457,7 +3508,7 @@ public sealed partial class SdfMeshPathBake {
         SdfLatticeSteps? steps = null;
         try {
             var lattice = final.Lattice;
-            final.Sampled = new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
+            final.Sampled ??= new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
                 cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!);
             var (factor, axis) = FactorOf(final: final);
             if (factor >= 2) {
@@ -3610,6 +3661,7 @@ public sealed partial class SdfMeshPathBake {
             WithMaterial = !surface,
             Points = final.Points.Slice(start: final.Answered, length: count),
             Edges = (surface ? final.Edges.Slice(start: final.Answered, length: count) : default),
+            SurfaceIso = surface ? final.Iso : 0f,
             StepScale = ((surface && (Volatile.Read(location: ref m_program) is { } program)) ? program.StepScale : 0f),
         };
     }
@@ -3626,7 +3678,7 @@ public sealed partial class SdfMeshPathBake {
                 var count = Math.Min(stride, samples - at);
                 var values = answer.Values.Slice(at, count);
                 if (fine) {
-                    sampled.AnswerRefinement(final.Answered + at, values, answer.Materials.Slice(at, count));
+                    sampled.AnswerRefinement(final.Answered + at, values, answer.Materials.Slice(at, count), final.Iso);
                 } else {
                     var words = answer.Gradients.Length / samples;
                     sampled.AnswerSurface(final.Answered + at, values, answer.Gradients.Slice(at * words, count * words));
@@ -3823,6 +3875,7 @@ public sealed partial class SdfMeshPathBake {
                     using var slope = lattice.BeginSurfaceSlope();
                     while (!slope.Advance(StageJob.Budget)) { yield return false; }
                     group.CreaseSlope = lattice.SurfaceSlope();
+                    group.CreaseIso = final?.Iso ?? 0f;
                     group.Points.Resize(creases.Length, clear: false, preserve: false);
                     group.CreaseTolerances.Resize(creases.Length, clear: false, preserve: false);
                     for (var index = 0; (index < creases.Length); index++) {
@@ -3919,7 +3972,7 @@ public sealed partial class SdfMeshPathBake {
                 var vertex = group.Creases!.Value.Span[at];
                 var tolerance = ((at < tolerances.Length) ? tolerances[at] : fallbackTolerance);
                 var gradient = new Vector3(x: gradients[(3 * index)], y: gradients[((3 * index) + 1)], z: gradients[((3 * index) + 2)]);
-                softened += (ProjectCrease(contour: contour, gradient: gradient, projection: group.Projection!, slope: group.CreaseSlope, tolerance: tolerance, value: answer.Values[index], vertex: vertex) ? 1 : 0);
+                softened += (ProjectCrease(contour: contour, gradient: gradient, projection: group.Projection!, slope: group.CreaseSlope, tolerance: tolerance, value: answer.Values[index] - group.CreaseIso, vertex: vertex) ? 1 : 0);
             }
         }
     }
@@ -4592,6 +4645,13 @@ public sealed partial class SdfMeshPathBake {
         var retry = outcome == SdfProductOutcome.Failed && LandsAhead && !group.Fill && !group.Retired && !group.FailureRetried;
         if (group.Fill) {
             group.FillOutcome = outcome;
+            if (group.FillingFloor && group.Replaces is { } drawing) {
+                drawing.FloorOutcome = outcome;
+                if (outcome == SdfProductOutcome.Empty) { Interlocked.Increment(ref m_promotedFloors); }
+                if (mesh is not null && outcome == SdfProductOutcome.Ready) {
+                    drawing.KeepFloor(group, mesh, numbering ?? group.OwnNumbering);
+                }
+            }
             mesh?.Release();
         }
         else {
@@ -4607,7 +4667,10 @@ public sealed partial class SdfMeshPathBake {
         group.Done = true;
         group.ResidentAt = 0;
         m_allResident = false;
-        if (mesh is not null && !group.Fill) { m_landedRungs.Add(item: (group.Shape, group.Tier)); }
+        if (mesh is not null && !group.Fill) {
+            m_landedRungs.Add(item: (group.Shape, group.Tier));
+            QueueFloor(group);
+        }
         if (retry) { QueueDrawRetry(group, m_preparedFrames + SdfMeshTier.HandFrames); }
     }
     // Finishes the followers of the leaders done since it last ran (Follow), then records the bake's wall time once every
@@ -4940,8 +5003,8 @@ public sealed partial class SdfMeshPathBake {
                     // judge a verdict on it.
                     Owner?.Touch(group: this);
                     Owner?.Judgeable(group: this);
-                    // One that meshed nothing past its floor owes a finer rung, which the next tier decision reads.
-                    if ((m_mesh is null) && (Tier > FloorTier)) { Owner?.Attend(group: this); }
+                    // A missing surface at or beyond the nominal floor needs a finer check.
+                    if (m_mesh is null && AtFloor && Tier > FinestTier) { Owner?.Attend(group: this); }
                     AwaitResidency();
                     EndRefinement();
                     Memory.ReleaseReservation();
@@ -5152,7 +5215,7 @@ public sealed partial class SdfMeshPathBake {
             return true;
         }
         // The numbering of a product the group made or took in its own material ids.
-        private SdfMeshNumbering OwnNumbering => new(Order: MaterialOrder, Closed: Geometry.MaterialsClosed);
+        public SdfMeshNumbering OwnNumbering => new(Order: MaterialOrder, Closed: Geometry.MaterialsClosed);
         // The numbering of the mesh the group draws (Shown) and of its kept floor, read by the dresser through the frame
         // access.
         public SdfMeshNumbering ProductNumbering => m_meshNumbering;
@@ -5243,6 +5306,7 @@ public sealed partial class SdfMeshPathBake {
         public Vector3 DiagnosticCell { get; set; }
 
         public float CreaseSlope { get; set; } = 1f;
+        public float CreaseIso { get; set; }
 
         private OwnedBuffer<Vector4>? m_points;
 
@@ -5596,7 +5660,11 @@ public sealed partial class SdfMeshPathBake {
         // Whether the group is a rung a ladder bake fills (SdfMeshPathBake.FillLadders): its product is its store entry
         // alone, so it never takes the draws, and the group it stands in for takes its place back when it is done.
         public Ladder? Filling { get; set; }
-        public bool Fill => Filling is not null;
+        public bool FillingFloor { get; set; }
+        public bool Fill => Filling is not null || FillingFloor;
+        public SdfProductOutcome? FloorOutcome { get; set; }
+        public bool NeedsFloor => !Retired && Done && !Live && !Fill && !AtFloor && CurrentFloor is null &&
+            FloorOutcome is null && OwnProduct is not null;
         // A fill releases the mesh in CompleteDraw, so a missing draw says nothing about its result.
         public SdfProductOutcome? FillOutcome { get; set; }
         public void LeaveLadder() {
@@ -5644,17 +5712,21 @@ public sealed partial class SdfMeshPathBake {
         // floor, so a verdict reaching a group the floor has since passed to still counts.
         public TraceVerdict? FloorVerdict { get; private set; }
         // The group's floor: its own product at or past its floor tier, else the one it keeps.
-        public SdfMesh? Floor => (AtFloor ? Mesh : m_floor);
+        public bool AtDisplayFloor => AtFloor || (Tier == DisplayLimit && OwnProduct is not null);
+        public SdfMesh? Floor => AtDisplayFloor ? Mesh : CurrentFloor;
         // The kept floor where it is of the group's own shape.
         public SdfMesh? CurrentFloor => (((m_floor is { } floor) && (m_floorShape == Shape)) ? floor : null);
         // The kept floor a view too coarse for the drawn tier draws in its place (SdfMeshBand): none where the group draws
         // its floor, keeps none of its own shape, or is glass or skinned, whose passes take every mesh's own triangles.
-        public SdfMesh? DrawableFloor => (((CurrentFloor is { } floor) && (Shown is { } shown) && !ReferenceEquals(objA: floor, objB: shown) &&
+        public bool FloorDrawable => FloorVerdict is { Drawable: true } && CurrentFloor is not null;
+        public int DisplayLimit => FloorOutcome == SdfProductOutcome.Empty ? Tier :
+            CurrentFloor is null ? SdfMeshTier.Last : FloorVerdict?.DisplayLimit ?? SdfMeshTier.Last;
+        public SdfMesh? DrawableFloor => ((FloorDrawable && (CurrentFloor is { } floor) && (Shown is { } shown) && !ReferenceEquals(objA: floor, objB: shown) &&
             !(Replaces ?? this).AtFloor && !Glass && shown.Members.IsEmpty && floor.Members.IsEmpty && (FloorNumbering.ShiftTo(to: MaterialOrder) is not null))
             ? floor
             : null);
         // A replacement at the exact baked geometry may use this floor immediately, in its own material order.
-        public SdfMesh? AcquireFloorFor(Group planned) => (!planned.Live && FloorGeometry == planned.Sealed && CurrentFloor is { } kept)
+        public SdfMesh? AcquireFloorFor(Group planned) => (FloorDrawable && !planned.Live && FloorGeometry == planned.Sealed && CurrentFloor is { } kept)
             ? FloorIn(carried: m_floorMaterials, floor: kept, geometry: FloorGeometry, wanted: planned.MaterialOrder)
             : null;
         // The group's own product, once it has landed: not the stand-in it took from the group it replaced.
@@ -5690,13 +5762,23 @@ public sealed partial class SdfMeshPathBake {
         public void KeepFloorOf(Group old) {
             if (AtFloor || old.Generation != Generation) { return; }
 
-            var atFloor = old.AtFloor;
-            var (floor, geometry, shape, tier, numbering) = (atFloor ? (old.Mesh, old.Sealed, old.Shape, old.Tier, old.m_meshNumbering) : (old.m_floor, old.FloorGeometry, old.m_floorShape, old.KeptFloorTier, old.FloorNumbering));
+            if (old.EmptyResult && old.AtFloor && old.Shape == Shape) {
+                FloorOutcome = SdfProductOutcome.Empty;
+                return;
+            }
+            var atFloor = old.AtDisplayFloor && old.CurrentFloor is null;
+            var (floor, numbering) = atFloor ? (old.Mesh, old.m_meshNumbering) : (old.m_floor, old.FloorNumbering);
 
             if ((floor is null) || ReferenceEquals(objA: floor, objB: m_floor)) { return; }
-            KeptFloorTier = tier;
-            m_floorShape = shape;
-            FloorVerdict = (atFloor ? new TraceVerdict() : old.FloorVerdict);
+            KeepFloor(old, floor, numbering);
+        }
+
+        public void KeepFloor(Group old, SdfMesh floor, SdfMeshNumbering numbering) {
+            var atFloor = old.AtDisplayFloor && old.CurrentFloor is null;
+            var geometry = atFloor ? old.Sealed : old.FloorGeometry;
+            KeptFloorTier = atFloor ? old.Tier : old.KeptFloorTier;
+            m_floorShape = atFloor ? old.Shape : old.m_floorShape;
+            FloorVerdict = atFloor ? new TraceVerdict() : old.FloorVerdict;
             if (numbering.ShiftTo(to: MaterialOrder) is not null) {
                 SetFloor(floor: floor.Acquire(), geometry: geometry, order: numbering.Order);
             } else {
@@ -5741,7 +5823,13 @@ public sealed partial class SdfMeshPathBake {
         private SdfMesh? FloorIn(SdfMesh floor, SdfMeshGeometry? geometry, int[] carried, int[] wanted) {
             if (carried.AsSpan().SequenceEqual(other: wanted)) { return floor.Acquire(); }
             if ((Owner is not { } owner) || (geometry is not { } key)) { return null; }
-            return (owner.Library.TryTake(geometry: key, identity: Identity, materials: wanted, mesh: out var renumbered) ? renumbered : null);
+            // A publication may hold the bake gate. A remap requiring a restore
+            // goes through the deferred floor job, never through a blocking take.
+            if (!owner.Library.TryTakeCarried(key, new SdfMeshNumbering(wanted, Geometry.MaterialsClosed),
+                out var renumbered, out var numbering, out _, Identity)) { return null; }
+            if (numbering.Order.AsSpan().SequenceEqual(wanted)) { return renumbered; }
+            renumbered.Release();
+            return null;
         }
     }
     // A group's final lattice: its values and materials, sampled a slab at a time, then the sampled lattice built from
@@ -5804,6 +5892,7 @@ public sealed partial class SdfMeshPathBake {
         public string? PlanRefusal { get; set; }
         // Whether the group bakes past its floor tier, where the tier coarsened the lattice itself.
         public bool PastFloor { get; init; }
+        public float Iso { get; set; }
     }
     private enum FinalStage {
         Refinement,

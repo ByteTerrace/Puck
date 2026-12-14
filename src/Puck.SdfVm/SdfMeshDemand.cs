@@ -179,8 +179,7 @@ public sealed class SdfMeshDemand {
     private long m_version;
 
 
-    /// <summary>Reads the demand points from a frame's views, after them from the views of its world another residency
-    /// renders (<see cref="SdfFrameContent.BorrowedDemand"/>), and last from where its views are heading
+    /// <summary>Reads the demand points from a frame's views and where they are heading
     /// (<see cref="SdfFrameContent.AnticipatedViews"/>): each view's eye, and its pixels a metre one metre in front of
     /// it, from the height its sizes are measured in (<see cref="SdfViewSnapshot.DemandHeight"/>) or else its share of
     /// the output's height, and its field of view. A view that demands only inside its frustum

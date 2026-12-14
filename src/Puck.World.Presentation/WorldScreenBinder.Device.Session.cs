@@ -267,9 +267,9 @@ public sealed partial class WorldScreenBinder {
         var width = ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth));
         var height = ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight));
         var resolution = ResolutionOf(name: feed.RegistrationName, width: width, height: height);
-        // A fitted window measures its mesh demand in the display pixels its glass spans, once a dress has published a
-        // viewer, and in its own image before then.
-        var demand = (((fit is not null) && (WindowDemandOf(fitted: in camera) is > 0f and var shown)) ? shown : height);
+        var display = feed.Projection == WorldScreenProjection.Window
+            ? WorldWindowFrustumFit.DisplayDemand(fit, m_viewports?.ViewerPixelsPerMetre ?? 0f, resolution.DisplayHeight)
+            : resolution.DisplayHeight;
 
         return new SdfViewSnapshot(
             Camera: camera,
@@ -285,13 +285,13 @@ public sealed partial class WorldScreenBinder {
             RenderScale = resolution.RenderScaleOr(own: 1f),
             ResolvedRenderScale = resolution.ResolvedRenderScaleOr(own: 0f),
             UpscaleSharpness = resolution.UpscaleSharpnessOr(own: 0f),
-            DemandHeight = demand,
-            DisplayHeight = resolution.DisplayHeight,
+            DemandHeight = feed.Projection == WorldScreenProjection.Window ? display.GetValueOrDefault() : height,
+            DisplayHeight = display,
             ImageWindow = ((fit is { Window: var window }) ? window : default),
         };
     }
     // The display pixels a fitted window's glass spans from the presentation's viewer, which its mesh demand measures
-    // projected sizes in; zero before a dress has published a viewer, when the view measures in its own image. A window
+    // projected sizes in; zero until a dress has published a viewer. A window
     // one level down fits to the camera of the window above it, whose rays are the viewer's own, so every level
     // measures by the one viewer.
     private float WindowDemandOf(in CameraSnapshot fitted) => WorldWindowFrustumFit.ShownHeight(

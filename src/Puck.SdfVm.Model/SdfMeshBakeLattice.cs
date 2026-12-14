@@ -14,7 +14,7 @@ namespace Puck.SdfVm;
 /// <item><term>12</term><description>The lattice's first sample in the dispatch; the samples of a dispatch's lattices
 /// lie back to back.</description></item>
 /// <item><term>16, 20, 24</term><description>A grid's spacing along each axis (float3). A points lattice's tap spacing
-/// at 16 and the field's step scale its edge searches prove an edge empty by at 20 (floats), zero at 24.</description></item>
+/// at 16 and the field's step scale its edge searches prove an edge empty by at 20, and the surface iso-value at 24 (floats).</description></item>
 /// <item><term>28</term><description>The selection: <see cref="WorldSelection"/> for a lattice that samples the segments
 /// no instance owns, otherwise the point-table row its selected instances' runs start at
 /// (<c>SdfMeshBakeBatch.SelectionBase</c>), one run a row of exact float values (first instance, count, 0, 0).</description></item>

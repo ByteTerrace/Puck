@@ -346,8 +346,7 @@ public sealed partial class WorldScreenBinder {
     // the route only.
     private WorldSharedScene? SharedSceneOf(SessionFeed feed) {
         if (!m_sharedLeads.TryGetValue(feed, out var group) || group.Lead is not { } lead) { return null; }
-        return new WorldSharedScene(Authority: feed.InstanceName, Mirror: lead.Mirror, Name: group.Name,
-            Presented: string.Equals(a: feed.InstanceName, b: WorldDefinitionLoader.BootInstanceName, comparisonType: StringComparison.Ordinal)) { Key = group };
+        return new WorldSharedScene(Authority: feed.InstanceName, Mirror: lead.Mirror, Name: group.Name) { Key = group };
     }
     // The routed window a session view renders through this frame, once the presenter's latch includes it.
     private WorldRoutedWindow? RoutedWindowOf(SessionFeed feed) => (

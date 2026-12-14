@@ -6,7 +6,6 @@ namespace Puck.SdfVm;
 
 public enum SdfDisplayDemandKind : byte {
     Rendered,
-    Borrowed,
     Anticipated,
 }
 
@@ -21,7 +20,7 @@ public readonly record struct SdfDisplayObserver(CameraSnapshot Camera, float Pi
 public sealed class SdfDisplayDemand {
     public static SdfDisplayDemand Empty { get; } = new([], 0, 0, 0L);
     public ImmutableArray<SdfDisplayObserver> Observers { get; }
-    /// <summary>The number of locally rendered observers, which precede the borrowed and anticipated ones.</summary>
+    /// <summary>The number of locally rendered observers, which precede the anticipated ones.</summary>
     public int RenderedCount { get; }
     /// <summary>The highest projected density in the first available observer kind, with ties in capture order.</summary>
     internal int PrimaryIndex { get; }
@@ -42,16 +41,36 @@ public sealed class SdfDisplayDemand {
         (Observers, RenderedCount, PrimaryIndex, CameraRevision) = (observers, renderedCount, primaryIndex, cameraRevision);
 
     public static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height) =>
-        Capture(views, height, sceneFar: float.PositiveInfinity, Empty, borrowed: null, anticipated: []);
+        Capture(views, height, sceneFar: float.PositiveInfinity, Empty, anticipated: []);
 
     public static SdfDisplayDemand Capture(SdfFrame frame, uint height, SdfDisplayDemand? previous = null) =>
-        Capture(frame.Views, height, frame.FarDistance, previous ?? Empty, frame.Content.BorrowedDemand, frame.Content.AnticipatedViews);
+        Capture(frame.Views, height, frame.FarDistance, previous ?? Empty, frame.Content.AnticipatedViews);
+
+    /// <summary>Whether a view changed cuts without its new camera already
+    /// supplying demand through an earlier rendered or anticipated view.</summary>
+    public bool UnpredictedCutFrom(SdfDisplayDemand previous) {
+        if (ReferenceEquals(previous, this) || previous.RenderedCount == 0) { return false; }
+        for (var i = 0; i < RenderedCount; i++) {
+            var next = Observers[i];
+            var predicted = false;
+            foreach (var prior in previous.Observers) {
+                if (SameView(prior, next) && prior.CutRevision == next.CutRevision ||
+                    prior.Camera == next.Camera && prior.PixelHeight >= next.PixelHeight &&
+                    prior.FarDistance >= next.FarDistance && prior.Audience == next.Audience) {
+                    predicted = true;
+                    break;
+                }
+            }
+            if (!predicted) { return true; }
+        }
+        return false;
+    }
 
     private static bool SameView(SdfDisplayObserver left, SdfDisplayObserver right) =>
         left.Kind == right.Kind && left.View == right.View && ReferenceEquals(left.Source, right.Source);
 
     private static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height, float sceneFar,
-        SdfDisplayDemand previous, SdfDisplayDemand? borrowed, IReadOnlyList<SdfViewSnapshot> anticipated) {
+        SdfDisplayDemand previous, IReadOnlyList<SdfViewSnapshot> anticipated) {
         var held = previous.Observers;
         SdfDisplayObserver[]? changed = null;
         var camerasMoved = false;
@@ -59,13 +78,6 @@ public sealed class SdfDisplayDemand {
 
         Read(views, SdfDisplayDemandKind.Rendered);
         var rendered = count;
-        if (borrowed is not null) {
-            foreach (var observer in borrowed.Observers) {
-                if (observer.Kind == SdfDisplayDemandKind.Rendered) {
-                    Add(observer with { Kind = SdfDisplayDemandKind.Borrowed });
-                }
-            }
-        }
         Read(anticipated, SdfDisplayDemandKind.Anticipated);
 
         if (changed is null && count == held.Length) { return previous; }
@@ -119,7 +131,7 @@ public sealed class SdfDisplayDemand {
                     ? prior.CameraRevision : previous.CameraRevision + 1,
             };
             if (changed is null && (count >= held.Length || observer != held[count] || !ReferenceEquals(observer.Source, held[count].Source))) {
-                changed = new SdfDisplayObserver[Count(views) + (borrowed?.RenderedCount ?? 0) + Count(anticipated)];
+                changed = new SdfDisplayObserver[Count(views) + Count(anticipated)];
                 held.AsSpan()[..count].CopyTo(changed);
             }
             if (changed is not null) { changed[count] = observer; }

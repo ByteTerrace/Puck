@@ -5,10 +5,7 @@ namespace Puck.World.Client;
 /// <param name="Mirror">The mirror of the session whose stream the scene draws.</param>
 /// <param name="Authority">The identity of the world the session observes.</param>
 /// <param name="Name">The scene's own name, unique among the presentation's scenes.</param>
-/// <param name="Presented">Whether the world the session observes is the one the presentation's own frame draws: the
-/// scene is then a second scene of that world, in its coordinates, and plans its meshes at that world's demand as well
-/// as its windows' (<see cref="WorldRoutedScene.HostDemand"/>).</param>
-public readonly record struct WorldSharedScene(WorldSessionMirror Mirror, string Authority, string Name, bool Presented = false) {
+public readonly record struct WorldSharedScene(WorldSessionMirror Mirror, string Authority, string Name) {
     /// <summary>The presentation's identity for the proved disclosure class.</summary>
     public object? Key { get; init; }
 }
@@ -79,7 +76,7 @@ public sealed class WorldSessionRoute : IDisposable {
             }
 
             Window?.Dispose();
-            Window = presenter.AttachSharedWindow(authority: scene.Authority, mirror: scene.Mirror, name: scene.Name, presented: scene.Presented, key: key);
+            Window = presenter.AttachSharedWindow(authority: scene.Authority, mirror: scene.Mirror, name: scene.Name, key: key);
 
             return;
         }

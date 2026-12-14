@@ -21,8 +21,6 @@ public sealed partial class WorldFramePresenter {
     private SdfFrame? m_dressedFrame;
     private readonly SdfFrame.Writer m_frameWriter = new();
     private SdfDisplayDemand m_displayDemand = SdfDisplayDemand.Empty;
-    private Func<SdfDisplayDemand>? m_hostDemand;
-    private Func<SdfDisplayDemand> HostDemand => m_hostDemand ??= () => m_displayDemand;
 
     /// <summary>Returns the scene of the world a seat was presented in as the last Dress latched it, and its view's index
     /// among that scene's views, so a query through the seat's view (a surface under its pointer) reads the world the
@@ -115,13 +113,11 @@ public sealed partial class WorldFramePresenter {
     /// <param name="mirror">The mirror of the session whose stream the scene draws.</param>
     /// <param name="authority">The identity of the world the session observes.</param>
     /// <param name="name">The scene's own name, unique among the presentation's scenes.</param>
-    /// <param name="presented">Whether the world the session observes is the one this presentation's own frame draws,
-    /// so the scene plans its meshes at this frame's demand too (<see cref="WorldRoutedScene.HostDemand"/>).</param>
     /// <returns>The window, which its holder frames each frame and disposes when it closes.</returns>
     /// <remarks>Call it on the frame thread. It enters the next presenter latch; until then its index is -1.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="mirror"/> is <see langword="null"/>.</exception>
     /// <param name="key">The disclosure class's stable identity. When absent, the mirror identifies the scene.</param>
-    public WorldRoutedWindow AttachSharedWindow(WorldSessionMirror mirror, string authority, string name, bool presented = false, object? key = null) {
+    public WorldRoutedWindow AttachSharedWindow(WorldSessionMirror mirror, string authority, string name, object? key = null) {
         ArgumentNullException.ThrowIfNull(argument: mirror);
 
         key ??= mirror;
@@ -131,7 +127,6 @@ public sealed partial class WorldFramePresenter {
         } else {
             scene.FollowMirror(mirror);
         }
-        scene.HostDemand = (presented ? HostDemand : null);
 
         return scene.Attach();
     }

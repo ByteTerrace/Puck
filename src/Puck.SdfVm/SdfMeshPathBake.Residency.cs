@@ -83,13 +83,27 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
+    // A landing time belongs to one device. CPU products can outlive its tables.
+    private void ResetPlacements(SdfWorldTables? tables) {
+        m_observedTables = tables;
+        m_allResident = false;
+        m_regionNamedBytes = 0;
+        m_regionRefused = 0;
+        m_refusedAhead = 0;
+        m_evictions.Clear();
+        foreach (var group in m_groups) { group.ResidentAt = 0; }
+    }
+
+    // The cut can be shown once its first complete set of draws stands.
+    // An optional finer replacement does not hold a view with a usable floor.
+    internal bool MissingVisibleMeshes => m_holes > 0 || Volatile.Read(ref m_unshown) > 0;
+
     internal void ForgetTables(SdfWorldTables tables) {
         using (EnterGate(site: BakeGate.Observe)) {
             if (ReferenceEquals(m_aheadTables, tables)) { m_aheadTables = null; }
             if (ReferenceEquals(m_observedTables, tables)) {
                 tables.Grant.Selector.ForgetDemand(tables.Grant);
-                m_observedTables = null;
-                m_allResident = false;
+                ResetPlacements(null);
             }
         }
     }
@@ -385,7 +399,7 @@ public sealed partial class SdfMeshPathBake {
                 if ((group.Share is { HasWaiters: true } share)) { priority = MathF.Max(x: priority, y: Library.MostWanted(share: share)); }
             }
             group.Priority = priority;
-            group.InView = inView;
+            group.InView = !group.Fill && inView && (!LandsAhead || Demand.Count != 0);
         }
         CountHoles(group: group, listed: true);
 
@@ -396,7 +410,7 @@ public sealed partial class SdfMeshPathBake {
     // so a count never holds a contribution that nothing can take back. On the frame's thread.
     private void CountHoles(Group group, bool listed) {
         var before = ((group.HoleEpoch == m_holeEpoch) ? group.HoleBits : 0);
-        var now = ((listed && OwesFrame(group: group)) ? 1 : 0) | ((listed && !group.Done && !group.Retired && !Dormant(group: group) && group.HasDemandBox && (group.Shown is null) && (group.Priority > 1f)) ? 2 : 0);
+        var now = ((listed && OwesFrame(group: group)) ? 1 : 0) | ((listed && !group.Done && !group.Retired && group.InView && !Dormant(group: group) && group.HasDemandBox && (group.Shown is null) && (group.Priority > 1f)) ? 2 : 0);
 
         group.HoleBits = now;
         group.HoleEpoch = m_holeEpoch;
@@ -683,9 +697,7 @@ public sealed partial class SdfMeshPathBake {
 
         try {
             if (!ReferenceEquals(m_observedTables, tables)) {
-                m_observedTables = tables;
-                m_allResident = false;
-                foreach (var group in m_groups) { group.ResidentAt = 0; }
+                ResetPlacements(tables);
             }
             // The grant is the tables', read once: its budget and bias are the selector's from then on (Retier).
             if (!ReferenceEquals(objA: m_detail, objB: tables.Grant)) {
@@ -734,7 +746,7 @@ public sealed partial class SdfMeshPathBake {
                 }
                 // A landed group in reach whose drawn mesh's words the region owes is a hole, as is one still bringing its
                 // first mesh (m_unshown).
-                if (!group.Retired && !Dormant(group: group) && group.HasDemandBox && (group.Shown is { } shown) && AnyPiece(mesh: shown, tables: tables, test: static (region, piece) => region.OwesMesh(mesh: piece)) && (group.Priority > 1f)) { holes++; }
+                if (!group.Retired && group.InView && !Dormant(group: group) && group.HasDemandBox && (group.Shown is { } shown) && AnyPiece(mesh: shown, tables: tables, test: static (region, piece) => region.OwesMesh(mesh: piece)) && (group.Priority > 1f)) { holes++; }
                 // A mesh is resident once the frame's draws name it and the region owes none of its words; one the
                 // current draws do not name (a template no copy draws) costs the region nothing and counts too.
                 if (!group.PlacementRefused && group.Mesh is not null && (!dressed || owesMesh)) { continue; }
@@ -1215,7 +1227,7 @@ public sealed partial class SdfMeshPathBake {
             var line = new StringBuilder();
             var loadSpan = (((m_loadFirst != 0) && (m_loadLast != 0)) ? Stopwatch.GetElapsedTime(endingTimestamp: m_loadLast, startingTimestamp: m_loadFirst).TotalSeconds : 0d);
 
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} residency-id={ResidencyId} content={content.Value:x16} sketch={string.Join(separator: '.', values: sketch.Values.ToArray().Select(selector: static value => value.ToString(format: "x16", provider: CultureInfo.InvariantCulture)))} demand-points={Demand.Count} groups={groups} landed={landed} resident={resident} failed={failed} refused={refused} shape-refused={m_shapeRefusedProducts} placement-refused={m_placementRefusedProducts} all-landed={Since(complete: (landed == groups), stamp: lastLanded)} all-resident={Since(complete: (resident == groups), stamp: lastResident)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} residency-id={ResidencyId} content={content.Value:x16} sketch={string.Join(separator: '.', values: sketch.Values.ToArray().Select(selector: static value => value.ToString(format: "x16", provider: CultureInfo.InvariantCulture)))} demand-points={Demand.Count} groups={groups} landed={landed} resident={resident} failed={failed} refused={refused} shape-refused={m_shapeRefusedProducts} placement-refused={m_placementRefusedProducts} all-landed={Since(complete: (landed == groups), stamp: lastLanded)} all-resident={Since(complete: m_observedTables is not null && resident == groups, stamp: lastResident)}");
             // When half and nine tenths of the near groups had landed, and which landed last: read from the residency's
             // first bake, since a restart since then began the latest bake after groups it kept had landed.
             nearStamps.Sort();

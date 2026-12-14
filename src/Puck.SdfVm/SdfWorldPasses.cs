@@ -170,6 +170,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // The one reason a residency's views wait on work outside their recording: the frame source's first, then lighting.
     private static string? HeldOf(SdfWorldResidency residency) => ((residency.SourceWaiting is { } source)
         ? $"residency '{residency.Name}' holds its frame while {source}"
+        : residency.HoldingCut ? $"residency '{residency.Name}' keeps the previous image until the visible floors land"
         : ((residency.Waking is { } waking) ? $"residency '{residency.Name}' keeps its views' last images while {waking}" : LightingWaitOf(residency: residency)));
     // Names the part of the convergence still waited for (SdfMeshIrradiance.Convergence) while one stands.
     private static string? LightingWaitOf(SdfWorldResidency residency) => (residency.LightingPending

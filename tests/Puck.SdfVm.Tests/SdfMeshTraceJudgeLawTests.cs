@@ -15,6 +15,38 @@ public sealed class SdfMeshTraceJudgeLawTests {
     private static readonly Type Judging = Judge.GetNestedType(name: "Judging", bindingAttr: BindingFlags.NonPublic)!;
 
     [Fact]
+    public void AThinPartCanPassAtProbeSpacingButRequirePromotionForDisplay() {
+        var floor = Plane(1);
+        var finer = Plane(4, lifted: true, lift: 0.09f);
+        try {
+            Assert.True(OneShot(floor, finer));
+            var check = (IResumableWork)Activator.CreateInstance(Judging, [floor, finer])!;
+            using var held = (IDisposable)check;
+            Judging.GetProperty("Reach")!.SetValue(check, 0.025f);
+            Assert.True(check.Advance(WorkBudget.Unbounded));
+            Assert.False((bool)Judging.GetProperty("Admitted")!.GetValue(check)!);
+        } finally {
+            finer.Release();
+            floor.Release();
+        }
+    }
+
+    [Fact]
+    public void ADenseFaceAndItsTwoTriangleFloorCoverEachOther() {
+        var floor = Plane(1);
+        var finer = Plane(640);
+        var tiled = Plane(96);
+        try {
+            Assert.True(OneShot(floor, finer));
+            Assert.True(OneShot(tiled, finer));
+        } finally {
+            tiled.Release();
+            floor.Release();
+            finer.Release();
+        }
+    }
+
+    [Fact]
     public void AJudgementCutAtEveryResumePointGivesTheOneShotVerdict() {
         // A floor of two triangles over a square, and a finer mesh tiling the same square: the floor stands for it. The
         // same finer mesh with a part a metre above the square: the floor lost it.
@@ -35,7 +67,7 @@ public sealed class SdfMeshTraceJudgeLawTests {
 
     // A square of side four metres in the XZ plane, cut into `divisions` squares a side of two triangles each; lifted adds
     // one triangle a metre above it.
-    private static SdfMesh Plane(int divisions, bool lifted = false) {
+    private static SdfMesh Plane(int divisions, bool lifted = false, float lift = 1f) {
         var positions = new List<Vector3>();
         var indices = new List<uint>();
         var side = (4f / divisions);
@@ -53,7 +85,7 @@ public sealed class SdfMeshTraceJudgeLawTests {
         if (lifted) {
             var first = (uint)positions.Count;
 
-            positions.AddRange(collection: [new Vector3(x: 1f, y: 1f, z: 1f), new Vector3(x: 1.1f, y: 1f, z: 1f), new Vector3(x: 1f, y: 1f, z: 1.1f)]);
+            positions.AddRange(collection: [new Vector3(x: 1f, y: lift, z: 1f), new Vector3(x: 1.1f, y: lift, z: 1f), new Vector3(x: 1f, y: lift, z: 1.1f)]);
             indices.AddRange(collection: [first, (first + 2), (first + 1)]);
         }
         return new SdfMesh(positions: positions.ToArray(), indices: indices.ToArray());
