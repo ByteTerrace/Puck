@@ -94,12 +94,14 @@ public sealed class WorldCameraOperandDomainLawTests {
         var updated = ValueDomainFixtures.WithRow(definition: bound, value: 0.65d);
         var session = new WorldSessionMirror(placeholder: initial);
 
-        session.DeliverDefinition(definition: initial, version: default, stream: default);
+        var activation = Guid.NewGuid();
+
+        session.DeliverDefinition(definition: initial, version: new Puck.World.Protocol.WorldDocumentVersion(Activation: activation, Sequence: 1L), stream: default);
 
         var domains = new WorldValueDomainGuard();
         var atStart = WorldSessionSceneEmitter.ResolveCamera(session, "probe", 320, 240, domains);
 
-        session.DeliverDefinition(definition: updated, version: new Puck.World.Protocol.WorldDocumentVersion(Revision: 1L, Serial: 1L), stream: default);
+        session.DeliverDefinition(definition: updated, version: new Puck.World.Protocol.WorldDocumentVersion(Activation: activation, Sequence: 2L), stream: default);
 
         var afterUpdate = WorldSessionSceneEmitter.ResolveCamera(session, "probe", 320, 240, domains);
 
