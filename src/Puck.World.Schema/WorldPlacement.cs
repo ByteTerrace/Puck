@@ -70,6 +70,9 @@ public sealed partial record WorldPrototype(
     // hold.
     private CreationRig? m_rig;
     private string? m_canonicalHash;
+    // A shareable document's hash already normalized it. Lend that result to the
+    // first rig lookup, retaining neither serialized bytes nor an extra copy after use.
+    private CreationDocument? m_normalized;
     private bool? m_unshadedValid;
 
     /// <summary>Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary
@@ -82,6 +85,7 @@ public sealed partial record WorldPrototype(
             field = value;
             m_rig = null;
             m_canonicalHash = null;
+            m_normalized = null;
             m_unshadedValid = null;
             m_composedKey = null;
             m_composedFrom = null;
@@ -126,7 +130,13 @@ public sealed partial record WorldPrototype(
         } else {
             try { key = CanonicalHash; } catch (Puck.Assets.Documents.DocumentValidationException) { return Compile(document: Document); }
         }
-        return SharedRigs.GetValue(derive: static document => Compile(document: document), key: key, state: Document);
+        var rig = SharedRigs.GetValue(
+            derive: static row => ((row.m_normalized is { } normalized)
+                ? CreationRig.Compile(document: normalized)
+                : Compile(document: row.Document)),
+            key: key, state: this);
+        m_normalized = null;
+        return rig;
     }
 
     /// <summary>Gets the creation as every render, collision, and anchor consumer reads it, never
@@ -146,9 +156,16 @@ public sealed partial record WorldPrototype(
     /// <exception cref="Puck.Assets.Documents.DocumentValidationException"><see cref="Document"/> fails the
     /// canonicalizer's validation.</exception>
     [JsonIgnore]
-    public string CanonicalHash => (m_canonicalHash ??= (m_composedKey ?? ((AttachesTo is null)
-        ? CreationCanonicalizer.Canonicalize(document: Document, source: Id).Hash
-        : CreationCanonicalizer.CanonicalizeAttachment(document: Document, source: Id).Hash)));
+    public string CanonicalHash => (m_canonicalHash ??= (m_composedKey ?? CanonicalizeForRig()));
+
+    private string CanonicalizeForRig() {
+        if (AttachesTo is not null) {
+            return CreationCanonicalizer.CanonicalizeAttachment(document: Document, source: Id).Hash;
+        }
+        var canonical = CreationCanonicalizer.Canonicalize(document: Document, source: Id);
+        if ((m_rig is null) && Shares(row: this)) { m_normalized = canonical.Document; }
+        return canonical.Hash;
+    }
     /// <summary>Returns this row holding the document a canonicalization produced, with the hash that canonicalization
     /// named its bytes by as <see cref="CanonicalHash"/>: the compose boundary canonicalizes every creation it upserts,
     /// and a normalized document canonicalizes to the bytes it was normalized into, so the row it builds need not
