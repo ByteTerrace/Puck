@@ -134,7 +134,9 @@ routes [
         // Two lengths of the level-1 gallery and a lift ride: longer than the default 120 s.
         timeoutSeconds: 180
         steps: concat(
-          rideLift(northLift, 0, 1, "walk", callSeconds: 0.75, doorsSeconds: 0.8, aisle: liftAisle),
+          // The last ride leaves this car on level 3. On repeat passes the call must
+          // cover the return trip (one cell per tick at 30 Hz) before boarding.
+          rideLift(northLift, 0, 1, "walk", callSeconds: (((3 * liftCells) / 30) + 0.75), doorsSeconds: 0.8, aisle: liftAisle),
           [
             walkTo(eastAisle, 1, northAisle, "run")
             walkTo(barrierX, 1, northAisle, "run")
