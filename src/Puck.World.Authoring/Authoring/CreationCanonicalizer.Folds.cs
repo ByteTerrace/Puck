@@ -25,26 +25,26 @@ public static partial class CreationCanonicalizer {
 
         var (referencedIds, referencedNames) = CollectShapeReferences(document: document, shapes: shapes);
         var source = CollectionsMarshal.AsSpan(list: shapes);
-        var rewritten = new List<ShapeDocument>(capacity: shapes.Count);
-        var anyFolded = false;
+        // Each run emits at most its own length. Compact the normalized list in place
+        // without changing any shape the next run still has to inspect.
+        var written = 0;
         var index = 0;
 
         while (index < source.Length) {
             var current = source[index];
 
             if (!IsFoldableHardUnionCopy(shape: current, referencedIds: referencedIds, referencedNames: referencedNames)) {
-                rewritten.Add(item: current);
+                source[written++] = current;
                 index++;
                 continue;
             }
 
-            var key = TemplateKey(shape: current);
             var end = (index + 1);
 
             while (
                 (end < source.Length) &&
                 IsFoldableHardUnionCopy(shape: source[end], referencedIds: referencedIds, referencedNames: referencedNames) &&
-                (TemplateKey(shape: source[end]) == key)
+                SameTemplate(left: current, right: source[end])
             ) {
                 end++;
             }
@@ -53,23 +53,16 @@ public static partial class CreationCanonicalizer {
 
             if ((run.Length >= 2) && (run.Length <= SdfDomainExpansion.DefaultCopyBudget) &&
                 (TryFoldLinear(run: run, folded: out var folded) || TryFoldPolar(run: run, folded: out folded))) {
-                rewritten.Add(item: folded);
-                anyFolded = true;
+                source[written++] = folded;
             } else {
-                foreach (var member in run) {
-                    rewritten.Add(item: member);
-                }
+                run.CopyTo(destination: source[written..]);
+                written += run.Length;
             }
 
             index = end;
         }
 
-        if (!anyFolded) {
-            return;
-        }
-
-        shapes.Clear();
-        shapes.AddRange(collection: rewritten);
+        if (written < source.Length) { shapes.RemoveRange(index: written, count: (source.Length - written)); }
     }
 
     private static (HashSet<int> Ids, HashSet<string> Names) CollectShapeReferences(CreationDocument document, List<ShapeDocument> shapes) {
@@ -254,12 +247,41 @@ public static partial class CreationCanonicalizer {
         );
     }
 
-    private static ShapeDocument TemplateKey(ShapeDocument shape) => shape with {
-        Id = 0,
-        Name = null,
-        Position = Vector3.Zero,
-        Rotation = Quaternion.Identity,
-    };
+    // Record equality with only id, name, position and rotation ignored. Deconstruct
+    // so a new positional member requires an explicit decision about copy identity.
+    private static bool SameTemplate(ShapeDocument left, ShapeDocument right) {
+        static bool Same<T>(T a, T b) => EqualityComparer<T>.Default.Equals(x: a, y: b);
+
+        var (
+            _, _, primitive, _, _, scale, material, blend,
+            smooth, group, twist, onion, bend, dilate, domain, swings,
+            slides, parent, joint, taper, profile, lift, rounding, panel,
+            chamfer, trims, detail, flare, exponent, bumps, shear, curve,
+            erode, cells, warp, displace, elongate, steps, morph, lightsAs,
+            piece, polyhedron
+        ) = left;
+        return (
+            Same(primitive, right.Type) && Same(scale, right.Scale) &&
+            Same(material, right.Material) && Same(blend, right.Blend) &&
+            Same(smooth, right.Smooth) && Same(group, right.Group) &&
+            Same(twist, right.Twist) && Same(onion, right.Onion) &&
+            Same(bend, right.Bend) && Same(dilate, right.Dilate) &&
+            Same(domain, right.Domain) && Same(swings, right.Swings) &&
+            Same(slides, right.Slides) && Same(parent, right.Parent) &&
+            Same(joint, right.Joint) && Same(taper, right.Taper) &&
+            Same(profile, right.Profile) && Same(lift, right.Lift) &&
+            Same(rounding, right.Rounding) && Same(panel, right.Panel) &&
+            Same(chamfer, right.Chamfer) && Same(trims, right.Trims) &&
+            Same(detail, right.Detail) && Same(flare, right.Flare) &&
+            Same(exponent, right.Exponent) && Same(bumps, right.Bumps) &&
+            Same(shear, right.Shear) && Same(curve, right.Curve) &&
+            Same(erode, right.Erode) && Same(cells, right.Cells) &&
+            Same(warp, right.Warp) && Same(displace, right.Displace) &&
+            Same(elongate, right.Elongate) && Same(steps, right.Steps) &&
+            Same(morph, right.Morph) && Same(lightsAs, right.LightsAs) &&
+            Same(piece, right.Piece) && Same(polyhedron, right.Polyhedron)
+        );
+    }
 
     private static bool TryFoldLinear(ReadOnlySpan<ShapeDocument> run, out ShapeDocument folded) {
         folded = run[0];
