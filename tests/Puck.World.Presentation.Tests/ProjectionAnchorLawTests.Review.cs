@@ -1,4 +1,7 @@
 using System.Text;
+using Puck.Abstractions.Jobs;
+using Puck.Hosting.Jobs;
+using Puck.Testing;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.World.Client;
@@ -9,6 +12,50 @@ using Xunit;
 namespace Puck.World.Presentation.Tests;
 
 public sealed partial class ProjectionAnchorLawTests {
+    [Fact]
+    public async Task ADelayedOpeningStillLeadsItsStreamAfterTheHeldQueueFills() {
+        using var ready = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var pool = new JobPool(new JobWorkers(requested: 1));
+        using var fixture = Fixtures.FreshServer(Document(row: Row(raw: 0L)), jobs: pool);
+        var stream = new WorldStreamLineage();
+        var previous = new object();
+        _ = stream.Open(previous);
+        var last = stream.Stamp(previous);
+        var token = TestContext.Current.CancellationToken;
+        // Hold the one composer while the authority keeps stepping. No
+        // socket timing or sleep determines whether the queue fills.
+        var held = pool.Run(JobClass.Bake, ct => {
+            ready.Set();
+            return release.Wait(TestLiveness.Bound, ct);
+        }, token);
+        var sink = new WorldFederationProjectionSink(
+            disclosure: static () => new WorldSinkDisclosure(ObserverBodyIndex: -1, Policy: new WorldObserverDisclosure(UpdateSeconds: 0f)),
+            server: fixture.Server, tier: WorldDisclosureTier.Presentation, lineage: stream);
+        try {
+            Assert.True(ready.Wait(TestLiveness.Bound, token));
+            using var lease = fixture.Server.AttachSink(sink);
+            Assert.NotNull(sink.PendingDocument);
+            for (var i = 0; i < 2 * WorldFederationProjectionSink.PendingDeliveryLimit; i++) { fixture.Step(); }
+            Assert.Equal(0, sink.PendingDeliveries);
+            Assert.Equal(last.Generation + 1, stream.Generation);
+            release.Set();
+            Assert.True(await held.Outcome);
+            Fixtures.DeliverComposedDocument(fixture.Server, sink);
+            Assert.InRange(sink.PendingDeliveries, 1, WorldFederationProjectionSink.PendingDeliveryLimit);
+            using var memory = new MemoryStream();
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var writing = sink.PumpAsync(memory, stop.Token);
+            await stop.CancelAsync();
+            try { await writing; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            memory.Position = 0;
+            var opening = await WorldFederationCodec.ReadResponseAsync(memory, token);
+            Assert.Equal(WorldFederationResponse.Definition, (WorldFederationResponse)opening.Kind);
+            Assert.True(WorldFederationCodec.TryReadStamped(opening.Body.Span, out var stamp, out _, out _));
+            Assert.Equal(last with { Generation = last.Generation + 1, Ordinal = last.Ordinal + 1 }, stamp);
+        } finally { release.Set(); }
+    }
+
     [Fact]
     public void A_large_fixed_clock_preserves_its_fraction_before_converting_to_presentation_precision() {
         foreach (var raw in new[] { long.MaxValue, (long.MinValue + 1L), ((1L << 53) + 1L), (-(1L << 53) - 1L) }) {

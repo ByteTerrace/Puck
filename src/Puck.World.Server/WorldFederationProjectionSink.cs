@@ -129,6 +129,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     // the document does; Write is the one door to m_frames and holds every record back while a document is pending.
     private (WorldProjectionPending Composition, WorldStreamStamp Stamp, WorldDocumentVersion Version)? m_document;
     private readonly List<Record> m_heldBack = [];
+    // The document owns the first place in this bounded prefix. If later
+    // deliveries overflow it, catch up only after the prefix reaches the wire.
+    private bool m_documentOverflow;
 
     /// <summary>The number of encoded records currently retained for this subscriber.</summary>
     public int PendingDeliveries => m_frames.Reader.Count;
@@ -168,6 +171,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     // Whether this delivery is missed because the wire consumer is behind. The delivery that finds the queue drained
     // decides the cut the catch-up rides and goes ahead.
     private bool Behind() {
+        // While the composer runs, an empty wire queue says nothing about
+        // how far the reader has caught up. AdoptDocument moves the prefix.
+        if (m_documentOverflow) { return true; }
         if (!m_behind) {
             return false;
         }
@@ -358,8 +364,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         if (m_document is not null) {
             // Held behind a pending document, bounded as the wire queue is: past it the stream is behind and catches up
             // whole, as a full queue makes it.
-            if (m_behind || (m_heldBack.Count >= PendingDeliveryLimit)) {
-                m_behind = true;
+            if (m_documentOverflow || m_heldBack.Count >= PendingDeliveryLimit - 1) {
+                m_documentOverflow = true;
                 m_routeOwed |= (record.Kind == WorldFederationResponse.Route);
             } else {
                 m_heldBack.Add(item: record);
@@ -415,6 +421,10 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
 
         m_heldBack.Clear();
         foreach (var record in heldBack) { Write(record); }
+        if (m_documentOverflow) {
+            m_documentOverflow = false;
+            m_behind = true;
+        }
         DeliverDocument(replaced: false);
     }
     public void DeliverAnswer(in QueryAnswer answer) { }
@@ -727,6 +737,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     public void Release() {
         m_document = null;
         m_heldBack.Clear();
+        m_documentOverflow = false;
         m_machineHold?.Dispose();
         m_history.Clear();
         m_ownBodies.Clear();
