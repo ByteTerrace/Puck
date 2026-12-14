@@ -44,8 +44,23 @@ public static class CanonicalJsonDocument {
     /// <param name="value">The member's value.</param>
     /// <param name="jsonTypeInfo">The member type's source-generated metadata.</param>
     /// <returns>The compact canonical UTF-8 bytes.</returns>
-    public static byte[] SerializeCompact(object? value, JsonTypeInfo jsonTypeInfo) =>
-        Write(options: CompactWriterOptions, newline: false, state: (value, jsonTypeInfo), write: static (writer, state) => JsonSerializer.Serialize(jsonTypeInfo: state.jsonTypeInfo, value: state.value, writer: writer));
+    public static byte[] SerializeCompact(object? value, JsonTypeInfo jsonTypeInfo) {
+        using var output = new OwnedBufferWriter<byte>();
+        SerializeCompact(output, value, jsonTypeInfo);
+        return output.ToArray();
+    }
+
+    /// <summary>Creates a compact canonical writer. For a sequence of independent values, flush and
+    /// reset the same writer between values to keep its working storage bounded.</summary>
+    public static Utf8JsonWriter CreateCompactWriter(IBufferWriter<byte> output) => new(output, CompactWriterOptions);
+
+    /// <summary>Streams a compact value to a caller's destination, including sinks that consume each block
+    /// immediately. Only callers that require a contiguous wire payload need to retain the bytes.</summary>
+    public static void SerializeCompact(IBufferWriter<byte> output, object? value, JsonTypeInfo jsonTypeInfo) {
+        using var writer = CreateCompactWriter(output);
+        JsonSerializer.Serialize(writer, value, jsonTypeInfo);
+    }
+
     /// <summary>Serializes a document to its canonical UTF-8 bytes.</summary>
     /// <param name="value">The document to serialize.</param>
     /// <param name="jsonTypeInfo">The document type's source-generated metadata.</param>
@@ -54,7 +69,16 @@ public static class CanonicalJsonDocument {
     public static byte[] Serialize<T>(T value, JsonTypeInfo<T> jsonTypeInfo) where T : class {
         ArgumentNullException.ThrowIfNull(argument: value);
 
-        return Write(options: WriterOptions, newline: true, state: (value, jsonTypeInfo), write: static (writer, state) => JsonSerializer.Serialize(jsonTypeInfo: state.jsonTypeInfo, value: state.value, writer: writer));
+        using var output = new OwnedBufferWriter<byte>();
+        WriteDocument(output, value, jsonTypeInfo);
+        return output.ToArray();
+    }
+
+    /// <summary>Streams the canonical indented document, including its trailing LF, to a byte sink.</summary>
+    public static void WriteDocument<T>(IBufferWriter<byte> output, T value, JsonTypeInfo<T> jsonTypeInfo) where T : class {
+        ArgumentNullException.ThrowIfNull(value);
+        using (var writer = new Utf8JsonWriter(output, WriterOptions)) { JsonSerializer.Serialize(writer, value, jsonTypeInfo); }
+        output.Write("\n"u8);
     }
     /// <summary>Serializes a JSON node to its compact canonical UTF-8 bytes: the members, order, and escaping of
     /// <see cref="Serialize(JsonNode)"/>, with no indentation, newlines, or trailing newline.</summary>
@@ -64,7 +88,16 @@ public static class CanonicalJsonDocument {
     public static byte[] SerializeCompact(JsonNode node) {
         ArgumentNullException.ThrowIfNull(argument: node);
 
-        return Write(options: CompactWriterOptions, newline: false, state: node, write: static (writer, node) => node.WriteTo(writer: writer));
+        using var output = new OwnedBufferWriter<byte>();
+        SerializeCompact(output, node);
+        return output.ToArray();
+    }
+
+    /// <summary>Streams a JSON tree in compact canonical form.</summary>
+    public static void SerializeCompact(IBufferWriter<byte> output, JsonNode node) {
+        ArgumentNullException.ThrowIfNull(node);
+        using var writer = CreateCompactWriter(output);
+        node.WriteTo(writer);
     }
     /// <summary>Serializes a JSON node (e.g. a hand-assembled basis delta) to its canonical UTF-8 bytes.</summary>
     /// <param name="node">The node to serialize.</param>

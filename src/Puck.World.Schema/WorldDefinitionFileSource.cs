@@ -1128,15 +1128,15 @@ public static partial class WorldDefinitionFileSource {
     /// document, without counting a <see cref="WorldBootWork.Parses"/>. The parse is the work of a compiled-world hit,
     /// which <see cref="WorldBootWork.CompiledHits"/> counts; whether a boot finds a compiled world depends on the
     /// per-user cache, so counting it as a parse would make a deterministic count depend on that cache.</summary>
-    /// <param name="json">The drawn definition's JSON text.</param>
+    /// <param name="utf8">The drawn definition's UTF-8 bytes.</param>
     /// <param name="sourceName">The source name echoed in failures.</param>
     /// <param name="definition">The parsed document; its full validity is still the caller's responsibility.</param>
     /// <param name="reason">The named parse or schema failure.</param>
     /// <returns>Whether parsing and schema checks succeeded.</returns>
-    public static bool TryParseCompiledDocument(string json, string sourceName, out WorldDefinition? definition, out string reason) =>
+    public static bool TryParseCompiledDocument(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason) =>
         TryReadCompiledDocument(
             definition: out definition,
-            json: json,
+            utf8: utf8,
             reason: out reason,
             refusal: out _,
             sourceName: sourceName

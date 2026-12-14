@@ -10,6 +10,12 @@ so the ROM forges can consume them without a world assembly.
 The SM83 ROM forge is `Puck.HumbleGamingBrick.Forge` (see the `rom-forge`
 skill); the AGB forge is `Puck.AdvancedGamingBrick.Forge`.
 
+`CreationDocumentJson.Read` reads a composed creation from the caller's
+UTF-8 cursor. It checks each root shape for omitted members while the row
+is in the input buffer. Missing IDs follow row order and missing transforms
+use the identity pose. An explicit zero or null remains explicit. The writer
+uses the generated creation contract on the caller's JSON writer.
+
 ## The creation frame
 
 Every `puck.creation.v2` position, rotation, and camera offset is authored in

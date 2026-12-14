@@ -118,7 +118,7 @@ public static class CompiledWorld {
 
         return new CompiledWorldHeader(
             CatalogFingerprint: catalogFingerprint,
-            DefinitionHash: AssetContentHash.Compute(content: WorldDefinitionSerialization.Serialize(definition: authored)),
+            DefinitionHash: WorldDefinitionMembers.CanonicalHash(authored),
             EngineBuild: (chunks ?? CompiledWorldChunks.Standard).EngineBuild,
             InstanceIdentity: instanceIdentity,
             SourceHash: sourceHash

@@ -48,7 +48,7 @@ public sealed record WorldReloadDelta(string BaseHash, string TargetHash, byte[]
         var patch = new JsonObject();
         // The next revision as the authority reconstructs it: every member and keyed row its change leaves equal is the
         // previous revision's own instance, so what the authority keeps by identity carries over.
-        var reconstructed = WorldDefinitionMembers.ShareUnchanged(basis: previous, next: next, patch: patch, patchOf: MemberDelta);
+        var reconstructed = WorldDefinitionMembers.ShareUnchanged(basis: previous, next: next, patch: patch, patchOf: MemberDelta, keyedReload: true);
         var basePin = WorldDefinitionMembers.Of(definition: previous).Pin;
         var targetPin = WorldDefinitionMembers.Of(definition: next).Pin;
 

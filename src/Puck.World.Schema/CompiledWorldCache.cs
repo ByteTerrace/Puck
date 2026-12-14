@@ -122,7 +122,13 @@ public sealed class CompiledWorldRequest {
                 return false;
             }
 
-            content = File.ReadAllBytes(path: path);
+            // Chunk views retain this one backing through the last consumer. A rejected
+            // candidate leaves no file-sized managed array behind.
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (file.Length > Array.MaxLength) { return false; }
+            var bytes = Puck.Abstractions.Memory.OwnedBuffer<byte>.Detached((int)file.Length);
+            file.ReadExactly(bytes.Span);
+            content = bytes;
             return true;
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return false;

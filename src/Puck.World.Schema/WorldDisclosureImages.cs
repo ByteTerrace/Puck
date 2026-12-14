@@ -778,12 +778,12 @@ public sealed partial class WorldDisclosureImages {
 
     private byte[] StateDigest(WorldStateSection? section) => (section is null) ? AbsentSection : LeafDigest(section, m_stateSections);
     // An absent section digests no bytes, which no serialized section is.
-    private byte[] DigestSection<T>(T? section) where T : class => (section is null)
-        ? SHA256.HashData(ReadOnlySpan<byte>.Empty)
-        : Digest(CanonicalJsonDocument.SerializeCompact(section, WorldJsonContext.Default.For<T>()));
-    private byte[] Digest(byte[] bytes) {
-        m_work.Add(DefinitionBytes, bytes.Length);
-        return SHA256.HashData(bytes);
+    private byte[] DigestSection<T>(T? section) where T : class {
+        if (section is null) { return SHA256.HashData(ReadOnlySpan<byte>.Empty); }
+        using var bytes = new Puck.Abstractions.Memory.OwnedBufferWriter<byte>();
+        CanonicalJsonDocument.SerializeCompact(bytes, section, WorldJsonContext.Default.For<T>());
+        m_work.Add(DefinitionBytes, bytes.WrittenCount);
+        return SHA256.HashData(bytes.WrittenSpan);
     }
     // The last frame with both variable sections removed.
     private WorldDefinition? m_frameBaseOf;
@@ -1072,5 +1072,5 @@ public sealed partial class WorldDisclosureImages {
         m_work.Add(IdentityBytes, (long)children.Length * Sha256Digest.SizeInBytes);
         return Sha256Digest.Fold(children);
     }
-    private byte[] DigestOf(WorldStateRow skeleton) => Digest(CanonicalJsonDocument.SerializeCompact(skeleton, WorldJsonContext.Default.WorldStateRow));
+    private byte[] DigestOf(WorldStateRow skeleton) => DigestSection(skeleton);
 }

@@ -1334,11 +1334,7 @@ internal sealed class CreationDocumentJsonConverter : JsonConverter<Puck.World.A
         Puck.World.Authoring.CreationDocumentJson.Read(reader: ref reader);
     /// <inheritdoc/>
     public override void Write(Utf8JsonWriter writer, Puck.World.Authoring.CreationDocument value, JsonSerializerOptions options) =>
-        JsonSerializer.Serialize(
-            writer: writer,
-            value: value,
-            options: Puck.World.Authoring.CreationJsonContext.Document.Options
-        );
+        JsonSerializer.Serialize(writer, value, Puck.World.Authoring.CreationJsonContext.Document.CreationDocument);
 }
 
 /// <summary>

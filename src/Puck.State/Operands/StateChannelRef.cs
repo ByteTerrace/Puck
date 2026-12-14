@@ -297,6 +297,46 @@ public sealed class StateChannelRefJsonConverter : JsonConverter<StateChannelRef
     public override void Write(Utf8JsonWriter writer, StateChannelRef value, JsonSerializerOptions options) {
         ArgumentNullException.ThrowIfNull(argument: writer);
 
-        ToNode(value: value).WriteTo(writer: writer);
+        WriteReference(writer, value);
+    }
+
+    internal static void WriteReference(Utf8JsonWriter writer, StateChannelRef value) {
+        if (value.PoolField is { Binding: { } binding } bound) {
+            writer.WriteStartObject();
+            writer.WriteString("binding", binding);
+            writer.WriteString("field", bound.Field);
+        } else if (value.PoolField is { Pool: { } pool, Slot: { } slot } field) {
+            writer.WriteStartObject();
+            writer.WriteString("pool", pool);
+            writer.WriteNumber("slot", slot);
+            writer.WriteString("field", field.Field);
+        } else if (value.Call is { } call) {
+            writer.WriteStartObject();
+            writer.WriteString("channel", call.Channel);
+            if (call.Count > 0) {
+                writer.WriteStartArray("arguments");
+                foreach (var argument in call.Arguments) {
+                    switch (argument) {
+                        case ChannelArgument.Word word: writer.WriteStringValue(word.Text); break;
+                        case ChannelArgument.Number number: writer.WriteNumberValue(number.Value); break;
+                        case ChannelArgument.Zone zone: Program("zone", zone.Program); break;
+                        case ChannelArgument.Expression expression: Program("expression", expression.Program); break;
+                        default: throw new JsonException("a channel argument is a word, a number, a zone, or an expression");
+                    }
+                }
+                writer.WriteEndArray();
+            }
+        } else {
+            writer.WriteStringValue(value.Name);
+            return;
+        }
+        writer.WriteEndObject();
+
+        void Program(string name, ExpressionProgram program) {
+            writer.WriteStartObject();
+            writer.WritePropertyName(name);
+            ExpressionProgramJsonConverter.WriteProgram(writer, program);
+            writer.WriteEndObject();
+        }
     }
 }

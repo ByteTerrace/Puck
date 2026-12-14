@@ -503,7 +503,114 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
     public override void Write(Utf8JsonWriter writer, ExpressionProgram value, JsonSerializerOptions options) {
         ArgumentNullException.ThrowIfNull(argument: writer);
 
-        ToNode(program: value).WriteTo(writer: writer);
+        WriteProgram(writer, value);
+    }
+
+    internal static void WriteProgram(Utf8JsonWriter writer, ExpressionProgram value) {
+        writer.WriteStartObject();
+        WriteInstructions(writer, value.Instructions);
+        if (value.Subprograms is { Count: > 0 } subprograms) {
+            writer.WriteStartArray("subprograms");
+            for (var i = 0; i < subprograms.Count; i++) {
+                var program = subprograms[i];
+                writer.WriteStartObject();
+                writer.WriteString("name", program.Name);
+                writer.WriteNumber("arity", program.Arity);
+                WriteInstructions(writer, program.Instructions);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
+        writer.WriteEndObject();
+    }
+
+    private static void WriteInstructions(Utf8JsonWriter writer, IReadOnlyList<Instruction> instructions) {
+        writer.WriteStartArray("instructions");
+        for (var i = 0; i < instructions.Count; i++) {
+            var instruction = instructions[i];
+            writer.WriteStartObject();
+            writer.WriteString("op", Enum.GetName(instruction.Operation) ?? instruction.Operation.ToString());
+            switch (instruction.Payload) {
+                case InstructionPayload.Argument argument:
+                    writer.WriteNumber("index", argument.Index);
+                    break;
+                case InstructionPayload.Let let:
+                    writer.WriteNumber("index", let.Index);
+                    writer.WriteNumber("initializer", let.Value);
+                    writer.WriteNumber("body", let.Body);
+                    break;
+                case InstructionPayload.LetRead read:
+                    writer.WriteNumber("index", read.Index);
+                    break;
+                case InstructionPayload.Board board:
+                    writer.WriteString("topology", board.Topology);
+                    writer.WriteString("index", board.Index);
+                    break;
+                case InstructionPayload.Call call:
+                    writer.WriteNumber("subprogram", call.Subprogram);
+                    if (call.Bindings is { } bindings) {
+                        writer.WriteStartArray("bindings");
+                        foreach (var binding in bindings) {
+                            writer.WriteStartObject();
+                            writer.WriteNumber("index", binding.Index);
+                            writer.WriteNumber("initializer", binding.Initializer);
+                            writer.WriteEndObject();
+                        }
+                        writer.WriteEndArray();
+                    }
+                    break;
+                case InstructionPayload.Constant constant:
+                    writer.WriteNumber("value", constant.Value);
+                    break;
+                case InstructionPayload.Fold fold:
+                    writer.WriteString("family", fold.Family);
+                    writer.WriteString("binder", fold.Binder);
+                    writer.WriteNumber("subprogram", fold.Subprogram);
+                    if (fold.PerTick != 0) { writer.WriteNumber("perTick", fold.PerTick); }
+                    break;
+                case InstructionPayload.State state:
+                    WriteCell(writer, state.Name, state.Key);
+                    break;
+                case InstructionPayload.Vector vector:
+                    WriteVector(writer, "left", vector.Left);
+                    WriteVector(writer, "right", vector.Right);
+                    break;
+                default:
+                    break;
+            }
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+    }
+
+    private static void WriteCell(Utf8JsonWriter writer, StateChannelRef name, StateChannelRef? key) {
+        writer.WritePropertyName("name");
+        StateChannelRefJsonConverter.WriteReference(writer, name);
+        if (key is not null) {
+            writer.WritePropertyName("key");
+            StateChannelRefJsonConverter.WriteReference(writer, key);
+        }
+    }
+
+    private static void WriteVector(Utf8JsonWriter writer, string name, VectorOperand operand) {
+        writer.WriteStartObject(name);
+        switch (operand) {
+            case VectorOperand.Cell cell:
+                writer.WriteString("$type", "cell");
+                WriteCell(writer, cell.Name, cell.Key);
+                break;
+            case VectorOperand.Literal literal:
+                writer.WriteString("$type", "literal");
+                writer.WriteString("value", literal.Value);
+                break;
+            case VectorOperand.Embed embed:
+                writer.WriteString("$type", "embed");
+                writer.WriteString("text", embed.Text);
+                if (embed.Space is { } space) { writer.WriteString("space", space); }
+                break;
+            default: throw new JsonException("a vector operand is a cell, a literal, or an embed");
+        }
+        writer.WriteEndObject();
     }
 }
 /// <summary>Reads and writes an <see cref="ExpressionProgram"/> as the infix text a vocabulary spells it in

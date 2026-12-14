@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Puck.Abstractions.Documents;
+using Puck.Abstractions.Memory;
 using Puck.Assets.Documents;
 
 namespace Puck.World;
@@ -11,6 +12,106 @@ public sealed partial class WorldDocumentWalker {
     // The accepted patch and the candidate come from the same decisions. Resolution runs after all root members have
     // been assembled so new rows can read the merged state declarations and shade table.
     internal sealed record ReloadEdit(object? Value, JsonNode? Patch, int Rows, Func<WorldDefinition, object?>? Resolve = null);
+
+    // An unchanged row needs only its identity for sharing and the three-way merge. Retain
+    // both full trees only for changed rows. The delta is valid only if the same unique key
+    // still names every row in the same position and each changed row round-trips on its own.
+    internal sealed record RowDiff(JsonNode Before, JsonNode After, JsonNode Patch);
+
+    internal static RowDiff? DiffReloadRows(string name, object? previous, object? next) {
+        if (previous is null || next is null || MemberType(typeof(WorldDefinition), name) is not { } type) { return null; }
+        var contract = WorldJsonContext.Default.Options.GetTypeInfo(type);
+        if (contract.Kind == JsonTypeInfoKind.Enumerable) { return DiffList(previous, next, contract, $"$.{name}"); }
+
+        // A section can wrap a table alongside policy or other settings. Use the same row
+        // comparison when the table alone changed and every sibling is canonically equal.
+        if (contract.Kind != JsonTypeInfoKind.Object || contract.PolymorphismOptions is not null ||
+            previous.GetType() != type || next.GetType() != type) { return null; }
+        RowDiff? found = null;
+        foreach (var property in contract.Properties) {
+            if (property.IsExtensionData || property.CustomConverter is not null) { return null; }
+            if (property.Get is not { } read) { continue; }
+            var a = read(previous);
+            var b = read(next);
+            var prior = property.ShouldSerialize?.Invoke(previous, a) ?? true;
+            if (prior != (property.ShouldSerialize?.Invoke(next, b) ?? true)) { return null; }
+            if (!prior || ReferenceEquals(a, b)) { continue; }
+
+            var member = contract.Options.GetTypeInfo(property.PropertyType);
+            if (found is null && member.Kind == JsonTypeInfoKind.Enumerable && DiffList(a, b, member, $"$.{name}.{property.Name}") is { } rows) {
+                found = new(new JsonObject { [property.Name] = rows.Before },
+                    new JsonObject { [property.Name] = rows.After }, new JsonObject { [property.Name] = rows.Patch });
+                continue;
+            }
+            using var left = new OwnedBufferWriter<byte>();
+            using var right = new OwnedBufferWriter<byte>();
+            CanonicalJsonDocument.SerializeCompact(left, a, member);
+            CanonicalJsonDocument.SerializeCompact(right, b, member);
+            if (!left.WrittenSpan.SequenceEqual(right.WrittenSpan)) { return null; }
+        }
+        return found;
+    }
+
+    private static RowDiff? DiffList(object? previous, object? next, JsonTypeInfo contract, string path) {
+        if (previous is not IEnumerable prior || next is not IEnumerable target ||
+            contract.ElementType is not { } element || element.IsValueType || element == typeof(string)) { return null; }
+        var info = WorldJsonContext.Default.Options.GetTypeInfo(element);
+        if (info.Kind != JsonTypeInfoKind.Object || info.PolymorphismOptions is not null ||
+            !info.Properties.Any(static property => property.Name == "id") ||
+            info.Properties.Any(static property => property.IsExtensionData || property.Name == "$type")) { return null; }
+        var before = new JsonArray();
+        var after = new JsonArray();
+        var patch = new JsonArray();
+        using var left = new OwnedBufferWriter<byte>();
+        using var right = new OwnedBufferWriter<byte>();
+        using var writer = CanonicalJsonDocument.CreateCompactWriter(left);
+        using var rows = prior.Cast<object?>().GetEnumerator();
+        foreach (var row in target) {
+            if (!rows.MoveNext() || row is null || rows.Current is not { } old) { return null; }
+            left.Clear();
+            right.Clear();
+            writer.Reset(left);
+            JsonSerializer.Serialize(writer, old, info);
+            if (ReferenceEquals(old, row)) {
+                if (!Keep(left.WrittenSpan)) { return null; }
+                continue;
+            }
+            writer.Reset(right);
+            JsonSerializer.Serialize(writer, row, info);
+            if (left.WrittenSpan.SequenceEqual(right.WrittenSpan)) {
+                if (!Keep(left.WrittenSpan)) { return null; }
+                continue;
+            }
+            if (JsonNode.Parse(left.WrittenSpan) is not JsonObject a || JsonNode.Parse(right.WrittenSpan) is not JsonObject b ||
+                a["id"] is not JsonValue id || !id.TryGetValue<string>(out _) || !OrderedJson.Equals(id, b["id"]) ||
+                !WorldDocumentBasis.TryDiffReloadRow("id", a, b, path, out var delta)) { return null; }
+            before.Add(a);
+            after.Add(b);
+            patch.Add(delta);
+        }
+
+        // Each pair already proved the same string ID. One index check proves uniqueness
+        // for both ordered lists, as well as the overlay's key.
+        if (rows.MoveNext() || patch.Count == 0 ||
+            !WorldDocumentBasis.TryFindRowKey(before, patch, out var key, out _) || key != "id") { return null; }
+        return new(before, after, patch);
+
+        bool Keep(ReadOnlySpan<byte> bytes) {
+            var reader = new Utf8JsonReader(bytes);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) { return false; }
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName) {
+                if (reader.ValueTextEquals("id"u8)) {
+                    if (!reader.Read() || reader.TokenType != JsonTokenType.String) { return false; }
+                    var id = reader.GetString();
+                    before.Add(new JsonObject { ["id"] = id });
+                    after.Add(new JsonObject { ["id"] = id });
+                    return true;
+                }
+                reader.Skip();
+            }
+            return false;
+        }
+    }
 
     internal static ReloadEdit? MergeReloadRows(object? previous, object? live, object? next, JsonNode? before, JsonNode? after, JsonNode? patch,
         string path, ICollection<string> conflicts) =>

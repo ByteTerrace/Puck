@@ -21,34 +21,43 @@ public sealed partial class WorldCompileSession {
 
     private static T? ReadPersistedEntry<T>(string path, string identity, string key, Func<BinaryReader, T> read, Func<BinaryReader, bool>? stands = null) where T : class {
         try {
-            byte[] bytes;
-
-            using (var file = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete), bufferSize: 4096)) {
-                if ((file.Length > MaxPersistedBytes) || (file.Length > Array.MaxLength)) { return null; }
+            T value;
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)) {
+                var size = file.Length;
+                if (size > MaxPersistedBytes || size > Array.MaxLength || size < Magic.Length + IdentityKeyBuilder.SizeInBytes) { return null; }
+                Span<byte> magic = stackalloc byte[Magic.Length];
+                file.ReadExactly(magic);
+                if (!magic.SequenceEqual(Magic)) { return null; }
                 if (stands is not null) {
                     using var prefix = new BinaryReader(file, Encoding.UTF8, leaveOpen: true);
-                    Span<byte> magic = stackalloc byte[Magic.Length];
-
-                    prefix.BaseStream.ReadExactly(buffer: magic);
-                    if (!magic.SequenceEqual(other: Magic) || (prefix.ReadString() != identity) || (prefix.ReadString() != key) || !stands(arg: prefix)) { return null; }
-                    file.Position = 0;
+                    if (prefix.ReadString() != identity || prefix.ReadString() != key || !stands(prefix)) { return null; }
                 }
-                bytes = new byte[file.Length];
-                file.ReadExactly(buffer: bytes);
+
+                // Entries are atomically replaced. Verify the complete body before decoding any
+                // product and rewind the same open file, even if a newer entry now has its name.
+                var end = size - IdentityKeyBuilder.SizeInBytes;
+                file.Position = Magic.Length;
+                var hash = new IdentityKeyBuilder();
+                hash.Append(magic);
+                Span<byte> block = stackalloc byte[16384];
+                while (file.Position < end) {
+                    var part = block[..(int)Math.Min(block.Length, end - file.Position)];
+                    file.ReadExactly(part);
+                    hash.Append(part);
+                }
+                Span<byte> digest = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+                hash.KeyTo(digest);
+                var expected = block[..digest.Length];
+                file.ReadExactly(expected);
+                if (!digest.SequenceEqual(expected)) { return null; }
+                file.Position = Magic.Length;
+                using var reader = new BinaryReader(file, Encoding.UTF8, leaveOpen: true);
+
+                if ((reader.ReadString() != identity) || (reader.ReadString() != key)) { return null; }
+                value = read(reader);
+
+                if (file.Position != end) { return null; }
             }
-
-            if (bytes.Length < (Magic.Length + IdentityKeyBuilder.SizeInBytes)) { return null; }
-            var body = bytes.AsSpan(0, (bytes.Length - IdentityKeyBuilder.SizeInBytes));
-            Span<byte> digest = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
-            IdentityKeyBuilder.KeyTo(content: body, destination: digest);
-            if (!digest.SequenceEqual(other: bytes.AsSpan(start: body.Length)) || !body.StartsWith(value: Magic)) { return null; }
-            using var stream = new MemoryStream(bytes, Magic.Length, (body.Length - Magic.Length), writable: false);
-            using var reader = new BinaryReader(stream, Encoding.UTF8);
-
-            if ((reader.ReadString() != identity) || (reader.ReadString() != key)) { return null; }
-            var value = read(reader);
-
-            if (stream.Position != stream.Length) { return null; }
             // A served entry is used now, so the directory's retention keeps it over entries no read wants.
             Puck.Abstractions.CacheRetention.Stamp(path: path);
             return value;

@@ -274,13 +274,10 @@ public sealed class DefinitionChunk : ICompiledWorldChunk {
     public bool TryLoad(CompiledWorldContext context, ReadOnlyMemory<byte> payload, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: context);
 
-        string json;
-
+        // Validate every byte, including strings skipped by a converter, without
+        // transcoding the entire payload to UTF-16 and back before parsing.
         try {
-            json = new UTF8Encoding(
-                encoderShouldEmitUTF8Identifier: false,
-                throwOnInvalidBytes: true
-            ).GetString(bytes: payload.Span);
+            _ = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetCharCount(payload.Span);
         } catch (DecoderFallbackException exception) {
             reason = $"its definition is not UTF-8: {exception.Message}";
             return false;
@@ -288,7 +285,7 @@ public sealed class DefinitionChunk : ICompiledWorldChunk {
 
         if (!WorldDefinitionFileSource.TryParseCompiledDocument(
             definition: out var drawn,
-            json: json,
+            utf8: payload,
             reason: out reason,
             sourceName: context.SourceName
         )) {

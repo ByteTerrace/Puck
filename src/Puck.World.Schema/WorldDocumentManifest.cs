@@ -54,7 +54,7 @@ public static class WorldDocumentManifest {
         var members = WorldDefinitionMembers.Of(definition, previous ?? source, out _);
         var stable = ((source is null) ? null : WorldDefinitionMembers.Of(definition: source));
         var delivered = previous is null ? null : WorldDefinitionMembers.Of(previous);
-        var buffer = new ArrayBufferWriter<byte>(initialCapacity: 4096);
+        using var buffer = new Puck.Abstractions.Memory.OwnedBufferWriter<byte>();
         var inlineBytes = 0L;
 
         using (var writer = new Utf8JsonWriter(bufferWriter: buffer, options: new JsonWriterOptions { SkipValidation = true })) {
@@ -65,10 +65,10 @@ public static class WorldDocumentManifest {
                 writer.WriteStartObject();
                 writer.WriteString(propertyName: NameProperty, value: member.Name);
                 writer.WriteString(propertyName: DigestProperty, value: member.Digest);
-                if (!Holds(delivered, member) && ((member.Value.Length <= InlineBytes) || !Holds(stable, member))) {
+                if (!Holds(delivered, member) && ((member.Length <= InlineBytes) || !Holds(stable, member))) {
                     writer.WritePropertyName(propertyName: ValueProperty);
-                    writer.WriteRawValue(skipInputValidation: true, utf8Json: member.Value.Span);
-                    inlineBytes += member.Value.Length;
+                    member.WriteTo(writer);
+                    inlineBytes += member.Length;
                 }
                 writer.WriteEndObject();
             }
@@ -153,7 +153,7 @@ public static class WorldDocumentManifest {
         foreach (var entry in entries) {
             _ = named.Add(item: entry.Name);
             if ((basisMembers is not null) && basisMembers.TryGet(member: out var own, name: entry.Name) && string.Equals(a: own.Digest, b: entry.Digest, comparisonType: StringComparison.Ordinal)) {
-                total += own.Value.Length;
+                total += own.Length;
                 heldCount++;
                 // With no basis to replace in, the document is composed from every member's bytes.
                 continue;

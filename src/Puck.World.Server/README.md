@@ -831,6 +831,16 @@ member travels as its `WorldDocumentBasis.Diff` delta, proved to merge, or whole
 when its delta cannot reproduce it; both revision pins ride beside the patch. The
 Rebuild payload cap remains 16 MiB.
 
+Revision pinning streams canonical UTF-8 through a reusable block into
+SHA-256. Compiled-world headers use the same sink for the indented document
+including its final newline. Compiled definitions validate and parse UTF-8
+directly from the chunk. A delivered member keeps its bytes. For a typed member the sender
+materializes the payload when a recipient requests it. When a root list or a
+section's row list keeps its unique string IDs in order, reload compares
+canonical rows and builds full trees only for the changed rows. It checks
+each delta by merging it back. A change of order or identity, or a delta
+that fails that check, takes the full member through the general merge.
+
 A live Load or Reload is prepared off the authority's tick and gate. Its
 submission captures what the candidate alone decides from
 (`WorldRebuildPreparation`: the source revision, the live document, the operator

@@ -7,6 +7,61 @@ namespace Puck.World.Server.Tests;
 
 public sealed class ReloadDeltaLawTests {
     [Fact]
+    public void OnePlacementChangeInALargeSectionKeepsItsOtherRowsAndReplays() {
+        var placements = Enumerable.Range(0, 11000)
+            .Select(i => new WorldPlacement($"place{i}", "sample", System.Numerics.Vector3.Zero, 0f, 1f)).ToArray();
+        var previous = new WorldDefinition { PlacementRowsRaw = placements };
+        var fresh = placements.Select(row => row with { }).ToArray();
+        fresh[17] = fresh[17] with { YawDegrees = 90f };
+        var next = previous with { PlacementRowsRaw = fresh };
+        var delta = WorldReloadDelta.Between(previous, next);
+        var bytes = Puck.Abstractions.Counting.AllocationWindow.Total(() => {
+            var basis = previous with { };
+            delta = WorldReloadDelta.Between(basis, next with { });
+            Assert.True(delta.TryReconstruct(basis, out var reconstructed, out var reason), reason);
+            Assert.Same(placements[18], reconstructed.Placements[18]);
+            Assert.True(delta.TryMergeOver(basis, reconstructed, basis, out var merged, out var conflicts, out _, out reason), reason);
+            Assert.Empty(conflicts);
+            Assert.Equal(90f, merged.Placements[17].YawDegrees);
+            Assert.Same(placements[18], merged.Placements[18]);
+        });
+        Assert.True(bytes <= 50 * 1024 * 1024, $"Editing one placement allocated {bytes} bytes.");
+        Assert.True(WorldReloadDelta.TryApplyPatch(previous, delta.Patch, null, out var replayed, out var error), error);
+        Assert.Equal(WorldDefinitionMembers.Of(next).Pin, WorldDefinitionMembers.Of(replayed!).Pin);
+    }
+
+    [Fact]
+    public void OneShapeEditStreamsTheOtherCreationsAndReplaysOverAnIndependentEdit() {
+        var reader = new System.Text.Json.Utf8JsonReader("""{"shapes":[{"type":"Box"}]}"""u8);
+        var sample = Puck.World.Authoring.CreationDocumentJson.Read(ref reader)!;
+        var shape = sample.Shapes![0];
+        var shapes = Enumerable.Range(0, 120).Select(i => shape with { Id = i }).ToArray();
+        var document = sample with { Shapes = shapes };
+        var prototypes = Enumerable.Range(0, 160).Select(i => new WorldPrototype($"row{i}", document)).ToArray();
+        var previous = new WorldDefinition(CreationsRaw: prototypes);
+        var fresh = prototypes.Select(row => row with { Document = document with { } }).ToArray();
+        fresh[3] = fresh[3] with { Document = document with { Shapes = [shape with { Rounding = 0.01f }, .. shapes.Skip(1)] } };
+        var next = previous with { CreationsRaw = fresh };
+        var live = previous with { CreationsRaw = [prototypes[0] with { LocalMaterials = true }, .. prototypes.Skip(1)] };
+        var size = WorldDefinitionSerialization.SerializeCompact(previous).Length;
+        Assert.True(size > 2 * 1024 * 1024);
+        var warm = WorldReloadDelta.Between(previous, next);
+        var delta = warm;
+        var bytes = Puck.Abstractions.Counting.AllocationWindow.Total(() =>
+            delta = WorldReloadDelta.Between(previous with { }, next with { }));
+        Assert.True(bytes < 16 * 1024 * 1024, $"Editing a shape in {size} bytes allocated {bytes} bytes.");
+        Assert.Equal(warm.Patch, delta.Patch);
+        Assert.True(delta.TryReconstruct(previous, out var reconstructed, out var reason), reason);
+        Assert.Same(previous.Creations[1], reconstructed.Creations[1]);
+        Assert.True(delta.TryMergeOver(previous, reconstructed, live, out var candidate, out var conflicts, out var accepted, out reason), reason);
+        Assert.Empty(conflicts);
+        Assert.Same(live.Creations[0], candidate.Creations[0]);
+        Assert.Equal(0.01f, candidate.Creations[3].Document.Shapes![0].Rounding);
+        Assert.True(WorldReloadDelta.TryApplyPatch(live, accepted, null, out var replayed, out reason), reason);
+        Assert.Equal(WorldDefinitionMembers.Of(candidate).Pin, WorldDefinitionMembers.Of(replayed!).Pin);
+    }
+
+    [Fact]
     public void APaletteDeltaCrossesTheWireAndMatchesWholeDocumentReloadState() {
         var world = Fixtures.BuildGradientUpDocument(gradientUp: false);
         var original = world.Creations[0];

@@ -1,22 +1,23 @@
+using System.Buffers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using Puck.Abstractions;
 using Puck.Abstractions.Documents;
+using Puck.Abstractions.Memory;
 using Puck.Assets;
 
 namespace Puck.World;
 
-/// <summary>A definition's root members as its compact canonical bytes slice them: each member's name, its value's bytes
-/// and their digest, and the document's revision pin, a digest over the members' names and digests. A document change is
-/// read member by member from these slices: two definitions whose member digests agree hold the same member, so a delta
-/// between them names only the members whose digests moved and parses nothing else.</summary>
-/// <remarks>A definition's slices are cut once, from one serialization, and kept beside it for as long as the
-/// definition lives (<see cref="Of(WorldDefinition)"/>). A definition built from another by replacing members
-/// (<see cref="Replace"/>) is held with the slices it was built from, so its own are never cut again. A member the
-/// serializer omits (a null value) has no slice; its absence is part of the pin.</remarks>
+/// <summary>A definition's revision pin is a digest over the names and compact canonical digests of its
+/// present members. A delta between definitions parses only the members whose digests moved.</summary>
+/// <remarks>Hash immutable model values directly into a reusable block. Retain already delivered bytes, but
+/// materialize a model member's bytes only for an actual fetch or edit. Unchanged members share their
+/// measurement across revisions.</remarks>
 public sealed class WorldDefinitionMembers {
-    [SideTable(reason: "serializes the whole document to pin it and is read by no product build")]
+    [SideTable(reason: "streams document members to pin them and is read by no product build")]
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldDefinition, WorldDefinitionMembers> Held = new();
 
     /// <summary>The JSON name of the root member holding the state section.</summary>
@@ -24,19 +25,98 @@ public sealed class WorldDefinitionMembers {
 
     private readonly Dictionary<string, Member> m_members;
 
-    /// <summary>One root member: its JSON name, the compact canonical bytes of its value, and their digest.</summary>
-    /// <param name="Name">The member's JSON name.</param>
-    /// <param name="Value">The compact canonical bytes of its value.</param>
-    /// <param name="Digest">The <see cref="ContentPin.Hex"/> of <paramref name="Value"/>.</param>
-    public readonly record struct Member(string Name, ReadOnlyMemory<byte> Value, string Digest) {
-        /// <summary>Returns a member measured from its value's bytes.</summary>
-        /// <param name="name">The member's JSON name.</param>
-        /// <param name="value">The compact canonical bytes of its value.</param>
-        /// <returns>The member with its digest.</returns>
-        public static Member Of(string name, ReadOnlyMemory<byte> value) => new(Digest: ContentPin.Compute(content: value.Span).Hex, Name: name, Value: value);
+    /// <summary>One root member and its compact canonical measurement.</summary>
+    public readonly struct Member {
+        private readonly ReadOnlyMemory<byte> m_bytes;
+        private readonly object? m_model;
+        private readonly JsonTypeInfo? m_type;
+
+        /// <summary>Gets the JSON property name.</summary>
+        public string Name { get; }
+        /// <summary>Gets the number of compact UTF-8 bytes.</summary>
+        public int Length { get; }
+        /// <summary>Gets the content pin's hexadecimal digest.</summary>
+        public string Digest { get; }
+        /// <summary>Gets the contiguous bytes for a recipient that needs this payload.</summary>
+        public ReadOnlyMemory<byte> Value => m_type is null ? m_bytes : CanonicalJsonDocument.SerializeCompact(m_model, m_type);
+
+        internal Member(string name, int length, string digest, object? model, JsonTypeInfo? type, ReadOnlyMemory<byte> bytes = default) {
+            Name = name;
+            Length = length;
+            Digest = digest;
+            m_model = model;
+            m_type = type;
+            m_bytes = bytes;
+        }
+
+        /// <summary>Returns a member measured from its delivered bytes.</summary>
+        public static Member Of(string name, ReadOnlyMemory<byte> value) =>
+            new(name, value.Length, ContentPin.Compute(value.Span).Hex, null, null, value);
+
+        internal void WriteTo(Utf8JsonWriter writer) {
+            if (m_type is null) {
+                writer.WriteRawValue(m_bytes.Span, skipInputValidation: true);
+                return;
+            }
+            using var output = new OwnedBufferWriter<byte>();
+            CanonicalJsonDocument.SerializeCompact(output, m_model, m_type);
+            writer.WriteRawValue(output.WrittenSpan, skipInputValidation: true);
+        }
+
         /// <summary>Parses the member's value.</summary>
-        /// <returns>A fresh tree of the value.</returns>
-        public JsonNode? Tree() => JsonNode.Parse(utf8Json: Value.Span);
+        public JsonNode? Tree() {
+            if (m_type is null) { return JsonNode.Parse(m_bytes.Span); }
+            using var output = new OwnedBufferWriter<byte>();
+            CanonicalJsonDocument.SerializeCompact(output, m_model, m_type);
+            return JsonNode.Parse(output.WrittenSpan);
+        }
+    }
+
+    // A compiled-world header keys the entire indented document, including the LF.
+    // Its hash must stay distinct from the compact per-member revision pin.
+    internal static AssetContentHash CanonicalHash(WorldDefinition definition) {
+        using var sink = new Measurement();
+        CanonicalJsonDocument.WriteDocument(sink, definition, WorldJsonContext.Default.WorldDefinition);
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        sink.Finish(digest);
+        return AssetContentHash.FromDigest(digest);
+    }
+
+    private sealed class Measurement : IBufferWriter<byte>, IDisposable {
+        private readonly IncrementalHash m_hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private readonly OwnedBuffer<byte> m_block = new(allocator: null);
+        private int m_length;
+
+        public Member Measure(string name, object? value, JsonTypeInfo type) {
+            m_length = 0;
+            CanonicalJsonDocument.SerializeCompact(this, value, type);
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            Finish(digest);
+            return new Member(name, m_length, ContentPin.FromDigest(digest).Hex, value, type);
+        }
+
+        public void Finish(Span<byte> digest) => m_hash.GetHashAndReset(digest);
+
+        public void Advance(int count) {
+            m_hash.AppendData(m_block.AsSpan(0, count));
+            m_length = checked(m_length + count);
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0) {
+            ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
+            // Utf8JsonWriter may request one contiguous token larger than a block.
+            if (m_block.Length == 0 || m_block.Length < sizeHint) {
+                m_block.Resize(Math.Max(16384, sizeHint), clear: false, preserve: false);
+            }
+            return m_block.Memory;
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+        public void Dispose() {
+            m_block.Dispose();
+            m_hash.Dispose();
+        }
     }
 
     private WorldDefinitionMembers(IEnumerable<Member> members) {
@@ -58,7 +138,7 @@ public sealed class WorldDefinitionMembers {
     /// <summary>Gets the present members, in no particular order.</summary>
     public IReadOnlyCollection<Member> Members => m_members.Values;
 
-    /// <summary>Returns the definition's member slices, cutting them from one compact canonical serialization the first
+    /// <summary>Returns the definition's members, measuring their canonical form the first
     /// time and keeping them beside the definition after.</summary>
     /// <param name="definition">The definition.</param>
     /// <returns>Its members.</returns>
@@ -66,7 +146,7 @@ public sealed class WorldDefinitionMembers {
     public static WorldDefinitionMembers Of(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        return Held.GetValue(key: definition, derive: static definition => Slice(json: WorldDefinitionSerialization.SerializeCompact(definition: definition)));
+        return Held.GetValue(key: definition, derive: static definition => Measure(definition, null, out _));
     }
 
     // The root serializer supplies names, visibility and declared types. A value that stands keeps its previous
@@ -74,52 +154,48 @@ public sealed class WorldDefinitionMembers {
     internal static WorldDefinitionMembers Of(WorldDefinition definition, WorldDefinition? previous, out long written) {
         written = 0;
         if (Held.TryGetValue(definition, out var cached)) { return cached; }
-        if (previous is null) {
-            var bytes = WorldDefinitionSerialization.SerializeCompact(definition);
+        var refreshed = Measure(definition, previous, out written);
+        Held.AddOrUpdate(definition, refreshed);
+        return refreshed;
+    }
 
-            written = bytes.Length;
-            var first = Slice(bytes);
-            Held.AddOrUpdate(definition, first);
-            return first;
-        }
-
-        var held = Of(previous);
+    private static WorldDefinitionMembers Measure(WorldDefinition definition, WorldDefinition? previous, out long written) {
+        written = 0;
+        using var sink = new Measurement();
+        var held = previous is null ? null : Of(previous);
         var type = WorldJsonContext.Default.WorldDefinition;
-        var members = new List<Member>(held.Members.Count);
+        var members = new List<Member>(type.Properties.Count);
 
         foreach (var property in type.Properties) {
             if (property.IsExtensionData || (property.Get is not { } get)) { continue; }
             var next = get(definition);
 
             if (property.ShouldSerialize?.Invoke(definition, next) == false) { continue; }
-            var old = get(previous);
-            if (SameValue(old, next) && held.TryGet(property.Name, out var member)) {
+            var old = previous is null ? null : get(previous);
+            if (held is not null && SameValue(old, next) && held.TryGet(property.Name, out var member)) {
                 members.Add(member);
             } else {
-                var bytes = CanonicalJsonDocument.SerializeCompact(next, type.Options.GetTypeInfo(property.PropertyType));
+                member = sink.Measure(property.Name, next, type.Options.GetTypeInfo(property.PropertyType));
 
-                written += bytes.Length;
-                members.Add(Member.Of(property.Name, bytes));
+                written += member.Length;
+                members.Add(member);
             }
         }
         if (definition.Extensions is { } extensions) {
-            var old = previous.Extensions;
+            var old = previous?.Extensions;
 
             foreach (var (name, value) in extensions) {
-                if ((old is not null) && old.TryGetValue(name, out var prior) && prior.Equals(value) && held.TryGet(name, out var member)) {
+                if (held is not null && (old is not null) && old.TryGetValue(name, out var prior) && prior.Equals(value) && held.TryGet(name, out var member)) {
                     members.Add(member);
                 } else {
-                    var bytes = CanonicalJsonDocument.SerializeCompact(value, type.Options.GetTypeInfo(typeof(JsonElement)));
+                    member = sink.Measure(name, value, type.Options.GetTypeInfo(typeof(JsonElement)));
 
-                    written += bytes.Length;
-                    members.Add(Member.Of(name, bytes));
+                    written += member.Length;
+                    members.Add(member);
                 }
             }
         }
-        var refreshed = new WorldDefinitionMembers(members);
-
-        Held.AddOrUpdate(definition, refreshed);
-        return refreshed;
+        return new WorldDefinitionMembers(members);
 
         static bool SameValue(object? old, object? next) =>
             ReferenceEquals(old, next) || ((old is string or ValueType) && old.Equals(next));
@@ -266,11 +342,13 @@ public sealed class WorldDefinitionMembers {
     /// path the two trees differ at; <see langword="null"/> takes <see cref="WorldDocumentBasis.DiffValue"/>.</param>
     /// <param name="patch">The object each changed member's patch is written into (a <see langword="null"/> entry for a
     /// member <paramref name="next"/> lacks), or <see langword="null"/>.</param>
+    /// <param name="keyedReload">For a reload, prove unchanged keyed rows by canonical bytes and use
+    /// <paramref name="patchOf"/> for members that cannot be cut by row.</param>
     /// <returns>The shared document, which holds <paramref name="next"/>'s content and directory.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="basis"/> or <paramref name="next"/> is
     /// <see langword="null"/>.</exception>
     /// <exception cref="NotSupportedException">A value on a path to a change cannot be copied.</exception>
-    public static WorldDefinition ShareUnchanged(WorldDefinition basis, WorldDefinition next, Func<string, JsonNode?, JsonNode?, JsonNode?>? patchOf = null, JsonObject? patch = null) {
+    public static WorldDefinition ShareUnchanged(WorldDefinition basis, WorldDefinition next, Func<string, JsonNode?, JsonNode?, JsonNode?>? patchOf = null, JsonObject? patch = null, bool keyedReload = false) {
         ArgumentNullException.ThrowIfNull(argument: basis);
         ArgumentNullException.ThrowIfNull(argument: next);
 
@@ -283,12 +361,15 @@ public sealed class WorldDefinitionMembers {
         foreach (var member in after.Members) {
             if (before.TryGet(name: member.Name, member: out var held) && string.Equals(a: held.Digest, b: member.Digest, comparisonType: StringComparison.Ordinal)) { continue; }
 
-            var basisTree = (before.TryGet(name: member.Name, member: out held) ? held.Tree() : null);
-            var target = member.Tree();
-            var delta = patchOf(arg1: member.Name, arg2: basisTree, arg3: target);
+            var previous = Value(basis, member.Name);
+            var value = Value(next, member.Name);
+            var rows = keyedReload ? WorldDocumentWalker.DiffReloadRows(member.Name, previous, value) : null;
+            var basisTree = rows?.Before ?? (before.TryGet(member.Name, out held) ? held.Tree() : null);
+            var target = rows?.After ?? member.Tree();
+            var delta = rows?.Patch ?? patchOf(member.Name, basisTree, target);
 
             if (patch is not null) { patch[member.Name] = delta; }
-            shared[member.Name] = ShareValue(name: member.Name, value: Value(definition: next, name: member.Name), basis: Value(definition: basis, name: member.Name), valueTree: target, basisTree: basisTree, patch: delta);
+            shared[member.Name] = ShareValue(member.Name, value, previous, target, basisTree, delta);
         }
         foreach (var member in before.Members) {
             if (!after.TryGet(name: member.Name, member: out _)) {
@@ -407,11 +488,20 @@ public sealed class WorldDefinitionMembers {
             var prior = Value(previous, name);
             var current = Value(live, name);
             var target = Value(next, name);
-            var priorTree = before.TryGet(name, out var priorMember) ? priorMember.Tree() : null;
-            var targetTree = after.TryGet(name, out var targetMember) ? targetMember.Tree() : null;
             var path = $"$.{name}";
-
-            if (WorldDocumentWalker.MergeReloadRows(prior, current, target, priorTree, targetTree, delta, path, conflicts) is { } edit) {
+            var rows = delta is JsonArray or JsonObject ? WorldDocumentWalker.DiffReloadRows(name, prior, target) : null;
+            var edit = rows is not null && OrderedJson.Equals(rows.Patch, delta)
+                ? WorldDocumentWalker.MergeReloadRows(prior, current, target, rows.Before, rows.After, delta, path, conflicts)
+                : null;
+            // A wholesale replacement or a live list with a different identity scheme needs
+            // the complete member. Never hand an abbreviated row to the general merge.
+            JsonNode? priorTree = null, targetTree = null;
+            if (edit is null) {
+                priorTree = before.TryGet(name, out var priorMember) ? priorMember.Tree() : null;
+                targetTree = after.TryGet(name, out var targetMember) ? targetMember.Tree() : null;
+                edit = WorldDocumentWalker.MergeReloadRows(prior, current, target, priorTree, targetTree, delta, path, conflicts);
+            }
+            if (edit is not null) {
                 WorldBootWork.Count(WorldBootWork.ReloadRowsMerged, edit.Rows);
                 if (ReferenceEquals(current, edit.Value)) { continue; }
                 values.Add(name, edit.Value);
@@ -517,14 +607,5 @@ public sealed class WorldDefinitionMembers {
             ?? throw new InvalidDataException(message: $"a {WorldDefinition.SchemaVersion} document has no root member '{name}'"));
 
         return JsonSerializer.SerializeToNode(value: value, jsonTypeInfo: WorldJsonContext.Default.Options.GetTypeInfo(type: type));
-    }
-
-    // The members of one compact canonical document.
-    private static WorldDefinitionMembers Slice(byte[] json) {
-        var members = (WorldDefinitionFileSource.MembersOf(json: json)
-            ?? throw new InvalidDataException(message: "a serialized definition is not one JSON object"));
-        var memory = json.AsMemory();
-
-        return new WorldDefinitionMembers(members: members.Select(selector: member => Member.Of(name: member.Name, value: memory.Slice(start: member.Start, length: member.Length))));
     }
 }

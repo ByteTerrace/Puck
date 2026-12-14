@@ -375,7 +375,7 @@ public static class CompileInputs {
                 return Answered(query: query, kind: CompileInputKind.Claims, hash: claimed);
             }
 
-            var fileDigest = Answer(path: query.Path, content: out var bytes, read: out read, wantDigest: true);
+            var fileDigest = Answer(path: query.Path, content: out var bytes, read: out read, wantDigest: true, keepBytes: true);
 
             if (fileDigest is null) {
                 return Answered(query: query, kind: CompileInputKind.Absent, hash: string.Empty);
@@ -389,7 +389,7 @@ public static class CompileInputs {
         }
 
         var digested = (query.Kind == CompileInputKind.Content);
-        var digest = Answer(path: query.Path, content: out _, read: out read, wantDigest: digested);
+        var digest = Answer(path: query.Path, content: out _, read: out read, wantDigest: digested, keepBytes: false);
 
         return ((digest is null)
             ? Answered(query: query, kind: CompileInputKind.Absent, hash: string.Empty)
@@ -450,7 +450,7 @@ public static class CompileInputs {
     }
     // A file's digest (empty when only existence was asked), or null when no file is there. `content` is the bytes when
     // answering read them.
-    private static string? Answer(string path, bool wantDigest, out byte[]? content, out bool read) {
+    private static string? Answer(string path, bool wantDigest, bool keepBytes, out byte[]? content, out bool read) {
         content = null;
         read = false;
 
@@ -493,7 +493,17 @@ public static class CompileInputs {
         }
 
         read = true;
-        content = ReadRemembering(hash: out var hash, path: path);
+        string hash;
+        if (keepBytes) {
+            content = ReadRemembering(hash: out hash, path: path);
+        } else {
+            // Ordinary file inputs only need their pin. Derived guests took the source
+            // path above and a declaration still gets the very bytes it was pinned by.
+            CountContent();
+            using var stream = File.OpenRead(path);
+            hash = ContentPin.Compute(stream).Hex;
+            Remember(hash: hash, key: entry.FileKey, names: null, stamp: stamp);
+        }
         pass?.Files[fullPath] = new FileAnswer(Digest: hash, Exists: true);
 
         return hash;
@@ -503,7 +513,7 @@ public static class CompileInputs {
     /// <param name="path">The path to probe.</param>
     /// <returns><see langword="true"/> when a file exists there.</returns>
     public static bool Exists(string path) {
-        var exists = (Answer(content: out _, path: path, read: out _, wantDigest: false) is not null);
+        var exists = (Answer(content: out _, path: path, read: out _, wantDigest: false, keepBytes: false) is not null);
 
         Add(input: new CompileInput(
             ContentHash: string.Empty,
@@ -527,7 +537,7 @@ public static class CompileInputs {
     public static string? Digest(string path, out byte[]? content) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
 
-        var digest = Answer(content: out content, path: path, read: out _, wantDigest: true);
+        var digest = Answer(content: out content, path: path, read: out _, wantDigest: true, keepBytes: true);
 
         Add(input: ((digest is null)
             ? new CompileInput(ContentHash: string.Empty, Kind: CompileInputKind.Absent, Path: path)
@@ -644,7 +654,7 @@ public static class CompileInputs {
             throw new ArgumentException(message: $"No declarer named '{declarer}' is registered.", paramName: nameof(declarer));
         }
 
-        digest = Answer(content: out var content, path: path, read: out _, wantDigest: true);
+        digest = Answer(content: out var content, path: path, read: out _, wantDigest: true, keepBytes: true);
 
         if (digest is null) {
             Add(input: new CompileInput(ContentHash: string.Empty, Kind: CompileInputKind.Absent, Path: path));
