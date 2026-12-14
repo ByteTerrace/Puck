@@ -1025,6 +1025,9 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     private void Mark(ReadOnlySpan<WorldPresentationBinding> bindings, bool read) {
         using var gate = m_slotGate.EnterScope();
 
+        // A manifest has one entry per distinct binding and conversion. Its first
+        // install is a lower bound on the final slot count, even with live holders.
+        if (!read && (m_slotCount == 0) && (bindings.Length > m_slots.Length)) { ReserveSlots(capacity: Math.Max(8, bindings.Length)); }
         foreach (ref readonly var entry in bindings) {
             if (!m_slotByBinding.TryGetValue(
                 key: (entry.Binding, entry.Conversion),
@@ -1068,6 +1071,15 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
             }
         }
     }
+    private void ReserveSlots(int capacity) {
+        Array.Resize(array: ref m_slots, newSize: capacity);
+        Array.Resize(array: ref m_nextSlotOfOrdinal, newSize: capacity);
+        Array.Resize(array: ref m_moving, newSize: capacity);
+        Array.Resize(array: ref m_restless, newSize: capacity);
+        Array.Resize(array: ref m_restlessNext, newSize: capacity);
+        Array.Resize(array: ref m_free, newSize: capacity);
+    }
+
     private int Allocate(in StateBinding binding, WorldStateConversion conversion, bool read = true) {
         int slot;
 
@@ -1075,35 +1087,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
             slot = m_free[--m_freeCount];
         } else {
             if (m_slotCount == m_slots.Length) {
-                var capacity = Math.Max(
-                    val1: 8,
-                    val2: (m_slots.Length * 2)
-                );
-
-                Array.Resize(
-                    array: ref m_slots,
-                    newSize: capacity
-                );
-                Array.Resize(
-                    array: ref m_nextSlotOfOrdinal,
-                    newSize: capacity
-                );
-                Array.Resize(
-                    array: ref m_moving,
-                    newSize: capacity
-                );
-                Array.Resize(
-                    array: ref m_restless,
-                    newSize: capacity
-                );
-                Array.Resize(
-                    array: ref m_restlessNext,
-                    newSize: capacity
-                );
-                Array.Resize(
-                    array: ref m_free,
-                    newSize: capacity
-                );
+                ReserveSlots(capacity: Math.Max(val1: 8, val2: (m_slots.Length * 2)));
             }
 
             slot = m_slotCount++;
