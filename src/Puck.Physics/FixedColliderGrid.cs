@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -15,8 +16,27 @@ public sealed class FixedColliderGrid {
     /// query, a region queries every collider.</summary>
     public const int CellLimit = 64;
 
+    private readonly Dictionary<(long X, long Z), int[]>? m_baseCells;
     private readonly Dictionary<(long X, long Z), int[]> m_cells;
     private int[] m_unbounded;
+
+    private FixedColliderGrid(Dictionary<(long X, long Z), int[]>? baseCells, Dictionary<(long X, long Z), int[]> cells, int[] unbounded) {
+        m_baseCells = baseCells;
+        m_cells = cells;
+        m_unbounded = unbounded;
+    }
+
+    internal FixedColliderGrid Fork() =>
+        ((m_baseCells is null)
+            ? new FixedColliderGrid(baseCells: m_cells, cells: [], unbounded: m_unbounded)
+            : new FixedColliderGrid(baseCells: m_baseCells, cells: new Dictionary<(long X, long Z), int[]>(collection: m_cells), unbounded: m_unbounded));
+
+    private bool TryGetCell((long X, long Z) key, [NotNullWhen(true)] out int[]? cell) {
+        if (m_cells.TryGetValue(key: key, value: out cell)) {
+            return (cell.Length > 0);
+        }
+        return ((m_baseCells is not null) && m_baseCells.TryGetValue(key: key, value: out cell) && (cell.Length > 0));
+    }
 
     /// <summary>Initializes a new instance of the <see cref="FixedColliderGrid"/> class over a set's bounds.</summary>
     /// <param name="boxes">Each collider's bounds, at its index (<see cref="FixedStaticColliderSet.Boxes"/>).</param>
@@ -70,9 +90,12 @@ public sealed class FixedColliderGrid {
             }
             for (var x = range.X0; x <= range.X1; x++) {
                 for (var z = range.Z0; z <= range.Z1; z++) {
-                    var cell = Edit(m_cells.GetValueOrDefault((x, z)) ?? [], add);
-                    if (cell.Length == 0) { m_cells.Remove((x, z)); }
-                    else { m_cells[(x, z)] = cell; }
+                    var key = (x, z);
+                    var cell = Edit((TryGetCell(key: key, cell: out var existing) ? existing : []), add);
+                    if (cell.Length == 0) {
+                        if ((m_baseCells is not null) && m_baseCells.ContainsKey(key: key)) { m_cells[key] = []; }
+                        else { m_cells.Remove(key); }
+                    } else { m_cells[key] = cell; }
                 }
             }
         }
@@ -111,9 +134,42 @@ public sealed class FixedColliderGrid {
         }
         for (var x = range.X0; (x <= range.X1); x++) {
             for (var z = range.Z0; (z <= range.Z1); z++) {
-                if (!m_cells.TryGetValue(key: (x, z), value: out var cell)) { continue; }
+                if (!TryGetCell(key: (x, z), cell: out var cell)) { continue; }
                 foreach (var index in cell) {
                     if (boxes[index].Intersects(other: in reach)) {
+                        scratch.Add(item: index);
+                    }
+                }
+            }
+        }
+        var span = scratch.Span;
+        var count = 0;
+
+        span.Sort();
+        for (var read = 0; (read < span.Length); read++) {
+            if ((count == 0) || (span[(count - 1)] != span[read])) { span[count++] = span[read]; }
+        }
+        scratch.Truncate(count: count);
+        return new FixedColliderCandidates(indices: scratch.Span, region: region);
+    }
+
+    internal FixedColliderCandidates CandidatesForSet(FixedStaticColliderSet set, FixedAabb region, FixedQ4816 skin, ScratchList<int> scratch) {
+        if (!set.HasOverrides) { return Candidates(boxes: set.Boxes, region: region, scratch: scratch, skin: skin); }
+        if (region.IsEmpty || region.IsEverywhere) { return default; }
+        var reach = region.Grow(margin: skin);
+
+        if (!TryCellRange(box: in reach, range: out var range)) { return default; }
+        scratch.Clear();
+        foreach (var index in m_unbounded) {
+            if (set.BoxAt(index: index).Intersects(other: in reach)) {
+                scratch.Add(item: index);
+            }
+        }
+        for (var x = range.X0; (x <= range.X1); x++) {
+            for (var z = range.Z0; (z <= range.Z1); z++) {
+                if (!TryGetCell(key: (x, z), cell: out var cell)) { continue; }
+                foreach (var index in cell) {
+                    if (set.BoxAt(index: index).Intersects(other: in reach)) {
                         scratch.Add(item: index);
                     }
                 }
@@ -204,7 +260,7 @@ public sealed class FixedColliderGrid {
                         m_x++;
                     }
                     if (m_x > m_range.X1) { return false; }
-                } while (!m_grid.m_cells.TryGetValue(key: (m_x, m_z), value: out cell));
+                } while (!m_grid.TryGetCell(key: (m_x, m_z), cell: out cell));
                 m_cell = cell;
                 m_at = 0;
             }

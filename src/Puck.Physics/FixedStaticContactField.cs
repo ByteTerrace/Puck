@@ -30,9 +30,14 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     // A query's region beyond its body's swept bounds: the pushes a sweep meets on the way stay inside it.
     private static readonly FixedQ4816 RegionMargin = FixedQ4816.One;
 
-    private readonly FixedStaticCollider[] m_colliders;
     private readonly FixedColliderGrid m_grid;
     private readonly FixedStaticContactSolver m_solver;
+
+    private FixedStaticContactField(FixedStaticColliderSet set, FixedColliderGrid grid, FixedStaticContactSolver solver) {
+        Set = set;
+        m_grid = grid;
+        m_solver = solver;
+    }
 
     /// <summary>Initializes a new instance of the <see cref="FixedStaticContactField"/> class over colliders it keeps.</summary>
     /// <param name="colliders">The colliders, in the order every query visits them; the field reads the array and the
@@ -41,7 +46,6 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
     /// <exception cref="ArgumentNullException"><paramref name="colliders"/> is <see langword="null"/>.</exception>
     public FixedStaticContactField(FixedStaticCollider[] colliders, FixedStaticContactSolver solver) {
         ArgumentNullException.ThrowIfNull(argument: colliders);
-        m_colliders = colliders;
         m_solver = solver;
         Set = new FixedStaticColliderSet(colliders: colliders);
         m_grid = new FixedColliderGrid(boxes: Set.Boxes);
@@ -49,10 +53,16 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
 
     private ulong m_revision;
 
+    /// <summary>Returns an independent copy-on-write fork sharing unmodified base collider and grid storage until
+    /// <see cref="Refit"/> updates individual ordinals.</summary>
+    public FixedStaticContactField ForkForRefit() => new(set: Set.Fork(), grid: m_grid.Fork(), solver: m_solver);
+
     /// <summary>Updates an exclusively owned, unpublished field at fixed collider ordinals.
     /// Published snapshots (including geometry held by a navigation worker) must stay immutable.</summary>
     public void Refit(int first, ReadOnlySpan<FixedStaticCollider> colliders) {
-        _ = m_colliders.AsSpan(first, colliders.Length);
+        if ((((uint)first) > ((uint)Set.Count)) || (colliders.Length > (Set.Count - first))) {
+            throw new ArgumentOutOfRangeException(paramName: nameof(first));
+        }
         for (var index = 0; index < colliders.Length; index++) {
             Set.Refit(first + index, in colliders[index], m_grid);
         }
@@ -92,20 +102,20 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
         var region = swept.Grow(margin: RegionMargin);
 
         dynamicCandidates = dynamicColliders.Candidates(filter: dynamicFilter, region: region, scratch: dynamicScratch, skin: m_solver.ContactReach);
-        return m_grid.Candidates(boxes: Set.Boxes, region: region, scratch: scratch, skin: m_solver.ContactReach);
+        return m_grid.CandidatesForSet(set: Set, region: region, scratch: scratch, skin: m_solver.ContactReach);
     }
 
     /// <inheritdoc/>
     public IContactField Within(in FixedAabb region) {
-        var boxes = Set.Boxes;
+        var count = Set.Count;
         var kept = new List<FixedStaticCollider>();
 
-        for (var index = 0; (index < boxes.Length); index++) {
-            if (boxes[index].Intersects(other: in region)) {
-                kept.Add(item: m_colliders[index]);
+        for (var index = 0; (index < count); index++) {
+            if (Set.BoxAt(index: index).Intersects(other: in region)) {
+                kept.Add(item: Set.ColliderAt(index: index));
             }
         }
-        return ((kept.Count == m_colliders.Length) ? this : new FixedStaticContactField(colliders: [.. kept], solver: m_solver));
+        return ((kept.Count == count) ? this : new FixedStaticContactField(colliders: [.. kept], solver: m_solver));
     }
     /// <inheritdoc/>
     public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation,
@@ -335,7 +345,7 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
 
         return FixedSurfaceQuery.TryCast(candidate: out candidate, colliders: Set, direction: in direction, dynamicColliders: dynamicColliders,
             maxDistance: maxDistance, origin: in origin,
-            candidates: m_grid.Candidates(boxes: Set.Boxes, region: region, scratch: held, skin: FixedQ4816.Zero),
+            candidates: m_grid.CandidatesForSet(set: Set, region: region, scratch: held, skin: FixedQ4816.Zero),
             dynamicCandidates: dynamicColliders.Candidates(filter: filter, region: region, scratch: dynamicHeld, skin: FixedQ4816.Zero));
     }
     /// <inheritdoc/>
@@ -359,35 +369,38 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
         // Contact relaxation visits colliders in order. Keep the equal prefix and suffix; a reorder in the middle
         // can change the result even when both parts contain the same colliders.
         var first = 0;
-        var end = m_colliders.Length;
-        var otherEnd = field.m_colliders.Length;
+        var end = Set.Count;
+        var otherEnd = field.Set.Count;
 
-        while ((first < end) && (first < otherEnd) && (m_colliders[first] == field.m_colliders[first])) {
+        while ((first < end) && (first < otherEnd) && (Set.ColliderAt(index: first) == field.Set.ColliderAt(index: first))) {
             first++;
         }
-        while ((first < end) && (first < otherEnd) && (m_colliders[(end - 1)] == field.m_colliders[(otherEnd - 1)])) {
+        while ((first < end) && (first < otherEnd) && (Set.ColliderAt(index: (end - 1)) == field.Set.ColliderAt(index: (otherEnd - 1)))) {
             end--;
             otherEnd--;
         }
 
-        var mine = Set.Boxes;
-        var theirs = field.Set.Boxes;
-
         for (var index = first; (index < end); index++) {
-            changed = changed.Enclose(other: mine[index]);
+            changed = changed.Enclose(other: Set.BoxAt(index: index));
         }
         for (var index = first; (index < otherEnd); index++) {
-            changed = changed.Enclose(other: theirs[index]);
+            changed = changed.Enclose(other: field.Set.BoxAt(index: index));
         }
 
         return true;
     }
     /// <inheritdoc/>
-    public bool Equals(FixedStaticContactField? other) =>
-        ReferenceEquals(objA: this, objB: other) ||
-        ((other is not null) && (m_solver == other.m_solver) && m_colliders.AsSpan().SequenceEqual(other: other.m_colliders));
+    public bool Equals(FixedStaticContactField? other) {
+        if (ReferenceEquals(objA: this, objB: other)) { return true; }
+        if ((other is null) || (m_solver != other.m_solver) || (Set.Count != other.Set.Count)) { return false; }
+        if (!other.Set.HasOverrides) { return Set.SequenceEquals(other: other.Set.Colliders); }
+        for (var index = 0; (index < Set.Count); index++) {
+            if (Set.ColliderAt(index: index) != other.Set.ColliderAt(index: index)) { return false; }
+        }
+        return true;
+    }
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(other: (obj as FixedStaticContactField));
     /// <inheritdoc/>
-    public override int GetHashCode() => HashCode.Combine(value1: m_solver, value2: m_colliders.Length);
+    public override int GetHashCode() => HashCode.Combine(value1: m_solver, value2: Set.Count);
 }

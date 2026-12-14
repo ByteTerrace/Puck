@@ -141,6 +141,32 @@ public static class FixedSurfaceQuery {
             }
         }
     }
+    private static void ConsiderSetDirected(
+        FixedStaticColliderSet colliders,
+        FixedSurfaceColliderSource source,
+        FixedVector3 origin,
+        FixedVector3 unitDirection,
+        FixedQ4816 maxDistance,
+        FixedQ4816 cosineHalfAngle,
+        ref bool found,
+        ref FixedQ4816 bestCosine,
+        ref FixedSurfaceAttachCandidate best
+    ) {
+        for (var index = 0; (index < colliders.Count); index++) {
+            ConsiderDirectedCollider(
+                best: ref best,
+                bestCosine: ref bestCosine,
+                collider: in colliders.ColliderAt(index: index),
+                cosineHalfAngle: cosineHalfAngle,
+                found: ref found,
+                index: index,
+                maxDistance: maxDistance,
+                origin: origin,
+                source: source,
+                unitDirection: unitDirection
+            );
+        }
+    }
     private static void ConsiderSpanDirected(
         ReadOnlySpan<FixedStaticCollider> colliders,
         FixedSurfaceColliderSource source,
@@ -153,53 +179,78 @@ public static class FixedSurfaceQuery {
         ref FixedSurfaceAttachCandidate best
     ) {
         for (var index = 0; (index < colliders.Length); index++) {
-            if (!TryNearestOnCollider(
+            ConsiderDirectedCollider(
+                best: ref best,
+                bestCosine: ref bestCosine,
                 collider: in colliders[index],
-                normal: out var normal,
-                point: out var point,
-                probe: origin
-            )) {
-                continue;
-            }
-
-            var delta = (point - origin);
-            var distance = delta.Length;
-
-            if (distance > maxDistance) {
-                continue;
-            }
-
-            // A candidate already at the origin has no defined bearing; it is maximally aligned (angle zero) rather
-            // than excluded by the cone test or scored against an undefined direction.
-            var cosine = ((distance == FixedQ4816.Zero)
-                ? FixedQ4816.One
-                : FixedVector3.Dot(
-                    left: delta.Normalize(),
-                    right: unitDirection
-                )
-            );
-
-            if (
-                (cosine >= cosineHalfAngle) &&
-                (!found || IsBetterDirected(
-                best: in best,
-                bestCosine: bestCosine,
-                cosine: cosine,
-                distance: distance,
+                cosineHalfAngle: cosineHalfAngle,
+                found: ref found,
                 index: index,
-                source: source
-            ))
-            ) {
-                found = true;
-                bestCosine = cosine;
-                best = new FixedSurfaceAttachCandidate(
-                    ColliderIndex: index,
-                    Distance: distance,
-                    Normal: normal,
-                    Point: point,
-                    Source: source
-                );
-            }
+                maxDistance: maxDistance,
+                origin: origin,
+                source: source,
+                unitDirection: unitDirection
+            );
+        }
+    }
+    private static void ConsiderDirectedCollider(
+        in FixedStaticCollider collider,
+        int index,
+        FixedSurfaceColliderSource source,
+        FixedVector3 origin,
+        FixedVector3 unitDirection,
+        FixedQ4816 maxDistance,
+        FixedQ4816 cosineHalfAngle,
+        ref bool found,
+        ref FixedQ4816 bestCosine,
+        ref FixedSurfaceAttachCandidate best
+    ) {
+        if (!TryNearestOnCollider(
+            collider: in collider,
+            normal: out var normal,
+            point: out var point,
+            probe: origin
+        )) {
+            return;
+        }
+
+        var delta = (point - origin);
+        var distance = delta.Length;
+
+        if (distance > maxDistance) {
+            return;
+        }
+
+        // A candidate already at the origin has no defined bearing; it is maximally aligned (angle zero) rather
+        // than excluded by the cone test or scored against an undefined direction.
+        var cosine = ((distance == FixedQ4816.Zero)
+            ? FixedQ4816.One
+            : FixedVector3.Dot(
+                left: delta.Normalize(),
+                right: unitDirection
+            )
+        );
+
+        if (
+            (cosine >= cosineHalfAngle) &&
+            (!found || IsBetterDirected(
+            best: in best,
+            bestCosine: bestCosine,
+            cosine: cosine,
+            distance: distance,
+            index: index,
+            source: source
+        ))
+        ) {
+            found = true;
+            bestCosine = cosine;
+            best = new FixedSurfaceAttachCandidate(
+                ColliderIndex: index,
+                Distance: distance,
+                Normal: normal,
+                Point: point,
+                Source: source
+            );
         }
     }
     private static bool IsBetterDirected(FixedQ4816 cosine, FixedQ4816 distance, FixedSurfaceColliderSource source, int index, FixedQ4816 bestCosine, in FixedSurfaceAttachCandidate best) {
@@ -480,19 +531,39 @@ public static class FixedSurfaceQuery {
         try {
             var reach = (candidates.IsActive ? candidates.Region : CastReach(direction: in unitDirection, maxDistance: maxDistance, origin: in origin));
 
-            if (candidates.IsActive) {
-                foreach (var index in candidates.Indices) {
-                    cast.Consider(box: in colliders.Boxes[index], collider: in colliders.Colliders[index], index: index, kept: kept, source: FixedSurfaceColliderSource.Static);
+            if (!colliders.HasOverrides) {
+                if (candidates.IsActive) {
+                    foreach (var index in candidates.Indices) {
+                        cast.Consider(box: in colliders.Boxes[index], collider: in colliders.Colliders[index], index: index, kept: kept, source: FixedSurfaceColliderSource.Static);
+                    }
+                } else {
+                    cast.ConsiderWithin(boxes: colliders.Boxes, colliders: colliders.Colliders, kept: kept, reach: in reach, source: FixedSurfaceColliderSource.Static);
                 }
             } else {
-                cast.ConsiderWithin(boxes: colliders.Boxes, colliders: colliders.Colliders, kept: kept, reach: in reach, source: FixedSurfaceColliderSource.Static);
+                if (candidates.IsActive) {
+                    foreach (var index in candidates.Indices) {
+                        cast.Consider(box: in colliders.BoxAt(index: index), collider: in colliders.ColliderAt(index: index), index: index, kept: kept, source: FixedSurfaceColliderSource.Static);
+                    }
+                } else {
+                    cast.ConsiderWithin(set: colliders, kept: kept, reach: in reach, source: FixedSurfaceColliderSource.Static);
+                }
             }
-            if (dynamicCandidates.IsActive) {
-                foreach (var index in dynamicCandidates.Indices) {
-                    cast.Consider(box: in dynamicColliders.Boxes[index], collider: in dynamicColliders.Colliders[index], index: index, kept: kept, source: FixedSurfaceColliderSource.Dynamic);
+            if (!dynamicColliders.HasOverrides) {
+                if (dynamicCandidates.IsActive) {
+                    foreach (var index in dynamicCandidates.Indices) {
+                        cast.Consider(box: in dynamicColliders.Boxes[index], collider: in dynamicColliders.Colliders[index], index: index, kept: kept, source: FixedSurfaceColliderSource.Dynamic);
+                    }
+                } else {
+                    cast.ConsiderWithin(boxes: dynamicColliders.Boxes, colliders: dynamicColliders.Colliders, kept: kept, reach: in reach, source: FixedSurfaceColliderSource.Dynamic);
                 }
             } else {
-                cast.ConsiderWithin(boxes: dynamicColliders.Boxes, colliders: dynamicColliders.Colliders, kept: kept, reach: in reach, source: FixedSurfaceColliderSource.Dynamic);
+                if (dynamicCandidates.IsActive) {
+                    foreach (var index in dynamicCandidates.Indices) {
+                        cast.Consider(box: in dynamicColliders.BoxAt(index: index), collider: in dynamicColliders.ColliderAt(index: index), index: index, kept: kept, source: FixedSurfaceColliderSource.Dynamic);
+                    }
+                } else {
+                    cast.ConsiderWithin(set: dynamicColliders, kept: kept, reach: in reach, source: FixedSurfaceColliderSource.Dynamic);
+                }
             }
             if (cast.Inside) {
                 return false;
@@ -500,8 +571,11 @@ public static class FixedSurfaceQuery {
 
             var traced = (((cast.Count == 0) || (cast.Start >= cast.Limit))
                 ? TraceOutcome.Clear
-                : Trace(candidate: out candidate, colliders: colliders.Colliders, dynamicColliders: dynamicColliders.Colliders, kept: kept[..cast.Count],
-                    maxDistance: cast.Limit, origin: in origin, start: cast.Start, unitDirection: in unitDirection, queries: ref cast.Queries));
+                : ((!colliders.HasOverrides && !dynamicColliders.HasOverrides)
+                    ? Trace(candidate: out candidate, colliders: colliders.Colliders, dynamicColliders: dynamicColliders.Colliders, kept: kept[..cast.Count],
+                        maxDistance: cast.Limit, origin: in origin, start: cast.Start, unitDirection: in unitDirection, queries: ref cast.Queries)
+                    : TraceSets(candidate: out candidate, colliders: colliders, dynamicColliders: dynamicColliders, kept: kept[..cast.Count],
+                        maxDistance: cast.Limit, origin: in origin, start: cast.Start, unitDirection: in unitDirection, queries: ref cast.Queries)));
 
             if (traced == TraceOutcome.Refused) {
                 candidate = default;
@@ -558,6 +632,13 @@ public static class FixedSurfaceQuery {
                 if (boxes[index].Intersects(other: in reach)) { Consider(box: in boxes[index], collider: in colliders[index], index: index, kept: kept, source: source); }
             }
         }
+        public void ConsiderWithin(FixedStaticColliderSet set, in FixedAabb reach, FixedSurfaceColliderSource source, Span<CastCollider> kept) {
+            for (var index = 0; (index < set.Count); index++) {
+                ref readonly var box = ref set.BoxAt(index: index);
+
+                if (box.Intersects(other: in reach)) { Consider(box: in box, collider: in set.ColliderAt(index: index), index: index, kept: kept, source: source); }
+            }
+        }
         public void Consider(in FixedAabb box, in FixedStaticCollider collider, int index, FixedSurfaceColliderSource source, Span<CastCollider> kept) {
             if (Inside) {
                 return;
@@ -594,6 +675,85 @@ public static class FixedSurfaceQuery {
     // The sphere trace over the analytic colliders the bounds cull kept, from where the ray first nears one of their boxes
     // to the limit. Each step measures the previous step's nearest first, so the distance bound has the nearest found so
     // far to skip the rest against.
+    private static TraceOutcome TraceSets(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, Span<CastCollider> kept,
+        in FixedVector3 origin, in FixedVector3 unitDirection, FixedQ4816 start, FixedQ4816 maxDistance, ref int queries, out FixedSurfaceAttachCandidate candidate) {
+        candidate = default;
+
+        var travelled = FixedQ4816.Min(x: start, y: maxDistance);
+        var previous = -1;
+
+        for (var step = 0; (step < CastSteps); step++) {
+            var point = (origin + (unitDirection * travelled));
+            var remaining = (maxDistance - travelled);
+            var found = false;
+            var nearest = default(FixedSurfaceAttachCandidate);
+            var nearestAt = -1;
+
+            for (var visit = -1; (visit < kept.Length); visit++) {
+                var at = ((visit < 0) ? previous : visit);
+
+                if ((at < 0) || ((visit >= 0) && (at == previous))) { continue; }
+
+                ref var entry = ref kept[at];
+
+                if (entry.Lipschitz && entry.Measured &&
+                    (((entry.Distance - (travelled - entry.MeasuredAt)) - CastTolerance) > (found ? nearest.Distance : remaining))) {
+                    continue;
+                }
+
+                ref readonly var collider = ref ((entry.Source == FixedSurfaceColliderSource.Static) ? ref colliders.ColliderAt(index: entry.Index) : ref dynamicColliders.ColliderAt(index: entry.Index));
+
+                queries++;
+                if (!TryNearestOnCollider(collider: in collider, normal: out var normal, point: out var surface, probe: point)) {
+                    continue;
+                }
+
+                var distance = (point - surface).Length;
+
+                entry.Measured = true;
+                entry.Distance = distance;
+                entry.MeasuredAt = travelled;
+                if ((distance <= remaining) && (!found || IsCloser(best: in nearest, distance: distance, index: entry.Index, source: entry.Source))) {
+                    found = true;
+                    nearestAt = at;
+                    nearest = new FixedSurfaceAttachCandidate(
+                        ColliderIndex: entry.Index,
+                        Distance: distance,
+                        Normal: normal,
+                        Point: surface,
+                        Source: entry.Source
+                    );
+                }
+            }
+
+            if (!found) {
+                return TraceOutcome.Clear;
+            }
+
+            var crossed = ((step > 0) && (FixedVector3.Dot(
+                left: (point - nearest.Point),
+                right: nearest.Normal
+            ) < FixedQ4816.Zero));
+
+            if (crossed || (nearest.Distance <= CastTolerance)) {
+                if (FixedVector3.Dot(
+                    left: nearest.Normal,
+                    right: unitDirection
+                ) >= FixedQ4816.Zero) {
+                    return TraceOutcome.Refused;
+                }
+
+                candidate = (nearest with { Distance = (travelled + nearest.Distance) });
+
+                return TraceOutcome.Hit;
+            }
+
+            travelled += nearest.Distance;
+            previous = nearestAt;
+        }
+
+        return TraceOutcome.Clear;
+    }
     private static TraceOutcome Trace(ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<FixedStaticCollider> dynamicColliders, Span<CastCollider> kept,
         in FixedVector3 origin, in FixedVector3 unitDirection, FixedQ4816 start, FixedQ4816 maxDistance, ref int queries, out FixedSurfaceAttachCandidate candidate) {
         candidate = default;
@@ -674,6 +834,36 @@ public static class FixedSurfaceQuery {
         }
 
         return TraceOutcome.Clear;
+    }
+    /// <summary>Finds the best tether anchor candidate along an aim direction against a collider set and per-tick colliders.</summary>
+    public static bool TryNearestDirectedSet(
+        FixedStaticColliderSet colliders,
+        ReadOnlySpan<FixedStaticCollider> dynamicColliders,
+        in FixedVector3 origin,
+        in FixedVector3 direction,
+        FixedQ4816 maxDistance,
+        FixedQ4816 assistHalfAngle,
+        out FixedSurfaceAttachCandidate candidate
+    ) {
+        ArgumentNullException.ThrowIfNull(argument: colliders);
+        if (!colliders.HasOverrides) {
+            return TryNearestDirected(colliders: colliders.Colliders, dynamicColliders: dynamicColliders, origin: in origin,
+                direction: in direction, maxDistance: maxDistance, assistHalfAngle: assistHalfAngle, candidate: out candidate);
+        }
+        ArgumentOutOfRangeException.ThrowIfNegative(paramName: nameof(maxDistance), value: maxDistance.Value);
+        ArgumentOutOfRangeException.ThrowIfNegative(paramName: nameof(assistHalfAngle), value: assistHalfAngle.Value);
+
+        var unitDirection = direction.Normalize();
+        var cosineHalfAngle = FixedQ4816.Cos(angle: assistHalfAngle);
+        var found = false;
+        var bestCosine = FixedQ4816.Zero;
+
+        candidate = default;
+        ConsiderSetDirected(best: ref candidate, bestCosine: ref bestCosine, colliders: colliders, cosineHalfAngle: cosineHalfAngle,
+            found: ref found, maxDistance: maxDistance, origin: origin, source: FixedSurfaceColliderSource.Static, unitDirection: unitDirection);
+        ConsiderSpanDirected(best: ref candidate, bestCosine: ref bestCosine, colliders: dynamicColliders, cosineHalfAngle: cosineHalfAngle,
+            found: ref found, maxDistance: maxDistance, origin: origin, source: FixedSurfaceColliderSource.Dynamic, unitDirection: unitDirection);
+        return found;
     }
     /// <summary>Finds the best tether anchor candidate along an aim direction — a soft-lock cone rather than an
     /// exact ray cast: every collider's own <see cref="TryNearest"/> point to <paramref name="origin"/> is a

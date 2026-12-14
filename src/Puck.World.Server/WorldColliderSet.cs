@@ -83,12 +83,11 @@ public sealed partial class WorldColliderSet : IContactField {
     private readonly WorldSolidScale[] m_sampledScales;
     private readonly int[] m_scaleSlots;
 
-    private FixedStaticCollider[] m_colliders;
-    // Each of m_colliders' stable identity (StaticIdentity), index for index: what a rigid body's stored surface slots
-    // name a static collider by (SurfaceIdentity). Reposing a space's range keeps it, as the order does.
+    // Each of the static colliders' stable identity (StaticIdentity), index for index: what a rigid body's stored
+    // surface slots name a static collider by (SurfaceIdentity). Reposing a space's range keeps it, as the order does.
     private readonly int[] m_identities;
-    // m_colliders with their bounds and grid, compiled once: what every solve runs over, and the static geometry
-    // navigation plans against (StaticField).
+    // The static colliders with their bounds and grid, compiled once: what every solve runs over, and the static
+    // geometry navigation plans against (StaticField).
     private FixedStaticContactField m_static;
 
     // m_attachedColliders with each one's world bounds, grouped by row, published from it at the end of every refresh or
@@ -414,7 +413,6 @@ public sealed partial class WorldColliderSet : IContactField {
         (m_passSlots, m_rowPasses) = passes;
         (m_sidedRows, m_rowSideOrdinals, m_sideDirections) = SideGates(rows: attachedRows);
         m_passedSides = new ulong[((m_sidedRows.Length + 63) >> 6)];
-        m_colliders = colliders;
         m_identities = identities;
         m_holdableGrantedByOverride = holdableGrantedByOverride;
         m_attachedRows = attachedRows;
@@ -427,8 +425,23 @@ public sealed partial class WorldColliderSet : IContactField {
         m_scaledAttachedFields = new FixedStaticCollider?[attachedRows.Count];
         m_scaledAttachedSizes = new FixedQ4816[attachedRows.Count];
         m_liveFields = new FixedStaticCollider?[attachedRows.Count];
+        var estimatedAttached = 0;
         for (var row = 0; (row < attachedRows.Count); row++) {
             BindMovingField(row, attachedRows[row], movingOnly);
+            estimatedAttached += (m_fieldContactRows[row] ? 1 : EstimatePrimitiveCopies(document: attachedRows[row].Creation.EngineDocument));
+            if (attachedRows[row].Placement.Net is not null) { estimatedAttached += 16; }
+        }
+        if (estimatedAttached > 0) {
+            m_attachedColliders.EnsureCapacity(capacity: estimatedAttached);
+            m_attachedColliderRows.EnsureCapacity(capacity: estimatedAttached);
+            m_previousAttachedColliders.EnsureCapacity(capacity: estimatedAttached);
+            m_previousAttachedColliderRows.EnsureCapacity(capacity: estimatedAttached);
+            m_movingHoldable.EnsureCapacity(capacity: estimatedAttached);
+            m_movingHoldableRows.EnsureCapacity(capacity: estimatedAttached);
+            m_movingGripOverrides.EnsureCapacity(capacity: estimatedAttached);
+            m_attachedSet.Reserve(colliderCapacity: estimatedAttached, groupCapacity: attachedRows.Count);
+            m_previousAttachedSet.Reserve(colliderCapacity: estimatedAttached, groupCapacity: attachedRows.Count);
+            m_movingHoldableSet.Reserve(colliderCapacity: estimatedAttached, groupCapacity: attachedRows.Count);
         }
         m_attachedVisitor = RecordAttachedCopy;
         m_keepsRow = row => !Excludes(row: row);
@@ -456,7 +469,7 @@ public sealed partial class WorldColliderSet : IContactField {
             : new FixedStaticContactField(colliders: colliders, solver: m_solver));
         m_holdable = (holdableColliders.AsSpan().SequenceEqual(other: colliders)
             ? m_static
-            : (((previousHoldable is not null) && (previousHoldable.Solver == m_solver) && previousHoldable.Set.Colliders.SequenceEqual(other: holdableColliders))
+            : (((previousHoldable is not null) && (previousHoldable.Solver == m_solver) && previousHoldable.Set.SequenceEquals(other: holdableColliders))
                 ? previousHoldable
                 : new FixedStaticContactField(colliders: holdableColliders, solver: m_solver)));
         ContactReach = tuning.ContactReach;
@@ -468,10 +481,12 @@ public sealed partial class WorldColliderSet : IContactField {
     public FixedStaticContactField StaticField {
         get {
             m_sharedGeometry = true;
+            if (ReferenceEquals(objA: m_static, objB: m_holdable)) { m_sharedHoldable = true; }
             return m_static;
         }
     }
     private volatile bool m_sharedGeometry;
+    private volatile bool m_sharedHoldable;
 
     private static readonly Lock StaticCacheLock = new();
     private static readonly (WeakReference<WorldDefinition>? Definition, WeakReference<FixedStaticContactField>? Field)[] StaticCache =
@@ -498,6 +513,7 @@ public sealed partial class WorldColliderSet : IContactField {
 
     private static void CacheStaticField(WorldDefinition definition, WorldColliderSet set) {
         set.m_sharedGeometry = true;
+        if (ReferenceEquals(objA: set.m_static, objB: set.m_holdable)) { set.m_sharedHoldable = true; }
         lock (StaticCacheLock) {
             var emptySlot = -1;
 
@@ -1150,8 +1166,7 @@ public sealed partial class WorldColliderSet : IContactField {
 
         foreach (var range in ranges) { range.Place(frames[range.Root], posedColliders, posedDiagnostics, posedHoldable); }
         var reuseStatic = (((previous is not null) &&
-            (colliders.Count == previous.m_colliders.Length) &&
-            posedColliders.AsSpan().SequenceEqual(other: previous.m_colliders))
+            previous.m_static.Set.SequenceEquals(other: posedColliders))
                 ? previous.m_static
                 : null);
 
@@ -1182,9 +1197,13 @@ public sealed partial class WorldColliderSet : IContactField {
             m_spaceTable = frames,
         };
 
-        if (previous is not null && (ReferenceEquals(set.m_static, previous.m_static) ||
-            ReferenceEquals(set.m_holdable, previous.m_holdable))) {
-            previous.m_sharedGeometry = set.m_sharedGeometry = true;
+        if (previous is not null) {
+            if (ReferenceEquals(set.m_static, previous.m_static)) {
+                previous.m_sharedGeometry = set.m_sharedGeometry = true;
+            }
+            if (ReferenceEquals(set.m_holdable, previous.m_holdable)) {
+                previous.m_sharedHoldable = set.m_sharedHoldable = true;
+            }
         }
 
         set.m_scatter = WorldScatterContact.Of(defaultGrip: worldDefaultGrip, definition: definition, materialBase: attachedRows.Count);
@@ -1359,17 +1378,21 @@ public sealed partial class WorldColliderSet : IContactField {
                 if (range.Holdable >= 0) { holdableChanged = true; }
             }
         }
-        if (staticChanged && m_sharedGeometry) {
-            // Readers on a navigation job keep the old immutable field.
+        if (staticChanged) {
+            // Readers on a navigation job keep the old immutable field via copy-on-write fork.
             var all = ReferenceEquals(m_static, m_holdable);
-            m_colliders = [.. m_colliders];
-            m_static = new FixedStaticContactField(m_colliders, m_solver);
-            if (all) {
-                m_holdable = m_static;
-            } else if (holdableChanged) {
-                m_holdable = new FixedStaticContactField(m_holdable.Set.Colliders.ToArray(), m_solver);
+            if (m_sharedGeometry) {
+                m_static = m_static.ForkForRefit();
+                m_sharedGeometry = false;
+                if (all) {
+                    m_holdable = m_static;
+                    m_sharedHoldable = false;
+                }
             }
-            m_sharedGeometry = false;
+            if (holdableChanged && !ReferenceEquals(m_static, m_holdable) && m_sharedHoldable) {
+                m_holdable = m_holdable.ForkForRefit();
+                m_sharedHoldable = false;
+            }
         }
         foreach (var (row, _) in moves) {
             var after = definition.Placements[row];
@@ -1633,13 +1656,15 @@ public sealed partial class WorldColliderSet : IContactField {
             var placement = definition.Placements[row];
 
             if (m_responseRanges.TryGetValue(row, out var indexed) && indexed.First >= 0) {
-                foreach (ref readonly var collider in m_colliders.AsSpan(indexed.First, indexed.Count)) { box.Fold(in collider); }
+                var staticSet = m_static.Set;
+                for (var i = 0; (i < indexed.Count); i++) { box.Fold(collider: in staticSet.ColliderAt(index: (indexed.First + i))); }
             } else if (m_placements.TryGetValue(key: placement, value: out var compiled)) {
                 foreach (ref readonly var collider in compiled.Colliders.AsSpan()) { box.Fold(collider: in collider); }
             } else {
+                var staticSet = m_static.Set;
                 foreach (var range in m_spaceRanges) {
                     if (!ReferenceEquals(objA: range.Placement, objB: placement)) { continue; }
-                    foreach (ref readonly var collider in m_colliders.AsSpan(range.First, range.Colliders.Length)) { box.Fold(collider: in collider); }
+                    for (var i = 0; (i < range.Colliders.Length); i++) { box.Fold(collider: in staticSet.ColliderAt(index: (range.First + i))); }
                 }
             }
             for (var attached = 0; (attached < m_attachedRows.Count); attached++) {
@@ -2308,10 +2333,10 @@ public sealed partial class WorldColliderSet : IContactField {
         var composed = m_scatter?.Query(baseSet: QueryAttachedSet, baseVersion: m_dynamicVersion,
             bounds: FixedAabb.Around(center: origin, radius: (FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance) + FixedQ4816.One)), scratch: scratch);
 
-        if (!FixedSurfaceQuery.TryNearestDirected(
+        if (!FixedSurfaceQuery.TryNearestDirectedSet(
             assistHalfAngle: assistHalfAngle,
             candidate: out candidate,
-            colliders: m_colliders,
+            colliders: m_static.Set,
             direction: in direction,
             dynamicColliders: (composed?.Set ?? QueryAttachedSet).Colliders,
             maxDistance: maxDistance,

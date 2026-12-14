@@ -29,8 +29,8 @@ public sealed partial class WorldColliderSet {
         foreach (var range in m_spaceRanges) {
             var frame = frames[range.Root];
             if (range.Frame == frame) { continue; }
-            colliders ??= [.. m_colliders];
-            holdable ??= m_holdable.Set.Colliders.ToArray();
+            colliders ??= m_static.Set.CopyColliders();
+            holdable ??= m_holdable.Set.CopyColliders();
             diagnostics ??= [.. DiagnosticColliders];
             range.Place(frame, colliders, diagnostics, holdable);
         }
@@ -38,7 +38,6 @@ public sealed partial class WorldColliderSet {
         // Navigation readers retain the complete old snapshot until they finish.
         m_static = new FixedStaticContactField(colliders: colliders, solver: m_solver);
         m_holdable = holdable!.AsSpan().SequenceEqual(colliders) ? m_static : new FixedStaticContactField(colliders: holdable!, solver: m_solver);
-        m_colliders = colliders;
         DiagnosticColliders = diagnostics!;
         return true;
     }

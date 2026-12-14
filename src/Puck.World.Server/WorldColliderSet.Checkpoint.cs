@@ -1,5 +1,6 @@
 using Puck.Maths;
 using Puck.Physics;
+using Puck.SignedDistance;
 using Puck.World.Authoring;
 
 namespace Puck.World.Server;
@@ -130,6 +131,7 @@ public sealed partial class WorldColliderSet {
 
         if (posed.Posed && (posed.Origin == origin) && (posed.Rotation == rotation) && (posed.Scale == scale) &&
             ReferenceEquals(objA: posed.Panel, objB: panel) && (posed.NetRevision == revision)) {
+            EnsureAttachedRoom(contactCount: posed.Colliders.Count, holdableCount: posed.Colliders.Count);
             for (var index = 0; (index < posed.Colliders.Count); index++) {
                 var kind = posed.Kinds[index];
 
@@ -183,6 +185,32 @@ public sealed partial class WorldColliderSet {
         }
         (posed.SideAxis, posed.SideBox, posed.SideTop) = (axis, box, top);
     }
+    private static int EstimatePrimitiveCopies(CreationDocument document) {
+        var shapes = document.Shapes;
+        if ((shapes is null) || (shapes.Count == 0)) { return 0; }
+        var total = 0;
+
+        for (var i = 0; (i < shapes.Count); i++) {
+            var shape = shapes[i];
+
+            if (!CreationStampEmitter.EmitsContact(shape: shape)) { continue; }
+            var copies = 1;
+
+            if (shape.Domain is { Count: > 0 } ops) {
+                for (var j = 0; (j < ops.Count); j++) {
+                    copies = ops[j] switch {
+                        ShapeDomainOp.Symmetry => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * 2)),
+                        ShapeDomainOp.Polar polar => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * Math.Max(val1: 1, val2: polar.Count))),
+                        ShapeDomainOp.Repeat => Math.Max(val1: copies, val2: 16),
+                        _ => Math.Min(val1: SdfDomainExpansion.DefaultCopyBudget, val2: (copies * 4)),
+                    };
+                }
+            }
+            total += copies;
+        }
+        return total;
+    }
+
     private void PoseAttachedRow(int row, FixedVector3 origin, FixedQuaternion rotation, FixedQ4816 scale) {
         var (placement, creation, _, _, reflection) = m_attachedRows[row];
 
@@ -191,9 +219,15 @@ public sealed partial class WorldColliderSet {
         if (placement.Net is { } net) { RecordNetColliders(facet: net, row: row, scale: scale); }
         m_liveFields[row] = PosedAttachedField(origin: origin, rotation: rotation, row: row, scale: scale);
         if (m_fieldContactRows[row]) {
-            if (m_liveFields[row] is { } field) { RecordAttachedCollider(attached: field); }
+            if (m_liveFields[row] is { } field) {
+                EnsureAttachedRoom(contactCount: 1, holdableCount: 1);
+                RecordAttachedCollider(attached: field);
+            }
             return;
         }
+        var estimate = EstimatePrimitiveCopies(document: creation.EngineDocument);
+
+        if (estimate > 0) { EnsureAttachedRoom(contactCount: estimate, holdableCount: estimate); }
         CreationStampEmitter.VisitFixedPrimitiveCopies(document: creation.EngineDocument,
             transform: new WorldPosedSolid(Creation: creation, Origin: origin, Placement: placement, Rotation: rotation, Scale: (m_attachedRows[row].FrameScale * scale), ReflectionNormal: reflection).Transform, visitor: m_attachedVisitor);
     }

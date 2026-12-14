@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -96,6 +97,7 @@ public readonly struct KeepsEveryGroup : IColliderGroupFilter {
 /// bounds with their colliders.</remarks>
 public sealed class FixedStaticColliderSet {
     private readonly bool m_refreshable;
+    private readonly bool m_isFork;
     private FixedStaticCollider[] m_colliders;
     private FixedAabb[] m_boxes;
     private FixedColliderFrame[] m_frames;
@@ -105,6 +107,50 @@ public sealed class FixedStaticColliderSet {
     private int[] m_groupKeys = [];
     private FixedAabb[] m_groupBoxes = [];
     private int m_groupCount;
+    private Dictionary<int, int>? m_overrideSlots;
+    private FixedStaticCollider[]? m_overrideColliders;
+    private FixedColliderFrame[]? m_overrideFrames;
+    private FixedAabb[]? m_overrideBoxes;
+    private int m_overrideCount;
+    private int m_overrideMin = int.MaxValue;
+    private int m_overrideMax = -1;
+    private FixedStaticCollider[]? m_flatColliders;
+    private FixedAabb[]? m_flatBoxes;
+    private FixedColliderFrame[]? m_flatFrames;
+
+    private FixedStaticColliderSet(
+        FixedStaticCollider[] colliders,
+        FixedAabb[] boxes,
+        FixedColliderFrame[] frames,
+        int count,
+        int[] groupStarts,
+        int[] groupKeys,
+        FixedAabb[] groupBoxes,
+        int groupCount,
+        Dictionary<int, int>? overrideSlots,
+        FixedStaticCollider[]? overrideColliders,
+        FixedColliderFrame[]? overrideFrames,
+        FixedAabb[]? overrideBoxes,
+        int overrideCount,
+        int overrideMin,
+        int overrideMax) {
+        m_isFork = true;
+        m_colliders = colliders;
+        m_boxes = boxes;
+        m_frames = frames;
+        m_count = count;
+        m_groupStarts = groupStarts;
+        m_groupKeys = groupKeys;
+        m_groupBoxes = groupBoxes;
+        m_groupCount = groupCount;
+        m_overrideSlots = overrideSlots;
+        m_overrideColliders = overrideColliders;
+        m_overrideFrames = overrideFrames;
+        m_overrideBoxes = overrideBoxes;
+        m_overrideCount = overrideCount;
+        m_overrideMin = overrideMin;
+        m_overrideMax = overrideMax;
+    }
 
     /// <summary>Initializes a new instance of the <see cref="FixedStaticColliderSet"/> class over an array it keeps.</summary>
     /// <param name="colliders">The colliders, in the order every query visits them; the set reads the array and the
@@ -130,14 +176,123 @@ public sealed class FixedStaticColliderSet {
     /// <summary>Gets the set of no colliders.</summary>
     public static FixedStaticColliderSet Empty { get; } = new(colliders: []);
 
+    /// <summary>Gets whether this forked set carries per-ordinal overrides over its shared base arrays.</summary>
+    internal bool HasOverrides => (m_overrideCount > 0);
+
     /// <summary>Gets the colliders, in query order.</summary>
-    public ReadOnlySpan<FixedStaticCollider> Colliders => m_colliders.AsSpan(start: 0, length: m_count);
+    public ReadOnlySpan<FixedStaticCollider> Colliders =>
+        (HasOverrides ? MaterializeColliders().AsSpan(start: 0, length: m_count) : m_colliders.AsSpan(start: 0, length: m_count));
     /// <summary>Gets each collider's bounds, at the collider's index.</summary>
-    public ReadOnlySpan<FixedAabb> Boxes => m_boxes.AsSpan(start: 0, length: m_count);
+    public ReadOnlySpan<FixedAabb> Boxes =>
+        (HasOverrides ? MaterializeBoxes().AsSpan(start: 0, length: m_count) : m_boxes.AsSpan(start: 0, length: m_count));
     /// <summary>Gets each collider's oriented frame, at the collider's index.</summary>
-    public ReadOnlySpan<FixedColliderFrame> Frames => m_frames.AsSpan(start: 0, length: m_count);
+    public ReadOnlySpan<FixedColliderFrame> Frames =>
+        (HasOverrides ? MaterializeFrames().AsSpan(start: 0, length: m_count) : m_frames.AsSpan(start: 0, length: m_count));
     /// <summary>Gets the number of colliders.</summary>
     public int Count => m_count;
+
+    /// <summary>Returns the collider at <paramref name="index"/>, applying any fork override without flattening.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ref readonly FixedStaticCollider ColliderAt(int index) {
+        if ((unchecked((uint)(index - m_overrideMin)) <= unchecked((uint)(m_overrideMax - m_overrideMin))) &&
+            (m_overrideSlots is not null) && m_overrideSlots.TryGetValue(key: index, value: out var slot)) {
+            return ref m_overrideColliders![slot];
+        }
+        return ref m_colliders[index];
+    }
+
+    /// <summary>Returns the bounds of the collider at <paramref name="index"/>, applying any fork override without flattening.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ref readonly FixedAabb BoxAt(int index) {
+        if ((unchecked((uint)(index - m_overrideMin)) <= unchecked((uint)(m_overrideMax - m_overrideMin))) &&
+            (m_overrideSlots is not null) && m_overrideSlots.TryGetValue(key: index, value: out var slot)) {
+            return ref m_overrideBoxes![slot];
+        }
+        return ref m_boxes[index];
+    }
+
+    /// <summary>Returns the oriented frame of the collider at <paramref name="index"/>, applying any fork override without flattening.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ref readonly FixedColliderFrame FrameAt(int index) {
+        if ((unchecked((uint)(index - m_overrideMin)) <= unchecked((uint)(m_overrideMax - m_overrideMin))) &&
+            (m_overrideSlots is not null) && m_overrideSlots.TryGetValue(key: index, value: out var slot)) {
+            return ref m_overrideFrames![slot];
+        }
+        return ref m_frames[index];
+    }
+
+    /// <summary>Returns whether this set holds the same colliders in the same order as <paramref name="other"/>.</summary>
+    public bool SequenceEquals(ReadOnlySpan<FixedStaticCollider> other) {
+        if (m_count != other.Length) { return false; }
+        if (!HasOverrides) { return m_colliders.AsSpan(start: 0, length: m_count).SequenceEqual(other: other); }
+        for (var index = 0; (index < m_count); index++) {
+            if (ColliderAt(index: index) != other[index]) { return false; }
+        }
+        return true;
+    }
+
+    /// <summary>Copies this set's colliders into a new array, applying any fork overrides.</summary>
+    public FixedStaticCollider[] CopyColliders() {
+        var copy = new FixedStaticCollider[m_count];
+
+        m_colliders.AsSpan(start: 0, length: m_count).CopyTo(destination: copy);
+        if (m_overrideSlots is not null) {
+            foreach (var (index, slot) in m_overrideSlots) { copy[index] = m_overrideColliders![slot]; }
+        }
+        return copy;
+    }
+
+    private FixedStaticCollider[] MaterializeColliders() => (m_flatColliders ??= CopyColliders());
+
+    private FixedAabb[] MaterializeBoxes() {
+        if (m_flatBoxes is not null) { return m_flatBoxes; }
+        var copy = new FixedAabb[m_count];
+
+        m_boxes.AsSpan(start: 0, length: m_count).CopyTo(destination: copy);
+        if (m_overrideSlots is not null) {
+            foreach (var (index, slot) in m_overrideSlots) { copy[index] = m_overrideBoxes![slot]; }
+        }
+        return (m_flatBoxes = copy);
+    }
+
+    private FixedColliderFrame[] MaterializeFrames() {
+        if (m_flatFrames is not null) { return m_flatFrames; }
+        var copy = new FixedColliderFrame[m_count];
+
+        m_frames.AsSpan(start: 0, length: m_count).CopyTo(destination: copy);
+        if (m_overrideSlots is not null) {
+            foreach (var (index, slot) in m_overrideSlots) { copy[index] = m_overrideFrames![slot]; }
+        }
+        return (m_flatFrames = copy);
+    }
+
+    internal FixedStaticColliderSet Fork() {
+        var groupStarts = new int[m_groupStarts.Length];
+        var groupKeys = new int[m_groupKeys.Length];
+        var groupBoxes = new FixedAabb[m_groupBoxes.Length];
+
+        Array.Copy(sourceArray: m_groupStarts, destinationArray: groupStarts, length: m_groupStarts.Length);
+        Array.Copy(sourceArray: m_groupKeys, destinationArray: groupKeys, length: m_groupKeys.Length);
+        Array.Copy(sourceArray: m_groupBoxes, destinationArray: groupBoxes, length: m_groupBoxes.Length);
+
+        return new FixedStaticColliderSet(
+            colliders: m_colliders,
+            boxes: m_boxes,
+            frames: m_frames,
+            count: m_count,
+            groupStarts: groupStarts,
+            groupKeys: groupKeys,
+            groupBoxes: groupBoxes,
+            groupCount: m_groupCount,
+            overrideSlots: ((m_overrideCount > 0) ? new Dictionary<int, int>(collection: m_overrideSlots!) : null),
+            overrideColliders: ((m_overrideCount > 0) ? [.. m_overrideColliders!.AsSpan(start: 0, length: m_overrideCount)] : null),
+            overrideFrames: ((m_overrideCount > 0) ? [.. m_overrideFrames!.AsSpan(start: 0, length: m_overrideCount)] : null),
+            overrideBoxes: ((m_overrideCount > 0) ? [.. m_overrideBoxes!.AsSpan(start: 0, length: m_overrideCount)] : null),
+            overrideCount: m_overrideCount,
+            overrideMin: m_overrideMin,
+            overrideMax: m_overrideMax
+        );
+    }
 
     /// <summary>Gets the number of collider groups.</summary>
     internal int GroupCount => m_groupCount;
@@ -299,16 +454,56 @@ public sealed class FixedStaticColliderSet {
             m_groupBoxes = new FixedAabb[capacity];
         }
     }
+
+    /// <summary>Ensures backing storage for at least <paramref name="colliderCapacity"/> colliders and
+    /// <paramref name="groupCapacity"/> groups on an empty refreshable set.</summary>
+    public void Reserve(int colliderCapacity, int groupCapacity = 0) {
+        if (!m_refreshable || (m_count > 0)) { return; }
+        if (colliderCapacity > 0) { ReserveColliders(count: colliderCapacity); }
+        if (groupCapacity > 0) { ReserveGroups(groupCount: groupCapacity); }
+    }
     // A fixed field has a single group. Its broad phase uses the exact per-row
     // grid. The group's envelope used for composition may conservatively grow.
     internal void Refit(int index, in FixedStaticCollider collider, FixedColliderGrid grid) {
-        if (m_colliders[index] == collider) { return; }
-        var box = collider.WorldBox();
-        grid.Refit(index, m_boxes[index], box);
-        m_colliders[index] = collider;
-        m_boxes[index] = box;
-        m_frames[index] = FixedColliderFrame.Of(in collider);
-        m_groupBoxes[0] = m_groupBoxes[0].Enclose(box);
+        if (!m_isFork) {
+            if (m_colliders[index] == collider) { return; }
+            var box = collider.WorldBox();
+            grid.Refit(index, m_boxes[index], box);
+            m_colliders[index] = collider;
+            m_boxes[index] = box;
+            m_frames[index] = FixedColliderFrame.Of(in collider);
+            m_groupBoxes[0] = m_groupBoxes[0].Enclose(box);
+            return;
+        }
+
+        if (ColliderAt(index: index) == collider) { return; }
+
+        var after = collider.WorldBox();
+        var frame = FixedColliderFrame.Of(in collider);
+
+        grid.Refit(index: index, before: BoxAt(index: index), after: after);
+        m_overrideSlots ??= [];
+        if (!m_overrideSlots.TryGetValue(key: index, value: out var slot)) {
+            slot = m_overrideCount;
+            if ((m_overrideColliders is null) || (slot >= m_overrideColliders.Length)) {
+                var capacity = ((m_overrideColliders is null) ? 4 : (m_overrideColliders.Length * 2));
+
+                Array.Resize(array: ref m_overrideColliders, newSize: capacity);
+                Array.Resize(array: ref m_overrideFrames, newSize: capacity);
+                Array.Resize(array: ref m_overrideBoxes, newSize: capacity);
+            }
+            m_overrideSlots[index] = slot;
+            m_overrideCount = (slot + 1);
+            if (index < m_overrideMin) { m_overrideMin = index; }
+            if (index > m_overrideMax) { m_overrideMax = index; }
+        }
+        m_overrideColliders![slot] = collider;
+        m_overrideFrames![slot] = frame;
+        m_overrideBoxes![slot] = after;
+        m_groupBoxes[0] = m_groupBoxes[0].Enclose(after);
+        m_flatColliders = null;
+        m_flatBoxes = null;
+        m_flatFrames = null;
     }
 
     private void Compile(ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<int> groups) {
