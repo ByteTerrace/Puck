@@ -100,6 +100,8 @@ public sealed class SdfWorldResidencyWorkLawTests {
         );
 
         Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: Frame));
+        Assert.DoesNotContain("upkeep-quiet=0 ", rig.Node.DescribeParking());
+        Assert.Contains("reload-deferred=0 ", rig.Node.DescribeParking());
     }
 
     private sealed class Rig : IDisposable {

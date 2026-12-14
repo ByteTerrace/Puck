@@ -106,8 +106,10 @@ public sealed partial class RenderGraphRuntimeLawTests {
             _ = frames.Next();
             Assert.Equal(expected: FrameCompletion.NotYetRenderable, actual: runtime.Render.Completion);
 
+            Assert.True(runtime.HasReader("world"));
             footprints.Clear();
             frames.Next(count: 3);
+            Assert.False(runtime.HasReader("world"));
             Assert.Equal(expected: RenderGraphInstanceStatus.Unread, actual: runtime.Latest!.Instances[0].Status);
             Assert.Equal(expected: FrameCompletion.Rendered, actual: runtime.Render.Completion);
             Assert.Null(@object: runtime.Render.Reason);

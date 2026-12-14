@@ -187,6 +187,5 @@ public sealed partial class WorldViewPaneMappingLawTests {
 
             return WorldPortalGlass.None;
         }
-        public object? ArrivingWorld(string view, string consumer) => null;
     }
 }

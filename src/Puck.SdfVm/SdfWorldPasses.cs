@@ -136,14 +136,29 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         return [.. readers];
     }
 
-    /// <summary>Names geometry still owed by a scheduled or preparing residency. Read on the host pump.</summary>
+    /// <summary>Lists held worlds without admitted work, separately from the geometry a wait fences.</summary>
+    public IReadOnlyList<string> UnloadedWorlds() {
+        lock (m_gate) {
+            return [.. m_residencies.Keys.Where(static world => !world.HasAdmittedDemand)
+                .Select(static world => world.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        }
+    }
+
+    /// <summary>Names geometry still owed by any held residency with admitted demand, including
+    /// an arrival no instance renders. Read on the host pump.</summary>
     /// <param name="runtime">The render graph with the latest schedule.</param>
     /// <returns>A pending residency's reason, or null when all required geometry is resident.</returns>
     public string? PendingMeshesIn(RenderGraphRuntime runtime) {
         ArgumentNullException.ThrowIfNull(runtime);
         if (runtime.Latest is null) { return "the render graph has no schedule"; }
-        foreach (var residency in ReadResidencies(runtime)) {
-            if (residency.MeshResidencyPending is { } pending) { return $"residency '{residency.Name}': {pending}"; }
+        lock (m_gate) {
+            foreach (var residency in m_residencies.Keys) {
+                if (!residency.HasAdmittedDemand) { continue; }
+                if (residency.SourceWaiting is not null || residency.BakeUnsettled || residency.MeshPathBake.Filling) {
+                    return $"residency '{residency.Name}' is baking its admitted meshes";
+                }
+                if (residency.MeshResidencyPending is { } pending) { return $"residency '{residency.Name}': {pending}"; }
+            }
         }
         return null;
     }
@@ -555,7 +570,11 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         m_context = context;
         ShadeReleases.BeginFrame();
 
+        foreach (var residency in m_residencies.Keys) { residency.PickPending = false; }
         foreach (var (instance, entry) in m_entries) {
+            if (entry.Residency is { } owner && (entry.Picker.Pending || entry.DiagnosticPicker.Pending)) {
+                owner.PickPending = true;
+            }
             if (entry.Residency is { IsReleased: true } released) {
                 Unhold(residency: released);
                 entry.Residency = null;
@@ -622,6 +641,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         var slowest = SdfUpdateRateTiers.Tiers[^1];
         SdfWorldResidency? due = null;
         var waited = 0d;
+        var servingMinimum = false;
         var held = 0;
 
         m_minimumServed.Clear();
@@ -629,7 +649,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             if (residency.IsReleased || ReferenceEquals(objA: residency, objB: m_host) || !residency.OwesPreparation) { continue; }
             // A residency whose packed frame a reader refused is withheld from that reader until its replacement is packed,
             // so it is not left waiting for its turn.
-            if (!rated || residency.PackRefused) {
+            if (!rated || residency.PackRefused || residency.OwesUpload) {
                 SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.Minimum);
                 using (HostFrameWork.Attribute(cause: HostPrepareCause.Minimum)) { _ = residency.Prepare(context: in context); }
                 m_minimumServed.Add(item: residency);
@@ -639,8 +659,10 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
             var since = residency.SecondsSinceCapture;
 
-            if ((since > waited) && !SdfUpdateRateTiers.Holds(elapsedSeconds: since, frameSeconds: context.FrameDeltaSeconds, hertz: slowest, rate: rate)) {
+            var minimum = residency.Minimum != SdfResidencyMinimum.None;
+            if ((minimum == servingMinimum ? since > waited : minimum) && !SdfUpdateRateTiers.Holds(elapsedSeconds: since, frameSeconds: context.FrameDeltaSeconds, hertz: slowest, rate: rate)) {
                 due = residency;
+                servingMinimum = minimum;
                 waited = since;
             }
         }
@@ -794,7 +816,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// the pool's frame class, one residency a partition, and the rest pack here in turn. A partition touches only its
     /// own residency (<see cref="SdfWorldResidency.RunPack"/>), so the residencies' packed state is the same whichever
     /// thread ran each. Then stages every residency the frame's minimum served (<see cref="StageMinimum"/>), every one
-    /// whose retirement waits on an upload (<see cref="StageOwedRetirements"/>), and one
+    /// whose binding or program waits on an upload (<see cref="StageOwedUploads"/>), and one
     /// residency while the shared mesh region owes copies only an upload carries (<see cref="StageOwedCopies"/>).</remarks>
     public void ReadsPrepared(in FrameContext context, JobPool? jobs) {
         Span<long> marks = stackalloc long[ReadsPreparedSteps.Length + 1];
@@ -805,15 +827,15 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageMinimum(context: in context, jobs: jobs);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
-        StageOwedRetirements(context: in context);
+        StageOwedUploads(context: in context);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageOwedCopies(context: in context);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: ReadsPreparedSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long frame", countName: "residencies", count: packs);
     }
     // The parts of the frame's pack its diagnostic line names: the residencies' packs, staging the minimum's residencies,
-    // their owed retirements and the region's owed copies.
-    private static readonly string[] ReadsPreparedSteps = ["packs", "minimum", "retirements", "copies"];
+    // their owed uploads and the region's owed copies.
+    private static readonly string[] ReadsPreparedSteps = ["packs", "minimum", "uploads", "copies"];
 
     // The residencies BeginFrame's minimum served this frame (SdfWorldResidency.OwesPreparation), staged once the packs
     // are done (StageMinimum).
@@ -851,18 +873,17 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             m_minimumServed.Clear();
         }
     }
-    // Invariant: a retirement that waits for an upload carrying its unbinding (SdfWorldTables.RetirementOwesUpload: a
-    // retired irradiance table, replaced light masks) gets that upload within a frame, whether or not a view renders the
-    // residency. A pack moves the binding without uploading it, and a residency a still view reads through a portal or a
-    // sky is packed every frame for its reader, which keeps it from the rated minimum's turn, while its view stands and
-    // stages nothing; without this the retired buffer stays held and the residency's background work stays unbound. Enforced
-    // here, after the packs, for every residency whatever captured it: the host's rides the same door as any other's.
-    private void StageOwedRetirements(in FrameContext context) {
+    // An already captured reader can move the program or bindings even on a
+    // frame held by cadence. Recheck after the pack fork, before recording.
+    private void StageOwedUploads(in FrameContext context) {
         using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.OwedUpload);
 
         foreach (var residency in m_residencies.Keys) {
-            if ((residency is not { IsReleased: false, IsParked: false, Tables.RetirementOwesUpload: true }) || !residency.Stage(context: in context)) { continue; }
-            SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.RetirementsStaged);
+            if (residency.IsReleased || !residency.NeedsStaging || residency.Tables is not { } tables) { continue; }
+            var retirement = tables.RetirementOwesUpload;
+            if (residency.Stage(context: in context) && retirement) {
+                SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.RetirementsStaged);
+            }
         }
     }
     // Invariant: the copies the shared mesh region owes that only an upload's opening records (a probe scene's chunks and
@@ -983,9 +1004,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     public void PrepareRender(string instance, in FrameContext context) {
         if (BegunResidencyOf(instance: instance) is not { } residency) { return; }
         residency.Observe(reader: instance);
-        // A render observes and never wants: the sight wants what each frame displays, whether its render runs or stands
-        // on its last image, and a window rendered only so its world's meshes arrive must not keep that world wanted
-        // (SdfWorldResidency.SightLetGo), the host's own world included.
+        // The sight walk decides which worlds are wanted, including rate-held windows.
         var staged = residency.Stage(context: in context);
         NoteImageWindow(instance: instance, residency: residency);
         if (staged) { PrepareGlass(context: in context, instance: instance); }

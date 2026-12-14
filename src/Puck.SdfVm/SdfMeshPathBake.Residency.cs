@@ -394,9 +394,15 @@ public sealed partial class SdfMeshPathBake {
                 priority = float.MaxValue;
                 inView = true;
             }
-            if (measured) {
-                if (group.Waiter is { } waiter) { waiter.Priority = priority; }
-                if ((group.Share is { HasWaiters: true } share)) { priority = MathF.Max(x: priority, y: Library.MostWanted(share: share)); }
+            if (group.Waiter is { } waiter) {
+                waiter.Priority = priority;
+                waiter.NeedsCoverage = inView && (group.Shown is null || priority == float.MaxValue);
+            }
+            group.SharedMinimum = false;
+            if (group.Share is { HasWaiters: true } share) {
+                var demand = Library.MostWanted(share);
+                priority = MathF.Max(priority, demand.Priority);
+                group.SharedMinimum = demand.Minimum;
             }
             group.Priority = priority;
             group.InView = !group.Fill && inView && (!LandsAhead || Demand.Count != 0);
@@ -538,6 +544,7 @@ public sealed partial class SdfMeshPathBake {
         group.Joined = share;
         group.Waiter = waiter;
         waiter.Priority = group.Priority;
+        waiter.NeedsCoverage = group.InView && NeedsCoverage(group);
         Library.Shares.Count(kind: SdfMeshBakeShare.Joined);
         // A share that landed between the group's library miss and its start has no leader to hand it back.
         if (landed) { _ = ScheduleJoined(group: group, share: share); }

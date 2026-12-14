@@ -321,6 +321,7 @@ public sealed partial class SdfMeshPathBake {
         /// <summary>Gets the job's kind.</summary>
         internal Kind JobKind { get; }
         /// <summary>Gets the rank of the group a stage serves (<see cref="RankOf"/>), read live; zero for other kinds.</summary>
+        internal virtual bool Minimum => false;
         internal virtual float Rank => 0f;
         /// <summary>Gets the rank on the display of the group a stage serves (<see cref="DisplayRankOf"/>), read live; zero
         /// for other kinds.</summary>
@@ -438,6 +439,7 @@ public sealed partial class SdfMeshPathBake {
             m_step = work;
         }
 
+        internal override bool Minimum => (m_group.InView || m_group.SharedMinimum) && NeedsCoverage(m_group);
         internal override float Rank => RankOf(group: m_group);
         internal override float DisplayRank => DisplayRankOf(group: m_group, weight: m_bake.Weight);
         internal override int Size => m_size;
@@ -534,6 +536,8 @@ public sealed partial class SdfMeshPathBake {
             var kind = ((int)left.JobKind).CompareTo(value: (int)right.JobKind);
 
             if ((kind != 0) || (left.JobKind != BakeJob.Kind.Stage)) { return kind; }
+            var minimum = right.Minimum.CompareTo(left.Minimum);
+            if (minimum != 0) { return minimum; }
 
             var rank = right.Rank.CompareTo(value: left.Rank);
 
@@ -574,6 +578,8 @@ public sealed partial class SdfMeshPathBake {
             var kind = ((int)left.JobKind).CompareTo(value: (int)right.JobKind);
 
             if ((kind != 0) || (left.JobKind != BakeJob.Kind.Stage)) { return kind; }
+            var minimum = right.Minimum.CompareTo(left.Minimum);
+            if (minimum != 0) { return minimum; }
 
             var rank = right.DisplayRank.CompareTo(value: left.DisplayRank);
 

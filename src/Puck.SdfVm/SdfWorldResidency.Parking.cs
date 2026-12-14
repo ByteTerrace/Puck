@@ -101,6 +101,9 @@ public sealed partial class SdfWorldResidency {
     // Who last wanted the world and why (Want), which world.residency prints.
     private string? m_wantedBy;
     private string? m_wantedWhy;
+    private long m_upkeepTrims;
+    private long m_quietPolls;
+    private long m_deferredReloads;
     private float m_wantedMetres = float.NaN;
 
     /// <summary>Gets whether the presentation's sight judges the residency (<see cref="Want"/>): its views' images may be
@@ -309,5 +312,5 @@ public sealed partial class SdfWorldResidency {
     }
     /// <summary>Describes the residency's parking for <c>world.residency</c>.</summary>
     /// <returns>One line.</returns>
-    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
+    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking upkeep-quiet={m_quietPolls} upkeep-trims={m_upkeepTrims} reload-deferred={m_deferredReloads} parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
 }

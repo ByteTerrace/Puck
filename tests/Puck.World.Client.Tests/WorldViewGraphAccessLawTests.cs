@@ -173,6 +173,5 @@ public sealed class WorldViewGraphAccessLawTests : IDisposable {
         public bool TrySurface(string view, SourceRay ray, out FixedVector3 point) { point = default; return false; }
         public bool TryPlacements(string view, out IReadOnlyList<SourceMapping> placements) { placements = []; return false; }
         public WorldPortalGlass PortalGlass(string consumer, string producer, out WorldScreen? glass) { glass = null; return WorldPortalGlass.None; }
-        public object? ArrivingWorld(string view, string consumer) => null;
     }
 }

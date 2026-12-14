@@ -76,7 +76,7 @@ public sealed partial class WorldScreenBinder {
 
         FilmHomeViews(views: views);
     }
-    // Films every session of the boot world, at any depth, as a view of the world's own frame after its camera views
+    // Films each read session of the boot world, at any depth, as a view of the world's own frame after its camera views
     // (SettleSessionRoutes), then the cameras of each level those sessions show: the world is resident once, however many
     // windows show it. Each view records the level whose screens it shows (ReadOf).
     private void FilmHomeViews(List<SdfViewSnapshot> views) {
@@ -85,9 +85,11 @@ public sealed partial class WorldScreenBinder {
         EnsureFeeds();
 
         foreach (var feed in m_feeds) {
-            if (!(feed.Home && feed.Registered)) {
-                continue;
-            }
+            // A registration only names a possible reader. The previous graph
+            // and the sight walk identify the sessions to film. A newly visible
+            // glass keeps its fallback until this view is actually available.
+            if (!feed.Home || !feed.Registered || (feed.ReadAt != m_frameSerial - 1 &&
+                Runtime?.HasReader(feed.RegistrationName) != true)) { continue; }
 
             var view = SharedViewOf(feed: feed);
 
@@ -100,7 +102,7 @@ public sealed partial class WorldScreenBinder {
         m_nestedFilms.Begin(target: m_homeFilms);
 
         foreach (var feed in m_feeds) {
-            if (!(feed.Home && feed.Registered) || (feed.Nested is not { } level)) {
+            if (!m_homeViewIndices.ContainsKey(feed.RegistrationName) || feed.Nested is not { } level) {
                 continue;
             }
 

@@ -58,6 +58,7 @@ public sealed partial class SdfWorldTables {
             instance: this
         );
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Upload);
+        BindMeshIrradianceLights();
         Span<long> marks = stackalloc long[OpenUploadSteps.Length + 1];
 
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();

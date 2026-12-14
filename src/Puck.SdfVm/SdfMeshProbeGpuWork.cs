@@ -32,10 +32,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // The occluded-light masks the publish steps key and write (SdfMeshProbeLightMasks, RecordLights); the tables the
     // latest recorded keying keyed them under, null to key again at the next step; and the mask buffer the World sets bind
     // (SdfWorldTables.BindMeshIrradianceLights), which trails the keyed one from the moment a growth replaces it until the
-    // job that keyed the replacement completes, every step meanwhile writing both. The recording thread's alone.
+    // next upload binds the keyed replacement, every step meanwhile writing both. The recording thread's alone.
     private readonly GpuFittedBuffer m_lights;
     private SdfMeshProbeLightTables? m_lightsKeyed;
-    private IGpuBuffer? m_lightsBound;
     // A publish step's mask-kernel slots as RecordLights stages them, kept across steps.
     private uint[] m_lightRows = [];
     private readonly nint m_pool;
@@ -1183,15 +1182,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
     // The mask buffer the World sets still bind while a grown one replaces it, or null where they bind the keyed one or
     // none.
-    private IGpuBuffer? TrailingLights => (((m_lightsBound is { } bound) && !ReferenceEquals(objA: bound, objB: m_lights.Buffer)) ? bound : null);
+    private IGpuBuffer? TrailingLights => (((m_tables.BoundMeshIrradianceLights is { } bound) && !ReferenceEquals(objA: bound, objB: m_lights.Buffer)) ? bound : null);
     // Grows the mask buffer to hold `bytes`. A replaced buffer the World sets bind trails until the job that keys its
-    // replacement completes (Complete); one they never bound retires behind the jobs submitted before it.
+    // replacement completes and the next upload binds it; one they never bound retires behind the jobs submitted before it.
     private void FitLights(ulong bytes) {
         if (!m_lights.NeedsFit(bytes: bytes)) { return; }
         // A new buffer holds no mask: the keying that follows rebuilds every level's (ChangedLevels).
         m_lightsKeyed = null;
         _ = m_lights.Fit(bytes: bytes, retirePrevious: replaced => {
-            if (!ReferenceEquals(objA: replaced, objB: m_lightsBound)) { m_tables.RetireMeshIrradianceLights(replaced: replaced); }
+            if (!ReferenceEquals(objA: replaced, objB: m_tables.BoundMeshIrradianceLights)) { m_tables.RetireMeshIrradianceLights(replaced: replaced); }
         });
     }
     // Converts a publish step's traced-light lists, which RecordScatters scattered into the list plane, into the
@@ -1290,8 +1289,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         // The masks the job keyed hold every slot's mask: the World sets bind them, unless a later growth replaced them.
         if ((query.KeyedLights is { } keyed) && ReferenceEquals(objA: keyed, objB: m_lights.Buffer)) {
-            m_tables.BindMeshIrradianceLights(lights: keyed);
-            m_lightsBound = keyed;
+            m_tables.PublishKeyedLights(lights: keyed);
         }
         if (query.Step is { } step) { CompletePublish(query: query, readback: readback, step: step); return; }
         var words = readback.Length / sizeof(uint);

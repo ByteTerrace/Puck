@@ -251,7 +251,7 @@ public sealed partial class WorldScreenBinder {
 
         _ = builder.Append(
             provider: System.Globalization.CultureInfo.InvariantCulture,
-            handler: $"depth {BootNestingDepth()}"
+            handler: $"depth {BootNestingDepth()} home-filmed={m_homeViewIndices.Count} home-registered={m_feeds.Count(static feed => feed.Home && feed.Registered)}"
         );
 
         if (Presenter is null) {
@@ -501,25 +501,14 @@ public sealed partial class WorldScreenBinder {
     }
 
     /// <inheritdoc/>
-    /// <remarks>Reads the residency the session already renders, the World's own, its endpoint scene's or its own, and
-    /// creates none.</remarks>
-    public object? ArrivingWorld(string view, string consumer) {
-        var residency = ResidencyOfFeed(view: view);
-
-        // A world the sight let go of brings no meshes in: nobody sees or nears its glass, and keeping its window
-        // rendering would observe it every frame, so it would never park.
-        if ((residency is null) || !residency.MeshesFirstArriving || residency.SightLetGo) { return null; }
-        // The consumer's own render brings the meshes of the world it renders.
-        if ((ViewHost is { } host) && ReferenceEquals(objA: ResolveInstanceView(name: consumer, world: host)?.Residency, objB: residency)) { return null; }
-
-        return residency;
-    }
-    /// <inheritdoc/>
-    /// <remarks>A session view wants the residency it already renders, as <see cref="ArrivingWorld"/> reads it, and creates
-    /// none; any other view wants the residency its render resolves to this frame (<see cref="ResolveInstanceView"/>): the
+    /// <remarks>A session wants its existing residency. Any other view wants the residency it resolves this frame, the
     /// World's own, or the routed scene a seat is presented in.</remarks>
     public void Want(string view, string consumer, string why, float metres) {
-        var residency = (m_feedsByName.ContainsKey(key: view)
+        // A predicted approach has a distance. It can request staging
+        // without asking the host to film an unseen session.
+        var session = m_feedsByName.TryGetValue(view, out var feed);
+        if (session && float.IsNaN(metres)) { feed!.ReadAt = m_frameSerial; }
+        var residency = (session
             ? ResidencyOfFeed(view: view)
             : ((ViewHost is { } host) ? ResolveInstanceView(name: view, world: host)?.Residency : null));
 

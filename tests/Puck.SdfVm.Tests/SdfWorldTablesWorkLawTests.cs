@@ -383,7 +383,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         // their copies completed. A readiness read never checkpoints the queue, so it sees a slot back only after this.
         public void ServiceTrim() => ServiceMemoryTrim(tables: Engine);
         [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "ServiceMemoryTrim")]
-        private static extern void ServiceMemoryTrim(SdfWorldTables tables);
+        private static extern bool ServiceMemoryTrim(SdfWorldTables tables);
         public SdfWorldTables Engine { get; }
         public SdfFrame Frame { get; }
         public FakeGpuDevice Gpu { get; }

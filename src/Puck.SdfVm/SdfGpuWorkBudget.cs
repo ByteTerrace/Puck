@@ -110,17 +110,12 @@ namespace Puck.SdfVm;
 /// an arrival's work too: one rule, the work a shown view displays missing, takes the GPU the frame leaves idle.
 /// </para>
 /// <para>
-/// Invariant: the services draw on the budget in proportion to what the player sees of their residencies, never in the
-/// order they are pumped. Each service holds a turn (<see cref="Join"/>) weighted by its residency's share of the
-/// display's pixels (<see cref="Weigh"/>, at least <see cref="LeastWeight"/>), and every charged job, owed or not, moves
-/// its turn's virtual time by its GPU seconds over that weight (<see cref="ChargeGpu"/>, <see cref="SettleGpu"/>). A
-/// service takes a budgeted job only while its turn is no more than one frame allowance ahead of the least virtual time
-/// among the other turns that took work within <see cref="ActiveSeconds"/> (<see cref="Takes"/>), so two services that
-/// both have work divide the GPU by their weights, and one alone takes everything. A turn that comes back after taking
-/// nothing joins the others' pace and banks none of the time it left unused. The one door is <see cref="Takes"/>, which
-/// the service asks before any budgeted take; a held frame's own work is unbudgeted and takes no turn. It stops at the
-/// weight: the service is weighed by its residency's latest captured frame, so a glass that leaves the view is weighed
-/// at its old share until the residency next captures or goes a frame unread.
+/// Ready consumer minimums share a clock at equal weight (<see cref="TakesMinimum"/>).
+/// A minimum that cannot use a slot yields immediately. Optional work uses a
+/// second clock (<see cref="Takes"/>) weighted by display pixels. The virtual
+/// cost is the job's GPU time divided by that clock's weight. Both clocks
+/// share the queue, take estimates and settle measured timestamps. Idle
+/// time earns no credit. A held frame's drive takes no turn.
 /// </para>
 /// <para>Thread-safe.</para>
 /// </summary>
@@ -813,7 +808,13 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// one frame allowance behind that least, so the time it left unused is never banked.</summary>
     /// <param name="turn">The service's turn.</param>
     /// <returns><see langword="true"/> when the service may take a job.</returns>
-    public bool Takes(SdfGpuWorkTurn turn) {
+    public bool Takes(SdfGpuWorkTurn turn) => HasTurn(turn, minimum: false);
+
+    /// <summary>Offers the next consumer minimum ahead of pixel-weighted detail.
+    /// Ready minimums share the same allowance and advance at equal weight.</summary>
+    public bool TakesMinimum(SdfGpuWorkTurn turn) => HasTurn(turn, minimum: true);
+
+    private bool HasTurn(SdfGpuWorkTurn turn, bool minimum) {
         ArgumentNullException.ThrowIfNull(argument: turn);
 
         var now = m_time.GetTimestamp();
@@ -821,22 +822,40 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 
         lock (m_gate) {
             var least = double.PositiveInfinity;
-
             foreach (var other in m_turns) {
-                if (!ReferenceEquals(objA: other, objB: turn) && Active(candidate: other)) { least = Math.Min(val1: least, val2: other.Virtual); }
+                if (ReferenceEquals(other, turn)) { continue; }
+                if (Active(other.MinimumAt)) {
+                    if (!minimum) { turn.Holds++; return false; }
+                    least = Math.Min(least, other.MinimumVirtual);
+                } else if (!minimum && Active(other.ActiveAt)) {
+                    least = Math.Min(least, other.Virtual);
+                }
             }
-            if (double.IsPositiveInfinity(d: least)) { return true; }
+            if (double.IsPositiveInfinity(least)) { return true; }
 
-            var slack = (m_share * m_period);
-
-            if (!Active(candidate: turn)) { turn.Virtual = Math.Max(val1: turn.Virtual, val2: (least - slack)); }
-            if (turn.Virtual <= (least + slack)) { return true; }
+            var slack = m_share * m_period;
+            var service = minimum ? turn.MinimumVirtual : turn.Virtual;
+            if (!Active(minimum ? turn.MinimumAt : turn.ActiveAt)) {
+                // A returning minimum must not inherit a debt from when it
+                // was the only consumer, or bank time while it was asleep.
+                service = minimum ? least : Math.Max(service, least - slack);
+                if (minimum) { turn.MinimumVirtual = service; }
+                else { turn.Virtual = service; }
+            }
+            if (service <= least + slack) { return true; }
             turn.Holds++;
             return false;
         }
 
-        bool Active(SdfGpuWorkTurn candidate) => ((candidate.ActiveAt != 0L) && ((now - candidate.ActiveAt) <= active));
+        bool Active(long at) => at != 0L && now - at <= active;
     }
+
+    // A request blocked on its worker or readback cannot use the device.
+    // Yield to quality as soon as the owed take found nothing to submit.
+    internal void YieldMinimum(SdfGpuWorkTurn turn) {
+        lock (m_gate) { turn.MinimumAt = 0L; }
+    }
+
     /// <summary>Marks that a service found nothing to take: its turn holds no other turn to its pace until it next takes
     /// work.</summary>
     /// <param name="turn">The service's turn.</param>
@@ -845,6 +864,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 
         lock (m_gate) {
             turn.ActiveAt = 0L;
+            turn.MinimumAt = 0L;
             if (ReferenceEquals(objA: m_holder, objB: turn)) { LetGo(); }
         }
     }
@@ -872,11 +892,15 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             var weight = 1.0;
 
             if (turn is not null) {
-                weight = turn.Weight;
-                turn.Virtual += (queued / weight);
+                if (owed) {
+                    turn.MinimumVirtual += queued;
+                    turn.MinimumAt = Math.Max(now, 1L);
+                } else {
+                    weight = turn.Weight;
+                    turn.Virtual += queued / weight;
+                    turn.ActiveAt = Math.Max(now, 1L);
+                }
                 turn.Charged += queued;
-                // Zero marks an idle turn (Idle), which a clock that reads zero must not.
-                turn.ActiveAt = Math.Max(val1: now, val2: 1L);
             }
             // Owed work may run while the optional job banks its price without
             // giving up the latter's place in the queue.
@@ -924,7 +948,8 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         lock (m_gate) {
             if (clamped) { m_clamped++; }
             if (charge.Turn is { } turn) {
-                turn.Virtual += ((seconds - charge.Queued) / charge.Weight);
+                if (charge.Owed) { turn.MinimumVirtual += seconds - charge.Queued; }
+                else { turn.Virtual += (seconds - charge.Queued) / charge.Weight; }
                 turn.Charged += (seconds - charge.Queued);
             }
             if (charge.Owed) {
@@ -1115,6 +1140,8 @@ public sealed class SdfGpuWorkTurn {
     // last took work (a timestamp of the budget's clock, zero once it found nothing to take) and the takes it was held back from.
     internal double Weight { get; set; } = 1.0;
     internal double Virtual { get; set; }
+    internal double MinimumVirtual { get; set; }
+    internal long MinimumAt { get; set; }
     internal double Charged { get; set; }
     internal long ActiveAt { get; set; }
     internal long Holds { get; set; }

@@ -63,6 +63,10 @@ public sealed partial class SdfWorldTables {
             set: set
         );
 
+    internal bool NeedsUpload => m_liveProgram is not null &&
+        (!BindsBackgroundWork || !ReferenceEquals(m_backgroundProgram, m_liveProgram) ||
+            m_keyedLights is not null || RetirementOwesUpload);
+
     /// <summary>Gets whether background GPU work (<see cref="GpuWork"/>) may bind the World set of the latest upload's
     /// ring slot now: an upload has been submitted and nothing the set binds has moved since. Between a frame's pack and
     /// its upload the slot's buffers are owed contents the upload has not yet sent, so the work waits for the

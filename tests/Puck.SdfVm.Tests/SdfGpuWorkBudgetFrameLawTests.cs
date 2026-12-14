@@ -22,6 +22,22 @@ public sealed class SdfGpuWorkBudgetFrameLawTests {
     }
 
     [Fact]
+    public void AnUnseenMinimumPrecedesDetailWithoutBankingPixelDebt() {
+        var budget = new SdfGpuWorkBudget(time: VirtualClock.ForDevice());
+        var root = budget.Join("root");
+        var window = budget.Join("window");
+        budget.Weigh(window, 0);
+        budget.Leave(budget.ChargeGpu(0.001, turn: root));
+        Assert.True(budget.TakesMinimum(window));
+        budget.Leave(budget.ChargeGpu(0.02, owed: true, turn: window));
+        Assert.False(budget.Takes(root));
+        Assert.True(budget.TakesMinimum(root));
+        budget.Idle(window);
+        Assert.True(budget.Takes(root));
+        Assert.True(budget.Takes(window));
+    }
+
+    [Fact]
     public void AFrameWhosePassesFitThePeriodButWhoseUploadsDoNotReadsOver() {
         var budget = new SdfGpuWorkBudget(time: VirtualClock.ForDevice());
 

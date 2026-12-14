@@ -262,7 +262,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var program = m_frame?.Program;
 
         return [
-            MeshPathBake.DescribeResidency(radius: radius),
+            MeshPathBake.DescribeResidency(radius: radius) + $" minimum={Minimum}",
             MeshPathBake.DescribeWork(),
             $"{MeshPathBake.DescribeFloors()} floor-hold={(HoldingCut ? 1 : 0)} floor-held-frames={m_heldFloorFrames}",
             $"{(MeshPathBake.Library.Disk?.DescribeReads() ?? "store=none")} {SdfMesh.DescribeRestores()}",
@@ -322,7 +322,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public bool BakeUnsettled => MeshPathBake.GeometryOutcome == SdfProductOutcome.Pending;
     /// <summary>Names what keeps the meshes from being resident (<see cref="SdfWorldTables.MeshResidencyPending"/>),
     /// or <see langword="null"/> once resident. Read on the frame thread; never waits.</summary>
-    public string? MeshResidencyPending => m_tables is { } tables ? tables.MeshResidencyPending() : "its tables are not built";
+    public string? MeshResidencyPending => OwesUpload ? "its program or bindings await upload" :
+        m_tables is { } tables ? tables.MeshResidencyPending() : "its tables are not built";
+
+    // The schedule can lose its last reader before a requested product lands.
+    // A reservation with no capture, or one we let go, has no admitted geometry.
+    internal bool HasAdmittedDemand => !IsReleased && !StandsParked &&
+        (OwesPreparation || (!SightLetGo && CapturedFrame is not null));
     /// <summary>Gets whether the residency's meshes are still arriving: its bake owes the frame a mesh
     /// (<see cref="SdfMeshPathBake.Pending"/>), or its tables still owe the staged meshes' words or their upload
     /// (<see cref="SdfWorldTables.MeshesArriving"/>). Both proceed only against an upload that binds the bake's program,
@@ -331,13 +337,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// (<see cref="IsParked"/>) has nothing arriving until a reader wakes it. Read on the frame thread; never
     /// waits.</summary>
     public bool MeshesArriving => (!m_parked && (MeshPathBake.Pending || (m_tables?.MeshesArriving ?? false)));
-    /// <summary>Gets whether the residency's meshes are still making their arrival, which a window rendered out of sight
-    /// exists to bring: a group owes the frame its first mesh or an arrival's first detail over its floor
-    /// (<see cref="SdfMeshPathBake.OwedGroups"/>), or the latest staging held a draw out because its mesh had not landed
-    /// (<see cref="DrawsAwaitMeshes"/>). The bake's ordinary work in play (a tier the demand moved to, a resample) and
-    /// another residency's landing in the shared mesh region owe no arrival, so a world whose view renders only to bring its
-    /// meshes stops rendering once they have come, and can go unobserved and park. A parked residency has nothing arriving.
-    /// Read on the frame thread; never waits.</summary>
+    /// <summary>Gets whether the first visible draw still needs a mesh or its placement. An
+    /// unobserved world can park once it has delivered this minimum.</summary>
     public bool MeshesFirstArriving => (!m_parked && ((MeshPathBake.OwedGroups > 0) || DrawsAwaitMeshes));
     /// <summary>Gets whether the residency owes work its preparation serves whether or not anything reads it this frame
     /// (its minimum): its source still owes a capture, its first frame has yet to show (<see cref="OwesFirstFrame"/>),
@@ -350,8 +351,34 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
     public bool OwesPreparation => MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null) ||
-        (!m_parked && !SightLetGo && (SourceWaiting is not null || OwesFirstFrame || HoldingCut || PackRefused || MeshPathBake.KernelIdentityPending ||
+        (!m_parked && !SightLetGo && ((m_wantedBy is not null && CapturedFrame is null) || SourceWaiting is not null || OwesFirstFrame || HoldingCut || OwesUpload || PackRefused || MeshPathBake.KernelIdentityPending ||
             MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
+    internal bool PickPending { get; set; }
+    internal SdfResidencyMinimum Minimum {
+        get {
+            var need = SdfResidencyMinimum.None;
+            if (PickPending) { need |= SdfResidencyMinimum.Picking; }
+            if (MeshIrradiance.OwesViews) { need |= SdfResidencyMinimum.Lighting; }
+            if (HoldingCut || MeshPathBake.MissingVisibleMeshes || MeshPathBake.HasSharedDemand) { need |= SdfResidencyMinimum.Coverage; }
+            if (OwesFirstFrame || MeshesFirstArriving || OwesUpload || SourceWaiting is not null) {
+                if (float.IsFinite(m_wantedMetres) || DisplayDemand.Observers.Length > DisplayDemand.RenderedCount) {
+                    need |= SdfResidencyMinimum.Arrival;
+                }
+                if (LiveEmitterFaces != 0 || (m_tables?.EmitterScreens ?? 0) != 0) { need |= SdfResidencyMinimum.Emitter; }
+            }
+            return need;
+        }
+    }
+
+    // A reader can keep the capture clock fresh without ever submitting it.
+    // A producer with shared work must also wake when its waiter changes,
+    // even when its own view has no pixels or has been let go.
+    internal bool NeedsStaging => !m_submitted && !m_parked && (OwesUpload ||
+        MeshPathBake.HasSharedDemand || (m_captured && !SightLetGo && MeshesArriving));
+
+    // A pack can change the binding even when no draw changed. Read again after
+    // the reader and minimum packs have joined on the frame thread.
+    internal bool OwesUpload => !m_parked && (m_programPending || m_tables is { NeedsUpload: true });
     /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
     /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
     /// (<see cref="SdfWorldPasses.BeginFrame"/>), since its only reader may be withholding its views until the
@@ -974,6 +1001,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_frame is { } shown) {
             MeshPathBake.Weight = shown.DisplayShare;
             if (m_tables is { } weighed) {
+                weighed.Grant.Demand = DisplayDemand;
+                weighed.Grant.Minimum = Minimum;
                 weighed.GpuWork.Weigh(share: shown.DisplayShare);
                 weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
             }
@@ -1325,15 +1354,21 @@ public sealed partial class SdfWorldResidency : IDisposable {
         JoinPack();
         if (m_disposed) { return; }
         if (MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null)) { ClaimWake(); }
+        if (m_kernelPublisher is not null && KernelReloadOwed && (StandsParked || SightLetGo)) { m_deferredReloads++; }
         ForgetParkedLighting();
         if (m_tables is not { } tables) { return; }
-        ServeWork(drive: false, tables: tables, withheld: FrameWithheld);
+        // A binding revision needs an upload before another background job can
+        // use the tables. A stored device loss must still reach the host pump.
+        if (tables.BindsBackgroundWork || tables.GpuWork.Faulted) {
+            ServeWork(drive: false, tables: tables, withheld: FrameWithheld);
+        }
         if (tables.GpuWork.Faulted) {
             RenewFaultedTables(tables: tables);
             return;
         }
         m_work.Poll();
-        tables.ServiceMemoryTrim();
+        if (tables.ServiceMemoryTrim()) { m_upkeepTrims++; }
+        else { m_quietPolls++; }
     }
     // The one door the residency serves its tables' background work through (Upkeep, ServeSubmitted): pumps it, or drives
     // it for a withheld frame. A failure of that work is the residency's outcome, not the host's, as a failed recording is

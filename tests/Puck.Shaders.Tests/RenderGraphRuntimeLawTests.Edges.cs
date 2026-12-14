@@ -113,6 +113,9 @@ public sealed partial class RenderGraphRuntimeLawTests {
         frames.Next(count: 16);
 
         var hidden = set.IndexOf(name: "hidden");
+        Assert.True(runtime.HasReader("camera"));
+        Assert.False(runtime.HasReader("hidden"));
+        Assert.False(runtime.HasReader("unregistered"));
 
         // The hidden camera's screen is off view: it is never scheduled, so its graph never builds and nothing records
         // it, while the view showing the other screen renders with a stand-in bound where the hidden camera's image

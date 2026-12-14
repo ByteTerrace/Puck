@@ -5,6 +5,32 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
+    [Fact]
+    public void APredictedArrivalStagesWithoutRenderingAndAnUnreadNeighbourCostsNoCapture() {
+        var source = new WaitingFrameSource(Frame());
+        var idle = new WaitingFrameSource(Frame());
+        using var approaching = new SdfWorldResidency(frameSource: source, height: Extent, width: Extent,
+            name: "approaching", kernels: SdfTestPipelines.Kernels(), pipelines: SdfTestPipelines.Cache());
+        using var unread = new SdfWorldResidency(frameSource: idle, height: Extent, width: Extent,
+            name: "unread", kernels: SdfTestPipelines.Kernels(), pipelines: SdfTestPipelines.Cache());
+        var passes = new SdfWorldPasses(resolve: name => new SdfWorldView(name == "lead" ? approaching : unread, 0));
+        var context = SdfTestFrames.Context(device: new FakeGpuDevice(), extent: Extent);
+        _ = passes.CounterOf("lead");
+        _ = passes.CounterOf("other");
+        approaching.Want("root", "lead", 4f);
+        approaching.Until(step: () => {
+            passes.BeginFrame(in context);
+            passes.ReadsPrepared(in context, jobs: null);
+            return approaching.IsReady && approaching.MeshResidencyPending is null;
+        }, reason: () => approaching.MeshResidencyPending ?? approaching.NotReadyReason);
+        Assert.True(source.Captures > 0);
+        Assert.Equal(0, idle.Captures);
+        Assert.Equal(["unread"], passes.UnloadedWorlds());
+        Assert.False(passes.HasRenderedResolvedView("lead"));
+        Assert.False(passes.HasRenderedResolvedView("other"));
+        Assert.Equal(0, approaching.LateStagings);
+    }
+
     // THE LAW (C0.4): a frame source that waits on a build answers through the residency, never by blocking. Before its
     // first frame the residency's not-ready reason names the build; once it renders, a capture that films nothing keeps
     // the frame standing, the view is withheld, and the graph answers waiting with the build's reason, which is what a

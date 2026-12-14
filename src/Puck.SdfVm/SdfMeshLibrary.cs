@@ -224,14 +224,17 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <summary>Returns the highest priority a share's waiters were last measured at, which its leader ranks by when that
     /// is higher than its own.</summary>
     /// <param name="share">The share.</param>
-    /// <returns>The priority; zero with no waiter.</returns>
-    internal float MostWanted(SdfMeshBakeShare share) {
-        if (!share.HasWaiters) { return 0f; }
+    /// <returns>The highest priority and whether any consumer still lacks coverage.</returns>
+    internal (float Priority, bool Minimum) MostWanted(SdfMeshBakeShare share) {
+        if (!share.HasWaiters) { return default; }
         lock (m_gate) {
             var most = 0f;
-
-            foreach (var waiter in share.Waiters) { most = MathF.Max(x: most, y: waiter.Priority); }
-            return most;
+            var minimum = false;
+            foreach (var waiter in share.Waiters) {
+                most = MathF.Max(most, waiter.Priority);
+                minimum |= waiter.NeedsCoverage;
+            }
+            return (most, minimum);
         }
     }
     // Removes a share from the registry while it is the one listed for its geometry, under the gate.

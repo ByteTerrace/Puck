@@ -24,6 +24,7 @@ public sealed partial class WorldWaitReadyLawTests {
         public long Frames { get; set; }
         public bool IsSettled { get; set; }
         public bool IsResident { get; set; }
+        public IReadOnlyList<string> UnloadedWorlds() => ["unused"];
         public bool IsResidentSince(long mark) => (IsSettledSince(mark) && IsResident);
         public string? PendingResidencyReasonSince(long mark) => (IsResidentSince(mark) ? null : "geometry upload pending");
         public bool IsSettledSince(long mark) => (IsSettled && (Frames > mark));
@@ -183,6 +184,22 @@ public sealed partial class WorldWaitReadyLawTests {
             expected: [(true, "[world.wait: refused (this host composes no renderer, so no mesh bake will ever settle)]")]
         );
     }
+    [Fact]
+    public void AResidencyWaitHoldsPastBakeCompletionUntilAdmittedGeometryLands() {
+        using var row = HostRow.Build(definition: Fixtures.BuildDocument(), name: "boot");
+        var bakes = new FlagBakes { Frames = 5, IsSettled = true };
+        var (source, session, answered) = Console(row, null, bakes);
+        session.Enqueue("world.wait residency 600");
+        session.Enqueue("probe");
+        source.Collect();
+        bakes.Frames++;
+        source.Collect();
+        Assert.Single(answered);
+        bakes.IsResident = true;
+        source.Collect();
+        Assert.Equal(["world.wait residency 600", "probe"], answered.Select(static answer => answer.Line));
+    }
+
     [Fact]
     public void ACapturesWaitHoldsItsSessionUntilEveryCaptureHasLandedAndRefusesWithoutARenderer() {
         using var row = HostRow.Build(

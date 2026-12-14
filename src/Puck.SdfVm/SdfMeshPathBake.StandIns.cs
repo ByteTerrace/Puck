@@ -152,7 +152,7 @@ public sealed partial class SdfMeshPathBake {
     private static void RaiseFirst(Group group) {
         group.Priority = float.MaxValue;
         group.InView = true;
-        if (group.Waiter is { } waiter) { waiter.Priority = float.MaxValue; }
+        if (group.Waiter is { } waiter) { waiter.Priority = float.MaxValue; waiter.NeedsCoverage = true; }
     }
     // A template can hold a copy while it has a surface. A successor takes the copy when every group has settled
     // and its surfaces stand in the region.

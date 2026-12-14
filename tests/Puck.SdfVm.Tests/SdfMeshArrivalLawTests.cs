@@ -13,7 +13,26 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "SettleMeshIrradiance")]
     private static extern void SettleIrradiance(SdfWorldTables tables);
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "ServiceMemoryTrim")]
-    private static extern void ServiceTrim(SdfWorldTables tables);
+    private static extern bool ServiceTrim(SdfWorldTables tables);
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "PublishKeyedLights")]
+    private static extern void PublishLights(SdfWorldTables tables, IGpuBuffer lights);
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "get_BoundMeshIrradianceLights")]
+    private static extern IGpuBuffer? BoundLights(SdfWorldTables tables);
+
+    [Fact]
+    public void ACompletedMaskJobLeavesTheLiveBindingIntactUntilItsUpload() {
+        using var rig = new Rig(1);
+        var services = rig.Gpu.Services;
+        using var lights = new GpuRegion(GpuResidencyPolicy.InPlace, GpuHostVisibleMemory.Host, 64, 1,
+            services.BufferFactory, services.Bindings, services.Recorder, null, default);
+        var buffer = lights.Buffer(slot: 0);
+        rig.Engine.SubmitUpload();
+        PublishLights(rig.Engine, buffer);
+        Assert.Null(BoundLights(rig.Engine));
+        rig.Engine.SubmitUpload();
+        Assert.Same(buffer, BoundLights(rig.Engine));
+    }
 
     [Fact]
     public void ARetiredFeedbackTableTheViewsBindStaysHeldUntilTheUploadThatUnbindsItIsSubmitted() {

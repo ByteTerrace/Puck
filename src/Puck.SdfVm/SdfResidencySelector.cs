@@ -555,6 +555,17 @@ public sealed class SdfResidencySelector {
     /// once the quiet wait has passed: no residency's detail is settled meanwhile.</summary>
     internal bool FallPending => m_fallPending;
 }
+/// <summary>Readers waiting for a usable product before pixel-share refinement.</summary>
+[Flags]
+public enum SdfResidencyMinimum : byte {
+    None = 0,
+    Coverage = 1,
+    Arrival = 2,
+    Emitter = 4,
+    Picking = 8,
+    Lighting = 16,
+}
+
 /// <summary>
 /// One residency's part of its presentation's selector (<see cref="SdfResidencySelector.Register"/>): the reservation
 /// its mesh region grows under, and the budget and bias its bake holds its detail to.
@@ -593,6 +604,11 @@ public sealed class SdfResidencyGrant : IDisposable {
     public string Name { get; set; }
     /// <summary>Gets the selector the grant belongs to.</summary>
     public SdfResidencySelector Selector => m_selector;
+
+    /// <summary>Demand points from the latest admitted capture.</summary>
+    public SdfDisplayDemand Demand { get; internal set; } = SdfDisplayDemand.Empty;
+    /// <summary>Readers with outstanding minimum service on this grant.</summary>
+    public SdfResidencyMinimum Minimum { get; internal set; }
     /// <summary>Gets or sets whether the residency's region is mapped (<see cref="GpuRegion.Mapped"/>): it grows and
     /// shrinks in place, so its reservation covers its own chunks alone and the selector leaves no room for a replacement
     /// beside it. Set once the region exists, before its first growth.</summary>

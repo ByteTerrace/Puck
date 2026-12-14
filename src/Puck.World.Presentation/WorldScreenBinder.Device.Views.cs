@@ -75,12 +75,9 @@ public sealed partial class WorldScreenBinder {
     // residency that scene's seats and windows share; null while that residency is absent.
     private SdfWorldView? SharedSessionView(SessionFeed feed, string name) {
         if (feed.Home) {
-            return ((ViewHost is { } world)
-                ? new SdfWorldView(
-                    Residency: world,
-                    View: m_homeViewIndices.GetValueOrDefault(key: name)
-                )
-                : null);
+            return ViewHost is { } world && m_homeViewIndices.TryGetValue(name, out var filmed)
+                ? new SdfWorldView(Residency: world, View: filmed)
+                : null;
         }
 
         return (TryResolveWindowView(

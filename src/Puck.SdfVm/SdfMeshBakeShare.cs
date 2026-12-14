@@ -79,6 +79,7 @@ public sealed class SdfMeshBakeShare {
         public object Group { get; } = group;
 
         private float m_priority;
+        public volatile bool NeedsCoverage;
 
         public float Priority { get => Volatile.Read(location: ref m_priority); set => Volatile.Write(location: ref m_priority, value: value); }
     }

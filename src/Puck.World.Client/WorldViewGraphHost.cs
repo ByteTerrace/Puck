@@ -1607,23 +1607,10 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
     }
 
-    // The frame's search for the windows that render while a world's meshes arrive (ReserveArrivals), by topology id:
-    // the arriving worlds it has given a window, the windows it keeps (each such world's one window and every window on
-    // the way to it), each view it has reached with the consumer it was reached from (-1 for a seed), the views reached in
-    // the last pass and in this one, and a pass's edges.
-    private readonly HashSet<object> m_arrivingWorlds = new(comparer: ReferenceEqualityComparer.Instance);
-    private readonly MarkedIndexSet m_arrivalKept = new();
-    private readonly StampedIndexTable<int> m_arrivalReached = new();
-    private MarkedIndexSet m_arrivalFrontier = new();
-    private MarkedIndexSet m_arrivalNext = new();
     private readonly List<int> m_levelEdges = [];
 
-    // Whether a window its consumer does not render for its own sake (out of sight, too small or occluded) renders
-    // at the least share this frame so a world's meshes arrive (ReserveArrivals).
-    private bool RendersForArrival(int view) => m_arrivalKept.Contains(index: view);
-    // Whether such a window renders at the least share this frame: for an arrival, or to give back the storage of the
-    // extent it was last seen at (ReserveShrinks).
-    private bool RendersAtLeastShare(int view) => (m_arrivalKept.Contains(index: view) || m_shrinkKept.Contains(index: view));
+    // Only a parked target that still owns a large allocation requests a shrink.
+    private const double ParkedExtentShare = 1.0 / 16.0;
 
     /// <summary>The consecutive frames a session view renders nothing before the host shrinks the storage it holds to
     /// its least share.</summary>
@@ -1646,7 +1633,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // view's per-pixel storage is allocated at the extent its glass was last seen at, and a view no footprint asks for
     // renders nothing, so it would keep that extent for good: a window the player walked up to, or through, holds a
     // display's worth of storage from then on. A view no schedule rendered for ParkedShrinkFrames whose installed image
-    // holds ParkedShrinkPixels or more renders at its least share (WorldPortalVisibility.ArrivalShare) until its node
+    // holds ParkedShrinkPixels or more renders at its least share (ParkedExtentShare) until its node
     // installs that extent, which retires the larger graph as any resize does and leaves a small image for the light
     // its face emits and for the frame it is next seen in. The node's installed extent decides, never the schedule's,
     // which names the extent last asked for. A view on the way to a shrinking one renders with it, since a nested view
@@ -1663,8 +1650,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
 
         var nodes = runtime.Nodes;
-        var leastWidth = RenderGraphExtent.Pixels(display: m_displayWidth, fraction: WorldPortalVisibility.ArrivalShare);
-        var leastHeight = RenderGraphExtent.Pixels(display: m_displayHeight, fraction: WorldPortalVisibility.ArrivalShare);
+        var leastWidth = RenderGraphExtent.Pixels(display: m_displayWidth, fraction: ParkedExtentShare);
+        var leastHeight = RenderGraphExtent.Pixels(display: m_displayHeight, fraction: ParkedExtentShare);
 
         for (var position = 0; (position < m_portalIndices.Length); position++) {
             var (portal, index) = m_portalIndices[position];
@@ -1698,54 +1685,6 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             for (var kept = topology.IdOf(name: portal); ((kept >= 0) && m_shrinkKept.Add(index: kept)); kept = topology.ConsumingPortal[kept]) { }
         }
     }
-    // Chooses the windows that render at the least share this frame so the worlds behind them show an image of their own
-    // as they become resident (SdfWorldResidency.MeshesFirstArriving). Their bake and landing do not wait on it: the
-    // presentation stages every residency whose meshes are arriving whether or not a view renders it
-    // (SdfWorldPasses.StageMinimum). Each world whose meshes are still arriving keeps one rendered view until they are
-    // resident, and a window onto it renders only if its consumer does. The search walks outward from the views that
-    // render whatever the windows do (the main instance, the roots, and every producer the root reads this frame: the
-    // synthesized footprint, each placed view and each pane, which m_footprints holds before the screens are decided),
-    // through session windows only, a pass a level and each pass's edges in footprint order, the filming cameras after:
-    // the first window reached onto an arriving world its consumer does not render is that world's one window, and it and
-    // every window on the way back to a view that renders are kept. So a world behind a chain of hidden windows becomes
-    // resident, a window no rendered view leads to never takes a world's place, a world many windows show keeps one of
-    // them rendering, the nearest, and a resident world keeps none. A pass visits only the edges out of the views the last
-    // pass reached.
-    private void ReserveArrivals(FootprintTopology topology, in FootprintFrame frame) {
-        m_arrivingWorlds.Clear();
-        m_arrivalKept.Clear();
-        m_arrivalReached.Clear();
-        m_arrivalFrontier.Clear();
-        m_arrivalNext.Clear();
-        if (ViewScenes is not { } scenes) { return; }
-
-        AddRenderingSeeds(topology: topology, views: m_arrivalFrontier);
-        foreach (var seed in m_arrivalFrontier.Members) { m_arrivalReached.Set(index: seed, value: -1); }
-        while (m_arrivalFrontier.Count > 0) {
-            LevelEdges(frontier: m_arrivalFrontier, level: m_levelEdges, topology: topology);
-            foreach (var edge in m_levelEdges) {
-                ReachForArrival(edge: edge, frame: in frame, scenes: scenes, topology: topology);
-            }
-            (m_arrivalFrontier, m_arrivalNext) = (m_arrivalNext, m_arrivalFrontier);
-            m_arrivalNext.Clear();
-        }
-    }
-    // Reaches a session window from a consumer the search has reached, once: a window whose glass stands in another
-    // world than its consumer's is no way onward, and one onto an arriving world no window has yet is kept with the
-    // windows it was reached through.
-    private void ReachForArrival(int edge, FootprintTopology topology, IWorldViewScenes scenes, in FootprintFrame frame) {
-        var producer = topology.Producer[edge];
-
-        if (!topology.Portal[producer] || m_arrivalReached.TryGetValue(index: producer, value: out _)) { return; }
-        if (frame.PortalCoverage(coverage: out _, edge: edge, glass: out _) == PortalSight.Hidden) { return; }
-
-        var consumer = topology.Consumer[edge];
-
-        m_arrivalReached.Set(index: producer, value: consumer);
-        _ = m_arrivalNext.Add(index: producer);
-        if ((scenes.ArrivingWorld(consumer: topology.Names[consumer], view: topology.Names[producer]) is not { } world) || !m_arrivingWorlds.Add(item: world)) { return; }
-        for (var kept = producer; ((kept >= 0) && m_arrivalKept.Add(index: kept)); kept = (m_arrivalReached.TryGetValue(index: kept, value: out var from) ? from : -1)) { }
-    }
 
     private WorldPortalReach m_portalReach = new(senses: null);
 
@@ -1759,7 +1698,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
     // Adds the views that render whatever the windows do: the main instance, the roots, and every producer the root reads
     // this frame (the synthesized footprint, each placed view and each pane, which m_footprints holds before the screens
-    // are decided). Both walks over the windows start from these; a seed no edge names leads nowhere and is left out.
+    // are decided). The sight walk starts from these, and a seed no edge names leads nowhere and is left out.
     private void AddRenderingSeeds(FootprintTopology topology, MarkedIndexSet views) {
         AddSeed(name: WorldViewGraphs.MainInstance, topology: topology, views: views);
         foreach (var root in m_viewRoots) { AddSeed(name: root.Instance, topology: topology, views: views); }
@@ -1780,16 +1719,12 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // not, or whose sight is not known yet, or whose glass leads out of its sight (WorldPortalReach). A world nothing
     // displays and no rendering view wants gives its residency's tables back, and a wanted one that gave them back builds
     // them again before it shows (SdfWorldResidency.Want). This is the one door by which the presentation keeps a world
-    // resident; a render observes its residency but never wants it, so a window kept rendering only for an arrival keeps
-    // nothing wanted. Runs inside the host's capture, after the frame's routes are dressed, so a seat's world is the one
+    // resident. This runs after the routes are dressed, so a seat wants the world
     // it is presented in this frame.
     //
     // Invariant: only a consumer whose image this frame renders judges the glasses in its world. The walk starts from the
-    // views that render whatever the windows do (ReserveArrivals' seeds) and the windows ReserveArrivals keeps rendering
-    // for an arrival, and passes on only through a window whose consumer sees it or whose sight is unknown (WantIfSighted's
-    // answer), never through one out of sight, held small or merely leading: that window's camera stands where its viewer
-    // would look through it, and judging its glasses from there would keep every world behind every painting in a world
-    // wanted wherever the viewer stands. Runs after ReserveArrivals.
+    // displayed roots. Only a visible window or a glass with unknown visibility can carry
+    // sight on to another world. A leading glass can request preparation without rendering.
     private void WantSightedWorlds(FootprintTopology topology, in FootprintFrame frame) {
         if (ViewScenes is not { } scenes) { return; }
 
@@ -1801,7 +1736,6 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
             scenes.Want(consumer: name, metres: float.NaN, view: name, why: "displayed");
         }
-        foreach (var kept in m_arrivalKept.Members) { _ = m_sightRendering.Add(index: kept); }
         foreach (var rendering in m_sightRendering.Members) { _ = m_sightFrontier.Add(index: rendering); }
         while (m_sightFrontier.Count > 0) {
             LevelEdges(frontier: m_sightFrontier, level: m_levelEdges, topology: topology);
@@ -1869,7 +1803,6 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         var topology = Topology;
         var frame = new FootprintFrame(host: this);
 
-        ReserveArrivals(frame: in frame, topology: topology);
         // Preserve the seats, panes and explicit roots before provisional screen edges are added.
         m_sightRendering.Clear();
         AddRenderingSeeds(topology: topology, views: m_sightRendering);
@@ -1917,13 +1850,10 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                     m_screenEdges.Add(item: edge);
 
                     break;
-                // A window out of its consumer's sight, or too small in it, renders at the least share while a world's
-                // meshes arrive through it (RendersForArrival): its world, or one behind it, then becomes resident
-                // before the glass comes into view. It renders there too while its storage shrinks (ReserveShrinks).
-                case PortalSight.Unseen or PortalSight.Small when RendersAtLeastShare(view: producer):
+                case PortalSight.Unseen or PortalSight.Small when m_shrinkKept.Contains(index: producer):
                     m_footprints.Add(item: (footprint with {
-                        Height = WorldPortalVisibility.ArrivalShare,
-                        Width = WorldPortalVisibility.ArrivalShare,
+                        Height = ParkedExtentShare,
+                        Width = ParkedExtentShare,
                     }));
                     m_screenEdges.Add(item: edge);
 
@@ -1956,7 +1886,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             }
         }
     }
-    // Decides the footprints from firstScreen on (a session's glass held, rendered at the arrival share or rated; a
+    // Decides the footprints from firstScreen on (a session's glass held, shrunk or rated; a
     // source's screens rated), each only after the footprint that shows its consumer: a consumer whose own glass is held
     // as too small renders nothing, so the footprints it would show are neither rated, counted nor listed by
     // world.rates. The display shares were measured before this pruning: a consumer they reach that no kept footprint
@@ -2050,9 +1980,9 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             : (Width: double.PositiveInfinity, Height: double.PositiveInfinity));
 
         switch (PortalSightOf(coverage: out var coverage, edge: edge, frame: in frame, glass: out var glass, pixels: pixels)) {
-            case PortalSight.Small or PortalSight.Hidden when RendersAtLeastShare(view: producer):
+            case PortalSight.Small or PortalSight.Hidden when m_shrinkKept.Contains(index: producer):
                 _ = m_maintenanceRequests.Add(index: producer);
-                footprint = footprint with { Width = WorldPortalVisibility.ArrivalShare, Height = WorldPortalVisibility.ArrivalShare };
+                footprint = footprint with { Width = ParkedExtentShare, Height = ParkedExtentShare };
 
                 return true;
             case PortalSight.Small:
@@ -2101,11 +2031,6 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                     case PortalSight.Seen:
                         _ = m_displayRequests.Add(index: topology.Producer[edge]);
                         (width, height) = coverage;
-
-                        break;
-                    case PortalSight.Unseen or PortalSight.Small or PortalSight.Hidden when RendersForArrival(view: topology.Producer[edge]):
-                        _ = m_maintenanceRequests.Add(index: topology.Producer[edge]);
-                        (width, height) = (WorldPortalVisibility.ArrivalShare, WorldPortalVisibility.ArrivalShare);
 
                         break;
                     case PortalSight.Unseen:

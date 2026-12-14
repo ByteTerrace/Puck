@@ -56,12 +56,13 @@ public sealed partial class SdfWorldTables {
     /// <summary>Polls retired device objects on the frame thread, including for hidden residencies, and serves what the
     /// presentation's mesh region owes outside a plan (<see cref="SdfMeshRegionStore.Service"/>), then brings the sets to
     /// a region buffer another residency replaced, so a residency nothing prepares lets the old one go.</summary>
-    internal void ServiceMemoryTrim() {
+    internal bool ServiceMemoryTrim() {
         ServiceRetirements();
         m_shadows?.Upkeep();
-        m_meshStore.Service();
+        var trimmed = m_meshStore.Service();
         m_meshStore.ProbeScenesIfCreated?.Service();
         BindMeshStore();
+        return trimmed;
     }
 
     /// <summary>Gets whether the latest staged draws name a mesh whose words the store still owes: the mesh lands through

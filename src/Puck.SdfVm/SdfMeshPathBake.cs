@@ -1480,11 +1480,13 @@ public sealed partial class SdfMeshPathBake {
     // The groups that owed the frame as of the latest Prioritize.
     private int m_owedGroups;
 
-    // A visible refinement owes the frame the selected tier, even one rung from the mesh on screen. A follower
-    // lends its priority to its leader. A joined group offers no lattice here.
+    // A consumer needs coverage before a reader with a usable surface needs
+    // another refinement. A shared producer inherits its readers' minimum.
+    private static bool NeedsCoverage(Group group) => group.Shown is null ||
+        group.Priority == float.MaxValue || group.SharedMinimum;
     private static bool OwesFrame(Group group) => !group.Done && !group.Retired && !group.Fill &&
-        group.Leader is null && group.Joined is null && (group.InView || group.Share is { HasWaiters: true }) &&
-        (!group.DrawsOwn || group.FirstDetail || (group.Replaces is { } drawn && group.Tier < drawn.Tier));
+        group.Leader is null && group.Joined is null && (group.InView || group.SharedMinimum) &&
+        (NeedsCoverage(group) || group.FirstDetail);
 
     // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
     // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
@@ -1792,16 +1794,17 @@ public sealed partial class SdfMeshPathBake {
             if (Offers(group: group, owedOnly: owedOnly) && (!owedOnly || owed)) { heap.Enqueue(element: group, priority: (TakeOrder.ClassOf(group: group, owed: owed, seen: (group.InView && !dormant)), RankOf(group: group), group.Index)); }
         }
     }
-    // A take's order: by class, then by rank (ByRank). A class puts every group in view ahead of every group out of it, as
-    // RankOf does; within each, the groups owed to the frame ahead of the rest; and within those, the admitted ahead of
-    // the rest. So an admitted group's lattice, which finishes work the account admitted, goes first in its view class,
-    // but never ahead of a lattice the frame owes.
+    // Coverage, including work for another residency, leads every refinement.
+    // Within each class complete a lattice already holding workspace first.
     private readonly struct TakeOrder : IComparer<(int Class, float Priority, int Index)> {
+        private const int Covered = 8;
         private const int OutOfView = 4;
         private const int NotOwed = 2;
         private const int NotAdmitted = 1;
 
-        public static int ClassOf(Group group, bool owed, bool seen) => ((seen ? 0 : OutOfView) + (owed ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted));
+        public static int ClassOf(Group group, bool owed, bool seen) =>
+            (owed && NeedsCoverage(group) ? 0 : Covered) + (seen ? 0 : OutOfView) +
+            (owed ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted);
         // Whether a group of the class is in view or owed to the frame.
         public static bool Urgent((int Class, float Priority, int Index) rank) => ((rank.Class & (OutOfView | NotOwed)) != (OutOfView | NotOwed));
         public int Compare((int Class, float Priority, int Index) x, (int Class, float Priority, int Index) y) =>
@@ -5447,6 +5450,7 @@ public sealed partial class SdfMeshPathBake {
 
         public SdfMeshBakeShare? Share { get => Volatile.Read(location: ref m_share); set => Volatile.Write(location: ref m_share, value: value); }
         public SdfMeshBakeShare? Joined { get; set; }
+        public bool SharedMinimum { get; set; }
         public SdfMeshBakeShare.Waiter? Waiter { get; set; }
         // The samples the group's lattices dispatched, which a waiter on its share saves.
         public long TakenSamples { get; set; }

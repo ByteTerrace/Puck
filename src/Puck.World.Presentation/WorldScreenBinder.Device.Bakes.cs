@@ -56,6 +56,9 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         static string Reasons(SdfMeshPathBake bake) => ((bake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "no part holds now");
     }
     /// <inheritdoc/>
+    public IReadOnlyList<string> UnloadedWorlds() => m_renderProbe?.Views?.UnloadedWorlds() ?? [];
+
+    /// <inheritdoc/>
     public bool IsResidentSince(long mark) => (IsSettledSince(mark: mark) && (PendingMeshResidency is null));
     /// <inheritdoc/>
     public string? PendingResidencyReasonSince(long mark) => (PendingReasonSince(mark: mark) ?? PendingMeshResidency);

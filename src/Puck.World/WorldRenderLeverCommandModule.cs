@@ -861,6 +861,9 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     : residency.DescribeResidency(radius: radius, composition: (ReferenceEquals(objA: residency, objB: node) ? renderProbe.Composition : null)));
                 var reports = (renderProbe.Views?.DescribeResidencies(describe: Describe) ?? [.. Describe(residency: node)]);
                 var text = string.Join(separator: Environment.NewLine, values: reports);
+                if (!groups && renderProbe.Views?.UnloadedWorlds() is { Count: > 0 } unloaded) {
+                    text += $"{Environment.NewLine}unloaded=[{string.Join(", ", unloaded)}]";
+                }
 
                 if (file is null) {
                     return new CommandResult(Output: $"[world.residency: {text}]");

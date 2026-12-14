@@ -69,17 +69,11 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `SdfResidencySelector`, `SdfMeshRegionArena`, `SdfMeshRegionStore`, `SdfWorldTables`, `SdfWorldPasses`, `SdfWorldResidency`.
 - **After:** none.
 
-### 18. Step 4a: Demand-driven staging, consumer minimums, and removal of hidden arrival renders
-- **Delivers:** Any residency that owes work (arriving meshes, pending binding revision, or pending program/table upload) stages under the shared background budget without rendering a hidden view; consumer minimums (predicted arrival, out-of-view emitting screen, picking, lighting trace) are served ahead of pixel-share quality; `WorldViewGraphHost.ReserveArrivals` and `WorldPortalVisibility.ArrivalShare` are deleted; `WorldScreenBinder.FilmHomeViews` skips unread boot-world sessions; `world.wait residency` waits on every held residency's admitted demand and lists unloaded worlds apart; and upkeep counts quiet polls separately from trims and deferred cold shader reloads.
-- **Done when:** Laws and a `worlds/gallery/gallery.puck` painting-wing run on the RTX 4070 report `owed=0`, `unbound=0`, `late-stagings=0`, 0 hidden arrival renders scheduled across out-of-sight portals, chained portals, and rate-held views, 0 added captures or filmed views from extra unread residencies or sessions, and `world.wait residency` returning cleanly once bakes finish.
-- **Touches:** `SdfWorldResidency`, `SdfWorldPasses`, `WorldViewGraphHost`, `WorldPortalVisibility`, `WorldScreenBinder`, `RenderGraphRuntime`, `SdfResidencySelector`.
-- **After:** none.
-
 ### 19. Step 4b: Same-frame capture closure, read-only portal occlusion, catch-up, and disclosure enforcement
 - **Delivers:** `RenderGraphRuntimeNode.ProduceFrame` and `WorldViewGraphHost.RootFilmedViews` seal after root camera placement and close same-frame producer discovery (`WorldScreenBinder.FitNestedCameraSkies`) to fixed point; `SdfWorldPasses.PortalOccluded` reads completed occlusion evidence without preparing residencies mid-capture; skipped residencies catch up by input kind (time seek, distance-accumulated `WorldGaitDrivers`, exposure reset on return); camera-sample and occlusion history key by view identity and binding generation; and disclosure is enforced on every bind and async GPU job install.
 - **Done when:** Laws verify first-turn filming-camera discovery, sky-screen discovery during pending graph replacement, distance-exact out-and-back gait catch-up, generation-guarded exposure and occlusion readbacks across slot reuse, and 0 forbidden frames or lighting installed after disclosure narrowing or revocation.
 - **Touches:** `RenderGraphRuntime`, `RenderGraphRuntimeNode`, `WorldViewGraphHost`, `WorldScreenBinder`, `SdfWorldPasses`, `WorldSessionFrameSource`, `WorldGaitDrivers`, `SdfViewExposures`, `WorldDisclosureImages`.
-- **After:** 18.
+- **After:** none.
 
 ### 20. Step 4c: Fitted window slivers, nested-view quality transitions, and standing still feeds
 - **Delivers:** `WorldWindowFrustumFit.TryFitWindow` clips each window's image to its visible screen sliver snapped to a glass-fixed grid and publishes crop, projection, and opening mapping together for sharing, picking, and near-plane crossing; `WorldNestedViewQuality` thresholds align to extent steps with smooth probe transitions and memory-refusal fallback keeping the standing graph; and named still feeds stand with zero redundant renders once settled.
@@ -109,7 +103,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** `SdfMeshIrradiance` reads demand points directly from `SdfResidencySelector`, sizes and allocates volume levels on demand ahead of first sight, moves probe placement (`SdfMeshIrradianceScene.TryNearestSurface`), depth classification (`SdfMeshProbeDepth`), and diagnostics onto the GPU trace, compacts sparse probe-cache block survivors, accounts `SdfMeshTraceBottoms` and `SdfMeshIrradianceScene.EstimateGpuWords` once under `SdfLightingHold` and `SdfMeshProbeScenes`, counts faulted exports in `SdfMeshProbeScenes`, and integrates lighting-floor debt and trace-scene rebuilds into `world.wait residency`.
 - **Done when:** GPU placement matches CPU placement probe-for-probe within 1 cm *(proposed)*; after a `worlds/gallery/gallery.puck` tour on the RTX 4070, `probe-cache-blocks` payload overhead is <= 1.25x *(proposed)* live probe bytes; retiering judge-admitted floors triggers 0 trace-scene rebuilds; and windowed wall-removal and draw-move stills match full retrace within capture noise (adding probe-spacing trace tier B only if `SdfMeshTraceJudge` declines > 10% of static floors).
 - **Touches:** `SdfMeshIrradiance`, `SdfMeshIrradianceScene`, `SdfMeshProbeDepth`, `SdfMeshProbeGpuWork`, `SdfMeshProbeScenes`, `SdfMeshTraceBottoms`, `SdfLightingHold`, `SdfMeshTraceJudge`.
-- **After:** 18.
+- **After:** none.
 
 ### 25. Step 9b: Lighting overlay, single-content residency sharing, and RTX 2060 device-bar fit
 - **Delivers:** Residencies with equal static scene keys and lighting inputs share one irradiance table (`trace-hits-device-bytes=0` on followers); duplicate content instances (including `sky$moon` and `routed$6~global4~moon`) share one residency via table overlays; resolve (`SdfWorldPackage.HistoryWindowWords` / `SDF_TEMPORAL_PERIOD`) compiles per temporal period for a shorter RTX 2060 window; and fixed shadow layers, screen-size targets, and `SdfLightingHold`'s coarsest rung fit within device bars.
@@ -127,7 +121,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Predicted portal arrival (prototyped on paintings with unstored destination and marker, carrying matching lighting without advancing simulation), velocity-led lookahead demand with wake lead for parked worlds and turn-away cancellation, authored residency areas (occupied floors first, unoccupied evicting first), and distance-bounded residency on `worlds/concept/ambertide/ambertide.puck` bounding parked-reserve mesh tiers at strategy-camera distance.
 - **Done when:** On the controlled paintings walk on the RTX 4070, crossing slowest frame <= 16.67 ms and <= approach slowest frame, the destination marker is complete on the crossing frame, and unused predicted bytes free within 10 s of turning away; and Ambertide's running match mesh region drops from ~940 MB to <= 450 MB *(proposed)* on the Steam Machine.
 - **Touches:** `WorldPortalReach`, `SdfMeshDemand`, `SdfResidencySelector`, `SdfWorldResidency`, `worlds/concept/ambertide/ambertide.puck`.
-- **After:** 18, 24, 27.
+- **After:** 24, 27.
 
 ### 29. Step 10b: Terrain source-tile seam verification, routed moon residency, and full seam-walk acceptance
 - **Delivers:** Terrain source tiles (`WorldPlacementStamper.SourceTilesOf`) reach authored 1.56 m relief spacing cleanly across the valley/north-west wall with verified mixed-tier seams; routed moon residency (`worlds/moon/moon.puck`) runs on the unified area/tier pipeline; and the benchmark crossing route drives free-flight and mixed-sound recording across all three crossings.
@@ -139,7 +133,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** A parked text-bearing routed world adopts two successive kernel reloads on wake, rebinds its glyph atlas, and draws current geometry and kernel generations.
 - **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan), parking a text-bearing routed world (`world.residency`), applying two kernel reloads, reopening, checking `world.shaders.status`, and waiting on `world.wait residency` captures the same text with current generations and 0 glyph faults.
 - **Touches:** `SdfWorldResidency`, `SdfWorldTables`, `WorldTextCatalog`, `WorldScreenBinder`.
-- **After:** 18.
+- **After:** none.
 
 ### 35. Forced memory-refusal transition, exchange-pack retention, and lighting resumption
 - **Delivers:** Hardware verification confirms an actual memory refusal under lowered device budget keeps prior surfaces drawable up to queued exchange, settles refusals to a coarser tier or terminal outcome with account retirement, and resumes lighting.
@@ -166,3 +160,9 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB *(proposed)* per frame.
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
 - **After:** 30, 32.
+
+## Open findings
+
+### Meadow navigation stops before the gallery approach
+
+In [residency-pressure.puck](../../worlds/debug/residency-pressure.puck), omit `direct: true` from the first `go` in `gallery-approach` and run `route.play gallery-approach - quiet`. The route planner reports no path over open ground from the grounded walker at (-59.93, 0.02, 36.00) to (-41.925, 0, 36). The chapter ends after the pose and camera steps. Direct steering reaches the gallery interior, so the fixture uses it to exercise rendering. The navigation issue remains open until the planned route reaches the same destination without direct steering.

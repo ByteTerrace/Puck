@@ -75,15 +75,6 @@ public interface IWorldViewScenes {
         world = null;
         return PortalGlass(consumer: consumer, glass: out glass, producer: producer);
     }
-    /// <summary>Returns the world a session view renders when that world's meshes are still making their arrival
-    /// (<see cref="SdfVm.SdfWorldResidency.MeshesFirstArriving"/>) and the view's consumer renders another, whose window then
-    /// renders an image of the arriving world; a consumer that renders the same world shows it already.</summary>
-    /// <param name="view">The session view's instance name.</param>
-    /// <param name="consumer">The instance whose image shows the view.</param>
-    /// <returns>The world's residency, as an identity to compare by reference; <see langword="null"/> when the
-    /// view's world has no mesh still arriving, is the world its consumer renders, or is one the sight let go of
-    /// (<see cref="SdfVm.SdfWorldResidency.SightLetGo"/>).</returns>
-    object? ArrivingWorld(string view, string consumer);
     /// <summary>Records that the world a view renders is wanted this frame: the frame displays the view (a seat, an
     /// operator or named camera, a pane or a root, or a camera's view a displayed consumer reads), whether its render runs
     /// or stands on its last image; or, for a session view, a consumer sees its glass, or the glass stands near enough out

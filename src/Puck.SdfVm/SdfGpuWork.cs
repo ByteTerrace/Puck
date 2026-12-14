@@ -882,7 +882,7 @@ public sealed class SdfGpuWork : IDisposable {
     // long until the budget next holds credit when that is what held a free slot's job, so the wait comes back then.
     // A failure is kept for the next pump rather than thrown into the host's wait.
     private TimeSpan? Service(TimeSpan remaining) {
-        if (m_disposed || m_faulted || (m_tables is not { } tables) || (m_clients.Count == 0)) { return null; }
+        if (m_disposed || m_faulted || (m_tables is not { BindsBackgroundWork: true } tables) || (m_clients.Count == 0)) { return null; }
         // The thread's one wake serves every service on it; only one whose own cause moved steps.
         if (!m_driven && Quiescent(tables: tables)) { return UntilDue(); }
         try {
@@ -1338,8 +1338,9 @@ public sealed class SdfGpuWork : IDisposable {
                     m_budgetHolds++;
                     return Stop.Host;
                 }
-                // The services divide the budget by what the player sees of their residencies, owed work included.
-                if (!m_budget.Takes(turn: m_turn)) {
+                // A consumer waiting on the first usable product gets a turn
+                // even if the previous frame assigned this world no pixels.
+                if (!m_budget.TakesMinimum(m_turn)) {
                     m_turnHolds++;
                     return Stop.Turn;
                 }
@@ -1372,6 +1373,11 @@ public sealed class SdfGpuWork : IDisposable {
                         m_deadlineHolds++;
                         return Stop.Deadline;
                     }
+                    m_budget.YieldMinimum(m_turn);
+                }
+                if (!m_budget.Takes(m_turn)) {
+                    m_turnHolds++;
+                    return Stop.Turn;
                 }
             }
             if (budgeted && !m_budget.Holds) {

@@ -34,10 +34,6 @@ public static class WorldPortalVisibility {
             margin: Margin
         );
     }
-    /// <summary>The fraction of its consumer's image, on each axis, a window out of sight renders at while its world
-    /// still bakes or lands its meshes: the least that keeps it rendering, since a world's meshes arrive only in frames
-    /// that render one of its views.</summary>
-    public const double ArrivalShare = 0.0625;
     /// <summary>Returns a glass's reach, in metres: the half-extents of its slab along its three axes together, which a
     /// lead adds to the authored distance (<see cref="WorldViewDefaults.PortalLead"/>), so a large glass warms as early
     /// from its edge as a small one does from its middle.</summary>

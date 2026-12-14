@@ -15,7 +15,7 @@ namespace Puck.SdfVm;
 // bound one is held until the World sets stop naming it, which happens only at a preparation (SettleMeshIrradiance,
 // since a set is rewritten only in a frame's pack or upload), and the upload carrying that unbinding has reached the
 // queue, after which the retirement's checkpoint follows every view that bound it. That upload is owed whether or not a
-// view renders the residency (RetirementOwesUpload, staged by SdfWorldPasses.StageOwedRetirements), so a still view
+// view renders the residency (RetirementOwesUpload, staged by SdfWorldPasses.StageOwedUploads), so a still view
 // through a portal or a sky never holds the retired table, or the service waiting on it, without bound.
 //
 // A view reads the feedback as the device's latest publish step left it: a generation the volume had already accepted
@@ -79,28 +79,37 @@ public sealed partial class SdfWorldTables {
     // service's mask buffer, bound once a commit that keyed it completed.
     private IGpuBuffer? m_meshIrradianceLights;
 
-    // Called on the recording thread by the probe service once a job that keyed `lights` completed: binds it, and retires
-    // the masks bound before until the upload carrying the new binding has reached the queue, so every view that bound
-    // them was submitted first. Until that upload no background job is taken (BindsBackgroundWork), and the service
-    // writes every commit into the masks bound before as well (sdfProbeTrailingLightsRW), so a view whose set was
-    // written before this call reads masks that match the records it reads.
-    internal void BindMeshIrradianceLights(IGpuBuffer lights) {
-        if (ReferenceEquals(objA: m_meshIrradianceLights, objB: lights)) { return; }
+    internal IGpuBuffer? BoundMeshIrradianceLights => m_meshIrradianceLights;
+    private IGpuBuffer? m_keyedLights;
 
+    // A completion can run in the middle of the service's refill. Keep the
+    // current World set usable until the upload that actually replaces it.
+    internal void PublishKeyedLights(IGpuBuffer lights) {
+        if (!ReferenceEquals(lights, m_meshIrradianceLights)) { m_keyedLights = lights; }
+    }
+
+    private void BindMeshIrradianceLights() {
+        if (m_keyedLights is not { } lights) { return; }
+        m_keyedLights = null;
         var replaced = m_meshIrradianceLights;
 
         m_meshIrradianceLights = lights;
         m_bindingRevision++;
         if (replaced is null) { return; }
 
-        var revision = m_bindingRevision;
+        RetireBoundLights(replaced, m_bindingRevision);
+    }
 
+    private void RetireBoundLights(IGpuBuffer replaced, long revision) {
         OweUploadThrough(revision: revision);
         m_retired.Hold(item: replaced, pendingUse: () => (m_uploadedBindingRevision < revision));
     }
     // Called on the recording thread by the probe service: retires a mask buffer no World set binds, behind the jobs
     // submitted before it.
-    internal void RetireMeshIrradianceLights(IGpuBuffer replaced) => m_retired.Hold(item: replaced);
+    internal void RetireMeshIrradianceLights(IGpuBuffer replaced) {
+        if (ReferenceEquals(m_keyedLights, replaced)) { m_keyedLights = null; }
+        m_retired.Hold(item: replaced);
+    }
 
     // A bound table its probe service retired: held until the upload that carries its unbinding (Revision, set by
     // SettleMeshIrradiance) has reached the queue.

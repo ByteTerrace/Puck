@@ -215,6 +215,20 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
     public ReadOnlySpan<ShaderPipelineRenderNode?> Nodes => m_nodes;
     /// <summary>Gets the latest frame's schedule, or <see langword="null"/> before the first frame.</summary>
     public RenderGraphSchedule? Latest => m_latest;
+
+    /// <summary>Returns whether the latest frame had a reader for this instance,
+    /// including readers that reused a rate-held image.</summary>
+    /// <param name="name">The producer instance.</param>
+    /// <returns>False for an unobserved producer or a replaced schedule.</returns>
+    public bool HasReader(string name) {
+        if (m_latest is not { } schedule) { return false; }
+        var index = m_set.IndexOf(name);
+        if ((uint)index >= (uint)schedule.Instances.Count) { return false; }
+        var row = schedule.Instances[index];
+        return row.Instance == name && row.Status is RenderGraphInstanceStatus.Rendered or
+            RenderGraphInstanceStatus.Waiting or RenderGraphInstanceStatus.Deferred;
+    }
+
     /// <inheritdoc/>
     /// <remarks>The runtime holds one capture at a time, whichever instance it reads: a path armed here, a settled one
     /// forwarded to an instance's node or external producer and not yet served, or a presented one still taking

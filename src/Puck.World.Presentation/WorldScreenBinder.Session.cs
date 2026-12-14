@@ -513,6 +513,7 @@ public sealed partial class WorldScreenBinder {
         public Func<WorldWindowFit?>? WindowFit { get; set; }
         // Whether the views are configured for the feed (RegisterSessionView).
         public bool Registered { get; set; }
+        public long ReadAt { get; set; } = long.MinValue;
         // The emitter and frame source a residency of the feed's own renders, built the first time it needs one
         // (OwnSourceOf), and the destination's envelope they size.
         public WorldSessionSceneEmitter? Emitter { get; set; }

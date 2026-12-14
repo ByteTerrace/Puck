@@ -841,15 +841,17 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     /// releases what the device has finished reading, answers an account trim, and fits the mapped region again while a
     /// chunk the device refused waits. None of that is due on any one frame, so a frame that finds the store held by a
     /// plan or a landing on another thread leaves it to the next frame rather than waiting.</summary>
-    internal void Service() {
+    internal bool Service() {
+        var trimmed = false;
         // The published meshes whose planes no reader has held for a while let them go (SdfMesh.Restore.cs).
         SdfMesh.ReleaseIdle();
-        if (!m_gate.TryEnter()) { return; }
+        if (!m_gate.TryEnter()) { return false; }
         try {
-            if (m_disposed) { return; }
+            if (m_disposed) { return false; }
             if (m_retired.Count > 0) { m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static replaced => replaced.Dispose()); }
             if (Interlocked.Exchange(location1: ref m_trimRequested, value: 0) != 0) {
                 try {
+                    trimmed = true;
                     SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Trims);
                     // A trim lets no published mesh's planes go before their idle window (SdfMesh.IdleSeconds): the reads
                     // that follow a landing (the irradiance scene's build, the trace judge, a coarser product's bake)
@@ -865,6 +867,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             }
             ReapExchanges();
             if (m_backingRefused) { Cover(); }
+            return trimmed;
         } finally {
             m_gate.Exit();
         }

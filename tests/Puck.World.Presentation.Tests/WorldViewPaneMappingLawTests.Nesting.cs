@@ -41,7 +41,6 @@ public sealed partial class WorldViewPaneMappingLawTests {
     }
 
     private sealed class NestedGlassScenes : IWorldViewScenes {
-        public object? ArrivingWorld(string view, string consumer) => null;
         public bool TryCamera(string view, out CameraSnapshot camera) {
             camera = Camera(x: 100f);
             return true;
@@ -126,19 +125,13 @@ public sealed partial class WorldViewPaneMappingLawTests {
                 : screens.Mappings)
         );
     }
-    // THE LAW: a session whose glass its consumer does not see renders nothing that frame, unless its world's meshes
-    // are still arriving. The boot world's session is read by the world's view through the screen's glass; a scene
-    // placing that glass behind the view's camera keeps the session out of the schedule, while one placing it before the
-    // camera schedules it. A glass behind the camera whose world's meshes still arrive keeps its session rendering at
-    // the arrival share, since its world's meshes arrive only in frames that render one of its views; a session in a
-    // world no view shows renders nothing either way.
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
+    // An unseen session schedules neither its own render nor another through it.
+    [InlineData(true)]
+    [InlineData(false)]
     [Theory]
-    public void APortalFaceNoConsumerSeesSchedulesNothingUnlessItsWorldArrives(bool facing, bool arriving) {
+    public void OnlyAGlassItsConsumerSeesSchedulesAView(bool facing) {
         _ = ShowTwoWorlds();
-        m_host.ViewScenes = new GlassScenes(Arriving: arriving, Glass: (facing
+        m_host.ViewScenes = new GlassScenes(Glass: (facing
             ? FacingScreen(index: 0, source: new WorldScreenSource.Session(Destination: "beyond"))
             : (FacingScreen(index: 0, source: new WorldScreenSource.Session(Destination: "beyond")) with {
                 Origin = new DocumentVector3(value: new System.Numerics.Vector3(x: 0f, y: 1f, z: 9f)),
@@ -149,16 +142,11 @@ public sealed partial class WorldViewPaneMappingLawTests {
 
         Assert.Equal(
             actual: (RendersOf(instance: BootSession) != 0),
-            expected: (facing || arriving)
+            expected: facing
         );
-        Assert.Equal(
-            actual: m_host.Footprints.Any(predicate: static footprint => (
-                (footprint.Producer == BootSession) &&
-                (footprint.Width == WorldPortalVisibility.ArrivalShare) &&
-                (footprint.Height == WorldPortalVisibility.ArrivalShare)
-            )),
-            expected: (!facing && arriving)
-        );
+        // A registration can leave a dormant edge in the topology. The
+        // schedule must not read that edge to stage a hidden world.
+        Assert.Equal(facing, m_instances.Latest!.Reads.Any(static read => read.Producer == BootSession));
         Assert.Equal(
             actual: RendersOf(instance: RoutedSession),
             expected: 0
@@ -192,12 +180,8 @@ public sealed partial class WorldViewPaneMappingLawTests {
 
             return WorldPortalGlass.None;
         }
-        public object? ArrivingWorld(string view, string consumer) => null;
     }
-    // A scene whose boot session stands on a given glass in the boot world, and whose routed session stands in a world
-    // no view shows; every session's world's meshes are arriving, or none are.
-    private sealed record GlassScenes(WorldScreen Glass, bool Arriving) : IWorldViewScenes {
-        object? IWorldViewScenes.ArrivingWorld(string view, string consumer) => (Arriving ? view : null);
+    private sealed record GlassScenes(WorldScreen Glass) : IWorldViewScenes {
         public bool TryCamera(string view, out CameraSnapshot camera) {
             camera = default;
 
