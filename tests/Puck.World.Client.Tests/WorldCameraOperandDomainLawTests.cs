@@ -87,6 +87,26 @@ public sealed class WorldCameraOperandDomainLawTests {
         Assert.Equal(full, first);
     }
 
+    [Fact]
+    public void APortalCameraTracksBoundOperandsWithoutConsumingPendingRows() {
+        var bound = PathDocument(new BindableScalar(binding: $"state.{WorldValueDomainLawTests.Row}"), closed: true);
+        var initial = ValueDomainFixtures.WithRow(definition: bound, value: 0.15d);
+        var updated = ValueDomainFixtures.WithRow(definition: bound, value: 0.65d);
+        var session = new WorldSessionMirror(placeholder: initial);
+
+        session.DeliverDefinition(definition: initial, version: default, stream: default);
+
+        var domains = new WorldValueDomainGuard();
+        var atStart = WorldSessionSceneEmitter.ResolveCamera(session, "probe", 320, 240, domains);
+
+        session.DeliverDefinition(definition: updated, version: new Puck.World.Protocol.WorldDocumentVersion(Revision: 1L, Serial: 1L), stream: default);
+
+        var afterUpdate = WorldSessionSceneEmitter.ResolveCamera(session, "probe", 320, 240, domains);
+
+        Assert.NotEqual(atStart.Position, afterUpdate.Position);
+        Assert.Equal(afterUpdate, WorldSessionSceneEmitter.ResolveCamera(session, "probe", 320, 240, new WorldValueDomainGuard()));
+    }
+
     private static (Vector3 Eye, Vector3 Target, float FovRadians) Present(WorldDefinition definition) {
         var mirror = ClientFixtures.StateMirror(
             definition: definition,

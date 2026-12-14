@@ -70,6 +70,7 @@ public sealed partial record WorldPrototype(
     // hold.
     private CreationRig? m_rig;
     private string? m_canonicalHash;
+    private bool? m_unshadedValid;
 
     /// <summary>Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary
     /// canonicalizes), the author's own bytes when the world loaded it. Consumers read <see cref="EngineDocument"/>
@@ -81,6 +82,7 @@ public sealed partial record WorldPrototype(
             field = value;
             m_rig = null;
             m_canonicalHash = null;
+            m_unshadedValid = null;
             m_composedKey = null;
             m_composedFrom = null;
             m_fieldKey = null;
@@ -188,15 +190,18 @@ public sealed partial record WorldPrototype(
     public bool DiffersInShadingAlone(WorldPrototype other) {
         ArgumentNullException.ThrowIfNull(argument: other);
 
-        // A palette edit normally shares the immutable shape and rig rows. Compare
-        // those references before taking the canonical path for re-read JSON.
-        var sameStructure = Id == other.Id && Mesh == other.Mesh && ReferenceEquals(Lights, other.Lights) &&
-            Occlusion == other.Occlusion && LocalMaterials == other.LocalMaterials && ReferenceEquals(Sockets, other.Sockets) &&
-            Dig == other.Dig && AttachesTo == other.AttachesTo && (Document with { Palette = other.Document.Palette }) == other.Document;
-        if (!sameStructure && (UnshadedDigest(this) is not { } before || UnshadedDigest(other) != before)) { return false; }
+        // Compare immutable structure value-by-value before falling back to canonical normalization and JSON
+        // serialization so rebuilt rows whose unshaded members match keep zero shape-copy or normalize work.
+        if (SameUnshadedStructure(left: this, right: other) && ((AttachesTo is null) || (m_canonicalHash is not null) || (m_rig is not null))) {
+            if ((AttachesTo is null) && !CanNormalizeUnshaded()) {
+                return false;
+            }
+        } else if ((UnshadedDigest(row: this) is not { } before) || (UnshadedDigest(row: other) != before)) {
+            return false;
+        }
 
-        var left = Document.Palette ?? [];
-        var right = other.Document.Palette ?? [];
+        var left = (Document.Palette ?? []);
+        var right = (other.Document.Palette ?? []);
 
         if (left.Count != right.Count) {
             return false;
@@ -213,10 +218,249 @@ public sealed partial record WorldPrototype(
         return ((TextPaints(row: this) == TextPaints(row: other)) && (InstanceDigest(row: this) == InstanceDigest(row: other)));
     }
 
+    private bool CanNormalizeUnshaded() {
+        if ((m_canonicalHash is not null) || (m_rig is not null) || (m_unshadedValid == true)) {
+            return true;
+        }
+        if (m_unshadedValid == false) {
+            return false;
+        }
+
+        try {
+            var valid = (CreationCanonicalizer.Validate(document: Document).Count == 0);
+
+            m_unshadedValid = valid;
+            return valid;
+        } catch (Exception exception) when ((exception is DocumentValidationException or InvalidOperationException)) {
+            m_unshadedValid = false;
+            return false;
+        }
+    }
+
+    private static bool SameUnshadedStructure(WorldPrototype left, WorldPrototype right) {
+        if (ReferenceEquals(objA: left, objB: right)) {
+            return true;
+        }
+
+        return (
+            (left.Id == right.Id) &&
+            MeshEquals(left: left.Mesh, right: right.Mesh) &&
+            ListEquals(left: left.Lights, right: right.Lights, itemEquals: LightEquals) &&
+            Equals(objA: left.Occlusion, objB: right.Occlusion) &&
+            (left.LocalMaterials == right.LocalMaterials) &&
+            ListEquals(left: left.Sockets, right: right.Sockets, itemEquals: SocketEquals) &&
+            Equals(objA: left.Dig, objB: right.Dig) &&
+            string.Equals(a: left.AttachesTo, b: right.AttachesTo, comparisonType: StringComparison.Ordinal) &&
+            UnshadedDocumentEquals(left: left.Document, right: right.Document)
+        );
+    }
+
+    private static bool UnshadedDocumentEquals(CreationDocument left, CreationDocument right) {
+        if (ReferenceEquals(objA: left, objB: right)) {
+            return true;
+        }
+
+        return (
+            string.Equals(a: left.Schema, b: right.Schema, comparisonType: StringComparison.Ordinal) &&
+            Equals(objA: left.Name, objB: right.Name) &&
+            ListEquals(left: left.Shapes, right: right.Shapes, itemEquals: ShapeEquals) &&
+            ListEquals(left: left.Frames, right: right.Frames, itemEquals: FrameEquals) &&
+            ListEquals(left: left.Chains, right: right.Chains, itemEquals: ChainEquals) &&
+            ListEquals(left: left.Cameras, right: right.Cameras, itemEquals: RecordEquals) &&
+            BehaviorEquals(left: left.Behavior, right: right.Behavior) &&
+            ListEquals(left: left.TextRuns, right: right.TextRuns, itemEquals: RecordEquals) &&
+            ListEquals(left: left.Parts, right: right.Parts, itemEquals: RecordEquals) &&
+            NoiseEquals(left: left.Noise, right: right.Noise) &&
+            ListEquals(left: left.Drivers, right: right.Drivers, itemEquals: DriverEquals) &&
+            ListEquals(left: left.Effectors, right: right.Effectors, itemEquals: EffectorEquals) &&
+            ListEquals(left: left.Volumes, right: right.Volumes, itemEquals: VolumeEquals) &&
+            string.Equals(a: left.SizeBy, b: right.SizeBy, comparisonType: StringComparison.Ordinal) &&
+            ListEquals(left: left.Clips, right: right.Clips, itemEquals: ClipEquals) &&
+            Equals(objA: left.Contact, objB: right.Contact) &&
+            Equals(objA: left.SizeAbout, objB: right.SizeAbout) &&
+            ListEquals(left: left.PaletteAttach, right: right.PaletteAttach, itemEquals: PaletteAttachEquals) &&
+            ListEquals(left: left.Colors, right: right.Colors, itemEquals: RecordEquals) &&
+            (left.FinestDetail == right.FinestDetail) &&
+            ExtensionsEquals(left: left.Extensions, right: right.Extensions)
+        );
+    }
+
+    private static bool RecordEquals<T>(T? left, T? right) where T : class => Equals(objA: left, objB: right);
+
+    private static bool ListEquals<T>(IReadOnlyList<T>? left, IReadOnlyList<T>? right, Func<T, T, bool> itemEquals) {
+        if (ReferenceEquals(objA: left, objB: right)) {
+            return true;
+        }
+        if ((left is null) || (right is null) || (left.Count != right.Count)) {
+            return false;
+        }
+        for (var index = 0; (index < left.Count); index++) {
+            if (!itemEquals(arg1: left[index], arg2: right[index])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool MeshEquals(WorldPrototypeMesh? left, WorldPrototypeMesh? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            (left.Material == right.Material) &&
+            ListEquals(left: left.Vertices, right: right.Vertices, itemEquals: static (a, b) => (a == b)) &&
+            ListEquals(left: left.Indices, right: right.Indices, itemEquals: static (a, b) => (a == b)));
+
+    private static bool LightEquals(WorldRenderLight? left, WorldRenderLight? right) {
+        if (ReferenceEquals(objA: left, objB: right)) { return true; }
+        if ((left is null) || (right is null)) { return false; }
+        if (Equals(objA: left, objB: right)) { return true; }
+        if ((left is not WorldRenderLight.Directional ld) || (right is not WorldRenderLight.Directional rd)) { return false; }
+        if ((ld with { Source = null }) != (rd with { Source = null })) { return false; }
+        if (ReferenceEquals(objA: ld.Source, objB: rd.Source)) { return true; }
+        if ((ld.Source is null) || (rd.Source is null)) { return false; }
+        return ((ld.Source with { Orbits = null }) == (rd.Source with { Orbits = null })) &&
+            ListEquals(left: ld.Source.Orbits, right: rd.Source.Orbits, itemEquals: RecordEquals);
+    }
+
+    private static bool SocketEquals(WorldSocket? left, WorldSocket? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { Accepts = null, Cells = null }) == (right with { Accepts = null, Cells = null })) &&
+            ListEquals(left: left.Accepts, right: right.Accepts, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)) &&
+            ((left.Cells is null && right.Cells is null) ||
+                ((left.Cells is not null) && (right.Cells is not null) &&
+                    (left.Cells.Step == right.Cells.Step) &&
+                    ListEquals(left: left.Cells.Count, right: right.Cells.Count, itemEquals: static (a, b) => (a == b)))));
+
+    private static bool ShapeEquals(ShapeDocument? left, ShapeDocument? right) {
+        if (ReferenceEquals(objA: left, objB: right)) { return true; }
+        if ((left is null) || (right is null)) { return false; }
+        return (
+            ((left with { Domain = null, Swings = null, Slides = null, Trims = null, Bumps = null }) ==
+                (right with { Domain = null, Swings = null, Slides = null, Trims = null, Bumps = null })) &&
+            ListEquals(left: left.Domain, right: right.Domain, itemEquals: RecordEquals) &&
+            ListEquals(left: left.Swings, right: right.Swings, itemEquals: RecordEquals) &&
+            ListEquals(left: left.Slides, right: right.Slides, itemEquals: RecordEquals) &&
+            ListEquals(left: left.Trims, right: right.Trims, itemEquals: RecordEquals) &&
+            ListEquals(left: left.Bumps, right: right.Bumps, itemEquals: RecordEquals)
+        );
+    }
+
+    private static bool FrameEquals(FrameDocument? left, FrameDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            string.Equals(a: left.Name, b: right.Name, comparisonType: StringComparison.Ordinal) &&
+            ListEquals(left: left.Transforms, right: right.Transforms, itemEquals: RecordEquals));
+
+    private static bool ChainEquals(ChainDocument? left, ChainDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { Shapes = Array.Empty<int>() }) == (right with { Shapes = Array.Empty<int>() })) &&
+            ListEquals(left: left.Shapes, right: right.Shapes, itemEquals: static (a, b) => (a == b)));
+
+    private static bool BehaviorEquals(CreationBehaviorDocument? left, CreationBehaviorDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { Faces = null, Sounds = null }) == (right with { Faces = null, Sounds = null })) &&
+            ListEquals(left: left.Faces, right: right.Faces, itemEquals: RecordEquals) &&
+            ListEquals(left: left.Sounds, right: right.Sounds, itemEquals: RecordEquals));
+
+    private static bool NoiseEquals(CreationNoiseDocument? left, CreationNoiseDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { Masks = null }) == (right with { Masks = null })) &&
+            ListEquals(left: left.Masks, right: right.Masks, itemEquals: static (a, b) =>
+                ReferenceEquals(objA: a, objB: b) ||
+                ((a is not null) && (b is not null) &&
+                    ((a with { Shapes = Array.Empty<ShapeDocument>() }) == (b with { Shapes = Array.Empty<ShapeDocument>() })) &&
+                    ListEquals(left: a.Shapes, right: b.Shapes, itemEquals: ShapeEquals))));
+
+    private static bool DriverEquals(CreationDriverDocument? left, CreationDriverDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { When = null, CadenceBy = null, WeightBy = null, Parts = null }) ==
+                (right with { When = null, CadenceBy = null, WeightBy = null, Parts = null })) &&
+            ListEquals(left: left.When, right: right.When, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)) &&
+            ListEquals(left: left.CadenceBy, right: right.CadenceBy, itemEquals: RecordEquals) &&
+            ListEquals(left: left.WeightBy, right: right.WeightBy, itemEquals: RecordEquals) &&
+            ListEquals(left: left.Parts, right: right.Parts, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)));
+
+    private static bool EffectorEquals(CreationEffectorDocument? left, CreationEffectorDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { Chain = Array.Empty<string>() }) == (right with { Chain = Array.Empty<string>() })) &&
+            ListEquals(left: left.Chain, right: right.Chain, itemEquals: static (a, b) => string.Equals(a: a, b: b, comparisonType: StringComparison.Ordinal)));
+
+    private static bool VolumeEquals(VolumeDocument? left, VolumeDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { Ramp = Array.Empty<VolumeDensityStopDocument>() }) == (right with { Ramp = Array.Empty<VolumeDensityStopDocument>() })) &&
+            ListEquals(left: left.Ramp, right: right.Ramp, itemEquals: RecordEquals));
+
+    private static bool ClipEquals(CreationClipDocument? left, CreationClipDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            ((left with { Keys = Array.Empty<CreationClipKeyDocument>() }) == (right with { Keys = Array.Empty<CreationClipKeyDocument>() })) &&
+            ListEquals(left: left.Keys, right: right.Keys, itemEquals: static (a, b) =>
+                ReferenceEquals(objA: a, objB: b) ||
+                ((a is not null) && (b is not null) &&
+                    ((a with { Poses = Array.Empty<CreationClipPoseDocument>() }) == (b with { Poses = Array.Empty<CreationClipPoseDocument>() })) &&
+                    ListEquals(left: a.Poses, right: b.Poses, itemEquals: static (pa, pb) =>
+                        ReferenceEquals(objA: pa, objB: pb) ||
+                        ((pa is not null) && (pb is not null) &&
+                            ((pa with { Turn = null }) == (pb with { Turn = null })) &&
+                            ListEquals(left: pa.Turn, right: pb.Turn, itemEquals: RecordEquals))))));
+
+    private static bool PaletteAttachEquals(PaletteAttachDocument? left, PaletteAttachDocument? right) =>
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left is not null) && (right is not null) &&
+            Equals(objA: left.Slot, objB: right.Slot) &&
+            Equals(objA: left.Define, objB: right.Define) &&
+            ListEquals(left: left.Paints, right: right.Paints, itemEquals: RecordEquals));
+
+    private static bool ExtensionsEquals(IDictionary<string, JsonElement>? left, IDictionary<string, JsonElement>? right) {
+        if (ReferenceEquals(objA: left, objB: right)) { return true; }
+        if ((left is null) || (right is null) || (left.Count != right.Count)) { return false; }
+        foreach (var (key, value) in left) {
+            if (!right.TryGetValue(key: key, value: out var otherValue) || !JsonElement.DeepEquals(element1: value, element2: otherValue)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // How many text paints a row's palette and attachment entries carry, each of which takes a surface text slot.
-    private static int TextPaints(WorldPrototype row) =>
-        (row.Document.Palette ?? []).Sum(selector: static entry => (entry?.Paints ?? []).Count(predicate: static paint => (paint?.Text is not null))) +
-        (row.Document.PaletteAttach ?? []).Sum(selector: static entry => (entry?.Paints ?? []).Concat(second: (entry?.Define?.Paints ?? [])).Count(predicate: static paint => (paint?.Text is not null)));
+    private static int TextPaints(WorldPrototype row) {
+        var count = 0;
+
+        if (row.Document.Palette is { } palette) {
+            for (var index = 0; (index < palette.Count); index++) {
+                if (palette[index]?.Paints is { } paints) {
+                    for (var paintIndex = 0; (paintIndex < paints.Count); paintIndex++) {
+                        if (paints[paintIndex]?.Text is not null) { count++; }
+                    }
+                }
+            }
+        }
+        if (row.Document.PaletteAttach is { } attach) {
+            for (var index = 0; (index < attach.Count); index++) {
+                var entry = attach[index];
+
+                if (entry is null) { continue; }
+                if (entry.Paints is { } paints) {
+                    for (var paintIndex = 0; (paintIndex < paints.Count); paintIndex++) {
+                        if (paints[paintIndex]?.Text is not null) { count++; }
+                    }
+                }
+                if (entry.Define?.Paints is { } definePaints) {
+                    for (var paintIndex = 0; (paintIndex < definePaints.Count); paintIndex++) {
+                        if (definePaints[paintIndex]?.Text is not null) { count++; }
+                    }
+                }
+            }
+        }
+
+        return count;
+    }
 
     // The digest of the paints of a row's palette that read a placement's instance, slot by slot, once per row; zero for
     // a row with none, so two rows reading no instance compare equal without serializing anything.
