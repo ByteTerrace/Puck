@@ -625,6 +625,15 @@ public sealed partial class WorldDocumentWalker {
                         (value is IEnumerable items)
                     ) {
                         var elementShape = tables.ShapeOf(type: element);
+                        if ((shape.Kind != JsonTypeInfoKind.Dictionary) && (value is IList list) && ((value is not Array) || value.GetType().IsSZArray)) {
+                            for (var i = 0; (i < list.Count); i++) {
+                                m_path.Add(item: new Segment(Index: i, Key: null, Name: null));
+                                Visit(declared: elementShape, field: null, value: list[i]);
+                                m_path.RemoveAt(index: (m_path.Count - 1));
+                                if (m_visitor.Stopped) { return; }
+                            }
+                            return;
+                        }
                         var index = 0;
 
                         foreach (var item in items) {
@@ -825,8 +834,24 @@ public sealed partial class WorldDocumentWalker {
         // A list's or a dictionary's items rewritten: the same collection when no item changed, else a new one of the
         // kind the original was (an array as an array, a dictionary over its own comparer, any other list as a list).
         private object RewriteItems(object value, IEnumerable items, WorldModelType? elementShape, bool dictionary) {
-            List<object?>? keys = null;
             List<object?>? rebuilt = null;
+            if (!dictionary && (value is IList list) && ((value is not Array) || value.GetType().IsSZArray)) {
+                for (var i = 0; (i < list.Count); i++) {
+                    var held = list[i];
+                    m_path.Add(item: new Segment(Index: i, Key: null, Name: null));
+                    var next = Rewrite(declared: elementShape, field: null, value: held);
+                    m_path.RemoveAt(index: (m_path.Count - 1));
+                    if (m_rewriter.Stopped) { return value; }
+                    if ((rebuilt is null) && !ReferenceEquals(objA: held, objB: next)) {
+                        rebuilt = new List<object?>(capacity: list.Count);
+                        for (var earlier = 0; (earlier < i); earlier++) { rebuilt.Add(item: list[earlier]); }
+                    }
+                    rebuilt?.Add(item: next);
+                }
+                return ((rebuilt is null) ? value : Rebuild(dictionary: false, keys: [], original: value, values: rebuilt));
+            }
+
+            List<object?>? keys = null;
             var index = 0;
 
             foreach (var item in items) {

@@ -24,6 +24,8 @@ public sealed partial class WorldTick {
     private byte[] m_responsePresent = [];
     private ulong[] m_responseWords = [];
     private readonly List<(int Row, WorldResponseHolding Holding)> m_responseSelection = [];
+    private OwnedBuffer<int>? m_responseOrdinalsSlab;
+    private OwnedBuffer<ulong>? m_responseVersionsSlab;
     private readonly List<Responder> m_responders = [];
     // The responders an index rebuild may keep, by the response list each was derived from (IndexResponders).
     private readonly Dictionary<IReadOnlyList<WorldPlacementResponse>, Responder> m_responderReuse = new(comparer: ReferenceEqualityComparer.Instance);
@@ -140,7 +142,7 @@ public sealed partial class WorldTick {
             var values = m_responseValues.AsSpan();
             var present = m_responsePresent.AsSpan();
 
-            if (responder.RowsUnmoved(arena: arena, holding: placement.Holding)) {
+            if (responder.RowsUnmoved(owner: this, arena: arena, holding: placement.Holding)) {
                 continue;
             }
             responder.Forget();
@@ -164,7 +166,7 @@ public sealed partial class WorldTick {
                 present: present[..count]
             )
             ) {
-                responder.Observe(arena: arena, holding: placement.Holding);
+                responder.Observe(owner: this, arena: arena, holding: placement.Holding);
                 continue;
             }
 
@@ -177,7 +179,7 @@ public sealed partial class WorldTick {
             if (holding == placement.Holding) {
                 if (skippable) {
                     StoreObservedValues(placementId: placement.Id, holding: holding, values: values[..count], present: present[..count]);
-                    responder.Observe(arena: arena, holding: holding);
+                    responder.Observe(owner: this, arena: arena, holding: holding);
                 } else if (m_responseObservedValues.Count > 0) {
                     m_responseObservedValues.Remove(key: placement.Id);
                 }
@@ -268,6 +270,7 @@ public sealed partial class WorldTick {
         m_responderReuse.Clear();
         foreach (var held in m_responders) { m_responderReuse[held.Responses] = held; }
         m_responders.Clear();
+        var count = 0;
         var placements = definition.Placements;
 
         foreach (var index in WorldPlacementIndex.Of(placements: placements).Responders) {
@@ -278,17 +281,18 @@ public sealed partial class WorldTick {
                 ? FixedVector3.FromVector3(value: WorldDefinitionRows.ResolvedPosition(definition: definition, placement: placement))
                 : default);
 
-            if (m_responderReuse.TryGetValue(key: responses, value: out var kept) && (kept.Index == index) && (kept.Position == position)) {
-                kept.Forget();
-                m_responders.Add(item: kept);
-                continue;
-            }
-            m_responders.Add(item: new Responder(
-                index: index,
-                position: position,
-                responses: responses,
-                rows: ResponderRows(responses: responses)
-            ));
+            var responder = ((m_responderReuse.TryGetValue(key: responses, value: out var kept) && (kept.Index == index) && (kept.Position == position))
+                ? kept
+                : new Responder(index: index, position: position, responses: responses, rows: ResponderRows(responses: responses)));
+            count = responder.Reindex(offset: count);
+            m_responders.Add(item: responder);
+        }
+
+        // A full reindex invalidates all observations, including those of reused responders.
+        // Holding-only installs return above with their existing offsets and stamps intact.
+        if (count > 0) {
+            (m_responseOrdinalsSlab ??= m_responseStorage.Buffer<int>(length: 0)).Resize(length: count, clear: false, preserve: false);
+            (m_responseVersionsSlab ??= m_responseStorage.Buffer<ulong>(length: 0)).Resize(length: count, clear: false, preserve: false);
         }
         m_responderReuse.Clear();
     }
@@ -337,8 +341,7 @@ public sealed partial class WorldTick {
     // with a value-over-time trait never vouches: its read moves with the clock while its version stands still.
     private sealed class Responder(int index, FixedVector3 position, IReadOnlyList<WorldPlacementResponse> responses, string[]? rows) {
         public IReadOnlyList<WorldPlacementResponse> Responses { get; } = responses;
-        private readonly int[] m_ordinals = new int[(rows?.Length ?? 0)];
-        private readonly ulong[] m_versions = new ulong[(rows?.Length ?? 0)];
+        private int m_offset;
         private StateArena? m_arena;
         private StateCatalog? m_catalog;
         private WorldResponseHolding m_holding;
@@ -347,20 +350,26 @@ public sealed partial class WorldTick {
         public int Index { get; } = index;
         public FixedVector3 Position { get; } = position;
 
-        public bool RowsUnmoved(StateArena arena, WorldResponseHolding holding) {
+        public int Reindex(int offset) {
+            Forget();
+            m_offset = offset;
+            return checked(offset + (rows?.Length ?? 0));
+        }
+
+        public bool RowsUnmoved(WorldTick owner, StateArena arena, WorldResponseHolding holding) {
             if (!m_observed || (m_holding != holding) || !ReferenceEquals(objA: m_arena, objB: arena) || !ReferenceEquals(objA: m_catalog, objB: arena.Catalog)) { return false; }
-            for (var row = 0; (row < m_ordinals.Length); row++) {
-                if (arena.RowVersion(rowOrdinal: m_ordinals[row]) != m_versions[row]) { return false; }
+            for (var row = 0; (row < rows!.Length); row++) {
+                if (arena.RowVersion(rowOrdinal: owner.m_responseOrdinalsSlab![m_offset + row]) != owner.m_responseVersionsSlab![m_offset + row]) { return false; }
             }
             return true;
         }
         public void Forget() => m_observed = false;
-        public void Observe(StateArena arena, WorldResponseHolding holding) {
+        public void Observe(WorldTick owner, StateArena arena, WorldResponseHolding holding) {
             if (rows is null) { return; }
             for (var row = 0; (row < rows.Length); row++) {
                 if (!arena.Catalog.TryResolve(lane: StateLane.Document, name: rows[row], handle: out var handle) || arena.Layout[handle.Ordinal].VariesWithTime) { return; }
-                m_ordinals[row] = handle.Ordinal;
-                m_versions[row] = arena.RowVersion(rowOrdinal: handle.Ordinal);
+                owner.m_responseOrdinalsSlab![m_offset + row] = handle.Ordinal;
+                owner.m_responseVersionsSlab![m_offset + row] = arena.RowVersion(rowOrdinal: handle.Ordinal);
             }
             m_arena = arena;
             m_catalog = arena.Catalog;

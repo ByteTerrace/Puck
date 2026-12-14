@@ -448,8 +448,10 @@ public static class WorldStateDocumentValues {
 
     // Reports whether a reference is present (any reference, or one naming a sought row), or collects every
     // referenced row's name, touching nothing; a search stops at its first hit, a collection never stops early.
-    private sealed class Finder(string? soughtRow, ISet<string>? collected) : IWorldDocumentVisitor {
-        public bool Found { get; private set; }
+    private sealed class Finder : IWorldDocumentVisitor {
+        public string? SoughtRow;
+        public ISet<string>? Collected;
+        public bool Found;
         public bool Stopped => Found;
 
         public bool Enter(object value, WorldDocumentSite site) {
@@ -463,29 +465,36 @@ public static class WorldStateDocumentValues {
             // A reference that names no row is still a reference the document retains: a search for any reference
             // finds it, so its holder is resolved and refused by name rather than read as though it held a value.
             if (StateBinding.Parse(token: reference) is not (var row, _, _)) {
-                Found = ((collected is null) && (soughtRow is null));
+                Found = ((Collected is null) && (SoughtRow is null));
 
                 return false;
             }
-            if (collected is not null) {
-                _ = collected.Add(item: row);
+            if (Collected is not null) {
+                _ = Collected.Add(item: row);
             } else {
-                Found = ((soughtRow is null) || string.Equals(a: row, b: soughtRow, comparisonType: StringComparison.Ordinal));
+                Found = ((SoughtRow is null) || string.Equals(a: row, b: SoughtRow, comparisonType: StringComparison.Ordinal));
             }
 
             return false;
         }
     }
 
-    private static bool Find(object graph, string? soughtRow) {
-        var finder = new Finder(collected: null, soughtRow: soughtRow);
+    [ThreadStatic] private static Finder? ThreadFinder;
 
-        Walker.Walk(
-            root: graph,
-            visitor: finder
-        );
-
-        return finder.Found;
+    private static bool Find(object graph, string? soughtRow, ISet<string>? collected = null) {
+        var finder = (ThreadFinder ?? new Finder());
+        ThreadFinder = null;
+        try {
+            finder.SoughtRow = soughtRow;
+            finder.Collected = collected;
+            Walker.Walk(root: graph, visitor: finder);
+            return finder.Found;
+        } finally {
+            finder.SoughtRow = null;
+            finder.Collected = null;
+            finder.Found = false;
+            ThreadFinder = finder;
+        }
     }
     private static bool TryRewrite<T>(T graph, Resolver resolver, out T rewritten, out string reason) where T : class {
         rewritten = Walker.Rewrite(
@@ -532,10 +541,7 @@ public static class WorldStateDocumentValues {
         ArgumentNullException.ThrowIfNull(argument: graph);
         ArgumentNullException.ThrowIfNull(argument: rows);
 
-        Walker.Walk(
-            root: graph,
-            visitor: new Finder(collected: rows, soughtRow: null)
-        );
+        _ = Find(graph: graph, soughtRow: null, collected: rows);
     }
     /// <summary>Reports whether <paramref name="graph"/> retains any document-value reference at all. An immutable
     /// document object's answer is walked once per instance and kept for its lifetime, since a rewrite that drops or
