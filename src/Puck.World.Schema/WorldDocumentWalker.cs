@@ -49,7 +49,8 @@ public interface IWorldDocumentRewriter {
     /// <param name="value">The value the walk entered.</param>
     /// <param name="rewritten">What the site holds afterwards: <paramref name="value"/> itself when nothing under it
     /// was replaced.</param>
-    void Left(object value, object rewritten) {
+    /// <param name="site">Where the value sits in the document.</param>
+    void Left(object value, object rewritten, WorldDocumentSite site) {
     }
     /// <summary>Returns what the site holds in place of a surface value the walk reached.</summary>
     /// <param name="value">The surface value.</param>
@@ -74,6 +75,7 @@ public readonly struct WorldDocumentSite {
     /// <summary>Gets the value's document path, in JSON member names (<c>render.sky.layers[3].softness</c>); empty
     /// for the document itself.</summary>
     public string Path => (m_walk?.FormatPath() ?? string.Empty);
+    internal int Depth => (m_walk?.Depth ?? 0);
 }
 /// <summary>
 /// The one walk of the world document model that finds the values a consumer reads, wherever the document places
@@ -549,6 +551,8 @@ public sealed partial class WorldDocumentWalker {
             WalkScratch = cursor;
         }
 
+        internal int Depth => m_path.Count;
+
         public string FormatPath() {
             if (m_path.Count == 0) {
                 return string.Empty;
@@ -730,7 +734,7 @@ public sealed partial class WorldDocumentWalker {
                     : value);
 
                 if (!m_rewriter.Stopped) {
-                    m_rewriter.Left(rewritten: rewritten, value: value);
+                    m_rewriter.Left(rewritten: rewritten, value: value, site: site);
                 }
 
                 return rewritten;

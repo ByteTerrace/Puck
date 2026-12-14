@@ -33,11 +33,8 @@ public sealed class WorldLiveValues(Func<ArenaTime> clock, Lock? gate = null) {
         return (projection is not null);
     }
 
-    // What the last bind turned each value it met into: itself for a value that holds no reference it did not bind,
-    // and the bound copy for any other. A later bind answers each from here without entering it, so binding a definition
-    // composed over the last projection, or delivered again with most of its rows unchanged, walks only what changed and
-    // hands back the same copies. Sound because a document value never changes once built (records with init members,
-    // immutable holders, lists no composition mutates in place).
+    // Keep the paths that actually needed binding and unchanged section roots and their
+    // members. The latter let a later revision skip whole branches of an immutable document.
     internal Dictionary<object, object> Bound { get; private set; } = new(comparer: ReferenceEqualityComparer.Instance);
 
     // The memo the next bind fills while it reads Bound, empty: the two trade places at each bind, so a delivery
@@ -272,13 +269,16 @@ public static class WorldStateDocumentValues {
             return bound;
         }
         public bool Enters(object value, WorldDocumentSite site) => (value is not WorldStateSection);
-        public void Left(object value, object rewritten) {
-            if (!rewritten.GetType().IsValueType) {
-                Keep(rewritten: rewritten, value: value);
-                if (!ReferenceEquals(objA: value, objB: rewritten)) {
-                    BindingSources.AddOrUpdate(key: rewritten, value: SourceOfBinding(value: value));
-                }
+        public void Left(object value, object rewritten, WorldDocumentSite site) {
+            if (rewritten.GetType().IsValueType) { return; }
+            if (ReferenceEquals(objA: value, objB: rewritten)) {
+                // A section or its row list is enough to reuse a whole unchanged subtree.
+                // Its literal descendants have no live projection to preserve.
+                if (site.Depth <= 2) { Kept[value] = value; }
+                return;
             }
+            Keep(rewritten: rewritten, value: value);
+            BindingSources.AddOrUpdate(key: rewritten, value: SourceOfBinding(value: value));
         }
 
         // A value and what it became both answer the next bind: the source when it is delivered or composed again, the
