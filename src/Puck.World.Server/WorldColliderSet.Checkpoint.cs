@@ -131,7 +131,7 @@ public sealed partial class WorldColliderSet {
 
         if (posed.Posed && (posed.Origin == origin) && (posed.Rotation == rotation) && (posed.Scale == scale) &&
             ReferenceEquals(objA: posed.Panel, objB: panel) && (posed.NetRevision == revision)) {
-            EnsureAttachedRoom(contactCount: posed.Colliders.Count, holdableCount: posed.Colliders.Count);
+            EnsureAttachedRoom(contactCount: posed.Colliders.Count, holdableCount: posed.Colliders.Count, posedCount: 0);
             for (var index = 0; (index < posed.Colliders.Count); index++) {
                 var kind = posed.Kinds[index];
 
@@ -238,14 +238,14 @@ public sealed partial class WorldColliderSet {
         m_liveFields[row] = PosedAttachedField(origin: origin, rotation: rotation, row: row, scale: scale);
         if (m_fieldContactRows[row]) {
             if (m_liveFields[row] is { } field) {
-                EnsureAttachedRoom(contactCount: 1, holdableCount: 1);
+                EnsureAttachedRoom(contactCount: 1, holdableCount: 1, posedCount: 1);
                 RecordAttachedCollider(attached: field);
             }
             return;
         }
         var estimate = EstimatePrimitiveCopies(document: creation.EngineDocument);
 
-        if (estimate > 0) { EnsureAttachedRoom(contactCount: estimate, holdableCount: estimate); }
+        if (estimate > 0) { EnsureAttachedRoom(contactCount: estimate, holdableCount: estimate, posedCount: estimate); }
         CreationStampEmitter.VisitFixedPrimitiveCopies(document: creation.EngineDocument,
             transform: new WorldPosedSolid(Creation: creation, Origin: origin, Placement: placement, Rotation: rotation, Scale: (m_attachedRows[row].FrameScale * scale), ReflectionNormal: reflection).Transform, visitor: m_attachedVisitor);
     }

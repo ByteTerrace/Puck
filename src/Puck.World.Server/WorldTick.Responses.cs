@@ -254,7 +254,10 @@ public sealed partial class WorldTick {
         foreach (var index in WorldPlacementIndex.Of(placements: placements).Responders) {
             var placement = placements[index];
             var responses = placement.Respond!;
-            var position = FixedVector3.FromVector3(value: WorldDefinitionRows.ResolvedPosition(definition: definition, placement: placement));
+            // Position is read only by FieldCondition entries; StateCondition responders never resolve placement frames.
+            var position = (HasFieldCondition(responses: responses)
+                ? FixedVector3.FromVector3(value: WorldDefinitionRows.ResolvedPosition(definition: definition, placement: placement))
+                : default);
 
             if (m_responderReuse.TryGetValue(key: responses, value: out var kept) && (kept.Index == index) && (kept.Position == position)) {
                 kept.Forget();
@@ -270,17 +273,43 @@ public sealed partial class WorldTick {
         }
         m_responderReuse.Clear();
     }
+
+    private static bool HasFieldCondition(IReadOnlyList<WorldPlacementResponse> responses) {
+        for (var index = 0; (index < responses.Count); index++) {
+            if (responses[index].When is not WorldPlacementResponseCondition.StateCondition) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The rows every State entry reads (its primary and its comparand), or null when an entry is a Field condition or
     // reads a row no arena version can vouch for: one that does not resolve, or one whose value moves with time.
     private static string[]? ResponderRows(IReadOnlyList<WorldPlacementResponse> responses) {
-        var rows = new List<string>();
+        var count = 0;
 
-        foreach (var response in responses) {
-            if (response.When is not WorldPlacementResponseCondition.StateCondition state) { return null; }
-            rows.Add(item: state.State);
-            if (state.ComparandState is { } comparand) { rows.Add(item: comparand); }
+        for (var index = 0; (index < responses.Count); index++) {
+            if (responses[index].When is not WorldPlacementResponseCondition.StateCondition state) {
+                return null;
+            }
+            count += ((state.ComparandState is not null) ? 2 : 1);
         }
-        return rows.ToArray();
+        if (count == 0) {
+            return [];
+        }
+
+        var rows = new string[count];
+        var write = 0;
+
+        for (var index = 0; (index < responses.Count); index++) {
+            var state = ((WorldPlacementResponseCondition.StateCondition)responses[index].When);
+
+            rows[write++] = state.State;
+            if (state.ComparandState is { } comparand) {
+                rows[write++] = comparand;
+            }
+        }
+        return rows;
     }
 
     // One responding placement's derived inputs, and the arena row versions its last full evaluation read under the

@@ -25,10 +25,45 @@ public static partial class WorldDefinitionValidator {
         Enumerate: definition => get(definition),
         // Keep sibling declarations available for name lookups, and run only the literal at the head of the projection.
         Resolve: (definition, unit, resolve) => resolve(unit) is TRow literal
-            ? new(set(definition, [literal, .. get(definition).Where(row => !ReferenceEquals(row, unit))]), [0])
+            ? new(set(definition, ReplaceHeadWithLiteral(list: get(definition), unit: unit, literal: literal)), [0])
             : null,
         Remove: definition => set(definition, null)
     );
+
+    private static IReadOnlyList<TRow> ReplaceHeadWithLiteral<TRow>(IReadOnlyList<TRow> list, object unit, TRow literal) where TRow : class {
+        var matchedIndex = -1;
+
+        for (var index = 0; (index < list.Count); index++) {
+            if (ReferenceEquals(objA: list[index], objB: unit)) {
+                if (matchedIndex >= 0) {
+                    return [literal, .. list.Where(row => !ReferenceEquals(objA: row, objB: unit))];
+                }
+                matchedIndex = index;
+            }
+        }
+        return ((matchedIndex < 0)
+            ? [literal, .. list]
+            : new HeadReplacedList<TRow>(list: list, removedIndex: matchedIndex, head: literal));
+    }
+
+    private sealed class HeadReplacedList<TRow>(IReadOnlyList<TRow> list, int removedIndex, TRow head) : IReadOnlyList<TRow> {
+        public int Count => list.Count;
+
+        public TRow this[int index] => ((index == 0)
+            ? head
+            : list[((index <= removedIndex) ? (index - 1) : index)]);
+
+        public IEnumerator<TRow> GetEnumerator() {
+            yield return head;
+            for (var index = 0; (index < list.Count); index++) {
+                if (index != removedIndex) {
+                    yield return list[index];
+                }
+            }
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     private static WorldBoundValidation PlacementBinding() => new(
         Enumerate: static definition => definition.Placements.Where(static row =>

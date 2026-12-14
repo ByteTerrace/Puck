@@ -708,29 +708,99 @@ public static partial class WorldDefinitionValidator {
             return;
         }
 
-        var counts = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
+        if (rows.Count <= 8) {
+            for (var rowAt = 0; (rowAt < rows.Count); rowAt++) {
+                var index = rows[rowAt];
+                var creation = (replacement ?? creations[index]);
+                var existingId = creations[index]?.Id.Value;
+                var duplicateId = ((existingId is not null) &&
+                    !string.IsNullOrWhiteSpace(value: existingId) &&
+                    string.Equals(a: existingId, b: creation?.Id.Value, comparisonType: StringComparison.Ordinal) &&
+                    HasOtherCreationWithId(creations: creations, excludeIndex: index, id: existingId));
 
-        foreach (var creation in creations) {
-            if (!string.IsNullOrWhiteSpace(value: creation?.Id.Value)) { counts[creation.Id.Value] = (counts.GetValueOrDefault(key: creation.Id.Value) + 1); }
-        }
-        foreach (var index in rows) {
-            var creation = (replacement ?? creations[index]);
-            // The ids of the other rows, as far as this row's own uniqueness asks: its id when another row carries it.
-            var others = new HashSet<string>(comparer: StringComparer.Ordinal);
+                ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: null, duplicateId: duplicateId);
+            }
+        } else {
+            var counts = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
 
-            if ((creations[index]?.Id.Value is { } id) && (counts.GetValueOrDefault(key: id) > 1)) { _ = others.Add(item: id); }
-            ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: others);
+            foreach (var creation in creations) {
+                if (!string.IsNullOrWhiteSpace(value: creation?.Id.Value)) { counts[creation.Id.Value] = (counts.GetValueOrDefault(key: creation.Id.Value) + 1); }
+            }
+            foreach (var index in rows) {
+                var creation = (replacement ?? creations[index]);
+                var existingId = creations[index]?.Id.Value;
+                var duplicateId = ((existingId is not null) &&
+                    string.Equals(a: existingId, b: creation?.Id.Value, comparisonType: StringComparison.Ordinal) &&
+                    (counts.GetValueOrDefault(key: existingId) > 1));
+
+                ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: null, duplicateId: duplicateId);
+            }
         }
         // A changed row's text paints count against every prototype's, as a whole run counts them; the slots instances
         // take are counted where the placements are (ValidateInstanceTextSlots), which a change in a row's text paints
         // reaches (WorldPrototype.DiffersInShadingAlone).
-        if (rows.Any(predicate: index => (replacement ?? creations[index]) is { } changed && TextSlots(creations: [changed], instances: NoInstances) > 0)) {
+        var checksTextSlots = false;
+
+        for (var rowAt = 0; (rowAt < rows.Count); rowAt++) {
+            var changed = (replacement ?? creations[rows[rowAt]]);
+
+            if ((changed is not null) && HasDirectTextPaint(creation: changed)) {
+                checksTextSlots = true;
+                break;
+            }
+        }
+        if (checksTextSlots) {
             var slots = TextSlots(creations: creations, instances: NoInstances);
 
             if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
                 errors.Add(item: $"prototypes author {slots} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
             }
         }
+    }
+
+    private static bool HasOtherCreationWithId(IReadOnlyList<WorldPrototype> creations, int excludeIndex, string id) {
+        for (var index = 0; (index < creations.Count); index++) {
+            if ((index != excludeIndex) && string.Equals(a: creations[index]?.Id.Value, b: id, comparisonType: StringComparison.Ordinal)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool HasDirectTextPaint(WorldPrototype creation) {
+        if (creation.Document is not { } document) {
+            return false;
+        }
+        if (document.Palette is { } palette) {
+            foreach (var entry in palette) {
+                if (entry?.Paints is not { } paints) { continue; }
+                foreach (var paint in paints) {
+                    if ((paint?.Text is not null) && !WorldPlacementInstances.ReadsInstance(paint: paint)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        if (document.PaletteAttach is { } attach) {
+            foreach (var entry in attach) {
+                if (entry is null) { continue; }
+                if (entry.Paints is { } paints) {
+                    foreach (var paint in paints) {
+                        if ((paint?.Text is not null) && !WorldPlacementInstances.ReadsInstance(paint: paint)) {
+                            return true;
+                        }
+                    }
+                }
+                if (entry.Define?.Paints is { } definePaints) {
+                    foreach (var paint in definePaints) {
+                        if ((paint?.Text is not null) && !WorldPlacementInstances.ReadsInstance(paint: paint)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
     private static string CreationRowPath(int index) => $"prototypes[{index}]";
     // The surface text slots the document's text paints take once its placements' instances read them: every distinct
@@ -879,7 +949,7 @@ public static partial class WorldDefinitionValidator {
 
     // One creation row: its id, the document's own schema and invariants through CreationCanonicalizer (the one
     // pipeline), the hash pin, the facets that reach outside the creation, and its inline mesh.
-    private static void ValidateCreationRow(WorldDefinition definition, WorldPrototype? creation, int index, HashSet<string> seen, HashSet<string> fontNames, bool hasTextCatalog, List<string> errors) {
+    private static void ValidateCreationRow(WorldDefinition definition, WorldPrototype? creation, int index, HashSet<string>? seen, HashSet<string> fontNames, bool hasTextCatalog, List<string> errors, bool duplicateId = false) {
         var path = CreationRowPath(index);
 
         if (creation is null) {
@@ -888,13 +958,19 @@ public static partial class WorldDefinitionValidator {
             return;
         }
 
-        RequireUniqueName(
-            value: creation.Id,
-            seen: seen,
-            path: path,
-            field: "id",
-            errors: errors
-        );
+        if (seen is not null) {
+            RequireUniqueName(
+                value: creation.Id,
+                seen: seen,
+                path: path,
+                field: "id",
+                errors: errors
+            );
+        } else if (string.IsNullOrWhiteSpace(value: creation.Id.Value)) {
+            errors.Add(item: $"{path}.id is required.");
+        } else if (duplicateId) {
+            errors.Add(item: $"{path}.id '{creation.Id.Value}' is duplicated.");
+        }
 
         var documentPath = CreationDocumentPath(index);
         if (creation.Document is null) {

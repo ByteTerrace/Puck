@@ -1774,7 +1774,7 @@ public sealed partial class WorldColliderSet : IContactField {
             var panelColliders = panel.Colliders();
             var panelHoldColliders = panel.HoldColliders();
 
-            EnsureAttachedRoom(contactCount: panelColliders.Length, holdableCount: panelHoldColliders.Length);
+            EnsureAttachedRoom(contactCount: panelColliders.Length, holdableCount: panelHoldColliders.Length, posedCount: (panelColliders.Length + panelHoldColliders.Length));
             m_attachedNetRevisions[row] = panel.Net.Revision;
             foreach (ref readonly var collider in panelColliders) { RecordAttachedCollider(attached: collider, holdable: false); }
             foreach (ref readonly var collider in panelHoldColliders) { RecordAttachedCollider(attached: collider, contact: false); }
@@ -1788,7 +1788,7 @@ public sealed partial class WorldColliderSet : IContactField {
         var strands = NetScratch(count: rest.FreeStrandCount, scratch: ref m_netStrands);
         var cells = NetScratch(count: rest.CellCount, scratch: ref m_netCells);
 
-        EnsureAttachedRoom(contactCount: strands.Length, holdableCount: cells.Length);
+        EnsureAttachedRoom(contactCount: strands.Length, holdableCount: cells.Length, posedCount: (strands.Length + cells.Length));
         rest.StrandColliders(destination: strands, radius: radius);
         rest.CellColliders(destination: cells, radius: radius);
         m_attachedNetRevisions[row] = 0;
@@ -1796,7 +1796,7 @@ public sealed partial class WorldColliderSet : IContactField {
         foreach (var collider in cells) { RecordAttachedCollider(attached: collider, contact: false); }
     }
 
-    private void EnsureAttachedRoom(int contactCount, int holdableCount) {
+    private void EnsureAttachedRoom(int contactCount, int holdableCount, int posedCount) {
         if (contactCount > 0) {
             m_attachedColliders.EnsureCapacity(capacity: (m_attachedColliders.Count + contactCount));
             m_attachedColliderRows.EnsureCapacity(capacity: (m_attachedColliderRows.Count + contactCount));
@@ -1806,7 +1806,7 @@ public sealed partial class WorldColliderSet : IContactField {
             m_movingHoldableRows.EnsureCapacity(capacity: (m_movingHoldableRows.Count + holdableCount));
             m_movingGripOverrides.EnsureCapacity(capacity: (m_movingGripOverrides.Count + holdableCount));
         }
-        m_capturing?.EnsureCapacity(count: (contactCount + holdableCount));
+        m_capturing?.EnsureCapacity(count: posedCount);
     }
     private FixedStaticCollider[] m_netStrands = [];
     private FixedStaticCollider[] m_netCells = [];
