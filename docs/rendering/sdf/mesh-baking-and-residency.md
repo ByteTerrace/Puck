@@ -82,7 +82,7 @@ Every finished group is keyed by a 128-bit geometry hash covering its instructio
 
 Cache-only native planes count as cached memory. A residency claim moves them to live memory. Trimming removes the cache claim while leaving the mesh discoverable for as long as another consumer holds it, even with a zero-byte retention budget. The library shares in-flight disk reads across trims. The counter `sdf.mesh-cache.duplicate-decodes` records any completed decode that finds the geometry already published.
 
-A landing holds a need on its planes until the copy finishes. Released planes return in place. The frame pump requests missing planes and continues with ready work. A workspace refusal leaves the entry valid and queues a retry under memory admission. A missing or damaged entry invalidates the geometry. `world.residency` reports restore deferrals, misses and frame waits separately.
+A landing holds a need on its planes until the copy finishes. Released planes return in place. The frame pump requests missing planes and continues with ready work. A refusal of scratch memory or destination planes leaves the entry valid and queues a retry under memory admission. A missing or damaged entry invalidates the geometry. `world.residency` reports restore deferrals, misses and frame waits separately.
 
 The irradiance scene borrows positions and level indices directly from mesh storage. Once upload chunks own the GPU data, the last reader releases the CPU traversal nodes and triangle ordinals. Placement descriptors and braid bounds remain available for reuse. A later CPU query or replacement device reconstructs the tables it reads. `trace-scene-cpu-array-bytes` reports traversal storage and `trace-scene-descriptor-bytes` reports the retained descriptors.
 

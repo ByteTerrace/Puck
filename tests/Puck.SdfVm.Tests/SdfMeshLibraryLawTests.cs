@@ -53,9 +53,10 @@ public sealed class SdfMeshLibraryLawTests {
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AWorkspaceRefusalLeavesOneRestorableMeshForTheNextFrame(bool pump) {
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ATemporaryRefusalLeavesOneRestorableMeshForTheNextFrame(bool pump, bool plane) {
         using var scratch = new Puck.Testing.TemporaryDirectory(bestEffortDelete: true, prefix: "puck-mesh-retry-");
         var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
         var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes")) { Account = account, WorkspacePatience = TimeSpan.Zero };
@@ -68,15 +69,21 @@ public sealed class SdfMeshLibraryLawTests {
 
             using (var held = original.Hold()) { positions = held.Positions.ToArray(); }
             SdfMesh.ReleaseIdle(all: true);
-            account.SetBudget(bytes: account.Headroom);
             using var other = account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace, name: "competing build");
-            Assert.True(condition: other.TryReserveWithin(patience: TimeSpan.Zero, peak: (1L << 20), reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room")));
+            if (plane) {
+                // One read can run alone, but an elastic destination still has to fit the host bar.
+                account.SetHostBar(bytes: 1);
+            } else {
+                account.SetBudget(bytes: account.Headroom);
+                Assert.True(condition: other.TryReserveWithin(patience: TimeSpan.Zero, peak: (1L << 20), reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room")));
+            }
             if (pump) { Puck.Abstractions.Waiting.HostWaits.BeginPumpIteration(allowance: TimeSpan.Zero); }
             try {
                 using var pending = original.Hold();
                 Assert.False(condition: pending.Readable);
                 Assert.Equal(expected: 0L, actual: library.LostRevision);
                 other.Dispose();
+                if (plane) { account.SetHostBar(bytes: null); }
                 Assert.True(condition: SpinWait.SpinUntil(condition: () => {
                     using var held = original.Hold();
                     return held.Readable && held.Positions.Span.SequenceEqual(positions);

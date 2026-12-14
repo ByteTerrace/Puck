@@ -385,27 +385,38 @@ public sealed partial record SdfMesh {
         private const string NoEntry = "the store holds no entry";
         private const string Cancelled = "its restore was cancelled before it ran";
 
-        // Runs a restore a NeedResident caller claimed, on the caller's thread.
+        // A completed read distinguishes admission from a damaged, missing or incompatible entry.
+        // A failed resize of a destination plane is as temporary as a refused scratch reservation.
+        private readonly record struct Result(string? Failure, bool Deferred = false) {
+            public static Result Of(SdfMeshStore.EntryRead read) =>
+                read.Found ? default : new(read.Refusal ?? NoEntry, read.WaitsForMemory);
+
+            public static Result Of(Exception exception) =>
+                new($"{exception.GetType().Name}: {exception.Message}", HostMemoryRefusedException.Of(exception) is not null);
+
+            public static Result Complete(SdfMeshStore.EntryRead read) {
+                while (!read.Advance(budget: WorkBudget.Unbounded)) { }
+                return Of(read);
+            }
+        }
+
         private void RunClaimed() {
             var claimed = new List<Payload>();
-            var filled = false;
-            string? failure;
+            Result result;
 
             try {
                 var refill = Claim(claimed: claimed);
 
                 if (library.Disk is { } disk) {
-                    // A declined entry says why: its parts no longer fit these blocks, or the read found no workspace memory.
-                    filled = disk.TryReadInto(declined: out _, geometry: geometry, identity: identity, materials: out _, mesh: out _, refusal: out var refusal, storage: refill, taking: materials, restoring: true);
-                    failure = (filled ? null : (refusal ?? NoEntry));
+                    using var read = disk.BeginRead(geometry: geometry, identity: identity, restoring: true, storage: refill, taking: materials);
+                    result = Result.Complete(read);
                 } else {
-                    failure = NoEntry;
+                    result = new(NoEntry);
                 }
             } catch (Exception exception) {
-                filled = false;
-                failure = Described(exception: exception);
+                result = Result.Of(exception);
             }
-            Publish(attempt: null, claimed: claimed, failure: failure, filled: filled);
+            Publish(attempt: null, claimed: claimed, result: result);
         }
         // Claims each payload that owns a let-go block, into `claimed`, and returns the storage the decode refills: the
         // blocks the claimed payloads hold.
@@ -433,8 +444,7 @@ public sealed partial record SdfMesh {
         }
         // A sound entry that lacked workspace is still the backing for every claim. Release the failed
         // attempt's scratch and let the queue admit a fresh read. One queued attempt covers all needs.
-        private void Publish(Attempt? attempt, List<Payload> claimed, bool filled, string? failure) {
-            var deferred = !filled && (failure?.EndsWith(SdfMeshStore.WorkspaceRefusal, StringComparison.Ordinal) == true);
+        private void Publish(Attempt? attempt, List<Payload> claimed, Result result) {
             var retry = false;
 
             lock (m_gate) {
@@ -445,15 +455,15 @@ public sealed partial record SdfMesh {
                     m_attempt = null;
                 }
                 m_running = false;
-                retry = deferred && (m_needs != 0) && (m_bytes > 0);
+                retry = result.Deferred && (m_needs != 0) && (m_bytes > 0);
                 m_deferred = retry;
-                if (filled) {
+                if (result.Failure is null) {
                     m_state = State.Resident;
                     _ = Interlocked.Increment(location: ref Restores);
                     _ = Interlocked.Add(location1: ref RestoredBytes, value: m_bytes);
                     _ = Interlocked.Add(location1: ref ReleasedNow, value: -m_bytes);
                     if ((m_needs == 0) && (m_bytes > 0)) { IdleUnderGate(); }
-                } else if (deferred) {
+                } else if (result.Deferred) {
                     m_state = retry ? State.Restoring : State.Released;
                     _ = Interlocked.Increment(location: ref RestoreDeferrals);
                 } else {
@@ -463,14 +473,14 @@ public sealed partial record SdfMesh {
             }
             foreach (var owner in claimed) { owner.Release(cached: false); }
             if (retry) { Enqueue(); }
-            if (!filled && !deferred) { Missed(failure: (failure ?? "unknown")); }
+            if (result is { Failure: { } reason, Deferred: false }) { Missed(failure: reason); }
         }
         // Counts a restore that ended lost and loses its geometry, whose groups bake again.
         private void Missed(string failure) {
             _ = Interlocked.Increment(location: ref RestoreMisses);
             library.Lose(geometry: geometry, identity: identity, reason: failure);
         }
-        private static string Described(Exception exception) => $"{exception.GetType().Name}: {exception.Message}";
+
 
         // An opening job's unit (RestoreJob): claims the restore for an attempt unless it already ran (on a NeedResident
         // caller) or another job or caller claimed it, which gives back the job's slot; a job cancelled before it claims
@@ -493,28 +503,28 @@ public sealed partial record SdfMesh {
 
             JobAdmission admission = default;
             RestoreJob? fetch = null;
-            string? failure = null;
+            Result result = default;
 
             try {
                 var refill = Claim(claimed: attempt.Claimed);
 
                 if (library.Disk is not { } disk) {
-                    failure = NoEntry;
+                    result = new(NoEntry);
                 } else {
                     var read = attempt.Read = disk.BeginRead(geometry: geometry, identity: identity, restoring: true, storage: refill, taking: materials);
 
                     if (!read.Open(asynchronous: true)) {
-                        failure = (read.Refusal ?? NoEntry);
+                        result = Result.Of(read);
                     } else if (!read.TryReserveEntry(patience: TimeSpan.Zero)) {
                         fetch = RestoreJob.Fetching(attempt: attempt, restorable: this);
                         admission = new JobAdmission(memory: read.Owner, peak: read.EntryBytes) { KeepsReservation = true };
                     }
                 }
             } catch (Exception exception) {
-                failure = Described(exception: exception);
+                result = Result.Of(exception);
             }
-            if (failure is not null) {
-                Finish(attempt: attempt, failure: failure, filled: false);
+            if (result.Failure is not null) {
+                Finish(attempt: attempt, result: result);
                 return JobStep.Done;
             }
             // The fetching job holds the read before it is the attempt's, so a caller that takes its step over and ends the
@@ -538,15 +548,15 @@ public sealed partial record SdfMesh {
         private JobStep Fetch(Attempt attempt, RestoreJob job, JobUnit unit) {
             if (!TryTakeTurn(attempt: attempt, job: job, step: AttemptStep.Fetch, unit: unit, done: out var step)) { return step; }
 
-            string? failure = null;
+            Result result = default;
 
             try {
-                if (!attempt.Read!.TryReserveEntry(patience: TimeSpan.Zero)) { failure = $"its entry {SdfMeshStore.WorkspaceRefusal}"; }
+                if (!attempt.Read!.TryReserveEntry(patience: TimeSpan.Zero)) { result = new(SdfMeshStore.WorkspaceRefusal, Deferred: true); }
             } catch (Exception exception) {
-                failure = Described(exception: exception);
+                result = Result.Of(exception);
             }
-            if (failure is not null) {
-                Finish(attempt: attempt, failure: failure, filled: false);
+            if (result.Failure is not null) {
+                Finish(attempt: attempt, result: result);
             } else {
                 lock (m_gate) {
                     attempt.Turn = false;
@@ -572,7 +582,7 @@ public sealed partial record SdfMesh {
             try {
                 admission = (read.Ended ? default : new JobAdmission(memory: read.Owner, peak: read.DecodePeak) { KeepsReservation = true });
             } catch (Exception exception) {
-                Abandoned(attempt: attempt, failure: Described(exception: exception));
+                Abandoned(attempt: attempt, result: Result.Of(exception));
                 return;
             }
 
@@ -594,17 +604,15 @@ public sealed partial record SdfMesh {
             if (!TryTakeTurn(attempt: attempt, job: job, step: AttemptStep.Decode, unit: unit, done: out var step)) { return step; }
 
             var ended = true;
-            var filled = false;
-            string? failure;
+            Result result;
 
             try {
                 var read = attempt.Read!;
 
                 ended = read.Advance(budget: unit.Budget);
-                filled = (ended && read.Found);
-                failure = (filled ? null : (read.Refusal ?? NoEntry));
+                result = ended ? Result.Of(read) : default;
             } catch (Exception exception) {
-                failure = Described(exception: exception);
+                result = Result.Of(exception);
             }
             if (!ended) {
                 lock (m_gate) {
@@ -613,7 +621,7 @@ public sealed partial record SdfMesh {
                 }
                 return JobStep.Continue;
             }
-            Finish(attempt: attempt, failure: failure, filled: filled);
+            Finish(attempt: attempt, result: result);
             if (job.TryEnd()) { attempt.Unhold(); }
             return JobStep.Done;
         }
@@ -636,33 +644,28 @@ public sealed partial record SdfMesh {
         // entry's reservation with the store's patience and its bytes read synchronously where the attempt waited for them,
         // then the decode to its end, and publishes what it answered.
         private void Help(Attempt attempt) {
-            var filled = false;
-            string? failure;
+            Result result;
 
             try {
-                var read = attempt.Read!;
-
-                while (!read.Advance(budget: WorkBudget.Unbounded)) { }
-                filled = read.Found;
-                failure = (filled ? null : (read.Refusal ?? NoEntry));
+                result = Result.Complete(attempt.Read!);
             } catch (Exception exception) {
-                failure = Described(exception: exception);
+                result = Result.Of(exception);
             }
-            Finish(attempt: attempt, failure: failure, filled: filled);
+            Finish(attempt: attempt, result: result);
         }
         // Ends an attempt whose turn the caller holds: a read cut short abandons what it wrote into the blocks, the restore
         // publishes, and the attempt lets go of its hold on its read and gives back its slot.
-        private void Finish(Attempt attempt, bool filled, string? failure) {
+        private void Finish(Attempt attempt, Result result) {
             try {
-                if (!filled) { attempt.Read?.Abandon(); }
+                if (result.Failure is not null) { attempt.Read?.Abandon(); }
             } finally {
-                Publish(attempt: attempt, claimed: attempt.Claimed, failure: failure, filled: filled);
+                Publish(attempt: attempt, claimed: attempt.Claimed, result: result);
                 attempt.Unhold();
                 attempt.Queue.Free();
             }
         }
         // Ends an attempt whose fetch met a failure outside any unit, unless a NeedResident caller holds its turn or it ended.
-        private void Abandoned(Attempt attempt, string failure) {
+        private void Abandoned(Attempt attempt, Result result) {
             RestoreJob? stale;
 
             lock (m_gate) {
@@ -672,7 +675,7 @@ public sealed partial record SdfMesh {
                 attempt.Next = null;
             }
             stale?.Cancel();
-            Finish(attempt: attempt, failure: failure, filled: false);
+            Finish(attempt: attempt, result: result);
         }
         // Ends a restore no job will claim (its opening job discarded before it ran, or no pool to queue it on): lost, unless
         // it already ran or a caller or another job claimed it; and gives back the slot the job held.
@@ -701,7 +704,7 @@ public sealed partial record SdfMesh {
                     ends = true;
                 }
             }
-            if (ends) { Finish(attempt: attempt, failure: Cancelled, filled: false); }
+            if (ends) { Finish(attempt: attempt, result: new Result(Cancelled)); }
             attempt.Unhold();
         }
 

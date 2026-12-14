@@ -36,8 +36,9 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <summary>Gets the allocator supplied by the host, or null for a managed-only offline library.</summary>
     public IAllocator? Allocator { get; } = allocator;
 
-    /// <summary>Gets the single process byte-accounting authority.</summary>
-    public MemoryAccount Account => MemoryAccount.Shared;
+    /// <summary>Gets the single account for store scratch and published planes. A memory-only library
+    /// uses the process account, as does the default store.</summary>
+    public MemoryAccount Account => Disk?.Account ?? MemoryAccount.Shared;
 
     private bool m_listening;
 

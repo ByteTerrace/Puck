@@ -176,6 +176,9 @@ internal static class SdfMeshStoreDecoder {
         public string? Refusal { get; private set; }
         /// <summary>Gets whether the entry is sound but the storage, or the workspace's account, did not take it.</summary>
         public bool Declined { get; private set; }
+        /// <summary>Gets whether a refusal is transient, including a plane owner refusing a refill after
+        /// the decode scratch was admitted. An incompatible storage shape is a permanent refusal.</summary>
+        public bool WaitsForMemory { get; private set; }
 
         /// <inheritdoc/>
         public bool Advance(WorkBudget budget) {
@@ -186,7 +189,7 @@ internal static class SdfMeshStoreDecoder {
                 }
                 return true;
             } catch (HostMemoryRefusedException exception) {
-                return Refuse(declined: true, refusal: exception.Message);
+                return WaitForMemory(exception.Message);
             } catch (Exception exception) when ((exception is IOException or InvalidDataException or ArgumentException or OverflowException)) {
                 return Refuse(refusal: $"is no mesh: {exception.Message}");
             } catch {
@@ -234,7 +237,7 @@ internal static class SdfMeshStoreDecoder {
             if (m_hash.GetCurrentHashAsUInt128() != BinaryPrimitives.ReadUInt128LittleEndian(source: bytes[body.Length..])) { return Refuse(refusal: "fails its checksum"); }
             if (!TryHeader(body: body, compressed: out _, key: m_key, length: out m_length, refusal: out var refusal)) { return Refuse(refusal: refusal); }
             m_decoded = new OwnedBuffer<byte>(allocator: m_allocator, observer: m_owner);
-            if (!m_workspace.TryReserve(bytes: (((long)bytes.Length) + m_length), owner: m_owner)) { return Refuse(declined: true, refusal: SdfMeshStore.WorkspaceRefusal); }
+            if (!m_workspace.TryReserve(bytes: (((long)bytes.Length) + m_length), owner: m_owner)) { return WaitForMemory(SdfMeshStore.WorkspaceRefusal); }
             m_decoded.Resize(clear: false, length: m_length, preserve: false);
             m_inflater = new ZLibDecoder();
             m_phase = Phase.Inflate;
@@ -342,6 +345,10 @@ internal static class SdfMeshStoreDecoder {
             Refusal = null;
             Release();
             return true;
+        }
+        private bool WaitForMemory(string refusal) {
+            WaitsForMemory = true;
+            return Refuse(declined: true, refusal: refusal);
         }
         // Ends the decode refused: nothing is handed on, and what it holds is released.
         private bool Refuse(string refusal, bool declined = false) {

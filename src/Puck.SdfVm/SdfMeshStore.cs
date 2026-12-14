@@ -485,6 +485,8 @@ public sealed class SdfMeshStore {
         /// <summary>Gets whether the entry is sound but was not taken: its storage refused its shape, or the account had no
         /// room for its scratch (<see cref="WorkspaceRefusal"/>).</summary>
         public bool Declined { get; private set; }
+        /// <summary>Gets whether the read can retry when its scratch or destination planes fit.</summary>
+        internal bool WaitsForMemory { get; private set; }
         /// <summary>Gets whether a held entry's bytes were refused, rather than unreadable or declined.</summary>
         public bool Damaged { get; private set; }
 
@@ -625,6 +627,7 @@ public sealed class SdfMeshStore {
         private bool Decline() {
             Refusal = $"{Path.GetFileName(path: m_path)} {WorkspaceRefusal}";
             Declined = true;
+            WaitsForMemory = true;
             End();
             return true;
         }
@@ -668,6 +671,7 @@ public sealed class SdfMeshStore {
             Mesh = m_decode.Mesh;
             Materials = m_decode.Materials;
             Declined = m_decode.Declined;
+            WaitsForMemory = m_decode.WaitsForMemory;
             if (m_decode.Decoded) {
                 Found = true;
             } else {
