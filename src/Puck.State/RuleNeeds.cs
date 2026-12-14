@@ -114,6 +114,15 @@ public sealed class RuleNeedsBuilder {
     /// schedule asks its host to version (<see cref="IStateReader.TryScheduleFact"/>).</summary>
     public IReadOnlyList<ICompiledFact> FacetFacts => m_facetFacts;
 
+    /// <summary>Gets the host-owned rows recorded so far.</summary>
+    public IReadOnlyList<int> HostOwnedRows => m_hostOwnedRows;
+
+    /// <summary>Gets whether any recorded observation reads the tick.</summary>
+    public bool ReadsTick => m_readsTick;
+
+    /// <summary>Gets whether any recorded observation reads the search ply.</summary>
+    public bool ReadsSearchPly => m_readsSearchPly;
+
     private bool m_effectReadsTick;
     private bool m_irreversible;
     private bool m_readsSearchPly;

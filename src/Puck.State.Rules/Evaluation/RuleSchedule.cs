@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Puck.State.Rules;
@@ -232,6 +233,22 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         ArgumentNullException.ThrowIfNull(argument: reader);
         ArgumentNullException.ThrowIfNull(argument: reads);
 
+        if (reads is CellAccess[] array) {
+            return BuildCore(reads: array.AsSpan(), readsTick: needs.ReadsTick, readsSearchPly: needs.ReadsSearchPly, hostOwnedRows: needs.HostOwnedRows, facts: facts, reader: reader, hostDependent: out _, set: set, deadline: deadline, held: held);
+        }
+        if (reads is List<CellAccess> list) {
+            return BuildCore(reads: CollectionsMarshal.AsSpan(list: list), readsTick: needs.ReadsTick, readsSearchPly: needs.ReadsSearchPly, hostOwnedRows: needs.HostOwnedRows, facts: facts, reader: reader, hostDependent: out _, set: set, deadline: deadline, held: held);
+        }
+
+        var copy = new CellAccess[reads.Count];
+
+        for (var index = 0; (index < reads.Count); index++) {
+            copy[index] = reads[index];
+        }
+        return BuildCore(reads: copy.AsSpan(), readsTick: needs.ReadsTick, readsSearchPly: needs.ReadsSearchPly, hostOwnedRows: needs.HostOwnedRows, facts: facts, reader: reader, hostDependent: out _, set: set, deadline: deadline, held: held);
+    }
+
+    internal static RuleSchedule BuildCore(ReadOnlySpan<CellAccess> reads, bool readsTick, bool readsSearchPly, IReadOnlyList<int> hostOwnedRows, IReadOnlyList<ICompiledFact> facts, IStateReader reader, out bool hostDependent, SweepSet? set = null, RuleDeadline? deadline = null, RuleSchedule? held = null) {
         // A derivation the host's own answers start (a host that schedules a fact by building another schedule) takes a
         // builder of its own; every other one runs on the thread's.
         var builder = (ThreadBuilder ??= new Builder());
@@ -241,7 +258,8 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         }
         builder.InUse = true;
         try {
-            builder.Derive(facts: facts, needs: needs, reader: reader, reads: reads);
+            builder.Derive(reads: reads, readsTick: readsTick, readsSearchPly: readsSearchPly, hostOwnedRows: hostOwnedRows, facts: facts, reader: reader);
+            hostDependent = builder.HostDependent;
 
             var resolved = (set ?? SweepSet.None);
 
@@ -253,6 +271,8 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             builder.InUse = false;
         }
     }
+
+    internal RuleSchedule WithSet(SweepSet set) => (SameSet(left: Set, right: set) ? this : (this with { Set = set }));
 
     // Each thread's schedule derivation scratch: what Build gathers before it knows the schedule, kept across builds so a
     // build allocates the schedule's own arrays alone, and nothing when it keeps the one held.
@@ -280,19 +300,23 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         private ArenaLayout? m_layout;
         private IReadOnlyList<StateDescriptor>? m_descriptors;
         private RuleVolatility m_volatility;
+        private bool m_hostDependent;
 
-        public void Derive(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader) {
+        public bool HostDependent => m_hostDependent;
+
+        public void Derive(ReadOnlySpan<CellAccess> reads, bool readsTick, bool readsSearchPly, IReadOnlyList<int> hostOwnedRows, IReadOnlyList<ICompiledFact> facts, IStateReader reader) {
             m_reader = reader;
             m_layout = reader.Arena.Layout;
             m_descriptors = reader.Catalog.Descriptors;
             m_volatility = RuleVolatility.None;
-            if (needs.ReadsTick) {
+            m_hostDependent = (readsSearchPly || (hostOwnedRows.Count > 0) || (facts.Count > 0));
+            if (readsTick) {
                 m_volatility |= RuleVolatility.ReadsTick;
             }
-            if (needs.ReadsSearchPly && !reader.SearchPlyIsFixed) {
+            if (readsSearchPly && !reader.SearchPlyIsFixed) {
                 m_volatility |= RuleVolatility.ReadsSearchPly;
             }
-            foreach (var row in needs.HostOwnedRows) {
+            foreach (var row in hostOwnedRows) {
                 var factsBefore = m_factReads.Count;
 
                 if (reader.TryScheduleHostOwnedRow(facts: m_factReads, rowOrdinal: row)) {
@@ -317,7 +341,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
                 // The read-back spells the fact's kind (Describe); a derivation only keeps the fact.
                 m_unversioned.Add(item: fact);
             }
-            for (var index = 0; (index < reads.Count); index++) {
+            for (var index = 0; (index < reads.Length); index++) {
                 var access = reads[index];
 
                 Row(ordinal: access.RowOrdinal);
@@ -439,6 +463,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             m_reader = null;
             m_layout = null;
             m_descriptors = null;
+            m_hostDependent = false;
         }
 
         private bool IsSeen(int ordinal) => (m_rows.BinarySearch(item: ordinal) >= 0);
@@ -453,6 +478,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             if (((uint)ordinal) >= ((uint)layout.RowCount)) {
                 // A read whose row the layout does not carry is unprovable rather than absent: whatever answers it
                 // answers outside the arena's versions.
+                m_hostDependent = true;
                 m_volatility |= RuleVolatility.UnknownRow;
                 m_unproven.Add(item: ordinal);
 
@@ -470,6 +496,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             var descriptors = m_descriptors!;
 
             if ((((uint)ordinal) < ((uint)descriptors.Count)) && descriptors[ordinal].HostOwned) {
+                m_hostDependent = true;
                 var factsBefore = m_factReads.Count;
 
                 if (!reader.TryScheduleHostOwnedRow(facts: m_factReads, rowOrdinal: ordinal)) {
@@ -505,11 +532,12 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             }
             CollectionsTrim(count: kept, list: list);
         }
-        private static bool SameSet(SweepSet left, SweepSet right) => (
-            ReferenceEquals(objA: left, objB: right) ||
-            ((left.Versioned == right.Versioned) && left.Rows.AsSpan().SequenceEqual(other: right.Rows) && left.Facts.AsSpan().SequenceEqual(other: right.Facts))
-        );
     }
+
+    private static bool SameSet(SweepSet left, SweepSet right) => (
+        ReferenceEquals(objA: left, objB: right) ||
+        ((left.Versioned == right.Versioned) && left.Rows.AsSpan().SequenceEqual(other: right.Rows) && left.Facts.AsSpan().SequenceEqual(other: right.Facts))
+    );
     /// <summary>Spells the schedule for a read-back: the rows and host facts it depends on by name, and every reason it
     /// is volatile.</summary>
     /// <param name="reader">The reader whose catalog names the rows and which names its fact sources.</param>

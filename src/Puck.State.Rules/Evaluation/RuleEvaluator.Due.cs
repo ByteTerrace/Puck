@@ -186,7 +186,7 @@ public sealed partial class RuleEvaluator {
         CollectSweptBodies(into: m_dueLive, rule: list.Rules[index]);
         list.SnapshotLive(full: full, index: index, live: m_dueLive);
         if (full && (m_dueLive.Count > 0)) {
-            state.Bindings.EnsureCapacity(capacity: m_dueLive.Count);
+            state.EnsureBindingCapacity(capacity: m_dueLive.Count);
         }
         latch.BeginSweep();
 
@@ -363,7 +363,7 @@ public sealed partial class RuleEvaluator {
         var cap = new FiringCap(limit: list.Rules[index].MaxFirings);
 
         if (full && (count > 0)) {
-            state.Bindings.EnsureCapacity(capacity: count);
+            state.EnsureBindingCapacity(capacity: count);
         }
 
         latch.BeginSweep();

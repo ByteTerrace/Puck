@@ -113,12 +113,10 @@ public sealed record CompiledWorldFactsRule : CompiledRule {
         }
     }
     /// <inheritdoc/>
-    public override IEnumerable<IRuleEffect> EffectArms() {
-        foreach (var effect in Effects) { yield return effect; }
-        if (Decision is not { } decision) {
-            yield break;
-        }
+    public override IEnumerable<IRuleEffect> EffectArms() => ((Decision is null) ? Effects : DecisionEffectArms(decision: Decision));
 
+    private IEnumerable<IRuleEffect> DecisionEffectArms(CompiledWorldFactsDecision decision) {
+        foreach (var effect in Effects) { yield return effect; }
         foreach (var effect in decision.OnNoChoice) { yield return effect; }
         foreach (var option in decision.Options) {
             foreach (var effect in option.Effects) { yield return effect; }

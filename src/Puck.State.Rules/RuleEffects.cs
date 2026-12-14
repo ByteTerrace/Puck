@@ -19,6 +19,11 @@ public static class RuleEffects {
             CollectResolved(effect: effect, into: into);
         }
     }
+
+    internal static void CollectEffectReads(IRuleEffect effect, List<CellAccess> into) {
+        effect.CollectReads(into: into);
+        CollectResolved(effect: effect, into: into);
+    }
     // What the evaluator reads to fire an effect before the effect's own work: taken from the shapes the evaluator
     // dispatches on, at every depth, so an effect cannot leave one out.
     private static void CollectResolved(IRuleEffect effect, List<CellAccess> into) {

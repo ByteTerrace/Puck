@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 using Puck.Abstractions.Memory;
@@ -57,9 +58,7 @@ public readonly record struct LatchKey(int Left, int Right, long LeftGeneration 
 /// faults or refuses has not crossed its Edge, and a firing committed inside an enclosing scope is undone with that
 /// scope. <see cref="Restore"/> and <see cref="Clear"/> are lifecycle writes between ticks and refuse to run inside a
 /// scope.</remarks>
-/// <param name="fresh">Whether the latch stays fresh (<see cref="Fresh"/>): it keeps no edge bit at all, for a caller
-/// that judges independent positions and never reads a crossing back.</param>
-public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDisposable {
+public sealed class RuleLatch : IJournalParticipant, IDisposable {
     private const int MaxPooledSliceLength = 16;
 
     /// <summary>Releases native version storage when the latch is finalized.</summary>
@@ -72,7 +71,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     /// candidate over one, which gives every candidate exactly what judging it over a <see cref="Reset"/> latch gives,
     /// since nothing within one evaluation reads a binding's bit back (each binding of a sweep and each rule name is
     /// judged once). A fresh latch is not simulation state worth hashing: it hashes and flattens as empty.</summary>
-    public bool Fresh { get; } = fresh;
+    public bool Fresh { get; }
 
     private const byte HeldAbsent = 0;
     private const byte HeldClosed = 1;
@@ -83,6 +82,191 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         HeldClosed => false,
         _ => null,
     });
+
+    private const byte SlotEmpty = 0;
+    private const byte SlotOccupied = 1;
+    private const byte SlotTombstone = 2;
+
+    internal struct BindingSlot {
+        public LatchKey Key;
+        public int EntryIndex;
+        public byte State;
+    }
+
+    internal struct NativeBindingTable {
+        private OwnedBuffer<BindingSlot>? m_slots;
+        private int m_count;
+        private int m_tombstones;
+
+        public ReadOnlySpan<BindingSlot> Slots => ((m_slots is null) ? [] : m_slots.GetSpan());
+
+        private static uint Hash(LatchKey key) {
+            var h = ((((ulong)(uint)key.Left) << 32) | ((uint)key.Right));
+
+            h ^= unchecked((ulong)key.LeftGeneration) * 0x9E3779B97F4A7C15UL;
+            h ^= (unchecked((ulong)key.RightGeneration) * 0xBF58476D1CE4E5B9UL);
+            h ^= (h >> 30);
+            h *= 0xBF58476D1CE4E5B9UL;
+            h ^= (h >> 27);
+            h *= 0x94D049BB133111EBUL;
+            h ^= (h >> 31);
+            return ((uint)h ^ ((uint)(h >> 32)));
+        }
+
+        public readonly bool TryGetValue(LatchKey key, out int entryIndex) {
+            if ((m_slots is null) || (m_count == 0)) {
+                entryIndex = -1;
+                return false;
+            }
+
+            var span = m_slots.GetSpan();
+            var mask = (span.Length - 1);
+            var index = (((int)Hash(key: key)) & mask);
+
+            while (true) {
+                ref readonly var slot = ref span[index];
+
+                if (slot.State == SlotEmpty) {
+                    entryIndex = -1;
+                    return false;
+                }
+                if ((slot.State == SlotOccupied) && (slot.Key == key)) {
+                    entryIndex = slot.EntryIndex;
+                    return true;
+                }
+                index = ((index + 1) & mask);
+            }
+        }
+
+        public void EnsureCapacity(int capacity, RuleLatch owner) {
+            if (capacity <= 0) {
+                return;
+            }
+
+            var minSlots = Math.Max(val1: 4, val2: ((int)BitOperations.RoundUpToPowerOf2(value: ((uint)(((capacity * 10) + 6) / 7)))));
+
+            if ((m_slots is null) || (minSlots > m_slots.Length)) {
+                Rehash(newCapacity: minSlots, owner: owner);
+            }
+        }
+
+        public int GetOrAdd(LatchKey key, RuleLatch owner) {
+            if ((m_slots is null) || (((m_count + m_tombstones + 1) * 10) >= (m_slots.Length * 7))) {
+                int target;
+
+                if (m_slots is null) {
+                    target = 4;
+                } else if (((m_count + 1) * 10) < (m_slots.Length * 5)) {
+                    target = m_slots.Length;
+                } else {
+                    target = (m_slots.Length * 2);
+                }
+                Rehash(newCapacity: target, owner: owner);
+            }
+
+            var span = m_slots!.GetSpan();
+            var mask = (span.Length - 1);
+            var index = (((int)Hash(key: key)) & mask);
+            var firstTombstone = -1;
+
+            while (true) {
+                ref var slot = ref span[index];
+
+                if (slot.State == SlotEmpty) {
+                    var targetIndex = ((firstTombstone >= 0) ? firstTombstone : index);
+                    ref var target = ref span[targetIndex];
+                    var allocated = owner.AllocateEntry();
+
+                    if (target.State == SlotTombstone) {
+                        m_tombstones--;
+                    }
+                    target.Key = key;
+                    target.EntryIndex = allocated;
+                    target.State = SlotOccupied;
+                    m_count++;
+                    return allocated;
+                }
+                if (slot.State == SlotOccupied) {
+                    if (slot.Key == key) {
+                        return slot.EntryIndex;
+                    }
+                } else if (firstTombstone < 0) {
+                    firstTombstone = index;
+                }
+                index = ((index + 1) & mask);
+            }
+        }
+
+        public bool Remove(LatchKey key, out int entryIndex) {
+            if ((m_slots is null) || (m_count == 0)) {
+                entryIndex = -1;
+                return false;
+            }
+
+            var span = m_slots.GetSpan();
+            var mask = (span.Length - 1);
+            var index = (((int)Hash(key: key)) & mask);
+
+            while (true) {
+                ref var slot = ref span[index];
+
+                if (slot.State == SlotEmpty) {
+                    entryIndex = -1;
+                    return false;
+                }
+                if ((slot.State == SlotOccupied) && (slot.Key == key)) {
+                    entryIndex = slot.EntryIndex;
+                    slot.Key = default;
+                    slot.EntryIndex = -1;
+                    slot.State = SlotTombstone;
+                    m_count--;
+                    m_tombstones++;
+                    return true;
+                }
+                index = ((index + 1) & mask);
+            }
+        }
+
+        public void Clear() {
+            m_slots?.GetSpan().Clear();
+            m_count = 0;
+            m_tombstones = 0;
+        }
+
+        public void Release(NativeStorage storage) {
+            if (m_slots is not null) {
+                storage.Free(held: m_slots);
+                m_slots = null;
+            }
+            m_count = 0;
+            m_tombstones = 0;
+        }
+
+        private void Rehash(int newCapacity, RuleLatch owner) {
+            var previous = m_slots;
+            var next = owner.m_storage.Buffer<BindingSlot>(length: newCapacity);
+            var span = next.GetSpan();
+            var mask = (span.Length - 1);
+
+            if (previous is not null) {
+                foreach (ref readonly var existing in previous.GetSpan()) {
+                    if (existing.State != SlotOccupied) {
+                        continue;
+                    }
+
+                    var index = (((int)Hash(key: existing.Key)) & mask);
+
+                    while (span[index].State == SlotOccupied) {
+                        index = ((index + 1) & mask);
+                    }
+                    span[index] = existing;
+                }
+                owner.m_storage.Free(held: previous);
+            }
+            m_slots = next;
+            m_tombstones = 0;
+        }
+    }
 
     internal struct BindingMemoSlot {
         public long OwnerToken;
@@ -136,7 +320,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         // Where the latch lists the state: what a journal record names it by.
         internal int Ordinal;
 
-        internal readonly Dictionary<LatchKey, int> Bindings = [];
+        internal NativeBindingTable Bindings;
 
         // Moved by every write of an edge bit (SetHeld, a rewind, a removal, a clear): the version the rule's hash
         // digest is cached under, beside the key table and its layout the digest read names through.
@@ -150,7 +334,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         /// <summary>Returns whether the binding's gate held at its last evaluation.</summary>
         /// <param name="binding">The binding.</param>
         public bool IsHeld(LatchKey binding) =>
-            (Bindings.TryGetValue(key: binding, value: out var entryIndex) &&
+            (Bindings.TryGetValue(key: binding, entryIndex: out var entryIndex) &&
             (m_owner.m_entries[entryIndex].HeldState == HeldOpen));
         /// <summary>Gets what the evaluator spent on the rule.</summary>
         public RuleSpent Spent { get; } = new();
@@ -171,6 +355,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         internal int ScheduleEpoch;
         internal int SweepEpoch;
+        internal bool FactInvariant;
         internal RuleEvaluator.ScheduleInputs? Inputs;
 
         // A fresh latch's one entry, which every binding of the rule answers with: it never holds a bit (SetHeld,
@@ -181,17 +366,17 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         internal long NextToken() => m_owner.NextToken();
 
+        internal void EnsureBindingCapacity(int capacity) {
+            if (SharedIndex < 0) {
+                Bindings.EnsureCapacity(capacity: capacity, owner: m_owner);
+            }
+        }
+
         internal int Binding(LatchKey binding) {
             if (SharedIndex >= 0) {
                 return SharedIndex;
             }
-
-            ref var index = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: Bindings, exists: out var exists, key: binding);
-
-            if (!exists) {
-                index = m_owner.AllocateEntry();
-            }
-            return index;
+            return Bindings.GetOrAdd(key: binding, owner: m_owner);
         }
     }
 
@@ -216,23 +401,35 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         public ulong StepTicks;
     }
 
-    private readonly OwnedBuffer<BindingEntry> m_entries = new(allocator: null);
+    private readonly NativeStorage m_storage;
+    private readonly OwnedBuffer<BindingEntry> m_entries;
     private readonly Stack<int> m_freeEntries = [];
-    private readonly OwnedBuffer<BindingMemoSlot> m_memos = new(allocator: null);
+    private readonly OwnedBuffer<BindingMemoSlot> m_memos;
     private Stack<int>?[]? m_freeMemoSlices;
-    private readonly OwnedBuffer<ulong> m_versions = new(allocator: null);
+    private readonly OwnedBuffer<ulong> m_versions;
     private Stack<int>?[]? m_freeSlices;
     private long m_nextToken;
     private int m_disposed;
 
-    /// <summary>Releases native entry, memo, and version storage held by the latch.</summary>
+    /// <summary>Initializes a new instance of the <see cref="RuleLatch"/> class.</summary>
+    /// <param name="fresh">Whether the latch stays fresh (<see cref="Fresh"/>): it keeps no edge bit at all, for a
+    /// caller that judges independent positions and never reads a crossing back.</param>
+    public RuleLatch(bool fresh = false) : this(fresh: fresh, storage: new NativeStorage()) { }
+
+    private RuleLatch(bool fresh, NativeStorage storage) {
+        Fresh = fresh;
+        m_storage = storage;
+        m_entries = storage.Hold(held: new OwnedBuffer<BindingEntry>(allocator: storage.Allocator, observer: storage.Observer));
+        m_memos = storage.Hold(held: new OwnedBuffer<BindingMemoSlot>(allocator: storage.Allocator, observer: storage.Observer));
+        m_versions = storage.Hold(held: new OwnedBuffer<ulong>(allocator: storage.Allocator, observer: storage.Observer));
+    }
+
+    /// <summary>Releases native entry, memo, version, and binding storage held by the latch.</summary>
     public void Dispose() {
         if (Interlocked.Exchange(location1: ref m_disposed, value: 1) != 0) {
             return;
         }
-        m_entries.Dispose();
-        m_memos.Dispose();
-        m_versions.Dispose();
+        m_storage.Dispose();
         GC.SuppressFinalize(obj: this);
     }
 
@@ -375,8 +572,10 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         if (state.SharedIndex >= 0) {
             ReleaseEntry(entryIndex: state.SharedIndex);
         }
-        foreach (var entryIndex in state.Bindings.Values) {
-            ReleaseEntry(entryIndex: entryIndex);
+        foreach (ref readonly var slot in state.Bindings.Slots) {
+            if (slot.State == SlotOccupied) {
+                ReleaseEntry(entryIndex: slot.EntryIndex);
+            }
         }
     }
 
@@ -420,8 +619,8 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             var count = 0;
 
             foreach (var state in m_byRule.Values) {
-                foreach (var entryIndex in state.Bindings.Values) {
-                    if (m_entries[entryIndex].HeldState != HeldAbsent) { count++; }
+                foreach (ref readonly var slot in state.Bindings.Slots) {
+                    if ((slot.State == SlotOccupied) && (m_entries[slot.EntryIndex].HeldState != HeldAbsent)) { count++; }
                 }
             }
 
@@ -507,9 +706,10 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     // Hashing and checkpoints share one canonical binding order; scheduler-only entries never enter either.
     private Span<HashEntry> OrderedBindings(RuleState state, CellKeyTable? keys) {
         m_hashScratch.Clear();
-        foreach (var (binding, entryIndex) in state.Bindings) {
-            if (ReadHeld(state: m_entries[entryIndex].HeldState) is not { } held) { continue; }
-            m_hashScratch.Add(new HashEntry(binding, held, LeftIdentity(binding, keys)));
+        foreach (ref readonly var slot in state.Bindings.Slots) {
+            if (slot.State != SlotOccupied) { continue; }
+            if (ReadHeld(state: m_entries[slot.EntryIndex].HeldState) is not { } held) { continue; }
+            m_hashScratch.Add(new HashEntry(slot.Key, held, LeftIdentity(slot.Key, keys)));
         }
         var ordered = CollectionsMarshal.AsSpan(m_hashScratch);
         ordered.Sort(comparison: static (left, right) => {
@@ -636,7 +836,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     // Removes one binding's edge bit, recording what it held when a scope is open so the scope's rewind brings it back:
     // what a sweep's end, a partial sweep and a candidate's reset do. Between scopes the removal is the writer's own.
     private void RemoveHeld(ArenaJournal journal, RuleState state, LatchKey binding) {
-        if (!state.Bindings.TryGetValue(key: binding, value: out var entryIndex) || (ReadHeld(state: m_entries[entryIndex].HeldState) is not { } held)) {
+        if (!state.Bindings.TryGetValue(key: binding, entryIndex: out var entryIndex) || (ReadHeld(state: m_entries[entryIndex].HeldState) is not { } held)) {
             return;
         }
         if (journal.ScopeOpen) {
@@ -667,9 +867,10 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         SchedulerEpoch++;
         foreach (var state in m_byRule.Values) {
-            foreach (var (binding, entryIndex) in state.Bindings) {
-                RemoveHeld(journal, state, binding);
-                ForgetEntry(entryIndex: entryIndex);
+            foreach (ref readonly var slot in state.Bindings.Slots) {
+                if (slot.State != SlotOccupied) { continue; }
+                RemoveHeld(journal: journal, state: state, binding: slot.Key);
+                ForgetEntry(entryIndex: slot.EntryIndex);
             }
         }
 
@@ -694,6 +895,9 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     public void Clear(ArenaJournal journal) {
         RefuseInsideScope(journal: journal);
 
+        foreach (var state in m_byRule.Values) {
+            state.Bindings.Release(storage: m_storage);
+        }
         m_byRule.Clear();
         m_stateList.Clear();
         m_freeOrdinals.Clear();
@@ -726,8 +930,9 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         var state = Rule(name: name);
 
-        foreach (var entryIndex in state.Bindings.Values) {
-            ref var entry = ref m_entries[entryIndex];
+        foreach (ref readonly var slot in state.Bindings.Slots) {
+            if (slot.State != SlotOccupied) { continue; }
+            ref var entry = ref m_entries[slot.EntryIndex];
 
             entry.HeldState = HeldAbsent;
             entry.OwnerToken = 0L;
@@ -772,8 +977,10 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
     public void InvalidateScheduler() {
         SchedulerEpoch++;
         foreach (var state in m_byRule.Values) {
-            foreach (var entryIndex in state.Bindings.Values) {
-                InvalidateEntry(entryIndex: entryIndex);
+            foreach (ref readonly var slot in state.Bindings.Slots) {
+                if (slot.State == SlotOccupied) {
+                    InvalidateEntry(entryIndex: slot.EntryIndex);
+                }
             }
         }
 
@@ -801,10 +1008,13 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         ArgumentNullException.ThrowIfNull(argument: state);
         ArgumentNullException.ThrowIfNull(argument: journal);
 
-        // Dictionary.Remove does not invalidate an in-flight enumerator.
-        foreach (var (binding, entryIndex) in state.Bindings) {
-            if (m_entries[entryIndex].Touched != m_sweep) {
-                Forget(state, binding, journal);
+        var slots = state.Bindings.Slots;
+
+        for (var i = 0; (i < slots.Length); i++) {
+            var slot = slots[i];
+
+            if ((slot.State == SlotOccupied) && (m_entries[slot.EntryIndex].Touched != m_sweep)) {
+                Forget(state, slot.Key, journal);
             }
         }
     }
@@ -835,8 +1045,8 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             return false;
         }
 
-        foreach (var entryIndex in state.Bindings.Values) {
-            if (m_entries[entryIndex].HeldState == HeldOpen) {
+        foreach (ref readonly var slot in state.Bindings.Slots) {
+            if ((slot.State == SlotOccupied) && (m_entries[slot.EntryIndex].HeldState == HeldOpen)) {
                 return true;
             }
         }
@@ -866,6 +1076,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
         foreach (var name in m_byRule.Keys.ToArray()) {
             if (!live.Contains(item: name) && m_byRule.Remove(key: name, value: out var dropped)) {
                 ReleaseStateEntries(state: dropped);
+                dropped.Bindings.Release(storage: m_storage);
                 m_stateList[dropped.Ordinal] = null;
                 m_freeOrdinals.Push(item: dropped.Ordinal);
                 m_statesFor = null;
@@ -893,8 +1104,11 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
 
         foreach (var state in m_byRule.Values) {
             m_remapScratch.Clear();
-            foreach (var (binding, entryIndex) in state.Bindings) {
-                if (ReadHeld(state: m_entries[entryIndex].HeldState) is not { } held) { continue; }
+            foreach (ref readonly var slot in state.Bindings.Slots) {
+                if (slot.State != SlotOccupied) { continue; }
+                if (ReadHeld(state: m_entries[slot.EntryIndex].HeldState) is not { } held) { continue; }
+                var binding = slot.Key;
+
                 if ((binding.Left < 0) || (binding.Left >= from.Count)) {
                     m_remapScratch.Add(item: (binding, held));
                 } else if (to.TryResolve(name: from.Names[binding.Left], key: out var key)) {
@@ -955,12 +1169,12 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant, IDispos
             journal: journal,
             state: state
         );
-        if (state.Bindings.Remove(key: binding, value: out var removedIndex)) {
+        if (state.Bindings.Remove(key: binding, entryIndex: out var removedIndex)) {
             ReleaseEntry(entryIndex: removedIndex);
         }
     }
 
     private bool Touched(RuleState state, LatchKey binding) =>
-        (state.Bindings.TryGetValue(key: binding, value: out var entryIndex) &&
+        (state.Bindings.TryGetValue(key: binding, entryIndex: out var entryIndex) &&
         (m_entries[entryIndex].Touched == m_sweep));
 }

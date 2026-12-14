@@ -348,7 +348,15 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
     /// <param name="into">The read set being collected.</param>
     public virtual void CollectReads(List<CellAccess> into) {
         CollectControls(into: into);
-        RuleEffects.CollectReads(effects: [.. EffectArms()], into: into);
+        var arms = EffectArms();
+
+        if (arms is IRuleEffect[] array) {
+            RuleEffects.CollectReads(effects: array, into: into);
+        } else {
+            foreach (var effect in arms) {
+                RuleEffects.CollectEffectReads(effect: effect, into: into);
+            }
+        }
     }
     /// <summary>Enumerates the root effects in every branch the rule or its extension can run.</summary>
     public virtual IEnumerable<IRuleEffect> EffectArms() => Effects;

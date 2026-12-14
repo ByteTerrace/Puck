@@ -257,7 +257,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             RuleSchedule.Build(Reads, Needs, Needs.FacetFacts, host, set, deadline, held);
     }
 
-    internal sealed record ScheduleInputs(Observations Check, Observations? Fire, Observations[] Locals);
+    internal sealed record ScheduleInputs(Observations? Check, Observations? Fire, Observations?[]? Locals);
 
     /// <summary>Gets the number of compiled rules walked to collect scheduling dependencies.</summary>
     public long ScheduleWalks { get; private set; }
@@ -281,72 +281,71 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         return (((existing is not null) && span.SequenceEqual(other: existing)) ? existing : span.ToArray());
     }
 
-    private ScheduleInputs CollectSchedule(CompiledRule rule) {
-        ScheduleWalks++;
-        var needs = m_needsScratch;
-        var deadline = rule.Gate.Deadline;
-
-        needs.Clear();
-        m_readScratch.Clear();
-        try {
-            RuleDataflow.CollectJudgement(rule, m_readScratch, needs, deadline);
-            var check = new Observations(DistinctScratch(), needs.Build());
-            var locals = rule.Locals ?? [];
-            var inputs = new Observations[locals.Length];
-            for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
-                var local = locals[ordinal];
-                needs.Clear();
-                RuleDataflow.CollectExpressionSchedulingFacts(local.Expression, needs);
-                inputs[ordinal] = new Observations(local.Reads, needs.Build());
-            }
-
-            // Only a Level firing without a group rewind can settle.
-            Observations? fire = null;
-            if (rule.Mode != ActionTriggerMode.Edge && rule.Effects is not [RewindGroupEffect]) {
-                m_readScratch.Clear();
-                needs.Clear();
-                RuleDataflow.CollectFiring(rule: rule, reads: m_readScratch, facts: needs, deadline: deadline);
-                fire = new Observations(DistinctScratch(existing: check.Reads), needs.Build());
-            }
-            return new ScheduleInputs(check, fire, inputs);
-        } finally {
-            needs.Clear();
-            m_readScratch.Clear();
-        }
-    }
-
     private RuleSchedule Schedule(CompiledRule rule, RuleLatch.RuleState state) {
         var sameRule = ReferenceEquals(state.ScheduleRule, rule);
         var again = sameRule && ReferenceEquals(state.ScheduleEvaluator, this);
         var epoch = m_host.FactScheduleEpoch;
+
         if (again && state.ScheduleEpoch == epoch) { return state.Schedule!; }
 
-        var inputs = sameRule ? state.Inputs! : CollectSchedule(rule);
-        var deadline = rule.Gate.Deadline;
         var sweepEpoch = m_host.SweepSetEpoch;
+
+        if (again && state.FactInvariant) {
+            var keptSet = ((state.SweepEpoch == sweepEpoch || (rule.Iteration is null && !rule.ForEachBodies && m_owner?.Owns(rule) != true))
+                ? state.Schedule!.Set
+                : SetOf(rule));
+            var rebound = state.Schedule!.WithSet(set: keptSet);
+
+            if (!ReferenceEquals(objA: rebound, objB: state.Schedule)) {
+                state.Schedule = rebound;
+                state.ScheduleToken = state.NextToken();
+            }
+            state.ScheduleEpoch = epoch;
+            state.SweepEpoch = sweepEpoch;
+            return rebound;
+        }
+        if (!sameRule || (state.Inputs is null)) {
+            return WalkAndBindSchedule(again: again, epoch: epoch, rule: rule, state: state, sweepEpoch: sweepEpoch);
+        }
+
+        var inputs = state.Inputs;
+        var deadline = rule.Gate.Deadline;
         var prevSchedule = (again ? state.Schedule : null);
         var set = again && (state.SweepEpoch == sweepEpoch ||
             (rule.Iteration is null && !rule.ForEachBodies && m_owner?.Owns(rule) != true))
             ? state.Schedule!.Set : SetOf(rule);
-        var schedule = inputs.Check.Bind(m_host, prevSchedule, deadline, set);
+        var schedule = (inputs.Check is { } check
+            ? check.Bind(m_host, prevSchedule, deadline, set)
+            : prevSchedule!.WithSet(set: set));
+
         if (!ReferenceEquals(objA: schedule, objB: prevSchedule) || (state.ScheduleToken == 0L)) {
             state.ScheduleToken = state.NextToken();
         }
-        var locals = again ? state.LocalSchedules : new RuleSchedule[inputs.Locals.Length];
-        var localTokens = ((again && (state.LocalTokens.Length == locals.Length)) ? state.LocalTokens : new long[locals.Length]);
 
-        for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
-            var previousLocal = locals[ordinal];
-            var boundLocal = inputs.Locals[ordinal].Bind(m_host, previousLocal);
+        var ruleLocals = rule.Locals;
+        RuleSchedule[] locals;
+        long[] localTokens;
 
-            locals[ordinal] = boundLocal;
-            if (!ReferenceEquals(objA: boundLocal, objB: previousLocal) || (localTokens[ordinal] == 0L)) {
-                localTokens[ordinal] = state.NextToken();
+        if (ruleLocals is not { Length: > 0 }) {
+            locals = [];
+            localTokens = [];
+        } else {
+            locals = (again ? state.LocalSchedules : new RuleSchedule[ruleLocals.Length]);
+            localTokens = ((again && (state.LocalTokens.Length == locals.Length)) ? state.LocalTokens : new long[locals.Length]);
+            for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
+                if (inputs.Locals?[ordinal] is not { } localInput) { continue; }
+                var previousLocal = locals[ordinal];
+                var boundLocal = localInput.Bind(m_host, previousLocal);
+
+                locals[ordinal] = boundLocal;
+                if (!ReferenceEquals(objA: boundLocal, objB: previousLocal) || (localTokens[ordinal] == 0L)) {
+                    localTokens[ordinal] = state.NextToken();
+                }
             }
         }
 
         var prevFiring = (again ? state.FiringSchedule : null);
-        var firingSchedule = inputs.Fire?.Bind(m_host, prevFiring, deadline);
+        var firingSchedule = ((inputs.Fire is { } fire) ? fire.Bind(m_host, prevFiring, deadline) : prevFiring);
 
         if (firingSchedule is null) {
             state.FiringToken = 0L;
@@ -357,12 +356,133 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         state.Schedule = schedule;
         state.LocalSchedules = locals;
         state.LocalTokens = localTokens;
-        state.Inputs = inputs;
         state.ScheduleRule = rule;
         state.ScheduleEvaluator = this;
         state.ScheduleEpoch = epoch;
         state.SweepEpoch = sweepEpoch;
         return schedule;
+    }
+
+    private RuleSchedule WalkAndBindSchedule(CompiledRule rule, RuleLatch.RuleState state, bool again, int epoch, int sweepEpoch) {
+        ScheduleWalks++;
+        var needs = m_needsScratch;
+        var deadline = rule.Gate.Deadline;
+        var prevSchedule = (again ? state.Schedule : null);
+        var set = again && (state.SweepEpoch == sweepEpoch ||
+            (rule.Iteration is null && !rule.ForEachBodies && m_owner?.Owns(rule) != true))
+            ? state.Schedule!.Set : SetOf(rule);
+
+        needs.Clear();
+        m_readScratch.Clear();
+        try {
+            RuleDataflow.CollectJudgement(rule, m_readScratch, needs, deadline);
+            var schedule = RuleSchedule.BuildCore(
+                deadline: deadline,
+                facts: needs.FacetFacts,
+                held: prevSchedule,
+                hostDependent: out var checkHostDependent,
+                hostOwnedRows: needs.HostOwnedRows,
+                reader: m_host,
+                reads: CollectionsMarshal.AsSpan(list: m_readScratch),
+                readsSearchPly: needs.ReadsSearchPly,
+                readsTick: needs.ReadsTick,
+                set: set
+            );
+            Observations? checkObs = (checkHostDependent ? new Observations(DistinctScratch(), needs.Build()) : null);
+
+            if (!ReferenceEquals(objA: schedule, objB: prevSchedule) || (state.ScheduleToken == 0L)) {
+                state.ScheduleToken = state.NextToken();
+            }
+
+            var ruleLocals = rule.Locals;
+            RuleSchedule[] locals;
+            long[] localTokens;
+            Observations?[]? localObs = null;
+
+            if (ruleLocals is not { Length: > 0 }) {
+                locals = [];
+                localTokens = [];
+            } else {
+                locals = ((again && (state.LocalSchedules.Length == ruleLocals.Length)) ? state.LocalSchedules : new RuleSchedule[ruleLocals.Length]);
+                localTokens = ((again && (state.LocalTokens.Length == locals.Length)) ? state.LocalTokens : new long[locals.Length]);
+                for (var ordinal = 0; ordinal < ruleLocals.Length; ordinal++) {
+                    var local = ruleLocals[ordinal];
+                    var previousLocal = locals[ordinal];
+
+                    needs.Clear();
+                    RuleDataflow.CollectExpressionSchedulingFacts(local.Expression, needs);
+                    var boundLocal = RuleSchedule.BuildCore(
+                        facts: needs.FacetFacts,
+                        held: previousLocal,
+                        hostDependent: out var localHostDependent,
+                        hostOwnedRows: needs.HostOwnedRows,
+                        reader: m_host,
+                        reads: local.Reads,
+                        readsSearchPly: needs.ReadsSearchPly,
+                        readsTick: needs.ReadsTick
+                    );
+
+                    locals[ordinal] = boundLocal;
+                    if (!ReferenceEquals(objA: boundLocal, objB: previousLocal) || (localTokens[ordinal] == 0L)) {
+                        localTokens[ordinal] = state.NextToken();
+                    }
+                    if (localHostDependent) {
+                        localObs ??= new Observations?[ruleLocals.Length];
+                        localObs[ordinal] = new Observations(local.Reads, needs.Build());
+                    }
+                }
+            }
+
+            var prevFiring = (again ? state.FiringSchedule : null);
+            RuleSchedule? firingSchedule = null;
+            Observations? fireObs = null;
+
+            if (rule.Mode != ActionTriggerMode.Edge && rule.Effects is not [RewindGroupEffect]) {
+                m_readScratch.Clear();
+                needs.Clear();
+                RuleDataflow.CollectFiring(rule: rule, reads: m_readScratch, facts: needs, deadline: deadline);
+                firingSchedule = RuleSchedule.BuildCore(
+                    deadline: deadline,
+                    facts: needs.FacetFacts,
+                    held: prevFiring,
+                    hostDependent: out var fireHostDependent,
+                    hostOwnedRows: needs.HostOwnedRows,
+                    reader: m_host,
+                    reads: CollectionsMarshal.AsSpan(list: m_readScratch),
+                    readsSearchPly: needs.ReadsSearchPly,
+                    readsTick: needs.ReadsTick
+                );
+                if (fireHostDependent) {
+                    fireObs = new Observations(DistinctScratch(existing: checkObs?.Reads), needs.Build());
+                }
+            }
+
+            if (firingSchedule is null) {
+                state.FiringToken = 0L;
+            } else if (!ReferenceEquals(objA: firingSchedule, objB: prevFiring) || (state.FiringToken == 0L)) {
+                state.FiringToken = state.NextToken();
+            }
+
+            state.FiringSchedule = firingSchedule;
+            state.Schedule = schedule;
+            state.LocalSchedules = locals;
+            state.LocalTokens = localTokens;
+            if (!checkHostDependent && (localObs is null) && (fireObs is null)) {
+                state.FactInvariant = true;
+                state.Inputs = null;
+            } else {
+                state.FactInvariant = false;
+                state.Inputs = new ScheduleInputs(checkObs, fireObs, localObs);
+            }
+            state.ScheduleRule = rule;
+            state.ScheduleEvaluator = this;
+            state.ScheduleEpoch = epoch;
+            state.SweepEpoch = sweepEpoch;
+            return schedule;
+        } finally {
+            needs.Clear();
+            m_readScratch.Clear();
+        }
     }
     // What decides the bindings a rule's visit holds, by the kind of sweep it is: the one place a sweep's set is
     // declared, so each kind names its dependencies beside the code that binds it (VisitRule, EachKeys). Whoever
