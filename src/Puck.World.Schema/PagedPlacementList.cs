@@ -9,11 +9,15 @@ internal sealed class PagedPlacementList : IReadOnlyList<WorldPlacement> {
     private const int PageSize = (1 << PageShift);
     private const int PageMask = (PageSize - 1);
 
-    private readonly WorldPlacement[][] m_pages;
+    // The first immutable list backs every untouched page, even after many swaps.
+    // No revision points back through a chain of earlier page tables.
+    private readonly IReadOnlyList<WorldPlacement> m_source;
+    private readonly WorldPlacement[]?[] m_pages;
 
-    private PagedPlacementList(WorldPlacement[][] pages, int count) {
+    private PagedPlacementList(IReadOnlyList<WorldPlacement> source, WorldPlacement[]?[] pages) {
+        m_source = source;
         m_pages = pages;
-        Count = count;
+        Count = source.Count;
     }
 
     public int Count { get; }
@@ -23,7 +27,7 @@ internal sealed class PagedPlacementList : IReadOnlyList<WorldPlacement> {
             if (((uint)index) >= ((uint)Count)) {
                 throw new ArgumentOutOfRangeException(paramName: nameof(index));
             }
-            return m_pages[(index >> PageShift)][(index & PageMask)];
+            return (m_pages[index >> PageShift] is { } page) ? page[index & PageMask] : m_source[index];
         }
     }
 
@@ -32,31 +36,11 @@ internal sealed class PagedPlacementList : IReadOnlyList<WorldPlacement> {
             return existing;
         }
 
-        var count = source.Count;
-
-        if (count == 0) {
-            return new PagedPlacementList(pages: [], count: 0);
-        }
-
-        var pageCount = ((count + PageMask) >> PageShift);
-        var pages = new WorldPlacement[pageCount][];
-
-        for (var page = 0; (page < pageCount); page++) {
-            var start = (page << PageShift);
-            var length = Math.Min(val1: PageSize, val2: (count - start));
-            var items = new WorldPlacement[length];
-
-            for (var slot = 0; (slot < length); slot++) {
-                items[slot] = source[(start + slot)];
-            }
-            pages[page] = items;
-        }
-
-        return new PagedPlacementList(pages: pages, count: count);
+        return new PagedPlacementList(source: source, pages: new WorldPlacement[((source.Count + PageMask) >> PageShift)][]);
     }
 
     public PagedPlacementList WithHoldings(ReadOnlySpan<(int Row, WorldResponseHolding Holding)> holdings, out Dictionary<WorldPlacement, WorldPlacement> replaced) {
-        var pages = ((WorldPlacement[][])m_pages.Clone());
+        var pages = ((WorldPlacement[]?[])m_pages.Clone());
 
         replaced = new Dictionary<WorldPlacement, WorldPlacement>(capacity: holdings.Length, comparer: ReferenceEqualityComparer.Instance);
         foreach (var (row, holding) in holdings) {
@@ -65,29 +49,31 @@ internal sealed class PagedPlacementList : IReadOnlyList<WorldPlacement> {
             var pageIndex = (row >> PageShift);
             var slot = (row & PageMask);
 
-            if (ReferenceEquals(objA: pages[pageIndex], objB: m_pages[pageIndex])) {
-                pages[pageIndex] = ((WorldPlacement[])m_pages[pageIndex].Clone());
+            var page = pages[pageIndex];
+            if (page is null) {
+                var start = (pageIndex << PageShift);
+                page = new WorldPlacement[Math.Min(val1: PageSize, val2: (Count - start))];
+                for (var index = 0; (index < page.Length); index++) {
+                    page[index] = m_source[start + index];
+                }
+                pages[pageIndex] = page;
+            } else if (ReferenceEquals(objA: page, objB: m_pages[pageIndex])) {
+                pages[pageIndex] = page = (WorldPlacement[])page.Clone();
             }
 
-            var prior = m_pages[pageIndex][slot];
+            var prior = this[row];
             var next = (prior with { Holding = holding });
 
-            pages[pageIndex][slot] = next;
+            page[slot] = next;
             replaced[prior] = next;
             WorldPlacementStamp.CarryAcrossHolding(before: prior, after: next);
         }
 
-        return new PagedPlacementList(pages: pages, count: Count);
+        return new PagedPlacementList(source: m_source, pages: pages);
     }
 
     public IEnumerator<WorldPlacement> GetEnumerator() {
-        for (var page = 0; (page < m_pages.Length); page++) {
-            var items = m_pages[page];
-
-            for (var slot = 0; (slot < items.Length); slot++) {
-                yield return items[slot];
-            }
-        }
+        for (var index = 0; (index < Count); index++) { yield return this[index]; }
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

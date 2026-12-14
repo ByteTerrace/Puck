@@ -134,18 +134,14 @@ public sealed partial class WorldDisclosureImages {
         public Sha256Digest? BeforeAppearanceIdentity { get; private set; }
         public WorldDefinition? Disclosed { get; set; }
         public bool Dirty { get; set; }
-        private Dictionary<string, int>? m_placementOrdinals;
-
         public int PlacementOrdinal(WorldPlacement previous, int sourceOrdinal) {
-            if (ReferenceEquals(Composed.PlacementsRaw, Source.PlacementsRaw)) { return sourceOrdinal; }
-            if (m_placementOrdinals is null) {
-                m_placementOrdinals = new(Composed.Placements.Count, StringComparer.Ordinal);
-                for (var ordinal = 0; ordinal < Composed.Placements.Count; ordinal++) {
-                    var id = Composed.Placements[ordinal].Id;
-                    if (!m_placementOrdinals.TryAdd(id, ordinal)) { m_placementOrdinals[id] = -1; }
-                }
-            }
-            return m_placementOrdinals.GetValueOrDefault(previous.Id, -1);
+            if (ReferenceEquals(Composed.PlacementRowsRaw, Source.PlacementRowsRaw)) { return sourceOrdinal; }
+
+            // The placement index follows holding-only edits. Its first-match rule proves
+            // identity only when the composed ids are unique. Recompose on ambiguity.
+            var rows = Composed.Placements;
+            var index = WorldPlacementIndex.ById(placements: rows);
+            return (((index.Count == rows.Count) && index.TryGetPosition(key: previous.Id, position: out var ordinal)) ? ordinal : -1);
         }
 
         public void AdoptHoldings(WorldDefinition next, IReadOnlyList<(int Row, WorldResponseHolding Holding)> projected) {
