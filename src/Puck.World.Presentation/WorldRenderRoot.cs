@@ -368,6 +368,7 @@ public static class WorldRenderRoot {
                 timing.Tick();
             },
             Roots = host.Roots,
+            SealCapture = host.SealCapture,
         };
 
         node = root;

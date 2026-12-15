@@ -84,12 +84,13 @@ public sealed partial class WorldScreenBinder {
         m_homeCameras.Clear();
         EnsureFeeds();
 
+        var placed = views.Count;
         foreach (var feed in m_feeds) {
-            // A registration only names a possible reader. The previous graph
-            // and the sight walk identify the sessions to film. A newly visible
-            // glass keeps its fallback until this view is actually available.
-            if (!feed.Home || !feed.Registered || (feed.ReadAt != m_frameSerial - 1 &&
-                Runtime?.HasReader(feed.RegistrationName) != true)) { continue; }
+            // A filming camera can turn to a new glass before the previous graph
+            // has a reader for it. Use the cameras just placed by this capture.
+            if (!feed.Home || !feed.Registered || !Available(feed) ||
+                (feed.ReadAt != m_frameSerial - 1 && Runtime?.HasReader(feed.RegistrationName) != true &&
+                !VisibleToPlacedCamera(feed))) { continue; }
 
             var view = SharedViewOf(feed: feed);
 
@@ -121,6 +122,15 @@ public sealed partial class WorldScreenBinder {
         }
 
         m_nestedFilms.End(target: m_homeFilms);
+
+        bool VisibleToPlacedCamera(SessionFeed feed) {
+            if (BootGlass(feed, out var glass) != WorldPortalGlass.Found || glass is null) { return false; }
+            for (var i = 0; i < placed; i++) {
+                var view = views[i];
+                if (!view.Elsewhere && WorldPortalVisibility.Sees(view.Camera, glass)) { return true; }
+            }
+            return false;
+        }
     }
     // The camera a session the presentation routed rendered its last frame from: a session of the boot world's, filmed
     // into the world's frame, or the routed window's.

@@ -239,6 +239,10 @@ public sealed partial class RenderGraphRuntimeLawTests : IDisposable {
     /// <summary>The fake recorders and what they recorded, per instance.</summary>
     private sealed class Recorders : IRenderGraphPackageFactory {
         public Puck.Hosting.Jobs.JobPool? Jobs { get; init; }
+        public Action? Capture { get; init; }
+        public Action<string>? Reader { get; init; }
+        public void BeginFrame(in FrameContext context, Puck.Hosting.Jobs.JobPool? jobs) => Capture?.Invoke();
+        public void PrepareRead(string instance, in FrameContext context) => Reader?.Invoke(instance);
 
         public Recorders(params string[] serves) {
             foreach (var package in serves) {

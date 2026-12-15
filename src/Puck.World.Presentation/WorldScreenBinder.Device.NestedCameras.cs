@@ -17,6 +17,8 @@ public sealed partial class WorldScreenBinder {
     // the views of its residency it no longer films, and a nesting move drops those no live level shows
     // (PruneNestedFilms).
     private readonly WorldFilmedViews<WorldNestedScreens<SessionFeed>> m_nestedFilms = new();
+    private long m_cameraRevision;
+    long IWorldViewScenes.CameraRevision => m_cameraRevision;
 
     private Func<string, bool>? m_showsNestedCamera;
 
@@ -211,6 +213,7 @@ public sealed partial class WorldScreenBinder {
             return;
         }
 
+        m_cameraRevision++;
         foreach (var camera in level.Cameras) {
             var snapshot = WorldSessionSceneEmitter.ResolveCamera(
                 cameraName: camera.Camera.Name,

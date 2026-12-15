@@ -816,7 +816,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         if (!residency.Sighted) { residency.Observe(reader: instance); }
         if (residency.StandsParked) { return; }
         CaptureForReader(residency: residency, context: in context);
-        if (residency.CapturePackingDomain is not null) { m_captureReaders.Add(item: entry); }
+        // Synchronous filming also assigns view indices during capture. Resolve
+        // those readers again after the round, before a recorder sees a slot.
+        m_captureReaders.Add(item: entry);
     }
 
     /// <inheritdoc/>
