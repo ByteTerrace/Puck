@@ -18,17 +18,49 @@ public sealed class WorldBootCompositionLawTests {
         }
     });
 
+    [Fact]
+    public void EveryUnchangedReloadAnswersThePipedSessionOnce() {
+        WithHeadlessHost(Fixtures.BuildDocument(), services => {
+            var registry = new CommandRegistry(modules: services.GetServices<ICommandModule>(), authority: new ConsoleOperates());
+            var input = new TextCommandSource(registry);
+            var answers = new List<CommandResult>();
+            using var session = input.CreateSession(onResult: (_, result) => {
+                if (!string.IsNullOrEmpty(result.Output)) { answers.Add(result); }
+            }, principal: Principal.Console);
+            session.Enqueue("world.reload");
+            session.Enqueue("world.reload");
+            Assert.True(SpinWait.SpinUntil(() => {
+                input.Collect();
+                return answers.Count >= 2;
+            }, TimeSpan.FromSeconds(20)), string.Join("\n", answers.Select(static answer => answer.Output)));
+            input.Collect();
+            Assert.Equal(2, answers.Count);
+            Assert.All(answers, static answer => {
+                Assert.False(answer.IsError, answer.Output);
+                Assert.Contains("unchanged", answer.Output, StringComparison.Ordinal);
+            });
+        }, readSource: true);
+    }
+
     // The composed modules under a registry whose console operates: the host is built but never started, so no boot row
     // stands for the World's own authority to resolve its grants from.
     private static void WithHeadlessRegistry(Action<CommandRegistry> inspect) => WithHeadlessHost(Fixtures.BuildDocument(), services =>
         inspect(new CommandRegistry(modules: services.GetServices<ICommandModule>(), authority: new ConsoleOperates())));
 
-    internal static void WithHeadlessHost(WorldDefinition definition, Action<IServiceProvider> inspect, Action<IServiceCollection>? configure = null) {
+    internal static void WithHeadlessHost(WorldDefinition definition, Action<IServiceProvider> inspect, Action<IServiceCollection>? configure = null, bool readSource = false) {
         using var scratch = new Puck.Testing.TemporaryDirectory(
             bestEffortDelete: true,
             prefix: "puck-headless-boot-"
         );
         var extensions = Puck.Abstractions.PuckExtensionSet.Compose(extensions: []);
+        var catalog = Puck.World.Machines.WorldMachineCatalog.From(extensions: extensions);
+        var path = Path.Join(scratch.RootPath, "fixture.world.json");
+        WorldDefinitionAdmission? admission = null;
+        if (readSource) {
+            File.WriteAllBytes(path, WorldDefinitionSerialization.Serialize(definition));
+            Assert.True(WorldDefinitionLoader.TryLoadFileForAdmission(path, out admission, out _, out var reason, catalog: catalog), reason);
+            definition = admission!.Definition;
+        }
         // The host builder supplies what a boot reads from its host (logging, the application lifetime), as Program's does.
         var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(settings: new());
 
@@ -53,11 +85,11 @@ public sealed class WorldBootCompositionLawTests {
                 presentModeOverride: null,
                 widthOverride: null
             ),
-            MachineCatalog: Puck.World.Machines.WorldMachineCatalog.From(extensions: extensions),
+            MachineCatalog: catalog,
             Source: new WorldDefinitionSource(
                 Definition: definition,
-                SourcePath: Path.Join(path1: scratch.RootPath, path2: "fixture.world.json")
-            ),
+                SourcePath: path
+            ) { Admission = admission },
             StateRoot: new Puck.World.Server.WorldStateRoot(path: Path.Join(path1: scratch.RootPath, path2: "state"))
         ));
 

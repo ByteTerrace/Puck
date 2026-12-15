@@ -50,7 +50,6 @@ public sealed partial class SdfMeshIrradiance {
     private bool m_batchBorrowed;
     private OwnedBuffer<uint>? m_batchRented;
     private bool m_batchFeedback;
-    private ProbeData[]? m_batchPrepared;
     private int m_batchProcessed;
     private int m_batchSelectTraces;
     private bool m_batchDeferred;
@@ -132,7 +131,7 @@ public sealed partial class SdfMeshIrradiance {
         // The words of blocks no reader can still reach go back to the pool before this batch rents its own.
         _ = m_blocks.Reclaim(release: static item => item.Reclaim());
 
-        var batch = (m_freeBatches.TryPop(out var free) ? free : new BatchState(index: m_batchesMade++));
+        var batch = (m_freeBatches.TryPop(out var free) ? free : new BatchState(m_batchesMade++, m_allocator, m_batchOwner));
 
         (batch.Candidates, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Seen, batch.Era) = (candidates, first, count, m_batchPass, m_traceSnapshot, m_batchSeen, EraOf(epoch: m_batchLighting!.Epoch));
         batch.Deadline = long.MaxValue;
@@ -142,7 +141,8 @@ public sealed partial class SdfMeshIrradiance {
         m_batch = batch;
         m_batchService = GpuTrace;
         m_batchHeldAhead = (m_batchAhead && (m_batchService is not null));
-        if (batch.Results.Length < count) { batch.Results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)]; }
+        // Placement writes each trace's row. Process consumes it in place and writes every other row.
+        batch.Results.Resize(count, preserve: false, clear: false);
         if ((m_batchService is not null) && (m_batchPass <= 0)) {
             m_batchStage = BatchStage.Select;
             return;
@@ -189,7 +189,6 @@ public sealed partial class SdfMeshIrradiance {
         lights.Charge(volume: this);
         m_batchFeedback = (lighting.Feedback && batch.Snapshot.Layout.Bounce && (batch.Pass != 0));
         _ = ArrayCapacity.EnsureScratch(array: ref m_gpuFresh, required: count);
-        m_batchPrepared = null;
         m_batchProcessed = 0;
         if (m_batchTraces) {
             // A placed probe's fresh hit slot becomes its cell's only at Accept; the batch's end frees every one Accept did
@@ -206,7 +205,7 @@ public sealed partial class SdfMeshIrradiance {
         var batch = m_batch!;
         var (candidates, first, count, pass, results, hold) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Results, batch.Hold);
         var (layout, lows, scene, geometry, changes, sweep) = (batch.Snapshot.Layout, batch.Snapshot.Lows, batch.Snapshot.Scene, batch.Snapshot.Geometry, batch.Snapshot.Changes, batch.Snapshot.Sweep);
-        var (hits, lights, lighting, feedback, prepared) = (batch.Hits, batch.Lights!, m_batchLighting!, m_batchFeedback, m_batchPrepared);
+        var (hits, lights, lighting, feedback) = (batch.Hits, batch.Lights!, m_batchLighting!, m_batchFeedback);
 
         while (m_batchProcessed < count) {
             var start = m_batchProcessed;
@@ -216,7 +215,7 @@ public sealed partial class SdfMeshIrradiance {
                 var index = (start + offset);
 
                 results[index] = Process(candidate: candidates[(first + index)], changes: changes, feedback: feedback, geometry: geometry, hits: hits, index: index, layout: layout, lighting: lighting,
-                    lights: lights, lows: lows, pass: pass, prepared: prepared?[index], scene: scene, sweep: sweep, hold: in hold);
+                    lights: lights, lows: lows, pass: pass, prepared: candidates[first + index].Trace ? results[index] : null, scene: scene, sweep: sweep, hold: in hold);
             });
             m_batchProcessed += run;
             if ((m_batchProcessed < count) && slice.Spent) { return TraceStep.Spent; }
@@ -229,7 +228,6 @@ public sealed partial class SdfMeshIrradiance {
         if (!BeginRelightGpu(batch: batch, feedback: feedback, lighting: lighting)) {
             hits?.ReleaseHits();
             NoteRefused(deadline: batch.Deadline, rows: count);
-            Array.Clear(array: results, index: 0, length: count);
             m_batchStage = BatchStage.End;
             return null;
         }
@@ -284,7 +282,7 @@ public sealed partial class SdfMeshIrradiance {
     }
     // Forgets the batch in progress, whose storage has ended or joined the queue.
     private void ResetBatch() {
-        (m_batch, m_batchService, m_batchCall, m_batchRented, m_batchPrepared, m_batchLighting) = (null, null, null, null, null, null);
+        (m_batch, m_batchService, m_batchCall, m_batchRented, m_batchLighting) = (null, null, null, null, null);
         (m_batchStage, m_batchTraces, m_batchBorrowed, m_batchDeferred, m_batchQueued, m_batchHeldAhead) = (BatchStage.None, false, false, false, false, false);
     }
 }

@@ -22,7 +22,7 @@ public sealed partial class SdfMeshIrradiance {
     // On the GPU each placed probe's traces also land in the device hit cache: its first trace in one fresh slot, each
     // trial in a slot of its own. The batch's fresh array (m_gpuFresh) receives the slot holding the hits the probe keeps,
     // which also rides its ProbeData (GpuSlot) for its relight to adopt (AdoptGpuHits); every other slot is freed here.
-    // The answer is the run's placement scratch (PlacementScratch.Result), valid until its next batch: the batch's relights
+    // The answer is the batch's row, valid until its first relight overwrites it. The batch's relights
     // read it before it places another.
 
     // Begins placing a batch's traced probes into its hit block. Its saved hits are rented before the first slot is taken,
@@ -139,7 +139,7 @@ public sealed partial class SdfMeshIrradiance {
                 return null;
             }
             default:
-                m_batchPrepared = PlaceResults(block: block, count: count, batch: batch, scratch: scratch);
+                PlaceResults(block: block, count: count, batch: batch, scratch: scratch);
                 m_batchStage = BatchStage.Process;
                 return null;
         }
@@ -253,9 +253,9 @@ public sealed partial class SdfMeshIrradiance {
     // The placement's results: a probe left unclear keeps its first trace's hits at its centre; a probe valid after a trial
     // keeps its trial's slot, any other its first trace's. Nothing here may fail, since the slots it moves are freed by no
     // one else once the placement has ended.
-    private ProbeData[] PlaceResults(ProbeBlock block, int count, BatchState batch, PlacementScratch scratch) {
+    private void PlaceResults(ProbeBlock block, int count, BatchState batch, PlacementScratch scratch) {
         var (candidates, first, geometry, layout) = (batch.Candidates!, batch.First, batch.Snapshot.Geometry, batch.Snapshot.Layout);
-        var (valid, inside, offsets, trialSlots, result) = (scratch.Valid, scratch.Inside, scratch.Offsets, scratch.TrialSlots, scratch.Result);
+        var (valid, inside, offsets, trialSlots, result) = (scratch.Valid, scratch.Inside, scratch.Offsets, scratch.TrialSlots, batch.Results);
         var savedHits = scratch.SavedHits!;
         var fresh = m_gpuFresh;
 
@@ -276,7 +276,6 @@ public sealed partial class SdfMeshIrradiance {
         }
         scratch.SavedHits = null;
         savedHits.Dispose();
-        return result;
     }
     // Gives back what a placement a failure stopped holds, once its trace in flight has answered (TryEndFailedBatch): on the
     // device, every fresh, trial and round slot it took, the fresh array then naming none, unless it had reached its
@@ -324,7 +323,6 @@ public sealed partial class SdfMeshIrradiance {
         public float[] Inside = [];
         public int[] Next = [];
         public uint[] TrialSlots = [];
-        public ProbeData[] Result = [];
         public readonly List<int> Indices = [];
         public readonly List<int> TrialProbes = [];
         public readonly List<Vector3> TrialOffsets = [];
@@ -348,7 +346,6 @@ public sealed partial class SdfMeshIrradiance {
             Cleared(array: ref Inside, count: count);
             Cleared(array: ref Next, count: count);
             Cleared(array: ref TrialSlots, count: count);
-            Cleared(array: ref Result, count: count);
             Indices.Clear();
             TrialProbes.Clear();
             TrialOffsets.Clear();

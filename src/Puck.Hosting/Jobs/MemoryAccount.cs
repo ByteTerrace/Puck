@@ -151,6 +151,7 @@ public sealed class MemoryAccount {
     private long m_sampledOwnersAt;
 
     private readonly Func<long?> m_readAvailable;
+    private readonly Func<(long Held, long? PrivateCommit)?> m_readProcess;
     private readonly Func<bool> m_readLowMemory;
     private readonly Func<long> m_clock;
     // Reads the bytes the process holds as its own beside the account's callers (ReadBeyond), one read at a time: the read
@@ -181,6 +182,9 @@ public sealed class MemoryAccount {
     private long? m_preAuthoringBeyond;
     private bool m_authoringRan;
     private long HostBudget => Math.Min(m_hostBar ?? DefaultBudget, m_budget ?? DefaultBudget);
+    // A player has one process budget. Leave the sampled part no owner paid for out of both
+    // the promises it can make and the remaining room for a direct charge.
+    private long PlayOverhead => m_authoringOnPlayBar && m_hostBar is not null ? m_playBeyondHeld : 0L;
     // Whether a player's build counts authoring owners (MemoryAllowance.Authoring) as play.
     private bool m_authoringOnPlayBar;
     private long m_negativeResiduals;
@@ -242,12 +246,15 @@ public sealed class MemoryAccount {
     /// machine without room (<see cref="Reclaims"/>); <see langword="null"/> starts a background collection of every
     /// generation, which frees the heap's garbage while every other thread runs on, so the frame a player sees never
     /// stops for authoring's sake.</param>
-    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null) {
+    /// <param name="processUsage">Reads resident holdings and private commitment together, in bytes. Null reads this process.</param>
+    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null,
+        Func<(long Held, long? PrivateCommit)?>? processUsage = null) {
         var installed = (installedPhysicalBytes ?? (HostMemory.InstalledPhysicalBytes() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes));
 
         m_reclaim = (reclaim ?? (static () => GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Forced, blocking: false, compacting: false)));
         m_clock = (clock ?? Stopwatch.GetTimestamp);
         m_readAvailable = (availablePhysicalBytes ?? HostMemory.AdmissibleBytes);
+        m_readProcess = processUsage ?? (static () => HostMemory.ProcessUsage(Environment.ProcessId));
         m_readLowMemory = (lowMemorySignaled ?? HostMemory.LowMemorySignaled);
         DefaultBudget = DefaultBudgetOf(installedPhysicalBytes: installed);
         Headroom = HeadroomOf(installedPhysicalBytes: installed);
@@ -448,9 +455,9 @@ public sealed class MemoryAccount {
     public void SetBudget(long? bytes) => SetBudget(bytes: bytes, pool: PhysicalMemory.Host);
     /// <summary>Selects the profile's host bar, the play budget: play admissions (<see cref="MemoryAllowance.Play"/>)
     /// count what play owners hold and are promised against it less the headroom; fixed play storage may spend the
-    /// headroom. The bytes the process holds as its own
-    /// (<see cref="HostMemory.HeldBytes"/>) beyond every owner are sampled with the bar set, and play's part of them past the bar with what play holds marks
-    /// pressure (<see cref="ServicePressure"/>) rather than narrowing the admissions. Authoring owners never count against it unless the process is a player's
+    /// headroom. A player's admissions include the excess of resident holdings or private commit
+    /// over what the owners already name. Source builds count the resident excess for pressure
+    /// (<see cref="ServicePressure"/>). Authoring owners never count against it unless the process is a player's
     /// (<see cref="SetAuthoringOnPlayBar"/>). Selecting a profile restores its budget after an operator override.</summary>
     /// <param name="bytes">The authored bar in bytes, or null to return to machine-derived admission.</param>
     public void SetHostBar(long? bytes) {
@@ -468,6 +475,7 @@ public sealed class MemoryAccount {
                     m_preAuthoringBeyond = null;
                     m_barPeak = 0L;
                     m_privateResidentPeak = 0L;
+                    m_privateCommitPeak = 0L;
                     m_residentPeakSplit = default;
                     m_allocatorPeakSplit = default;
                 }
@@ -907,25 +915,26 @@ public sealed class MemoryAccount {
             if ((m_hostBar is not null) && (Interlocked.Exchange(location1: ref m_beyondReading, value: 1) == 0)) { m_beyondReads.Enqueue(item: this); }
         }
     }
-    // Reads the bytes the process holds as its own (HostMemory.HeldBytes: its private resident pages and the resident
-    // pages of the sections it maps) on the host's pool and records what lies beyond the pool's holdings: commit no page
-    // backs yet, such as a driver's mirror of device memory or a collector's committed reserve, occupies no host memory and
-    // is left out. The host-placed device blocks lie in it (a driver's views of upload and readback heaps are resident
-    // private pages on one driver and resident section views on another, and the figure counts both) and the pool already
-    // holds them, so they are taken out with the owners rather than counted twice. The beyond figure is at most one read
-    // and one interval behind the walk, as the free memory is.
+    // Bound a player's private commit and resident holdings independently. Their pages overlap,
+    // so take the larger excess. Credit only owners and host device blocks held on both sides
+    // of the sample. Source builds separate the workspace of a bake from play (RecordBeyond).
     private void ReadBeyond() {
         try {
             long hostOwnersBefore;
-            lock (m_gate) { hostOwnersBefore = m_bytes.Sum(); }
-            if (HostMemory.HeldBytes(processId: Environment.ProcessId) is not { } bytes) { return; }
+            lock (m_gate) { hostOwnersBefore = HeldOf(PhysicalMemory.Host); }
+            if (m_readProcess() is not { } process) { return; }
+            var bytes = process.Held;
             var committed = (ReturningAllocator?.ReadStatistics().Committed ?? 0L);
             var managed = GC.GetGCMemoryInfo().TotalCommittedBytes;
 
             lock (m_gate) {
                 // A bar lifted while the read ran leaves nothing to record against (SetHostBar cleared it).
                 if (m_hostBar is null) { return; }
-                RecordBeyond(beyond: Math.Max(0L, ((bytes - Math.Min(hostOwnersBefore, m_bytes.Sum())) - m_deviceBlocks[((int)PhysicalMemory.Host)])));
+                var charged = m_authoringOnPlayBar ? Math.Max(bytes, process.PrivateCommit ?? 0L) : bytes;
+                var before = PlayOverhead;
+                RecordBeyond(Math.Max(0L, charged - Math.Min(hostOwnersBefore, HeldOf(PhysicalMemory.Host))));
+                m_privateCommitPeak = Math.Max(m_privateCommitPeak, process.PrivateCommit ?? 0L);
+                if (PlayOverhead < before) { SignalRoom(); }
                 // Each peak keeps who held what at its sample, so a peak past the budget names its part.
                 if ((bytes > m_privateResidentPeak) || (committed > m_allocatorPeakSplit.AllocatorCommitted)) {
                     var split = new MemoryPeakSplit(AllocatorCommitted: committed, AllocatorNamed: Named(backing: MemoryBacking.NativeAllocator, pool: PhysicalMemory.Host), Authoring: AuthoringHeld, AuthoringPromised: AuthoringPromised, Held: bytes, HostDeviceBlocks: m_deviceBlocks[((int)PhysicalMemory.Host)], ManagedCommitted: managed, Play: PlayHeldOf(pool: PhysicalMemory.Host));
@@ -962,6 +971,7 @@ public sealed class MemoryAccount {
     // since the bar was set; zero without one.
     private long m_barPeak;
     private long m_privateResidentPeak;
+    private long m_privateCommitPeak;
     private MemoryPeakSplit m_residentPeakSplit;
     private MemoryPeakSplit m_allocatorPeakSplit;
     // Under m_gate.
@@ -1147,14 +1157,11 @@ public sealed class MemoryAccount {
     }
     // Under m_gate: a pool's spend limit, or null where nothing bounds it (a device pool no reading names). The host
     // pool's is play's: its budget (the authored bar, or the operator's or machine-derived budget) less the headroom, and
-    // no more than the machine's limit leaves once authoring's bytes are taken out. The private bytes beyond the owners
-    // are not taken from the budget: no admission can shrink them, so a limit that fell as they grew would refuse the
-    // owners (a mesh store read, which then bakes again) exactly while unclaimed memory balloons, and starve what the
-    // account manages to make room for what it cannot. They mark pressure instead (NotePressure), and are driven down
-    // where they are made; the machine's limit, which counts them, still bounds play.
+    // no more than the machine's limit leaves once authoring's bytes are taken out. Only a
+    // player charges the process overhead to its profile, with fixed storage free to spend the margin.
     private long? LimitOf(PhysicalMemory pool) {
         if (pool == PhysicalMemory.Host) {
-            var play = Math.Min(val1: (MachineLimit() - (AuthoringHeld + AuthoringPromised)), val2: (HostBudget - Headroom));
+            var play = Math.Min(val1: (MachineLimit() - (AuthoringHeld + AuthoringPromised)), val2: (HostBudget - PlayOverhead - Headroom));
 
             return Math.Max(val1: 0L, val2: play);
         }
@@ -1231,7 +1238,7 @@ public sealed class MemoryAccount {
     private bool FitsHostBar(PhysicalMemory pool, long extra, MemoryAllowance allowance = MemoryAllowance.Play) {
         if ((pool != PhysicalMemory.Host) || (extra <= 0L) || Apart(allowance: allowance)) { return true; }
 
-        return ((m_hostBar is not { } bar) || (extra <= ((Math.Min(val1: bar, val2: DefaultBudget) - PlayHeldOf(pool: pool)) - PlayPromisedOf(pool: pool))));
+        return ((m_hostBar is not { } bar) || (extra <= ((Math.Min(val1: bar, val2: DefaultBudget) - PlayOverhead - PlayHeldOf(pool: pool)) - PlayPromisedOf(pool: pool))));
     }
     // Under m_gate.
     private MemorySegmentLimit? RecordedLimit(GpuMemorySegment segment) {
@@ -1395,6 +1402,7 @@ public sealed class MemoryAccount {
             BarHeld = ((host && (m_hostBar is not null)) ? BarHeld : 0L),
             BarPeak = (host ? m_barPeak : 0L),
             PrivateResidentPeak = (host ? m_privateResidentPeak : 0L),
+            PrivateCommitPeak = host ? m_privateCommitPeak : 0L,
             PrivateResidentPeakSplit = (host ? m_residentPeakSplit : default),
             AllocatorPeakSplit = (host ? m_allocatorPeakSplit : default),
             PoolResizes = (host ? m_poolResizes : 0L),

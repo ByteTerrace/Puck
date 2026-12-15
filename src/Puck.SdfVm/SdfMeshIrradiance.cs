@@ -260,6 +260,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_preparedVolume?.Reclaim();
             m_preparedVolume = null;
             m_volumeOwner.Dispose();
+            foreach (var batch in m_freeBatches) { batch.Results.Dispose(); }
+            m_batchOwner.Dispose();
             m_gpuAnswer?.Dispose();
             m_gpuAnswer = null;
         }
@@ -604,6 +606,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private const int RelightsAhead = (SdfMeshProbeGpuWork.Stages - 1);
     private readonly Queue<BatchState> m_ahead = new(capacity: SdfMeshProbeGpuWork.Stages);
     private readonly Stack<BatchState> m_freeBatches = new(capacity: SdfMeshProbeGpuWork.Stages);
+    private readonly Puck.Hosting.Jobs.MemoryAccount.Owner m_batchOwner =
+        Puck.Hosting.Jobs.MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.batch-results");
     private int m_batchesMade;
     // The publish steps the run submitted whose completion it has not waited out, oldest first. The run's alone.
     private readonly Queue<(SdfMeshProbeGpuWork Service, SdfMeshProbeGpuWork.Call Call)> m_publishing = new();
@@ -3477,8 +3481,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // One batch's storage, from its listing to its end (Batch, EndBatch): the batch, its reader hold and the blocks it
     // rented, its results, and on the device the rows its relight reads and the call that answers it, which stay unchanged
     // until the call is waited out. Kept across batches (m_freeBatches); `Index` names the answer rows it reads its relight
-    // into (SdfMeshProbeGpuWork.Answers.BatchRows) and the device stage its relight fills (SdfMeshProbeGpuWork.Stages).
-    private sealed class BatchState(int index) {
+    // into (SdfMeshProbeGpuWork.Answers.BeginStage) and the device stage its relight fills (SdfMeshProbeGpuWork.Stages).
+    private sealed class BatchState(int index, IAllocator? allocator, IAllocationObserver observer) {
         public readonly int Index = index;
         public List<Candidate>? Candidates;
         public int First;
@@ -3498,10 +3502,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public ReaderEpochs<Reclaimable>.Hold Hold;
         public ProbeBlock? Hits;
         public LightBlock? Lights;
-        public ProbeData[] Results = [];
-        public Vector4[] Origins = [];
-        public uint[] Input = [];
-        public long[] Rays = [];
+        public readonly OwnedBuffer<ProbeData> Results = new(allocator, observer);
         public Vector4[]? LightingRows;
         public SdfMeshProbeGpuWork? Service;
         public SdfMeshProbeGpuWork.Call? Call;
@@ -3557,7 +3558,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // (Dirty). A volume traced on the host has no device to trail and shows a generation once its records are in its
     // words (StoreLanded).
     private void Accept(BatchState batch) {
-        var (count, results) = (batch.Count, batch.Results);
+        var count = batch.Count;
         var step = ((batch.Service is not null) ? StepOf(batch: batch) : null);
         var accepted = 0;
         var refusedDeadline = long.MaxValue;
@@ -3567,7 +3568,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             lock (m_gate) { AcceptRows(accepted: ref accepted, batch: batch, refusedDeadline: ref refusedDeadline, step: step); }
         } finally {
             NoteRefused(deadline: refusedDeadline, rows: (count - accepted));
-            Array.Clear(array: results, index: 0, length: count);
             if ((step is not null) && (accepted > 0)) { PublishAccepted(batch: batch, step: step); }
         }
         StoreLanded();

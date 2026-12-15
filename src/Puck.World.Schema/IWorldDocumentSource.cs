@@ -93,6 +93,10 @@ public interface IWorldCompositionStore {
 /// raw bytes for one named document, never a parsed or composed one, and is what composition calls once per imported
 /// document.</summary>
 public interface IWorldDocumentSource {
+    /// <summary>Whether large derived documents should be reused only within their current input pass.
+    /// A player can reopen a persistent entry on its next load without holding the image between loads.</summary>
+    bool ScopeProductsToPass => false;
+
     /// <summary>Gets the persistent store, when this source records every filesystem dependency.</summary>
     IWorldCompositionStore? Compositions => null;
 

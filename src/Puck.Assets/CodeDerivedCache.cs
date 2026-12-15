@@ -60,6 +60,8 @@ public sealed class CodeDerivedCache<TKey, TValue>(int capacity, Func<TValue, lo
 
     /// <summary>Gets the most entries the table holds.</summary>
     public int Capacity => m_values.Capacity;
+
+    internal CodeDerivedCache<TKey, TValue> EmptyCopy() => new(Capacity, weigh, WeightCapacity);
     /// <summary>Gets the most weight the table holds, <see cref="long.MaxValue"/> when it is bounded by entry count
     /// alone.</summary>
     public long WeightCapacity => m_values.WeightCapacity;

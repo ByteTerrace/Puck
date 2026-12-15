@@ -199,9 +199,25 @@ public static class CompileInputs {
     // The answers a pass read, by full path: each file's existence and digest, each directory's names and their digest,
     // and each directory's claims.
     private sealed class PassMemo {
+        public ConcurrentDictionary<object, object>? Products;
         public ConcurrentDictionary<string, FileAnswer> Files { get; } = new(comparer: Puck.Abstractions.PuckPaths.Comparer);
         public ConcurrentDictionary<string, (string[] Names, string Hash)> Listings { get; } = new(comparer: Puck.Abstractions.PuckPaths.Comparer);
         public ConcurrentDictionary<(string Declarer, string Directory), (string Hash, object Value)> Claims { get; } = new();
+    }
+
+    /// <summary>Returns the cache of derived products shared by readers of this input pass.
+    /// A nested read joins that cache. Ending the outer pass releases its reference to every product.</summary>
+    /// <typeparam name="TKey">The product key.</typeparam>
+    /// <typeparam name="TValue">The product.</typeparam>
+    /// <param name="cache">The cache whose identity, capacity and weight policy the pass uses.</param>
+    /// <returns>The independent cache for this pass, or null outside a pass.</returns>
+    public static CodeDerivedCache<TKey, TValue>? InPass<TKey, TValue>(CodeDerivedCache<TKey, TValue> cache) where TKey : notnull {
+        ArgumentNullException.ThrowIfNull(cache);
+        if (Passing.Value is not { } pass) { return null; }
+        var products = LazyInitializer.EnsureInitialized(ref pass.Products,
+            static () => new ConcurrentDictionary<object, object>(ReferenceEqualityComparer.Instance));
+        return (CodeDerivedCache<TKey, TValue>)products.GetOrAdd(cache,
+            static key => ((CodeDerivedCache<TKey, TValue>)key).EmptyCopy());
     }
 
     // Each fact is told to the observer of the reading thread (Observe) and recorded in every log the flow records into.

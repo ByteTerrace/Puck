@@ -144,11 +144,14 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 5: Allocation and churn
 
-### 32. LOH elimination, owned native storage for derived products, and streaming JSON serialization
-- **Delivers:** `SdfFieldEvaluator` side data (including `WorldQueryField.PartOf` and `WorldCameraClearance`) moves to reference-free native tables (`OwnedBuffer`) guarded by `ReaderEpochs` on `WorldClient.StaticField`; `SdfMeshPlanarMerge.Merge`, `SdfMeshCollapse.Levels`, `SdfMeshChunks.Bake`, and `SdfMeshCluster.Build` write directly into `SdfMeshStorage` with per-place tables and stage outputs charged to each bake group's `MemoryAccount` peak; and `CanonicalJsonDocument.SerializeCompact`, `CreationDocumentJsonConverter.Write`, and `CreationDocumentJson.Read` stream without growing multi-megabyte byte arrays or pinning 2–64 MiB `ArrayPool` buffers.
-- **Done when:** On the RTX 2060 warm player build over the `gallery` route, host memory stays <= 6144 MiB, `puck host heap` reports no increase in committed LOH bytes from loop 2 to loop 3 at the same point on the route, `sdf.mesh-cache` `loads-declined=0`, and `world.reload` serialization allocates <= 50 MiB (down from ~520 MiB).
-- **Touches:** `SdfFieldEvaluator`, `WorldQueryField`, `WorldClient`, `WorldCameraClearance`, `ReaderEpochs`, `SdfMeshStorage`, `SdfMeshPlanarMerge`, `SdfMeshCollapse`, `SdfMeshChunks`, `SdfMeshCluster`, `MemoryAccount`, `CanonicalJsonDocument`, `CreationDocumentJsonConverter`, `CreationDocumentJson`.
-- **After:** none.
+### 32. Verify memory and reloads on the RTX 2060
+
+Run three `gallery` loops in the warm player with the `rtx2060` profile. Compare the following readings at the same route positions.
+
+- Host memory and peak private commitment stay within 6,144 MiB. Read `private-commit-peak` and `private-resident-peak` together in `host.memory names`.
+- Committed LOH bytes in `puck host heap` do not increase from loop 2 to loop 3. Check probe stages, compiled and composed documents and any unnamed holders.
+- The settled frame thread allocates zero bytes per frame. Check the settled interval with `puck host allocations` and compare it with the allocation law for view preparation and scheduling.
+- `sdf.mesh-cache` reports `loads-declined=0`. Every piped `world.reload` answers and reload serialization allocates at most 50 MiB.
 
 ### 33. Native allocator slack and arrival-window managed churn (Step 11 closure)
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.

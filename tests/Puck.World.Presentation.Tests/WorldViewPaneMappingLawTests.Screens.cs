@@ -166,7 +166,9 @@ public sealed partial class WorldViewPaneMappingLawTests {
         public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) => throw new NotSupportedException();
     }
     // A scene whose views stand in the boot world, or all in another world, with no glass between them.
-    private sealed record SightScenes(bool Elsewhere) : IWorldViewScenes {
+    private sealed record SightScenes(bool Elsewhere, SdfWorldResidency? Shared = null) : IWorldViewScenes {
+        public SdfWorldResidency? SharedEnvironment(string view) => view.StartsWith("home.", StringComparison.Ordinal) ? Shared : null;
+
         public bool TryCamera(string view, out CameraSnapshot camera) {
             camera = default;
 

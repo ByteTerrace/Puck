@@ -128,6 +128,8 @@ Outside the blend band ($|a - b| \ge k$), $h = 0$ and the formula returns $\min(
 
 Authoritative CPU queries (`SdfFieldEvaluator`, `SdfFieldMarch`, and `CertifiedFieldSweep`) walk the exact same instruction stream in deterministic **Q48.16 fixed point** and enforce strict safety invariants at every seam where a naive implementation could silently misread the field.
 
+The client borrows `WorldClient.StaticField` across every query and any work it forks. Reader epochs keep a replaced field alive through the final borrow, including fixed parts shared with a newer field. The evaluator stores instruction side tables in native buffers, and camera clearance uses native answer rows.
+
 ### Full world coordinates
 
 Behind a hierarchical world position (`FixedPosition`), the evaluator always rebases and evaluates the full world coordinate. Reading only the cell-local offset would alias the field with the cell period and silently evaluate the wrong spatial copy whenever a position re-anchors past half a cell. If a point leaves the representable frame and cannot be rebased, the query refuses the sample; an authoritative obstruction verb resolves any undecidable point as occupied, never clear.

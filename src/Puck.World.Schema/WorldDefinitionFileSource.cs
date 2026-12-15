@@ -603,7 +603,7 @@ public static partial class WorldDefinitionFileSource {
 
         if (!whole) {
             image = null;
-            _ = ComposedDocuments.Remove(key: CacheKey(
+            _ = ImagesOf(source)?.Remove(key: CacheKey(
                 fingerprint: catalogFingerprint,
                 path: resolvedPath,
                 source: source
@@ -847,14 +847,14 @@ public static partial class WorldDefinitionFileSource {
 
     // The image a composition of `resolvedPath` just held, read without proving its chain again: the caller composed
     // it a moment ago through the same local source.
-    internal static byte[]? PeekComposedImage(string resolvedPath, string catalogFingerprint) => (ComposedDocuments.TryGetValue(
+    internal static byte[]? PeekComposedImage(string resolvedPath, string catalogFingerprint) => (ImagesOf(LocalDocuments)?.TryGetValue(
         key: CacheKey(
             fingerprint: catalogFingerprint,
             path: resolvedPath,
             source: LocalDocuments
         ),
         value: out var image
-    )
+    ) == true
         ? image.ComposedJson
         : null
     );
