@@ -9,6 +9,109 @@ namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
     [Theory]
+    [InlineData(1f)]
+    [InlineData(0.2f)]
+    public void OnlyASheetThatCrossesBetweenTheFinalRowsCloses(float gain) {
+        // Both fields approach a sheet at y = 1.35 between the fine rows 1.25 and 1.5. The
+        // same coarse uncertainty requests measurements for both. Where the opposing faces
+        // stop short of meeting, turning a row inside would add a detached, reversed strip.
+        Assert.Equal(0, Quads(-0.016f));
+        Assert.True(Quads(0.016f) > 0);
+
+        int Quads(float half) {
+            float Field(Vector3 p) {
+                var value = gain * MathF.Max(MathF.Abs(p.Y - 1.35f) - half, Rim(p));
+                Assert.True(value > 0f);
+                return value;
+            }
+            using var grid = RefinedSheet(Field);
+            if (half > 0f) {
+                // The lower sample closes. From above, the other face must still be at
+                // the upper zero. Mirroring the lower sample would put it below the centre.
+                var (rows, _) = grid.SurfaceRows();
+                Assert.Contains(rows.ToArray(), p => p.X == 2.5f && p.Z == 2.5f &&
+                    MathF.Abs(p.Y - (1.35f + half)) < 1e-5f);
+            }
+            return grid.Contour().QuadCount;
+        }
+    }
+
+    [Fact]
+    public void ATaperKeepsBothSidesOutwardWhenItsTipChangesRows() {
+        // The first 16 mm of solid at x = 2.5 lies between fine rows. At the next line
+        // the upper face approaches y = 1.5. The two rows must join before the wedge
+        // thickens, with the underside's normal kept off the closing wall.
+        static float Field(Vector3 p) => MathF.Max(Rim(p), MathF.Max(1.35f - p.Y, p.Y - 1.366f - 0.4f * (p.X - 2.5f)));
+        static Vector3 Slope(Vector3 p) {
+            const float Step = 0.0001f;
+            var slope = Vector3.Zero;
+            for (var axis = 0; axis < 3; axis++) {
+                var offset = Vector3.Zero;
+                offset[axis] = Step;
+                slope[axis] = (Field(p + offset) - Field(p - offset)) / (2 * Step);
+            }
+            return slope;
+        }
+
+        using var grid = RefinedSheet(Field);
+        var (rows, edges) = grid.SurfaceRows();
+        var values = new float[rows.Length];
+        var answers = new float[rows.Length * (int)SdfEdgeRoot.AnswerWords];
+        _ = SdfEdgeRoot.Search(rows.Span, edges.Span, static (points, distances, gradients, _) => {
+            for (var i = 0; i < points.Length; i++) {
+                distances[i] = Field(points[i]);
+                gradients[i] = Slope(points[i]);
+            }
+        }, values, answers);
+        grid.AnswerSurface(0, values, answers);
+        var contour = grid.Contour();
+        var uses = new Dictionary<(int, int), int>();
+        for (var i = 0; i < contour.QuadCount; i++) {
+            var quad = contour.Quads.Span.Slice(i * 4, 4);
+            Face(quad[0], quad[1], quad[2]);
+            if (quad[2] != quad[3]) { Face(quad[0], quad[2], quad[3]); }
+        }
+        Assert.NotEmpty(uses);
+        Assert.All(uses.Values, count => Assert.Equal(2, count));
+
+        void Face(int i, int j, int k) {
+            var a = contour.PositionOf(i);
+            var b = contour.PositionOf(j);
+            var c = contour.PositionOf(k);
+            var middle = (a + b + c) / 3f;
+            Assert.True(Vector3.Dot(Vector3.Cross(b - a, c - a), Slope(middle)) >= 0f, $"reversed face at {middle}");
+            Edge(i, j);
+            Edge(j, k);
+            Edge(k, i);
+        }
+        void Edge(int a, int b) {
+            var pair = a < b ? (a, b) : (b, a);
+            uses[pair] = uses.GetValueOrDefault(pair) + 1;
+        }
+    }
+
+    private static float Rim(Vector3 p) => MathF.Max(MathF.Abs(p.X - 2.5f), MathF.Abs(p.Z - 2.5f)) - 2.1f;
+
+    private static SdfSampledLattice RefinedSheet(Func<Vector3, float> field) {
+        const int Width = 6, Height = 4, Depth = 6;
+        var values = new float[Width * Height * Depth];
+        for (var i = 0; i < values.Length; i++) {
+            values[i] = field(new Vector3(i % Width, i / Width % Height, i / (Width * Height)));
+        }
+        var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, Width, Height, Depth, values, new int[values.Length]);
+        for (var points = grid.Refine(4); !points.IsEmpty; points = grid.RefineNear()) {
+            var samples = new float[points.Length];
+            for (var i = 0; i < samples.Length; i++) {
+                var p = points.Span[i];
+                samples[i] = field(new Vector3(p.X, p.Y, p.Z));
+            }
+            grid.AnswerRefinement(0, samples, new int[samples.Length]);
+        }
+        Assert.True(grid.RefinementMap().Thin > 0);
+        return grid;
+    }
+
+    [Theory]
     [InlineData(0.05f)]
     [InlineData(1f)]
     public void AWideningSheetDoesNotEndAtItsFirstPairOfInsideRows(float gain) {

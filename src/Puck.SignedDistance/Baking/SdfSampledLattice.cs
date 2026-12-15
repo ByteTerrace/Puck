@@ -3258,7 +3258,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // by the lines beside (Thickens, ThinBeside); a test with no lines to compare passes no tolerance, since a sheet's
     // falls meet below the surface by half its thickness and a grazed edge's never do. A gap between two inside samples
     // takes a negative tolerance, half a fine cell (Refine): solids that touch meet at the surface and are no gap.
-    private static bool PassesBetween(float before, float value, float after, float further, float reach, float tolerance = 0.1f) {
+    private static bool PassesBetween(float before, float value, float after, float further, float reach, float tolerance) {
         var fallA = (before - value);
         var fallB = (further - after);
 
@@ -4266,7 +4266,19 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 var magnitude = gradient.Length();
                 data.HasNormal = magnitude > 1.0e-12f;
                 data.Normal = data.HasNormal ? gradient / magnitude : default;
-                if (data.Closed) { continue; }
+                if (data.Closed) {
+                    // A synthetic crossing lies on the sheet the lattice closed. Its
+                    // field probe can still see the opposite face, or the flat bottom
+                    // beside a displaced rim. Neither is a tangent to that closure.
+                    var (corner, along, _) = CrossingEdge(m_crossingKeys[row - listed]);
+                    var outward = FineInside(corner) ? 1f : -1f;
+                    if (outward * gradient[along] <= 0f) {
+                        data.HasNormal = true;
+                        data.Normal = default;
+                        data.Normal[along] = outward;
+                    }
+                    continue;
+                }
 
                 var (position, flags) = (answer[3], answer[4]);
 
@@ -4422,8 +4434,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // holed, fray into slivers where they thin to a knife edge, and contour as two faces closer than a vertex's placement
     // can tell apart. A measured fine sample inside such a sheet reads as inside by half the field's change over a fine
     // step, so the sheet contours one fine cell thick about it; where one passed between two measured fine samples of a
-    // line, both outside, the nearer reads as far inside as it lay outside (a quarter step at least), so the sheet's face
-    // stays where it passed; and a sheet one sample thick stepping diagonally across the lattice is joined along the faces
+    // line, both outside, the nearer continues the opposite fall through its zero (a quarter step inside at least).
+    // A sheet one sample thick stepping diagonally across the lattice is joined along the faces
     // its steps share. Lattice.TryCrossingNormal keeps the crossings beside a closed sample where the values put them.
     // As steps: a resume point every CloseVisitsPerStep samples visited or closed.
     private IEnumerable<bool> CloseSheetsSteps() {
@@ -4475,7 +4487,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         // also crosses twice within a step, would hold, nor a line beside it inside for two steps (Thickens), as a wedge
         // too acute for its neighbours to reach deep would; with `thinner`, a sheet whose crossings on that line lie less
         // than a step apart.
-        bool Sheet(Span<int> at, float value, bool thinner, out float slope) {
+        bool Sheet(Span<int> at, float value, bool thinner, out float slope, bool continuing = false) {
             slope = 0f;
 
             var deepest = float.NaN;
@@ -4495,7 +4507,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 if (float.IsNaN(deepest)) { (slope, deepest) = Neighbours(at, value); }
 
                 if ((deepest > -MathF.Max(x: low, y: high)) && (!thinner || (((-value / (low - value)) + (-value / (high - value))) < 1f)) &&
-                    !Thickens(at: at, axis: axis, first: (at[axis] - 1), last: (at[axis] + 1))) {
+                    (continuing || !Thickens(at: at, axis: axis, first: (at[axis] - 1), last: (at[axis] + 1)))) {
                     return true;
                 }
             }
@@ -4608,14 +4620,13 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     p[axis]++;
                     var (secondSlope, secondDepth) = Neighbours(p, second);
                     var deepest = MathF.Min(firstDepth, secondDepth);
-                    p[axis]++;
 
-                    // A solid's edge the line grazes falls toward the pair from both sides as a sheet does, but holds
-                    // a neighbour of the pair deeper inside than half a step, which a sheet thinner than a step cannot,
-                    // or, an acute wedge's, a line beside the pair inside for two steps (Thickens).
-                    if ((deepest < ((-0.5f * spacing[axis]) * MathF.Max(x: firstSlope, y: secondSlope))) ||
-                        !PassesBetween(after: second, before: before, further: further, reach: (spacing[axis] * MathF.Max(x: firstSlope, y: secondSlope)), value: first) ||
-                        Thickens(at: p, axis: axis, first: (p[axis] - 3), last: p[axis])) {
+                    // The final two falls must meet inside. The positive allowance used to ask for more
+                    // samples would turn parallel grazes just beyond a wedge tip into a second shell.
+                    // A wedge that thickens a few lines later can still cross this line twice. Stopping
+                    // closure before it reaches the first measured inside row would detach its rim.
+                    var reach = spacing[axis] * MathF.Max(firstSlope, secondSlope);
+                    if (deepest < -0.5f * reach || !PassesBetween(before, first, second, further, reach, tolerance: 0f)) {
                         continue;
                     }
 
@@ -4628,13 +4639,17 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         firstSlope = MathF.Max(firstSlope, shared);
                         secondSlope = MathF.Max(secondSlope, shared);
                     }
-                    var nearer = ((((first <= second) && (firstKey >= 0)) || (secondKey < 0)) ? (Key: firstKey, Value: first, Slope: firstSlope) : (Key: secondKey, Value: second, Slope: secondSlope));
+                    var takeFirst = ((first <= second && firstKey >= 0) || secondKey < 0);
+                    var nearer = takeFirst ? (Key: firstKey, Value: first, Slope: firstSlope) : (Key: secondKey, Value: second, Slope: secondSlope);
 
                     // A sheet that passed between the pair lies within half a step of the nearer: one farther off is a
                     // surface the samples beyond the pair, interpolated across a coarse cell, misread as falling.
-                    // It reads as far inside as it lay outside, which puts the sheet's face toward the pair where the
-                    // sheet passed and moves a surface a grazed edge misread by no more than the sample's own distance.
-                    if ((nearer.Key >= 0) && (nearer.Value <= ((0.5f * spacing[axis]) * nearer.Slope))) { Close(depth: nearer.Value, key: nearer.Key, slope: nearer.Slope); }
+                    // Continue the opposite fall through its zero to the nearer endpoint. Mirroring the near value
+                    // alone puts the crossing on the wrong side of the sheet where its two slopes differ.
+                    if (nearer.Key >= 0 && nearer.Value <= 0.5f * spacing[axis] * nearer.Slope) {
+                        var depth = takeFirst ? further - 2f * second : before - 2f * first;
+                        Close(nearer.Key, nearer.Slope, MathF.Max(nearer.Value, depth));
+                    }
                 }
             }
         }
@@ -4800,6 +4815,10 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
                             var (inA, inB, outA, outB) = ((diagonal == 0) ? (0, 3, 1, 2) : (1, 2, 0, 3));
                             var sheet = true;
+                            // A taper can switch which sample holds it on the last line before the body.
+                            // Both lines still have to cross twice. A thicker line nearby cannot undo
+                            // an earlier closure, or it would separate this slit into two sheets.
+                            var continuing = (keys[inA] >= 0 && Closed(keys[inA])) || (keys[inB] >= 0 && Closed(keys[inB]));
 
                             for (var which = 0; (which < 2); which++) {
                                 var inner = ((which == 0) ? inA : inB);
@@ -4809,7 +4828,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                                 p[2] = corner[2];
                                 p[u] += inner & 1;
                                 p[v] += (inner >> 1);
-                                sheet &= Sheet(p, values[inner], thinner: false, out _);
+                                sheet &= Sheet(p, values[inner], thinner: false, out _, continuing);
                             }
                             if (!sheet) { continue; }
 

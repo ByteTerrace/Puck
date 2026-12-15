@@ -29,16 +29,19 @@ public sealed class SdfLatticeSheetLawTests {
         Assert.NotEmpty(dense);
         Assert.Equal(dense, sparse);
 
-        // On each central line the pair is equidistant. A dense four-point walk
-        // closes the lower sample and interpolates to both adjacent neighbours.
-        var depth = 0.5f * Step - Half;
-        var near = lower * Step - Step * depth / (Step + 2f * depth);
+        // On each central line the pair is equidistant. Closing the lower sample
+        // continues the upper plane through its zero. The displaced lower crossing
+        // interpolates between this depth and the original sample one step below.
+        var depth = 0.5f * Step + Half;
+        var below = Value((lower - 1) * Step);
+        var near = lower * Step - Step * depth / (below + depth);
         var u = (axis + 1) % 3;
         var v = (axis + 2) % 3;
         var line = sparse.Where(p => p[u] == 1.5f && p[v] == 1.5f).Select(p => p[axis]).Order().ToArray();
         Assert.Equal(2, line.Length);
         Assert.Equal(near, line[0], 6);
-        Assert.Equal(middle, line[1], 6);
+        Assert.Equal(middle + Half, line[1], 6);
+        Assert.Equal(0f, Value(line[1]), 6);
 
         Vector4[] Closed(SdfLatticeRegion[] regions) {
             using var lattice = new SdfSampledLattice(Vector3.Zero, Vector3.One, Side, Side, Side, samples, new int[samples.Length]);
