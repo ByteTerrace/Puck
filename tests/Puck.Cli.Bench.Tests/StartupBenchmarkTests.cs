@@ -22,6 +22,24 @@ public sealed class StartupBenchmarkTests {
     private static CliProcessOutputLine BakeLine(double elapsed, string text, bool stdout = false) =>
         new(ElapsedMilliseconds: elapsed, Line: text, Sequence: (long)elapsed, Stream: stdout ? CliProcessOutputStream.Stdout : CliProcessOutputStream.Stderr);
 
+    [Fact]
+    public void ColdBakeAccountsForRetiredProducersAndTheirInRunReuse() {
+        var transcript = Transcript(extra: [
+            BakeLine(100, "[sdf.mesh-bake] start residency=sky residency-id=a groups=2"),
+            BakeLine(150, "[sdf.mesh-bake] done residency=sky residency-id=a samples-dispatched=4000000000 loaded=0"),
+            BakeLine(200, "[sdf.mesh-bake] start residency=sky residency-id=b groups=2"),
+            BakeLine(300, "[sdf.mesh-bake] done residency=sky residency-id=b samples-dispatched=300 loaded=2"),
+            BakeLine(310, "[bakes: settled at tick 0, world.wait released]"),
+            BakeLine(325, "[world.residency: residency=sky residency-id=b groups=2]", true),
+            BakeLine(330, "  sdf.mesh-cache.rungs-shared 2", true),
+        ]);
+        var sample = StartupBake.Assess(StartupBenchmarks.Assess("world", 1, transcript, true, "unused"), transcript);
+        Assert.Null(sample.Error);
+        Assert.Equal(4000000300L, sample.BakeResidencies!.Sum(item => item.SamplesDispatched));
+        Assert.Equal(2, sample.BakeResidencies!.Single(item => item.Id == "b").InRunLoads);
+        Assert.Equal(2, sample.BakeCacheCounters!["rungs-shared"]);
+    }
+
     [Theory]
     [InlineData(150)]
     [InlineData(250)]

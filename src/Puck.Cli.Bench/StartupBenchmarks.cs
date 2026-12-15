@@ -105,8 +105,12 @@ public static class StartupBenchmarks {
                 Directory.CreateDirectory(path: directory);
                 var capture = $"{directory}/frame.png";
                 var cacheRoot = bake ? ColdCache(directory) : Path.GetFullPath(cache ?? $"{directory}/cache");
-                if (bake && Path.Exists(cacheRoot)) {
-                    return CliExit.Refuse("bench startup", "--bake", $"the cold cache already exists at {cacheRoot}");
+                if (bake) {
+                    var store = WorldDevices.MeshStore(cacheRoot);
+                    if (Path.Exists(cacheRoot) || store.Package is not null ||
+                        !PuckPaths.Comparer.Equals(store.Writable, Path.Join(cacheRoot, "meshes"))) {
+                        return CliExit.Refuse("bench startup", "--bake", $"requires a new, private cache at {cacheRoot}");
+                    }
                 }
                 var request = new WorldLaunchRequest(Artifact: artifact, Step: "bench startup") {
                     Arguments = ["--width", width.ToString(provider: CultureInfo.InvariantCulture), "--height", height.ToString(provider: CultureInfo.InvariantCulture), "--capture-dir", $"{directory}/captures", "--cache-dir", cacheRoot, .. (bake ? new[] { "--paused", "--lockstep", "--mesh-cache", "demand" } : [])],
@@ -142,6 +146,7 @@ public static class StartupBenchmarks {
                     row = Assess(worlds[index], sample, result, (headless || bake), capture);
                     if (bake) {
                         row = StartupBake.Assess(row, result) with {
+                            EmptyCacheAtLaunch = cacheRoot,
                             BakeEstimates = StartupBakeEstimates.Read(lines: result.OutputLines),
                             BakeMemory = StartupBakeMemory.Read(lines: result.OutputLines),
                             BakeStages = StartupBakeStages.Read(lines: result.OutputLines),
@@ -377,6 +382,10 @@ public sealed record StartupSample(string World, int Sample, double? ConsoleMill
     public double? BakeMilliseconds { get; init; }
     /// <summary>Gets each reported residency's identity and observed bake endpoints, relative to process launch.</summary>
     public IReadOnlyList<StartupBakeResidency>? BakeResidencies { get; init; }
+    /// <summary>The verified empty, private device cache, with no package or player fallback.</summary>
+    public string? EmptyCacheAtLaunch { get; init; }
+    /// <summary>The host's mesh cache counters across all residencies in this sample.</summary>
+    public IReadOnlyDictionary<string, long>? BakeCacheCounters { get; init; }
     /// <summary>Gets the host memory the bake left and the most it held, or <see langword="null"/> without a bake or
     /// without the World's <c>host.memory</c> answer.</summary>
     public StartupBakeMemory? BakeMemory { get; init; }

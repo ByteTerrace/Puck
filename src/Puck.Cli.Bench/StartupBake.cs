@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Puck.Cli.Bench;
 
 /// <summary>A reported residency and any observed bake endpoints in milliseconds since process launch.
@@ -6,7 +8,12 @@ namespace Puck.Cli.Bench;
 /// <param name="Name">Its display name.</param>
 /// <param name="StartMilliseconds">Its first observed bake start.</param>
 /// <param name="DoneMilliseconds">Its last completion, cleared when another bake starts.</param>
-public sealed record StartupBakeResidency(string Id, string Name, double? StartMilliseconds, double? DoneMilliseconds);
+public sealed record StartupBakeResidency(string Id, string Name, double? StartMilliseconds, double? DoneMilliseconds) {
+    public long? SamplesDispatched { get; init; }
+    public long? InRunLoads { get; init; }
+    public long? LoadsDeclined { get; init; }
+    public long? Dispatches { get; init; }
+}
 
 /// <summary>Reads the paused lockstep cold bake from the World's wait verdict and bake endpoints.</summary>
 public static class StartupBake {
@@ -18,6 +25,7 @@ public static class StartupBake {
     public static StartupSample Assess(StartupSample row, CliProcessResult result) {
         var reported = new Dictionary<string, string>(StringComparer.Ordinal);
         var observed = new Dictionary<string, StartupBakeResidency>(StringComparer.Ordinal);
+        var counters = new SortedDictionary<string, long>(StringComparer.Ordinal);
         var reasons = new List<string>();
         if (row.Error is { } error) { reasons.Add(error); }
         string? release = null;
@@ -28,6 +36,14 @@ public static class StartupBake {
         foreach (var line in result.OutputLines) {
             var text = line.Line;
             if (line.Stream == CliProcessOutputStream.Stdout) {
+                const string Cache = "sdf.mesh-cache.";
+                var counter = text.Trim();
+                if (counter.StartsWith(Cache, StringComparison.Ordinal)) {
+                    var end = counter.IndexOf(' ');
+                    if (end > Cache.Length && long.TryParse(counter.AsSpan(end + 1), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out var value)) { counters[counter[Cache.Length..end]] = value; }
+                    continue;
+                }
                 const string Prefix = "[world.residency: ";
                 // The answer's first residency follows the prefix; each further residency is a line of its own, indented.
                 var report = (text.StartsWith(Prefix, StringComparison.Ordinal) ? text[Prefix.Length..] : text).TrimStart();
@@ -55,18 +71,29 @@ public static class StartupBake {
             if (starting) { firstStart ??= line.ElapsedMilliseconds; }
             else { lastDone = line.ElapsedMilliseconds; }
             observed.TryGetValue(identity, out var prior);
-            observed[identity] = new(identity, CliLineFields.Field(text, "residency") ?? identity,
-                starting ? prior?.StartMilliseconds ?? line.ElapsedMilliseconds : prior?.StartMilliseconds,
-                starting ? null : line.ElapsedMilliseconds);
+            var current = prior ?? new(identity, CliLineFields.Field(text, "residency") ?? identity, null, null);
+            observed[identity] = starting
+                ? current with { StartMilliseconds = current.StartMilliseconds ?? line.ElapsedMilliseconds, DoneMilliseconds = null }
+                : current with {
+                    DoneMilliseconds = line.ElapsedMilliseconds,
+                    Dispatches = Add(current.Dispatches, "dispatches"),
+                    SamplesDispatched = Add(current.SamplesDispatched, "samples-dispatched"),
+                    InRunLoads = Add(current.InRunLoads, "loaded"),
+                    LoadsDeclined = Add(current.LoadsDeclined, "loads-declined"),
+                };
+            long? Add(long? total, string field) => long.TryParse(CliLineFields.Field(text, field), NumberStyles.None,
+                CultureInfo.InvariantCulture, out var count) ? checked((total ?? 0) + count) : null;
         }
         if (release?.StartsWith(Puck.World.WorldReadinessLines.BakesSettledPrefix, StringComparison.Ordinal) != true) {
             reasons.Add(release ?? "missing settled bake barrier");
         }
-        var residencies = reported.Select(pair => observed.TryGetValue(pair.Key, out var bake)
-            ? bake : new StartupBakeResidency(pair.Key, pair.Value, null, null)).ToArray();
+        // A sky or remote view can retire before the final census. Its completed bakes still took time
+        // and can supply a later residency with meshes produced inside this sample.
+        foreach (var pair in reported) { observed.TryAdd(pair.Key, new(pair.Key, pair.Value, null, null)); }
         if (firstStart is null || lastDone is null || lastDone < firstStart) { reasons.Add("no complete bake interval was recorded"); }
         return row with {
-            BakeResidencies = residencies,
+            BakeResidencies = observed.Values.ToArray(),
+            BakeCacheCounters = counters.Count == 0 ? null : counters,
             BakeMilliseconds = (reasons.Count == 0 ? lastDone - firstStart : null),
             Error = reasons.Count == 0 ? null : string.Join("; ", reasons),
         };
