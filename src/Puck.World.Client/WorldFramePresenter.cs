@@ -1411,7 +1411,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         )) {
             state.Apply(fraction: (PinsPresentation
                 ? 1f
-                : route.Endpoint.InterpolationAlpha));
+                : m_client.Presentation.Fraction(route.Endpoint.Mirror)));
         }
 
         return state;
@@ -2275,7 +2275,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                     : Vector3.Zero);
 
                 trace.Record(
-                    alpha: ((presentedElsewhere is null) ? interpolationAlpha : presentedElsewhere.InterpolationAlpha),
+                    alpha: ((presentedElsewhere is null) ? interpolationAlpha : m_client.Presentation.Fraction(presentedElsewhere.Mirror)),
                     body: presentedBody,
                     eye: eye,
                     slot: slot,

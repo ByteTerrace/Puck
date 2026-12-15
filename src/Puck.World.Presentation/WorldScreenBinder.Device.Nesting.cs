@@ -182,7 +182,7 @@ public sealed partial class WorldScreenBinder {
 
         fit = null;
 
-        return WorldSessionSceneEmitter.ResolveCamera(
+        return WorldSessionSceneEmitter.ResolveCamera(clock: m_client.Presentation,
             cameraName: feed.EffectiveCamera,
             domains: m_domains,
             height: ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight)),

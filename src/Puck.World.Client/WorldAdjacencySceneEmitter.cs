@@ -48,6 +48,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     internal const int BodyStride = 4096;
 
     private readonly int m_bandCount;
+    private readonly WorldPresentationClock m_clock;
     private readonly Func<WorldDefinition> m_definition;
 
     // The neighbours' static placements' palettes, reused across rebuilds (WorldPlacementStamper.EmitStatic).
@@ -170,6 +171,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
 
         m_jobs = jobs;
         m_compositions = new WorldLookCompositions(jobs: jobs);
+        m_clock = client.Presentation;
         m_definition = () => client.Definition;
         m_source = source;
         m_seats = (seats ?? new SdfSlotSeats());
@@ -717,7 +719,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         for (var bandIndex = 0; bandIndex < Math.Min(projections.Count, m_bandCount); bandIndex++) {
             var projection = projections[bandIndex];
             var neighbour = projection.Neighbour;
-            var alpha = neighbour.InterpolationAlpha;
+            var alpha = neighbour.Fraction(m_clock);
 
             var bound = Math.Min(
                 val1: neighbour.EntityCapacity,

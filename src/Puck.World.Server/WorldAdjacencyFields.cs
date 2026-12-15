@@ -536,7 +536,7 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         public WorldFaceFrame CounterpartFrame => frame;
         public ulong SnapshotTick => image.Tick;
         public int SnapshotRevision => image.Revision;
-        public float InterpolationAlpha => WorldSessionMirror.ResolveInterpolationAlpha(stepSeconds: image.StepSeconds, arrivalTimestamp: image.ArrivalTimestamp);
+        public float Fraction(WorldPresentationClock clock) => image.Fraction(clock);
         public int EntityCapacity => image.Extent;
 
         public bool IsEntityActive(int index) {

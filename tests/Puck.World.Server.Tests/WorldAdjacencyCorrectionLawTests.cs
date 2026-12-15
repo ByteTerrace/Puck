@@ -327,7 +327,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
         public int DefinitionRevision => 0;
         public ulong SnapshotTick => 0;
         public int SnapshotRevision => 0;
-        public float InterpolationAlpha => 0f;
+        public float Fraction(Puck.World.Client.WorldPresentationClock clock) => 0f;
         public abstract int EntityCapacity { get; }
         public bool IsEntityActive(int index) => true;
         public abstract WorldEntityAddress EntityAddress(int index);

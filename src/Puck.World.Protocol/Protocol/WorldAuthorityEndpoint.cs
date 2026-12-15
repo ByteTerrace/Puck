@@ -105,7 +105,7 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
         m_nextInputTick = nextInputTick;
         ClockOwnedHere = clockOwnedHere;
         m_drivesDevice = drivesDevice;
-        m_mirror = new WorldSessionMirror(placeholder: definition());
+        m_mirror = new WorldSessionMirror(placeholder: definition()) { Remote = !clockOwnedHere };
         if (seed is { } route) {
             m_mirror.SeedRoute(route: in route);
         }
@@ -210,10 +210,13 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
     /// <param name="position">The presented position, when this returns <see langword="true"/>.</param>
     /// <param name="orientation">The presented orientation, when this returns <see langword="true"/>.</param>
     /// <returns><see langword="true"/> when the entity is the active occupant of its slot.</returns>
-    public bool TryPresentedEntityPose(in WorldEntityAddress entity, out Vector3 position, out Quaternion orientation) {
+    /// <param name="clock">The presenting frame's clock.</param>
+    public bool TryPresentedEntityPose(in WorldEntityAddress entity, out Vector3 position, out Quaternion orientation, WorldPresentationClock clock) {
+        ArgumentNullException.ThrowIfNull(clock);
         if (Occupies(entity: in entity)) {
-            position = m_mirror.PresentedPosition(index: entity.Index);
-            orientation = m_mirror.PresentedOrientation(index: entity.Index);
+            var alpha = clock.Fraction(m_mirror);
+            position = m_mirror.PresentedPosition(index: entity.Index, alpha: alpha);
+            orientation = m_mirror.PresentedOrientation(index: entity.Index, alpha: alpha);
             return true;
         }
 

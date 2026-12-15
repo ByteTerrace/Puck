@@ -20,7 +20,7 @@ public sealed partial class WorldScreenBinder {
         }
 
         var far = feed.Far;
-        var emitter = new WorldSessionSceneEmitter(
+        var emitter = new WorldSessionSceneEmitter(clock: m_client.Presentation,
             domains: m_domains,
             mirror: feed.Mirror,
             effectiveCameraName: feed.EffectiveCamera,

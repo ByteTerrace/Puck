@@ -1,9 +1,9 @@
 // The view's one path from its render extent to its output extent (SdfWorldPackage.Resolve), one invocation an output
 // pixel. It resolves the lit image, color premultiplied by coverage and fog transmittance with coverage in alpha, which
 // views wrote for every render sample, and beside it each output pixel's surface transport (shade/sdf-transport.hlsli):
-// the resolved coverage times the air views stored for one render sample (SdfWorldPackage.SampleAir), the nearest surface
-// the pixel's footprint sees, so the composite's atmosphere and media see the coverage the color has and the air of the
-// surface nearest the eye there. Spatial, it reconstructs the active render grid without sampling unrendered ceiling
+// the resolved coverage times the air stored by views (SdfWorldPackage.SampleAir). At a silhouette a temporal
+// gather reconstructs air with the same covered samples as the surface light. Spatial, it reconstructs the active
+// render grid without sampling unrendered ceiling
 // pixels (reconstruction.hlsli). Temporal (passGroup.temporal, with no debug view), the history holds, per output pixel,
 // the weighted mean of every jittered sample the pixel has gathered, coverage with color, and their summed weight:
 // - this frame's samples are the 3x3 render samples nearest the output pixel's center, each weighted by a Gaussian of
@@ -64,8 +64,7 @@
 // phase, and its coverage, are the phase's nibble of the history surface's phases word (frame/sdf-history-surface.hlsli),
 // which the pixel's own history carries from frame to frame. A phase's coverage and color are each held once at their
 // own precision, and the window's premultiplied color is their product, so its color and its coverage agree exactly. The
-// last two words hold one sample's air (sdfPackSampleAir's packing), which every phase composites its window's coverage
-// with (sdfResolveTemporal). Every phase weighs equally: the window is the
+// last two words hold the window's coverage-weighted air (sdfPackSampleAir's packing). Each window is the
 // mean of its phases' gathers, each the Gaussian-weighted mean of its nine samples, so it holds the supersampled image of
 // the phases and its sum is invariant when the jitter repeats; an exponential mean capped at one period instead
 // keeps favoring the latest phase, and clipping to its neighborhood destroys unsighted features. A complete window is
@@ -117,10 +116,26 @@ bool sdfResolveWindowTurn(uint3 id) {
 
     return ((((passGroup.historyFrames + group.x) + (3u * group.y)) % sdfResolvePeriod()) == 0u);
 }
-// How far, as a share of its scaled inverse distance, a phase's nearest surface may lie from the window's air and still be
-// the surface the air is of: a still surface's nearest tap moves with the jitter by a pixel's footprint, which at a
-// grazing angle changes its distance by a percent or so, while the two sides of a depth edge lie far further apart.
-static const float SdfResolveAirSurface = 0.02;
+// Keep the covered mean of the distinct phases. The nearest depth used for motion can be a foreground tap
+// with almost zero weight. Giving its in-scatter to the background cuts a dark rim around the silhouette.
+float4 sdfResolveWindowAir(uint3 id, uint2 extent, float4 sampleAirValue, float previousWeight, float weight) {
+    uint first = sdfHistoryWindowWord(id, SdfWindowAirWord, extent);
+    uint last = sdfHistoryWindowWord(id, SdfWindowAirWord + 1u, extent);
+    float4 mean = 0.0;
+    if (previousWeight > 0.0) {
+        mean = sdfUnpackTransport(uint2(historyWindowRW[first], historyWindowRW[last]));
+    }
+    if (weight > 0.0 || previousWeight <= 0.0) {
+        if (weight > 0.0) {
+            mean = lerp(mean, sampleAirValue, weight / (previousWeight + weight));
+        }
+        uint2 packedAir = sdfPackTransport(mean);
+        historyWindowRW[first] = packedAir.x;
+        historyWindowRW[last] = packedAir.y;
+        mean = sdfUnpackTransport(packedAir);
+    }
+    return mean;
+}
 
 float sdfResolveLuma(float3 color) {
     return ((0.25 * color.r) + (0.5 * color.g) + (0.25 * color.b));
@@ -902,6 +917,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         weightsY = saturate(1.0 - abs(float3(-1.0, 0.0, 1.0) - offset.y));
     }
     float taps = 0.0;
+    float4 coveredAir = 0.0;
     // The taps' colors: their weighted mean, the same weighted by each tap's brightness, and their YCoCg box, moments and
     // coverage range.
     [unroll] for (int dy = -1; dy <= 1; dy++) {
@@ -921,6 +937,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
 
             sum += (weight * color);
             weightSum += weight;
+            [branch] if (!oneReceiver && weight * color.a > 0.0) {
+                coveredAir += ((weight * color.a) * sdfResolveAirAt(nearest + int2(dx, dy), render));
+            }
             // The moving blend's sums, each tap also weighed by its brightness on the display (sdfResolveBrightnessWeight).
             float toned = (weight * sdfResolveBrightnessWeight(ycocg.x));
 
@@ -1010,11 +1029,15 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     result.gathered = ((weightSum > 0.0) && isfinite(weightSum) && all(isfinite(sum)));
     result.current = (result.gathered ? (sum / weightSum) : float4(0.0, 0.0, 0.0, 0.0));
     result.current.a = clamp(result.current.a, coverageMin, coverageMax);
-    // The nearest surface the footprint sees this phase supplies the air its coverage composites with. Across a depth edge
-    // that surface follows the jitter, which moves the edge's samples from one side to the other; a stationary window
-    // holds one air for every phase instead (below).
-    result.air = (hit ? sdfResolveAirAt(hitAt, render) : float4(0.0, 0.0, 0.0, 0.0));
-    result.aired = hit;
+    // A single receiver needs only its central sample. Where the footprint straddles surfaces,
+    // coverage belongs to the contributing taps, independently of the closest depth for motion.
+    result.air = 0.0;
+    [branch] if (hit && oneReceiver) {
+        result.air = sdfResolveAirAt(nearest + closest, render);
+    } else if (sum.a > 0.0) {
+        result.air = coveredAir / sum.a;
+    }
+    result.aired = result.air.y > 0.0;
 
     // A pixel that is not stationary keeps no phase, this frame's included: its window starts from the first frame it
     // stands still, so a pixel in motion writes an empty phases word and no word of the window.
@@ -1072,18 +1095,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             result.accepted = true;
             result.total = sdfHistoryWeightCap();
         }
-        // Preserve the nearest sample's transport throughout this cycle, even on phases that miss it.
-        uint firstAir = sdfHistoryWindowWord(id, SdfWindowAirWord, extent);
-        uint lastAir = sdfHistoryWindowWord(id, SdfWindowAirWord + 1u, extent);
-        float4 storedAir = storedPhases != 0u ? sdfUnpackTransport(uint2(historyWindowRW[firstAir], historyWindowRW[lastAir])) : 0.0;
-        if (storedPhases == 0u || result.air.y > storedAir.y * (1.0 + SdfResolveAirSurface) ||
-            (hit && sdfResolveWindowTurn(id) && abs(result.air.y - storedAir.y) <= SdfResolveAirSurface * storedAir.y)) {
-            uint2 air = sdfPackTransport(result.air);
-            historyWindowRW[firstAir] = air.x;
-            historyWindowRW[lastAir] = air.y;
-        } else {
-            result.air = storedAir;
-        }
+        bool published = (storedPhases & SdfCycleComplete) != 0u;
+        float priorCoverage = (published || !fresh) ? 1.0 : ((count == 0u) ? 0.0 : max(0.0, accumulated.a - result.current.a));
+        result.air = sdfResolveWindowAir(id, extent, result.air, priorCoverage, (fresh && !published) ? result.current.a : 0.0);
         result.aired = result.air.y > 0.0;
     } else if (stationary && sampleValid) {
         // The phase's coverage and its color over its coverage, the mean of the covered samples' colors.
@@ -1106,28 +1120,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         if ((storedCode == 0u) || (storedColor != packed)) {
             historyWindowRW[sdfHistoryWindowWord(id, phase, extent)] = packed;
         }
-        // The air words hold one sample's air for the window, as the sample air packs it, and every phase composites the
-        // window's coverage with it: phases whose nearest taps differ (the two sides of a still depth edge, or one
-        // surface's taps at the jitter's offsets) composite alike, at the sample's own precision. The window's first phase
-        // writes it; a phase that sees a surface nearer than the air's by more than SdfResolveAirSurface replaces it, so an
-        // edge keeps its near surface's air; and once a period the group's turn (sdfResolveWindowTurn) writes its phase's
-        // air where that is of the air's surface, so the words follow that surface's air and stand still while it does.
-        uint2 storedAir = ((storedPhases != 0u)
-            ? uint2(historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)], historyWindowRW[sdfHistoryWindowWord(id, (SdfWindowAirWord + 1u), extent)])
-            : uint2(0u, 0u));
-        uint2 air = sdfPackTransport(result.air);
-        float storedInverse = sdfUnpackTransport(storedAir).y;
-        float inverse = sdfUnpackTransport(air).y;
-        bool nearer = (inverse > (storedInverse * (1.0 + SdfResolveAirSurface)));
-        bool alike = (abs(inverse - storedInverse) <= (SdfResolveAirSurface * storedInverse));
-        bool writes = ((storedPhases == 0u) || (hit && (nearer || (alike && sdfResolveWindowTurn(id)))));
-
-        if (writes && ((storedPhases == 0u) || any(storedAir != air))) {
-            historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)] = air.x;
-            historyWindowRW[sdfHistoryWindowWord(id, (SdfWindowAirWord + 1u), extent)] = air.y;
-        }
-        result.air = sdfUnpackTransport(writes ? air : storedAir);
-        result.aired = (result.air.y > 0.0);
+        float previousCoverage = float(sdfHistoryCoverageSteps(storedPhases));
+        float addedCoverage = (storedCode == 0u) ? float(code - 1u) : 0.0;
+        result.air = sdfResolveWindowAir(id, extent, result.air, previousCoverage, addedCoverage);
+        result.aired = result.air.y > 0.0;
 
         // The window's mean: its coverage the phases' codes summed, exact; its premultiplied color the mean of each
         // phase's coverage times its color. A window that was complete before this frame keeps that mean, stored at this

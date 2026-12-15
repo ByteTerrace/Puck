@@ -499,7 +499,7 @@ public sealed class WorldAdjacencyCornerContactLawTests {
         public WorldDefinition Definition { get; }
         public int DefinitionRevision => 0;
         public int EntityCapacity => 0;
-        public float InterpolationAlpha => 0f;
+        public float Fraction(Puck.World.Client.WorldPresentationClock clock) => 0f;
         public int SnapshotRevision => 0;
         public ulong SnapshotTick => 0;
 
@@ -579,7 +579,7 @@ public sealed class WorldAdjacencyCornerContactLawTests {
         public WorldDefinition Definition { get; }
         public int DefinitionRevision => 0;
         public int EntityCapacity => 0;
-        public float InterpolationAlpha => 0f;
+        public float Fraction(Puck.World.Client.WorldPresentationClock clock) => 0f;
         public int SnapshotRevision => 0;
         public ulong SnapshotTick => 0;
 

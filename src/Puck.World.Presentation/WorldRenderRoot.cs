@@ -435,13 +435,17 @@ public static class WorldRenderRoot {
         public RootFrame ProduceFrame(in FrameContext context) {
             var engineTick = client.EngineTick;
             var interval = Math.Min(val1: client.StepTicks, val2: engineTick);
-            var fraction = (presenter.PinsPresentation ? 1f : client.InterpolationAlpha);
+            var fraction = client.Presentation.Begin(
+                moment: new WorldPresentationMoment(Elapsed: context.ElapsedTicks, Remainder: context.AccumulatorTicks,
+                    Step: context.StepTicks, Pinned: presenter.PinsPresentation),
+                engineTick: engineTick,
+                interval: interval);
             var start = (engineTick - interval);
             var delivered = context with {
                 ElapsedTicks = start,
                 StepTicks = interval,
                 Tick = ((long)presenter.PresentedTick),
-                AccumulatorTicks = (WorldSessionMirror.PresentationTicksAt(alpha: fraction, engineTick: engineTick, intervalTicks: interval) - start),
+                AccumulatorTicks = WorldSessionMirror.PresentationTicksAt(engineTick, interval, fraction) - start,
             };
 
             var produced = root.ProduceFrame(context: in delivered);

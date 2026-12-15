@@ -363,7 +363,7 @@ public sealed partial class WorldScreenBinder {
             frame = source.Frame;
         } else {
             if ((hosted is null) || !SeesWhole(access: AccessOf(observation: hosted.Observation))) { return; }
-            state.Probe ??= new FarProbe(emitter: new WorldSessionSceneEmitter(mirror: mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs) {
+            state.Probe ??= new FarProbe(emitter: new WorldSessionSceneEmitter(clock: m_client.Presentation, mirror: mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs) {
                 SkyLayers = SkyLayers,
                 Session = Settings,
             }, jobs: m_stamps.Jobs);

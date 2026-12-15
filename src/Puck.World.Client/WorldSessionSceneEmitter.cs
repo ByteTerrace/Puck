@@ -33,18 +33,8 @@ namespace Puck.World.Client;
 /// the destination shows its own destination to the presentation's nesting depth. No editor overlay.
 /// </para>
 /// <para>
-/// <b>The interpolation timebase.</b> A session's view calls <c>ISdfFrameSource.CaptureFrame</c> with its own
-/// produced-frame interval and a zero alpha on every frame it renders, never through the host's own clock — so
-/// neither <see cref="Dress"/>'s <c>interpolationAlpha</c> parameter nor <see cref="SdfEmitContext.InterpolationAlpha"/>
-/// ever carries anything but 0 for this emitter. <see cref="WorldSessionMirror.InterpolationAlpha"/> derives its own honest
-/// fraction instead, purely from the mirror's (tick, pose) pairs plus this call's own wall-clock arrival: real elapsed
-/// time since <see cref="WorldSessionMirror.SnapshotArrivalTimestamp"/>, normalized by
-/// <see cref="WorldSessionMirror.StepSeconds"/>. The destination's tick thread and the thread that calls
-/// <see cref="PackDynamicTransforms"/> are the same process (frequently the same thread — see
-/// <see cref="WorldSessionMirror"/>'s own threading remarks), so a real-time read between them is an honest
-/// presentation-only measure, not a cross-machine clock assumption; it is the floor the task brief calls out
-/// explicitly: interpolating between the two most recent mirrored snapshots is the honest ceiling of what a session
-/// view — which is handed no simulation clock at all — can ever do.
+/// The presentation host samples one time per frame. Each session translates it through the interval
+/// of the body image it holds. The camera, animation and stamp pool share that time.
 /// </para>
 /// </remarks>
 public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresser, IDisposable {
@@ -70,6 +60,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private readonly string? m_effectiveCameraName;
     private readonly float m_fieldOfViewRadians;
     private WorldSessionMirror m_mirror;
+    private readonly WorldPresentationClock? m_clock;
 
     // The frame's views: the session's own, then the destination's cameras Film adds.
     private readonly List<SdfViewSnapshot> m_views = [];
@@ -165,7 +156,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// screen, no avatar and no body stamp, so its cost scales with what it shows.</param>
     /// <param name="jobs">The pool the scene's stamp pool forks its poses across and its query field builds on, or
     /// <see langword="null"/> to pose them on the calling thread and build on the process's offline pool.</param>
-    public WorldSessionSceneEmitter(WorldSessionMirror mirror, string? effectiveCameraName, WorldValueDomainGuard domains, float fieldOfViewRadians = (MathF.PI / 3f), Func<WorldShadowSettings>? shadowSettings = null, IReadOnlySet<string>? onlyPrototypes = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
+    /// <param name="clock">The host presentation clock. Offline scenes show complete images.</param>
+    public WorldSessionSceneEmitter(WorldSessionMirror mirror, string? effectiveCameraName, WorldValueDomainGuard domains, float fieldOfViewRadians = (MathF.PI / 3f), Func<WorldShadowSettings>? shadowSettings = null, IReadOnlySet<string>? onlyPrototypes = null, Puck.Hosting.Jobs.JobPool? jobs = null, WorldPresentationClock? clock = null) {
+        m_clock = clock;
         m_pool = new WorldCreationInstances(jobs: jobs);
         m_census = new WorldBodyStampCensus(jobs: jobs);
         m_screenSlots = new WorldScreenSlots(seats: m_pool.Seats);
@@ -264,7 +257,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 m_surfaceMirror = state;
                 m_surfaceTexts = new WorldSurfaceTexts(state, TextCatalog);
             }
-            m_surfaceTexts.Advance(m_mirror.PresentationSeconds);
+            m_surfaceTexts.Advance(WorldSessionMirror.PresentationSecondsAt(m_mirror.EngineTick, m_mirror.StepTicks, m_clock?.Fraction(m_mirror) ?? 1f));
             return m_surfaceTexts;
         }
     }
@@ -348,7 +341,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <param name="domains">The guard that holds the last valid value of a bound camera operand and reports its transitions.</param>
     /// <returns>The camera, in the destination's space.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="mirror"/> is <see langword="null"/>.</exception>
-    public static CameraSnapshot ResolveCamera(WorldSessionMirror mirror, string? cameraName, uint width, uint height, WorldValueDomainGuard domains) {
+    /// <param name="clock">The frame clock shared with the session geometry.</param>
+    public static CameraSnapshot ResolveCamera(WorldSessionMirror mirror, string? cameraName, uint width, uint height, WorldValueDomainGuard domains, WorldPresentationClock? clock = null) {
         ArgumentNullException.ThrowIfNull(argument: domains);
         ArgumentNullException.ThrowIfNull(argument: mirror);
 
@@ -360,12 +354,14 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
         if (row is { } cameraRow) {
             var cameras = Cameras.GetValue(key: mirror, derive: static held => new SessionCameras(mirror: held));
-            var worldSeconds = mirror.PresentationSeconds;
+            var fraction = clock?.Fraction(mirror) ?? 1f;
+            var worldSeconds = WorldSessionMirror.PresentationSecondsAt(mirror.EngineTick, mirror.StepTicks, fraction);
             WorldNamedCameraPose pose;
 
             lock (cameras) {
                 cameras.State = mirror.FollowCamera(cameraRow);
-                cameras.Source.Present();
+                cameras.Source.Present(clock);
+                cameras.State.Apply(fraction);
                 var framer = cameras.Framers.GetValue(key: cameraRow, derive: static _ => new WorldNamedCameraFramer());
 
                 pose = framer.Resolve(
@@ -431,13 +427,14 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         // The pool's animation advances on the destination's presentation clock, as the destination's own local view's
         // does (WorldFramePresenter), so it stops while that world is paused; the host frame's interval moves nothing
         // of the world.
-        var worldSeconds = m_mirror.PresentationSeconds;
+        var worldSeconds = WorldSessionMirror.PresentationSecondsAt(m_mirror.EngineTick, m_mirror.StepTicks, m_clock?.Fraction(m_mirror) ?? 1f);
 
         m_pool.Tick(deltaSeconds: m_worldClock.Advance(seconds: worldSeconds));
 
         var fitted = m_windowFit?.Invoke();
         var camera = (fitted?.Camera ?? ResolveCamera(
             cameraName: m_effectiveCameraName,
+            clock: m_clock,
             domains: m_domains,
             height: height,
             mirror: m_mirror,
@@ -770,7 +767,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public void PrepareFrame() {
         // The frame's bodies, every one read from one coherent copy of the mirror's body table: a delivery that lands while
         // the frame is prepared, dressed and packed reaches the next frame whole, never a part of this one.
-        m_source.Present();
+        m_source.Present(m_clock);
         // The pool packs during the capture that follows, so it rates its bodies by this frame's presentation rate.
         PresentStamps?.Invoke(obj: m_pool);
         PrepareRegistrations();

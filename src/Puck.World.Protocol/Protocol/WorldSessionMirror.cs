@@ -474,9 +474,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     private WorldEntityAddress? m_seededRouteEntity;
     private ulong m_seededRouteTick;
     private int m_snapshotRevision;
-    // The destination's own step duration in seconds, derived from the latest snapshot's StepTicks — the
-    // presentation clock WorldSessionSceneEmitter normalizes real elapsed time against (see its own remarks on why
-    // it cannot read a host alpha/delta for a session view).
+    // The sampled interval for pose diagnostics.
     private int m_stepSecondsBits;
     private long m_stepTicksBits;
     private long m_tickBits;
@@ -498,11 +496,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     private int m_extent;
 
     private string m_authority = string.Empty;
-    // A real (wall-clock) timestamp — Stopwatch.GetTimestamp() — captured the instant the CURRENT snapshot's poses
-    // were copied in. Presentation-only, exactly like WorldClient's own render-pose interpolation is presentation
-    // floats never fed back into simulation state (rule 4's carve-out): the destination's tick thread and the render
-    // thread calling WorldSessionSceneEmitter both live in this SAME process, so a real elapsed-time read between
-    // them is an honest measure, not a cross-machine clock assumption.
+    // Host arrival timestamp for network jitter diagnostics only.
     private long m_snapshotArrivalTimestamp = Stopwatch.GetTimestamp();
 
     // The last ArrivalHistory snapshot arrival timestamps, a ring under m_snapshotWriteGate that each image copies.
@@ -582,25 +576,20 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// placement holdings: the program-rebuild watch component of a scene that presents responses without composing
     /// again (<c>WorldSessionSceneEmitter</c>).</summary>
     public int ComposingRevision => Volatile.Read(location: ref m_composingRevision);
-    /// <summary>The honest presentation fraction through the currently delivered snapshot interval. Remote and
-    /// colocated mirrors derive it from the snapshot's own step width and arrival time, never from whichever world
-    /// happens to be drawing them.</summary>
-    public float InterpolationAlpha => ResolveInterpolationAlpha(
-        stepSeconds: StepSeconds,
-        arrivalTimestamp: SnapshotArrivalTimestamp
-    );
-    /// <summary>The wall-clock timestamp (<see cref="Stopwatch.GetTimestamp"/> units) the current snapshot's poses
-    /// were copied in at — the "render call's arrival" baseline <c>WorldSessionSceneEmitter</c> measures
-    /// elapsed real time against, since a session view supplies neither a host delta nor a host alpha (see that
-    /// type's own remarks).</summary>
+    /// <summary>Whether the sample clock crosses a network connection.</summary>
+    public bool Remote { get; init; }
+    /// <summary>Last displayed fraction, for the motion diagnostics. Offline readers use the complete image.</summary>
+    public float InterpolationAlpha => Volatile.Read(ref m_lastFraction);
+    private float m_lastFraction = 1f;
+    internal void RecordFraction(float value) => Volatile.Write(ref m_lastFraction, value);
+    /// <summary>Timestamp for measuring delivery jitter, independent of the presentation clock.</summary>
     public long SnapshotArrivalTimestamp => Interlocked.Read(location: ref m_snapshotArrivalTimestamp);
     /// <summary>The declared-set/palette revision from the latest snapshot — a separate rebuild-watch component from
     /// <see cref="DefinitionRevision"/> (never summed with it: this one is assigned from the wire and can move down,
     /// exactly like <c>WorldClient.WriteRevision</c>'s own server-revision component, for the identical
     /// reason).</summary>
     public int SnapshotRevision => Volatile.Read(location: ref m_snapshotRevision);
-    /// <summary><see cref="StepTicks"/> converted to seconds — the denominator <see cref="InterpolationAlpha"/> divides
-    /// real elapsed time by.</summary>
+    /// <summary>The delivered interval in seconds.</summary>
     public float StepSeconds => BitConverter.Int32BitsToSingle(value: Volatile.Read(location: ref m_stepSecondsBits));
     /// <summary>Gets the engine ticks the destination's clock advanced between the image the mirror holds and the
     /// image before it: the interval its interpolation and easers span. A stream sampled at a cadence delivers an
@@ -635,11 +624,12 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// <param name="engineTick">The engine tick the image's simulation tick completed at.</param>
     /// <param name="intervalTicks">The engine ticks between the image and the one before it that advanced the tick; an
     /// interval longer than <paramref name="engineTick"/> spans from engine tick zero.</param>
-    /// <param name="alpha">The fraction of that interval that has passed, clamped to <c>[0, 1]</c>.</param>
-    /// <returns>The engine tick the interpolated image stands at, rounded to the nearest whole tick, between the start of
-    /// the interval and <paramref name="engineTick"/>.</returns>
-    public static ulong PresentationTicksAt(ulong engineTick, ulong intervalTicks, float alpha) =>
-        (engineTick - ((ulong)Math.Round(a: ((1d - Math.Clamp(value: (double)alpha, min: 0d, max: 1d)) * Math.Min(val1: intervalTicks, val2: engineTick)))));
+    /// <param name="alpha">The sampled fraction, including an outstanding local step.</param>
+    /// <returns>The scheduled presentation tick, rounded to the nearest engine tick.</returns>
+    public static ulong PresentationTicksAt(ulong engineTick, ulong intervalTicks, float alpha) {
+        var width = Math.Min(intervalTicks, engineTick);
+        return engineTick - width + (ulong)Math.Round(Math.Max(0d, alpha) * width);
+    }
     /// <summary>Returns whether an image starts a new interpolation interval: it reports a tick other than the one held,
     /// or nothing has started one yet. An image at the tick held (a paused world's edit, a withdrawal) elapsed no time
     /// whatever width it carries, so the interval under way, its arrival time and the presentation clock it carries go
@@ -758,8 +748,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                     if (basis.Entry(index, basis.Version).Active) { changed.Add(item: index); activeMoved = true; }
                 }
 
-                return new BodyImage(definition, revision, image.Authority, image.Tick, image.Revision, image.StepSeconds,
-                    image.ArrivalTimestamp, bodies, image.Extent, version) {
+                return new BodyImage(definition, revision, image.Authority, image.Tick, image.Revision, mirror,
+                    image.EngineTick, image.StepTicks, bodies, image.Extent, version) {
                     Active = (activeMoved ? ActiveSlots(bodies: bodies.AsSpan(start: 0, length: image.Extent)) : basis!.Active),
                     Changed = ((basis is null) ? default : SortedUnique(slots: changed)),
                     Serial = image.Serial,
@@ -835,14 +825,15 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         private int m_readers = 1;
 
         internal BodyImage(WorldDefinition definition, int definitionRevision, string authority, ulong tick,
-            int revision, float stepSeconds, long arrivalTimestamp, Body[] entries, int extent, long version) {
+            int revision, WorldSessionMirror mirror, ulong engineTick, ulong stepTicks, Body[] entries, int extent, long version) {
             Definition = definition;
             DefinitionRevision = definitionRevision;
             Authority = authority;
             Tick = tick;
             Revision = revision;
-            StepSeconds = stepSeconds;
-            ArrivalTimestamp = arrivalTimestamp;
+            m_mirror = mirror;
+            EngineTick = engineTick;
+            StepTicks = stepTicks;
             m_entries = entries;
             Extent = extent;
             Version = version;
@@ -858,10 +849,18 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         public ulong Tick { get; }
         /// <summary>Gets the delivered body-set revision.</summary>
         public int Revision { get; }
-        /// <summary>Gets the interval between delivered simulation ticks.</summary>
-        public float StepSeconds { get; }
-        /// <summary>Gets the host timestamp when the snapshot arrived.</summary>
-        public long ArrivalTimestamp { get; }
+        private readonly WorldSessionMirror m_mirror;
+        /// <summary>The presentation interval of this pinned body image, even if another image arrives.</summary>
+        public ulong StepTicks { get; }
+        /// <summary>The image's right endpoint in engine ticks.</summary>
+        public ulong EngineTick { get; }
+        /// <summary>Samples the pinned endpoints at this frame's time.</summary>
+        /// <param name="clock">The presenting host's clock.</param>
+        /// <returns>The fraction between the two delivered poses.</returns>
+        public float Fraction(WorldPresentationClock clock) {
+            ArgumentNullException.ThrowIfNull(clock);
+            return clock.Fraction(m_mirror, EngineTick, StepTicks);
+        }
         /// <summary>Gets the number of body slots in this image.</summary>
         public int Extent { get; }
         /// <summary>Gets the snapshot publication number.</summary>
@@ -954,6 +953,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         image.Authority = Authority;
         image.Tick = Tick;
         image.Revision = SnapshotRevision;
+        image.EngineTick = EngineTick;
+        image.StepTicks = StepTicks;
         image.StepSeconds = StepSeconds;
         image.ArrivalTimestamp = SnapshotArrivalTimestamp;
         image.Inputs.Clear();
@@ -1036,6 +1037,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
 
         public ulong Tick;
         public int Revision;
+        public ulong EngineTick;
+        public ulong StepTicks;
         public float StepSeconds;
 
         public long ArrivalTimestamp = arrivalTimestamp;
@@ -1058,17 +1061,19 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// <see cref="InterpolationAlpha"/>. Every reader of the world's presented bodies (its scene's stamps, a camera
     /// following a body) reads this one pose.</summary>
     /// <param name="index">The 0-based entity index.</param>
+    /// <param name="alpha">The fraction sampled for the frame.</param>
     /// <returns>The presented position.</returns>
-    public Vector3 PresentedPosition(int index) => (TryPresentedPose(index: index, pose: out var shown)
+    public Vector3 PresentedPosition(int index, float alpha) => (TryPresentedPose(index: index, pose: out var shown)
         ? shown.Position
-        : WorldPoseInterpolation.Position(alpha: InterpolationAlpha, current: CurrentPosition(index: index), previous: PreviousPosition(index: index)));
+        : WorldPoseInterpolation.Position(alpha: alpha, current: CurrentPosition(index: index), previous: PreviousPosition(index: index)));
     /// <summary>Returns the orientation a presentation draws an entity at this frame, as <see cref="PresentedPosition"/>
     /// reads its position.</summary>
     /// <param name="index">The 0-based entity index.</param>
+    /// <param name="alpha">The same fraction as the presented position.</param>
     /// <returns>The presented orientation, normalized.</returns>
-    public Quaternion PresentedOrientation(int index) => (TryPresentedPose(index: index, pose: out var shown)
+    public Quaternion PresentedOrientation(int index, float alpha) => (TryPresentedPose(index: index, pose: out var shown)
         ? shown.Orientation
-        : WorldPoseInterpolation.Orientation(alpha: InterpolationAlpha, current: CurrentOrientation(index: index), previous: PreviousOrientation(index: index)));
+        : WorldPoseInterpolation.Orientation(alpha: alpha, current: CurrentOrientation(index: index), previous: PreviousOrientation(index: index)));
     /// <summary>Sets the pose a seat presents one of this world's bodies at this frame (its prediction, eased), which
     /// <see cref="PresentedPosition"/> and <see cref="PresentedOrientation"/> read in place of the delivered blend until
     /// <see cref="WithdrawPresentedPose"/>, or until the span it was presented in ends. Presentation only, never
@@ -1304,7 +1309,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     public WorldPresentationCueFeed AudioCueFrames { get; } = new();
 
     /// <summary>The authority-sampled root size of a destination solid.</summary>
-    public float? SolidScale(string placementId) { lock (m_snapshotWriteGate) { return m_solidScales.Read(placementId, InterpolationAlpha); } }
+    public float? SolidScale(string placementId, float alpha) { lock (m_snapshotWriteGate) { return m_solidScales.Read(placementId, alpha); } }
     /// <inheritdoc/>
     public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
         if (!m_ingress.Admit(stream: in stream) || m_unread) { return; }
@@ -1851,7 +1856,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// <param name="index">The 0-based entity index.</param>
     public Vector3 PreviousPosition(int index) => m_poses.PreviousPosition(index: index);
     /// <summary>Copies the wall-clock intervals between the most recent snapshot arrivals, oldest first: the evenness of
-    /// the clock <see cref="InterpolationAlpha"/> presents by, from the latest complete image, never waiting on a delivery
+    /// the delivery jitter diagnostic, from the latest complete image, never waiting on a delivery
     /// in progress.</summary>
     /// <param name="milliseconds">The destination, in milliseconds; at most its length are copied.</param>
     /// <returns>The number of intervals copied.</returns>
@@ -1871,21 +1876,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             return count;
         });
     }
-    /// <summary>Computes the honest presentation fraction through a delivered snapshot interval from its own step
-    /// width and arrival time.</summary>
-    public static float ResolveInterpolationAlpha(float stepSeconds, long arrivalTimestamp) {
-        if (stepSeconds <= 0f) {
-            return 1f;
-        }
 
-        var elapsedSeconds = ((float)Stopwatch.GetElapsedTime(startingTimestamp: arrivalTimestamp).TotalSeconds);
-
-        return Math.Clamp(
-            max: 1f,
-            min: 0f,
-            value: (elapsedSeconds / stepSeconds)
-        );
-    }
     /// <summary>Publishes the exact committed head of a traveler route before its observation socket can deliver the
     /// destination's first ordinary snapshot. This is not prediction: the route answer was read under the final
     /// authority's operation gate after commit. The subsequent snapshot replaces the seed normally.</summary>

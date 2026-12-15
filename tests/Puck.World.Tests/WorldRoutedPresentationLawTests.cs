@@ -129,7 +129,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         public WorldDefinition Definition => definition;
         public int DefinitionRevision => 0;
         public int EntityCapacity => 1;
-        public float InterpolationAlpha => 1f;
+        public float Fraction(Puck.World.Client.WorldPresentationClock clock) => 1f;
         public int SnapshotRevision => 0;
         public ulong SnapshotTick => 1;
 

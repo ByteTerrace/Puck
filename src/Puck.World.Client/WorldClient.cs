@@ -439,15 +439,13 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// never derived from <see cref="Tick"/> at a simulation rate.</summary>
     public ulong EngineTick => m_engineTick;
 
-    private long m_arrivalTimestamp;
+    /// <summary>Maps the frame's scheduled instant into every world this client presents.</summary>
+    public WorldPresentationClock Presentation { get; } = new();
 
     /// <summary>Gets the engine ticks the authority's clock advanced between the latest image that advanced the tick and
     /// the image before it: the interval the interpolation spans, a sampled stream's whole interval rather than one
     /// tick's width. An image at the tick already held leaves it as it was.</summary>
     public ulong StepTicks { get; private set; }
-    /// <summary>The presentation fraction since the last snapshot arrived, shared with session views.</summary>
-    public float InterpolationAlpha => WorldSessionMirror.ResolveInterpolationAlpha(
-        stepSeconds: ((float)FixedTickConversion.ToSeconds(ticks: StepTicks)), arrivalTimestamp: m_arrivalTimestamp);
     /// <summary>Gets the state mirror every presentation binding of this client reads through, refreshed at each
     /// state delivery and each tick, and resolved to row ordinals at each definition delivery.</summary>
     public WorldStateMirror StateMirror => m_stateMirror;
@@ -1655,7 +1653,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         m_engineTick = snapshot.EngineTick;
         if (elapsed) {
             StepTicks = snapshot.StepTicks;
-            m_arrivalTimestamp = WorldDeliveryClock.Arrival;
         }
         m_authority = snapshot.Authority;
         if (m_pendingStateInstall) {
@@ -2290,6 +2287,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             var index = route.EntityIndex;
             var mirror = route.Endpoint.Mirror;
             var span = mirror.DeliverySpan;
+            var delivered = Presentation.Fraction(mirror);
             var rate = Math.Max(val1: 1, val2: route.Endpoint.Definition.SimulationRateHz);
             var now = (SeatClockSeconds + ((double)alpha / rate));
 
@@ -2303,8 +2301,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 shown.Predicted = false;
                 shown.Easer.Reset();
                 shown.EasedAt = now;
-                shown.Position = mirror.PresentedPosition(index: index);
-                shown.Orientation = mirror.PresentedOrientation(index: index);
+                shown.Position = mirror.PresentedPosition(index: index, alpha: delivered);
+                shown.Orientation = mirror.PresentedOrientation(index: index, alpha: delivered);
             }
             if (now > shown.EasedAt) {
                 shown.Easer.Decay(deltaSeconds: (float)(now - shown.EasedAt));
@@ -2330,7 +2328,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 }
                 shown.Correction = body.Correction.Serial;
             } else {
-                var delivered = mirror.InterpolationAlpha;
 
                 position = WorldPoseInterpolation.Position(alpha: delivered, current: mirror.CurrentPosition(index: index), previous: mirror.PreviousPosition(index: index));
                 orientation = WorldPoseInterpolation.Orientation(alpha: delivered, current: mirror.CurrentOrientation(index: index), previous: mirror.PreviousOrientation(index: index));

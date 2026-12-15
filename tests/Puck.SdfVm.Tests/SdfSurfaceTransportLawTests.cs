@@ -170,6 +170,20 @@ public sealed class SdfSurfaceTransportLawTests {
         Assert.Equal(expected: 1f, actual: ((through.Lit.X + through.Fog) + (through.Haze + through.Medium)), tolerance: 1e-5f);
     }
     [Fact]
+    public void AForegroundMotionTapDoesNotReplaceTheBackgroundsAir() {
+        // A near silhouette touches the support of a background pixel. The motion vector follows the
+        // foreground even when its contribution to the pixel is tiny. Its fog must keep that tiny weight.
+        var near = Sample(coverage: 1f, distance: 4f);
+        var far = Sample(coverage: 1f, distance: 60f);
+        var edge = SdfSurfaceTransport.Filter(samples: [near, far], weights: [0.01f, 0.99f]);
+        var phases = SdfSurfaceTransport.Filter(samples: [edge, far], weights: [0.5f, 0.5f]);
+
+        Assert.Equal(expected: (0.005f * near.Fog) + (0.995f * far.Fog), actual: phases.Fog, tolerance: Tolerance);
+        Assert.True(condition: MathF.Abs(phases.Fog - far.Fog) < MathF.Abs(phases.Fog - near.Fog));
+        Near(actual: Composite(media: [], pixel: phases), expected: (0.005f * Composite(media: [], pixel: near)) + (0.995f * Composite(media: [], pixel: far)));
+    }
+
+    [Fact]
     public void TheSurfaceShareClipsAtItsOwnSurfaceAndBeforeTheMeanAcrossADepthStep() {
         var one = SdfSurfaceTransport.Filter(
             samples: [Sample(coverage: 0.4f, distance: 37f), Sample(coverage: 0.9f, distance: 37f), default],

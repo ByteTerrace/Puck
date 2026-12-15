@@ -215,7 +215,7 @@ public sealed partial class WorldScreenBinder {
 
         m_cameraRevision++;
         foreach (var camera in level.Cameras) {
-            var snapshot = WorldSessionSceneEmitter.ResolveCamera(
+            var snapshot = WorldSessionSceneEmitter.ResolveCamera(clock: m_client.Presentation,
                 cameraName: camera.Camera.Name,
                 domains: m_domains,
                 height: camera.Camera.RenderHeight,
