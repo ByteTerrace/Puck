@@ -1738,6 +1738,26 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                             ? JoinsSheet(at, axis, before, value, after, further)
                             : ThinBeside(at: at, axis: axis, first: (i - 1), last: (i + 2), sheetInside: !inside)) {
                             MarkEdge(at: at, axis: axis);
+                            continue;
+                        }
+                        // A taper can end between the samples even where a thick
+                        // neighbour hides it. Check where the inward slopes meet.
+                        // When one flank flattens against another surface, use the
+                        // steeper approach on both sides, as in MeasureBetween.
+                        if (!inside && ContactField is { } witness) {
+                            if ((++cornerChecks & 15) == 0) { yield return false; }
+                            var left = before - value;
+                            var right = further - after;
+                            var steep = MathF.Max(left, right);
+                            var t = value + after < steep
+                                ? 0.5f + 0.5f * (value - after) / steep
+                                : Math.Clamp((value - after + right) / (left + right), 0f, 1f);
+                            var point = m_origin + m_cell * new Vector3(at[0], at[1], at[2]);
+                            point[axis] += t * h;
+                            var sample = FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+                            if (witness.TryDistance(sample, out var probe, out _) && probe.Value < 0) {
+                                MarkEdge(at, axis);
+                            }
                         }
                     }
                 }
