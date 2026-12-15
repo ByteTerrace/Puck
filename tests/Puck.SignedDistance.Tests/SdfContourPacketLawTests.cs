@@ -76,7 +76,48 @@ public sealed class SdfContourPacketLawTests {
         Assert.Equal(0L, account.Bytes);
     }
 
-    private static SdfSampledLattice Plane(Account account) {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HostOnlyPatchesBetweenDeviceRowsKeepTheirOwnVertices(bool returnToHost) {
+        var account = new Account();
+        using (var host = Plane(account, split: true))
+        using (var stepped = Plane(account, split: true)) {
+            var reference = host.Contour();
+            var packets = new SdfGeometryPackets(observer: account);
+            stepped.Geometry = packets;
+            using var contour = stepped.BeginContour();
+            Assert.False(contour.Advance(WorkBudget.Unbounded));
+            var packet = packets.Pending;
+            Assert.NotNull(packet);
+            Assert.Equal(SdfGeometryKind.Contour, packet.Kind);
+            // One reversed row of crossing normals keeps the two adjacent rows of patches on the host.
+            Assert.Equal(30 * 32, packet.Rows);
+            Assert.Equal(packet.Rows * 32, packet.Input.Length);
+            Assert.Equal(packet.Rows * 4, packet.Output.Length);
+            for (var i = 0; i < packet.Rows; i++) {
+                var cell = packet.Input.Span.Slice(i * 32, 32);
+                var answer = packet.Output.Span.Slice(i * 4, 4);
+                var planes = MemoryMarshal.Cast<uint, float>(cell);
+                Assert.Equal(4f, planes[3]);
+                Assert.Equal(i % 30 < 7 ? 0.5f : 0.625f, planes[0]);
+                cell[..3].CopyTo(answer);
+                answer[3] = returnToHost ? 0x80000000u : 0x80000001u;
+                Assert.Equal(0.0, SdfGeometryPackets.ContourError(cell, answer));
+            }
+            packet.Answer();
+            Assert.True(contour.Advance(WorkBudget.Unbounded));
+            var actual = contour.Take();
+            Assert.True(reference.Positions.Span.SequenceEqual(actual.Positions.Span));
+            Assert.True(reference.Normals.Span.SequenceEqual(actual.Normals.Span));
+            Assert.True(reference.Quads.Span.SequenceEqual(actual.Quads.Span));
+            Assert.True(reference.QuadAxes.Span.SequenceEqual(actual.QuadAxes.Span));
+            Assert.True(reference.Solved.Span.SequenceEqual(actual.Solved.Span));
+        }
+        Assert.Equal(0L, account.Bytes);
+    }
+
+    private static SdfSampledLattice Plane(Account account, bool split = false) {
         var distances = new float[2 * 33 * 33];
         for (var i = 0; i < distances.Length; i++) { distances[i] = 2 * (i & 1) - 1f; }
         var lattice = new SdfSampledLattice(Vector3.Zero, new(2f, 0.5f, 0.25f), 2, 33, 33, distances,
@@ -85,8 +126,8 @@ public sealed class SdfContourPacketLawTests {
         var answers = new float[points.Length * (int)SdfEdgeRoot.AnswerWords];
         for (var i = 0; i < points.Length; i++) {
             var answer = answers.AsSpan(i * (int)SdfEdgeRoot.AnswerWords);
-            answer[0] = 1f;
-            answer[3] = 0.5f;
+            answer[0] = split && points.Span[i].Y == 4f ? -1f : 1f;
+            answer[3] = split && points.Span[i].Y > 4f ? 0.625f : 0.5f;
             answer[4] = SdfEdgeRoot.BracketedFlag;
         }
         lattice.AnswerSurface(0, new float[points.Length], answers);

@@ -904,19 +904,20 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // their slot, so every neighbouring cell still sees one answer and one ordering.
     private readonly OwnedBuffer<int> m_roundSlots;
     private int m_roundStart;
-    private readonly SampleKeys m_fineKeys;
+    private readonly SampleKeys<long> m_fineKeys;
     private readonly OwnedBuffer<float> m_fineValues;
     private readonly OwnedBuffer<int> m_fineMaterials;
     private readonly OwnedBuffer<Vector3> m_fineGradients;
     private readonly OwnedBuffer<ulong> m_gradientAnswered;
-    private readonly SampleKeys m_gradientKeys;
+    // Each issued gradient names a coarse sample in the original lattice, or the complement of a
+    // measured fine slot. AnswerSurface can write directly to that slot without re-searching its holders.
+    private readonly SampleKeys<int> m_gradientSamples;
     private readonly OwnedBuffer<long> m_crossingKeys;
     // The fine key of the low corner of each crossed fine cell of a refined cell, in the order CrossingEdges reads the
     // cells, which ListGradientSamples reads again rather than measuring every fine cell's corners a second time.
     private readonly OwnedBuffer<SdfCrossedCell> m_crossedFineCells;
-    // The index in the coarse lattice (x fastest) of each crossed cell that contours whole, ascending, as CrossingEdges
-    // meets them: with m_crossedFineCells, every cell the contour places a vertex in.
-    private readonly OwnedBuffer<int> m_crossedCoarseCells;
+    // A whole cell retains the corner signs selected by the crossing pass as its topology input.
+    private readonly OwnedBuffer<(int Index, byte Mask)> m_crossedCoarseCells;
     // The round of points Refine or SurfaceRows last returned, with weight one, in one owned block the next of them
     // rewrites: a round's answers all land before the caller asks for the next.
     private readonly OwnedBuffer<Vector4> m_points;
@@ -926,18 +927,17 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     private bool m_crossingsPrepared;
     private int m_gradientBlockCount = -1;
 
-    // Per crossing edge, in m_crossingKeys' order: whether a closed sample ends it; whether its root was searched, where
-    // the search placed it (a share of the edge), whether both ends of its final bracket were measured and whether a
-    // trial's gradient stands for the crossing's; and the gradient measured at its crossing with the field's value there.
+    // A crossing keeps its answer in sorted edge order. All cells touching the edge share the
+    // normal and the decision whether the search found a usable plane.
     private readonly OwnedBuffer<CrossingData> m_crossingData;
     private struct CrossingData {
         public bool Closed;
         public bool Searched;
-        public bool Bracketed;
         public bool Measured;
-        public bool Reversed;
+        public bool RejectNormal;
+        public bool HasNormal;
         public float Position;
-        public Vector4 Gradient;
+        public Vector3 Normal;
     }
     // The measured fine samples a sheet thinner than the fine cell passed beside, and the value each reads (CloseSheets).
     // Per measured fine sample's slot, NaN for one CloseSheets left open; and how many it closed.
@@ -1040,7 +1040,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         m_refined = new(allocator: allocator, observer: observer);
         m_fineKeys = new(allocator: allocator, observer: observer);
         m_roundSlots = new(allocator: allocator, observer: observer);
-        m_gradientKeys = new(allocator: allocator, observer: observer);
+        m_gradientSamples = new(allocator: allocator, observer: observer);
         m_points = new(allocator: allocator, observer: observer);
         m_fineGradients = new(allocator, observer);
         m_gradientAnswered = new(allocator, observer);
@@ -1070,7 +1070,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         m_closingBlocks?.Dispose();
         m_roundSlots.Dispose();
         m_crossingData.Dispose(); m_gradientAnswered.Dispose(); m_fineGradients.Dispose();
-        m_gradientKeys.Dispose(); m_points.Dispose(); m_surfaceEdges.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose(); m_crossedCoarseCells.Dispose();
+        m_gradientSamples.Dispose(); m_points.Dispose(); m_surfaceEdges.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose(); m_crossedCoarseCells.Dispose();
         m_gradientBlocks.Dispose();
         m_closedValues.Dispose();
         m_signKnown.Dispose();
@@ -2021,18 +2021,18 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
     // Fine and gradient samples are appended, then addressed by their stable ordinal. Pages never move,
     // so crossing a growth boundary costs one page even for a lattice with millions of prior samples.
-    private sealed class SampleKeys(IAllocator? allocator, IAllocationObserver? observer) : IDisposable {
+    private sealed class SampleKeys<T>(IAllocator? allocator, IAllocationObserver? observer) : IDisposable where T : unmanaged {
         private const int Shift = 13;
         private const int Count = 1 << Shift;
-        private readonly List<OwnedBuffer<long>> m_pages = [];
+        private readonly List<OwnedBuffer<T>> m_pages = [];
 
         public int Length { get; private set; }
-        public long this[int index] => m_pages[index >> Shift][index & (Count - 1)];
+        public T this[int index] => m_pages[index >> Shift][index & (Count - 1)];
 
-        public void Add(long item) {
+        public void Add(T item) {
             var page = Length >> Shift;
             if (page == m_pages.Count) {
-                m_pages.Add(new OwnedBuffer<long>(allocator: allocator, observer: observer, capacity: page == 0 ? 128 : Count));
+                m_pages.Add(new OwnedBuffer<T>(allocator: allocator, observer: observer, capacity: page == 0 ? 128 : Count));
             }
             m_pages[page].Add(item);
             Length++;
@@ -3817,7 +3817,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             foreach (var _ in SurfaceRowsPlanSteps()) { }
         }
 
-        var rows = checked(m_gradientKeys.Length + m_crossingKeys.Length);
+        var rows = checked(m_gradientSamples.Length + m_crossingKeys.Length);
         var gradients = checked(m_gradientBlockCount * SdfLatticeBand.BlockSamples);
         var bytes = 12L * (Math.Max(0, gradients - m_gradientBlocks.Capacity) + (long)Math.Max(0, m_fineValues.Length - m_fineGradients.Capacity))
             + 8L * Math.Max(0, m_fineValues.Length.CeilingDivide(64) - m_gradientAnswered.Capacity)
@@ -3859,7 +3859,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         foreach (var _ in SurfaceRowsPlanSteps()) { yield return false; }
 
         var (rows, _) = PlanSurfaceRows();
-        var listed = m_gradientKeys.Length;
+        var listed = m_gradientSamples.Length;
         foreach (var _ in Initialize(m_gradientBlocks, m_gradientBlockCount * SdfLatticeBand.BlockSamples)) { yield return false; }
         m_fineGradients.Resize(m_fineValues.Length, clear: false, preserve: false);
         foreach (var _ in Initialize(m_gradientAnswered, m_fineValues.Length.CeilingDivide(64), preserve: true)) { yield return false; }
@@ -3878,8 +3878,11 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var edges = m_surfaceEdges.GetSpan();
         var fine = ContourCell;
 
-        for (var index = first; (index < Math.Min(val1: stop, val2: listed)); index++) {
-            var (fx, fy, fz) = FineCoordinates(key: m_gradientKeys[index]);
+        var scale = m_factors;
+        for (var index = first; index < Math.Min(stop, listed); index++) {
+            var sample = m_gradientSamples[index];
+            var (fx, fy, fz) = sample < 0 ? FineCoordinates(m_fineKeys[~sample]) :
+                (sample % m_samplesX * scale.X, sample / m_samplesX % m_samplesY * scale.Y, sample / (m_samplesX * m_samplesY) * scale.Z);
 
             points[index] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
             edges[index] = default;
@@ -3900,7 +3903,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             // topology keeps; its root is searched along the edge as a measured one is. Inside a union the interpolated
             // value is no distance (a layer thinner than a coarse cell measures to the face it shares with its
             // neighbour), so its linear estimate lands off the surface, by up to that layer's thickness.
-            var (ex, ey, ez) = FineCoordinates(key: EdgeEnd(axis: axis, length: length, start: start));
+            var (ex, ey, ez) = (x + (axis == 0 ? length : 0), y + (axis == 1 ? length : 0), z + (axis == 2 ? length : 0));
             var along = (((axis == 0) ? fine.X : ((axis == 1) ? fine.Y : fine.Z)) * length);
 
             var end = Sample(x: ex, y: ey, z: ez);
@@ -3939,7 +3942,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     /// a searched crossing's value, position or flags are not finite or its position lies off its edge.</exception>
     public void AnswerSurface(int first, ReadOnlySpan<float> values, ReadOnlySpan<float> answers) {
         var words = (int)SdfEdgeRoot.AnswerWords;
-        var listed = m_gradientKeys.Length;
+        var listed = m_gradientSamples.Length;
+        var cell = ContourCell;
+        var maxStep = (double)Math.Max(cell.X, Math.Max(cell.Y, cell.Z));
 
         if ((first < 0) || ((first + values.Length) > (listed + m_crossingKeys.Length)) || (answers.Length != (words * values.Length))) {
             throw new ArgumentException(message: "A surface answer holds one value and one search answer per row it names.");
@@ -3953,7 +3958,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             if (row >= listed) {
                 ref var data = ref m_crossingData[(row - listed)];
 
-                data.Gradient = new Vector4(value: gradient, w: values[index]);
+                var magnitude = gradient.Length();
+                data.HasNormal = magnitude > 1.0e-12f;
+                data.Normal = data.HasNormal ? gradient / magnitude : default;
                 if (data.Closed) { continue; }
 
                 var (position, flags) = (answer[3], answer[4]);
@@ -3963,22 +3970,28 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 }
                 data.Searched = true;
                 data.Position = position;
-                data.Bracketed = ((((int)flags) & ((int)SdfEdgeRoot.BracketedFlag)) != 0);
+                var bracketed = ((((int)flags) & ((int)SdfEdgeRoot.BracketedFlag)) != 0);
                 data.Measured = ((((int)flags) & ((int)SdfEdgeRoot.MeasuredFlag)) != 0);
                 // At the junction of two branches a blended gradient can belong to the
                 // other wall. The bracket still locates the root, but its outside direction
                 // cannot point against this edge's sign change.
-                var axis = CrossingEdge(m_crossingKeys[row - listed]).Axis;
-                data.Reversed = m_surfaceEdges[row].X < 0f ? gradient[axis] < 0f : gradient[axis] > 0f;
+                var (_, axis, length) = CrossingEdge(m_crossingKeys[row - listed]);
+                data.RejectNormal = m_surfaceEdges[row].X < 0f ? gradient[axis] < 0f : gradient[axis] > 0f;
+                // A transition's interpolated end may have the opposite sign from the field. A
+                // search outside its tolerance against that end supplies no tangent plane.
+                if (data.HasNormal && !bracketed) {
+                    var reach = length * maxStep;
+                    var distance = Math.Clamp(values[index] / magnitude, -reach, reach);
+                    data.RejectNormal |= Math.Abs(distance) > reach * SdfEdgeRoot.Tolerance;
+                }
                 continue;
             }
 
-            var (fx, fy, fz) = FineCoordinates(m_gradientKeys[row]);
-
-            if (TryCoarse(cell: FineCell(x: fx, y: fy, z: fz), x: out var sx, y: out var sy, z: out var sz)) {
-                GradientSlot(x: sx, y: sy, z: sz) = gradient;
+            var sample = m_gradientSamples[row];
+            if (sample >= 0) {
+                GradientSlot(sample % m_samplesX, sample / m_samplesX % m_samplesY, sample / (m_samplesX * m_samplesY)) = gradient;
             } else {
-                var slot = FineSlot(fx, fy, fz);
+                var slot = ~sample;
                 m_fineGradients[slot] = gradient;
                 BitWords.Add(index: slot, words: m_gradientAnswered.GetSpan());
             }
@@ -3995,8 +4008,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         using var seen = OwnedBuffer<ulong>.OfLength(allocator: m_allocator, clear: false, length: seenWords, observer: m_observer);
 
         foreach (var _ in Initialize(seen, seenWords)) { yield return false; }
-        // The keys are listed where they stay, in the lattice's own buffer.
-        m_gradientKeys.Clear();
+        m_gradientSamples.Clear();
 
         var crossed = 0;
         var words = CellPlane(plane: CrossedPlane).Length;
@@ -4043,7 +4055,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         if (index < 0) { throw new InvalidOperationException(message: "A gradient sample lies outside the lattice's band."); }
         if (BitWords.Contains(seen, index)) { return; }
         BitWords.Add(seen, index);
-        m_gradientKeys.Add(FineKey(x * m_factors.X, y * m_factors.Y, z * m_factors.Z));
+        m_gradientSamples.Add(x + m_samplesX * (y + m_samplesY * z));
         WantGradients(m_band.BlockOf(x, y, z));
     }
     private void ListCellGradients(Span<ulong> seen, int x, int y, int z) {
@@ -4057,7 +4069,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var index = coarsePlaces + slot;
         if (BitWords.Contains(seen, index)) { return; }
         BitWords.Add(seen, index);
-        m_gradientKeys.Add(m_fineKeys[slot]);
+        m_gradientSamples.Add(~slot);
     }
     private bool ListFineCellGradients(OwnedBuffer<ulong> seen, int coarsePlaces, int crossed, int x, int y, int z) {
         var factor = m_factors;
@@ -4603,13 +4615,13 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         m_crossedCoarseCells.Resize(length: 0, clear: false, preserve: false);
 
         foreach (var _ in SelectCrossings()) { yield return false; }
-        foreach (var _ in SdfDualContouring.Sort(allocator: m_allocator, observer: m_observer, values: m_crossingKeys)) { yield return false; }
+        foreach (var _ in SdfDualContouring.SortEdges(allocator: m_allocator, observer: m_observer, values: m_crossingKeys)) { yield return false; }
         m_crossingKeys.Resize(length: SpanDistinct.Sorted(m_crossingKeys.GetSpan()), clear: false);
-        m_crossingData.Resize(m_crossingKeys.Length);
+        foreach (var _ in Initialize(m_crossingData, m_crossingKeys.Length)) { yield return false; }
+        if (m_closedCount == 0) { yield break; }
         for (var index = 0; index < m_crossingKeys.Length; index++) {
-            var key = m_crossingKeys[index];
-            var (start, axis, length) = CrossingEdge(key);
-            m_crossingData[index] = new CrossingData { Closed = Closed(start) || Closed(EdgeEnd(start: start, axis: axis, length: length)) };
+            var (start, axis, length) = CrossingEdge(m_crossingKeys[index]);
+            m_crossingData[index].Closed = Closed(start) || Closed(EdgeEnd(start: start, axis: axis, length: length));
             if (((index + 1) % CrossingWorkPerStep) == 0) { yield return false; }
         }
     }
@@ -4682,28 +4694,27 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     }
     // The four signs on an X face, in the low-X bits of a corner mask. Adjacent fine cells in a row share this exact face.
     // Signs are fixed after CloseSheets, and the row keeps the face only until its next cell.
-    private int CrossingFace(long key, SdfLatticeAxes stride) {
-        var dy = (long)m_fineRowLength * stride.Y;
-        var dz = (long)m_fineRowLength * m_fineColumnLength * stride.Z;
+    private int CrossingFace(long key) {
+        var dy = (long)m_fineRowLength;
+        var dz = (long)m_fineRowLength * m_fineColumnLength;
 
         return (FineInside(key: key) ? 1 : 0) | (FineInside(key: (key + dy)) ? 4 : 0) |
             (FineInside(key: (key + dz)) ? 16 : 0) | (FineInside(key: ((key + dy) + dz)) ? 64 : 0);
     }
-    // An unrefined cell retains the outer edges on all three axes.
+    // An unrefined cell retains the outer edges on all three axes. Its face signs are
+    // coarse samples even on a lattice with refined neighbours.
     private void CrossCoarseCell(int at, int bit, CrossingBatch? batch) {
-        var factor = m_factors;
         var (x, y, z, row) = CellAt(at: at, bit: bit);
-        var origin = FineKey(x * factor.X, y * factor.Y, z * factor.Z);
-        var left = CrossingFace(origin, factor);
-        var right = CrossingFace(origin + factor.X, factor);
-        var input = CrossingInput(left, right, 7);
+        int Face(int cx) => (ValueAt(cx, y, z) < 0 ? 1 : 0) | (ValueAt(cx, y + 1, z) < 0 ? 4 : 0) |
+            (ValueAt(cx, y, z + 1) < 0 ? 16 : 0) | (ValueAt(cx, y + 1, z + 1) < 0 ? 64 : 0);
+        var input = CrossingInput(Face(x), Face(x + 1), 7);
         var cell = x + (m_samplesX - 1) * row;
         if (batch is not null) {
             batch.Append(~cell, input);
             return;
         }
         var answer = CrossingsOf(input);
-        if (answer != AnsweredCell) { AddCoarseCrossing(cell, origin, answer); }
+        if (answer != AnsweredCell) { AddCoarseCrossing(cell, FineKey(x * m_factors.X, y * m_factors.Y, z * m_factors.Z), answer); }
     }
     // The fine cells along each axis of a refined cell's sign blocks; and the rows of them its walk takes (CrossFineRow),
     // one for each fine z and sign block along y.
@@ -4749,9 +4760,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             void Visit(int start, int stop) {
                 if (start >= stop) { return; }
                 var key = FineKey(start, fy, fz);
-                if (start != leftAt) { left = CrossingFace(key, SdfLatticeAxes.One); }
+                if (start != leftAt) { left = CrossingFace(key); }
                 for (var fx = start; fx < stop; fx++, key++) {
-                    var right = CrossingFace(key + 1, SdfLatticeAxes.One);
+                    var right = CrossingFace(key + 1);
                     var outer = (fx + 1 == end ? 1 : 0) | (localY + 1 == factor.Y ? 2 : 0) | (localZ + 1 == factor.Z ? 4 : 0);
                     var input = CrossingInput(left, right, outer);
                     left = right;
@@ -5803,13 +5814,6 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public int CellsX => ((owner.m_samplesX - 1) * owner.m_factors.X);
         public int CellsY => ((owner.m_samplesY - 1) * owner.m_factors.Y);
         public int CellsZ => ((owner.m_samplesZ - 1) * owner.m_factors.Z);
-        public double CellSize {
-            get {
-                var cell = owner.ContourCell;
-
-                return Math.Max(val1: cell.X, val2: Math.Max(val1: cell.Y, val2: cell.Z));
-            }
-        }
         public (double X, double Y, double Z)? CellExtent {
             get {
                 var cell = owner.ContourCell;
@@ -5820,7 +5824,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public SdfLatticeAxes Refinement => owner.m_factors;
         public ReadOnlySpan<long> CrossingKeys => owner.m_crossingKeys.GetSpan();
         public ReadOnlySpan<SdfCrossedCell> CrossedFineCells => owner.m_crossedFineCells.GetSpan();
-        public ReadOnlySpan<int> CrossedCoarseCells => owner.m_crossedCoarseCells.GetSpan();
+        public ReadOnlySpan<(int Index, byte Mask)> CrossedCoarseCells => owner.m_crossedCoarseCells.GetSpan();
         public (int X, int Y, int Z) Coordinates(long corner) => owner.FineCoordinates(corner);
 
         // A cell the band keeps no state for is neither refined nor measured, and has stride one.
@@ -5830,7 +5834,6 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             owner.m_closingBlocks!.TryGetValue(owner.CellIndex(x, y, z), out block);
         public bool Measured(int x, int y, int z) => (owner.CellIndex(x, y, z) is var cell and >= 0) && owner.m_measured[cell];
         public SdfLatticeAxes Stride(int x, int y, int z) => ((owner.CellIndex(x, y, z) is var cell and >= 0) ? owner.StrideOf(cell) : SdfLatticeAxes.One);
-        public bool CoarseInside(int x, int y, int z) => (owner.ValueAt(x: x, y: y, z: z) < 0f);
         public long Corner(int x, int y, int z) => owner.FineKey(x, y, z);
         public bool Inside(long corner) => owner.FineInside(key: corner);
         public double Value(int x, int y, int z) => owner.FineValue(x: x, y: y, z: z);
@@ -5847,45 +5850,19 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public double FeatureReach => 0.5;
         public bool CrossingNormals => true;
 
-        // A crossing's own measured gradient and value, or the gradient its edge's samples interpolate, on the surface.
-        public bool TryCrossingNormal(int index, int length, double wx, double wy, double wz, out double nx, out double ny, out double nz, out double offset) {
+        // A closed sheet retains its displaced crossing and a searched root stays on its edge.
+        public bool TryCrossingNormal(int index, double wx, double wy, double wz, out double nx, out double ny, out double nz) {
             if (index >= 0) {
                 ref readonly var crossing = ref owner.m_crossingData[index];
-                if (crossing.Reversed) {
-                    nx = ny = nz = offset = 0.0;
+                if (crossing.RejectNormal) {
+                    nx = ny = nz = 0.0;
                     return false;
                 }
-                var measured = crossing.Gradient;
-                var gradient = new Vector3(x: measured.X, y: measured.Y, z: measured.Z);
-                var magnitude = gradient.Length();
-
-                if (magnitude > 1.0e-12f) {
-                    var (ex, ey, ez) = (CellExtent ?? (CellSize, CellSize, CellSize));
-                    var reach = (length * Math.Max(val1: ex, val2: Math.Max(val1: ey, val2: ez)));
-
-                    var behind = Math.Clamp(max: reach, min: -reach, value: (measured.W / magnitude));
-
-                    gradient /= magnitude;
-                    (nx, ny, nz) = (gradient.X, gradient.Y, gradient.Z);
-                    // A transition edge's search is bracketed by the sign its interpolated end gives, which the field
-                    // along the edge need not share (a coarse cell's corners interpolate a pinch's two wedges as one):
-                    // where the search ended against that end and the field there does not read zero, to the search's
-                    // precision, the edge holds no root, and its crossing gives no plane, since the gradient there is the
-                    // nearer face's, measured off the surface. A closed sheet retains its deliberately displaced
-                    // crossing, a root stays on its edge, and any other crossing's plane moves by its measured value.
-                    if (!crossing.Closed && crossing.Searched && !crossing.Bracketed && (Math.Abs(value: behind) > (reach * SdfEdgeRoot.Tolerance))) {
-                        offset = 0.0;
-
-                        return false;
-                    }
-                    offset = ((crossing.Closed || crossing.Searched) ? 0.0 : behind);
-
+                if (crossing.HasNormal) {
+                    (nx, ny, nz) = (crossing.Normal.X, crossing.Normal.Y, crossing.Normal.Z);
                     return true;
                 }
             }
-
-            offset = 0.0;
-
             return TryNormal(nx: out nx, ny: out ny, nz: out nz, x: wx, y: wy, z: wz);
         }
         public bool TryNormal(double x, double y, double z, out double nx, out double ny, out double nz) {

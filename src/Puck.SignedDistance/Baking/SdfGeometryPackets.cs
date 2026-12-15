@@ -70,15 +70,27 @@ public sealed class SdfGeometryPackets(IAllocator? allocator = null, IAllocation
         /// <summary>The operation to perform.</summary>
         public SdfGeometryKind Kind { get; }
         /// <summary>The number of active lanes, excluding alignment padding.</summary>
-        public int Rows { get; }
+        public int Rows { get; private set; }
         /// <summary>Input words, written once by the producer before submission.</summary>
         public Memory<uint> Input => m_input.Memory;
         /// <summary>Output words written by the host and consumed once by the producer.</summary>
         public Memory<uint> Output => m_output.Memory;
 
         /// <summary>Suspends the caller at the next resume point until a host supplies the answer.</summary>
-        public void Submit() {
+        public void Submit() => Submit(Rows);
+
+        // A contour packet reserves one lane per patch but fills only a prefix. Keep the full native
+        // reservation charged until disposal. Upload, readback, capture and replay see the same prefix.
+        internal void Submit(int rows) {
             if (m_submitted || m_owner.Pending is not null) { throw new InvalidOperationException("A geometry packet can be submitted once."); }
+            ArgumentOutOfRangeException.ThrowIfLessThan(rows, 1);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(rows, Rows);
+            if (rows != Rows) {
+                var (input, output) = Width(Kind);
+                m_input.Resize(rows * input, clear: false);
+                m_output.Resize(rows * output, clear: false);
+                Rows = rows;
+            }
             m_submitted = true;
             m_owner.Pending = this;
         }

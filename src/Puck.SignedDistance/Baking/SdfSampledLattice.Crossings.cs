@@ -115,7 +115,7 @@ public sealed partial class SdfSampledLattice {
     }
 
     private void AddCoarseCrossing(int cell, long origin, uint answer) {
-        m_crossedCoarseCells.Add(cell);
+        m_crossedCoarseCells.Add((cell, (byte)(answer & 255u)));
         AddCrossings(origin, m_factors, answer);
     }
 
