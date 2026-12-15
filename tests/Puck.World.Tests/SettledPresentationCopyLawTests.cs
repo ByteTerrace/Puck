@@ -7,28 +7,33 @@ namespace Puck.World.Tests;
 
 [Collection(AllocationCollection.Name)]
 public sealed class SettledPresentationCopyLawTests {
-    [Fact]
-    public void CopyingStandingSessionsAndMachinesReusesBothTablesWithoutAllocating() {
-        using var scene = new BinderScene();
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CollectCopiesStandingAndRunningMachinesWithoutAllocating(bool cabinet) {
+        using var scene = new BinderScene(options: new BinderOptions(Cabinet: cabinet));
         var rows = new WorldPresentationCopy.ObservationScratch();
         var devices = new List<KeyValuePair<string, WorldMachinePresentation>>();
         var sessions = scene.Feed.Observations;
-        var machines = scene.Feed.Machines;
+        var initial = sessions;
+        var held = scene.Feed.Machines.Of(WorldInstanceHost.BootInstanceName)!.Value;
         void Copy() {
             scene.Machines.Advance(BinderScene.Step, ReadOnlyMemory<ScreenPadSnapshot>.Empty);
             sessions = WorldPresentationCopy.Observations(scene.Host, sessions, rows);
-            machines = WorldPresentationCopy.Machines(scene.Host, machines, devices);
+            scene.Feed.Publish(scene.Feed.Tick, WorldPresentationCopy.Machines(scene.Host, devices), sessions, scene.Feed.Diagnostics);
         }
 
         for (var frame = 0; frame < 16; frame++) { Copy(); }
         Assert.NotEmpty(sessions.Screens);
-        Assert.True(machines.Count > 1);
+        Assert.True(scene.Feed.Machines.Count > 1);
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var frame = 0; frame < 64; frame++) { Copy(); }
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-        Assert.Same(scene.Feed.Observations, sessions);
-        Assert.Same(scene.Feed.Machines, machines);
+        Assert.Same(initial, sessions);
+        var latest = scene.Feed.Machines.Of(WorldInstanceHost.BootInstanceName)!.Value;
+        Assert.Equal(held.Clock + (cabinet ? 80UL * BinderScene.Step : 0UL), latest.Clock);
+        Assert.Same(held.VideoOutput("cabinet", "video"), latest.VideoOutput("cabinet", "video"));
     }
 
     [Fact]
@@ -39,7 +44,7 @@ public sealed class SettledPresentationCopyLawTests {
         var before = held.Clock;
         scene.Machines.Advance(BinderScene.Step, ReadOnlyMemory<ScreenPadSnapshot>.Empty);
         var next = scene.Machines.CapturePresentation();
-        Assert.NotSame(held, next);
+        Assert.NotEqual(held, next);
         Assert.Equal(before, held.Clock);
         Assert.Equal(before + BinderScene.Step, next.Clock);
         Assert.Equal(BinderScene.Step, next.Step);

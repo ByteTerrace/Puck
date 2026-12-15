@@ -10,18 +10,19 @@ namespace Puck.World.Protocol;
 /// presentation clock its machines' segments are stamped with. A screen holds this record, never the host, so a frame never reads a field the next tick
 /// writes. The outputs are the runtimes' own presentation objects, which the machines hand their completed frames to.
 /// </summary>
-public sealed class WorldMachinePresentation {
+public readonly record struct WorldMachinePresentation {
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, IMachineVideoOutput>> NoOutputs =
         new Dictionary<string, IReadOnlyDictionary<string, IMachineVideoOutput>>(comparer: StringComparer.Ordinal);
     private static readonly IReadOnlyDictionary<string, string> NoFaults = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, IAudioMachine>> NoAudio =
         new Dictionary<string, IReadOnlyDictionary<string, IAudioMachine>>(comparer: StringComparer.Ordinal);
 
+    private readonly IReadOnlyDictionary<string, string>? m_faults;
     private readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, IAudioMachine>> m_audio;
 
     private readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, IMachineVideoOutput>> m_outputs;
 
-    /// <summary>Initializes a new instance of the <see cref="WorldMachinePresentation"/> class.</summary>
+    /// <summary>Initializes a new instance of the <see cref="WorldMachinePresentation"/> struct.</summary>
     /// <param name="instanceRevision">The host's instance revision when the outputs were read.</param>
     /// <param name="clock">The presentation clock: the sum of the steps the host advanced, in engine ticks.</param>
     /// <param name="step">The latest step's width, in engine ticks, or zero before the first step.</param>
@@ -42,7 +43,7 @@ public sealed class WorldMachinePresentation {
         ArgumentNullException.ThrowIfNull(argument: audio);
         ArgumentNullException.ThrowIfNull(argument: faults);
         m_audio = audio;
-        Faults = faults;
+        m_faults = faults;
         InstanceRevision = instanceRevision;
         Clock = clock;
         Step = step;
@@ -58,7 +59,7 @@ public sealed class WorldMachinePresentation {
     /// stamped with.</summary>
     public ulong Clock { get; }
     /// <summary>Gets each faulted instance's fault, keyed by instance name.</summary>
-    public IReadOnlyDictionary<string, string> Faults { get; }
+    public IReadOnlyDictionary<string, string> Faults => m_faults ?? NoFaults;
     /// <summary>Gets the host's instance revision when the outputs were read: it moves whenever an instance boots, is
     /// replaced, removed or restored.</summary>
     public ulong InstanceRevision { get; }
@@ -93,14 +94,14 @@ public sealed class WorldMachinePresentation {
     /// <param name="instance">The authored instance name.</param>
     /// <param name="output">The provider's stream name.</param>
     /// <returns>The stream, or <see langword="null"/> when no instance of that name has it.</returns>
-    public IAudioMachine? AudioOutput(string instance, string output) => ((m_audio.TryGetValue(key: instance, value: out var streams) && streams.TryGetValue(key: output, value: out var selected))
+    public IAudioMachine? AudioOutput(string instance, string output) => (((m_audio ?? NoAudio).TryGetValue(key: instance, value: out var streams) && streams.TryGetValue(key: output, value: out var selected))
         ? selected
         : null);
     /// <summary>Resolves one running instance's video output.</summary>
     /// <param name="instance">The authored instance name.</param>
     /// <param name="output">The provider's output name.</param>
     /// <returns>The output, or <see langword="null"/> when no running instance of that name has it.</returns>
-    public IMachineVideoOutput? VideoOutput(string instance, string output) => ((m_outputs.TryGetValue(key: instance, value: out var outputs) && outputs.TryGetValue(key: output, value: out var selected))
+    public IMachineVideoOutput? VideoOutput(string instance, string output) => (((m_outputs ?? NoOutputs).TryGetValue(key: instance, value: out var outputs) && outputs.TryGetValue(key: output, value: out var selected))
         ? selected
         : null);
 }

@@ -354,7 +354,7 @@ public sealed class WorldScreenBinderLawTests {
         Assert.Null(@object: binder.FenceOrderAt(index: BinderScene.Probe));
         // A screen reads its world's machines from the table a collect publishes, never from a machine host.
         scene.Publish();
-        Assert.Same(actual: binder.MachinesOf(world: WorldInstanceHost.BootInstanceName), expected: scene.Machines.CapturePresentation());
+        Assert.Equal(expected: scene.Machines.CapturePresentation(), actual: binder.MachinesOf(world: WorldInstanceHost.BootInstanceName));
         Assert.Null(@object: binder.MachinesOf(world: "nowhere"));
         Assert.NotNull(@object: binder.MachinesOf(world: session.InstanceName));
         Assert.Contains(
@@ -1108,7 +1108,7 @@ public sealed class WorldScreenBinderLawTests {
         }
         public void Publish() => Feed.Publish(
             diagnostics: WorldDiagnosticCopy.Off,
-            machines: WorldPresentationCopy.Machines(held: Feed.Machines, instances: Host, scratch: []),
+            machines: WorldPresentationCopy.Machines(instances: Host, scratch: []),
             observations: WorldPresentationCopy.Observations(held: Feed.Observations, instances: Host),
             tick: WorldTickRecord.Empty
         );

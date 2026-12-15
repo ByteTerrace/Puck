@@ -266,7 +266,9 @@ the sum of the steps it advanced. At each host step's collect it captures that
 clock, with its running instances' outputs and faults, as one immutable record
 (`WorldMachinePresentation`, through `IWorldMachineHost.CapturePresentation`),
 and the frame reads only that record, from the machine table the collect
-publishes (`WorldMachineTable`), never the host. The record answers
+publishes (`WorldMachineTable`). A lookup copies the clock and the references to
+its outputs, streams and faults together under the table's lock. Later collects
+reuse the row storage while each reader retains its own value. The record answers
 `WorldMachinePresentation.PresentedTicks`: a position that runs from the latest
 step's start to its end over the host time one step takes.
 `MachineVideoSourceUpload` reads it, declares the output's own rate, and tells

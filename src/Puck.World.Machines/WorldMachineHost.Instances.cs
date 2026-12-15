@@ -23,7 +23,7 @@ public sealed partial class WorldMachineHost {
 
     internal void NotifyMachinesChanged() {
         m_presentedOutputs = null;
-        m_presentation = null;
+        m_presentedFaults = null;
         MachinesChanged?.Invoke();
     }
 

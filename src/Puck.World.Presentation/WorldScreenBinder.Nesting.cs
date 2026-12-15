@@ -355,9 +355,9 @@ public sealed partial class WorldScreenBinder {
             any = true;
             var reason = ((machines is null)
                 ? "no machines run here"
-                : ((machines.VideoOutput(instance: machine.Instance, output: machine.Output) is not null)
+                : ((machines.Value.VideoOutput(instance: machine.Instance, output: machine.Output) is not null)
                     ? null
-                    : (machines.Faults.GetValueOrDefault(key: machine.Instance) ?? "no output")));
+                    : (machines.Value.Faults.GetValueOrDefault(key: machine.Instance) ?? "no output")));
 
             _ = builder.Append(
                 provider: System.Globalization.CultureInfo.InvariantCulture,

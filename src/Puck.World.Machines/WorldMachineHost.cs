@@ -635,9 +635,9 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
     private ulong m_presentClock;
     private ulong m_presentStep;
     private long m_presentTimestamp;
-    // What CapturePresentation last handed out, and the running instances' outputs it read at m_presentedRevision; an
+    // The fault map CapturePresentation last handed out and the running instances' outputs it read at m_presentedRevision. An
     // instance map change (NotifyMachinesChanged, or a revision an operation moved) reads them again.
-    private WorldMachinePresentation? m_presentation;
+    private IReadOnlyDictionary<string, string>? m_presentedFaults;
     private IReadOnlyDictionary<string, IReadOnlyDictionary<string, IMachineVideoOutput>>? m_presentedOutputs;
 
     private IReadOnlyDictionary<string, IReadOnlyDictionary<string, IAudioMachine>> m_presentedAudio = new Dictionary<string, IReadOnlyDictionary<string, IAudioMachine>>(comparer: StringComparer.Ordinal);
@@ -750,17 +750,12 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
     /// <inheritdoc/>
     public WorldMachinePresentation CapturePresentation() {
         var outputs = RunningOutputs();
-        var sameFaults = ((m_presentation is { } previous) && SameFaults(held: previous.Faults));
+        if (m_presentedFaults is null || !SameFaults(held: m_presentedFaults)) { m_presentedFaults = CaptureFaults(); }
 
-        if (sameFaults && (m_presentation is { } held) && (held.InstanceRevision == m_instanceRevision) && (held.Clock == m_presentClock) &&
-            (held.Step == m_presentStep) && (held.StepTimestamp == m_presentTimestamp) && (held.Synchronous == m_drainsMachines)) {
-            return held;
-        }
-
-        return m_presentation = new WorldMachinePresentation(
+        return new WorldMachinePresentation(
             audio: m_presentedAudio,
             clock: m_presentClock,
-            faults: (sameFaults ? m_presentation!.Faults : CaptureFaults()),
+            faults: m_presentedFaults,
             instanceRevision: m_instanceRevision,
             outputs: outputs,
             step: m_presentStep,

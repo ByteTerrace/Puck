@@ -248,13 +248,11 @@ public static class WorldPresentationCopy {
     /// whose machines this process runs a copy of, by its authority's identity
     /// (<see cref="WorldInstanceHost.RemoteMachines"/>). Call on the pump inside the boundary window.</summary>
     /// <param name="instances">The running world instances.</param>
-    /// <param name="held">The table the last capture made, returned again when no world's presentation moved.</param>
-    /// <param name="scratch">A list the capture reuses for the worlds it reads; it holds them after the call.</param>
-    /// <returns>The table.</returns>
+    /// <param name="scratch">A list the capture reuses for the worlds it reads.</param>
+    /// <returns>The captured rows, valid until the next use of <paramref name="scratch"/>.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static WorldMachineTable Machines(WorldInstanceHost instances, WorldMachineTable held, List<KeyValuePair<string, WorldMachinePresentation>> scratch) {
+    public static ReadOnlySpan<KeyValuePair<string, WorldMachinePresentation>> Machines(WorldInstanceHost instances, List<KeyValuePair<string, WorldMachinePresentation>> scratch) {
         ArgumentNullException.ThrowIfNull(argument: instances);
-        ArgumentNullException.ThrowIfNull(argument: held);
         ArgumentNullException.ThrowIfNull(argument: scratch);
 
         scratch.Clear();
@@ -267,12 +265,6 @@ public static class WorldPresentationCopy {
         }
         instances.RemoteMachines(into: scratch);
 
-        var moved = (held.Count != scratch.Count);
-
-        for (var index = 0; (!moved && (index < scratch.Count)); index++) {
-            moved = (!string.Equals(a: held.At(index: index).Key, b: scratch[index].Key, comparisonType: StringComparison.Ordinal) || !ReferenceEquals(objA: held.At(index: index).Value, objB: scratch[index].Value));
-        }
-
-        return (moved ? new WorldMachineTable(worlds: [.. scratch]) : held);
+        return CollectionsMarshal.AsSpan(scratch);
     }
 }

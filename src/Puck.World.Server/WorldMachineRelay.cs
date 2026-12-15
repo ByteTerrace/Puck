@@ -557,6 +557,7 @@ public sealed class WorldMachineReplica : IDisposable {
     private const int OwnedDigests = 4;
     private readonly Queue<(ulong Tick, Func<IReadOnlyList<KeyValuePair<string, ulong>>> Digests)> m_owned = new();
     private string? m_fault;
+    private readonly Lock m_presentationGate = new();
     private WorldMachinePresentation? m_presentation;
     private volatile bool m_disposed;
 
@@ -578,7 +579,9 @@ public sealed class WorldMachineReplica : IDisposable {
 
     /// <summary>Gets the replica's presentation as its worker last published it, or <see langword="null"/> before its
     /// first image, after a fault and once disposed.</summary>
-    public WorldMachinePresentation? Presentation => Volatile.Read(location: ref m_presentation);
+    public WorldMachinePresentation? Presentation {
+        get { lock (m_presentationGate) { return m_presentation; } }
+    }
     /// <summary>Gets why the replica shows no machines, or <see langword="null"/> while it runs them.</summary>
     public string? Fault => Volatile.Read(location: ref m_fault);
     /// <summary>Gets the records delivered and not yet replayed, the one replaying included: how far the copy runs
@@ -625,7 +628,10 @@ public sealed class WorldMachineReplica : IDisposable {
                     Compare(digests: record.Digests, tick: record.DigestTick);
                 }
             }
-            if (!m_disposed) { Volatile.Write(location: ref m_presentation, value: m_host?.CapturePresentation()); }
+            var presentation = m_host?.CapturePresentation();
+            lock (m_presentationGate) {
+                if (!m_disposed) { m_presentation = presentation; }
+            }
         } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or ArgumentException or MachineContentException or TimeoutException) {
             // An exception escaping the worker's pool item would end the process: a copy that cannot go on shows its
             // fault and waits for the next image instead.
@@ -672,14 +678,14 @@ public sealed class WorldMachineReplica : IDisposable {
         m_owned.Clear();
         m_host?.Dispose();
         m_host = null;
-        Volatile.Write(location: ref m_presentation, value: null);
+        lock (m_presentationGate) { m_presentation = null; }
     }
     /// <summary>Stops the replica: the records still queued replay nothing, and the worker disposes the machine host it
     /// owns once the record it may be replaying ends.</summary>
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
-        Volatile.Write(location: ref m_presentation, value: null);
+        lock (m_presentationGate) { m_presentation = null; }
         m_replay.Enqueue(item: null);
     }
 }

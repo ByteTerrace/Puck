@@ -8,38 +8,30 @@ namespace Puck.World;
 /// instance name. A screen resolves its output and its clock here, never through a machine host.
 /// </summary>
 public sealed class WorldMachineTable {
-    private readonly KeyValuePair<string, WorldMachinePresentation>[] m_worlds;
+    private readonly Lock m_gate = new();
+    private readonly List<KeyValuePair<string, WorldMachinePresentation>> m_worlds = [];
 
-    /// <summary>Initializes a new instance of the <see cref="WorldMachineTable"/> class.</summary>
-    /// <param name="worlds">Each running world instance's machine presentation, by instance name; the table keeps the
-    /// array.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="worlds"/> is <see langword="null"/>.</exception>
-    public WorldMachineTable(KeyValuePair<string, WorldMachinePresentation>[] worlds) {
-        ArgumentNullException.ThrowIfNull(argument: worlds);
-        m_worlds = worlds;
+    // Publish the entire collect under the same gate as a lookup. No reader holds a reference into this
+    // storage. Even a running machine's clock can advance every tick without allocating a table or a record.
+    internal void Publish(ReadOnlySpan<KeyValuePair<string, WorldMachinePresentation>> worlds) {
+        lock (m_gate) {
+            m_worlds.Clear();
+            m_worlds.AddRange(worlds);
+        }
     }
 
-    /// <summary>Gets the table of a process running no world.</summary>
-    public static WorldMachineTable Empty { get; } = new(worlds: []);
+    /// <summary>Gets the number of worlds at the last collect.</summary>
+    public int Count { get { lock (m_gate) { return m_worlds.Count; } } }
 
-    /// <summary>Gets the number of worlds the table holds.</summary>
-    public int Count => m_worlds.Length;
-
-    /// <summary>Reads the world held at a position, in the order the table was built.</summary>
-    /// <param name="index">The 0-based position.</param>
-    /// <returns>The world's instance name and machine presentation.</returns>
-    public KeyValuePair<string, WorldMachinePresentation> At(int index) => m_worlds[index];
-    /// <summary>Reads a world's machine presentation.</summary>
+    /// <summary>Copies one world's presentation, including its clock, from a single collect.</summary>
     /// <param name="world">The world instance's name.</param>
-    /// <returns>The presentation, or <see langword="null"/> for a world this process does not run, whose machines run on
-    /// its own authority and reach no screen here.</returns>
+    /// <returns>The presentation, or <see langword="null"/> for a world with no local presentation.</returns>
     public WorldMachinePresentation? Of(string world) {
-        foreach (var (name, presentation) in m_worlds) {
-            if (string.Equals(a: name, b: world, comparisonType: StringComparison.Ordinal)) {
-                return presentation;
+        lock (m_gate) {
+            foreach (var (name, presentation) in m_worlds) {
+                if (string.Equals(a: name, b: world, comparisonType: StringComparison.Ordinal)) { return presentation; }
             }
+            return null;
         }
-
-        return null;
     }
 }
