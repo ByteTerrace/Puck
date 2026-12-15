@@ -195,7 +195,10 @@ function suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 
 // the item's slots in these.
 let suitCharcoalSurface = { color: "#24252F", roughness: 0.72, specular: 0.015, coat: 0, sheen: 0.04, emissive: 0 }
 let suitGunmetalSurface = { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, coat: 0.18, emissive: 0 }
-let suitSteelSurface = { color: "#7B8292", roughness: 0.24, specular: 0.48, metal: 0.9, coat: 0.24, emissive: 0 }
+let suitSteelSurface = { color: "#9AA0AE", roughness: 0.24, specular: 0.48, metal: 1, coat: 0.08, emissive: 0 }
+// The steel keeps its continuous specular lobe in both looks. In the drawn look the
+// bell carries its own contour where it reflects the legs, sky or ground.
+let suitSteelLook = inked({ styled: styledMark }, suitCelStyle.ink with { bold: 1.6, materials: 0.65 })
 
 // A back item's thruster core in a colourway's `lightCore`, lit by render lane 2.
 function suitThrusterCoreSlot(colourway) = {
@@ -333,7 +336,7 @@ function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer
   // 19: matGunmetal
   suitGunmetalSurface with { paints: p.gunmetal }
   // 20: matSteel (crisp metallic pewter-titanium rocket bells & heel rims)
-  suitSteelSurface
+  suitSteelSurface with { styleSelect: { state: wearer.styleState, cases: [plainLook, suitSteelLook] } }
   // 21: matThrusterCore
   suitThrusterCoreSlot(colourway)
   // 22: matThrusterLens

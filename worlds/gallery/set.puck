@@ -46,7 +46,9 @@ host {
 render {
   screenStandby: screenStandby
   ambientOcclusion: true
-  farDistance: 80
+  // Keep the opposite wall and its windows in the depth image from the forecourt.
+  // Rays reflected by the glazed nave need the room beyond the tree.
+  farDistance: 160
   lighting {
     curvature {
       cavity: 0.15
