@@ -5,6 +5,21 @@ namespace Puck.Cli.Bench.Tests;
 
 public sealed class StartupBenchmarkTests {
     [Fact]
+    public void AStalledBakeShowsItsOwnersBeforeTheOuterTimeout() {
+        var progress = new StartupBake.Progress();
+        bool Read(int now, int pending = 1, int samples = 120) =>
+            progress.NeedsCensus($"[bakes: waiting [sdf.mesh-bake] residency=world meshes=30 pending={pending} samples-dispatched={samples} seconds={now}]", TimeSpan.FromSeconds(now));
+        Assert.False(Read(10));
+        Assert.False(Read(35, 2));
+        Assert.False(Read(60, 2, 130));
+        Assert.False(Read(89, 2, 130));
+        Assert.True(Read(90, 2, 130));
+        Assert.False(Read(92, 2, 130));
+        Assert.True(Read(120, 2, 130));
+        Assert.False(progress.NeedsCensus("waiting for the renderer", TimeSpan.FromSeconds(160)));
+    }
+
+    [Fact]
     public void ColdBakeBypassesBothPlayerStores() {
         using var scratch = new TemporaryDirectory(prefix: "puck-startup-benchmark-");
         var package = scratch.PathOf("cache");

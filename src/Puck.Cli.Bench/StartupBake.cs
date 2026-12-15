@@ -17,6 +17,31 @@ public sealed record StartupBakeResidency(string Id, string Name, double? StartM
 
 /// <summary>Reads the paused lockstep cold bake from the World's wait verdict and bake endpoints.</summary>
 public static class StartupBake {
+    /// <summary>Decides when a repeated wait answer warrants a live reading. A running clock
+    /// alone does not advance the bake. A changed group, field count or owner restarts the wait.</summary>
+    public sealed class Progress {
+        private (string? Residency, string? Meshes, string? Pending, string? Samples) m_last;
+        private TimeSpan m_since;
+
+        /// <summary>Reports a pause of at least thirty seconds at most once per such interval.</summary>
+        /// <param name="answer">An unsettled bake wait answer.</param>
+        /// <param name="elapsed">Time since the sample started.</param>
+        /// <returns>Whether to read the pending groups and service counters.</returns>
+        public bool NeedsCensus(string answer, TimeSpan elapsed) {
+            var samples = CliLineFields.Field(answer, "samples-dispatched");
+            var current = (CliLineFields.Field(answer, "residency"), CliLineFields.Field(answer, "meshes"),
+                CliLineFields.Field(answer, "pending"), samples);
+            if (samples is null || current != m_last) {
+                m_last = current;
+                m_since = elapsed;
+                return false;
+            }
+            if (elapsed - m_since < TimeSpan.FromSeconds(30)) { return false; }
+            m_since = elapsed;
+            return true;
+        }
+    }
+
     /// <summary>Uses the final <c>world.wait bakes</c> release to judge settling and bake events before that release
     /// to time the work. The later residency census is diagnostic.</summary>
     /// <param name="row">The process and console verdict.</param>

@@ -204,6 +204,7 @@ public static class StartupBenchmarks {
 
         using var world = launch.Start(logDirectory: directory);
         var timedOut = false;
+        var progress = new StartupBake.Progress();
 
         if (world.Send(line: "world.status")) {
             while (!world.HasExited) {
@@ -231,6 +232,10 @@ public static class StartupBenchmarks {
                 if ((answer.Stream == CliProcessOutputStream.Stdout) || answer.Text.StartsWith(value: Puck.World.WorldReadinessLines.BakesSettledPrefix, comparisonType: StringComparison.Ordinal)) {
                     break;
                 }
+                // A stalled bake may never reach its final census. Capture both the groups waiting
+                // for work and the GPU service that owns their packets while the World is still live.
+                if (progress.NeedsCensus(answer.Text, Stopwatch.GetElapsedTime(started)) &&
+                    (!world.Send("world.benchmark settled work") || !world.Send("world.residency"))) { break; }
             }
 
             if (!timedOut && !world.HasExited) {
