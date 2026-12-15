@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Microsoft.Extensions.DependencyInjection;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Machines;
@@ -28,6 +29,31 @@ namespace Puck.World.Tests;
 /// (<c>WorldScreenBinder.Device.*</c>), which the device laws cover.
 /// </summary>
 public sealed class WorldScreenBinderLawTests {
+    [Fact]
+    public void ASceneSeenThroughWindowsAloneUsesItsOwnDisplayBrightness() {
+        // A presenter can attach the windows without a seat ever entering the destination. Resolving the
+        // frame composer starts no device, and the test binder publishes through a fake GPU.
+        WorldBootCompositionLawTests.WithHeadlessHost(Fixtures.BuildDocument(), services => {
+            using var scene = new BinderScene();
+            scene.ConfigureViews();
+            using var host = scene.Residency(name: "world");
+            scene.Binder.ViewHost = host;
+            var presenter = services.GetRequiredService<WorldFramePresenter>();
+            scene.Binder.Presenter = presenter;
+            var context = scene.Frame(new FakeGpuDevice());
+            scene.Present(in context);
+
+            var garden = scene.Host.ScreenSession(WorldInstanceHost.BootInstanceName, BinderScene.Session)!;
+            var routed = Assert.Single(presenter.RoutedScenes, item => item.Authority == garden.InstanceName);
+            Assert.Equal(0, routed.ViewCount);
+            Assert.True(routed.WindowCount > 0);
+            using var sibling = presenter.AttachWindow(Assert.IsType<WorldAuthorityEndpoint>(routed.Endpoint));
+            Assert.True(scene.Binder.TryResolveWindowView(sibling, out var window));
+            var sources = Assert.IsAssignableFrom<ISdfScreenSources>(window.Residency.ScreenSources);
+            Assert.Equal(new SdfScreenBrightness(Luminance: 220f, Adaptation: 1f), sources.BrightnessOf(BinderScene.Pattern));
+            Assert.Equal(SdfScreenBrightness.Default, sources.BrightnessOf(777));
+        }, configure: static services => services.AddWorldOffscreenPresentation(hostsOnDirectX: false));
+    }
     [Fact]
     public void AnUnrelatedFarProductLeavesADisclosedSkyAndItsResidencyInPlace() {
         using var scene = new BinderScene(new BinderOptions(SkyDisclosure: WorldDisclosureTier.Presentation, GardenDisclosure: WorldDisclosureTier.Presentation, NestingDepth: 3));
@@ -970,7 +996,7 @@ public sealed class WorldScreenBinderLawTests {
                 RenderRaw = options.SkyDisclosure is not null ? new WorldRenderDefaults(Sky: new WorldRenderSky(Layers: [
                     new WorldRenderSkyLayer.View(Name: "planet", Destination: "cellar", FarProduct: true)
                 ])) : null,
-                ScreensRaw = [Template, SessionRow(destination: "cellar", index: GardenSession), (Template with { Index = GardenCamera, Source = new WorldScreenSource.View(CameraName: "cam") })],
+                ScreensRaw = [Template with { Luminance = 220f, Adaptation = 1f }, SessionRow(destination: "cellar", index: GardenSession), (Template with { Index = GardenCamera, Source = new WorldScreenSource.View(CameraName: "cam") })],
             }), destinations: ["cellar"]), name: "garden");
 
             var boot = Observing(definition: (Fixtures.BuildDocument() with {

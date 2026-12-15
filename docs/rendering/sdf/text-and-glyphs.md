@@ -99,6 +99,8 @@ Emitting a full 3D `Glyph` instruction segment for every letter on a dense termi
 
 World documents author decals as a screen source (`{"$type": "text", ...}` on a `screens[]` entry or a placement's creation-face override). The frame source packs each line into per-cell words against the font catalog and uploads only when content changes (`SdfWorldTables.SetScreenDecal`).
 
+A view through a window uses the destination screen’s authored luminance and exposure adaptation even when no seat occupies the destination. The binder reads that policy from the disclosed window level. A text screen has no source image or mapping, so its grid and display settings can be checked separately. The `luminance` in `world.residency` is in nits. An omitted luminance defaults to 1 nit.
+
 The presenter and each routed scene reconcile decal providers against the delivered screen span. This includes gaps in authored identities and the reserved band for creation faces. A scene attached before disclosure starts with no screens. The first delivery installs the providers even if the scene stays attached. A removed identity releases its slot on the next bind. In `world.residency`, `glyph-atlas` identifies the bound atlas and `text-grids` counts the latest nonempty screen grids. `text-slots` describes surface text paints. Each `text-screen` line reports the actual packed grid, the nonblank glyph count, the carrier half extents and luminance. Its `map-word` should equal `slot` plus one. A missing slot means the screen is outside the current resident set.
 
 > [!IMPORTANT]

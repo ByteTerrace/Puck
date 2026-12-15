@@ -290,23 +290,30 @@ public sealed partial class WorldScreenBinder {
     }
     // What each screen of a routed scene's residency shows in each of its views: a seat's view shows the world's own
     // screens, a window's its feed's level, a camera's the level that films it. A screen draws from the first mapping a
-    // level publishes for it, which every level publishes alike for one row, and lights the room from the routed world's
-    // own level, every level's being the same world.
+    // level publishes for it. A scene with no seat has no seat level. Resolve its face and display policy from the
+    // same disclosed window levels as its mappings, including text which has no source image or mapping.
     private sealed class RoutedScreenSources(WorldScreenBinder binder, WorldRoutedScene scene) : ISdfScreenSources {
         /// <inheritdoc/>
         public IReadOnlyList<int> Screens => ScreensOf(definition: scene.Definition);
 
+        private WorldNestedScreens<SessionFeed>? LevelOf(int screen) {
+            if (binder.m_routedScreens.TryGetValue(scene, out var routed) && routed.RowOf(screen) is not null) { return routed; }
+            foreach (var feed in binder.m_feeds) {
+                if (ReferenceEquals(feed.Route.Window?.Scene, scene) && feed.Nested is { } level && level.RowOf(screen) is not null) {
+                    return level;
+                }
+            }
+            return null;
+        }
+
         /// <inheritdoc/>
-        public bool Emits(int screen) => WorldScreenBinder.Emits(
-            screen: screen,
-            screens: binder.m_routedScreens.GetValueOrDefault(key: scene)
-        );
+        public bool Emits(int screen) => WorldScreenBinder.Emits(screen: screen, screens: LevelOf(screen));
         /// <inheritdoc/>
-        public SdfScreenBrightness BrightnessOf(int screen) => WorldScreenBinder.BrightnessOf(row: binder.m_routedScreens.GetValueOrDefault(key: scene)?.RowOf(screen: screen));
+        public SdfScreenBrightness BrightnessOf(int screen) => WorldScreenBinder.BrightnessOf(row: LevelOf(screen)?.RowOf(screen));
         /// <inheritdoc/>
-        public SdfScreenFace FaceOf(int screen) => WorldScreenBinder.FaceOf(row: binder.m_routedScreens.GetValueOrDefault(key: scene)?.RowOf(screen: screen));
+        public SdfScreenFace FaceOf(int screen) => WorldScreenBinder.FaceOf(row: LevelOf(screen)?.RowOf(screen));
         /// <inheritdoc/>
-        public SdfScreenTreatment TreatmentOf(int screen) => WorldScreenBinder.TreatmentOf(material: binder.m_routedScreens.GetValueOrDefault(key: scene)?.MaterialOf(screen: screen));
+        public SdfScreenTreatment TreatmentOf(int screen) => WorldScreenBinder.TreatmentOf(material: LevelOf(screen)?.MaterialOf(screen));
         /// <inheritdoc/>
         public SourceMapping? MappingOf(int screen) {
             if (
