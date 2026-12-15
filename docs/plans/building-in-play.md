@@ -1,6 +1,6 @@
 # Building in play work list
 
-This finite work list consolidates the remaining unbuilt work for declarative modeling authoring (`turn`, `relativeTo`, `anchors`, preview attribution), in-play construction and terrain editing on aims, and moving, player-placed, and cross-world portals. Items are ordered for landing within three streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
+This finite work list consolidates the remaining unbuilt work for declarative modeling authoring (`turn`, `relativeTo`, `anchors`, preview attribution), in-play construction and terrain editing on aims, and moving, player-placed, and cross-world portals. Items are ordered for landing within three streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands.
 
 ## Settled
 
@@ -83,7 +83,7 @@ Record cold bake times for `worlds/debug/labs/highland.puck` and `worlds/moon/mo
 
 ### 11. Arbitrary-orientation portal pairs and multi-door segment query walk
 - **Delivers:** `WorldFrameIsometry` and `WorldBody.CrossInPlace` lift `PreservesWorldUp` on portals while re-splitting velocity and easing body attitude and view up after arbitrary crossings, and `WorldPopulation`'s composed contact/sight field walks bounded segment hops (`doors`) across open portals for contact, `$los`, directed surface queries, and tethers.
-- **Done when:** A `puck test` world drops a body from a floor portal onto a wall portal: after the crossing its horizontal speed equals its fall speed before it within 1% *(proposed)*, its up and its camera's up come within 1° *(proposed)* of the destination's up inside 30 ticks *(proposed)*, and no tick turns either by more than 15° *(proposed)*. A ray, a `$los` query and a tether cross open portals up to the authored hop bound (`doors`) and stop at a closed door or gate, each asserted in the same world.
+- **Done when:** A `puck test` world drops a body from a floor portal onto a wall portal: after the crossing its horizontal speed equals its fall speed before it within 1%, its up and its camera's up come within 1° of the destination's up inside 30 ticks, and no tick turns either by more than 15°. A ray, a `$los` query and a tether cross open portals up to the authored hop bound (`doors`) and stop at a closed door or gate, each asserted in the same world.
 - **Touches:** `WorldFrameIsometry`, `WorldBody`, `WorldPopulation`, `IContactField`, `WorldSolidField`.
 - **After:** 10.
 

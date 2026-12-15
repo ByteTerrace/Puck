@@ -3,7 +3,7 @@
 A native Android app that runs the engine directly. Its first feature: a player sits in on a game at an in-world game
 station from their phone, beside players at the station itself. Board games come first. Each item below has a pass/fail
 check. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when
-the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
+the last item lands.
 
 ## Settled
 
@@ -129,8 +129,7 @@ These two items decide whether the native path stands as designed. Do them first
   the seat, and draw the game's phone surface, with haptics on move and turn.
 - **Done when:** On the same Wi-Fi as a PC running the gallery, a Pixel scans station a1's code and plays a full game of
   Reversi against an engine player at a1. Each sees the other's moves within one tick of the authority applying them.
-  The phone shows no dropped frame at the display's rate *(proposed)*, and touch-to-feedback is within 100 ms
-  *(proposed)*, measured apart from the authority's acknowledgement.
+  The phone shows no dropped frame at the display's rate, and touch-to-feedback is within 100 ms, measured apart from the authority's acknowledgement.
 - **Touches:** the app, `Puck.World.Client`.
 - **After:** 2, 5, 6, 7, 8.
 

@@ -1,6 +1,6 @@
 # Bake and residency work list
 
-This finite work list consolidates the remaining unbuilt work for job-system scheduling, field-algebra authoring features, mesh-bake throughput, streaming residency and GPU/CPU memory budgets, and managed allocation churn. Items are ordered for landing within five streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
+This finite work list consolidates the remaining unbuilt work for job-system scheduling, field-algebra authoring features, mesh-bake throughput, streaming residency and GPU/CPU memory budgets, and managed allocation churn. Items are ordered for landing within five streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands.
 
 ## Stream 1: Job-system remainder
 
@@ -28,19 +28,19 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 11. Coarse-level skipping in the sparse final lattice
 - **Delivers:** `SdfSampledLattice.Plan` applies the sub-cell second-difference surface-crossing test at plan time to coarse region cells within half a diagonal so uncrossed cells skip refinement while thin, multi-patch, and glyph-bound cells stay dense.
-- **Done when:** Laws in `Puck.SignedDistance.Tests` prove 0 missed surface crossings against dense refinement, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts refined fine samples by >= 25% *(proposed)* with 0 `puck mesh audit` regressions.
+- **Done when:** Laws in `Puck.SignedDistance.Tests` prove 0 missed surface crossings against dense refinement, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts refined fine samples by >= 25% with 0 `puck mesh audit` regressions.
 - **Touches:** `SdfSampledLattice`, `SdfMeshPathBake`.
 - **After:** none.
 
 ### 13. Certified skipping in the main bake
 - **Delivers:** Per-vertex field certification from `SdfMeshPathBake.TryCertified` extends from field levels into the main bake's refinement and crossing stages, skipping GPU samples where coarser certified bounds prove the surface cannot enter.
-- **Done when:** A law proves matching topology and <= 0.1 mm *(proposed)* surface deviation against uncertified baking, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts total GPU bake samples by >= 15% *(proposed)* with 0 `puck mesh audit` open or uncovered-surface errors.
+- **Done when:** A law proves matching topology and <= 0.1 mm surface deviation against uncertified baking, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts total GPU bake samples by >= 15% with 0 `puck mesh audit` open or uncovered-surface errors.
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`.
 - **After:** 11.
 
 ### 14. GPU crossing selection and dual contouring
 - **Delivers:** Moves surface-row crossing selection (`Crossings` stage) and dual contouring (`Contour` stage) onto GPU compute kernels, keeping CPU `SdfDualContouring` as the `puck mesh replay-bake` oracle. Condition holds today (`crossings` + `contour` exceed 50% of bake stage CPU seconds and `worlds/debug/debug.puck` cold bake stands at 71 s vs the 60 s bar on the RTX 4070); close without implementing GPU contouring only if items 10–13 bring `puck bench startup worlds/debug --bake` to <= 60 s on both backends and `crossings` + `contour` below 50% of stage CPU seconds.
-- **Done when:** `puck bench startup worlds/debug --bake` finishes in <= 60 s on the RTX 4070 on both Direct3D 12 and Vulkan, and `puck mesh audit` confirms 0 open or non-manifold edges matching the CPU oracle within 0.1 mm *(proposed)*.
+- **Done when:** `puck bench startup worlds/debug --bake` finishes in <= 60 s on the RTX 4070 on both Direct3D 12 and Vulkan, and `puck mesh audit` confirms 0 open or non-manifold edges matching the CPU oracle within 0.1 mm.
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`, `SdfDualContouring`, `SdfKernelSet`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-surface.comp.hlsl`.
 - **After:** 11, 13.
 
@@ -76,13 +76,9 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `VulkanLogicalDevice`, `DirectXHeapArena`, `VulkanMemoryArena`, `GpuMemoryPool`, `SdfMeshRegionStore`.
 - **After:** 22.
 
-### 25. Verify gallery memory and frame rate on the RTX 2060
-
-Use the warm player build with Vulkan at 1920×1080. Run two consecutive `gallery` loops in the same process. Record peak device memory and each loop's frame rate. Peak usage must stay within 4,608 MiB. Loop 2 should sustain at least 95% *(proposed)* of loop 1's frame rate.
-
 ### 28. Step 10a: Predicted portal arrival, residency areas, velocity lookahead, and Ambertide distance bound
 - **Delivers:** Predicted portal arrival (prototyped on paintings with unstored destination and marker, carrying matching lighting without advancing simulation), velocity-led lookahead demand with wake lead for parked worlds and turn-away cancellation, authored residency areas (occupied floors first, unoccupied evicting first), and distance-bounded residency on `worlds/concept/ambertide/ambertide.puck` bounding parked-reserve mesh tiers at strategy-camera distance.
-- **Done when:** On the controlled paintings walk on the RTX 4070, crossing slowest frame <= 16.67 ms and <= approach slowest frame, the destination marker is complete on the crossing frame, and unused predicted bytes free within 10 s of turning away; and Ambertide's running match mesh region drops from ~940 MB to <= 450 MB *(proposed)* on the Steam Machine.
+- **Done when:** On the controlled paintings walk on the RTX 4070, crossing slowest frame <= 16.67 ms and <= approach slowest frame, the destination marker is complete on the crossing frame, and unused predicted bytes free within 10 s of turning away; and Ambertide's running match mesh region drops from ~940 MB to <= 450 MB on the Steam Machine.
 - **Touches:** `WorldPortalReach`, `SdfMeshDemand`, `SdfResidencySelector`, `SdfWorldResidency`, `worlds/concept/ambertide/ambertide.puck`.
 - **After:** none.
 
@@ -112,24 +108,24 @@ The original run under the `rtx2060` caps kept 69.8 MB of draw data outstanding 
 
 ### 32. Verify memory and reloads on the RTX 2060
 
-The RTX 2060 perf-8 run found 3.6 GB of nonresident private commitment, 3.3 KB allocated per settled frame and a 2.7 GiB edited reload, including 587 MiB of deserialization. A save followed by `world.reload` reported applied and then unchanged.
+The RTX 2060 perf-9 reading at `fc80c83abb` meets the 6,144 MiB private-resident peak target at 5,065 MiB. The large-object heap holds at 593 MB across the last two loops, `loads-declined=0`, and the saved edit and explicit reload each answer once, first applied and then unchanged. Keep those checks in the three-loop warm `gallery` run with the `rtx2060` profile.
 
 For a title edit of the 29,066,115-byte composed debug document, a local Release check measured 24,456 bytes for the first edit after a compiled-world miss and 21,424 after a hit. Cutting the delta allocated 941,248 bytes. Both edits matched the fresh read's content pin. These readings start after source compilation and composition. An edit that changes inputs to a boot draw or placement expansion still needs fresh preparation.
 
-Repeat three `gallery` loops in the warm player with the `rtx2060` profile. Compare the following readings at the same route positions.
+Compare the following readings at the same route positions.
 
-- Host memory and peak private commitment stay within 6,144 MiB. Compare `host.memory`'s `driver-nonresident` with `private-commit-peak`, `private-resident-peak`, `held-at-commit-peak` and `device-at-commit-peak` in `host.memory names`.
-- Committed LOH bytes in `puck host heap` do not increase from loop 2 to loop 3. Check probe stages, compiled and composed documents and any unnamed holders.
-- The settled frame thread allocates zero bytes per frame. Check the settled interval with `puck host allocations` and compare it with the allocation law for view preparation and scheduling.
-- `sdf.mesh-cache` reports `loads-declined=0`. Every piped `world.reload` answers once. With `world.watch` on, verify one applied verdict for the saved edit and one unchanged verdict for a second explicit request. Reload serialization and deserialization stay within 50 MiB.
+- Cut the 3.2–3.6 GB of nonresident driver commitment. Commit on use, size Direct3D 12 heaps and staging to the budget, and release unused storage on trim. Report `driver-nonresident` with every memory reading alongside `private-resident-peak`, `private-commit-peak`, `held-at-commit-peak` and `device-at-commit-peak`. The 6,144 MiB bar applies to `private-resident-peak`.
+- Name the holders of the 10 objects accounting for 144 MB in loop 3 with `puck host heap`.
+- Bring the settled frame thread from about 300 bytes per frame to zero. Check `WorldPresentationCopy.Machines`, `SdfMeshIrradiance.WakeTrace` and `SdfGlassRecorder.Record` with `puck host allocations`.
+- Keep reload serialization and deserialization within 50 MiB. Deserialization used 486 MiB in perf-9. Item 38 covers the whole edit.
 
 ### 33. Native allocator slack and arrival-window managed churn (Step 11 closure)
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.
-- **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB *(proposed)* per frame.
+- **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB per frame.
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
 - **After:** 32.
 
-### 38. Extend incremental recompilation beyond direct text edits (proposed)
+### 38. Extend incremental recompilation beyond direct text edits
 
 The compiler can re-emit directly authored literal text in a single document and its imported modules. In a local Release check on a copy of the debug world, changing the root title and then a binding label in `worlds/standard/contexts/conversation.puck` each re-emitted one literal and recomposed one member. Compiled bytes, input facts, composed bytes, content pins and the prepared document matched a clean build for each edit.
 
@@ -138,7 +134,7 @@ The compiler can re-emit directly authored literal text in a single document and
 | Root title | 53.2 MiB | 154.5 MiB | 24,880 bytes | 5.6 MiB |
 | Imported label | 53.5 MiB | 154.7 MiB | 154,040 bytes | 1.1 MiB |
 
-These phases exclude the authority's validation and install. Repeat the whole edited reload on the RTX 2060 under item 32. The 2.7 GiB perf-8 measurement includes the whole reload.
+These phases exclude the authority's validation and install. For a one-value edit in the warm official world, compile and apply the edit in under 1 s with at most 50 MiB allocated end to end, including validation and install. The RTX 2060 perf-9 baseline at `fc80c83abb` is 2.64 GiB, 19.4 s to compile and 4.7 s to load. Break out deserialization for item 32.
 
 - Extend reuse to computed values, shared declarations and structural edits. Compare with a clean compile, including source locations and diagnostics on refusals. Changing or removing a previously read input, or creating a previously absent dependency, must invalidate every affected result.
 - Count the declarations lowered and emitted again. Reuse those whose syntax and transitive inputs hold. Report allocation and elapsed time against the same warm edits before the change and verify that both fall.
