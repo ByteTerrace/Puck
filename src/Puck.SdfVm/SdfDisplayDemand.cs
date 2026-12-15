@@ -2,12 +2,15 @@ using System.Collections.Immutable;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Cameras;
+using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
 public enum SdfDisplayDemandKind : byte {
     Rendered,
     Anticipated,
+    /// <summary>A seat expected through a mapped window, with no current render slot.</summary>
+    Arrival,
 }
 
 /// <summary>A camera mapped into the delivered scene, with its display scale and reach.</summary>
@@ -24,6 +27,15 @@ public sealed class SdfDisplayDemand {
     public ImmutableArray<SdfDisplayObserver> Observers { get; }
     /// <summary>The number of locally rendered observers, which precede the anticipated ones.</summary>
     public int RenderedCount { get; }
+    internal IReadOnlyList<ISdfResidencyArea>? Areas { get; private init; }
+    internal bool HasArrival {
+        get {
+            for (var index = RenderedCount; index < Observers.Length; index++) {
+                if (Observers[index].Kind == SdfDisplayDemandKind.Arrival) { return true; }
+            }
+            return false;
+        }
+    }
     /// <summary>The highest projected density in the first available observer kind, with ties in capture order.</summary>
     internal int PrimaryIndex { get; }
     /// <summary>Advances when a reader camera moves, changes reach, appears or leaves. Display scale changes can publish
@@ -57,8 +69,8 @@ public sealed class SdfDisplayDemand {
     public static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height) =>
         Capture(views, height, sceneFar: float.PositiveInfinity, Empty, anticipated: []);
 
-    public static SdfDisplayDemand Capture(SdfFrame frame, uint height, SdfDisplayDemand? previous = null) =>
-        Capture(frame.Views, height, frame.FarDistance, previous ?? Empty, frame.Content.AnticipatedViews);
+    public static SdfDisplayDemand Capture(SdfFrame frame, uint height, SdfDisplayDemand? previous = null, IReadOnlyList<SdfViewSnapshot>? arrivals = null) =>
+        Capture(frame.Views, height, frame.FarDistance, previous ?? Empty, frame.Content.AnticipatedViews, frame.Settings.ResidencyAreas, arrivals);
 
     // Only the light volume consumes this combined snapshot. Preserve the rendered
     // prefix so every eye receives a camera sample, including cuts on a follower.
@@ -122,17 +134,20 @@ public sealed class SdfDisplayDemand {
         left.Kind == right.Kind && left.View == right.View && ReferenceEquals(left.Source, right.Source);
 
     private static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height, float sceneFar,
-        SdfDisplayDemand previous, IReadOnlyList<SdfViewSnapshot> anticipated) {
+        SdfDisplayDemand previous, IReadOnlyList<SdfViewSnapshot> anticipated, IReadOnlyList<ISdfResidencyArea>? areas = null, IReadOnlyList<SdfViewSnapshot>? arrivals = null) {
         var held = previous.Observers;
         SdfDisplayObserver[]? changed = null;
         var camerasMoved = false;
+        var hasMotion = false;
         var count = 0;
 
         Read(views, SdfDisplayDemandKind.Rendered);
         var rendered = count;
         Read(anticipated, SdfDisplayDemandKind.Anticipated);
+        if (hasMotion) { Read(views, SdfDisplayDemandKind.Anticipated, anticipated.Count, advance: true); }
+        if (arrivals is not null) { Read(arrivals, SdfDisplayDemandKind.Arrival, anticipated.Count); }
 
-        if (changed is null && count == held.Length) { return previous; }
+        if (changed is null && count == held.Length && ReferenceEquals(areas, previous.Areas)) { return previous; }
         // A bake can still be reading the preceding demand. Publish a detached array and never write it again.
         var observers = ((changed is null) ? held[..count] : ImmutableCollectionsMarshal.AsImmutableArray(changed));
         var primary = 0;
@@ -140,27 +155,33 @@ public sealed class SdfDisplayDemand {
             if (observers[i].Priority > observers[primary].Priority) { primary = i; }
         }
         return new(observers, rendered, primary,
-            previous.CameraRevision + (camerasMoved || count != held.Length ? 1 : 0));
+            previous.CameraRevision + (camerasMoved || count != held.Length ? 1 : 0)) { Areas = areas };
 
         // A product is already settled. Its camera reads neither the live world's detail nor its light volume.
         // Keep each remaining observer's original view index below, including gaps left by product readers.
         static bool Displays(in SdfViewSnapshot view) =>
             (view.FarOverlay is null && view.HasDisplayDemand && (view.Camera.TanHalfFieldOfView > 0f) && float.IsFinite(view.Camera.Position.X));
 
-        static int Count(IReadOnlyList<SdfViewSnapshot> source) {
+        static int Count(IReadOnlyList<SdfViewSnapshot> source, bool includeMotion = false) {
             var total = 0;
 
             for (var i = 0; i < source.Count; i++) {
-                if (Displays(source[i])) { total++; }
+                if (Displays(source[i])) { total += includeMotion && source[i].DemandLead != default ? 2 : 1; }
             }
             return total;
         }
-        void Read(IReadOnlyList<SdfViewSnapshot> views, SdfDisplayDemandKind kind) {
+        void Read(IReadOnlyList<SdfViewSnapshot> views, SdfDisplayDemandKind kind, int first = 0, bool advance = false) {
             for (var index = 0; index < views.Count; index++) {
                 var view = views[index];
                 if (!Displays(in view)) { continue; }
-                Add(new(view.Camera, view.DetailHeight(height), view.FarDistanceOf(sceneFar), kind,
-                    index, view.Source, view.CutRevision, view.Audience, view.ReadsShadows));
+                var camera = view.Camera;
+                if (advance) {
+                    if (view.DemandLead == default) { continue; }
+                    camera = new CameraSnapshot(camera.Position + view.DemandLead, camera.Right, camera.Up, camera.Forward,
+                        camera.TanHalfFieldOfView, camera.AspectRatio) { FrustumOffset = camera.FrustumOffset, Near = camera.Near };
+                } else if (kind == SdfDisplayDemandKind.Rendered && view.DemandLead != default) { hasMotion = true; }
+                Add(new(camera, view.DetailHeight(height), view.FarDistanceOf(sceneFar), kind,
+                    first + index, view.Source, view.CutRevision, view.Audience, view.ReadsShadows));
             }
         }
         void Add(SdfDisplayObserver observer) {
@@ -185,7 +206,7 @@ public sealed class SdfDisplayDemand {
                     ? prior.CameraRevision : previous.CameraRevision + 1,
             };
             if (changed is null && (count >= held.Length || observer != held[count] || !ReferenceEquals(observer.Source, held[count].Source))) {
-                changed = new SdfDisplayObserver[Count(views) + Count(anticipated)];
+                changed = new SdfDisplayObserver[Count(views, includeMotion: true) + Count(anticipated) + (arrivals is null ? 0 : Count(arrivals))];
                 held.AsSpan()[..count].CopyTo(changed);
             }
             if (changed is not null) { changed[count] = observer; }

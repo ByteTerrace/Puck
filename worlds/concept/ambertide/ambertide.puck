@@ -32,6 +32,17 @@ host {
 // The court the screen's seat plays.
 let player = 1
 
+// The waiting pool lies below the shore. Its coarsest drawable meshes stay
+// available there. A member sent onto the field immediately follows the
+// strategy camera's ordinary projected detail again.
+render {
+  residency {
+    areas [
+      { center [0, shoreReserve, 0], halfSize [shoreHalf + 12, 12, shoreHalf + 12], detailReach: 12 }
+    ]
+  }
+}
+
 bodies {
   capacity: tideEntities + tideShots + 1
   localSeats: 1

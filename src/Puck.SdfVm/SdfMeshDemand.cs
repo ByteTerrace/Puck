@@ -25,7 +25,7 @@ namespace Puck.SdfVm;
 /// mid-update. A box is read against every point at once, its frustums included, and the read is kept for the next
 /// question about the same box on the same thread, so a measure's pixel and bounds read it once.</para>
 /// </summary>
-public sealed class SdfMeshDemand {
+public sealed partial class SdfMeshDemand {
     /// <summary>The nearest a demand point is counted to a box, in metres: one it stands inside, or nearer than this, ranks
     /// as though this far off, alike with every other such box.</summary>
     public const float NearDistance = 0.25f;
@@ -243,7 +243,9 @@ public sealed class SdfMeshDemand {
     internal void ApplyStaged() {
         if (!m_stagedOwed) { return; }
         m_stagedOwed = false;
-        if (m_stagedCount == Count) {
+        var areasChanged = UpdateAreas();
+        if (areasChanged) { m_overflowed = true; }
+        if (!areasChanged && m_stagedCount == Count) {
             var index = 0;
             while (index < Count && m_staged[index] == PointAt(index: index) &&
                 ReferenceEquals(m_stagedSources[index], m_sources[index]) && m_stagedCuts[index] == m_cuts[index]) { index++; }
@@ -397,7 +399,7 @@ public sealed class SdfMeshDemand {
     /// <param name="center">The box's center, in world space.</param>
     /// <param name="half">The box's half extents along the world axes, none negative.</param>
     /// <returns>The pixel's size in metres; infinity with no demand point.</returns>
-    public float PixelAt(Vector3 center, Vector3 half) => ((Count == 0) ? float.PositiveInfinity : PixelOf(read: Read(center: center, half: half)));
+    public float PixelAt(Vector3 center, Vector3 half) => Count == 0 ? float.PositiveInfinity : AreaPixel(PixelOf(Read(center, half)), center, half);
     /// <summary>Returns the metres one display pixel covers at a box from the demand point that sees it finest
     /// (<see cref="PixelAt(Vector3, Vector3)"/>), and which point that is.</summary>
     /// <param name="center">The box's center, in world space.</param>
@@ -406,7 +408,7 @@ public sealed class SdfMeshDemand {
     /// <returns>The pixel's size in metres; infinity with no demand point.</returns>
     public float PixelAt(Vector3 center, Vector3 half, out int point) {
         point = -1;
-        return ((Count == 0) ? float.PositiveInfinity : FinestOf(point: out point, read: Read(center: center, half: half)));
+        return Count == 0 ? float.PositiveInfinity : AreaPixel(FinestOf(Read(center, half), out point), center, half);
     }
     // The finest pixel a read box is demanded at, and the point demanding it so.
     private static float FinestOf(BoxRead read, out int point) {
@@ -448,7 +450,7 @@ public sealed class SdfMeshDemand {
     /// <param name="half">The box's half extents along the world axes, none negative.</param>
     /// <returns>The priority: past one for a demanded box, below one for another.</returns>
     public float Priority(Vector3 center, Vector3 half) {
-        return PriorityOf(pixel: PixelAt(center: center, half: half), half: half);
+        return RankPixel(PixelAt(center, half), center, half);
     }
     /// <summary>The share finer than it is seen a box that holds one of a fixed number of slots is ranked at when it
     /// competes for them again (<see cref="Priority(Vector3, Vector3, bool)"/>): a holder ranks as though it stood at four
@@ -465,7 +467,7 @@ public sealed class SdfMeshDemand {
     /// <returns>The priority, past one for a demanded box, below one for another; zero with no demand point that may see
     /// the box, held or not.</returns>
     public float Priority(Vector3 center, Vector3 half, bool held) {
-        return PriorityOf(pixel: (PixelAt(center: center, half: half) / (held ? HeldShare : 1f)), half: half);
+        return RankPixel(PixelAt(center, half) / (held ? HeldShare : 1f), center, half);
     }
     internal static float PriorityOf(float pixel, Vector3 half) {
         var density = 1f / pixel;

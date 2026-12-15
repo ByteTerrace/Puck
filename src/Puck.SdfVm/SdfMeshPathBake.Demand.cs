@@ -680,6 +680,7 @@ public sealed partial class SdfMeshPathBake {
             if (!watch.Boxed) { return false; }
 
             var (center, half) = WorldBox(group: group);
+            if (Demand.HasAreas && Demand.AreaOf(center, half) != Demand.AreaOf(watch.Center, watch.Half)) { return true; }
             var delta = Vector3.Abs(value: (half - watch.Half));
             var metres = (Vector3.Distance(value1: center, value2: watch.Center) + ((delta.X + delta.Y) + delta.Z));
             var units = UnitsOf(group: group);
