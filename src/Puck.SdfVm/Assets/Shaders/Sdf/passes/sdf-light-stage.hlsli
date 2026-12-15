@@ -435,7 +435,11 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // surface's exposed illumination reaches against a white surface the meter aims for, so a lit room keeps
             // its edge highlights and a dim room's edges stay dim.
 #if !defined(SDF_VIEWS_OMIT_INK)
+            float3 underInk = color;
             color = sdfShadeInkPhase(shadeBinding, shadeStamp, color, linework, sdfViewsEdgesUnpack(edgeWord));
+            // Mark exactly the samples whose authored ink changed their light. The sign survives the resolve's
+            // half-float tile. Bias by one so an otherwise quiet sample never relies on a negative zero.
+            if (any(color != underInk)) { reactivity = -(1.0 + reactivity); }
 #endif
             if (curved) {
                 float referenceWhite = (SDF_METER_CALIBRATION / ((100.0 * SDF_SATURATION_HEADROOM) * max(passGroup.localReflectance, 1.0e-4)));

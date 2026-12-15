@@ -209,6 +209,8 @@ public static partial class SdfWorldPackage {
         var lit = views.Outputs[0].Name;
         var reflected = fragment.Passes.Any(predicate: static pass => (pass.Name == Parts.ViewsReflections));
         var temporal = IsTemporal(fragment: fragment);
+        var compact = temporal && fragment.Resources.Single(static resource => resource.Name == Parts.HistoryWindow)
+            .Count![0].Elements == CompactHistoryWindowWords;
         var visibility = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Visibility));
         // The glass shades one view, so its storages follow the render grid's tiles once, whatever the viewports. The sums,
         // the image, the probe lookup's records and its history are the pool's: a slot each a tile the glass can cover, as
@@ -336,7 +338,7 @@ public static partial class SdfWorldPackage {
                     ? [
                         Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.GlassOverlay, retained: true),
                         // A slot word an output tile, then the pool's slots, as many as the glass pool's.
-                        Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles), Term(GlassWindowSlotWords, ShaderPipelineCountBasis.GlassTiles)], name: Parts.GlassWindow, sizeBytes: null, strideBytes: sizeof(uint)) with {
+                        Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles), Term(compact ? CompactGlassWindowSlotWords : GlassWindowSlotWords, ShaderPipelineCountBasis.GlassTiles)], name: Parts.GlassWindow, sizeBytes: null, strideBytes: sizeof(uint)) with {
                             Initialization = ShaderPipelineInitialization.Zero,
                         },
                     ]

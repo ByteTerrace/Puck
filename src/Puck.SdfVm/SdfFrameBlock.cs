@@ -184,7 +184,7 @@ public static partial class SdfFrameBlock {
         Write(block: block, frame: frame, height: height, selection: selection, tables: tables, view: view, width: width);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
         WriteMeshShadows(block: block, cascades: in cascades);
-        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.ViewAt(view).Trail));
+        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, period: temporal.Period, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.ViewAt(view).Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         WriteDrawThinningFrame(block: block, frame: drawThinningFrame);
         foreach (var copy in copies) {
@@ -212,11 +212,12 @@ public static partial class SdfFrameBlock {
     /// (<see cref="SdfTemporalHistory.Moving"/>).</param>
     /// <param name="trail">The view's trail for this render (<see cref="SdfTemporalHistory.TrailOf"/>), zero for none;
     /// a view that resolves no history keeps none.</param>
-    public static void WriteTemporal(Span<byte> block, Vector2 jitter, uint historyFrames, bool temporal, bool moved = false, Vector2 trail = default) {
+    /// <param name="period">The live grid's jitter cycle and saturation weight.</param>
+    public static void WriteTemporal(Span<byte> block, Vector2 jitter, uint historyFrames, bool temporal, bool moved = false, Vector2 trail = default, uint period = SdfWorldPackage.NativeTemporalPeriod) {
         WriteSingle(block: block, offset: Jitter, value: jitter.X);
         WriteSingle(block: block, offset: (Jitter + sizeof(float)), value: jitter.Y);
         WriteUInt32(block: block, offset: HistoryFrames, value: historyFrames);
-        WriteUInt32(block: block, offset: Temporal, value: (temporal ? 1u : 0u));
+        WriteUInt32(block: block, offset: Temporal, value: (temporal ? period : 0u));
         WriteUInt32(block: block, offset: TemporalMoved, value: ((temporal && moved) ? 1u : 0u));
         WriteSingle(block: block, offset: HistoryTrail, value: (temporal ? trail.X : 0f));
         WriteSingle(block: block, offset: (HistoryTrail + sizeof(float)), value: (temporal ? trail.Y : 0f));
@@ -345,7 +346,7 @@ public static partial class SdfFrameBlock {
 
         WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateBounds),
             value: new Vector4((holds ? frame.Settings.Tolerance.Value : 0f), (holds ? rate.Detail : 0f), (holds ? rate.Lobe : 0f),
-                (holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod))));
+                (holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod(snapshot.RenderGrid)))));
         WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateTone),
             value: new Vector4(tone.Peak, tone.Contrast, tone.LinearStart, tone.LinearLength));
         WriteSingle(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateToe), value: tone.Toe);

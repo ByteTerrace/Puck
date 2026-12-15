@@ -60,7 +60,7 @@ public sealed partial class SdfWorldPasses {
         entry.TaintedNow = false;
         entry.TaintCause = null;
 
-        return ((int)SdfWorldPackage.ConvergedRenders);
+        return (int)entry.Temporal.Period + 1;
     }
 
     // Names a frame's tainted lighting source, a demanded sky environment or the screen emission it lights by, or null

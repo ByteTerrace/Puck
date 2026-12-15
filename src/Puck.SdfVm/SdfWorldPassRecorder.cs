@@ -620,7 +620,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_owner.ScreenWindowsOf(residency: residency, tables: tables, view: view, windows: windows);
         SdfFrameBlock.WriteScreenWindows(block: recording.PassBlock, windows: windows);
         ref readonly var snapshot = ref frame.ViewAt(view);
-        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, moved: temporal.Moving, trail: temporal.TrailOf(trail: snapshot.Trail));
+        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, period: temporal.Period, moved: temporal.Moving, trail: temporal.TrailOf(trail: snapshot.Trail));
         var previousView = temporal.PreviousView;
 
         SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: previousView, valid: temporal.HasPreviousView);

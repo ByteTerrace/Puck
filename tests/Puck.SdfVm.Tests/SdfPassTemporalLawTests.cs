@@ -1,5 +1,7 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Memory;
 using Puck.Hosting;
 using Puck.Shaders;
 using Puck.Testing;
@@ -8,6 +10,47 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed class SdfPassTemporalLawTests : SdfWorldPassesTestBase {
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CompactTemporalHistory")]
+    private static extern bool Compact(SdfResidencySelector selector);
+
+    [Theory]
+    [InlineData(1f, 8u)]
+    [InlineData(0.75f, 14u)]
+    [InlineData(0.5f, 32u)]
+    [InlineData(0.25f, 128u)]
+    public void JitterAndThePassBlocksMovingWeightUseTheLiveGrid(float scale, uint period) {
+        Assert.Equal(period, SdfWorldPackage.TemporalPeriod(scale));
+        using var rig = new TemporalRig(views: 1, temporal: true, renderScale: scale);
+        var seen = new HashSet<Vector2>();
+        var first = rig.Jitter();
+        for (var i = 0; i < period; i++) {
+            Assert.Equal(period, rig.Period());
+            Assert.Equal(SdfTemporalHistory.Sample(rig.HistoryFrames(), period), rig.Jitter());
+            Assert.True(seen.Add(rig.Jitter()));
+            rig.Produce();
+        }
+        Assert.Equal(first, rig.Jitter());
+        Assert.Contains(Vector2.Zero, seen);
+    }
+
+    [Theory]
+    [InlineData(4608, 6u, 449u, SdfKernel.ResolveCompact)]
+    [InlineData(8192, 10u, 833u, SdfKernel.Resolve)]
+    public void TheDeviceBudgetChoosesMatchingOpaqueAndGlassStorageAndBytecode(int limit, uint words, uint slot, SdfKernel kernel) {
+        var account = SdfTestMemory.Account();
+        account.SetBudget(PhysicalMemory.Device, (long)limit << 20);
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device);
+        var fragment = SdfWorldPackage.WithGlass(Compact(selector)
+            ? SdfWorldPackage.CompactTemporalFragment : SdfWorldPackage.TemporalFragment);
+        var history = fragment.Resources.Single(resource => resource.Name == SdfWorldPackage.Parts.HistoryWindow).Count!.Single();
+        var glass = fragment.Resources.Single(resource => resource.Name == SdfWorldPackage.Parts.GlassWindow).Count!;
+        Assert.Equal(words, history.Elements);
+        Assert.Equal(slot, glass[1].Elements);
+        Assert.Equal(kernel, SdfKernelSet.ResolveOf(history.Elements));
+        Assert.True(SdfWorldPipelines.AcquiredOnDemand(kernel));
+        Assert.Equal(14u, SdfWorldPackage.TemporalPeriod(0.75));
+    }
+
     [InlineData(false, 1f)]
     [InlineData(true, 1f)]
     [InlineData(true, 0.5f)]
@@ -98,12 +141,12 @@ public sealed class SdfPassTemporalLawTests : SdfWorldPassesTestBase {
             var first = 0U;
 
             rig.RenderGrid = grid;
-            for (var sample = 0U; (sample < SdfWorldPackage.TemporalPeriod); sample++) {
+            for (var sample = 0U; (sample < SdfWorldPackage.TemporalPeriod(grid)); sample++) {
                 rig.Produce();
                 Assert.False(condition: rig.Stood(), userMessage: $"grid {grid}, sample {sample}");
                 if (sample == 0U) {
                     first = rig.HistoryFrames();
-                    Assert.True(condition: (first >= SdfWorldPackage.TemporalPeriod), userMessage: $"grid {grid}: the history restarted at {first}");
+                    Assert.True(condition: (first >= SdfWorldPackage.NativeTemporalPeriod), userMessage: $"grid {grid}: the history restarted at {first}");
                 }
                 Assert.Equal(expected: (first + sample), actual: rig.HistoryFrames());
                 Assert.True(condition: rig.PreviousValid());
@@ -186,7 +229,7 @@ public sealed class SdfPassTemporalLawTests : SdfWorldPassesTestBase {
         rig.StandConverged();
         foreach (var scale in new[] { 0.25f, 0.5f }) {
             rig.ResolvedScale = scale;
-            for (var sample = 0U; (sample < SdfWorldPackage.TemporalPeriod); sample++) {
+            for (var sample = 0U; (sample < SdfWorldPackage.TemporalPeriod(scale)); sample++) {
                 rig.Produce();
                 Assert.False(condition: rig.Stood(), userMessage: $"scale {scale}, sample {sample}");
             }

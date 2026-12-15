@@ -62,6 +62,18 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     private readonly IGpuBuffer?[] m_portRateTiles;
     private readonly int m_litOutput;
     private readonly int m_resolvedTilesOutput;
+    private readonly SdfKernel m_kernel;
+
+    // The graph the recorder is built for owns the storage layout. A budget change chooses the next graph,
+    // never a different kernel for a graph that is already built or still being assembled.
+    private static readonly string WindowSuffix = RenderGraphPackageFragment.Spliced(name: SdfWorldPackage.Parts.HistoryWindow, pass: string.Empty);
+    internal static SdfKernel KernelOf(RenderGraphPackageRecorderContext context) {
+        foreach (var input in context.Inputs) {
+            if (!input.Name.EndsWith(WindowSuffix, StringComparison.Ordinal)) { continue; }
+            return SdfKernelSet.ResolveOf(input.Count![0].Elements);
+        }
+        return SdfKernel.Resolve;
+    }
 
     private bool m_disposed;
 
@@ -82,7 +94,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
 
         m_litOutput = Array.IndexOf(array: outputs, value: (m_temporal ? SdfWorldPackage.Parts.GlassOverlay : SdfWorldPackage.Parts.Lit));
         m_resolvedTilesOutput = Array.IndexOf(array: outputs, value: SdfWorldPackage.Parts.ResolvedTiles);
-        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.Resolve).GroupLayoutHandles);
+        m_kernel = KernelOf(context);
+        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: m_kernel).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
 
@@ -118,7 +131,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
 
         m_work.Write(passSet: set, recording: recording);
         BindPorts(recording: in recording, set: set, tables: tables);
-        var pipeline = tables.Pipeline(kernel: SdfKernel.Resolve);
+        var pipeline = tables.Pipeline(kernel: m_kernel);
 
         BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
         recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: recording.Width.CeilingDivide(divisor: 8u), groupCountY: recording.Height.CeilingDivide(divisor: 8u), groupCountZ: 1);

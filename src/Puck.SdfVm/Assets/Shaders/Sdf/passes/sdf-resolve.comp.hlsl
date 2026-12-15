@@ -21,7 +21,7 @@
 //   this frame's samples; until a full sample's weight is gathered the spatial path shows through, and a reactive pixel
 //   shows it by its reactivity;
 // - a stationary, nonreactive receiver with a complete phase window instead shows that window's mean, the supersampled
-//   image of its eight jitter phases, replacing each phase within a period and retaining the samples this phase's
+//   image of its jitter phases, retaining the samples this phase's
 //   neighborhood misses;
 // - in a view whose tiles may hold (passes/sdf-views-rate.hlsli), no pass shaded a held tile this frame, so the lit
 //   image and the air there are an earlier frame's. A stationary pixel whose 3x3 reaches one keeps no phase and, with a
@@ -59,15 +59,15 @@
 #include "Shared/wave-fold.hlsli"
 
 // The stationary window (historyWindowRW, SDF_HISTORY_WINDOW_WORDS a pixel in planes, as the history surface's are) is one
-// buffer the resolve updates in place, not history in two copies. Word p of the first SDF_TEMPORAL_PERIOD holds jitter
+// buffer the resolve updates in place. When a cycle fits, word p of the first SDF_TEMPORAL_PERIOD holds jitter
 // phase p's color over its coverage, a shared-exponent word (Shared/shared-exponent.hlsli); whether the window holds the
 // phase, and its coverage, are the phase's nibble of the history surface's phases word (frame/sdf-history-surface.hlsli),
 // which the pixel's own history carries from frame to frame. A phase's coverage and color are each held once at their
 // own precision, and the window's premultiplied color is their product, so its color and its coverage agree exactly. The
 // last two words hold one sample's air (sdfPackSampleAir's packing), which every phase composites its window's coverage
-// with (sdfResolveTemporal). Every phase weighs one eighth: the window is the
+// with (sdfResolveTemporal). Every phase weighs equally: the window is the
 // mean of its phases' gathers, each the Gaussian-weighted mean of its nine samples, so it holds the supersampled image of
-// the eight phases and its sum is invariant when the jitter repeats; an exponential mean capped at one period instead
+// the phases and its sum is invariant when the jitter repeats; an exponential mean capped at one period instead
 // keeps favoring the latest phase, and clipping to its neighborhood destroys unsighted features. A complete window is
 // summed in full once a period and otherwise keeps its mean and replaces one phase's term in it (sdfResolveTemporal).
 // Every window access names the invocation's own pixel (sdfHistoryWindowWord takes no other), and a pixel keeps its window
@@ -93,13 +93,29 @@ uint2 sdfResolveClamp(int2 pixel, uint2 dims) {
 uint sdfHistoryWindowWord(uint3 id, uint word, uint2 extent) {
     return sdfHistoryWord(((id.y * extent.x) + id.x), word, extent);
 }
+// A longer jitter sequence than the physical window (a reduced grid or a compact resolve) sums a whole cycle
+// in four words and publishes that mean at the cycle boundary. The previous complete mean stands between
+// boundaries. A sliding subset of a longer sequence would pulse as the omitted phases changed.
+static const uint SdfCycleComplete = 0x80000000u;
+uint sdfResolvePeriod() { return (uint)sdfHistoryWeightCap(); }
+bool sdfResolveSumsCycle() { return sdfResolvePeriod() > SDF_TEMPORAL_PERIOD; }
+// The count occupies the low byte, followed by the expected next phase. A skipped or repeated render starts
+// its partial sum anew. No phase is gathered twice into one picture.
+uint sdfCycleCount(uint state, uint phase) {
+    return (((state >> 8u) & 255u) == phase) ? (state & 255u) : 0u;
+}
+uint sdfCycleState(uint previous, uint count, uint phase) {
+    uint period = sdfResolvePeriod();
+    uint next = ((phase + 1u) % period);
+    return (count == period ? SdfCycleComplete : ((previous & SdfCycleComplete) | count)) | (next << 8u);
+}
 // Whether this frame is the turn of the invocation at `id`'s group of 8x8 pixels, one frame of each period, the same jitter
 // phase every period: the frame its windows are summed in full and their air refreshed. The turn is the group's, never
 // the pixel's, so a wave takes one path; groups take theirs on different frames, so no frame sums every window.
 bool sdfResolveWindowTurn(uint3 id) {
     uint2 group = (id.xy / 8u);
 
-    return ((((passGroup.historyFrames + group.x) + (3u * group.y)) % SDF_TEMPORAL_PERIOD) == 0u);
+    return ((((passGroup.historyFrames + group.x) + (3u * group.y)) % sdfResolvePeriod()) == 0u);
 }
 // How far, as a share of its scaled inverse distance, a phase's nearest surface may lie from the window's air and still be
 // the surface the air is of: a still surface's nearest tap moves with the jitter by a pixel's footprint, which at a
@@ -695,6 +711,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     bool oneReceiver = true;
     // Whether no tap of the 3x3 shows a picture that changes by itself.
     bool tapsQuiet = true;
+    bool ink = false;
     // A tap's weight is the Gaussian of its squared distance from the center, the product of each axis's, so each axis's
     // three are evaluated once; and the tap nearest the center is the one nearest along each axis, the first in tap order
     // on a tie. A tap's position is its clamped sample's.
@@ -723,6 +740,8 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 uint entry = sdfResolveCoreEntry(position);
                 uint2 surface = sdfResolveCoreSurface[entry];
                 float tapReactive = f16tof32(sdfResolveCoreNormal[entry].y >> 16u);
+                ink = ink || tapReactive < 0.0;
+                if (tapReactive < 0.0) { tapReactive = -tapReactive - 1.0; }
                 float t = asfloat(surface.y);
 
                 tapsQuiet = (tapsQuiet && (tapReactive <= 0.0));
@@ -745,7 +764,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
 
     hitPixel = sdfResolveClamp(hitAt, render);
     hitRecord = sdfVisibilityRecord(hitPixel, 0u, render);
-    result.reactive = saturate(centerSample.reactive);
+    result.reactive = saturate(centerSample.reactive < 0.0 ? -centerSample.reactive - 1.0 : centerSample.reactive);
 
     float reactive = result.reactive;
 
@@ -874,6 +893,14 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // (below), and the taps stand in only where its history is refused. Any other pixel leaves the unshaded taps of its
     // 3x3 out of everything it gathers, so its mean, box and moments are this frame's samples alone.
     bool staleCenter = sdfResolveSampleHeld((nearest + closest), render);
+    // Moving ink is a display-width coverage signal. Reconstruct it in linear light at the unjittered output
+    // center with a unit-sum tent. A brightness weight would widen dark lines and shrink light ones.
+    bool lockInk = ink && !staleCenter && travel > SdfResolveStillTravel;
+    if (lockInk) {
+        float2 offset = center - jitter - (float2(nearest) + 0.5);
+        weightsX = saturate(1.0 - abs(float3(-1.0, 0.0, 1.0) - offset.x));
+        weightsY = saturate(1.0 - abs(float3(-1.0, 0.0, 1.0) - offset.y));
+    }
     float taps = 0.0;
     // The taps' colors: their weighted mean, the same weighted by each tap's brightness, and their YCoCg box, moments and
     // coverage range.
@@ -942,7 +969,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // Stationary receivers retain one bounded window, not an ever older history. This also follows changes in lighting:
     // every phase is replaced within a period, without clamping its other phases to a neighborhood that jitter moved.
     // Moving or reactive receivers restart the window and keep the ordinary clipped, reprojected resolve while it fills.
-    uint phase = (passGroup.historyFrames % SDF_TEMPORAL_PERIOD);
+    uint phase = (passGroup.historyFrames % sdfResolvePeriod());
     // The ordinary receiver check already covers the interior. Only a rejected footprint needs the more expensive
     // proof that every tap is stationary before retaining a window across a phase's different receiver selection.
     footprintStill = (footprintStill && !result.accepted);
@@ -991,7 +1018,8 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // stands still, so a pixel in motion writes an empty phases word and no word of the window.
     bool sampleValid = ((reactive <= 0.0) && result.gathered);
     result.stationary = (stationary && sampleValid);
-    uint storedPhases = (stationary ? historySurface[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] : 0u);
+    bool sameGrid = all(currentRows[4].xy == passGroup.previousView[4].xy);
+    uint storedPhases = ((stationary && sameGrid) ? historySurface[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] : 0u);
 
     result.phases = 0u;
     // A stationary pixel whose footprint reaches a held tile holds: its window keeps every phase it has, and a whole one
@@ -999,19 +1027,59 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // store again while nothing it reads has changed. A window not yet whole gathers no phase this frame, shows the
     // moving blend below (or its history, carried) and marks itself gathering, so the tile shades from the next frame
     // until it is whole.
-    bool hold = (stationary && held && sdfHistoryPhasesComplete(storedPhases));
+    bool cycle = sdfResolveSumsCycle();
+    bool hold = (stationary && held && (cycle ? (storedPhases & SdfCycleComplete) != 0u : sdfHistoryPhasesComplete(storedPhases)));
     if (hold) {
         result.phases = storedPhases;
         result.complete = true;
         result.stationary = true;
         result.accepted = true;
         result.accumulated = historyColor.Load(int3(id.xy, 0));
-        result.total = SDF_HISTORY_WEIGHT_CAP;
+        result.total = sdfHistoryWeightCap();
         result.air = sdfUnpackTransport(uint2(historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)],
             historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord + 1u, extent)]));
         result.aired = (result.air.y > 0.0);
     } else if (stationary && held) {
         result.phases = storedPhases;
+    } else if (stationary && sampleValid && cycle) {
+        float4 published = 0.0;
+        if ((storedPhases & SdfCycleComplete) != 0u) {
+            published = historyColor.Load(int3(id.xy, 0));
+            // A relight beyond the entire footprint cannot be jitter. Let the new light through immediately.
+            float light = sdfResolveLuma(published.rgb);
+            if ((passGroup.temporalMoved != 0u || passGroup.viewsRate.x > 1u) &&
+                (sdfResolveLightChanged(light, clamp(light, boxMin.x, boxMax.x)) ||
+                 sdfResolveCoverageChanged(published.a, clamp(published.a, coverageMin, coverageMax)))) {
+                storedPhases = 0u;
+                result.accepted = false;
+            }
+        }
+        uint count = sdfCycleCount(storedPhases, phase);
+        float4 accumulated = result.current;
+        [unroll] for (uint component = 0u; component < 4u; component++) {
+            uint address = sdfHistoryWindowWord(id, component, extent);
+            if (count != 0u) { accumulated[component] += asfloat(historyWindowRW[address]); }
+            historyWindowRW[address] = asuint(accumulated[component]);
+        }
+        result.phases = sdfCycleState(storedPhases, count + 1u, phase);
+        result.complete = (result.phases & SdfCycleComplete) != 0u;
+        if (result.complete) {
+            result.accumulated = (count + 1u == sdfResolvePeriod()) ? accumulated / sdfHistoryWeightCap() : published;
+            result.accepted = true;
+            result.total = sdfHistoryWeightCap();
+        }
+        // Preserve the nearest sample's transport throughout this cycle, even on phases that miss it.
+        uint firstAir = sdfHistoryWindowWord(id, SdfWindowAirWord, extent);
+        uint lastAir = sdfHistoryWindowWord(id, SdfWindowAirWord + 1u, extent);
+        float4 storedAir = storedPhases != 0u ? sdfUnpackTransport(uint2(historyWindowRW[firstAir], historyWindowRW[lastAir])) : 0.0;
+        if (storedPhases == 0u || result.air.y > storedAir.y || (hit && sdfResolveWindowTurn(id) && abs(result.air.y - storedAir.y) <= SdfResolveAirSurface * storedAir.y)) {
+            uint2 air = sdfPackTransport(result.air);
+            historyWindowRW[firstAir] = air.x;
+            historyWindowRW[lastAir] = air.y;
+        } else {
+            result.air = storedAir;
+        }
+        result.aired = result.air.y > 0.0;
     } else if (stationary && sampleValid) {
         // The phase's coverage and its color over its coverage, the mean of the covered samples' colors.
         uint code = sdfHistoryCoverageCode(result.current.a);
@@ -1097,7 +1165,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 result.accumulated = float4(clamp((windowColor / float(SDF_TEMPORAL_PERIOD)), windowMin, windowMax), coverage);
             }
             result.accepted = true;
-            result.total = SDF_HISTORY_WEIGHT_CAP;
+            result.total = sdfHistoryWeightCap();
         }
     }
     bool agreed = false;
@@ -1129,11 +1197,11 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 float3 clipped = sdfClipToBox(carriedColor, clipMin, clipMax);
                 float coverage = clamp(previous.a, coverageMin, coverageMax);
 
-                historyWeight = (clamp(historyWeightGathered, 0.0, SDF_HISTORY_WEIGHT_CAP) * (1.0 - reactive));
+                historyWeight = (clamp(historyWeightGathered, 0.0, sdfHistoryWeightCap()) * (1.0 - reactive));
                 history = float4(sdfFromYCoCg(clipped), coverage);
                 // Whether this frame's samples leave the history where it stood, within the share of its light a window
                 // restarts past where no display value applies (passGroup.viewsRateBounds.w), and it is gathered whole.
-                agreed = ((historyWeightGathered >= (SDF_HISTORY_WEIGHT_CAP * (1.0 - (0.5 / float(SdfHistoryWeightMask))))) &&
+                agreed = ((historyWeightGathered >= (sdfHistoryWeightCap() * (1.0 - (0.5 / float(SdfHistoryWeightMask))))) &&
                     all(abs(clipped - carriedColor) <= (passGroup.viewsRateBounds.w * max(carriedColor.x, 1.0e-4))) &&
                     (abs(coverage - previous.a) <= passGroup.viewsRateBounds.w));
             }
@@ -1144,13 +1212,19 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             // The trail's colour, its share of what the history carried laid over this frame's samples; its total is the
             // share left, which the receiver word holds under the trail mark.
             result.accumulated = lerp(result.current, previous, trailShare);
-            result.total = (trailLeft * SDF_HISTORY_WEIGHT_CAP);
+            result.total = (trailLeft * sdfHistoryWeightCap());
         } else if (result.carried) {
             // A carried pixel shows its history as it stands: the taps about it are an earlier frame's, so they neither
             // clip it nor join it, and it keeps the weight and the detail its history had.
             result.accumulated = float4(max(previous.rgb, 0.0), saturate(previous.a));
             result.total = historyWeightGathered;
             detail = historyDetail;
+        } else if (lockInk) {
+            // Keep at most one reprojected sample on a moving line. Its width follows the authored coverage
+            // as it moves, without a long filter carrying the previous outline into the adjacent pixel.
+            float prior = min(weightSum, historyWeight);
+            result.total = prior + weightSum;
+            result.accumulated = (sum + prior * history) / max(result.total, 1.0e-6);
         } else {
             // The gathered weight counts the samples whole; the blend weighs each, the history among them, by its
             // brightness on the display, so a bright sample the jitter moves across an edge does not carry the mean.
@@ -1303,6 +1377,32 @@ float4 sdfResolveGlassWindow(uint base, uint pixel, uint phase, bool keeps, bool
     if (!keeps) {
         glassWindowRW[maskAt] = 0u;
         return resolved;
+    }
+
+    // A grid switch can change the window encoding while retaining the screen-sized allocation.
+    fresh = fresh || any(passGroup.previousView[4].xy != float2(passGroup.imageExtent));
+    if (sdfResolveSumsCycle()) {
+        uint state = fresh ? 0u : glassWindowRW[maskAt];
+        uint count = sdfCycleCount(state, phase);
+        float4 sum = resolved;
+        [unroll] for (uint component = 0u; component < 4u; component++) {
+            uint address = sdfGlassWindowWord(base, component, pixel);
+            if (count != 0u) { sum[component] += asfloat(glassWindowRW[address]); }
+            glassWindowRW[address] = asuint(sum[component]);
+        }
+        state = sdfCycleState(state, count + 1u, phase);
+        glassWindowRW[maskAt] = state;
+        if ((state & SdfCycleComplete) == 0u) { return resolved; }
+        // The glass overlay is separate from opaque history. Keep the published mean beside this pixel's sum.
+        uint first = sdfGlassWindowWord(base, 4u, pixel);
+        uint second = sdfGlassWindowWord(base, 5u, pixel);
+        if (count + 1u == sdfResolvePeriod()) {
+            uint2 mean = puckPackHalf4(clamp(sum / sdfHistoryWeightCap(), -65504.0, 65504.0));
+            glassWindowRW[first] = mean.x;
+            glassWindowRW[second] = mean.y;
+            return puckUnpackHalf4(mean);
+        }
+        return puckUnpackHalf4(uint2(glassWindowRW[first], glassWindowRW[second]));
     }
 
     uint bit = (1u << phase);
@@ -1529,7 +1629,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
                 shows = all(isfinite(resolved));
             }
             if (glassBase != 0u) {
-                uint phase = (passGroup.historyFrames % SDF_TEMPORAL_PERIOD);
+                uint phase = (passGroup.historyFrames % sdfResolvePeriod());
                 float4 windowed = sdfResolveGlassWindow(glassBase, (((id.y & 7u) * 8u) + (id.x & 7u)), phase,
                     (footprint && history.stationary && shows), glassFresh, resolved);
 

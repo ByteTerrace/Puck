@@ -33,7 +33,7 @@ public readonly record struct SdfReprojectionView(CameraSnapshot Camera, Vector2
     /// <summary>Gets the render lanes of the frame that rendered this view.</summary>
     public Vector4 FlowLanes { get; init; }
 }
-/// <summary>A view instance's accumulation epoch and eight-sample Halton ray sequence. This state is presentation only.
+/// <summary>A view instance's accumulation epoch and scale-dependent Halton ray sequence. This state is presentation only.
 /// <para>
 /// History continues from one render of the instance to the next while its epoch holds and the residency's previous
 /// transform tables hold, for the draws the instance's view can show, the poses the instance last rendered
@@ -66,7 +66,7 @@ public sealed class SdfTemporalHistory {
     // from that change to stand: a period, or after a change of the draws its view shows alone, MovedRenders, whichever
     // an earlier change still owes more of, with a floor for trails and reused samples.
     private uint m_settled;
-    private uint m_settling = SdfWorldPackage.TemporalPeriod;
+    private uint m_settling = SdfWorldPackage.NativeTemporalPeriod;
     // Whether the renders m_settling counts are a moved change's (MovedRenders) and no other change still owes more.
     private bool m_settlingMoved;
 
@@ -129,14 +129,18 @@ public sealed class SdfTemporalHistory {
     public SdfTemporalEpoch Epoch => m_epoch;
     /// <summary>Gets the number of preceding samples in the current epoch.</summary>
     public uint Frames { get; private set; }
+    /// <summary>Gets the current grid's jitter cycle and the weight a moving receiver gathers.</summary>
+    public uint Period { get; private set; } = SdfWorldPackage.NativeTemporalPeriod;
     /// <summary>Gets the current offset in render pixels, positive Y down; the first sample is the pixel center.</summary>
     public Vector2 Jitter => JitterAt(epoch: m_epoch, frames: Frames);
 
     /// <summary>Returns a centered Halton (2, 3) sample, with the first position replaced by the pixel center.</summary>
     /// <param name="index">The accumulated sample index, wrapped to the period.</param>
+    /// <param name="period">The grid's cycle length.</param>
     /// <returns>The render-pixel ray offset.</returns>
-    public static Vector2 Sample(uint index) {
-        index %= SdfWorldPackage.TemporalPeriod;
+    public static Vector2 Sample(uint index, uint period = SdfWorldPackage.NativeTemporalPeriod) {
+        ArgumentOutOfRangeException.ThrowIfZero(period);
+        index %= period;
         return ((index == 0) ? Vector2.Zero : new Vector2(x: (((float)LowDiscrepancy.RadicalInverse(index: index, radix: 2)) - 0.5f), y: (((float)LowDiscrepancy.RadicalInverse(index: index, radix: 3)) - 0.5f)));
     }
     /// <summary>Returns whether a pass in an epoch reads the previous view and the previous transform tables: the
@@ -171,6 +175,14 @@ public sealed class SdfTemporalHistory {
         var height = ((renderHeight == 0) ? epoch.Height : renderHeight);
 
         m_time = time;
+        var scale = epoch.Temporal && epoch.Width > 0 && epoch.Height > 0
+            ? Math.Sqrt((double)width * height / ((double)epoch.Width * epoch.Height)) : 1d;
+        var period = SdfWorldPackage.TemporalPeriod(scale);
+        if (period != Period) {
+            // A grid change keeps the reprojected receiver. Its stationary cycle starts anew at this phase.
+            if (m_settling <= Period) { m_settling = period; }
+            Period = period;
+        }
         if ((m_currentView.Width != width) || (m_currentView.Height != height)) {
             Changed();
         }
@@ -228,7 +240,7 @@ public sealed class SdfTemporalHistory {
     /// or replace every reused phase that can still show the old light.</param>
     public void Changed(bool moved = false, long frame = 0L, int displayHertz = 0, uint lingers = 0U) {
         var owed = ((m_settled < m_settling) ? (m_settling - m_settled) : 0U);
-        var needs = Math.Max(val1: (moved ? MovedRenders : SdfWorldPackage.TemporalPeriod), val2: lingers);
+        var needs = Math.Max(val1: (moved ? MovedRenders : Period), val2: lingers);
 
         m_settlingMoved = (moved && ((owed == 0U) || m_settlingMoved) && (owed <= needs));
         m_settling = Math.Max(val1: owed, val2: needs);
@@ -296,7 +308,7 @@ public sealed class SdfTemporalHistory {
         var continues = Continues(epoch: epoch, previousPoses: previousPoses);
 
         if (epoch.Temporal && Sampling(epoch: epoch)) {
-            return (continues && (Frames >= SdfWorldPackage.ConvergedRenders) && (m_settled >= m_settling) && !Recurring(frame: frame));
+            return (continues && (Frames > Period) && (m_settled >= m_settling) && !Recurring(frame: frame));
         }
         if (JitterAt(epoch: epoch, frames: (continues ? Frames : 0U)) != m_standing.Jitter) {
             return false;
@@ -323,7 +335,7 @@ public sealed class SdfTemporalHistory {
         (previousPoses == m_renderedPoses)
     );
     private static bool Sampling(SdfTemporalEpoch epoch) => (epoch.Enabled && (epoch.Debug == 0));
-    private static Vector2 JitterAt(SdfTemporalEpoch epoch, uint frames) => (Sampling(epoch: epoch) ? Sample(index: frames) : Vector2.Zero);
+    private Vector2 JitterAt(SdfTemporalEpoch epoch, uint frames) => (Sampling(epoch: epoch) ? Sample(index: frames, period: Period) : Vector2.Zero);
 
     private readonly record struct Inputs(Vector2 Jitter, bool HasPreviousView, SdfReprojectionView PreviousView, long PreviousPoses);
 }

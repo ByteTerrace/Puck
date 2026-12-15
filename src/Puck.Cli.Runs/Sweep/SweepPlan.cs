@@ -184,7 +184,7 @@ public sealed record SweepPlan(IReadOnlyList<SweepTool> Tools, IReadOnlyList<Swe
                 // A burst armed at a tick reads the frames of the ticks after it, one a tick under the tour's lockstep,
                 // after at most one temporal period of presentations its discarded history takes to converge; a capture
                 // armed while it still reads is refused.
-                var free = (capture.At + capture.Presented + ((int)Puck.Shaders.SdfWorldPackage.TemporalPeriod));
+                var free = (capture.At + capture.Presented + ((int)Puck.Shaders.SdfWorldPackage.NativeTemporalPeriod));
 
                 var early = (stop.Captures ?? []).FirstOrDefault(predicate: other => ((other.At > capture.At) && (other.At <= free)));
 
@@ -333,7 +333,7 @@ public sealed record SweepStep(int At, string Run);
 /// <param name="Presented">Zero for a settled still; otherwise the frames a presented burst reads as the display
 /// showed them (<c>world.screenshot &lt;path&gt; presented &lt;frames&gt;</c>), jitter and temporal history included. The
 /// stop's next capture is armed more than this many ticks plus one
-/// <see cref="Puck.Shaders.SdfWorldPackage.TemporalPeriod"/> later, the ticks the burst may still read frames
+/// <see cref="Puck.Shaders.SdfWorldPackage.NativeTemporalPeriod"/> later, the ticks the burst may still read frames
 /// for.</param>
 public sealed record SweepCapture(int At, string? Exhibit = null, string? Name = null, double Tolerance = 0.5, int Presented = 0) {
     /// <summary>Gets the still's file name: its own, or the exhibit's.</summary>

@@ -139,6 +139,7 @@ public sealed partial class SdfWorldPasses {
         public double RenderedScale { get; set; }
         // Whether the resolved view asks for temporal reconstruction, which chooses its fragment as the ceiling does.
         public bool RequestsTemporal => Snapshot.Quality.Temporal;
+        private bool CompactHistory => RequestsTemporal && View?.Residency.Tables?.Grant.Selector.CompactTemporalHistory == true;
         // Whether the view's program holds a glass shape, so the view runs the glass passes and allocates their
         // storages (SdfWorldPackage.WithGlass); a view of any other program pays nothing for them.
         private bool RequestsGlass => (View?.Residency.Frame?.Program.HasGlass ?? false);
@@ -165,7 +166,7 @@ public sealed partial class SdfWorldPasses {
         public RenderGraphPackageFragment Fragment {
             get {
                 var fragment = (RequestsTemporal
-                    ? Reflected(fragment: SdfWorldPackage.TemporalFragment)
+                    ? Reflected(fragment: CompactHistory ? SdfWorldPackage.CompactTemporalFragment : SdfWorldPackage.TemporalFragment)
                     : (Snapshot.Reconstructs ? SdfWorldPackage.Fragment : SdfWorldPackage.NativeFragment));
 
                 fragment = Derived(derive: SdfWorldPackage.WithBins, fragment: fragment, requested: RequestsBins, table: BinnedFragments);
@@ -180,7 +181,7 @@ public sealed partial class SdfWorldPasses {
         // reflection cell and the field pass. Render ceilings are quantized fractions from zero through one (RenderGraphExtent.Quantize):
         // their binary exponents share the two high bits shifted out here, and their mantissas' low bits, which these bits
         // land in, are zero.
-        long IShaderPipelineRenderExtent.Revision => (BitConverter.DoubleToInt64Bits(value: Ceiling) << 2) | (RequestsField ? 64L : 0L) | ((long)ReflectionCell << 4) | (RequestsViewsRate ? 8L : 0L) | (RequestsBins ? 4L : 0L) |
+        long IShaderPipelineRenderExtent.Revision => (BitConverter.DoubleToInt64Bits(value: Ceiling) << 2) | (CompactHistory ? 128L : 0L) | (RequestsField ? 64L : 0L) | ((long)ReflectionCell << 4) | (RequestsViewsRate ? 8L : 0L) | (RequestsBins ? 4L : 0L) |
             (RequestsGlass ? 2L : 0L) | (RequestsTemporal ? 1L : 0L);
 
         private RenderGraphPackageFragment Reflected(RenderGraphPackageFragment fragment) {

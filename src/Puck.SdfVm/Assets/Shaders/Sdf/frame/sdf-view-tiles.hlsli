@@ -132,7 +132,7 @@ static const uint SdfViewsRateShift = (SdfViewsRateBlock / 2u);
 // four), and a larger block has less rim to its area: the rim's pixels wait for a shift, and the held tiles about a
 // block light a margin for it (sdfViewsRateSurvey).
 bool sdfViewsRateTurn(uint2 tile) {
-    uint period = (passGroup.historyFrames / SDF_TEMPORAL_PERIOD);
+    uint period = (passGroup.historyFrames / max(passGroup.temporal, SDF_TEMPORAL_PERIOD));
     uint turn = ((passGroup.historyFrames - period) % SdfViewsRateInterval);
     uint shift = ((period / SdfViewsRateInterval) % 4u);
     uint2 block = (((tile + (uint2((shift % 2u), (shift / 2u)) * SdfViewsRateShift)) / SdfViewsRateBlock) % 2u);

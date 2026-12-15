@@ -20,9 +20,10 @@
 //   SdfHistoryGathering otherwise. A settled pixel's weight is the cap, so its weight bits hold its detail instead
 //   (sdfHistoryDetailCode): the contrast of the samples about it, which bounds what the pixel loses when it shows its
 //   history without a sample of its own.
-// - Word 2 (SdfHistoryPhasesWord): the stationary window's phases, a nibble a jitter phase from the low bit: zero where
-//   the window holds no sample of the phase, else one plus the phase's coverage in SDF_HISTORY_COVERAGE_STEPS steps, so a
-//   zeroed surface holds an empty window.
+// - Word 2 (SdfHistoryPhasesWord): in a native phase window, a nibble a phase from the low bit, zero where
+//   the window holds no sample, else one plus the phase's coverage in SDF_HISTORY_COVERAGE_STEPS steps.
+//   A cycle longer than the window holds a running sum instead, with its count and next phase in this word.
+//   Both layouts start empty on a zeroed surface or a change of sample grid.
 static const uint SdfHistoryIdentityWord = 0u;
 static const uint SdfHistoryReceiverWord = 1u;
 static const uint SdfHistoryPhasesWord = 2u;
@@ -55,10 +56,12 @@ uint sdfHistoryGenerationOf(uint receiver) {
 uint sdfHistorySettleOf(uint receiver) {
     return (receiver >> SdfHistorySettleShift);
 }
+// The live cycle comes from the pass block. Only the stationary storage depends on the compiled variant.
+float sdfHistoryWeightCap() { return max(SDF_HISTORY_WEIGHT_CAP, float(passGroup.temporal)); }
 // The gathered weight: the cap for a settled pixel, whose weight bits hold its detail.
 float sdfHistoryWeightOf(uint receiver) {
-    return ((sdfHistorySettleOf(receiver) == SdfHistorySettled) ? SDF_HISTORY_WEIGHT_CAP
-        : (float((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask) * (SDF_HISTORY_WEIGHT_CAP / float(SdfHistoryWeightMask))));
+    return ((sdfHistorySettleOf(receiver) == SdfHistorySettled) ? sdfHistoryWeightCap()
+        : (float((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask) * (sdfHistoryWeightCap() / float(SdfHistoryWeightMask))));
 }
 // A settled pixel's detail, as its code, and the code of a contrast: the range of the samples about the pixel over
 // their sum, zero for none and one for a full step, rounded up so only no contrast at all codes as zero. A bound codes
@@ -83,7 +86,7 @@ float sdfHistoryTrailShareOf(uint receiver) {
 uint sdfHistoryPackReceiver(float distance, float weight, uint generation, uint settle, bool trail, uint detail) {
     uint held = puckHalfCode(distance, SdfHistoryDistanceBits);
     uint weighed = ((settle == SdfHistorySettled) ? min(detail, SdfHistoryWeightMask)
-        : (uint)round(saturate(weight / SDF_HISTORY_WEIGHT_CAP) * float(SdfHistoryWeightMask)));
+        : (uint)round(saturate(weight / sdfHistoryWeightCap()) * float(SdfHistoryWeightMask)));
 
     return (held | (weighed << SdfHistoryWeightShift) | ((generation & SdfHistoryGenMask) << SdfHistoryGenShift) |
         (trail ? SdfHistoryTrailBit : 0u) | ((settle & 3u) << SdfHistorySettleShift));
@@ -105,7 +108,8 @@ uint sdfHistoryCoverageCode(float coverage) {
 bool sdfHistoryPhasesComplete(uint phases) {
     uint present = ((phases | (phases >> 1u)) | ((phases >> 2u) | (phases >> 3u)));
 
-    return ((present & 0x11111111u) == 0x11111111u);
+    uint mask = 0x11111111u >> (4u * (8u - SDF_TEMPORAL_PERIOD));
+    return ((present & mask) == mask);
 }
 // The coverage codes of a phases word's present phases summed, in SDF_HISTORY_COVERAGE_STEPS steps a phase: its window's
 // coverage over SDF_TEMPORAL_PERIOD such steps, exact.
@@ -119,8 +123,8 @@ uint sdfHistoryCoverageSteps(uint phases) {
     }
     return steps;
 }
-#if SDF_TEMPORAL_PERIOD != 8
-#error A phases word holds a nibble for each of eight phases.
+#if SDF_TEMPORAL_PERIOD != 8 && SDF_TEMPORAL_PERIOD != 4
+#error The stationary window holds eight phases or a four-word cycle sum.
 #endif
 
 #endif

@@ -724,8 +724,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_HISTORY_COVERAGE_STEPS", value: SdfWorldPackage.HistoryCoverageSteps);
         declarations.Count(name: "SDF_HISTORY_WINDOW_WORDS", value: SdfWorldPackage.HistoryWindowWords);
         declarations.Count(name: "SDF_GLASS_WINDOW_SLOT_WORDS", value: SdfWorldPackage.GlassWindowSlotWords);
-        declarations.Count(name: "SDF_TEMPORAL_PERIOD", value: SdfWorldPackage.TemporalPeriod);
-        declarations.Tuning(name: "SDF_HISTORY_WEIGHT_CAP", value: SdfWorldPackage.TemporalPeriod);
+        declarations.Count(name: "SDF_TEMPORAL_PERIOD", value: SdfWorldPackage.NativeTemporalPeriod);
+        declarations.Tuning(name: "SDF_HISTORY_WEIGHT_CAP", value: SdfWorldPackage.NativeTemporalPeriod);
         declarations.Section(title: "The most reads of the reflection pyramid one mirror ray's march takes (SdfScreenReflections.Reads).");
         declarations.Count(name: "SDF_REFLECT_READS", value: SdfScreenReflections.Reads);
         declarations.Section(title: "The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.");
