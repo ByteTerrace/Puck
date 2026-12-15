@@ -1062,7 +1062,8 @@ internal static partial class SdfDualContouring {
         }
 
         var planarMeets = ((count >= 4) && planarSolved && (residual <= ((tolerance * tolerance) * count)));
-        var creases = (Faces(planes: local).A >= 0);
+        var (faceA, faceB) = Faces(planes: local);
+        var creases = faceA >= 0;
         // Taken, and so zeroed, only where a crease turns (Place's extraBuffer).
         var extraBuffer = (creases ? stackalloc double[(PlaneStride * 96)] : Span<double>.Empty);
         var extraLength = (creases ? GatherNeighbourCrossings(buffer: extraBuffer, grid: grid, stride: factor, x: block.X, y: block.Y, z: block.Z) : 0);
@@ -1113,7 +1114,6 @@ internal static partial class SdfDualContouring {
         }
 
         var past = Math.Max(val1: 0.0, val2: (Math.Max(val1: Math.Abs(value: (x - 0.5)), val2: Math.Max(val1: Math.Abs(value: (y - 0.5)), val2: Math.Abs(value: (z - 0.5)))) - 0.5));
-        var (faceA, faceB) = Faces(planes: local);
         (double X, double Y, double Z)? inside = null;
         var handOff = false;
         var beside = ((sbyte)0);
@@ -2384,7 +2384,8 @@ internal static partial class SdfDualContouring {
             // the crease and leave the two a sliver apart. A curved face's crossings that turn more (a tube a cell or two
             // across) do not all pass through one point, and none of this applies.
             var planarMeets = ((planeCount >= 4) && (grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var pfx, y: out var pfy, z: out var pfz) && Meets(x: pfx, y: pfy, z: pfz, planes: cellPlanes));
-            var hasCreaseTurn = ((grid.FeatureReach > 0.0) && (Faces(planes: cellPlanes).A >= 0));
+            var (faceA, faceB) = grid.FeatureReach > 0.0 ? Faces(cellPlanes) : (-1, -1);
+            var hasCreaseTurn = faceA >= 0;
             // Taken, and so zeroed, only for a cell with a crease to fit: zeroing its 4.6 KB costs more than placing a vertex
             // on a face.
             var extraBuffer = (hasCreaseTurn ? stackalloc double[(PlaneStride * 96)] : Span<double>.Empty);
@@ -2433,7 +2434,6 @@ internal static partial class SdfDualContouring {
                 }
             } else if ((grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var fx, y: out var fy, z: out var fz) &&
                 Meets(x: fx, y: fy, z: fz, planes: cellPlanes)) {
-                var (faceA, faceB) = Faces(planes: cellPlanes);
                 var past = (Math.Max(val1: Math.Abs(value: (fx - 0.5)), val2: Math.Max(val1: Math.Abs(value: (fy - 0.5)), val2: Math.Abs(value: (fz - 0.5)))) - 0.5);
 
                 feature = (faceA >= 0);
@@ -2815,20 +2815,47 @@ internal static partial class SdfDualContouring {
     }
     // The two of `planes` (nx, ny, nz, d each) that turn apart most, a crease's two faces, where any two turn by more
     // than the crease angle (CreaseCosine); (-1, -1) where none do.
-    private static (int A, int B) Faces(ReadOnlySpan<double> planes) {
-        var turn = CreaseCosine;
+    private static (int A, int B) Faces(ReadOnlySpan<double> planes) => ExtremePair(planes, 4, out _);
+
+    // Merged patches repeat hundreds of normals. For a fixed first normal, the minimum
+    // dot product over the box enclosing all normals is at its opposite corner. Products
+    // and sums use the same order as the pair test, so even a tie keeps the first pair.
+    private static (int A, int B) ExtremePair(ReadOnlySpan<double> rows, int stride, out double turn) {
+        turn = CreaseCosine;
         var faces = (A: -1, B: -1);
-
-        for (var first = 0; ((4 * first) < planes.Length); first++) {
-            for (var second = (first + 1); ((4 * second) < planes.Length); second++) {
-                var cosine = (((planes[(4 * first)] * planes[(4 * second)]) + (planes[((4 * first) + 1)] * planes[((4 * second) + 1)])) + (planes[((4 * first) + 2)] * planes[((4 * second) + 2)]));
-
-                if (cosine < turn) {
-                    (turn, faces) = (cosine, (first, second));
-                }
+        var bounded = rows.Length > 12 * stride;
+        double minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0;
+        if (bounded) {
+            minX = maxX = rows[0];
+            minY = maxY = rows[1];
+            minZ = maxZ = rows[2];
+            for (var i = stride; i < rows.Length; i += stride) {
+                var (x, y, z) = (rows[i], rows[i + 1], rows[i + 2]);
+                minX = Math.Min(minX, x);
+                maxX = Math.Max(maxX, x);
+                minY = Math.Min(minY, y);
+                maxY = Math.Max(maxY, y);
+                minZ = Math.Min(minZ, z);
+                maxZ = Math.Max(maxZ, z);
             }
         }
 
+        for (var a = 0; a + stride < rows.Length; a += stride) {
+            var (x, y, z) = (rows[a], rows[a + 1], rows[a + 2]);
+            if (bounded) {
+                var least = x * (x < 0 ? maxX : minX) + y * (y < 0 ? maxY : minY) + z * (z < 0 ? maxZ : minZ);
+                if (least >= turn) { continue; }
+                // The preceding identical row considered this entire suffix already.
+                if (a > 0 && x == rows[a - stride] && y == rows[a - stride + 1] && z == rows[a - stride + 2]) { continue; }
+            }
+            for (var b = a + stride; b < rows.Length; b += stride) {
+                var cosine = x * rows[b] + y * rows[b + 1] + z * rows[b + 2];
+                if (cosine < turn) {
+                    turn = cosine;
+                    faces = (a / stride, b / stride);
+                }
+            }
+        }
         return faces;
     }
     // Whether every plane faces within the crease angle of plane `faceA` or plane `faceB`, and the crossings' mean
@@ -2953,21 +2980,7 @@ internal static partial class SdfDualContouring {
             return false;
         }
 
-        var turn = CreaseCosine;
-        var (seedA, seedB) = (-1, -1);
-
-        for (var first = 0; (first < count); first++) {
-            var aAt = (PlaneStride * first);
-
-            for (var second = (first + 1); (second < count); second++) {
-                var bAt = (PlaneStride * second);
-                var cosine = (((crossings[aAt] * crossings[bAt]) + (crossings[(aAt + 1)] * crossings[(bAt + 1)])) + (crossings[(aAt + 2)] * crossings[(bAt + 2)]));
-
-                if (cosine < turn) {
-                    (turn, seedA, seedB) = (cosine, first, second);
-                }
-            }
-        }
+        var (seedA, seedB) = ExtremePair(crossings, PlaneStride, out var turn);
         if (seedA < 0) {
             return false;
         }
