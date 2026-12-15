@@ -24,12 +24,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake.comp.hlsl`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-stage.hlsli`, `KernelStatisticsCommand`, `MeshCommand`.
 - **After:** none.
 
-### 9. Queen's crown polar-fold triangle quality
-- **Delivers:** The standard chess queen's polar-folded crown matches or improves on the unfolded eight-sphere crown's folded-triangle count in CPU mesh baking.
-- **Done when:** `puck mesh audit --cpu` on the queen prototype in `worlds/standard/games/chess/pieces.puck` reports <= 8 folded triangles (down from 33).
-- **Touches:** `SdfFieldFormulas`, `SdfDualContouring`, `worlds/standard/games/chess/pieces.puck`.
-- **After:** none.
-
 ## Stream 3: Bake throughput
 
 ### 11. Coarse-level skipping in the sparse final lattice

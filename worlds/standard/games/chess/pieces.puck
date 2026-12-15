@@ -23,10 +23,11 @@ template chessPieceFoot() {
     scale [0.032, 0.004, 0.032]
     chamfer: 0.002
   }
+  // Seat the step a millimetre into the rim so there is no internal zero-distance disc.
   shape Cylinder "step" {
     material: 0
-    position [0, 0.0125, 0]
-    scale [0.027, 0.0045, 0.027]
+    position [0, 0.012, 0]
+    scale [0.027, 0.005, 0.027]
     chamfer: 0.002
   }
 }
@@ -148,23 +149,30 @@ template chessPieceShapes(kind) {
       }
     }
   } else if kind == "queen" {
+    // Continue the taper into the step, keeping the 20 mm radius where it emerges.
     shape Cone "body" {
       material: 0
-      position [0, 0.045, 0]
-      scale [0.02, 0.028, 0.02]
+      position [0, 0.0445, 0]
+      scale [0.02035, 0.0285, 0.02035]
     }
     chessPieceCollar(name: "collar", y: 0.066, r: 0.016)
-    shape Cone "crown" {
+    // A turned shoulder seats the crown in the collar and rounds the rim under the eight beads.
+    shape Prism "crown" {
+      lift: "Revolve"
       material: 0
       position [0, 0.077, 0]
       rotation: rotate([1, 0, 0], 180)
-      scale [0.018, 0.009, 0.018]
+      scale [0.018, 0.009, 0]
+      taper: 0.125
+      rounding: 0.001
     }
     shape Sphere "crown-point" {
       material: 1
       position: polarPoint(0.0165, 0, 0.086)
       scale [0.003, 0.003, 0.003]
       domain [polar(count: 8)]
+      blend: "SmoothUnion"
+      smooth: 0.0015
     }
     shape Sphere "orb" {
       material: 1
