@@ -1452,8 +1452,12 @@ ranges reported by the runtime. This is a sample as the diagnostic reads
 the events. A missing range report or page query gives `unavailable`.
 One `tenant` line
 follows per type and first holder, largest first, for every tenant of at least `--min-mib` MiB
-(default 4), with its bytes and its largest object's; the holder is the type of
-the first referrer found, or the kind of root that keeps it. `--depth` (default
+(default 4). The threshold applies to the group's combined bytes. The report
+also gives its largest object's size. The holder is the type of
+the first referrer found, the key keeping a conditional weak table value alive,
+or the kind of root that keeps it. Interior roots count against the object
+containing the address. A dump with lost events or missing edges fails the
+walk because its holder assignments would be unreliable. `--depth` (default
 1) names that referrer's own first referrers too, as a chain `A <- B <- C`, so
 an array a list or a record holds is traced to the type that keeps it. Reading the stream takes seconds on a heap of a few
 gigabytes, and the pause shows as one long frame in the target's `host.frames`,

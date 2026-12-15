@@ -177,7 +177,7 @@ public static class HostCommand {
         var pidOption = CliOptions.Count(description: "The .NET process to walk, such as a World's process id from puck_world_start.", minimum: 1, name: "--pid");
 
         pidOption.Required = true;
-        var minimumOption = CliOptions.Count(defaultValue: 4, description: "The smallest large-object-heap tenant to name, in MiB; smaller large objects count only in the totals.", minimum: 0, name: "--min-mib");
+        var minimumOption = CliOptions.Count(defaultValue: 4, description: "Minimum combined MiB per object type and holder chain. Smaller groups count only in totals.", minimum: 0, name: "--min-mib");
         var depthOption = CliOptions.Count(defaultValue: 1, description: "How many first referrers to name above each tenant: 1 names its holder, 2 the holder's holder too, and so on.", minimum: 1, name: "--depth");
         var pathOption = new Option<string?>(name: "--path") { Description = "The full name of a type (such as Puck.World.Server.WorldServer) whose every live object is traced back to the root that keeps it." };
         var command = new Command(
@@ -192,7 +192,7 @@ public static class HostCommand {
             pause and nothing else, and no engine process carries the trace-parsing package. The report gives the
             large object totals (objects of at least 85,000 bytes), the LOH size after that collection when
             reported by the runtime, committed pages of those ranges on Windows, and each tenant of at least --min-mib MiB by
-            type and first holder (the type of an object referring to it, or the kind of root that keeps it), with
+            type and first holder (a referring object, a dependent handle's key or a root), with
             the largest object's bytes, then the small objects' total beside every live byte and each group of
             small objects of at least --min-mib MiB summed by type and chain of first referrers (to --depth, at most
             three), so the bytes the large tenants miss are named too. --depth names that holder's own first referrers too, as a chain

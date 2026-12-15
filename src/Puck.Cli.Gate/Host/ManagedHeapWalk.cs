@@ -12,7 +12,7 @@ namespace Puck.Cli.Host;
 /// heap-collect and heap-dump keywords, which make the runtime run one blocking full collection with every managed
 /// thread suspended and, during it, write each live object (its address, size, type and the objects it refers to) and
 /// each root to the event stream. The walk reads the stream back and names the large object heap's tenants: each object
-/// of at least the large object threshold (85,000 bytes) counts in the totals, and each of at least a stated size is
+/// of at least the large object threshold (85,000 bytes) counts in the totals, and each group of at least a stated size is
 /// named by its type and the first holder found (the type of an object referring to it, or the kind of root that keeps
 /// it), grouped by both. The collection compacts nothing it would not otherwise, and its pause is the walk's suspension;
 /// reading the stream takes seconds on a heap of a few gigabytes. The walk runs in the reading process, so the target
@@ -33,7 +33,7 @@ public static class ManagedHeapWalk {
     /// <summary>Walks a process's heap.</summary>
     /// <param name="processId">The target process, which must expose its diagnostics port (the default of every .NET
     /// process) to this user.</param>
-    /// <param name="minimumBytes">The smallest object whose tenant is named; smaller large objects count only in the
+    /// <param name="minimumBytes">The smallest tenant group to name. Smaller groups count only in the
     /// totals.</param>
     /// <param name="depth">How many first referrers to name above each tenant's objects, at least one: the holder, the
     /// holder's holder, and so on.</param>
@@ -133,82 +133,46 @@ public static class ManagedHeapWalk {
 
         if (!done) { throw new InvalidOperationException(message: "The runtime wrote no heap dump: the session ended before its collection finished."); }
 
-        long objects = 0, bytes = 0;
-        var large = new Dictionary<ulong, (string Type, ulong Size)>();
-
-        foreach (var node in nodes) {
-            if (((long)node.Size) < LargeObjectBytes) { continue; }
-            objects++;
-            bytes += ((long)node.Size);
-            if (((long)node.Size) >= minimumBytes) { large[node.Address] = ((types.TryGetValue(key: node.Type, value: out var name) ? name : "?"), node.Size); }
+        // The two bulk streams are positional. A missing buffer would shift every subsequent referrer.
+        if (source.EventsLost != 0 || (nodes.Count > 0 && nodes[^1].FirstEdge + nodes[^1].Edges != edges.Count)) {
+            throw new InvalidOperationException("The runtime heap dump lost events or edges. The holder graph is incomplete.");
         }
 
-        // Each named object's chain of first referrers, one level per pass over the edges: the object holding it, the
-        // object holding that, and so on to the depth asked, ending early at a root or an object nothing refers to.
-        var chains = large.Keys.ToDictionary(keySelector: static address => address, elementSelector: static _ => new List<string>());
-        var reached = large.Keys.ToDictionary(keySelector: static address => address, elementSelector: static address => address);
-
-        for (var level = 0; ((level < depth) && (reached.Count != 0)); level++) {
-            var wanted = new Dictionary<ulong, List<ulong>>();
-
-            foreach (var (named, address) in reached) {
-                if (!wanted.TryGetValue(key: address, value: out var list)) { wanted[address] = list = []; }
-                list.Add(item: named);
-            }
-
-            var referrers = new Dictionary<ulong, (ulong Address, string Type)>();
-
-            foreach (var node in nodes) {
-                for (var edge = node.FirstEdge; (edge < Math.Min(val1: (node.FirstEdge + node.Edges), val2: edges.Count)); edge++) {
-                    var target = edges[edge];
-
-                    if (wanted.ContainsKey(key: target) && !referrers.ContainsKey(key: target)) {
-                        referrers[target] = (node.Address, (types.TryGetValue(key: node.Type, value: out var name) ? name : "?"));
-                    }
-                }
-            }
-
-            var next = new Dictionary<ulong, ulong>();
-
-            foreach (var (address, named) in wanted) {
-                var found = referrers.TryGetValue(key: address, value: out var referrer);
-                var text = (found ? referrer.Type : (roots.TryGetValue(key: address, value: out var root) ? root : "unreached"));
-
-                foreach (var key in named) {
-                    chains[key].Add(item: text);
-                    if (found) { next[key] = referrer.Address; }
-                }
-            }
-            reached = next;
-        }
-
-        var tenants = large
-            .GroupBy(keySelector: entry => (entry.Value.Type, Holder: string.Join(separator: " <- ", values: chains[entry.Key])))
-            .Select(selector: static group => new HeapTenant(Bytes: group.Sum(selector: static entry => ((long)entry.Value.Size)), Holder: group.Key.Holder, Objects: group.Count(), Type: group.Key.Type) { Largest = group.Max(selector: static entry => ((long)entry.Value.Size)) })
-            .OrderByDescending(keySelector: static tenant => tenant.Bytes)
-            .ThenBy(keySelector: static tenant => tenant.Type, comparer: StringComparer.Ordinal)
-            .ThenBy(keySelector: static tenant => tenant.Holder, comparer: StringComparer.Ordinal)
-            .ToArray();
-
-        // The small objects, which the large tenants miss: every object under the large object threshold, summed by its
-        // type and its chain of first referrers to --depth (at most SmallDepth), each link a referrer's type or the root
-        // or unreached end, from one pass over the edges. A census of millions of small objects names its tenants this
-        // way where a chain of names per object would not fit.
         var index = new Dictionary<ulong, int>(capacity: nodes.Count);
+        for (var at = 0; at < nodes.Count; at++) { index.TryAdd(nodes[at].Address, at); }
 
-        for (var at = 0; (at < nodes.Count); at++) { _ = index.TryAdd(key: nodes[at].Address, value: at); }
-
-        var firstReferrer = new int[nodes.Count];
-
-        Array.Fill(array: firstReferrer, value: -1);
-        for (var at = 0; (at < nodes.Count); at++) {
-            var node = nodes[at];
-
-            for (var edge = node.FirstEdge; (edge < Math.Min(val1: (node.FirstEdge + node.Edges), val2: edges.Count)); edge++) {
-                if (index.TryGetValue(key: edges[edge], value: out var target) && (firstReferrer[target] < 0) && (target != at)) { firstReferrer[target] = at; }
+        // A stack byref or a pin may name an interior address. Resolve only unmatched roots, in one pass
+        // over the heap, using object extents so a gap can never be attributed to the previous object.
+        var interiors = roots.Keys.Where(address => !index.ContainsKey(address)).Order().ToArray();
+        if (interiors.Length != 0) {
+            foreach (var node in nodes) {
+                var start = Array.BinarySearch(interiors, node.Address);
+                if (start < 0) { start = ~start; }
+                if (start < interiors.Length && interiors[start] - node.Address < node.Size) {
+                    roots.TryAdd(node.Address, roots[interiors[start]]);
+                }
             }
         }
 
+        // Use the same incoming edges for both heaps. A dependent handle is recorded outside the regular
+        // edge stream. The live key keeps its value, just as in the path walk below.
+        var firstReferrer = new int[nodes.Count];
+        Array.Fill(firstReferrer, -1);
+        for (var at = 0; at < nodes.Count; at++) {
+            var node = nodes[at];
+            for (var edge = node.FirstEdge; edge < node.FirstEdge + node.Edges; edge++) {
+                if (index.TryGetValue(edges[edge], out var target) && firstReferrer[target] < 0 && target != at) { firstReferrer[target] = at; }
+            }
+        }
+        foreach (var (key, value) in dependents) {
+            if (index.TryGetValue(value, out var target) && firstReferrer[target] < 0 && index.TryGetValue(key, out var holder) && holder != target) {
+                firstReferrer[target] = holder;
+            }
+        }
+
+        long objects = 0, bytes = 0;
+        var large = new Dictionary<(string Type, string Holder), (int Objects, long Bytes, long Largest)>();
+        var holders = new List<string>();
         long liveBytes = 0, smallBytes = 0;
         var links = Math.Min(val1: depth, val2: SmallDepth);
         var small = new Dictionary<(ulong Type, ulong First, ulong Second, ulong Third), (int Objects, long Bytes)>();
@@ -218,7 +182,26 @@ public static class ManagedHeapWalk {
             var node = nodes[at];
 
             liveBytes += ((long)node.Size);
-            if (((long)node.Size) >= LargeObjectBytes) { continue; }
+            if (((long)node.Size) >= LargeObjectBytes) {
+                objects++;
+                var size = (long)node.Size;
+                bytes += size;
+                holders.Clear();
+                var current = at;
+                for (var level = 0; level < depth; level++) {
+                    var parent = firstReferrer[current];
+                    if (parent < 0) {
+                        holders.Add(roots.GetValueOrDefault(nodes[current].Address, "unreached"));
+                        break;
+                    }
+                    holders.Add(TypeName(nodes[parent].Type));
+                    current = parent;
+                }
+                var tenant = (TypeName(node.Type), string.Join(" <- ", holders));
+                var previous = large.GetValueOrDefault(tenant);
+                large[tenant] = (previous.Objects + 1, previous.Bytes + size, Math.Max(previous.Largest, size));
+                continue;
+            }
             smallBytes += ((long)node.Size);
             chain.Clear();
 
@@ -240,10 +223,18 @@ public static class ManagedHeapWalk {
             small[key] = (small.TryGetValue(key: key, value: out var sum) ? ((sum.Objects + 1), (sum.Bytes + ((long)node.Size))) : (1, ((long)node.Size)));
         }
 
-        string TypeName(ulong type) => (types.TryGetValue(key: type, value: out var name) ? name : "?");
+        string TypeName(ulong type) => types.TryGetValue(type, out var name) && !string.IsNullOrWhiteSpace(name) ? name : $"type-0x{type:x}";
         string LinkName(ulong link) => link switch { RootLink => "root", UnreachedLink => "unreached", _ => TypeName(type: link) };
         string ChainName((ulong Type, ulong First, ulong Second, ulong Third) key) =>
             string.Join(separator: " <- ", values: new[] { key.First, key.Second, key.Third }.TakeWhile(predicate: static link => (link != 0UL)).Select(selector: LinkName));
+
+        var tenants = large
+            .Where(entry => entry.Value.Bytes >= minimumBytes)
+            .Select(entry => new HeapTenant(entry.Key.Type, entry.Key.Holder, entry.Value.Objects, entry.Value.Bytes) { Largest = entry.Value.Largest })
+            .OrderByDescending(static tenant => tenant.Bytes)
+            .ThenBy(static tenant => tenant.Type, StringComparer.Ordinal)
+            .ThenBy(static tenant => tenant.Holder, StringComparer.Ordinal)
+            .ToArray();
 
         var smallTenants = small
             .Where(predicate: entry => (entry.Value.Bytes >= minimumBytes))
