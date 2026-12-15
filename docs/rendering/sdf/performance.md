@@ -205,11 +205,11 @@ Small GPU wins and regressions disappear into variance unless every confounding 
 
 ### Device and campaign bars
 
-Engine qualification evaluates frame time, physical memory, and crossings under one measurement contract (`worlds/standard/quality.puck` defines each target's limits):
+Engine qualification evaluates frame time, cold bakes, physical memory, and crossings under one measurement contract (`worlds/standard/quality.puck` defines each target's limits):
 
 - **One recipe:** Same build state, quiet machine (`puck lease quiet`), display on and composing, identical camera path, with frame, bake, and memory readings taken in one window.
 - **Frame bar:** Worst presented frame stays under the device's `frameBar` at `world.quality high` (or the device's authored table); averages and percentiles explain trends and never qualify a device.
-- **Cold bakes are an authoring cost, not a device bar:** players load packaged meshes. A change reports a cold bake it makes slower on either backend (`puck bench startup --bake`), and no work is scheduled against an absolute bake time.
+- **Cold-bake ceiling:** a world's whole cold bake from an empty store stays within 10 minutes on the RTX 4070 and 30 minutes on the RTX 2060, on either backend (`puck bench startup --bake`). It is a tripwire, not a target: a change that crosses it is fixed at its cause or reverted, and a bake under it is fast enough to leave alone. Players load packaged meshes and never cold-bake.
 - **Memory bar:** Disjoint physical bytes from `MemoryAccount` stay within device limits—RTX 4070: 8 GiB host and 8 GiB device; RTX 2060: 6 GiB host and 4.5 GiB device (read warm on the player channel's prewarmed build under `worlds/standard/quality.puck`'s `rtx2060` 1080p high table with 1024-texel cascades, `skyFieldScale: 0.5`, medium GI, and dynamic resolution; never cold-baked); Steam Deck: 10 GiB combined; Steam Machine: 8 GiB host and 6 GiB device. Water scenes additionally budget <= 8 glass draws, <= 2x output image glass texels, and <= 150,000 water mesh vertices per view.
 - **Miss and seam rules:** A missing or evicted group shows its coarsest floor and then sky-colored distance haze, never a hole; level switches cut and late groups fade in; normal-play crossings show zero visual, audio, or control seams.
 
