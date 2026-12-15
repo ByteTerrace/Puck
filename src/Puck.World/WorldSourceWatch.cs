@@ -23,6 +23,9 @@ public sealed class WorldSourceWatch {
     private readonly CompileInputWatch m_watch;
     // Each watched source's normalized path and the facts its compile last read, keyed by question.
     private readonly Dictionary<string, Dictionary<CompileInput, CompileInput?>> m_sources = new(comparer: PuckPaths.Comparer);
+    // Explicit reads cover the same saves as the automatic watch. Wait for the compiler's facts
+    // before deciding if a save still needs a request. A watched request keeps its own burst clock.
+    private readonly HashSet<Reads> m_manualReads = new(ReferenceEqualityComparer.Instance);
 
     private Action? m_reload;
     // The list of sources the watch last followed, by identity, and its first (the boot world's) source.
@@ -147,6 +150,7 @@ public sealed class WorldSourceWatch {
         m_held = false;
         m_heldNarrated = false;
         m_sources.Clear();
+        m_manualReads.Clear();
         m_watch.Clear();
     }
     /// <summary>Opens the log an ordinary reload records its dependencies into, including a failed compile's missing
@@ -157,16 +161,32 @@ public sealed class WorldSourceWatch {
     public Reads? RecordReads(string path) {
         var normalized = PuckPaths.Normalize(path: path);
 
-        return ((Enabled && m_sources.ContainsKey(key: normalized)) ? new Reads(Path: normalized, Log: new CompileInputLog()) : null);
+        if (!Enabled || !m_sources.ContainsKey(normalized)) { return null; }
+        var reads = new Reads(normalized, new CompileInputLog());
+        if (!m_pending) { m_manualReads.Add(reads); }
+        return reads;
     }
     /// <summary>Watches the dependencies a reload recorded, when the watch still follows the source it read. Call on
     /// the host pump.</summary>
     /// <param name="reads">The reads <see cref="RecordReads"/> opened.</param>
     public void AdoptReads(Reads reads) {
         ArgumentNullException.ThrowIfNull(reads);
+        var manual = m_manualReads.Remove(reads);
         if (!Enabled || !m_sources.ContainsKey(key: reads.Path)) { return; }
         Record(path: reads.Path, reads: reads.Log);
-        Refresh();
+        if (!manual) {
+            Refresh();
+            return;
+        }
+
+        // Drop the debounce request from before this manual reading. Recheck every observed fact
+        // against what was actually compiled, including a save made while the reader was working.
+        // A sibling may still hold the previous version of a shared import, so its facts go first.
+        m_watch.Clear();
+        m_held = false;
+        m_savesQueued = m_watch.ChangedReadCount;
+        m_watch.Watch(m_sources.Where(pair => !PuckPaths.Comparer.Equals(pair.Key, reads.Path))
+            .Select(static pair => pair.Value).Append(m_sources[reads.Path]));
     }
 
     /// <summary>The dependencies one reload of a watched source recorded.</summary>
@@ -184,6 +204,7 @@ public sealed class WorldSourceWatch {
 
         // A save may have landed since world.load read the accepted candidate.
         if (!ReferenceEquals(objA: sources, objB: m_followed) && Follow(bootReads: null, sources: sources)) { m_watch.Retry(now: timestamp); }
+        if (m_manualReads.Count != 0) { return; }
         if (m_pending) {
             // A save while a reload is in flight never queues a second one: the watch keeps adopting what it reads, so
             // the burst's last change restarts the quiet window, and the one reload it owes waits for the verdict.

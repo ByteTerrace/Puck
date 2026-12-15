@@ -888,7 +888,7 @@ stderr, so `host.log category world.iteration` reads every loop a World has
 run, and `world.wait iteration <seconds>` holds a script until the latest loop
 settles. A host with no renderer reaches no frame and says so.
 
-Piped `world.reload` commands also report success when every source still matches its authority's revision. A changed source gets its verdict from the authority. The next line waits for every addressed world.
+Each piped `world.reload` waits for every addressed world. A changed source gets its verdict from the authority. An explicit reload whose sources all match their installed revisions reports that they are unchanged. While `world.watch` is on, a manual reload consumes the saves it reads. A later save during that read or an import still stale in a sibling world remains eligible for automatic reload.
 
 After boot, the player shares compiled documents and composed images within one load or reload. When that input pass ends, the next load can reopen verified cache entries. Source builds retain the images for incremental editing. Compact serialization can write to a byte sink, and the creation reader completes missing shape fields directly from the input cursor.
 

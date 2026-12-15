@@ -19,6 +19,63 @@ public sealed class WorldWatchLawTests {
 
     private const string Module = "let initial = 7\nmodule counter() { state { world { slot score = initial } } }";
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AManualReloadConsumesItsOwnSaveButKeepsALaterOne(bool polledBeforeRead) {
+        using var files = new TemporaryDirectory();
+        var root = files.WriteText("root.puck", "state { world { slot score = 1 } }");
+        var count = 0;
+        var watch = new WorldSourceWatch(() => [root]);
+        watch.Start(() => count++);
+        File.WriteAllText(root, "state { world { slot score = 2 } }");
+        if (polledBeforeRead) { Poll(watch, At(1000)); }
+        var first = Read();
+        Poll(watch, At(1200));
+        // A slow read must not lose the race to the automatic quiet window.
+        Poll(watch, At(1400));
+        Assert.Equal(0, count);
+        watch.AdoptReads(first);
+        Poll(watch, At(1500));
+        Poll(watch, At(1700));
+        Assert.Equal(0, count);
+
+        var second = Read();
+        File.WriteAllText(root, "state { world { slot score = 3 } }");
+        watch.AdoptReads(second);
+        Poll(watch, At(1800));
+        Poll(watch, At(1950));
+        Assert.Equal(1, count);
+
+        WorldSourceWatch.Reads Read() {
+            var reads = watch.RecordReads(root)!;
+            using (Puck.Assets.CompileInputs.Record(reads.Log)) {
+                Assert.True(WorldCompileSession.Shared.TryCompile(root, out _, out _));
+            }
+            return reads;
+        }
+    }
+
+    [Fact]
+    public void ReadingOneSourceDoesNotAcknowledgeAnImportForAnotherSource() {
+        using var files = new TemporaryDirectory();
+        var module = files.WriteText("counter.puck", Module);
+        var root = files.WriteText("root.puck", "import \"counter\"\nuse counter as root()");
+        var other = files.WriteText("other.puck", "import \"counter\"\nuse counter as other()");
+        var count = 0;
+        var watch = new WorldSourceWatch(() => [root, other]);
+        watch.Start(() => count++);
+        File.WriteAllText(module, Module.Replace("7", "8", StringComparison.Ordinal));
+        var reads = watch.RecordReads(root)!;
+        using (Puck.Assets.CompileInputs.Record(reads.Log)) {
+            Assert.True(WorldCompileSession.Shared.TryCompile(root, out _, out _));
+        }
+        watch.AdoptReads(reads);
+        Poll(watch, At(1000));
+        Poll(watch, At(1150));
+        Assert.Equal(1, count);
+    }
+
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
