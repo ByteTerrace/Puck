@@ -337,16 +337,17 @@ public readonly record struct SdfMeshBox(Vector3 Center, Vector3 HalfX, Vector3 
             halfZ: HalfZ,
             margin: margin
         );
-    /// <summary>Returns whether a shadow cascade's depth may hold any of the box: its light camera's square extent across
+    /// <summary>Returns whether a shadow cascade's depth may hold any of the box: its light camera's extent across
     /// the light and its depth interval along it, outside which the cascade's orthographic projection clips every
     /// triangle.</summary>
     /// <param name="cascade">The cascade's light camera.</param>
+    /// <param name="halfWidth">Half the width of the area drawn in the light's plane, in metres.</param>
     /// <returns><see langword="false"/> when no point of the box lies in the cascade's box.</returns>
-    public bool MayCast(in SdfMeshShadowCamera cascade) {
+    public bool MayCast(in SdfMeshShadowCamera cascade, float halfWidth) {
         var toward = (Center - cascade.Position);
 
         return (
-            Within(axis: cascade.Right, low: -cascade.HalfHeight, high: cascade.HalfHeight, toward: toward) &&
+            Within(axis: cascade.Right, low: -halfWidth, high: halfWidth, toward: toward) &&
             Within(axis: cascade.Up, low: -cascade.HalfHeight, high: cascade.HalfHeight, toward: toward) &&
             Within(axis: cascade.Forward, low: cascade.Near, high: cascade.Far, toward: toward)
         );

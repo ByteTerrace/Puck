@@ -96,6 +96,15 @@ public sealed class SdfMeshCullLawTests {
             Up: -Vector3.UnitZ
         );
         var cascade = SdfMeshCull.OfLightBox(cascade: in light);
+        var strip = SdfMeshCull.OfLightBox(cascade: in light, halfWidth: 3f);
+
+        // A narrow update still covers the full height. Keep a box crossing its side,
+        // but reject a caster only the full layer could see.
+        Assert.True(condition: Keeps(cull: in strip, draw: At(position: new Vector3(x: 3f, y: 0f, z: 17f))));
+        var neighbour = At(position: new Vector3(x: 9f, y: 0f, z: 0f));
+
+        Assert.False(condition: Keeps(cull: in strip, draw: in neighbour));
+        Assert.True(condition: Keeps(cull: in cascade, draw: in neighbour));
 
         Assert.True(condition: Keeps(cull: in cascade, draw: At(position: Vector3.Zero)));
         // High above the receivers, inside the box.

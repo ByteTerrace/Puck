@@ -71,6 +71,22 @@ public sealed partial class SdfWorldTables {
     /// an upload of a frame that moves nothing draws no shadow; <see langword="true"/> before the shadows exist.</summary>
     public bool ShadowsStand => (m_shadows?.Stands ?? true);
 
+    // A change between own and neutral-only casters affects just the own-only rows. The
+    // ordinary motion journal already covers any row that moved, appeared or went away.
+    internal void RefreshOwnCasters(SdfWorldShadows shadows) {
+        for (var row = 0; (row < m_stagedCount); row++) {
+            if (!SdfMeshRegion.CastsForOwnOnly(record: RecordWordsOf(row: row)) ||
+                !RowSelection(row: row, box: out var box, glass: out var glass)) {
+                continue;
+            }
+            if (box is not { } bound) {
+                shadows.MovedEverywhere();
+                return;
+            }
+            shadows.RedrawCaster(bound: in bound, glass: glass);
+        }
+    }
+
     // Starts a frame of the residency: the shadows decide the next upload's work afresh.
     internal void BeginShadowFrame() => m_shadows?.BeginFrame();
     // An image, framebuffer or buffer the shadows replaced, retired behind every submission that may read it.

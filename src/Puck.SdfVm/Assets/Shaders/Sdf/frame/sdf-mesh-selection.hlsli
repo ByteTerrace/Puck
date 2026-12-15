@@ -32,11 +32,11 @@ bool sdfSelectionKeeps(float3 center, float3 x, float3 y, float3 z) {
         float4 origin = asfloat(sdfMeshOcclusionCandidates[10]);
         float4 lightRight = asfloat(sdfMeshOcclusionCandidates[11]);
         float4 lightUp = asfloat(sdfMeshOcclusionCandidates[12]);
-        float3 lightForward = asfloat(sdfMeshOcclusionCandidates[13]).xyz;
+        float4 lightForward = asfloat(sdfMeshOcclusionCandidates[13]);
         float3 offset = center - origin.xyz;
-        return (sdfSelectionWithin(lightRight.xyz, -origin.w, origin.w, offset, x, y, z) &&
+        return (sdfSelectionWithin(lightRight.xyz, -lightForward.w, lightForward.w, offset, x, y, z) &&
             sdfSelectionWithin(lightUp.xyz, -origin.w, origin.w, offset, x, y, z) &&
-            sdfSelectionWithin(lightForward, lightRight.w, lightUp.w, offset, x, y, z));
+            sdfSelectionWithin(lightForward.xyz, lightRight.w, lightUp.w, offset, x, y, z));
     }
     // Kind 1 keeps what may lie in a view's frustum before its far distance (SdfMeshCull.Of).
     float4 eye = asfloat(sdfMeshOcclusionCandidates[5]);

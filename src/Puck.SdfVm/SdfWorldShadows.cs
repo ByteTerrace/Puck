@@ -158,7 +158,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     private bool m_frozen;
     // The audience the casters are selected for (SdfMeshAudience): the residency's own while every view of the decided
     // frame is its own viewers', and the neutral draws alone while any view draws for another audience, since every view
-    // reads the one set of layers. Decided with the frame (Decide); a change owes every entry that follows motion whole.
+    // reads the one set of layers. A switch changes only the own-only casters (RefreshOwnCasters).
     private byte m_casterAudience;
     private long m_castersChanged;
     private ulong m_uploads;
@@ -417,10 +417,13 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// inside a box that stands, which every entry that follows motion owes, and a redraw under way owes in its own camera.
     /// The distant map draws only static casters, which never bend, so it owes nothing.</summary>
     /// <param name="bound">The world box that holds every bent caster.</param>
-    internal void BentFlowed(in SdfMeshBox bound) {
+    internal void BentFlowed(in SdfMeshBox bound) => RedrawCaster(bound: in bound, glass: false);
+
+    // Refresh a bounded caster whose eligibility or surface changed but whose geometry stayed in the same box.
+    internal void RedrawCaster(in SdfMeshBox bound, bool glass) {
         m_movedChanges++;
         foreach (var anchor in m_anchors) {
-            foreach (var entry in anchor.Entries) { entry.OweCaster(before: null, after: bound); }
+            foreach (var entry in anchor.Entries) { entry.OweCaster(before: null, after: bound, glass: glass); }
         }
     }
     /// <summary>Notes a change to the static scene's casters no box bounds: the distant map owes its whole layer.</summary>
@@ -452,7 +455,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         if (casters != m_casterAudience) {
             m_casterAudience = casters;
             m_castersChanged++;
-            MovedEverywhere();
+            m_tables.RefreshOwnCasters(shadows: this);
         }
         // Keep storage across arrivals and withdrawals. Returning ordinals have no previous anchor, and must
         // never compare equal to a reader of a previous occupant just because a fresh array starts at zero.
@@ -1666,11 +1669,15 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
         // Owes the places a caster was and is, whatever its box did: a static caster's change (SdfMeshDraw.SameCaster) or a
         // bent caster's flow can change its surface inside a box that stands. A side that held or holds no caster is null.
-        public void OweCaster(in SdfMeshBox? before, in SdfMeshBox? after) {
+        public void OweCaster(in SdfMeshBox? before, in SdfMeshBox? after, bool glass = false) {
             if (m_redraw is { Started: true } redraw) { NotePending(redraw: in redraw, before: in before, after: in after, conceals: true); }
             if (!m_stands || m_owed.All || (m_texels <= 0)) { return; }
             if (before is { } was) { _ = m_owed.Owe(footprint: Footprint.Of(box: in was, camera: in m_camera, texels: m_texels), texels: m_texels); }
-            if (after is { } now) { _ = m_owed.Owe(footprint: Footprint.Of(box: in now, camera: in m_camera, texels: m_texels), texels: m_texels); }
+            if (after is { } now) {
+                var covered = m_owed.Owe(footprint: Footprint.Of(box: in now, camera: in m_camera, texels: m_texels), texels: m_texels);
+
+                m_owedOptical |= (covered && glass);
+            }
         }
         // Judges one draw's change against where this entry last drew it, in the committed camera's texels: a draw that
         // appears or goes owes the rectangle it covers, and one that moves owes where it was drawn and where it is once it
@@ -2096,10 +2103,11 @@ internal sealed class SdfWorldShadows : IDisposable {
                 HalfHeight = (0.5f * area.Height * texel),
                 Position = ((camera.Position + (camera.Right * (centreU * texel))) + (camera.Up * (centreV * texel))),
             };
-            // The cull's box is square: the drawn camera's, widened to the area's longer side.
-            var square = drawn with { HalfHeight = (0.5f * Math.Max(area.Width, area.Height) * texel) };
+            // Clip both axes to the rectangle the draw can touch. Widening a narrow update to
+            // a square sends unrelated casters through the depth and exit passes.
+            var halfWidth = (0.5f * area.Width * texel);
 
-            return (drawn, (((float)area.Width) / area.Height), (cullsNothing ? SdfMeshCull.None : SdfMeshCull.OfLightBox(cascade: in square)));
+            return (drawn, (((float)area.Width) / area.Height), (cullsNothing ? SdfMeshCull.None : SdfMeshCull.OfLightBox(cascade: in drawn, halfWidth: halfWidth)));
         }
         // Writes a drawing's pass block and its mesh and selection sets, and stages its selection.
         private void Stage(SdfFrame frame, int slot, int kind, in SdfMeshShadowCamera blockCamera, float aspect, in SdfMeshShadowCamera detailCamera, in SdfMeshCull cull,
