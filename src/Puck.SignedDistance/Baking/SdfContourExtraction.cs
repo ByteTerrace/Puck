@@ -16,6 +16,8 @@ namespace Puck.SignedDistance.Baking;
 /// joined in item order.
 /// </summary>
 public sealed class SdfContourExtraction : IResumableWorkPhases, IDisposable {
+    /// <summary>When present, a submitted packet suspends the iterator even with an unbounded CPU budget.</summary>
+    public SdfGeometryPackets? Geometry { get; init; }
     private readonly StrongBox<SdfContour?> m_contour;
     // The phase the steps run (SdfSampledLattice's contour phases), read after each step.
     private readonly Func<string?> m_phase;
@@ -46,6 +48,7 @@ public sealed class SdfContourExtraction : IResumableWorkPhases, IDisposable {
     /// <see cref="ArgumentException"/> or <see cref="InvalidOperationException"/> a bake takes as a refusal among it, this
     /// throws from the call whose step meets it, once the run's workspace is released.</remarks>
     public bool Advance(WorkBudget budget) {
+        if (Geometry?.Pending is not null) { return false; }
         if (m_steps is not { } steps) {
             ObjectDisposedException.ThrowIf(condition: (m_contour.Value is null), instance: this);
             return true;
@@ -59,7 +62,7 @@ public sealed class SdfContourExtraction : IResumableWorkPhases, IDisposable {
 
                 // The stretch since the last resume point is the phase's the steps now stand in.
                 if ((now - started) > longest) { (longest, LongestPhase) = ((now - started), m_phase()); }
-                if (budget.Spent) { return false; }
+                if (Geometry?.Pending is not null || budget.Spent) { return false; }
                 started = now;
             }
         } catch {
@@ -95,6 +98,8 @@ public sealed class SdfContourExtraction : IResumableWorkPhases, IDisposable {
 /// may run on different threads, and stays as the one-shot call leaves it, bit for bit, whatever budgets cut the run.
 /// </summary>
 public sealed class SdfLatticeSteps : IResumableWorkPhases, IDisposable {
+    /// <summary>When present, a submitted packet suspends the iterator even with an unbounded CPU budget.</summary>
+    public SdfGeometryPackets? Geometry { get; init; }
     // The steps still to run, or null once they ended, failed or the run was disposed.
     private IEnumerator<bool>? m_steps;
     private bool m_ended;
@@ -116,6 +121,7 @@ public sealed class SdfLatticeSteps : IResumableWorkPhases, IDisposable {
     /// ended.</exception>
     /// <remarks>Whatever the one-shot call throws, this throws from the call whose step meets it.</remarks>
     public bool Advance(WorkBudget budget) {
+        if (Geometry?.Pending is not null) { return false; }
         if (m_steps is not { } steps) {
             ObjectDisposedException.ThrowIf(condition: !m_ended, instance: this);
             return true;
@@ -133,7 +139,7 @@ public sealed class SdfLatticeSteps : IResumableWorkPhases, IDisposable {
                     }
                     start = now;
                 }
-                if (budget.Spent) { return false; }
+                if (Geometry?.Pending is not null || budget.Spent) { return false; }
             }
         } catch {
             Dispose();

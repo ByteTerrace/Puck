@@ -63,10 +63,12 @@ public sealed class SdfCrossingRowsLawTests {
 
     // Moving the grid's origin by whole coarse cells shifts the fine keys above 32 bits without moving
     // the geometry, the measured cell or any of its shared corners. No dense fine volume is needed.
-    [Fact]
-    public void TheSameSparseSurfaceKeepsItsRowsAndContourAboveFourBillion() {
-        var near = Bake(4);
-        var far = Bake(35);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheSameSparseSurfaceKeepsItsRowsAndContourAboveFourBillion(bool queued) {
+        var near = Bake(4, false);
+        var far = Bake(35, queued);
         Assert.NotEmpty(near.Points);
         Assert.Equal(near.Points, far.Points);
         Assert.Equal(near.Edges, far.Edges);
@@ -77,7 +79,7 @@ public sealed class SdfCrossingRowsLawTests {
             Assert.InRange(Vector3.Distance(near.Mesh.PositionOf(i), far.Mesh.PositionOf(i)), 0f, 0.000001f);
         }
 
-        static (Vector4[] Points, Vector4[] Edges, SdfContour Mesh) Bake(int side) {
+        static (Vector4[] Points, Vector4[] Edges, SdfContour Mesh) Bake(int side, bool queued) {
             const int Split = 32;
             var origin = new Vector3(4 - side);
             var centre = new Vector3(1.5f);
@@ -100,6 +102,21 @@ public sealed class SdfCrossingRowsLawTests {
                 lattice.AnswerRefinement(0, measured, new int[fine.Length]);
             }
             Assert.Equal(Split, lattice.Refinement);
+            if (queued) {
+                var queue = new SdfGeometryPackets();
+                lattice.Geometry = queue;
+                using var run = lattice.BeginSurfaceRowsPlan();
+                var dispatched = 0;
+                while (!run.Advance(WorkBudget.Until(1))) {
+                    if (queue.Pending is not { } packet) { continue; }
+                    Assert.Equal(SdfGeometryKind.Crossings, packet.Kind);
+                    for (var i = 0; i < packet.Rows; i++) { packet.Output.Span[i] = SdfSampledLattice.CrossingsOf(packet.Input.Span[i]); }
+                    dispatched += packet.Rows;
+                    packet.Answer();
+                }
+                Assert.True(dispatched > 0);
+                lattice.Geometry = null;
+            }
             var (points, edges) = lattice.SurfaceRows();
             var distance = new float[points.Length];
             var answers = new float[points.Length * (int)SdfEdgeRoot.AnswerWords];

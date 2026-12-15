@@ -796,7 +796,7 @@ public readonly record struct SdfLatticeRegion(Vector3 Low, Vector3 High, int Fa
 /// from the GPU interpreter in floats, so its surface is presentation data that may differ between devices; nothing in it
 /// reaches simulation state.</para>
 /// </summary>
-public sealed unsafe class SdfSampledLattice : IDisposable {
+public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // A refinement that would measure more fine samples than this is not taken: the lattice contours at its own spacing.
     /// <summary>The maximum measured fine samples of one lattice; also bounds its admission workspace.</summary>
     public const int MaxFineSamples = 4_000_000;
@@ -3782,7 +3782,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>The listing.</returns>
     /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
     /// (<see cref="RefineNear"/>), thrown by the run's first step.</exception>
-    public SdfLatticeSteps BeginSurfaceRowsPlan() => new(steps: SurfaceRowsPlanSteps(), phase: () => m_contourPhase);
+    public SdfLatticeSteps BeginSurfaceRowsPlan() => new(steps: SurfaceRowsPlanSteps(), phase: () => m_contourPhase) { Geometry = Geometry };
     // The listing's steps: the crossings' preparation, the gradient samples' list and their blocks' numbering.
     private IEnumerable<bool> SurfaceRowsPlanSteps() {
         if (m_gradientBlockCount >= 0) { yield break; }
@@ -3796,6 +3796,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>The row count and additional live bytes needed to issue and answer the rows.</returns>
     public (int Rows, long Bytes) PlanSurfaceRows() {
         if (m_gradientBlockCount < 0) {
+            RequireSynchronousGeometry(nameof(BeginSurfaceRowsPlan));
             foreach (var _ in SurfaceRowsPlanSteps()) { }
         }
 
@@ -3823,6 +3824,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
     /// (<see cref="RefineNear"/>).</exception>
     public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) SurfaceRows() {
+        if (m_gradientBlockCount < 0) { RequireSynchronousGeometry(nameof(BeginSurfaceRows)); }
         foreach (var _ in SurfaceRowsSteps()) { }
         return ListedSurfaceRows;
     }
@@ -3831,7 +3833,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// of them; once it has ended, <see cref="ListedSurfaceRows"/> holds what <see cref="SurfaceRows"/> returns, bit for
     /// bit.</summary>
     /// <returns>The run.</returns>
-    public SdfLatticeSteps BeginSurfaceRows() => new(steps: SurfaceRowsSteps());
+    public SdfLatticeSteps BeginSurfaceRows() => new(steps: SurfaceRowsSteps()) { Geometry = Geometry };
     /// <summary>Gets the rows <see cref="SurfaceRows"/> (or a run <see cref="BeginSurfaceRows"/> began, once it has ended)
     /// listed: the lattice's memory, valid until the next round of points is asked for or the lattice is disposed.</summary>
     public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) ListedSurfaceRows => (m_points.Memory, m_surfaceEdges.Memory);
@@ -4576,6 +4578,23 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_crossedFineCells.Resize(length: 0, clear: false, preserve: false);
         m_crossedCoarseCells.Resize(length: 0, clear: false, preserve: false);
 
+        foreach (var _ in SelectCrossings()) { yield return false; }
+        foreach (var _ in SdfDualContouring.Sort(allocator: m_allocator, observer: m_observer, values: m_crossingKeys)) { yield return false; }
+        m_crossingKeys.Resize(length: SpanDistinct.Sorted(m_crossingKeys.GetSpan()), clear: false);
+        m_crossingData.Resize(m_crossingKeys.Length);
+        for (var index = 0; index < m_crossingKeys.Length; index++) {
+            var key = m_crossingKeys[index];
+            var (start, axis, length) = CrossingEdge(key);
+            m_crossingData[index] = new CrossingData { Closed = Closed(start) || Closed(EdgeEnd(start: start, axis: axis, length: length)) };
+            if (((index + 1) % CrossingWorkPerStep) == 0) { yield return false; }
+        }
+    }
+
+    private IEnumerable<bool> SelectCrossings() {
+        var capacity = CrossingCapacity;
+        using var keys = capacity == 0 ? null : OwnedBuffer<long>.OfLength(m_allocator, capacity, false, m_observer);
+        using var signs = capacity == 0 ? null : OwnedBuffer<uint>.OfLength(m_allocator, capacity, false, m_observer);
+        var batch = capacity == 0 ? null : new CrossingBatch(Geometry!, keys!, signs!);
         var words = CellPlane(plane: CrossedPlane).Length;
         var listed = 0;
         var work = 0;
@@ -4587,14 +4606,20 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 var bit = BitOperations.TrailingZeroCount(value: walk);
 
                 if ((CellPlane(plane: RefinedPlane)[at] & (1UL << bit)) == 0UL) {
-                    CrossCoarseCell(at: at, bit: bit);
+                    if (batch is { Available: 0 }) {
+                        foreach (var _ in batch.Flush(this)) { yield return false; }
+                    }
+                    CrossCoarseCell(at: at, bit: bit, batch: batch);
                     work++;
                 } else {
                     // A refined cell's fine cells (CrossFineRow), row by row through its marked sign blocks.
                     var blocks = m_signBlocks[listed++];
 
                     for (var row = 0; (row < FineRows(blocks: blocks)); row++) {
-                        var visited = CrossFineRow(at: at, bit: bit, blocks: blocks, row: row);
+                        if (batch is not null && batch.Available < m_factors.X * m_factors.Y) {
+                            foreach (var _ in batch.Flush(this)) { yield return false; }
+                        }
+                        var visited = CrossFineRow(at: at, bit: bit, blocks: blocks, row: row, batch: batch);
                         if (!m_measured[blocks.Index]) { RingCellsVisited += visited; }
                         work += visited + 1;
                         if (work >= CrossingWorkPerStep) {
@@ -4613,14 +4638,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 yield return false;
             }
         }
-        foreach (var _ in SdfDualContouring.Sort(allocator: m_allocator, observer: m_observer, values: m_crossingKeys)) { yield return false; }
-        m_crossingKeys.Resize(length: SpanDistinct.Sorted(m_crossingKeys.GetSpan()), clear: false);
-        m_crossingData.Resize(m_crossingKeys.Length);
-        for (var index = 0; index < m_crossingKeys.Length; index++) {
-            var key = m_crossingKeys[index];
-            var (start, axis, length) = CrossingEdge(key);
-            m_crossingData[index] = new CrossingData { Closed = Closed(start) || Closed(EdgeEnd(start: start, axis: axis, length: length)) };
-            if (((index + 1) % CrossingWorkPerStep) == 0) { yield return false; }
+        if (batch is { Count: > 0 }) {
+            foreach (var _ in batch.Flush(this)) { yield return false; }
         }
     }
     // The cells of a word of the cell planes a crossing may lie in: a refined cell whose fine samples may change sign, and
@@ -4639,41 +4658,28 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
     // The four signs on an X face, in the low-X bits of a corner mask. Adjacent fine cells in a row share this exact face.
     // Signs are fixed after CloseSheets, and the row keeps the face only until its next cell.
-    private int CrossingFace(int x, int y, int z, SdfLatticeAxes stride) {
-        var key = FineKey(x, y, z);
+    private int CrossingFace(long key, SdfLatticeAxes stride) {
         var dy = (long)m_fineRowLength * stride.Y;
         var dz = (long)m_fineRowLength * m_fineColumnLength * stride.Z;
 
         return (FineInside(key: key) ? 1 : 0) | (FineInside(key: (key + dy)) ? 4 : 0) |
             (FineInside(key: (key + dz)) ? 16 : 0) | (FineInside(key: ((key + dy) + dz)) ? 64 : 0);
     }
-    // A sign-changing edge changes sign for every fine cell touching it. Inside one coarse cell, emit it from the cell on
-    // its high side along both transverse axes. On an outer face the last cell also emits its high corners. Keep both
-    // sides at a coarse boundary where refinement can change.
-    private void AddCrossings(int x, int y, int z, SdfLatticeAxes stride, int mask, int starts) {
-        if (mask is 0 or 255) { return; }
-        var origin = FineKey(x, y, z);
-        var dy = (long)m_fineRowLength * stride.Y;
-        var dz = (long)m_fineRowLength * m_fineColumnLength * stride.Z;
-        for (var axis = 0; axis < 3; axis++) {
-            var low = axis == 0 ? 0x55 : axis == 1 ? 0x33 : 0x0f;
-            var changes = (mask ^ (mask >> (1 << axis))) & low & starts;
-            for (; changes != 0; changes &= changes - 1) {
-                var corner = BitOperations.TrailingZeroCount((uint)changes);
-                var start = origin + ((corner & 1) != 0 ? stride.X : 0) + ((corner & 2) != 0 ? dy : 0) + ((corner & 4) != 0 ? dz : 0);
-                m_crossingKeys.Add(CrossingKey(start, axis, stride[axis]));
-            }
-        }
-    }
-    // Lists the crossing edges of a cell that is not refined, from its corners.
-    private void CrossCoarseCell(int at, int bit) {
+    // An unrefined cell retains the outer edges on all three axes.
+    private void CrossCoarseCell(int at, int bit, CrossingBatch? batch) {
         var factor = m_factors;
         var (x, y, z, row) = CellAt(at: at, bit: bit);
-        var mask = CrossingFace(stride: factor, x: (x * factor.X), y: (y * factor.Y), z: (z * factor.Z)) |
-            (CrossingFace(stride: factor, x: ((x + 1) * factor.X), y: (y * factor.Y), z: (z * factor.Z)) << 1);
-
-        AddCrossings(starts: 0xff, mask: mask, stride: factor, x: (x * factor.X), y: (y * factor.Y), z: (z * factor.Z));
-        if ((mask != 0) && (mask != 0xFF)) { m_crossedCoarseCells.Add(item: (x + ((m_samplesX - 1) * row))); }
+        var origin = FineKey(x * factor.X, y * factor.Y, z * factor.Z);
+        var left = CrossingFace(origin, factor);
+        var right = CrossingFace(origin + factor.X, factor);
+        var input = CrossingInput(left, right, 7);
+        var cell = x + (m_samplesX - 1) * row;
+        if (batch is not null) {
+            batch.Append(~cell, input);
+            return;
+        }
+        var answer = CrossingsOf(input);
+        if (answer != AnsweredCell) { AddCoarseCrossing(cell, origin, answer); }
     }
     // The fine cells along each axis of a refined cell's sign blocks; and the rows of them its walk takes (CrossFineRow),
     // one for each fine z and sign block along y.
@@ -4683,7 +4689,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // the walked refined cells in this order): its fine z (row / blocks along y) and its sign block along y (row % blocks
     // along y), so the rows run in z, y, x order across the whole cell, no fine cell of an unmarked block changing sign.
     // Answers the fine cells it walked.
-    private int CrossFineRow(int at, int bit, SignBlocks blocks, int row) {
+    private int CrossFineRow(int at, int bit, SignBlocks blocks, int row, CrossingBatch? batch) {
         var factor = m_factors;
         var size = SignBlockSize(blocks: blocks);
         var (x, y, z, _) = CellAt(at: at, bit: bit);
@@ -4718,18 +4724,19 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
             void Visit(int start, int stop) {
                 if (start >= stop) { return; }
-                if (start != leftAt) { left = CrossingFace(stride: SdfLatticeAxes.One, x: start, y: fy, z: fz); }
-                for (var fx = start; fx < stop; fx++) {
-                    var right = CrossingFace(stride: SdfLatticeAxes.One, x: (fx + 1), y: fy, z: fz);
-                    var mask = left | (right << 1);
-
+                var key = FineKey(start, fy, fz);
+                if (start != leftAt) { left = CrossingFace(key, SdfLatticeAxes.One); }
+                for (var fx = start; fx < stop; fx++, key++) {
+                    var right = CrossingFace(key + 1, SdfLatticeAxes.One);
+                    var outer = (fx + 1 == end ? 1 : 0) | (localY + 1 == factor.Y ? 2 : 0) | (localZ + 1 == factor.Z ? 4 : 0);
+                    var input = CrossingInput(left, right, outer);
                     left = right;
-                    var starts = (fx + 1 == (x + 1) * factor.X ? 0xff : 0x55)
-                        & (fy + 1 == (y + 1) * factor.Y ? 0xff : 0x33)
-                        & (fz + 1 == (z + 1) * factor.Z ? 0xff : 0x0f);
-                    AddCrossings(fx, fy, fz, SdfLatticeAxes.One, mask, starts);
-
-                    if ((mask != 0) && (mask != 0xFF)) { m_crossedFineCells.Add(item: new SdfCrossedCell(Corner: FineKey(fx, fy, fz), Mask: ((byte)mask))); }
+                    if (batch is not null) {
+                        batch.Append(key, input);
+                        continue;
+                    }
+                    var answer = CrossingsOf(input);
+                    if (answer != AnsweredCell) { AddFineCrossing(key, answer); }
                 }
                 leftAt = stop;
                 walked += stop - start;
@@ -4831,6 +4838,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
     /// (<see cref="RefineNear"/>).</exception>
     public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null, SdfRefinementMap? diagnostic = null) {
+        RequireSynchronousGeometry(nameof(BeginContour));
         using var run = BeginContour(diagnostic: diagnostic, helpersIdle: helpersIdle, products: products);
 
         while (!run.Advance(budget: WorkBudget.Unbounded)) { }
@@ -4851,7 +4859,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public SdfContourExtraction BeginContour(RentedScope? products = null, Func<bool>? helpersIdle = null, SdfRefinementMap? diagnostic = null) {
         var contour = new StrongBox<SdfContour?>();
 
-        return new SdfContourExtraction(contour: contour, phase: () => m_contourPhase, steps: ContourSteps(contour: contour, diagnostic: diagnostic, helpersIdle: helpersIdle, products: products));
+        return new SdfContourExtraction(contour: contour, phase: () => m_contourPhase, steps: ContourSteps(contour: contour, diagnostic: diagnostic, helpersIdle: helpersIdle, products: products)) { Geometry = Geometry };
     }
     // The phase of its contour the lattice's steps run, for a run that names where its longest stretch fell
     // (SdfContourExtraction.LongestPhase); a diagnostic the contour never reads.
@@ -5758,6 +5766,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
 
     private readonly struct Lattice(SdfSampledLattice owner, OwnedBuffer<int>? crossingIndex) : ISdfRefinedContourLattice {
+        public SdfGeometryPackets? Geometry => owner.Geometry;
         public void Phase(string phase) => owner.m_contourPhase = phase;
         public double Crossing(int x, int y, int z, int axis, int length, out int index) {
             index = owner.CrossingIndex(CrossingKey(owner.FineKey(x, y, z), axis, length), crossingIndex);

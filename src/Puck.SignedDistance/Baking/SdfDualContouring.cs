@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
@@ -51,6 +52,7 @@ internal interface ISdfCornerSigns {
 /// corner's sign and value, and the field's normal at any point inside it. Values need only a consistent scale, since a
 /// crossing is the ratio of two of them.</summary>
 internal interface ISdfContourLattice : ISdfCornerSigns {
+    SdfGeometryPackets? Geometry => null;
     // Names the step the extraction runs, for a run that reports where its longest stretch fell
     // (SdfContourExtraction.LongestPhase); a diagnostic nothing extracted reads.
     void Phase(string phase);
@@ -147,7 +149,7 @@ internal readonly record struct SdfCrossedCell(long Corner, byte Mask);
 /// normal is the field's gradient at the vertex. Placing a vertex costs six evaluations per crossing, which keeps sharp
 /// edges and thin features that a mean of the crossings rounds off.</para>
 /// </summary>
-internal static class SdfDualContouring {
+internal static partial class SdfDualContouring {
     // The most patches one cell holds: the four inside corners of an alternating cell are each cut off alone.
     private const int MaximumPatches = 4;
     // How near, in cells, every tangent plane of a patch must pass to a point past its cell for the point to count as a
@@ -265,64 +267,28 @@ internal static class SdfDualContouring {
         // Per vertex whose crease lies past its cell, the crease's point in lattice coordinates (HandOff).
         using var handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace);
 
-        // Places the vertices of the crossed cells from `start` to `end`: the cells the surface crosses, in index order,
-        // from the crossing preparation that found them.
-        void PlaceCells(int start, int end) {
-            var crossedCells = grid.CrossedCoarseCells;
-
-            for (var at = start; (at < end); at++) {
-                var cell = crossedCells[at];
+        // Coarse and refined cells use one placement order, packet layout, and CPU fallbacks.
+        using (var cells = new OwnedBuffer<VertexCell>(grid.Allocator, grid.Workspace))
+        using (var owners = new OwnedBuffer<int>(grid.Allocator, grid.Workspace))
+        using (var starts = new OwnedBuffer<int>(grid.Allocator, grid.Workspace))
+        using (var ends = new OwnedBuffer<int>(grid.Allocator, grid.Workspace))
+        using (var planes = new OwnedBuffer<double>(grid.Allocator, grid.Workspace)) {
+            var vertices = 0;
+            for (var at = 0; at < cellCount; at++) {
+                if ((at & (ResumeItems - 1)) == ResumeItems - 1) { yield return false; }
+                var cell = grid.CrossedCoarseCells[at];
                 var (x, y, z) = (cell % cellsX, (cell / cellsX) % cellsY, cell / (cellsX * cellsY));
                 var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: SdfLatticeAxes.One);
-
-                if ((mask == 0) || (mask == 0xFF)) { continue; }
-
-                var topology = TopologyAt(grid: grid, mask: mask, neighbours: Inward(cellsX: cellsX, cellsY: cellsY, cellsZ: cellsZ, x: x, y: y, z: z), stride: SdfLatticeAxes.One, x: x, y: y, z: z);
-                var patchOfEdge = PatchOfEdge[topology];
-
-                cellVertices.Add(key: cell, value: (((ushort)topology), (positions.Length / 3)));
-
-                for (var patch = 0; (patch < PatchCount[topology]); patch++) {
-                    var edges = 0;
-
-                    for (var edge = 0; (edge < CellEdges.Length); edge++) {
-                        if (patchOfEdge[edge] == patch) {
-                            edges |= (1 << edge);
-                        }
-                    }
-
-                    var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: SdfLatticeAxes.One, x: x, y: y, z: z);
-                    var (wx, wy, wz) = grid.World(x: (x + px), y: (y + py), z: (z + pz));
-                    var (ax, ay, az) = grid.World(x: (x + anchor.X), y: (y + anchor.Y), z: (z + anchor.Z));
-                    var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
-
-                    anchors.Add(item: ax);
-                    anchors.Add(item: ay);
-                    anchors.Add(item: az);
-                    patches.Add(item: tx);
-                    patches.Add(item: ty);
-                    patches.Add(item: tz);
-                    var (nx, ny, nz) = VertexNormal(crossingNormal: crossingNormal, crossings: (feature || flat), grid: grid, x: wx, y: wy, z: wz);
-
-                    if (beyond is var (bx, by, bz)) {
-                        handoffs.Add(item: ((positions.Length / 3), (x + bx), (y + by), (z + bz)));
-                    }
-                    positions.Add(item: wx);
-                    positions.Add(item: wy);
-                    positions.Add(item: wz);
-                    normals.Add(item: nx);
-                    normals.Add(item: ny);
-                    normals.Add(item: nz);
-                    features.Add(item: feature);
-                    solveds.Add(item: solved);
-                    besides.Add(item: beside);
-                }
+                if (mask is 0 or 0xFF) { continue; }
+                var topology = (ushort)TopologyAt(grid, mask, x, y, z, SdfLatticeAxes.One, Inward(x, y, z, cellsX, cellsY, cellsZ));
+                cellVertices.Add(cell, (topology, vertices));
+                cells.Add(new(topology, -1, x, y, z, SdfLatticeAxes.One, vertices));
+                vertices += PatchCount[topology];
             }
-        }
-
-        for (var start = 0; (start < cellCount); start += ResumeCells) {
-            PlaceCells(end: Math.Min(val1: cellCount, val2: (start + ResumeCells)), start: start);
-            yield return false;
+            var placement = new VertexPlacement<TLattice>(grid, cells, vertices, positions, normals, anchors, patches,
+                owners, starts, ends, features, solveds, besides, planes, handoffs);
+            foreach (var _ in placement.Prepare()) { yield return false; }
+            foreach (var _ in placement.Place()) { yield return false; }
         }
 
         HandOff(besides: besides.GetSpan(), features: features.GetSpan(), grid: grid, handoffs: handoffs.GetSpan(), positions: positions.GetSpan(), solveds: solveds.GetSpan(), target: (x, y, z) => {
@@ -980,50 +946,103 @@ internal static class SdfDualContouring {
         }
 
         public IEnumerable<bool> Place() {
+            var geometry = m_grid.Geometry;
+            for (var start = 0; start < m_cells.Length;) {
+                var first = m_cells[start].First;
+                var stop = start;
+                while (stop < m_cells.Length) {
+                    var cell = m_cells[stop];
+                    if (cell.First - first + PatchCount[cell.Topology] > SdfGeometryPackets.MaxContourRows) { break; }
+                    stop++;
+                }
+                var rows = (stop == m_cells.Length ? m_vertices : m_cells[stop].First) - first;
+                using var packet = rows >= 256 ? geometry?.Begin(SdfGeometryKind.Contour, rows) : null;
+                var packed = false;
+                for (var at = start; at < stop; at++) {
+                    packed |= PlaceCell(at, first, packet, answering: false);
+                    if ((at & 31) == 31) { yield return false; }
+                }
+                if (packet is not null && packed) {
+                    packet.Submit();
+                    yield return false;
+                    for (var at = start; at < stop; at++) {
+                        PlaceCell(at, first, packet, answering: true);
+                        if ((at & 31) == 31) { yield return false; }
+                    }
+                }
+                start = stop;
+            }
+        }
+
+        private bool PlaceCell(int at, int start, SdfGeometryPackets.Packet? packet, bool answering) {
+            var packed = false;
             var grid = m_grid;
             var planes = m_planeData;
             var handoffs = m_handoffList;
-            for (var at = 0; at < m_cells.Length; at++) {
-                if ((at & 31) == 31) { yield return false; }
-                var (topology, owner, x, y, z, stride, first) = m_cells[at];
-                var mask = (topology & 0xFF);
-                var patchOfEdge = PatchOfEdge[topology];
+            var (topology, owner, x, y, z, stride, first) = m_cells[at];
+            var mask = (topology & 0xFF);
+            var patchOfEdge = PatchOfEdge[topology];
 
-                for (var patch = 0; (patch < PatchCount[topology]); patch++) {
-                    var vertex = (first + patch);
-                    var edges = 0;
-
-                    for (var edge = 0; (edge < CellEdges.Length); edge++) {
-                        if (patchOfEdge[edge] == patch) {
-                            edges |= (1 << edge);
+            for (var patch = 0; (patch < PatchCount[topology]); patch++) {
+                var vertex = (first + patch);
+                var row = vertex - start;
+                var input = packet is null ? Span<float>.Empty : MemoryMarshal.Cast<uint, float>(packet.Input.Span.Slice(32 * row, 32));
+                if (answering) {
+                    if (input[3] == 0f) { continue; }
+                    var answer = packet!.Output.Span.Slice(4 * row, 4);
+                    if (answer[3] == 0x80000001u) {
+                        var point = MemoryMarshal.Cast<uint, float>(answer);
+                        var (u, v, w) = ((double)point[0], (double)point[1], (double)point[2]);
+                        if (!(u > 0 && u < 1 && v > 0 && v < 1 && w > 0 && w < 1)) {
+                            throw new InvalidOperationException("Invalid dual vertex returned by the geometry kernel.");
                         }
+                        (m_positions[3 * vertex], m_positions[3 * vertex + 1], m_positions[3 * vertex + 2]) =
+                            grid.World(x + u * stride.X, y + v * stride.Y, z + w * stride.Z);
+                        var (dx, dy, dz) = (u - input[0], v - input[1], w - input[2]);
+                        m_solveds[vertex] = dx * dx + dy * dy + dz * dz > SolvedDrift * SolvedDrift;
+                        continue;
                     }
+                    if (answer[3] != 0x80000000u) { throw new InvalidOperationException("Missing contour kernel result."); }
+                    input = default;
+                } else {
+                    input.Clear();
+                }
+                var edges = 0;
 
-                    // A fine vertex its cell merges keeps its crossings' tangent planes for the merged vertex's placement.
-                    var records = ((owner >= 0) && grid.CrossingNormals);
-                    var planeStart = planes.Length;
-                    var (px, py, pz) = SdfDualContouring.Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: stride, worldPlanes: (records ? planes : null), x: x, y: y, z: z);
-                    var (wx, wy, wz) = grid.World(x: (x + (px * stride.X)), y: (y + (py * stride.Y)), z: (z + (pz * stride.Z)));
-                    var (ax, ay, az) = grid.World(x: (x + (anchor.X * stride.X)), y: (y + (anchor.Y * stride.Y)), z: (z + (anchor.Z * stride.Z)));
-                    var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
-                    var (nx, ny, nz) = VertexNormal(crossingNormal: crossingNormal, crossings: (feature || flat), grid: grid, x: wx, y: wy, z: wz);
-
-                    (m_anchors[(3 * vertex)], m_anchors[((3 * vertex) + 1)], m_anchors[((3 * vertex) + 2)]) = (ax, ay, az);
-                    (m_patches[(3 * vertex)], m_patches[((3 * vertex) + 1)], m_patches[((3 * vertex) + 2)]) = (tx, ty, tz);
-                    (m_positions[(3 * vertex)], m_positions[((3 * vertex) + 1)], m_positions[((3 * vertex) + 2)]) = (wx, wy, wz);
-                    (m_normals[(3 * vertex)], m_normals[((3 * vertex) + 1)], m_normals[((3 * vertex) + 2)]) = (nx, ny, nz);
-                    // A vertex its cell merges hands no crease over: its piece does, as one vertex (Merge).
-                    if ((owner < 0) && (beyond is var (bx, by, bz))) {
-                        handoffs.Add(item: (vertex, (x + (bx * stride.X)), (y + (by * stride.Y)), (z + (bz * stride.Z))));
+                for (var edge = 0; (edge < CellEdges.Length); edge++) {
+                    if (patchOfEdge[edge] == patch) {
+                        edges |= (1 << edge);
                     }
+                }
+
+                // A fine vertex its cell merges keeps its crossings' tangent planes for the merged vertex's placement.
+                var records = ((owner >= 0) && grid.CrossingNormals);
+                var planeStart = planes.Length;
+                var (px, py, pz) = SdfDualContouring.Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: stride, worldPlanes: (records && !answering ? planes : null), x: x, y: y, z: z, packed: input);
+                packed |= !input.IsEmpty && input[3] > 0f;
+                var (wx, wy, wz) = grid.World(x: (x + (px * stride.X)), y: (y + (py * stride.Y)), z: (z + (pz * stride.Z)));
+                var (ax, ay, az) = grid.World(x: (x + (anchor.X * stride.X)), y: (y + (anchor.Y * stride.Y)), z: (z + (anchor.Z * stride.Z)));
+                var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
+                var (nx, ny, nz) = VertexNormal(crossingNormal: crossingNormal, crossings: (feature || flat), grid: grid, x: wx, y: wy, z: wz);
+
+                (m_anchors[(3 * vertex)], m_anchors[((3 * vertex) + 1)], m_anchors[((3 * vertex) + 2)]) = (ax, ay, az);
+                (m_patches[(3 * vertex)], m_patches[((3 * vertex) + 1)], m_patches[((3 * vertex) + 2)]) = (tx, ty, tz);
+                (m_positions[(3 * vertex)], m_positions[((3 * vertex) + 1)], m_positions[((3 * vertex) + 2)]) = (wx, wy, wz);
+                (m_normals[(3 * vertex)], m_normals[((3 * vertex) + 1)], m_normals[((3 * vertex) + 2)]) = (nx, ny, nz);
+                // A vertex its cell merges hands no crease over: its piece does, as one vertex (Merge).
+                if ((owner < 0) && (beyond is var (bx, by, bz))) {
+                    handoffs.Add(item: (vertex, (x + (bx * stride.X)), (y + (by * stride.Y)), (z + (bz * stride.Z))));
+                }
+                if (!answering) {
                     m_planeStarts[vertex] = (records ? planeStart : -1);
                     m_planeEnds[vertex] = planes.Length;
-                    m_owners[vertex] = owner;
-                    m_features[vertex] = feature;
-                    m_solveds[vertex] = solved;
-                    m_besides[vertex] = beside;
                 }
+                m_owners[vertex] = owner;
+                m_features[vertex] = feature;
+                m_solveds[vertex] = solved;
+                m_besides[vertex] = beside;
             }
+            return packed;
         }
     }
     // The point of a merged piece its fine vertices' crossings (`planes`: world space nx, ny, nz, wx, wy, wz each) meet at:
@@ -2166,7 +2185,7 @@ internal static class SdfDualContouring {
     // crossings' unit world normals.
     // `worldPlanes`, when given, takes the crossings' unit normals and surface points in world space (nx, ny, nz, wx, wy,
     // wz each) for Merge. `anchor` is the crossings' mean, which lies in the cell.
-    private static (double X, double Y, double Z) Place<TLattice>(TLattice grid, int mask, int edges, int x, int y, int z, out (double X, double Y, double Z) crossingNormal, out bool feature, out bool flat, out bool solved, out (double X, double Y, double Z)? beyond, out sbyte beside, out (double X, double Y, double Z) anchor, SdfLatticeAxes stride, OwnedBuffer<double>? worldPlanes = null) where TLattice : ISdfContourLattice {
+    private static (double X, double Y, double Z) Place<TLattice>(TLattice grid, int mask, int edges, int x, int y, int z, out (double X, double Y, double Z) crossingNormal, out bool feature, out bool flat, out bool solved, out (double X, double Y, double Z)? beyond, out sbyte beside, out (double X, double Y, double Z) anchor, SdfLatticeAxes stride, OwnedBuffer<double>? worldPlanes = null, Span<float> packed = default) where TLattice : ISdfContourLattice {
         double sxMean = 0, syMean = 0, szMean = 0;
         var crossings = 0;
         beyond = null;
@@ -2283,6 +2302,20 @@ internal static class SdfDualContouring {
 
         var mean = (X: sxMean / crossings, Y: syMean / crossings, Z: szMean / crossings);
         anchor = mean;
+        // A smooth cell with at most six good crossing planes can solve its dual on the device. A sharp cell,
+        // a closing pair and a cell that needs a bounded solve retain the CPU placement below.
+        if (!packed.IsEmpty && grid.FeatureReach > 0.0 && planeCount == crossings && planeCount is >= 3 and <= 6 &&
+            Flat(crossingNormals[..(3 * planeCount)]) && Faces(planes[..(4 * planeCount)]).A < 0) {
+            (packed[0], packed[1], packed[2], packed[3]) = ((float)mean.X, (float)mean.Y, (float)mean.Z, planeCount);
+            (packed[4], packed[5], packed[6]) = ((float)cellWorld.X, (float)cellWorld.Y, (float)cellWorld.Z);
+            for (var i = 0; i < 4 * planeCount; i += 4) {
+                var (nx, ny, nz) = (planes[i], planes[i + 1], planes[i + 2]);
+                (packed[8 + i], packed[9 + i], packed[10 + i]) = ((float)nx, (float)ny, (float)nz);
+                packed[11 + i] = (float)(planes[i + 3] - (nx * mean.X + ny * mean.Y + nz * mean.Z));
+            }
+            flat = true;
+            return mean;
+        }
         var cell = new CellSolve(A00: a00, A01: a01, A02: a02, A11: a11, A12: a12, A22: a22, B0: b0, B1: b1, B2: b2, Mean: mean);
         var cellPlanes = planes[..(4 * planeCount)];
         var cellCrossings = crossingData[..(PlaneStride * planeCount)];
