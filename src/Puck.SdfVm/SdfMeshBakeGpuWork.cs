@@ -365,9 +365,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             return;
         }
         var taken = Forget(job: job);
+        var dispatch = DispatchOf(job);
+        m_bake.NoteFieldRows(dispatch.Samples);
 
         if (readback.Measured && readback.GpuSeconds is { } seconds) {
-            var dispatch = DispatchOf(job);
             var (walks, work) = PricedFeaturesOf(batch: dispatch, price: (taken?.Price ?? Price));
 
             if (job is BakeWindow window && dispatch.GpuWork > 0) {
@@ -376,7 +377,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             m_rate.Observe(features: [walks, work], seconds: seconds, units: dispatch.GpuWork);
             KeepRate(now: false);
             m_bake.NoteGpu(seconds: seconds);
-            NoteKernels(batch: DispatchOf(job), readback: readback);
+            NoteKernels(batch: dispatch, readback: readback);
         }
 
         var read = new ReadJob(job: job, owner: this, readback: readback, taken: taken);

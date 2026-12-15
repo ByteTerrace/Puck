@@ -10,6 +10,7 @@ namespace Puck.Cli.Bench;
 /// <param name="DoneMilliseconds">Its last completion, cleared when another bake starts.</param>
 public sealed record StartupBakeResidency(string Id, string Name, double? StartMilliseconds, double? DoneMilliseconds) {
     public long? SamplesDispatched { get; init; }
+    public long? FieldRows { get; init; }
     public long? InRunLoads { get; init; }
     public long? LoadsDeclined { get; init; }
     public long? Dispatches { get; init; }
@@ -103,6 +104,7 @@ public static class StartupBake {
                     DoneMilliseconds = line.ElapsedMilliseconds,
                     Dispatches = Add(current.Dispatches, "dispatches"),
                     SamplesDispatched = Add(current.SamplesDispatched, "samples-dispatched"),
+                    FieldRows = Add(current.FieldRows, "field-rows"),
                     InRunLoads = Add(current.InRunLoads, "loaded"),
                     LoadsDeclined = Add(current.LoadsDeclined, "loads-declined"),
                 };

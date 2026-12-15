@@ -32,8 +32,14 @@ public static class SdfMeshCache {
     /// <summary>The counter source's name.</summary>
     public const string SourceName = "sdf.mesh-cache";
 
-    /// <summary>Counts each lattice a bake handed the GPU to sample: zero for a boot that bakes nothing.</summary>
+    /// <summary>Counts each granted lattice ticket, including those returned before GPU submission.</summary>
     public static readonly WorkKind Dispatches = new(name: "sdf.mesh-cache.dispatches", unit: "lattices", workClass: WorkClass.Pacing);
+    /// <summary>Counts the sample rows granted with <see cref="Dispatches"/> across all residencies and fills.</summary>
+    public static readonly WorkKind SamplesGranted = new(name: "sdf.mesh-cache.samples-granted", unit: "rows", workClass: WorkClass.Pacing);
+    /// <summary>Counts actual GPU value, gradient and surface rows once per completed field dispatch window.</summary>
+    public static readonly WorkKind FieldRows = new(name: "sdf.mesh-cache.field-rows", unit: "rows", workClass: WorkClass.Pacing);
+    /// <summary>Counts answered fine refinement rows, excluding certified vertices.</summary>
+    public static readonly WorkKind FineSamples = new(name: "sdf.mesh-cache.fine-samples", unit: "rows", workClass: WorkClass.Pacing);
     /// <summary>Counts each group, live geometry apart (<see cref="LiveBaked"/>), that began baking its geometry because
     /// neither the library nor its store held it: under <see cref="SdfMeshCachePolicy.Stored"/>, a shape the store holds
     /// no rung of.</summary>
@@ -93,7 +99,7 @@ public static class SdfMeshCache {
     /// <inheritdoc cref="BegunArrival"/>
     public static readonly WorkKind BegunOther = new(name: "sdf.mesh-cache.begun.other", unit: "groups", workClass: WorkClass.Pacing);
 
-    private static readonly WorkKind[] DeclaredKinds = [Dispatches, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost, DuplicateDecodes, LaddersMerged, RungsEqual, BegunArrival, BegunFirstDetail, BegunFiner, BegunCoarser, BegunOther];
+    private static readonly WorkKind[] DeclaredKinds = [Dispatches, SamplesGranted, FieldRows, FineSamples, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost, DuplicateDecodes, LaddersMerged, RungsEqual, BegunArrival, BegunFirstDetail, BegunFiner, BegunCoarser, BegunOther];
 
     /// <summary>Gets the kinds the counters count, in report order, for a reader that registers the source before a
     /// library exists.</summary>

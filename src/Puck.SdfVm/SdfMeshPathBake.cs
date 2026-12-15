@@ -1776,6 +1776,7 @@ public sealed partial class SdfMeshPathBake {
             };
             m_accounts.Batches++;
             Library.Cache.Add(amount: batch.Lattices.Length, kind: SdfMeshCache.Dispatches);
+            Library.Cache.Add(amount: batch.Samples, kind: SdfMeshCache.SamplesGranted);
             foreach (var ticket in batch.Tickets) {
                 if (ticket is Group { Live: true }) { Library.Cache.Count(kind: SdfMeshCache.LiveDispatches); }
             }
@@ -2160,7 +2161,7 @@ public sealed partial class SdfMeshPathBake {
             }
 
             var wall = m_tally.Wall();
-            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples-dispatched={m_accounts.Samples} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)}/masks-reused:{Interlocked.Read(location: ref m_accounts.MasksReused)} dispatch-gpu={(Interlocked.Read(location: ref m_accounts.GpuMicroseconds) / 1e6):0.000}s loads-declined={Interlocked.Read(location: ref m_accounts.LoadsDeclined)} reloads-held={m_reloads.Count} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps-dispatched={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={wall.Seconds:0.000} {wall} {m_accounts.DescribeCheckpoints()}";
+            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples-dispatched={m_accounts.Samples} field-rows={Interlocked.Read(ref m_accounts.FieldRows)} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)}/masks-reused:{Interlocked.Read(location: ref m_accounts.MasksReused)} dispatch-gpu={(Interlocked.Read(location: ref m_accounts.GpuMicroseconds) / 1e6):0.000}s loads-declined={Interlocked.Read(location: ref m_accounts.LoadsDeclined)} reloads-held={m_reloads.Count} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps-dispatched={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={wall.Seconds:0.000} {wall} {m_accounts.DescribeCheckpoints()}";
         }
     }
 
@@ -3769,6 +3770,7 @@ public sealed partial class SdfMeshPathBake {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
             m_accounts.KindSamples[(int)((final.Stage == FinalStage.Refinement) ? BakeKind.Fine : BakeKind.Surface)] += samples;
+            if (final.Stage == FinalStage.Refinement) { Library.Cache.Add(amount: samples, kind: SdfMeshCache.FineSamples); }
             if (final.Answered < final.Points.Length) {
                 group.Next = FinalChunk(final: final, group: group);
                 return;

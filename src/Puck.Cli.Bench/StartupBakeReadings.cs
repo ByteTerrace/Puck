@@ -418,8 +418,10 @@ public sealed record StartupBakeStages(
 ) {
     /// <summary>Worker CPU seconds per stage over every completed bake, absent for incomplete CPU readings.</summary>
     public IReadOnlyDictionary<string, double>? StageCpuSeconds { get; private init; }
-    /// <summary>GPU sample rows dispatched over all the completed bakes.</summary>
+    /// <summary>Rows granted to lattice tickets, including returns, over all the completed bakes.</summary>
     public long? DispatchedSamples { get; private init; }
+    /// <summary>Actual GPU value, gradient and surface rows at the same completed bake endpoints.</summary>
+    public long? FieldRows { get; private init; }
     /// <summary>Fine refinement rows answered, excluding locally certified vertices.</summary>
     public long? FineSamples { get; private init; }
     /// <summary>Crossing selection and contouring as a fraction of total stage CPU seconds.</summary>
@@ -438,6 +440,7 @@ public sealed record StartupBakeStages(
         var cpu = new SortedDictionary<string, double>(StringComparer.Ordinal);
         var completeCpu = true;
         long? dispatched = 0;
+        long? fieldRows = 0;
         long? fine = 0;
         double? allocatedGb = null;
         double? gcPauseSeconds = null;
@@ -451,6 +454,7 @@ public sealed record StartupBakeStages(
             // Missing counters make the whole sample unavailable. A partial sum across worlds
             // would look like an improvement exactly when a residency stopped reporting.
             dispatched += Count(CliLineFields.Field(text, "samples-dispatched"));
+            fieldRows += Count(CliLineFields.Field(text, "field-rows"));
             var kinds = CliLineFields.Field(text, "kinds")?.TrimStart('[').Split(',');
             fine += Count(kinds?.FirstOrDefault(static part => part.StartsWith("fine:", StringComparison.Ordinal))?[5..]);
             const string StagesPrefix = " stages=[";
@@ -518,6 +522,7 @@ public sealed record StartupBakeStages(
         return found ? new StartupBakeStages(stages, allocatedGb, gcPauseSeconds) {
             StageCpuSeconds = completeCpu && cpu.Count > 0 ? cpu : null,
             DispatchedSamples = dispatched,
+            FieldRows = fieldRows,
             FineSamples = fine,
         } : null;
 
@@ -532,8 +537,9 @@ public sealed record StartupBakeStages(
         var pause = ((GcPauseSeconds is { } seconds) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $", gc-pause {seconds:F2}s") : string.Empty);
 
         var share = CrossingsContourCpuShare is { } ratio ? FormattableString.Invariant($"{100d * ratio:0.00}%") : "unavailable";
-        var rows = DispatchedSamples is { } count ? FormattableString.Invariant($", dispatched {count}") : string.Empty;
+        var rows = DispatchedSamples is { } count ? FormattableString.Invariant($", granted {count}") : string.Empty;
+        var field = FieldRows is { } actual ? FormattableString.Invariant($", GPU field rows {actual}") : string.Empty;
         var fine = FineSamples is { } answered ? FormattableString.Invariant($", fine {answered}") : string.Empty;
-        return $"stages [{string.Join(separator: ", ", values: top)}], crossings+contour CPU {share}{rows}{fine}{pause}";
+        return $"stages [{string.Join(separator: ", ", values: top)}], crossings+contour CPU {share}{rows}{field}{fine}{pause}";
     }
 }

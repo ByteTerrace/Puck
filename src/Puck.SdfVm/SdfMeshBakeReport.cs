@@ -384,6 +384,8 @@ internal static class SdfMeshBakeReport {
         // walks' wall time passes what the skipped samples would have cost the GPU at its measured rate
         // (SdfMeshPathBake.Classify), so under other load the same bake dispatches other counts.
         public long Samples;
+        // Each field window's actual sample rows, whether or not timestamps were available.
+        public long FieldRows;
         public long SampleHits;
         public long SampleMisses;
         public long ContourHits;
@@ -447,7 +449,7 @@ internal static class SdfMeshBakeReport {
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
             _ = Interlocked.Exchange(location1: ref FrameGateDeferrals, value: 0);
-            Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = Samples = Taps = Discarded = Returned = RefinedCells = FineThin = FinePatches = FineRegion = FineGap = CutEdges = Softened = Merged = Loaded = 0;
+            Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = FieldRows = Samples = Taps = Discarded = Returned = RefinedCells = FineThin = FinePatches = FineRegion = FineGap = CutEdges = Softened = Merged = Loaded = 0;
             NearMeasured = NearInterpolated = NearMissed = 0;
             CertifiedFine = CertifiedGradientCells = CertifiedSlab = 0;
             Joined = JoinedLanded = JoinedAbandoned = SamplesSaved = 0;
@@ -861,7 +863,7 @@ internal static class SdfMeshBakeReport {
         var seconds = wall.Seconds;
         var from = (Stopwatch.GetTimestamp() - ((long)(seconds * Stopwatch.Frequency)));
         var job = $"[sdf.mesh-bake] job residency-id={residencyId} kind=surface columns=triangles,crossings-estimate-ms,contour-estimate-ms {accounts.SurfaceFields()}";
-        var head = $"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} timing=[";
+        var head = $"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} field-rows={Interlocked.Read(ref accounts.FieldRows)} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} timing=[";
         var rest = (($"] seconds={seconds:0.000} {wall}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + " provenance=[");
 
         // The caller holds its bake's gate and may be the frame thread, and the stamp reads the lease directory and the

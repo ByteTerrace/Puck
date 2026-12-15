@@ -304,7 +304,11 @@ public static class StartupBenchmarks {
             : ((row.BakeStages?.ManagedAllocatedGigabytes is { } gb) ? ((gb * 1e9) / (1L << 20)) : null))),
         ("bake.gc-pause", "s", static row => row.BakeStages?.GcPauseSeconds),
         ("bake.samples-dispatched", "count", static row => row.BakeStages?.DispatchedSamples),
+        ("bake.field-rows", "count", static row => row.BakeStages?.FieldRows),
         ("bake.fine-samples", "count", static row => row.BakeStages?.FineSamples),
+        ("bake.total-samples-granted", "count", static row => CacheCount(row, "samples-granted")),
+        ("bake.total-field-rows", "count", static row => CacheCount(row, "field-rows")),
+        ("bake.total-fine-samples", "count", static row => CacheCount(row, "fine-samples")),
         ("bake.crossings-contour-cpu-share", "ratio", static row => row.BakeStages?.CrossingsContourCpuShare),
         ("bake.allocator-committed", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedBytes)),
         ("bake.allocator-committed-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedPeakBytes)),
@@ -344,6 +348,7 @@ public static class StartupBenchmarks {
         ((name.Length > BakeStageMetricPrefix.Length) && name.StartsWith(value: BakeStageMetricPrefix, comparisonType: StringComparison.Ordinal)) ||
         BakeFigureSpecs.Any(predicate: spec => (spec.Name == name));
 
+    private static long? CacheCount(StartupSample row, string name) => row.BakeCacheCounters?.TryGetValue(name, out var value) == true ? value : null;
     private static double? CollapseCount(StartupBakeCollapse? collapse, string name) => ((collapse is not null) && collapse.Counts.TryGetValue(key: name, value: out var value) ? value : null);
     private static double? Mebibytes(long? bytes) => ((bytes is { } value) ? (value / (double)(1L << 20)) : null);
 

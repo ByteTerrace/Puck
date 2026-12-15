@@ -90,6 +90,12 @@ public sealed partial class SdfMeshPathBake {
 
     // Grants a batch or probe its output bytes, which the take promised (PromiseReadback).
     private void GrantReadback(long bytes) => m_tally.Grant(bytes: bytes);
+    // Completion owns one real field dispatch, including a split lattice's single answered window.
+    // A ticket can be deferred or returned before submission, and geometry packets never sample the field.
+    internal void NoteFieldRows(int rows) {
+        _ = Interlocked.Add(ref m_accounts.FieldRows, rows);
+        Library.Cache.Add(amount: rows, kind: SdfMeshCache.FieldRows);
+    }
     // Counts a sample window of a split lattice handed to the GPU (Accounts.Windows); on the recording thread.
     internal void NoteWindow(int samples) {
         _ = Interlocked.Increment(location: ref m_accounts.Windows);

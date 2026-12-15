@@ -3961,8 +3961,13 @@ and records what the bake cost the host, per sample and as `bake.*` metrics:
 - the host pool's refusals and the most bytes authoring held past its slots at once
   (`bake.overrun`), and the admission wait and deferrals
   summed over the bakes' done lines;
-- `bake.samples-dispatched` counts dispatched GPU rows and `bake.fine-samples` counts
-  answered fine refinement rows across all completed residencies.
+- At residency completion, `bake.samples-dispatched` counts rows granted to lattice tickets,
+  including tickets later returned. `bake.field-rows` counts actual GPU value, gradient and
+  surface rows, once per completed window even without GPU timestamps. `bake.fine-samples`
+  counts answered fine refinement rows. Geometry packets do not sample the field.
+- `bake.total-samples-granted`, `bake.total-field-rows` and `bake.total-fine-samples` read the
+  same counts from the final shared mesh-cache census. These totals include fills dispatched
+  after a residency first settled while another was still baking.
 - `bake.stage.<stage>` reports summed worker wall seconds and `bake.stage.cpu.<stage>`
   reports CPU seconds. `bake.crossings-contour-cpu-share` divides the CPU seconds of those
   two stages by total stage CPU seconds. An unavailable or unmatched CPU reading leaves

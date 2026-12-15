@@ -41,18 +41,26 @@ public sealed class StartupBenchmarkTests {
     public void ColdBakeAccountsForRetiredProducersAndTheirInRunReuse() {
         var transcript = Transcript(extra: [
             BakeLine(100, "[sdf.mesh-bake] start residency=sky residency-id=a groups=2"),
-            BakeLine(150, "[sdf.mesh-bake] done residency=sky residency-id=a samples-dispatched=4000000000 loaded=0"),
+            BakeLine(150, "[sdf.mesh-bake] done residency=sky residency-id=a samples-dispatched=4000000000 field-rows=3500000000 loaded=0"),
             BakeLine(200, "[sdf.mesh-bake] start residency=sky residency-id=b groups=2"),
-            BakeLine(300, "[sdf.mesh-bake] done residency=sky residency-id=b samples-dispatched=300 loaded=2"),
+            BakeLine(300, "[sdf.mesh-bake] done residency=sky residency-id=b samples-dispatched=300 field-rows=217 loaded=2"),
             BakeLine(310, "[bakes: settled at tick 0, world.wait released]"),
             BakeLine(325, "[world.residency: residency=sky residency-id=b groups=2]", true),
             BakeLine(330, "  sdf.mesh-cache.rungs-shared 2", true),
+            BakeLine(331, "  sdf.mesh-cache.samples-granted 4000000400", true),
+            BakeLine(332, "  sdf.mesh-cache.field-rows 3500000301", true),
+            BakeLine(333, "  sdf.mesh-cache.fine-samples 140", true),
         ]);
         var sample = StartupBake.Assess(StartupBenchmarks.Assess("world", 1, transcript, true, "unused"), transcript);
         Assert.Null(sample.Error);
         Assert.Equal(4000000300L, sample.BakeResidencies!.Sum(item => item.SamplesDispatched));
+        Assert.Equal(3500000217L, sample.BakeResidencies!.Sum(item => item.FieldRows));
         Assert.Equal(2, sample.BakeResidencies!.Single(item => item.Id == "b").InRunLoads);
         Assert.Equal(2, sample.BakeCacheCounters!["rungs-shared"]);
+        var metrics = StartupBenchmarks.BakeMetrics([sample]).ToDictionary(pair => pair.Key, pair => pair.Value.Median, StringComparer.Ordinal);
+        Assert.Equal(4000000400d, metrics["bake.total-samples-granted"]);
+        Assert.Equal(3500000301d, metrics["bake.total-field-rows"]);
+        Assert.Equal(140d, metrics["bake.total-fine-samples"]);
     }
 
     [Theory]
@@ -152,11 +160,12 @@ public sealed class StartupBenchmarkTests {
     }
     [Fact]
     public void BakeWorkCountsEveryResidencyAndNeverSubstitutesWorkerWallForCpu() {
-        var a = BakeLine(100, "[sdf.mesh-bake] done samples-dispatched=4000000000 kinds=[slab:10,fine:123] stages=[crossings:wall=3s/cpu=1s,contour:wall=2s/cpu=1s,other:wall=1s/cpu=2s]");
-        var b = BakeLine(200, "[sdf.mesh-bake] done samples-dispatched=300 kinds=[fine:12,material:2] stages=[crossings:wall=3s/cpu=1s,contour:wall=2s/cpu=0s,other:wall=5s/cpu=3s]");
+        var a = BakeLine(100, "[sdf.mesh-bake] done samples-dispatched=4000000000 field-rows=3500000000 kinds=[slab:10,fine:123] stages=[crossings:wall=3s/cpu=1s,contour:wall=2s/cpu=1s,other:wall=1s/cpu=2s]");
+        var b = BakeLine(200, "[sdf.mesh-bake] done samples-dispatched=300 field-rows=217 kinds=[fine:12,material:2] stages=[crossings:wall=3s/cpu=1s,contour:wall=2s/cpu=0s,other:wall=5s/cpu=3s]");
         var stages = StartupBakeStages.Read(Transcript(extra: [a, b]).OutputLines);
         Assert.NotNull(stages);
         Assert.Equal(4_000_000_300L, stages.DispatchedSamples);
+        Assert.Equal(3_500_000_217L, stages.FieldRows);
         Assert.Equal(135L, stages.FineSamples);
         Assert.Equal(3d / 8d, stages.CrossingsContourCpuShare);
         Assert.Equal(2d, stages.StageCpuSeconds!["crossings"]);
@@ -166,6 +175,7 @@ public sealed class StartupBenchmarkTests {
         Assert.NotNull(partial);
         Assert.Null(partial.CrossingsContourCpuShare);
         Assert.Null(partial.DispatchedSamples);
+        Assert.Null(partial.FieldRows);
         Assert.Null(partial.FineSamples);
     }
 

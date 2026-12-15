@@ -24,10 +24,12 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var (program, materials) = Program(shapes);
         var frame = new SdfFrame(program, true, [], 0f) { FarDistance = 100f };
         var held = new List<SdfMeshBakeBatch>();
+        long granted = 0;
         TestLiveness.Until(reason: bake.Describe, step: () => {
             var seen = SdfMeshPathBake.Progress;
             _ = run.Dresser.Dress(frame);
             if (bake.TryTake(bake.Program, out var batch, mostTaps: 1)) {
+                granted += batch.Samples;
                 if (Assert.Single(batch.Lattices).Searches) { held.Add(batch); }
                 else { bake.Complete(batch, Answer(batch, materials, shapes)); }
             } else if (bake.WorkingGroups > 0) {
@@ -36,6 +38,9 @@ public sealed partial class SdfMeshPathBakeLawTests {
             return held.Count == 3 || !bake.Pending;
         });
         Assert.Equal(3, held.Count);
+        Assert.Equal(granted, bake.Library.Cache.Read(SdfMeshCache.SamplesGranted));
+        // The CPU oracle answered these field rows. None went to a GPU kernel.
+        Assert.Equal(0L, bake.Library.Cache.Read(SdfMeshCache.FieldRows));
         var owners = account.ReadOwners().Owners.Where(o => o.Name == "mesh-bake-group" && o.Owned > 0).ToArray();
         Assert.Equal(3, owners.Length);
         Assert.All(owners, o => Assert.Equal(o.Owned, o.ReservationPeak));
