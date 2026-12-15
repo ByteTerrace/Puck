@@ -1,5 +1,7 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.SignedDistance.Baking;
+using Puck.SignedDistance.Queries;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -60,6 +62,30 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.True(coarse.TryEnclose(samples, certificate, center, half, out var stronger, 0.2f));
         Assert.InRange(sign * stronger, 1f, 1.66f - center.X - half.X);
         Assert.False(coarse.TryEnclose(samples, certificate, center, half, out _, 1.02f));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PricingOutDuringALevelSamplesItsPendingChildren(bool sliced) {
+        // The entire grid straddles the top face. Every first split at the end of
+        // the trial leaves two children for the following level. Neither a child
+        // nor the rest of the current level has a sign certificate.
+        var (program, _) = Program([Shapes[2] with { Center = Vector3.Zero }]);
+        var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f,
+            static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)));
+        using var field = new SdfFieldEvaluator(SdfMeshAudit.Field(program, group), SdfFieldReading.Render);
+        var lattice = new SdfMeshBakeRequest(new Vector3(-0.016f, 0.4985f, -0.032f),
+            new Vector3(0.001f), (33, 4, 65), -1, false);
+        var nested = typeof(SdfMeshPathBake).GetNestedType("BoundsDescent", System.Reflection.BindingFlags.NonPublic)!;
+        var descent = (IResumableWork)Assert.Single(nested.GetConstructors()).Invoke(
+            [field, lattice, (0L, 0L), 1L, (Func<bool>)(() => !sliced)]);
+        while (!descent.Advance(sliced ? WorkBudget.Until(1) : WorkBudget.Unbounded)) { }
+        Assert.True((bool)nested.GetProperty("PricedOut")!.GetValue(descent)!);
+        var blocks = nested.GetProperty("Blocks")!.GetValue(descent)!;
+        var fills = (float[])blocks.GetType().GetProperty("Fill")!.GetValue(blocks)!;
+        Assert.Equal(fills.Length, (int)blocks.GetType().GetProperty("Sampled")!.GetValue(blocks)!);
+        Assert.All(fills, value => Assert.True(float.IsNaN(value)));
     }
 
     [Fact]

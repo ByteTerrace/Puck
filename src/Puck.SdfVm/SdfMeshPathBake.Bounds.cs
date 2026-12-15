@@ -772,10 +772,14 @@ public sealed partial class SdfMeshPathBake {
                 if ((run > 1) && !(m_helpersIdle ?? PoolFork.Idle)()) { run = 1; }
 
                 m_stopped |= !Pays();
-                // Every box not yet settled when the walks stop paying is sampled.
+                // A run earlier in this level may already have queued children.
+                // Both those children and the untouched tail still need samples.
+                // Leaving either at the array's default would assert a zero field.
                 if (m_stopped) {
-                    for (var at = first; at < level.Count; at++) {
-                        Settle(box: level[at], fill: float.NaN);
+                    var count = level.Count + m_next.Count;
+                    for (var at = first; at < count; at++) {
+                        var box = at < level.Count ? level[at] : m_next[at - level.Count];
+                        Settle(box, float.NaN);
                         if ((at & 127) == 0) { yield return false; }
                     }
                     yield break;
