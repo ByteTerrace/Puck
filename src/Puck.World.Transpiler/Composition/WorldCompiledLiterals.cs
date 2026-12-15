@@ -139,6 +139,18 @@ internal readonly record struct WorldCompiledLiteral(int Input, int Source, int 
     // Read only the old values needed for the source proof. The rest of a persisted document
     // goes directly into its final destination, even when the replacement lengths differ.
     public static bool TryEdit(WorldCompiledSource prior, Stream source, int length, out WorldCompiledSource? compiled) {
+        var start = source.Position;
+        if (TryLiterals(prior, source, length, out compiled)) { return true; }
+        source.Position = start;
+        if (prior.Declarations is not { } declarations) { return false; }
+        try {
+            return declarations.TryEdit(prior, source, length, out compiled);
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            return false;
+        }
+    }
+
+    private static bool TryLiterals(WorldCompiledSource prior, Stream source, int length, out WorldCompiledSource? compiled) {
         compiled = null;
         if (prior.Literals.Length == 0 || prior.Worlds.Count != 0 || prior.Tests.Count != 0) { return false; }
         var start = source.Position;
@@ -186,7 +198,7 @@ internal readonly record struct WorldCompiledLiteral(int Input, int Source, int 
             source.Position = start + from;
         }
         source.ReadExactly(result.AsSpan(at));
-        compiled = prior with { Inputs = inputs, Document = result, Literals = next };
+        compiled = prior with { Inputs = inputs, Document = result, Literals = next, Declarations = prior.Declarations?.Move(prior.Literals, next, inputs) };
         WorldBootWork.Count(WorldBootWork.CompiledLiterals, edited);
         return true;
     }

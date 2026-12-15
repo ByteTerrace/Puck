@@ -32,10 +32,11 @@ public sealed record WorldCompiledTest(string Name, string Test, string? Subject
 /// <param name="Inputs">Every file fact the compile read, the source first.</param>
 public sealed record WorldCompiledSource(byte[]? Document, bool EmitsDocument, IReadOnlyList<WorldCompiledWorld> Worlds, string? Schema, IReadOnlyList<WorldCompiledTest> Tests, IReadOnlyList<CompileInput> Inputs) {
     internal WorldCompiledLiteral[] Literals { get; init; } = [];
+    internal WorldCompiledDeclarations? Declarations { get; init; }
     /// <summary>Gets the retained UTF-8 payload and source and output coordinates used by direct literal edits.</summary>
     public long RetainedBytes {
         get {
-            var bytes = (Document?.LongLength ?? 0L) + Literals.LongLength * 4 * sizeof(int);
+            var bytes = (Document?.LongLength ?? 0L) + Literals.LongLength * 4 * sizeof(int) + (Declarations?.RetainedBytes ?? 0);
             foreach (var world in Worlds) {
                 if (!ReferenceEquals(world.Json, Document)) { bytes += world.Json.LongLength; }
             }

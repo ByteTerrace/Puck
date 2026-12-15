@@ -164,6 +164,7 @@ public static partial class WorldDocumentEmitter {
         _ = GetOrCreateGeneratedNames(scope: scope);
         _ = ModuleAliases(scope: scope);
 
+        WorldBootWork.Count(WorldBootWork.DeclarationsLowered, document.Statements.Count);
         scope.IndexDeclarations(statements: document.Statements);
         IndexInheritedEnums(document: document, enums: (inheritedEnums ?? []), scope: scope);
         RegisterDirectEnums(statements: document.Statements, scope: scope);
@@ -171,6 +172,8 @@ public static partial class WorldDocumentEmitter {
         var expandedRoot = ExpandRootStatements(statements: document.Statements, scope: scope, diagnostics: diagnostics);
 
         IndexExpandedDeclarations(expandedRoot: expandedRoot, scope: scope);
+        WorldBootWork.Count(WorldBootWork.DeclarationsEmitted, expandedRoot.Count(static pair =>
+            pair.Statement is not (LetNode or TemplateNode or TestDeclarationNode or ImportNode { NamesFile: true })));
         _ = DocumentLowering.At(
             context: typeof(WorldDefinition),
             lower: () => {

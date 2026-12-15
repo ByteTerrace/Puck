@@ -294,6 +294,11 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <summary>Gets the number of document literals re-emitted from a proved source edit without lowering the surrounding statements.</summary>
     public static WorkKind CompiledLiterals { get; } = Registry.Declare("world.boot.compiled-literals", "count", WorkClass.Pacing);
 
+    /// <summary>Gets the number of root declarations submitted to lowering, including their local bindings.</summary>
+    public static WorkKind DeclarationsLowered { get; } = Registry.Declare("world.boot.declarations-lowered", "count", WorkClass.Pacing);
+    /// <summary>Gets the number of expanded root declarations sent to the emitter, excluding lexical bindings.</summary>
+    public static WorkKind DeclarationsEmitted { get; } = Registry.Declare("world.boot.declarations-emitted", "count", WorkClass.Pacing);
+
     /// <summary>Gets the ledger's kinds, in the order a report lists them.</summary>
     public static ReadOnlySpan<WorkKind> Kinds =>
         Registry.Kinds;
