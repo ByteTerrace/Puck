@@ -9,8 +9,8 @@ namespace Puck.SdfVm;
 /// open edges stay fixed through collapse, including every collinear seam vertex, so independently chosen levels
 /// meet edge for edge. No new surface or clipping plane is introduced.</summary>
 public static class SdfMeshChunks {
-    /// <summary>The side of a spatial bin in metres. Triangles belong to their centroid's bin; its box includes their
-    /// complete extent, so bin boundaries never clip a triangle.</summary>
+    /// <summary>The initial side of a spatial bin in metres. Triangles belong to their centroid's bin. A dense
+    /// bin can split further before collapse. Every piece includes its triangles' complete extent.</summary>
     public const float Side = 8f;
     /// <summary>The contour triangles past which one static shape's mesh is chunked as a union's is, so its collapse
     /// runs in pieces at once rather than on one worker for seconds. Below it a chunk's locked seams would only
@@ -44,8 +44,8 @@ public static class SdfMeshChunks {
     /// for none.</param>
     /// <param name="allocator">The native allocator the merge's and the binning's lists come from, or
     /// <see langword="null"/> to rent them.</param>
-    /// <returns>The pieces: one, the whole merged surface, for a mesh no larger than one chunk, empty, or filling one bin;
-    /// else one a filled bin, in the order the bins were met.</returns>
+    /// <returns>The pieces, in first-encounter order of the initial bins, then low side before high within a
+    /// divided bin. A mesh with no triangles or only one piece keeps the whole merged surface.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
     public static Pieces Split(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null) {
         using var splitting = BeginSplit(allocator: allocator, mesh: mesh, owner: owner);
@@ -89,7 +89,7 @@ public static class SdfMeshChunks {
     public sealed class Splitting : IResumableWork, IDisposable {
         // The split's phases, in order: the merge; each triangle binned; each bin's triangles counted and ordered; each
         // bin's vertices counted; and each piece filled in.
-        private enum Phase : byte { Merge, Bins, Counted, Ordered, Vertices, Filled, Ended }
+        private enum Phase : byte { Merge, Bins, Counted, Ordered, Bounds, Histogram, Partition, Append, Vertices, Filled, Ended }
 
         private readonly SdfMesh m_input;
         private readonly IAllocationObserver? m_owner;
@@ -118,6 +118,14 @@ public static class SdfMeshChunks {
         private OwnedBuffer<int> m_starts = null!;
         private OwnedBuffer<int> m_order = null!;
         private OwnedBuffer<int> m_filledTo = null!;
+        // A second cut is worthwhile when the two halves average a whole mesh each.
+        // Each axis has a centroid histogram and a difference table of triangles crossing
+        // each possible cut. A cut crossing fewer faces locks fewer vertices at coarse levels.
+        private const int DenseTriangles = 2 * WholeTriangles;
+        private const int Buckets = 64;
+        private OwnedBuffer<(int Count, int Crossing)> m_histogram = null!;
+        private Vector3 m_minimum, m_maximum;
+        private int m_axis, m_cut, m_lower;
         // Each bin's vertices and their sum, the piece each vertex was last met in, and the piece under way.
         private OwnedBuffer<int> m_vertexCounts = null!;
         private OwnedBuffer<int> m_seen = null!;
@@ -185,6 +193,10 @@ public static class SdfMeshChunks {
             Phase.Bins => Bins(budget: budget),
             Phase.Counted => Counted(budget: budget),
             Phase.Ordered => Ordered(budget: budget),
+            Phase.Bounds => Bounds(budget),
+            Phase.Histogram => Histogram(budget),
+            Phase.Partition => Partition(budget),
+            Phase.Append => Append(budget),
             Phase.Vertices => Vertices(budget: budget),
             Phase.Filled => Filled(budget: budget),
             _ => true,
@@ -236,7 +248,7 @@ public static class SdfMeshChunks {
 
             var size = (mesh.PositionHigh - m_low);
 
-            if (VectorFunctions.MaxComponent(value: size) <= Side) { return End(pieces: new Pieces(whole: mesh)); }
+            if (mesh.TriangleCount <= DenseTriangles && VectorFunctions.MaxComponent(value: size) <= Side) { return End(pieces: new Pieces(whole: mesh)); }
             m_scope = new RentedScope(allocator: m_allocator, owner: m_owner);
             m_bins = m_scope.LongMap<int>(capacity: MostChunks);
             m_binOf = m_scope.Buffer<int>(length: mesh.TriangleCount);
@@ -258,7 +270,7 @@ public static class SdfMeshChunks {
                 if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
 
                 var triangle = m_cursor++;
-                var centre = (((((positions[((int)indices[(3 * triangle)])] + positions[((int)indices[((3 * triangle) + 1)])]) + positions[((int)indices[((3 * triangle) + 2)])]) / 3f) - m_low) / m_side);
+                var centre = (Centroid(triangle, indices, positions) - m_low) / m_side;
                 var key = BinKey(x: ((int)MathF.Floor(x: centre.X)), y: ((int)MathF.Floor(x: centre.Y)), z: ((int)MathF.Floor(x: centre.Z)));
 
                 if (!m_bins.TryGetValue(key: key, value: out var bin)) {
@@ -273,9 +285,10 @@ public static class SdfMeshChunks {
                 }
                 m_binOf[triangle] = bin;
             }
-            if (m_bins.Count == 1) { return End(pieces: new Pieces(whole: m_mesh)); }
+            if (m_bins.Count == 1 && triangleCount <= DenseTriangles) { return End(pieces: new Pieces(whole: m_mesh)); }
             m_parts = m_bins.Count;
-            m_starts = m_scope!.Buffer<int>(length: (m_parts + 1), clear: true);
+            var capacity = triangleCount > DenseTriangles ? MostChunks : m_parts;
+            m_starts = m_scope!.Buffer<int>(capacity + 1, clear: true);
             m_order = m_scope.Buffer<int>(length: triangleCount);
 
             return Enter(phase: Phase.Counted);
@@ -289,7 +302,7 @@ public static class SdfMeshChunks {
                 m_starts[(m_binOf[m_cursor++] + 1)]++;
             }
             for (var part = 0; (part < m_parts); part++) { m_starts[(part + 1)] += m_starts[part]; }
-            m_filledTo = m_scope!.Buffer<int>(length: m_parts, clear: true);
+            m_filledTo = m_scope!.Buffer<int>(m_starts.Length - 1, clear: true);
 
             return Enter(phase: Phase.Ordered);
         }
@@ -305,12 +318,146 @@ public static class SdfMeshChunks {
 
                 m_order[(m_starts[part] + m_filledTo[part]++)] = triangle;
             }
+            return Balance();
+        }
+
+        private static Vector3 Centroid(int triangle, ReadOnlySpan<uint> indices, ReadOnlySpan<Vector3> positions) {
+            var start = 3 * triangle;
+            return (positions[(int)indices[start]] + positions[(int)indices[start + 1]] + positions[(int)indices[start + 2]]) / 3f;
+        }
+
+        // One large bin can keep a single worker busy long after its peers finish. Spend the
+        // remaining piece slots on the heaviest runs first. The offsets delimit each run even
+        // when an indivisible run has had its remaining demand (m_filledTo) set to zero.
+        private bool Balance() {
+            if (m_parts < MostChunks) {
+                var largest = DenseTriangles;
+                for (var part = 0; part < m_parts; part++) {
+                    if (m_filledTo[part] <= largest) { continue; }
+                    largest = m_filledTo[part];
+                    m_part = part;
+                }
+                if (largest > DenseTriangles) {
+                    m_minimum = new(float.PositiveInfinity);
+                    m_maximum = new(float.NegativeInfinity);
+                    return Enter(Phase.Bounds);
+                }
+            }
+            if (m_parts == 1) { return End(new Pieces(m_mesh)); }
             m_vertexCounts = m_scope!.Buffer<int>(length: m_parts, clear: true);
             m_seen = m_scope.Buffer<int>(length: m_positions.Length, clear: true);
             m_vertexCount = 0;
             m_part = 0;
 
             return Enter(phase: Phase.Vertices);
+        }
+        private bool Bounds(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var indices = m_indices.Span;
+            var start = m_starts[m_part];
+            var done = 0;
+            while (m_cursor < m_filledTo[m_part]) {
+                if (SdfMeshSteps.Stops(ref done, SdfMeshSteps.Small, budget)) { return false; }
+                var point = Centroid(m_order[start + m_cursor++], indices, positions);
+                m_minimum = Vector3.Min(m_minimum, point);
+                m_maximum = Vector3.Max(m_maximum, point);
+            }
+            m_histogram ??= m_scope!.Buffer<(int, int)>(3 * Buckets);
+            m_histogram.GetSpan().Clear();
+            return Enter(Phase.Histogram);
+        }
+        private bool Histogram(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var indices = m_indices.Span;
+            var start = m_starts[m_part];
+            var count = m_filledTo[m_part];
+            var done = 0;
+            Span<double> scale = stackalloc double[3];
+            for (var axis = 0; axis < 3; axis++) {
+                var width = (double)m_maximum[axis] - m_minimum[axis];
+                scale[axis] = width > 0 && double.IsFinite(width) ? Buckets / width : 0;
+            }
+            while (m_cursor < count) {
+                if (SdfMeshSteps.Stops(ref done, SdfMeshSteps.Medium, budget)) { return false; }
+                var first = 3 * m_order[start + m_cursor];
+                var a = positions[(int)indices[first]];
+                var b = positions[(int)indices[first + 1]];
+                var c = positions[(int)indices[first + 2]];
+                var centre = (a + b + c) / 3f;
+                var low = Vector3.Min(a, Vector3.Min(b, c));
+                var high = Vector3.Max(a, Vector3.Max(b, c));
+                var packed = 0;
+                for (var axis = 0; axis < 3; axis++) {
+                    if (scale[axis] == 0) { continue; }
+                    var firstBucket = axis * Buckets;
+                    var origin = m_minimum[axis];
+                    var bin = Bucket(centre[axis], origin, scale[axis]);
+                    packed |= bin << (axis * 8);
+                    m_histogram[firstBucket + bin].Count++;
+                    var from = Bucket(low[axis], origin, scale[axis]);
+                    var to = Bucket(high[axis], origin, scale[axis]);
+                    if (from == to) { continue; }
+                    m_histogram[firstBucket + from].Crossing++;
+                    m_histogram[firstBucket + to].Crossing--;
+                }
+                m_binOf[m_cursor++] = packed;
+            }
+            // Within a 40:60 balance prefer the fewest crossed triangles. If equal centroid
+            // groups prevent that balance, take the nearest possible split without separating them.
+            var best = (Excess: count, Crossing: count, Difference: count);
+            for (var axis = 0; axis < 3; axis++) {
+                var lower = 0;
+                var crossing = 0;
+                for (var bucket = 0; bucket < Buckets - 1; bucket++) {
+                    var row = m_histogram[axis * Buckets + bucket];
+                    lower += row.Count;
+                    crossing += row.Crossing;
+                    if (lower == 0 || lower == count) { continue; }
+                    var difference = Math.Abs(lower - (count - lower));
+                    var score = (Math.Max(0, difference - count / 5), crossing, difference);
+                    if (score.CompareTo(best) >= 0) { continue; }
+                    best = score;
+                    m_axis = axis;
+                    m_cut = bucket;
+                }
+            }
+            if (best.Difference == count) {
+                m_filledTo[m_part] = 0;
+                return Balance();
+            }
+            m_lower = 0;
+            return Enter(Phase.Partition);
+        }
+        private static int Bucket(float value, double origin, double scale) =>
+            (int)Math.Clamp((value - origin) * scale, 0, Buckets - 1);
+
+        // Both halves keep their original triangle order. Compact the low half in place and
+        // reuse the consumed bucket indices for the upper half, so no triangle-sized table grows.
+        private bool Partition(WorkBudget budget) {
+            var start = m_starts[m_part];
+            var done = 0;
+            while (m_cursor < m_filledTo[m_part]) {
+                if (SdfMeshSteps.Stops(ref done, SdfMeshSteps.Small, budget)) { return false; }
+                var at = m_cursor++;
+                var triangle = m_order[start + at];
+                if (((m_binOf[at] >> (8 * m_axis)) & 255) <= m_cut) { m_order[start + m_lower++] = triangle; }
+                else { m_binOf[at - m_lower] = triangle; }
+            }
+            return Enter(Phase.Append);
+        }
+        private bool Append(WorkBudget budget) {
+            var start = m_starts[m_part] + m_lower;
+            var upper = m_filledTo[m_part] - m_lower;
+            if (!SdfMeshSteps.Copy<int>(m_binOf.AsSpan(0, upper), m_order.AsSpan(start, upper), ref m_cursor, budget)) { return false; }
+
+            var at = m_part + 1;
+            m_starts.AsSpan(at, m_parts + 1 - at).CopyTo(m_starts.AsSpan(at + 1));
+            m_filledTo.AsSpan(at, m_parts - at).CopyTo(m_filledTo.AsSpan(at + 1));
+            m_starts[at] = start;
+            m_filledTo[m_part] = m_lower;
+            m_filledTo[at] = upper;
+            m_parts++;
+            return Balance();
         }
         // Counts each bin's vertices, bin by bin, the cursor running over the order (each bin's triangles in turn).
         private bool Vertices(WorkBudget budget) {

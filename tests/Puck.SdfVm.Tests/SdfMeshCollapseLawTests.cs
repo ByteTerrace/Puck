@@ -94,6 +94,49 @@ public sealed class SdfMeshCollapseLawTests {
     }
 
     [Fact]
+    public void ADenseSingleBinSplitsAcrossAStableSeamBeforeLevelling() {
+        var source = Sphere(152);
+        Assert.True(source.TriangleCount > 2 * SdfMeshChunks.WholeTriangles);
+        var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => 8L << 30, installedPhysicalBytes: 16L << 30);
+        using var owner = account.CreateOwner("chunk-test", memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace);
+        using var splitting = SdfMeshChunks.BeginSplit(source, owner);
+        var budget = WorkBudget.Until(1);
+        while (!splitting.Advance(budget)) { }
+        var parts = splitting.Take();
+        Assert.Equal(0L, owner.Bytes);
+        Assert.Equal(2, parts.Count);
+        Assert.Equal(source.TriangleCount, parts.TriangleCount(0) + parts.TriangleCount(1));
+        var direct = SdfMeshChunks.Split(source);
+        for (var part = 0; part < parts.Count; part++) {
+            Assert.InRange(parts.TriangleCount(part), source.TriangleCount * 2 / 5, source.TriangleCount * 3 / 5);
+            Assert.Equal(direct.TriangleCount(part), parts.TriangleCount(part));
+            parts.Level(part, owner: owner);
+        }
+        var joined = parts.Join();
+        Assert.Equal(0L, owner.Bytes);
+        Assert.Equal(0, OpenEdges(joined.Positions.Span, joined.Indices.Span));
+        var seam = Boundary(joined.Chunks[0], joined.Chunks[0].Indices);
+        Assert.NotEmpty(seam);
+        foreach (var part in joined.Chunks) {
+            Assert.NotEmpty(part.Levels);
+            Assert.True(seam.SetEquals(Boundary(part, part.Indices)));
+            for (var level = 1; level <= part.Levels.Count; level++) {
+                Assert.True(seam.SetEquals(Boundary(part, part.LevelIndices(level))));
+            }
+        }
+    }
+
+    [Fact]
+    public void CoincidentCentroidsCannotSpendTheRemainingChunkSlots() {
+        var indices = new uint[(2 * SdfMeshChunks.WholeTriangles + 1) * 3];
+        for (var at = 0; at < indices.Length; at++) { indices[at] = (uint)(at % 3); }
+        var source = new SdfMesh(new Vector3[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY }, indices);
+        var parts = SdfMeshChunks.Split(source);
+        Assert.Equal(1, parts.Count);
+        Assert.Same(source, parts.Join());
+    }
+
+    [Fact]
     public void IndependentlyLevelledChunksKeepEverySeamEdgeThroughTheStore() {
         var source = Sphere(cells: 24);
         var large = new SdfMesh(positions: source.Positions.ToArray().Select(selector: static p => (p * 12f)).ToArray(), indices: source.Indices,
