@@ -1162,7 +1162,11 @@ internal static partial class SdfDualContouring {
 
         foreach (var _ in Pieces(owners: owners, quads: quads, sets: pieceSets)) { yield return false; }
 
-        int Root(int vertex) => pieceSets.Find(element: vertex);
+        // A merged block can join two disjoint segments on its face to one pair of sites. Preserve
+        // both fine patches at such a pinch before fitting planes or moving the coarse vertex.
+        using var roots = new OwnedBuffer<int>(grid.Allocator, grid.Workspace);
+        foreach (var _ in SeparateSheets(pieceSets, roots, vertexCount, quads, grid.Allocator, grid.Workspace)) { yield return false; }
+        int Root(int vertex) => roots.Length == 0 ? vertex : roots[vertex];
 
         // A merged vertex is an unowned vertex or the root of a piece, so the merged arrays are sized exactly once and
         // filled in place, rather than grown as lists and copied.
@@ -1408,22 +1412,8 @@ internal static partial class SdfDualContouring {
         });
 
         // The vertices a quad keeps once its merged corners collapse, or zero for a quad that collapses to fewer than three.
-        int Collapse(int quad, Span<int> distinct) {
-            var count = 0;
-
-            for (var corner = 0; (corner < 4); corner++) {
-                var vertex = remap[quads[((4 * quad) + corner)]];
-
-                if ((count == 0) || (distinct[(count - 1)] != vertex)) {
-                    distinct[count++] = vertex;
-                }
-            }
-            if ((count > 1) && (distinct[(count - 1)] == distinct[0])) {
-                count--;
-            }
-
-            return (((count < 3) || ((count == 4) && ((distinct[0] == distinct[2]) || (distinct[1] == distinct[3])))) ? 0 : count);
-        }
+        int Collapse(int quad, Span<int> distinct) =>
+            MappedCorners(quads.AsSpan(4 * quad, 4), remap.GetSpan(), distinct);
 
         var keptQuads = 0;
 
@@ -1527,6 +1517,79 @@ internal static partial class SdfDualContouring {
             yield return false;
         }
     }
+    // Count only polygon sides the merge actually keeps. A collapsed strip with two distinct
+    // corners contributes no sides, even if its fine edges ran between two different blocks.
+    private static int MappedCorners(ReadOnlySpan<int> corners, ReadOnlySpan<int> map, Span<int> distinct) {
+        var count = 0;
+        foreach (var corner in corners) {
+            var vertex = map[corner];
+            if (count == 0 || distinct[count - 1] != vertex) { distinct[count++] = vertex; }
+        }
+        if (count > 1 && distinct[count - 1] == distinct[0]) { count--; }
+        return count < 3 || (count == 4 && (distinct[0] == distinct[2] || distinct[1] == distinct[3])) ? 0 : count;
+    }
+
+    private static IEnumerable<bool> SeparateSheets(DisjointSet pieces, OwnedBuffer<int> roots, int count,
+        OwnedBuffer<int> quads, IAllocator? allocator, IAllocationObserver? workspace) {
+        const byte Merged = 1, Separate = 2;
+        using var state = new OwnedBuffer<byte>(allocator, workspace);
+        var joined = 0;
+        for (var vertex = 0; vertex < count; vertex++) {
+            if ((vertex & 2047) == 0) { yield return false; }
+            var root = pieces.Find(vertex);
+            if (vertex != root) {
+                if (joined++ == 0) {
+                    roots.Resize(count, clear: false, preserve: false);
+                    state.Resize(count);
+                    for (var before = 0; before < vertex; before++) {
+                        if ((before & 2047) == 0) { yield return false; }
+                        roots[before] = before;
+                    }
+                }
+                state[root] = Merged;
+            }
+            if (joined != 0) { roots[vertex] = root; }
+        }
+        if (joined == 0) { yield break; }
+
+        // Restoring one block may expose a side of a strip its neighbour is still collapsing.
+        // Revisit the incidence only when a piece was removed. No rejected piece can rejoin.
+        using var sides = new OwnedLongMap<byte>(allocator, workspace, Math.Min(quads.Length / 2, joined * 3));
+        while (true) {
+            var changed = false;
+            for (var start = 0; start < quads.Length; start += 4 * ResumeItems) {
+                Count(start, Math.Min(start + 4 * ResumeItems, quads.Length));
+                yield return false;
+            }
+            if (!changed) { yield break; }
+            sides.Clear();
+            for (var vertex = 0; vertex < count; vertex++) {
+                if ((vertex & 2047) == 0) { yield return false; }
+                if (state[roots[vertex]] == Separate) { roots[vertex] = vertex; }
+            }
+
+            void Count(int first, int end) {
+                Span<int> mapped = stackalloc int[4];
+                for (var i = first; i < end; i += 4) {
+                    var kept = MappedCorners(quads.AsSpan(i, 4), roots.GetSpan(), mapped);
+                    for (var corner = 0; corner < kept; corner++) {
+                        var a = mapped[corner];
+                        var b = mapped[(corner + 1) % kept];
+                        if (state[a] != Merged && state[b] != Merged) { continue; }
+                        var side = PackedIntPair.PackUnordered(a, b);
+                        if (!sides.TryGetValue(side, out var n)) { sides.Add(side, 1); }
+                        else if (n == 1) { sides.Set(side, 2); }
+                        else {
+                            if (state[a] == Merged) { state[a] = Separate; }
+                            if (state[b] == Merged) { state[b] = Separate; }
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Splits each piece `unheld` names (by its root) whose fine crossings' planes meet along a crease past its block
     // into one piece per face, giving each face's fine vertices an owner of its own (CreaseFaces), and returns those
     // owners; none where `unheld` is null. Merge names the pieces whose merged vertex its settle returned. A block's

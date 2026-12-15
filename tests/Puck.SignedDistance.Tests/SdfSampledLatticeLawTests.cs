@@ -156,8 +156,21 @@ public sealed class SdfSampledLatticeLawTests {
         Assert.Equal(expected: expectedEdges.ToArray(), actual: edges.ToArray());
     }
     [Fact]
-    public void ThinDiscRefinesIntoAClosedTwoManifold() {
-        var contour = Bake(refine: true);
+    public void ThinDiscRefinesIntoAClosedTwoManifold() => AssertClosed(Bake(refine: true));
+
+    [Fact]
+    public void AGradedMergeKeepsTheTwoSheetsOnEitherSideOfASaddleSeparate() {
+        // The ripples make two neighbouring patches meet the same pair of prospective
+        // coarse vertices. Merging both would leave four triangles on one edge.
+        static float Ripple(Vector3 p) => p.Length() - 0.107f
+            + 0.015f * MathF.Sin((p.X + 0.0031f) * 308f)
+                * MathF.Sin((p.Y + 0.0039f) * 308f) * MathF.Sin((p.Z + 0.0081f) * 308f);
+
+        AssertClosed(Bake(field: Ripple, material: null, refine: true,
+            regions: [new SdfLatticeRegion(Origin, new(0f, 0.24f, 0.24f), Factor)]));
+    }
+
+    private static void AssertClosed(SdfContour contour) {
         var uses = new Dictionary<(int, int), int>();
 
         foreach (var (a, b, c) in Triangles(contour: contour)) {
