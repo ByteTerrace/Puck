@@ -1,7 +1,9 @@
 using System.Numerics;
 using Puck.Abstractions.Jobs;
+using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using Puck.SignedDistance.Queries;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -62,6 +64,45 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.True(coarse.TryEnclose(samples, certificate, center, half, out var stronger, 0.2f));
         Assert.InRange(sign * stronger, 1f, 1.66f - center.X - half.X);
         Assert.False(coarse.TryEnclose(samples, certificate, center, half, out _, 1.02f));
+    }
+
+    [Fact]
+    public void ACompactCurveKeepsItsDeclaredDetailAlongTheBend() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        const float Detail = 0.002f;
+        var program = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 0.09f, detail: Detail)
+            .ResetPoint().Sweep(new Vector3(-0.038f, 0f, 0f), new Vector3(0f, -0.0512f, -0.020f),
+                new Vector3(0.038f, 0.0032f, 0f), 0.00144f, 0.00144f, 0f, 1, 0f, 0f, material)
+            .EndInstance().Build();
+        var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f,
+            static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)));
+        var cell = Vector3.Zero;
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            PlannedTier = static group => group.FloorTier,
+            RefinementObserver = (_, map) => cell = map.Cell,
+        });
+        var field = new SdfMeshCpuField(SdfMeshAudit.Field(program, group));
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+        TestLiveness.Until(reason: run.Bake.Describe, step: () => {
+            _ = run.Dresser.Dress(frame);
+            if (run.Bake.TryTake(run.Bake.Program, out var batch)) {
+                var bytes = new byte[batch.OutputBytes];
+                var offset = 0;
+                foreach (var lattice in batch.Lattices) {
+                    _ = field.Answer(lattice, bytes, offset);
+                    offset += lattice.OutputBytes;
+                }
+                run.Bake.Complete(batch, bytes);
+            }
+            return !run.Bake.Pending;
+        });
+        var mesh = Assert.Single(run.Dresser.Dress(frame).DressedDraws()).Mesh;
+        var (open, nonManifold, _) = SdfMeshAudit.EdgeCounts(mesh);
+        Assert.Equal(0, open);
+        Assert.Equal(0, nonManifold);
+        Assert.InRange(cell.X, 0.0001f, MathF.Max(Detail, 1.5f * cell.Z));
+        Assert.InRange(cell.Y, 0.0001f, MathF.Max(Detail, 1.5f * cell.Z));
     }
 
     [Theory]

@@ -3064,8 +3064,8 @@ public sealed partial class SdfMeshPathBake {
         return true;
     }
     // The lattice over a group's box: `longest` samples along its longest axis and the same spacing along the others,
-    // never fewer than `minimum` samples along any. A final lattice's spacing is never finer than MinimumCell at the group's
-    // metre (SdfMeshBakeGroup.Metre), so a small part meshes at the detail a view resolves rather than at its own scale.
+    // never fewer than `minimum` samples along any. MinimumCell limits the density at the group's metre, except where
+    // those minimum counts would leave a compact detailed shape with long narrow cells.
     private static SdfMeshBakeRequest Lattice(Group group, int longest, int minimum, bool gradients) =>
         Lattice(group, longest, minimum, gradients, (group.Low, group.High));
 
@@ -3073,7 +3073,19 @@ public sealed partial class SdfMeshPathBake {
         var extent = Vector3.Max(value1: (box.High - box.Low), value2: new Vector3(value: 1.0e-4f));
         var target = (VectorFunctions.MaxComponent(value: extent) / (longest - 1));
 
-        if (gradients) { target = MathF.Max(x: target, y: (MinimumCell * group.Metre)); }
+        if (gradients) {
+            var least = MinimumCell * group.Metre;
+            // A compact detailed shape can hit the minimum sample count on all
+            // three axes. Keep the long axes within half a step of the shortest
+            // one, until the declared detail is resolved. Larger grids keep the
+            // spacing selected by their tier.
+            if (longest == FinalSamples && minimum == FinalMinimum && group.Detail > 0f &&
+                VectorFunctions.MaxComponent(extent) <= (minimum - 1) * least) {
+                var narrow = VectorFunctions.MinComponent(extent) / (minimum - 1);
+                least = MathF.Min(least, MathF.Max(group.Detail, 1.5f * narrow));
+            }
+            target = MathF.Max(target, least);
+        }
 
         var (x, y, z) = SdfMeshLattice.Dims(cell: target, extent: extent, minimum: minimum);
 
@@ -3291,8 +3303,8 @@ public sealed partial class SdfMeshPathBake {
         group.Final = final ?? FinalFor(group, tier: group.Tier);
         group.Next = SlabOf(group: group);
     }
-    // The final lattice of a group of one member (SdfMeshBakeGroup.Members): FinalSamples along its longest axis, no finer
-    // than MinimumCell. An instance that declares its own detail (SdfInstanceRange.Detail), static or riding a slot, refines
+    // The final lattice of a single member (SdfMeshBakeGroup.Members) uses at most FinalSamples on its longest axis.
+    // An instance that declares its own detail (SdfInstanceRange.Detail), static or riding a slot, refines
     // its bound's part of the box toward that spacing wherever the surface can enter a cell, as finely as
     // MaxDetailRefinement allows. A fitted group (SdfMeshBakeGroup.Fitted: a run of text, whose box is its glyphs') whose
     // lattice that refinement cannot take to its detail is spaced MaxDetailRefinement details apart instead, as budgeted
