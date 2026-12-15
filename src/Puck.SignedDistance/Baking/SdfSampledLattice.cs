@@ -1176,18 +1176,24 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     public long RingCellsVisited { get; private set; }
     /// <summary>Gets the workspace bytes <see cref="Contour"/> holds at once beyond what the lattice already holds,
     /// estimated from its crossings (<see cref="CrossingEdgeCount"/>) once they are prepared: a quad a crossing and about a
-    /// vertex a crossing, each vertex's placement planes (positions, normals, anchors, patches and its crossings' planes,
-    /// in doubles, with a quarter more for the vertices a crossed cell adds), the fine cells' map, the crossing index,
+    /// vertex a crossing, placement buffers sized by the actual patch count, the fine cells' map, the crossing index,
     /// the quads, their corners and axes as extracted, merged and freed of specks, the surface's float planes, and the
     /// diagonal choice's edge set (<see cref="ContourBytesPerCrossing"/>).</summary>
-    public long ContourWorkspaceBytes => checked(((long)CrossingEdgeCount) * ContourBytesPerCrossing);
-    /// <summary>The workspace bytes the contour holds a crossing edge (<see cref="ContourWorkspaceBytes"/>). The sum of
-    /// what it names comes to about 520 bytes (a vertex's 207 bytes of planes times 1.25, the fine cells' map and the
-    /// vertex cells, a quad's 25 bytes three times over and its material, the surface's float planes and the diagonal
-    /// choice's edge set); measured, the humanoid lab's 332 groups held a mean of 711 bytes a crossing and at most 812, and the
-    /// moon's largest group (1.76 million crossings) 930, the buffers that still grow by doubling making up the rest, more
-    /// of it the larger the surface. The crossing index reserves another two integers per edge. A bake's done line
-    /// prints the measured figure beside this one (<c>contour-held</c>).</summary>
+    public long ContourWorkspaceBytes {
+        get {
+            var full = checked(CrossingEdgeCount * ContourBytesPerCrossing);
+            if (m_factors == SdfLatticeAxes.One || m_closingBlocks is not null) { return full; }
+            // Every ordinary refined piece fits in one coarse cell. Share its planes,
+            // removing the second full set of four incident copies per crossing. Allow
+            // for all workers' largest pieces, even when a helper never joins the run.
+            // Closing blocks can span several coarse cells and keep the full estimate.
+            const long Shared = ContourBytesPerCrossing - 4 * 6 * sizeof(double);
+            return Math.Min(full, checked(CrossingEdgeCount * Shared + SdfDualContouring.PieceScratchBytes(m_factors)));
+        }
+    }
+    /// <summary>The full workspace estimate per crossing, including the crossing index's two
+    /// integers. Refined groups can reserve less once the expense of the piece scratch fits
+    /// within the plane storage saved (<see cref="ContourWorkspaceBytes"/>).</summary>
     public const long ContourBytesPerCrossing = 960 + (2 * sizeof(int));
     /// <summary>Gets the spacing the contour's finest cells have along each axis, in world units.</summary>
     public Vector3 ContourCell => (m_cell / new Vector3(m_factors.X, m_factors.Y, m_factors.Z));
@@ -3563,7 +3569,18 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // not (a doubtful one both); whether its value is finite.
     private bool MarkMeasuredHolders(Span<ulong> work, int slot, int sampleRows, int sampleWords, int planeWords) {
         var value = MeasuredValue(slot: slot);
-        var (x, y, z) = FineCoordinates(key: m_fineKeys[slot]);
+        var key = m_fineKeys[slot];
+        // The sheet walk reads this sample and its six neighbours. Publish its exact sign
+        // on the first walk over the slots, before those lookups. CloseSample invalidates
+        // the affected signs, including interpolated neighbours, if it changes this value.
+        if (m_cacheFineSigns) {
+            var word = (int)key >> 6;
+            var bit = 1UL << ((int)key & 63);
+            if (value < 0f) { m_signInside[word] |= bit; }
+            else { m_signInside[word] &= ~bit; }
+            m_signKnown[word] |= bit;
+        }
+        var (x, y, z) = FineCoordinates(key);
 
         if (value < 0f) { MarkHolders(plane: work.Slice(length: planeWords, start: (2 * sampleRows * sampleWords)), x: x, y: y, z: z); }
         if (!(value < SureInside)) { MarkHolders(plane: work.Slice(length: planeWords, start: ((2 * sampleRows * sampleWords) + planeWords)), x: x, y: y, z: z); }
@@ -3842,14 +3859,6 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var value = MeasuredValue(slot: slot);
         var (readsInside, readsOutside) = ((value < 0f), !(value < SureInside));
         var key = m_fineKeys[slot];
-        // Sheet closure has settled the samples. This single-threaded pass already has their exact signs.
-        if (m_cacheFineSigns) {
-            var word = (int)key >> 6;
-            var bit = 1UL << ((int)key & 63);
-            if (readsInside) { m_signInside[word] |= bit; }
-            else { m_signInside[word] &= ~bit; }
-            m_signKnown[word] |= bit;
-        }
         var (x, y, z) = FineCoordinates(key);
 
         foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
@@ -3948,6 +3957,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         m_contourPhase = "gradient-rows";
         foreach (var _ in ListGradientSamplesSteps()) { yield return false; }
         foreach (var _ in NumberGradientBlocks()) { yield return false; }
+        m_cellMarks.Free();
     }
     /// <summary>Lists the crossing edges and gradient samples once, before allocating their answers and rows.
     /// Call after the last fine answer. The next <see cref="SurfaceRows"/> consumes this same ordering.</summary>
@@ -4772,6 +4782,13 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         m_crossedCoarseCells.Resize(length: 0, clear: false, preserve: false);
 
         foreach (var _ in SelectCrossings()) { yield return false; }
+        // Every crossed cell now carries its final sign mask. The contour can read the
+        // occasional neighbouring corner directly when a face is ambiguous. Retire the
+        // two full-volume bit planes before sorting and issuing the gradient rows.
+        m_signBlocks.Free();
+        m_cacheFineSigns = false;
+        m_signKnown.Free();
+        m_signInside.Free();
         foreach (var _ in SdfDualContouring.SortEdges(allocator: m_allocator, observer: m_observer, values: m_crossingKeys)) { yield return false; }
         m_crossingKeys.Resize(length: SpanDistinct.Sorted(m_crossingKeys.GetSpan()), clear: false);
         foreach (var _ in Initialize(m_crossingData, m_crossingKeys.Length)) { yield return false; }

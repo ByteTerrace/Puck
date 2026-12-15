@@ -117,6 +117,72 @@ public sealed class SdfContourPacketLawTests {
         Assert.Equal(0L, account.Bytes);
     }
 
+    [Fact]
+    public void AMergedPlaneRetainsItsOrderedCrossingsAcrossPacketSuspensions() {
+        const int Side = 41;
+        const float Surface = 0.365f;
+        var account = new Account();
+        var values = new float[2 * Side * Side];
+        for (var i = 0; i < values.Length; i++) { values[i] = (i & 1) - Surface; }
+        using (var lattice = new SdfSampledLattice(Vector3.Zero, Vector3.One, 2, Side, Side, values, new int[values.Length], observer: account)) {
+            // The middle region sets the finest grid. The rest of the plane merges
+            // its fine vertices into pieces, many crossings incident to four cells.
+            SdfLatticeRegion[] regions = [
+                new(Vector3.Zero, new(1, Side - 1, Side - 1), 2, Bound: true),
+                new(new(0, 19.1f, 19.1f), new(1, 20.9f, 20.9f), 8, Bound: true),
+            ];
+            for (var points = lattice.Refine(8, regions); !points.IsEmpty; points = lattice.RefineNear()) {
+                var answers = new float[points.Length];
+                for (var i = 0; i < points.Length; i++) { answers[i] = points.Span[i].X - Surface; }
+                lattice.AnswerRefinement(0, answers, new int[points.Length]);
+            }
+            var (rows, edges) = lattice.SurfaceRows();
+            var distances = new float[rows.Length];
+            var roots = new float[rows.Length * (int)SdfEdgeRoot.AnswerWords];
+            _ = SdfEdgeRoot.Search(rows.Span, edges.Span, (probes, probed, gradients, _) => {
+                for (var i = 0; i < probes.Length; i++) {
+                    probed[i] = probes[i].X - Surface;
+                    gradients[i] = Vector3.UnitX;
+                }
+            }, distances, roots);
+            lattice.AnswerSurface(0, distances, roots);
+            using var release = lattice.BeginReleaseSurfaceRows();
+            while (!release.Advance(WorkBudget.Until(1))) { }
+            var held = account.Bytes;
+            account.ResetPeak();
+            Assert.True(lattice.ContourWorkspaceBytes < lattice.CrossingEdgeCount * SdfSampledLattice.ContourBytesPerCrossing);
+            var expected = lattice.Contour(helpersIdle: static () => false);
+            Assert.InRange(account.Peak - held, 1L, lattice.ContourWorkspaceBytes);
+            Assert.True(expected.VertexCount > 0 && expected.VertexCount < lattice.CrossingEdgeCount / 2);
+            for (var vertex = 0; vertex < expected.VertexCount; vertex++) {
+                Assert.InRange(MathF.Abs(expected.PositionOf(vertex).X - Surface), 0f, 0.0001f);
+            }
+            Assert.Equal(held, account.Bytes);
+
+            var queue = new SdfGeometryPackets(observer: account);
+            lattice.Geometry = queue;
+            using var run = lattice.BeginContour(helpersIdle: static () => true);
+            var dispatched = 0;
+            while (!run.Advance(WorkBudget.Until(1))) {
+                if (queue.Pending is not { } packet) { continue; }
+                Assert.Equal(SdfGeometryKind.Contour, packet.Kind);
+                for (var i = 0; i < packet.Rows; i++) {
+                    packet.Output.Span[4 * i + 3] = 0x80000000u;
+                }
+                dispatched += packet.Rows;
+                packet.Answer();
+            }
+            Assert.True(dispatched > 0);
+            var actual = run.Take();
+            Assert.InRange(account.Peak - held, 1L, lattice.ContourWorkspaceBytes);
+            Assert.True(expected.Positions.Span.SequenceEqual(actual.Positions.Span));
+            Assert.True(expected.Normals.Span.SequenceEqual(actual.Normals.Span));
+            Assert.True(expected.Quads.Span.SequenceEqual(actual.Quads.Span));
+            Assert.True(expected.Patches.Span.SequenceEqual(actual.Patches.Span));
+        }
+        Assert.Equal(0L, account.Bytes);
+    }
+
     private static SdfSampledLattice Plane(Account account, bool split = false) {
         var distances = new float[2 * 33 * 33];
         for (var i = 0; i < distances.Length; i++) { distances[i] = 2 * (i & 1) - 1f; }
@@ -135,7 +201,15 @@ public sealed class SdfContourPacketLawTests {
     }
 
     private sealed class Account : IAllocationObserver {
+        private readonly Lock m_gate = new();
         public long Bytes { get; private set; }
-        public void Change(long bytes, MemoryBacking backing) => Bytes += bytes;
+        public long Peak { get; private set; }
+        public void ResetPeak() => Peak = Bytes;
+        public void Change(long bytes, MemoryBacking backing) {
+            lock (m_gate) {
+                Bytes += bytes;
+                Peak = Math.Max(Peak, Bytes);
+            }
+        }
     }
 }
