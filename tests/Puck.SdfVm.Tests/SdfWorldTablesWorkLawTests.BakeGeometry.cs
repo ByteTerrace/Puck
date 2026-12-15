@@ -46,7 +46,12 @@ public sealed partial class SdfWorldTablesWorkLawTests {
                     rig.Engine.Pack(frame);
                     rig.Engine.SubmitUpload();
                 }
-                Assert.True(client.TryTake(rig.Engine, int.MaxValue, new(0, false), out var job, out _), bake.Describe());
+                // The demand worker may still own the nonblocking frame gate. Pump the same
+                // offer until admitted. Every accepted window must still advance both slices.
+                object? job = null;
+                Assert.True(SpinWait.SpinUntil(() => client.TryTake(rig.Engine, int.MaxValue, new(0, false), out job, out _),
+                    TimeSpan.FromSeconds(5)), bake.Describe());
+                Assert.NotNull(job);
                 windows.Add(job);
                 var batch = Assert.IsType<SdfMeshBakeBatch>(job.GetType().GetProperty("Batch")!.GetValue(job));
                 var window = Assert.Single(batch.Lattices);
