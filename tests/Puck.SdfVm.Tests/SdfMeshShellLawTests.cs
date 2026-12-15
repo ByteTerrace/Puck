@@ -54,6 +54,24 @@ public sealed class SdfMeshShellLawTests {
     }
 
     [Fact]
+    public void ThreeDistinctSitesOnTheSameCodeSurviveASecondOccupiedStep() {
+        var offset = Vector3.UnitX * 0.0000001f;
+        Vector3[] vertices = [Vector3.Zero, offset, Vector3.UnitY, Vector3.UnitZ,
+            2 * offset, Vector3.UnitX, -Vector3.UnitY, -Vector3.UnitX - Vector3.UnitZ];
+        uint[] indices = [0, 1, 2, 1, 0, 3, 0, 2, 3, 1, 3, 2, 4, 5, 6, 5, 4, 7, 4, 6, 7, 5, 7, 6];
+        var mesh = Close(vertices, indices, [0, 0, 0, 0, 1, 1, 1, 1]);
+        using var held = mesh.Hold();
+        var coded = held.Positions.ToArray();
+        mesh.VertexGrid.Conform(coded, coded);
+        Assert.Equal(8, coded.Distinct().Count());
+        Assert.True(coded[0].X < coded[1].X && coded[1].X < coded[4].X);
+        Assert.InRange(Vector3.Distance(vertices[4], coded[4]), 0f, 0.00008f);
+        var (open, shared, _) = SdfMeshAudit.EdgeCounts(new SdfMesh(coded, indices));
+        Assert.Equal(0, open);
+        Assert.Equal(0, shared);
+    }
+
+    [Fact]
     public void AStraightJunctionSplitsAtItsExistingVertexAndAnOpenPatchStaysOpen() {
         Vector3[] vertices = [Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, 0.3f * Vector3.UnitX];
         uint[] indices = [0, 1, 2, 1, 4, 3, 4, 0, 3, 0, 2, 3, 1, 3, 2];

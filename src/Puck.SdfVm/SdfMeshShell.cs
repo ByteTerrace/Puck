@@ -50,28 +50,43 @@ public static class SdfMeshShell {
                 var coded = grid.Conform(v);
                 var bucket = Bucket(coded);
                 var other = Find(bucket, coded);
-                if (other >= 0 && positions[other] != v) {
+                if (other >= 0) {
+                    // A material cut can put several distinct sites on one code, or on a
+                    // neighbour that a previous crease already took. Keep looking along
+                    // the separation axes while the move fits the 80 micrometre limit.
                     var delta = v - positions[other];
                     var remaining = Vector3.Abs(delta);
-                    // Prefer the axis that already separates the sheets. Move at most one
-                    // representable step, never past an extremum or onto another held site.
-                    for (var attempt = 0; attempt < 3; attempt++) {
+                    var placed = false;
+                    for (var attempt = 0; attempt < 3 && !placed; attempt++) {
                         var axis = remaining.X >= remaining.Y ? 0 : 1;
                         if (remaining.Z > remaining[axis]) { axis = 2; }
                         if (remaining[axis] == 0f) { break; }
                         remaining[axis] = 0f;
-                        var next = (int)grid.Code(v[axis], axis) + Math.Sign(delta[axis]);
-                        if (next < 0 || next > 2 * SdfMeshVertexGrid.CodeScale) { continue; }
-                        var candidate = v;
-                        candidate[axis] = grid.Decode((uint)next, axis);
-                        if (candidate[axis] <= low[axis] || candidate[axis] >= high[axis] ||
-                            MathF.Abs(candidate[axis] - v[axis]) > 0.00008f) { continue; }
-                        var placed = grid.Conform(candidate);
-                        var slot = Bucket(placed);
-                        if (Find(slot, placed) >= 0) { continue; }
-                        bucket = slot;
-                        positions[i] = candidate;
-                        break;
+                        placed = TryPlace(axis, Math.Sign(delta[axis]));
+                    }
+                    // The raw point itself may coincide with a previously shifted site.
+                    for (var axis = 0; axis < 3 && !placed; axis++) {
+                        if (delta[axis] == 0f) { placed = TryPlace(axis, 1) || TryPlace(axis, -1); }
+                    }
+
+                    bool TryPlace(int axis, int direction) {
+                        var code = (int)grid.Code(v[axis], axis);
+                        // Bound work even on a collapsed axis with many codes per float.
+                        for (var step = 1; step <= 8; step++) {
+                            var next = code + direction * step;
+                            if (next < 0 || next > 2 * SdfMeshVertexGrid.CodeScale) { break; }
+                            var candidate = v;
+                            candidate[axis] = grid.Decode((uint)next, axis);
+                            if (candidate[axis] <= low[axis] || candidate[axis] >= high[axis] ||
+                                MathF.Abs(candidate[axis] - v[axis]) > 0.00008f) { break; }
+                            var point = grid.Conform(candidate);
+                            var slot = Bucket(point);
+                            if (Find(slot, point) >= 0) { continue; }
+                            bucket = slot;
+                            positions[i] = candidate;
+                            return true;
+                        }
+                        return false;
                     }
                 }
                 chain[i] = buckets[bucket];
