@@ -50,12 +50,15 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
         public readonly long Started = System.Diagnostics.Stopwatch.GetTimestamp();
         public double CompileMilliseconds;
         public double LoadMilliseconds;
+        public long LoadAllocatedBytes;
         public double TextMilliseconds;
         public double DeltaMilliseconds;
     }
     // The process's work counters a reload's answer reports the change of: what the edit cost the compiler, the
     // composer, the validator and the rule compiler, the reasons a small edit is slow.
-    private static readonly WorkKind[] AnsweredWork = [WorldBootWork.Compiles, WorldBootWork.Compositions, WorldBootWork.Validations, WorldBootWork.RuleCompilations];
+    private static readonly WorkKind[] AnsweredWork = [WorldBootWork.Compiles, WorldBootWork.DeclarationsLowered,
+        WorldBootWork.DeclarationsEmitted, WorldBootWork.CompiledLiterals, WorldBootWork.Compositions,
+        WorldBootWork.CompositionMembers, WorldBootWork.Validations, WorldBootWork.RuleCompilations];
 
     // One row's reload in flight: the row, its door's pending reload and where its reading's time went.
     private readonly record struct RowReload(WorldInstance Row, WorldReloadDoor.Pending Pending, Phases Phases) {
@@ -72,7 +75,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
             var phases = reload.Phases;
 
             text.Append(value: '\n').Append(value: WorldArgs.TagInstance(instance: reload.Row.Name, text: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $"[{Verb}: cost compile={phases.CompileMilliseconds:0} ms load={phases.LoadMilliseconds:0} ms text={phases.TextMilliseconds:0} ms delta={phases.DeltaMilliseconds:0} ms total={System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: phases.Started).TotalMilliseconds:0} ms]")));
+                handler: $"[{Verb}: cost compile={phases.CompileMilliseconds:0} ms load={phases.LoadMilliseconds:0} ms load-allocated-bytes={phases.LoadAllocatedBytes} text={phases.TextMilliseconds:0} ms delta={phases.DeltaMilliseconds:0} ms total={System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: phases.Started).TotalMilliseconds:0} ms]")));
         }
         text.Append(value: '\n').Append(value: $"[{Verb}: process work since the line began").Append(value: ':');
         for (var index = 0; (index < AnsweredWork.Length); index++) {
@@ -302,18 +305,23 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
         // The compile and the load ask about the same files: one pass reads each once.
         using var pass = CompileInputs.Pass();
         long compiled;
+        long beforeLoad;
 
         if (reads is null) {
             Compile();
             compiled = System.Diagnostics.Stopwatch.GetTimestamp();
+            beforeLoad = GC.GetAllocatedBytesForCurrentThread();
             loadedSource = Load(loaded: out loaded, contentHash: out contentHash, reason: out reason);
         } else {
             using (CompileInputs.Record(log: reads.Log)) {
                 Compile();
                 compiled = System.Diagnostics.Stopwatch.GetTimestamp();
+                beforeLoad = GC.GetAllocatedBytesForCurrentThread();
                 loadedSource = Load(loaded: out loaded, contentHash: out contentHash, reason: out reason);
             }
         }
+        // The load is synchronous on this worker and covers composition, deserialization and preparation.
+        phases.LoadAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeLoad;
         if (!loadedSource) { return new WorldSourceRead(ContentHash: string.Empty, Definition: null, Refusal: reason); }
         if (loaded is null) { return new WorldSourceRead(ContentHash: contentHash, Definition: null); }
 

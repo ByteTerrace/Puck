@@ -97,9 +97,17 @@ through the atomic writer while computing the checksum, without staging the entr
 A single-document compile without tests records the source and output byte positions of directly
 authored strings classified as literal text by the schema. On a later edit the compiler restores the
 old tokens in the changed source and checks the complete file digest. Every other file fact must still
-hold. The compiler can then emit just the changed strings and adjust their positions. A computed,
-escaped or repeated value, a changed import, or an edit outside those spans takes the ordinary compile
-path. Requests for source maps and diagnostics keep using the full compilation.
+hold. The compiler can then emit just the changed strings and adjust their positions.
+
+For generic root sections, the compiler also indexes closed scalar expressions and their transitive
+local bindings. Each edit reparses the source and proves that all bytes outside those declarations
+and every other file fact still match. A changed binding lowers together with each affected reader.
+A section written entirely by these properties can gain, lose or reorder properties. Mixed sections
+can replace individual scalar values. Each replacement goes through ordinary lowering and model
+conversion. A binding that escapes this set, an import change, a diagnostic or insufficient remaining
+evaluation budget takes the full compile path. Requests for source maps also use a full compilation.
+`world.boot.declarations-lowered` counts root statements submitted to lowering, including bindings.
+`world.boot.declarations-emitted` counts expanded root statements sent to the emitter, excluding bindings.
 
 A persisted literal edit reads the old indexed values for the proof and streams unchanged ranges
 straight into the new document. A prepared file revision also holds an independent record of the

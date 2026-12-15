@@ -428,7 +428,10 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             var compilation = CompileFile(includeTests: includeTests, allowMultiple: true, path: fullPath);
             result = compilation.Success ? WorldCompiledSource.From(compilation: compilation) : null;
             if (!includeTests && result is not null) {
-                result = result with { Literals = WorldCompiledLiteral.Index(compilation, result) };
+                result = result with {
+                    Literals = WorldCompiledLiteral.Index(compilation, result),
+                    Declarations = WorldCompiledDeclarations.Index(compilation, result),
+                };
             }
             refused = compilation.Success ? null : compilation;
             return compilation.Success;
@@ -481,10 +484,22 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         // values. The old entry must still pass the integrity check before any byte can be used.
         bool Eligible(BinaryReader reader) {
             var facts = ReadInputs(reader);
-            return forEdit ? reader.ReadInt32() > 0 : CompileInputs.Stand(facts);
+            return forEdit ? reader.ReadBoolean() || reader.ReadInt32() > 0 : CompileInputs.Stand(facts);
         }
         compiled = ReadPersisted(key: key, stands: Eligible, read: reader => {
             var inputs = ReadInputs(reader: reader);
+            WorldCompiledDeclarations? declarations = null;
+            if (reader.ReadBoolean()) {
+                var shape = reader.ReadString();
+                var imports = reader.ReadBoolean();
+                var work = reader.ReadInt64();
+                var bindings = BinaryCacheEntry.ReadTexts(reader);
+                var sites = new WorldCompiledDeclarations.Site[BinaryCacheEntry.ReadCount(reader)];
+                for (var i = 0; i < sites.Length; i++) {
+                    sites[i] = new(reader.ReadInt32(), reader.ReadInt32(), reader.ReadString());
+                }
+                declarations = new(shape, imports, work, bindings, sites);
+            }
             var literals = new WorldCompiledLiteral[BinaryCacheEntry.ReadCount(reader)];
             for (var i = 0; i < literals.Length; i++) {
                 literals[i] = new(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
@@ -523,7 +538,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
                 Schema: schema,
                 Tests: tests,
                 Worlds: worlds
-            ) { Literals = literals };
+            ) { Literals = literals, Declarations = declarations };
             if (!forEdit) { return result; }
             var end = reader.BaseStream.Position;
             reader.BaseStream.Position = start;
@@ -535,6 +550,20 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     }
     private void WriteCompile(string key, WorldCompiledSource compiled) => ScheduleWrite(key: key, write: writer => {
         WriteInputs(inputs: compiled.Inputs, writer: writer);
+        writer.Write(compiled.Declarations is not null);
+        if (compiled.Declarations is { } declarations) {
+            writer.Write(declarations.Shape);
+            writer.Write(declarations.Imports);
+            writer.Write(declarations.Work);
+            writer.Write(declarations.Bindings.Length);
+            foreach (var binding in declarations.Bindings) { writer.Write(binding); }
+            writer.Write(declarations.Sites.Length);
+            foreach (var site in declarations.Sites) {
+                writer.Write(site.Output);
+                writer.Write(site.Length);
+                writer.Write(site.Digest);
+            }
+        }
         writer.Write(compiled.Literals.Length);
         foreach (var site in compiled.Literals) {
             writer.Write(site.Input);

@@ -890,7 +890,7 @@ settles. A host with no renderer reaches no frame and says so.
 
 Each piped `world.reload` waits for every addressed world. A changed source gets its verdict from the authority. An explicit reload whose sources all match their installed revisions reports that they are unchanged. While `world.watch` is on, a manual reload consumes the saves it reads. A later save during that read or an import still stale in a sibling world remains eligible for automatic reload.
 
-The reload cost trace on stderr gives elapsed times through the authority's verdict and the process's managed allocation in bytes during that interval. The allocation total includes concurrent ticks and background publication. The work counters distinguish a compiler or composer run from an edit that reuses a proved member.
+The reload cost trace on stderr gives elapsed times through the authority's verdict and the process's managed allocation in bytes during that interval. The allocation total includes concurrent ticks and background publication. The load phase also reports the reload worker's allocation for composition, deserialization and preparation. The work counters distinguish a full compile or composition from individual declarations lowered and emitted again or members recomposed.
 
 After boot, the player shares compiled documents and composed images within one load or reload. When that input pass ends, the next load can reopen verified cache entries. Source builds retain the images for incremental editing. Compact serialization can write to a byte sink, and the creation reader completes missing shape fields directly from the input cursor.
 
