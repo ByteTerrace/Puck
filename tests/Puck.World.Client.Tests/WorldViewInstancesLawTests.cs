@@ -81,6 +81,44 @@ public sealed class WorldViewInstancesLawTests {
         );
     }
     [Fact]
+    public void EightSleepingHomeSkiesKeepTheirRegistrationsAndReleaseChangedReads() {
+        var set = new WorldViewSet();
+        var feeds = Enumerable.Range(0, 8).Select(i => View($"session${i}", WorldViewDemand.Screen, false)).ToArray();
+        var layers = feeds.Select(feed => View($"{feed.Name}$sky$moon", WorldViewDemand.Sky | WorldViewDemand.SkySeen, false)
+            with { SkyConsumer = feed.Name }).ToArray();
+
+        void Step(bool filmed) {
+            set.Begin();
+            for (var i = 0; i < feeds.Length; i++) {
+                set.Set(feeds[i]);
+                set.SetSky(layers[i], filmed);
+            }
+            _ = set.TryPublish(out _);
+        }
+        Step(true);
+        var active = set.Instances;
+        Step(false);
+        var asleep = set.Instances;
+        Assert.Equal(16, asleep.Views.Count);
+        Assert.Equal(8, asleep.Views.Count(view => view.Demand == WorldViewDemand.Sky));
+        Assert.Equal(8, active.Views.Count(view => view.Demand.HasFlag(WorldViewDemand.SkySeen)));
+        Assert.Equal(0L, AllocationWindow.Least(window: () => {
+            for (var i = 0; i < 32; i++) { Step(true); Step(false); }
+        }));
+        Assert.Same(asleep, set.Instances);
+        Step(true);
+        Assert.Same(active, set.Instances);
+        layers[0] = layers[0] with { PreviousReads = ["replacement"] };
+        Step(false);
+        Assert.NotSame(asleep, set.Instances);
+        Step(true);
+        Assert.NotSame(active, set.Instances);
+        set.Begin();
+        Assert.True(set.TryPublish(out var empty));
+        Assert.Empty(empty.Views);
+    }
+
+    [Fact]
     public void ASteadyFrameOfViewsAllocatesNothingAndPublishesNothing() {
         var set = new WorldViewSet();
         var names = new WorldViewRegistrationNames();

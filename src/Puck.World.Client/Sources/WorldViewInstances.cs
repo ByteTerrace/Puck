@@ -271,7 +271,9 @@ public sealed class WorldViewInstances {
 /// </summary>
 public sealed class WorldViewSet {
     private readonly List<Entry> m_entries = [];
-
+    // Alternate the two immutable publications while a camera sleeps between sightings.
+    // Never keep the old registration graph when an edge, binding or extent changes.
+    private WorldViewInstances? m_previousSight;
     private bool m_changed;
 
     // The source instances only sessions' own screens show, as SetNestedSources last set them.
@@ -375,16 +377,41 @@ public sealed class WorldViewSet {
         }
 
         m_changed = false;
-        Instances = WorldViewInstances.Of(
-            nestedSources: m_nestedSources,
-            views: [.. m_entries.Select(selector: static entry => entry.View)]
-        );
+        var held = Instances;
+        if (m_previousSight is { } previous && Matches(previous)) {
+            Instances = previous;
+            m_previousSight = held;
+        } else {
+            Instances = WorldViewInstances.Of(
+                nestedSources: m_nestedSources,
+                views: [.. m_entries.Select(selector: static entry => entry.View)]
+            );
+            m_previousSight = Instances.OnlySkySightChanged(held) ? held : null;
+        }
         instances = Instances;
 
         return true;
     }
 
     // One view and whether the frame being updated set it.
+    /// <summary>Registers a fitted sky layer. A sleeping consumer keeps its declared edges
+    /// and extent but requests no image until its next film.</summary>
+    /// <param name="view">The fitted layer and its current visibility.</param>
+    /// <param name="filmed">Whether the parent camera is active.</param>
+    public void SetSky(in WorldView view, bool filmed) =>
+        Set(filmed ? view : view with { Demand = view.Demand & ~WorldViewDemand.SkySeen });
+
+    private bool Matches(WorldViewInstances snapshot) {
+        if (snapshot.Views.Count != m_entries.Count || snapshot.NestedSources.Count != m_nestedSources.Count) { return false; }
+        for (var i = 0; i < m_nestedSources.Count; i++) {
+            if (m_nestedSources[i] != snapshot.NestedSources[i]) { return false; }
+        }
+        for (var i = 0; i < m_entries.Count; i++) {
+            if (!WorldViewInstances.SameView(m_entries[i].View, snapshot.Views[i])) { return false; }
+        }
+        return true;
+    }
+
     private sealed class Entry {
         public bool Seen { get; set; }
         public required WorldView View { get; set; }

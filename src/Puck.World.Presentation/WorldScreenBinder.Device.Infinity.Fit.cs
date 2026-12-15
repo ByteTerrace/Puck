@@ -226,7 +226,13 @@ public sealed partial class WorldScreenBinder {
         foreach (var root in m_infinityRoots.Values) {
             m_retiredConsumers.Clear();
             foreach (var (name, consumer) in root.Consumers) {
-                if (ReferenceEquals(objA: consumer.Target, objB: target) && !consumer.Seen) { m_retiredConsumers.Add(item: name); }
+                if (!ReferenceEquals(consumer.Target, target) || consumer.Seen) { continue; }
+                // Losing the previous schedule while installing a sky edge can leave its parent
+                // without a reader for a frame. Keep the fit for this same registered home view.
+                // Expiry, a new plan or loss of the feed still releases its layers.
+                if (ReferenceEquals(target, m_homeFilms) && root.Delivery is { Home: true, Registered: true } feed &&
+                    feed.RegistrationName == name && InfinityShown(feed) && Available(feed)) { continue; }
+                m_retiredConsumers.Add(name);
             }
             foreach (var name in m_retiredConsumers) { _ = root.Consumers.Remove(key: name); }
             PruneInfinityIndices(root: root);
@@ -320,7 +326,7 @@ public sealed partial class WorldScreenBinder {
                 var views = consumer.Views.Instances.Views;
                 for (var at = 0; at < views.Count; at++) {
                     var view = views[at];
-                    if (m_infinityOutputs.ContainsKey(key: view.Name)) { m_views.Set(view: view); }
+                    if (m_infinityOutputs.ContainsKey(view.Name)) { m_views.SetSky(view, consumer.Seen); }
                 }
             }
         }

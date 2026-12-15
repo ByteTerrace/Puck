@@ -690,7 +690,8 @@ public sealed partial class SdfMeshPathBake {
         }
         var result = (priority ? 0f : float.PositiveInfinity);
 
-        foreach (var index in copies) {
+        for (var at = 0; at < copies.Count; at++) {
+            var index = copies[at];
             var (center, half) = TransformDemandBox(group: group, matrix: m_copyPoses[index].Matrix);
             var value = (priority ? Demand.Priority(center: center, half: half) : Demand.DistanceFrom(center: center, half: half, index: 0));
 
