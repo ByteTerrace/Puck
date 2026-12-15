@@ -3644,10 +3644,10 @@ public sealed partial class SdfMeshPathBake {
 
         void List(ReadOnlyMemory<Vector4> points, string? refusal) {
             if (refusal is null && points.IsEmpty) {
-                var listing = final.Sampled!.BeginSurfaceRowsPlan();
+                var listing = final.Sampled!.BeginSurfaceRowsPlan(SurfaceChunkRows);
                 var planning = new Refusable(listing);
                 Advance(dropped: listing.Dispose, work: planning, then: () => Prepared(final: final, group: group, points: default,
-                    refusal: planning.Refusal, started: started, surface: planning.Refusal is null ? final.Sampled.PlanSurfaceRows() : (0, 0L)));
+                    refusal: planning.Refusal, started: started, surface: planning.Refusal is null ? final.Sampled.PlanSurfaceRows(SurfaceChunkRows) : (0, 0L)));
                 return;
             }
             if (!points.IsEmpty) { final.Stage = FinalStage.Refinement; }
@@ -3658,7 +3658,7 @@ public sealed partial class SdfMeshPathBake {
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled?.Refinement, Measured: final.Sampled?.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
 
         if (refusal is null && surface.Rows > 0) {
-            AwaitSurfaceRoom(group, final, surface.Bytes);
+            AwaitSurfaceRoom(group, final, surface);
             return;
         }
         var empty = refusal is not null || points.IsEmpty;
@@ -3752,14 +3752,16 @@ public sealed partial class SdfMeshPathBake {
     // trip however many probes their searches take; a chunk is priced at SurfaceProbes probes a row. Gradient taps are
     // spaced by the contour's finest cell. The rows' searches prove edges empty by the adopted field's step scale: a
     // group's lattice lies in the world's frame or rigidly in its slot's, so the field's Lipschitz bound holds there.
+    private const int SurfaceChunkRows = LatticeTaps / (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes);
+
     private SdfMeshBakeRequest FinalChunk(Group group, FinalLattice final) {
         var surface = (final.Stage == FinalStage.Surface);
-        var count = Math.Clamp(value: (LatticeTaps / (surface ? (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes) : 1)), min: 1, max: (final.Points.Length - final.Answered));
+        var count = surface ? final.Points.Length : Math.Min(LatticeTaps, final.Points.Length - final.Answered);
 
         return RequestOf(cell: final.Sampled!.ContourCell, dims: (count, 1, 1), gradients: surface, group: group, origin: Vector3.Zero) with {
             WithMaterial = !surface,
-            Points = final.Points.Slice(start: final.Answered, length: count),
-            Edges = (surface ? final.Edges.Slice(start: final.Answered, length: count) : default),
+            Points = surface ? final.Points : final.Points.Slice(final.Answered, count),
+            Edges = surface ? final.Edges : default,
             SurfaceIso = surface ? final.Iso : 0f,
             StepScale = ((surface && (Volatile.Read(location: ref m_program) is { } program)) ? program.StepScale : 0f),
         };
@@ -3791,10 +3793,10 @@ public sealed partial class SdfMeshPathBake {
         final.Answered += samples;
         Publish(group: group, site: BakeGate.Final, apply: () => {
             group.InFlight = false;
-            if (!GroupList.Holds(group: group)) { return; }
+            if (!RefinementIsCurrent(group, final) || !GroupList.Holds(group)) { return; }
             m_accounts.KindSamples[(int)((final.Stage == FinalStage.Refinement) ? BakeKind.Fine : BakeKind.Surface)] += samples;
             if (final.Stage == FinalStage.Refinement) { Library.Cache.Add(amount: samples, kind: SdfMeshCache.FineSamples); }
-            if (final.Answered < final.Points.Length) {
+            if (final.Stage == FinalStage.Refinement && final.Answered < final.Points.Length) {
                 group.Next = FinalChunk(final: final, group: group);
                 return;
             }
@@ -3806,6 +3808,12 @@ public sealed partial class SdfMeshPathBake {
                 return;
             }
 
+            if (final.Answered < final.SurfaceRows) {
+                // Only an answered ticket reaches here. A returned request keeps its input
+                // unchanged for checkpoint lookup, retry or another dispatch.
+                ScheduleStage(group, () => PublishSurface(group, final));
+                return;
+            }
             ScheduleContour(group, final);
         });
     }
@@ -3820,54 +3828,62 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
         // The rows' listing is resumable work (SdfSampledLattice.BeginSurfaceRowsPlan), run from resume points across the
         // stage's units (Advance), the running stage owning the final lattice meanwhile.
-        var planning = sampled.BeginSurfaceRowsPlan();
+        final.Points = default;
+        var planning = sampled.BeginSurfaceRowsPlan(SurfaceChunkRows);
 
         Advance(dropped: planning.Dispose, work: planning, then: () => {
-            var (rows, bytes) = sampled.PlanSurfaceRows();
+            var (rows, bytes) = sampled.PlanSurfaceRows(SurfaceChunkRows);
 
             final.CrossingTicks = Account(detail: new(Count: rows, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
                 group: group, since: started, stage: BakeStage.Crossings);
             _ = Interlocked.Add(ref m_accounts.NearMissed, sampled.NearCells.Missed);
-            AwaitSurfaceRoom(group, final, bytes);
+            AwaitSurfaceRoom(group, final, (rows, bytes));
         });
     }
 
-    // Reserve only the writes that stand while a surface dispatch waits for its answers.
-    private void AwaitSurfaceRoom(Group group, FinalLattice final, long rowBytes) =>
-        Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + rowBytes),
+    // Every answer stays indexed until contouring, while only one ticket's input vectors
+    // stand at a time. Later windows reuse that reservation without waiting for more room.
+    private void AwaitSurfaceRoom(Group group, FinalLattice final, (int Rows, long Bytes) surface) {
+        final.SurfaceRows = surface.Rows;
+        final.Answered = 0;
+        Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + surface.Bytes),
             static (bake, group, final) => bake.PublishSurface(group, final));
+    }
 
-    // The rows are resumable work (SdfSampledLattice.BeginSurfaceRows), run from resume points across the stage's units
-    // (Advance), the running stage owning the final lattice meanwhile.
+    // List the next window on a worker. Nothing can take the group until this input is complete.
     private void PublishSurface(Group group, FinalLattice final) {
+        if (!RefinementIsCurrent(group, final)) { return; }
         var started = SdfMeshBakeReport.StageStart.Now();
-        var listing = final.Sampled!.BeginSurfaceRows();
-
-        Advance(dropped: listing.Dispose, work: listing, then: () => SurfaceListed(final: final, group: group, started: started));
+        var listing = final.Sampled!.BeginSurfaceRows(final.Answered, SurfaceChunkRows);
+        Advance(listing, () => SurfaceListed(group, final, started), listing.Dispose);
     }
     private void SurfaceListed(Group group, FinalLattice final, SdfMeshBakeReport.StageStart started) {
         var sampled = final.Sampled!;
-        _ = Interlocked.Add(ref m_accounts.CertifiedFine, sampled.CertifiedSamples);
-        _ = Interlocked.Add(ref m_accounts.CertifiedGradientCells, sampled.CertifiedGradientCells);
+        if (final.Answered == 0) {
+            _ = Interlocked.Add(ref m_accounts.CertifiedFine, sampled.CertifiedSamples);
+            _ = Interlocked.Add(ref m_accounts.CertifiedGradientCells, sampled.CertifiedGradientCells);
+            group.Memory.Narrow(group.Memory.Bytes);
+        }
         (final.Points, final.Edges) = sampled.ListedSurfaceRows;
-        group.Memory.Narrow(group.Memory.Bytes);
         final.Stage = FinalStage.Surface;
-        var ticks = Account(detail: new(Count: final.Points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
+        final.CrossingTicks += Account(detail: new(Count: final.Points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
             group: group, since: started, stage: BakeStage.Crossings);
-        m_accounts.SurfaceWork(column: 0, total: final.CrossingTicks + ticks, counts: group.Surface?.Crossings(final.Points.Span, final.Lattice.Cell.Length()) ?? default);
+        if (group.Surface is { } surface) {
+            final.SurfaceCounts = surface.Crossings(final.Points.Span, final.Lattice.Cell.Length(), final.SurfaceCounts);
+        }
+        if (final.Answered + final.Points.Length == final.SurfaceRows) {
+            m_accounts.SurfaceWork(column: 0, total: final.CrossingTicks, counts: final.SurfaceCounts);
+        }
         Publish(group: group, site: BakeGate.Crossings, apply: () => {
             group.Contouring = false;
-            if (!RefinementIsCurrent(group: group, final: final) || !GroupList.Holds(group: group)) { return; }
-            final.Answered = 0;
-            // A refined lattice whose fine samples left no cell crossed has no surface row to answer: it contours at once
-            // (to nothing), since a chunk of no points is no request.
-            if (final.Points.Length == 0) {
+            if (!RefinementIsCurrent(group, final) || !GroupList.Holds(group)) { return; }
+            if (final.SurfaceRows == 0) {
                 group.Next = null;
                 group.Contouring = true;
                 ScheduleContour(group, final);
                 return;
             }
-            group.Next = FinalChunk(final: final, group: group);
+            group.Next = FinalChunk(group, final);
         });
     }
     // Chooses the second round of a lattice whose region cells measure in two (SdfSampledLattice.RefineNear), on the
@@ -6043,9 +6059,10 @@ public sealed partial class SdfMeshPathBake {
         public SdfSampledLattice? Sampled { get; set; }
         public FinalStage Stage { get; set; }
         public long CrossingTicks { get; set; }
-        // The current round, the lattice's own storage (SdfSampledLattice.Refine): all chunks of a round finish before the
-        // lattice writes the next, which the group's running stage does on its worker before the gate publishes the
-        // round's first chunk.
+        public int SurfaceRows { get; set; }
+        public SdfMeshBakeSurface.Counts SurfaceCounts { get; set; }
+        // Refinement keeps all its points. A surface ticket borrows one window from
+        // the lattice, beginning at Answered in the global gradient and crossing order.
         public ReadOnlyMemory<Vector4> Points { get; set; }
         // The surface rows' edge rows, one a point of Points, the lattice's own storage as Points is
         // (SdfSampledLattice.SurfaceRows); empty for the fine samples.

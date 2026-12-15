@@ -36,8 +36,7 @@ internal sealed class SdfMeshBakeSurface {
     }
 
     // The report uses each producer's own elements as weights. The timers remain the enclosing stage timers.
-    public Counts Crossings(ReadOnlySpan<Vector4> points, float reach) {
-        var counts = new Counts();
+    public Counts Crossings(ReadOnlySpan<Vector4> points, float reach, Counts counts) {
         foreach (var p in points) {
             counts.Add(ClassOf(new Vector3(p.X, p.Y, p.Z), reach));
         }

@@ -143,6 +143,80 @@ public sealed class SdfCrossingRowsLawTests {
         }
     }
 
+    // Two faces of opposite sign. The first edge lands in a request that starts with gradients,
+    // and later searches must read their own signs from the reused request buffers.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SurfaceWindowsKeepTheirAnswersAndReuseOnlyConsumedInput(bool retire) {
+        const int Side = 23, Width = 257;
+        var values = new float[3 * Side * Side];
+        for (var i = 0; i < values.Length; i++) { values[i] = MathF.Abs(i % 3 - 1) - 0.35f; }
+        var ledger = new Ledger();
+        using var whole = new SdfSampledLattice(Vector3.Zero, Vector3.One, 3, Side, Side, values, new int[values.Length]);
+        var (points, edges) = whole.SurfaceRows();
+        var distances = new float[points.Length];
+        var answers = new float[points.Length * (int)SdfEdgeRoot.AnswerWords];
+        _ = SdfEdgeRoot.Search(points.Span, edges.Span, (probes, probed, gradients, _) => {
+            for (var i = 0; i < probes.Length; i++) {
+                probed[i] = MathF.Abs(probes[i].X - 1f) - 0.35f;
+                gradients[i] = probes[i].X < 1f ? -Vector3.UnitX : Vector3.UnitX;
+            }
+        }, distances, answers);
+        whole.AnswerSurface(0, distances, answers);
+        using (var streamed = new SdfSampledLattice(Vector3.Zero, Vector3.One, 3, Side, Side, values, new int[values.Length], observer: ledger)) {
+            using (var plan = streamed.BeginSurfaceRowsPlan(Width)) {
+                while (!plan.Advance(WorkBudget.Until(1))) { }
+            }
+            var held = ledger.Bytes;
+            var all = streamed.PlanSurfaceRows();
+            var window = streamed.PlanSurfaceRows(Width);
+            Assert.Equal(points.Length, window.Rows);
+            Assert.True(window.Rows > Width && window.Rows % Width != 0);
+            Assert.Equal(32L * (window.Rows - Width), all.Bytes - window.Bytes);
+            for (var first = 0; first < window.Rows; first += Width) {
+                using var listing = streamed.BeginSurfaceRows(first, Width);
+                Assert.False(listing.Advance(WorkBudget.Until(1)));
+                Assert.True(streamed.ListedSurfaceRows.Points.IsEmpty);
+                if (retire && first > 0) { break; }
+                while (!listing.Advance(WorkBudget.Until(1))) { }
+                var count = Math.Min(Width, window.Rows - first);
+                var rows = streamed.ListedSurfaceRows;
+                Assert.True(points.Span.Slice(first, count).SequenceEqual(rows.Points.Span));
+                Assert.True(edges.Span.Slice(first, count).SequenceEqual(rows.Edges.Span));
+                Assert.Equal(held + window.Bytes, ledger.Bytes);
+                if (first > 0) {
+                    Assert.Throws<ArgumentException>(() => streamed.AnswerSurface(0, distances.AsSpan(0, 1),
+                        answers.AsSpan(0, (int)SdfEdgeRoot.AnswerWords)));
+                }
+                for (var at = 0; at < count; at += 37) {
+                    var n = Math.Min(37, count - at);
+                    var words = (int)SdfEdgeRoot.AnswerWords;
+                    streamed.AnswerSurface(first + at, distances.AsSpan(first + at, n), answers.AsSpan((first + at) * words, n * words));
+                    if (at == 0 && first == 0) {
+                        using var early = streamed.BeginSurfaceRows(Width, Width);
+                        Assert.Throws<InvalidOperationException>(() => early.Advance(WorkBudget.Unbounded));
+                        Assert.True(rows.Edges.Span.SequenceEqual(streamed.ListedSurfaceRows.Edges.Span));
+                    }
+                }
+            }
+            if (!retire) {
+                Assert.True(whole.Roots().AsSpan().SequenceEqual(streamed.Roots()));
+                using var release = streamed.BeginReleaseSurfaceRows();
+                while (!release.Advance(WorkBudget.Until(1))) { }
+                Assert.True(streamed.ListedSurfaceRows.Points.IsEmpty);
+                var expected = whole.Contour(helpersIdle: static () => false);
+                var actual = streamed.Contour(helpersIdle: static () => false);
+                Assert.True(actual.QuadCount > 0);
+                Assert.True(expected.Quads.Span.SequenceEqual(actual.Quads.Span));
+                Assert.True(expected.Positions.Span.SequenceEqual(actual.Positions.Span));
+                Assert.True(expected.Normals.Span.SequenceEqual(actual.Normals.Span));
+                Assert.True(expected.Solved.Span.SequenceEqual(actual.Solved.Span));
+            }
+        }
+        Assert.Equal(0L, ledger.Bytes);
+    }
+
     [Fact]
     public void AnInterruptedContourReturnsItsEntireCrossingIndex() {
         var account = new Ledger();
