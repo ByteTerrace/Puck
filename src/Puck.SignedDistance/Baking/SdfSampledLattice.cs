@@ -3185,6 +3185,16 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             var slope = (new Vector3(dx, dy, dz) / m_cell).Length();
             var magnitude = MathF.Abs(value);
             if (magnitude > (surfaceBand * slope)) {
+                // A thin sheet can end between two outside rows. At that turn the centred
+                // derivative cancels, even though an approach from either side reaches the
+                // sheet. Read the steeper one-sided slope only beside an actual thin cell.
+                if (hasThin && value > 0f) {
+                    var approach = MathF.Max(Approach(dx, bx, m_cell.X), MathF.Max(Approach(dy, by, m_cell.Y), Approach(dz, bz, m_cell.Z)));
+                    if (value <= surfaceBand * approach && TouchesThin(cell)) {
+                        bend = Vector3.Max(bend, second / approach);
+                        continue;
+                    }
+                }
                 if (slope > 0f) {
                     // Both ends of a longer edge can lie outside the short axis's band. When the edge brackets a
                     // crossing and its stencil bends, measure a midpoint so the contour can follow the face.
@@ -3205,6 +3215,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         if (!MayCross(signs, nearest, fieldBend.X, fieldBend.Y, fieldBend.Z) &&
             !(hasThin && TouchesThin(cell))) { return 1; }
         return Math.Max(Split(bend), Math.Min(2, Split(edgeBend)));
+
+        static float Approach(float slope, float bend, float step) =>
+            MathF.Abs(slope) <= 0.5f * bend ? (MathF.Abs(slope) + 0.5f * bend) / step : 0f;
 
         int Split(Vector3 second) =>
             Math.Max(Needed(m_cell.X, second.X), Math.Max(Needed(m_cell.Y, second.Y), Needed(m_cell.Z, second.Z)));

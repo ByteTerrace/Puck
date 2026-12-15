@@ -8,6 +8,26 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
+    // Two adjacent lines see a thin plate. Its taper continues along one line alone,
+    // beyond the two-line sheet test. The centred derivative weakens at that taper.
+    [Fact]
+    public void AThinRimStillMeasuresWhereTheOneSidedSlopeTurnsBack() {
+        const int Width = 8, Height = 4, Depth = 8;
+        var values = new float[Width * Height * Depth];
+        for (var i = 0; i < values.Length; i++) {
+            var x = i % Width;
+            var y = i / Width % Height;
+            var z = i / (Width * Height);
+            var thickness = z == 3 || (z == 4 && x <= 3) ? 0.03f : -0.18f;
+            values[i] = MathF.Abs(y - 1.25f) - thickness;
+        }
+        using var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, Width, Height, Depth, values, new int[values.Length]);
+        var region = new SdfLatticeRegion(new Vector3(4.1f, 1.1f, 3.1f), new Vector3(4.9f, 1.9f, 3.9f));
+        var points = grid.Refine(4, [region]);
+        Assert.Equal(SdfCellFlag.Measured, grid.RefinementMap().Flag(new Vector3(4.5f, 1.5f, 3.5f)));
+        Assert.Contains(points.ToArray(), p => p.X == 4.25f && p.Y == 1.25f && p.Z == 3f);
+    }
+
     [Theory]
     [InlineData(false, false, 0.5f)]
     [InlineData(false, true, 1f)]
