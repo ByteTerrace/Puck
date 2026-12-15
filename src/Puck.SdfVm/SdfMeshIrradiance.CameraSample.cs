@@ -6,6 +6,10 @@ using System.Runtime.InteropServices;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradiance {
+    // A slot may return to the same source and cut while an older readback is in flight.
+    // Generation distinguishes those bindings even if the two cameras coincide.
+    private readonly record struct CameraBinding(ulong Reader, int View, ReferenceRevision Cut, byte Audience, long Generation);
+    private long m_cameraBinding;
     private Task? m_gpuCameraSampleTask;
     // The device's side of the camera sample in flight, whose Answered tells host work (HostWorking) from device work.
     private SdfMeshProbeGpuWork.CameraSampleAnswer? m_gpuCameraSampleAnswer;
@@ -21,7 +25,7 @@ public sealed partial class SdfMeshIrradiance {
     // asked again once it has.
     private Vector3[] m_gpuCameraSampleAsked = [];
     private int[] m_gpuCameraSampleAskedRows = [];
-    private (ulong Reader, int View, ReferenceRevision Cut)[] m_gpuCameraSampleAskedViews = [];
+    private CameraBinding[] m_gpuCameraSampleAskedViews = [];
     private (int Geometry, int Window, int Lighting, int Publication, long Shown) m_gpuCameraSampleKey;
     private SdfMeshIrradianceScene? m_gpuCameraSampleScene;
     private SdfMeshProbeGpuWork? m_gpuCameraSampleAskedOf;
@@ -31,7 +35,7 @@ public sealed partial class SdfMeshIrradiance {
     private bool m_gpuCameraSampleSteady;
     // The rendered demand as the latest Stage saw it. A row keeps its original view index across sparse captures.
     private Vector3[] m_gpuCameraSampleViewPositions = [];
-    private (ulong Reader, int View, ReferenceRevision Cut)[] m_gpuCameraSampleViews = [];
+    private CameraBinding[] m_gpuCameraSampleViews = [];
     // The frame thread's scratch for a schedule's distinct positions and each view's row among them.
     private Vector3[] m_gpuCameraSamplePositions = [];
     private int[] m_gpuCameraSampleRows = [];
@@ -42,7 +46,7 @@ public sealed partial class SdfMeshIrradiance {
     // publication stands (TryGpuCameraSample), since nothing accepted under an ended one may reach a reader.
     // AskedAt is the Time timestamp it was asked at.
     private sealed record GpuCameraSampleReading(SdfMeshProbeGpuWork Client, uint[] Words, Vector3[] Positions, int[] Rows,
-        (ulong Reader, int View, ReferenceRevision Cut)[] Views, int Publication, long AskedAt);
+        CameraBinding[] Views, int Publication, long AskedAt);
 
     // Enqueue after dropping the volume gate: service admission takes its own gate before reading this volume.
     // A converged frame also awaits its final camera sample, so its lighting never depends on asynchronous progress.
@@ -52,7 +56,7 @@ public sealed partial class SdfMeshIrradiance {
         Snapshot snapshot;
         Vector3[] positions;
         int[] rows;
-        (ulong Reader, int View, ReferenceRevision Cut)[] views;
+        CameraBinding[] views;
         Vector4[] origins;
         long[] rays;
         ReadOnlyMemory<Vector4> lighting;
@@ -63,12 +67,17 @@ public sealed partial class SdfMeshIrradiance {
             var count = demand.RenderedCount;
             if (m_gpuCameraSampleViewPositions.Length != count) {
                 m_gpuCameraSampleViewPositions = new Vector3[count];
-                m_gpuCameraSampleViews = new (ulong, int, ReferenceRevision)[count];
+                m_gpuCameraSampleViews = new CameraBinding[count];
             }
             for (var view = 0; view < count; view++) {
                 var reader = demand.Observers[view];
                 m_gpuCameraSampleViewPositions[view] = reader.Camera.Position;
-                m_gpuCameraSampleViews[view] = (reader.LightingReader, reader.View, new(reader.Source, reader.CutRevision));
+                ref var binding = ref m_gpuCameraSampleViews[view];
+                var current = new CameraBinding(reader.LightingReader, reader.View, new(reader.Source, reader.CutRevision),
+                    reader.Audience, binding.Generation);
+                if (binding.Generation == 0 || current != binding) {
+                    binding = current with { Generation = ++m_cameraBinding };
+                }
             }
             if (count == 0) { return; }
             // A scene the probe service could not bind binds no camera sample either: the sample waits for the rebuild that
@@ -155,7 +164,7 @@ public sealed partial class SdfMeshIrradiance {
     // locals makes the compiler allocate their closure on entry, on every frame, though most frames return before they
     // are set.
     private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, SdfMeshProbeGpuWork.CameraSampleAnswer answer, Vector3[] positions, int[] rows,
-        (ulong Reader, int View, ReferenceRevision Cut)[] views, uint[] result, long askedAt) {
+        CameraBinding[] views, uint[] result, long askedAt) {
         try {
             await answer.Completion.ConfigureAwait(false);
             // Admission checked the scene and the publication (KeepsGpuCommit), and the device read the volume they stood
@@ -164,7 +173,8 @@ public sealed partial class SdfMeshIrradiance {
                 if (m_disposed || !ReferenceEquals(GpuTrace, gpu)) { return; }
                 // A sample lit under a capture a withdrawal has since refused, or read from a publication since ended
                 // (EndPublication), is discarded, and asked again.
-                if ((snapshot.Withdrawals != m_withdrawals) || !PublicationStands(publication: snapshot.Publication, era: snapshot.Era)) {
+                if ((snapshot.Withdrawals != m_withdrawals) || !PublicationStands(publication: snapshot.Publication, era: snapshot.Era)
+                    || !views.AsSpan().SequenceEqual(m_gpuCameraSampleViews)) {
                     m_gpuCameraSampleAskedOf = null;
                     return;
                 }

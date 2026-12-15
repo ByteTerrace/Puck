@@ -362,8 +362,13 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <param name="halfZ">The slab's depth half axis.</param>
     /// <returns>Whether a completed pyramid test hides the slab.</returns>
     public bool PortalOccluded(string instance, int screen, in Puck.Abstractions.Cameras.CameraSnapshot camera,
-        System.Numerics.Vector3 center, System.Numerics.Vector3 halfX, System.Numerics.Vector3 halfY, System.Numerics.Vector3 halfZ) =>
-        Refresh(instance).PortalSight.Occluded(screen, new(camera, center, halfX, halfY, halfZ));
+        System.Numerics.Vector3 center, System.Numerics.Vector3 halfX, System.Numerics.Vector3 halfY, System.Numerics.Vector3 halfZ) {
+        if (!m_entries.TryGetValue(instance, out var entry) || entry.Residency is not { IsReleased: false } ||
+            entry.Generation is { } generation && generation.Current != entry.Stamp) { return false; }
+        var query = new SdfPortalSight.Query(camera, center, halfX, halfY, halfZ);
+        entry.PortalSight.Request(screen, in query);
+        return entry.PortalSight.Occluded(screen, in query);
+    }
 
     internal SdfPortalSight PortalSightOf(string instance) => Refresh(instance).PortalSight;
     internal SdfShadeLightPool LightPoolOf(string instance) => Refresh(instance).LightPool;
@@ -558,6 +563,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // rendered binding and its view's metered exposure. The entry is a generation-owned cell: what it holds is the
     // instance's for the generation it is stamped with, and nothing of it survives into another.
     private static void ForgetRetained(Entry entry) {
+        entry.PortalSight.Forget();
         entry.Picker.Clear();
         entry.DiagnosticPicker.Clear();
         entry.Temporal.Reset();
@@ -1352,7 +1358,10 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         public void Fit(bool resolved = false) {
             var frame = Residency?.Frame;
             var count = (frame?.Views.Count ?? 0);
-            if (!resolved && (m_viewCount == count)) { return; }
+            if (!resolved && (m_viewCount == count)) {
+                PortalSight.Follow(View);
+                return;
+            }
             m_viewCount = count;
             var view = Requested;
             if ((frame is not null) && (view is { } requested)) {
