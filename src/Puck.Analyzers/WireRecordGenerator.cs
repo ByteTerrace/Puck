@@ -699,6 +699,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             var full = type.OriginalDefinition.ToDisplayString();
 
             switch (full) {
+                case "System.Guid": return new Scalar("global::System.Guid", "WriteGuid", "ReadGuid", 16);
                 case "System.UInt128": return new Scalar("global::System.UInt128", "WriteUInt128", "ReadUInt128", 16);
                 case "Puck.Maths.FixedQ4816": return new Fixed(1);
                 case "Puck.Maths.FixedVector3": return new Fixed(3);

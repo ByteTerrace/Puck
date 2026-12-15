@@ -8,6 +8,7 @@ namespace Puck.World.Protocol;
 public static class WorldFrameCodec {
     /// <summary>The fixed mutation metadata prefix carrying the caller-preserved operation id.</summary>
     public const int MutationMetadataBytes = 16;
+    internal const int MaxOperationBytes = (64 * 1024);
     /// <summary>The fixed prefix size.</summary>
     public const int PrefixBytes = Puck.Networking.FrameCodec.PrefixBytes;
 
@@ -58,7 +59,7 @@ public static class WorldFrameCodec {
         WorldSubmissionKind.ScreenOp => (4 * 1024),
         WorldSubmissionKind.Designation => (4 * 1024),
         // Generic provider payloads are bounded structural leaves; the complete leaf (instance, generation, operation id, and JSON) must fit this cap.
-        WorldSubmissionKind.Operation => (64 * 1024),
+        WorldSubmissionKind.Operation => MaxOperationBytes,
         _ => 0,
     };
     /// <summary>Decodes exactly one complete frame through the canonical leaf codec.</summary>

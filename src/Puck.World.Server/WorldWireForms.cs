@@ -49,6 +49,12 @@ using Puck.World.Server;
 [assembly: WireShape(typeof(WorldDrawPositions), CheckHost = typeof(WorldAuthorityCheckpointCodec), Check = nameof(WorldAuthorityCheckpointCodec.CheckDrawPositions))]
 [assembly: WireShapeMember(typeof(WorldDrawPositions), nameof(WorldDrawPositions.Sites), Cap = StateCapacity.MaxRows, StringCap = WireLimits.MaxStringBytes)]
 
+// The replay header binds the shape of its local definition, seats and original machine receipts.
+[assembly: WireShape(typeof(WorldReplayForkProvenance), Cap = WireLimits.MaxStringBytes)]
+[assembly: WireShape(typeof(WorldReplayMachineDigest), Cap = WireLimits.MaxStringBytes)]
+[assembly: WireShape(typeof(WorldAddonReceipt), Cap = WireLimits.MaxStringBytes)]
+[assembly: WireShape(typeof(WorldReplaySeat))]
+
 // The held input history uses the same generated source, event and switch records as live input.
 [assembly: WireShape(typeof(WorldInputRecord))]
 [assembly: WireShape(typeof(WorldInputHold))]

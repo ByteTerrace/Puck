@@ -1,3 +1,4 @@
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -60,12 +61,14 @@ public enum WorldHopPhase : byte {
 /// <summary>One companion a custodian asks home to move onward under a key.</summary>
 /// <param name="Incarnation">The companion.</param>
 /// <param name="Epoch">The custody epoch the custodian holds it at.</param>
-public readonly record struct WorldHopRequestMember(WorldEntityAddress Incarnation, ulong Epoch);
+[WireRecord]
+public readonly partial record struct WorldHopRequestMember([WireSent] WorldEntityAddress Incarnation, [WireSent] ulong Epoch);
 /// <summary>Home's answer for one companion of a hop request.</summary>
 /// <param name="Incarnation">The companion.</param>
 /// <param name="Verdict">The verdict.</param>
 /// <param name="Next">The epoch the granted hop lands it at, or zero.</param>
-public readonly record struct WorldHopAnswer(WorldEntityAddress Incarnation, WorldHopVerdict Verdict, ulong Next);
+[WireRecord]
+public readonly partial record struct WorldHopAnswer([WireSent] WorldEntityAddress Incarnation, [WireSent] WorldHopVerdict Verdict, [WireSent] ulong Next);
 /// <summary>The custody door between authorities: as a companion's title authority it confirms that a hop is currently
 /// granted, grants a custodian's onward hop and settles a custodian's hop; as a hop's destination it answers the title
 /// authority what it holds under the hop's key. The caller states nothing it is trusted for: the asking authority is

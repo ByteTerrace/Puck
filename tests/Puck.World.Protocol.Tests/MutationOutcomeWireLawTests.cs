@@ -63,6 +63,12 @@ public sealed class MutationOutcomeWireLawTests {
             userMessage: reason
         );
 
+        // The delivered version is a little-endian activation and sequence at the end of the record.
+        Assert.Equal(Delivered.Activation.ToByteArray(), body.Span[^24..^8].ToArray());
+        Assert.Equal(Delivered.Sequence, System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(body.Span[^8..]));
+        for (var length = 0; length < body.Length; length++) {
+            Assert.False(WorldPeerWireFormat.TryReadResult(kind, body.Span[..length], out _, out _));
+        }
         var actual = Assert.IsType<WorldSubmissionResult.Mutation>(@object: decoded).Outcome;
 
         Assert.Equal(

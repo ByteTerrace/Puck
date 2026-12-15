@@ -18,7 +18,48 @@ namespace Puck.World.Protocol;
 /// <see cref="WorldSubmissionCodec"/>'s submission leaf kinds, since v1 carries only the Completion lane (streamed
 /// snapshots/definitions/compositions/levers are not carried here).
 /// </summary>
-public static class WorldPeerWireFormat {
+public static partial class WorldPeerWireFormat {
+    [WireRecord]
+    private readonly partial record struct AcceptedPeer(
+        [WireSent] int PeerIndex, [WireSent] int Generation, [WireSent] int ConnectionId);
+
+    [WireRecord]
+    private readonly partial record struct SessionCompletion(
+        [WireSent] bool Accepted, [WireSent] int AssignedIndex, [WireSent(Cap = WireLimits.MaxStringBytes)] string Reason);
+
+    [WireRecord]
+    private readonly partial record struct QueryCompletion(
+        [WireSent] bool Refused, [WireSent(Cap = WireLimits.MaxStringBytes)] string Text);
+
+    [WireRecord]
+    private readonly partial record struct MachineCompletion(
+        [WireSent] byte Status,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string Reason,
+        [WireSent(Cap = WorldFrameCodec.MaxOperationBytes)] byte[]? Value);
+
+    [WireRecord]
+    private readonly partial record struct ProposalCompletion(
+        [WireSent] bool Refused,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string Text,
+        [WireSent(Cap = MaxDownstreamBodyBytes)] byte[] Mutation,
+        [WireSent] int Candidates,
+        [WireSent] int Moved,
+        [WireSent] long Cost,
+        [WireSent(Cap = MaxProposalMetadataItems, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string> AffectedIds,
+        [WireSent(Cap = MaxProposalMetadataItems, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string> Constraints);
+
+    [WireRecord]
+    private readonly partial record struct MutationCompletion(
+        [WireSent(Cap = 64)] string OperationId,
+        [WireSent(Cap = 256)] string Actor,
+        [WireSent(Cap = 128)] string PayloadDigest,
+        [WireSent] WorldMutationDecision Decision,
+        [WireSent] WorldMutationPersistenceStatus Persistence,
+        [WireSent(Cap = 256)] string Code,
+        [WireSent(Cap = 4096)] string Detail,
+        [WireSent] long? GroupRevision,
+        [WireSent] WorldDurableWatermark? Watermark,
+        [WireSent] WorldDocumentVersion Version);
     private const int MaxDownstreamBodyBytes = ((MaxDownstreamFrameBytes - sizeof(uint)) - sizeof(byte));
     private const int MaxProposalMetadataItems = 256;
 
@@ -111,41 +152,16 @@ public static class WorldPeerWireFormat {
             reason = $"{reason} machine operation result value omitted because it exceeds the downstream frame budget.";
         }
 
-        var writer = new WireWriter();
-
-        writer.WriteByte(value: ((byte)result.Status));
-        writer.WriteString(value: BoundWireString(value: reason));
-        writer.WriteBoolean(value: includeValue);
-        if (includeValue) {
-            writer.WriteBlock(value: valueBytes!);
+        var completion = new MachineCompletion((byte)result.Status, BoundWireString(reason), includeValue ? valueBytes : null);
+        if (includeValue && MachineCompletion.Size(completion) > MaxDownstreamBodyBytes) {
+            completion = completion with {
+                Reason = BoundWireString($"{reason} machine operation result value omitted to fit the downstream frame budget."),
+                Value = null,
+            };
         }
-        if (
-            (writer.Length > MaxDownstreamBodyBytes) &&
-            includeValue
-        ) {
-            writer = new WireWriter();
-            writer.WriteByte(value: ((byte)result.Status));
-            writer.WriteString(value: BoundWireString(value: $"{reason} machine operation result value omitted to fit the downstream frame budget."));
-            writer.WriteBoolean(value: false);
-        }
-
-        return writer.ToArray();
+        return WireRecordSupport.Encode(completion);
     }
     private static byte[] EncodeText(string text) => Encoding.UTF8.GetBytes(s: (text ?? string.Empty));
-    private static string[] ReadProposalStrings(string field, ref WireReader reader) {
-        var count = reader.ReadCount(
-            field: field,
-            maximum: MaxProposalMetadataItems,
-            minimum: 0
-        );
-        var values = new string[count];
-
-        for (var index = 0; (index < count); index++) {
-            values[index] = reader.ReadString(field: $"{field}[{index}]");
-        }
-
-        return values;
-    }
     private static bool TryEncodePlacementProposalAnswer(QueryAnswer answer, out byte[] body, out string reason) {
         body = [];
         reason = string.Empty;
@@ -189,32 +205,14 @@ public static class WorldPeerWireFormat {
         }
 
         try {
-            var writer = new WireWriter(capacity: Math.Min(
-                val1: MaxDownstreamBodyBytes,
-                val2: (mutationBytes.Length + 1024)
-            ));
-
-            writer.WriteBoolean(value: answer.Refused);
-            writer.WriteString(value: answer.Text);
-            writer.WriteBlock(value: mutationBytes);
-            writer.WriteInt32(value: proposal.Candidates);
-            writer.WriteInt32(value: proposal.Moved);
-            writer.WriteInt64(value: proposal.Cost);
-            WriteProposalStrings(
-                writer: writer,
-                values: proposal.AffectedIds
-            );
-            WriteProposalStrings(
-                writer: writer,
-                values: proposal.Constraints
-            );
-            if (writer.Length > MaxDownstreamBodyBytes) {
-                reason = $"typed reflow proposal carries {writer.Length} bytes; cap is {MaxDownstreamBodyBytes}";
-
+            var completion = new ProposalCompletion(answer.Refused, answer.Text, mutationBytes, proposal.Candidates,
+                proposal.Moved, proposal.Cost, proposal.AffectedIds, proposal.Constraints);
+            var length = ProposalCompletion.Size(completion);
+            if (length > MaxDownstreamBodyBytes) {
+                reason = $"typed reflow proposal carries {length} bytes; cap is {MaxDownstreamBodyBytes}";
                 return false;
             }
-
-            body = writer.ToArray();
+            body = WireRecordSupport.Encode(completion);
 
             return true;
         } catch (ArgumentException exception) {
@@ -244,10 +242,6 @@ public static class WorldPeerWireFormat {
         kind: ((byte)kind),
         stream: stream
     );
-    private static void WriteProposalStrings(WireWriter writer, IReadOnlyList<string> values) {
-        writer.WriteInt32(value: values.Count);
-        foreach (var value in values) { writer.WriteString(value: value); }
-    }
 
     /// <summary>Decodes a whole downstream body as raw UTF-8 text — the shape <see cref="EncodeText"/> writes for
     /// <see cref="DownstreamKind.HelloRefused"/> and <see cref="DownstreamKind.Refusal"/>: a single text field with
@@ -328,46 +322,31 @@ public static class WorldPeerWireFormat {
 
                 return true;
             case DownstreamKind.Session: {
-                    var reader = new WireReader(bytes: body);
-                    var accepted = reader.ReadBoolean();
-                    var assignedIndex = reader.ReadInt32();
-                    var sessionReason = reader.ReadString(field: "session completion reason");
-
-                    if (!reader.TryFinish(failure: out _)) {
+                    if (!WireRecordSupport.TryDecode(body, out SessionCompletion completion, out _)) {
                         result = null;
                         reason = "remote authority returned a truncated session completion";
-
                         return false;
                     }
-
                     result = new WorldSubmissionResult.Session(Reply: new SessionReply(
-                        Accepted: accepted,
-                        AssignedIndex: assignedIndex,
-                        Reason: sessionReason,
+                        Accepted: completion.Accepted,
+                        AssignedIndex: completion.AssignedIndex,
+                        Reason: completion.Reason,
                         RosterEcho: string.Empty
                     ));
                     reason = string.Empty;
-
                     return true;
                 }
             case DownstreamKind.Query: {
-                    var reader = new WireReader(bytes: body);
-                    var refused = reader.ReadBoolean();
-                    var text = reader.ReadString(field: "query completion text");
-
-                    if (!reader.TryFinish(failure: out _)) {
+                    if (!WireRecordSupport.TryDecode(body, out QueryCompletion completion, out _)) {
                         result = null;
                         reason = "remote authority returned a truncated query completion";
-
                         return false;
                     }
-
                     result = new WorldSubmissionResult.Query(Answer: new QueryAnswer(
-                        Text: text,
-                        Refused: refused
+                        Text: completion.Text,
+                        Refused: completion.Refused
                     ));
                     reason = string.Empty;
-
                     return true;
                 }
             case DownstreamKind.QueryPlacementProposal: {
@@ -378,31 +357,12 @@ public static class WorldPeerWireFormat {
                         return false;
                     }
 
-                    var reader = new WireReader(bytes: body);
-                    var refused = reader.ReadBoolean();
-                    var text = reader.ReadString(field: "query completion text");
-                    var mutationBytes = reader.ReadBlock(
-                        field: "reflow proposal mutation",
-                        maxBytes: MaxDownstreamBodyBytes
-                    );
-                    var candidates = reader.ReadInt32();
-                    var moved = reader.ReadInt32();
-                    var cost = reader.ReadInt64();
-                    var affectedIds = ReadProposalStrings(
-                        field: "reflow proposal affected ids",
-                        reader: ref reader
-                    );
-                    var constraints = ReadProposalStrings(
-                        field: "reflow proposal constraints",
-                        reader: ref reader
-                    );
-
-                    if (!reader.TryFinish(failure: out var wireFailure)) {
+                    if (!WireRecordSupport.TryDecode(body, out ProposalCompletion completion, out var wireFailure)) {
                         result = null;
                         reason = wireFailure.Detail;
-
                         return false;
                     }
+                    var (refused, text, mutationBytes, candidates, moved, cost, affectedIds, constraints) = completion;
                     if (
                         (candidates < 0) ||
                         (moved < 0) ||
@@ -456,21 +416,21 @@ public static class WorldPeerWireFormat {
                         reason = $"machine operation completion carries {body.Length} bytes; cap is {MaxDownstreamBodyBytes}";
                         return false;
                     }
-                    var reader = new WireReader(bytes: body);
-                    var status = ((MachineOperationStatus)reader.ReadByte());
-                    var operationReason = reader.ReadString(field: "machine operation completion reason");
-                    var hasValue = reader.ReadBoolean();
+                    if (!WireRecordSupport.TryDecode(body, out MachineCompletion completion, out var failure)) {
+                        result = null;
+                        reason = failure.Detail;
+                        return false;
+                    }
+                    var status = (MachineOperationStatus)completion.Status;
+                    if (!Enum.IsDefined(status)) {
+                        result = null;
+                        reason = $"remote authority returned unknown machine operation status {completion.Status}";
+                        return false;
+                    }
                     JsonElement? value = null;
-
-                    if (hasValue) {
-                        var valueBytes = reader.ReadBlock(
-                            field: "machine operation completion value",
-                            maxBytes: WorldFrameCodec.MaxPayloadBytes(kind: WorldSubmissionKind.Operation)
-                        );
-
+                    if (completion.Value is { } valueBytes) {
                         try {
                             using var document = JsonDocument.Parse(valueBytes);
-
                             value = document.RootElement.Clone();
                         } catch (JsonException exception) {
                             result = null;
@@ -478,78 +438,22 @@ public static class WorldPeerWireFormat {
                             return false;
                         }
                     }
-                    var finished = reader.TryFinish(failure: out var wireFailure);
-
-                    if (
-                        !Enum.IsDefined(value: status) ||
-                        !finished
-                    ) {
-                        result = null;
-                        reason = (!Enum.IsDefined(value: status)
-                            ? $"remote authority returned unknown machine operation status {((byte)status)}"
-                            : wireFailure.Detail
-                        );
-                        return false;
-                    }
                     result = new WorldSubmissionResult.MachineOperation(Result: new MachineOperationResult(
-                        reason: operationReason,
-                        status: status,
-                        value: value
-                    ));
+                        reason: completion.Reason, status: status, value: value));
                     reason = string.Empty;
                     return true;
                 }
             case DownstreamKind.MutationOutcome: {
-                    var reader = new WireReader(bytes: body);
-                    var operationText = reader.ReadRequiredString(
-                        field: "mutation operation id",
-                        maxBytes: 64
-                    );
-                    var actorText = reader.ReadRequiredString(
-                        field: "mutation actor",
-                        maxBytes: 256
-                    );
-                    var payloadDigest = reader.ReadRequiredString(
-                        field: "mutation payload digest",
-                        maxBytes: 128
-                    );
-                    var decision = ((WorldMutationDecision)reader.ReadByte());
-                    var persistence = ((WorldMutationPersistenceStatus)reader.ReadByte());
-                    var code = reader.ReadRequiredString(
-                        field: "mutation decision code",
-                        maxBytes: 256
-                    );
-                    var detail = reader.ReadString(
-                        field: "mutation decision detail",
-                        maxBytes: 4096
-                    );
-                    var hasGroupRevision = reader.ReadBoolean();
-                    var groupRevision = (hasGroupRevision
-                        ? reader.ReadInt64()
-                        : (long?)null
-                    );
-                    var hasWatermark = reader.ReadBoolean();
-                    var watermark = (hasWatermark
-                        ? new WorldDurableWatermark(
-                            RootSequence: reader.ReadInt64(),
-                            CheckpointOrdinal: (reader.ReadBoolean()
-                            ? reader.ReadInt64()
-                            : (long?)null),
-                            JournalSequence: (reader.ReadBoolean()
-                            ? reader.ReadInt64()
-                            : (long?)null),
-                            Tick: reader.ReadUInt64()
-                        )
-                        : (WorldDurableWatermark?)null
-                    );
-                    var version = new WorldDocumentVersion(
-                        Activation: reader.ReadGuid(),
-                        Sequence: reader.ReadInt64()
-                    );
-
-                    if (!reader.TryFinish(failure: out var wireFailure)) {
+                    if (!WireRecordSupport.TryDecode(body, out MutationCompletion completion, out var failure)) {
                         result = null;
-                        reason = wireFailure.Detail;
+                        reason = failure.Detail;
+                        return false;
+                    }
+                    var (operationText, actorText, payloadDigest, decision, persistence, code, detail,
+                        groupRevision, watermark, version) = completion;
+                    if (string.IsNullOrWhiteSpace(code)) {
+                        result = null;
+                        reason = "mutation decision code is required";
                         return false;
                     }
                     if (
@@ -627,11 +531,9 @@ public static class WorldPeerWireFormat {
     }
     /// <summary>Writes a downstream Hello-accepted verdict.</summary>
     public static Task WriteHelloAcceptedAsync(Stream stream, int peerIndex, int generation, int connectionId, CancellationToken ct) {
-        var writer = new WireWriter(capacity: (3 * sizeof(int)));
-
-        writer.WriteInt32(value: peerIndex);
-        writer.WriteInt32(value: generation);
-        writer.WriteInt32(value: connectionId);
+        var accepted = new AcceptedPeer(peerIndex, generation, connectionId);
+        var writer = new WireWriter(capacity: AcceptedPeer.Size(accepted));
+        AcceptedPeer.Write(writer, accepted);
 
         return WriteDownstreamAsync(
             body: writer.WrittenMemory,
@@ -693,17 +595,9 @@ public static class WorldPeerWireFormat {
         switch (result) {
             case WorldSubmissionResult.Ack:
                 return (DownstreamKind.Ack, []);
-            case WorldSubmissionResult.Session session: {
-                    // [u8 Accepted][i32 AssignedIndex][u16 reasonLen][reason utf8] — WireWriter.WriteBoolean/
-                    // WriteInt32/WriteString lay out exactly this shape.
-                    var writer = new WireWriter();
-
-                    writer.WriteBoolean(value: session.Reply.Accepted);
-                    writer.WriteInt32(value: session.Reply.AssignedIndex);
-                    writer.WriteString(value: session.Reply.Reason);
-
-                    return (DownstreamKind.Session, writer.ToArray());
-                }
+            case WorldSubmissionResult.Session session:
+                return (DownstreamKind.Session, WireRecordSupport.Encode(new SessionCompletion(
+                    session.Reply.Accepted, session.Reply.AssignedIndex, session.Reply.Reason)));
             case WorldSubmissionResult.Query query: {
                     if (query.Answer.Payload is WorldPlacementProposal) {
                         if (!TryEncodePlacementProposalAnswer(
@@ -717,13 +611,8 @@ public static class WorldPeerWireFormat {
                         return (DownstreamKind.QueryPlacementProposal, proposalBody);
                     }
 
-                    // [u8 Refused][u16 textLen][text utf8].
-                    var writer = new WireWriter();
-
-                    writer.WriteBoolean(value: query.Answer.Refused);
-                    writer.WriteString(value: query.Answer.Text);
-
-                    return (DownstreamKind.Query, writer.ToArray());
+                    return (DownstreamKind.Query, WireRecordSupport.Encode(new QueryCompletion(
+                        query.Answer.Refused, query.Answer.Text)));
                 }
             case WorldSubmissionResult.MachineOperation machineOperation:
                 return (DownstreamKind.MachineOperationOutcome, EncodeMachineOperationResult(result: machineOperation.Result));
@@ -733,36 +622,12 @@ public static class WorldPeerWireFormat {
                     }
 
                     try {
-                        var writer = new WireWriter();
-
-                        writer.WriteString(value: mutation.Outcome.OperationId.ToString(format: "D"));
-                        writer.WriteString(value: mutation.Outcome.Actor.Describe());
-                        writer.WriteString(value: mutation.Outcome.PayloadDigest);
-                        writer.WriteByte(value: ((byte)mutation.Outcome.Decision));
-                        writer.WriteByte(value: ((byte)mutation.Outcome.PersistenceStatus));
-                        writer.WriteString(value: mutation.Outcome.Code);
-                        writer.WriteString(value: mutation.Outcome.Detail);
-                        writer.WriteBoolean(value: mutation.Outcome.AffectedGroupRevision.HasValue);
-                        if (mutation.Outcome.AffectedGroupRevision is { } groupRevision) {
-                            writer.WriteInt64(value: groupRevision);
-                        }
-                        writer.WriteBoolean(value: mutation.Outcome.DurableWatermark.HasValue);
-                        if (mutation.Outcome.DurableWatermark is { } watermark) {
-                            writer.WriteInt64(value: watermark.RootSequence);
-                            writer.WriteBoolean(value: watermark.CheckpointOrdinal.HasValue);
-                            if (watermark.CheckpointOrdinal is { } checkpointOrdinal) {
-                                writer.WriteInt64(value: checkpointOrdinal);
-                            }
-                            writer.WriteBoolean(value: watermark.JournalSequence.HasValue);
-                            if (watermark.JournalSequence is { } journalSequence) {
-                                writer.WriteInt64(value: journalSequence);
-                            }
-                            writer.WriteUInt64(value: watermark.Tick);
-                        }
-                        writer.WriteGuid(value: mutation.Outcome.Version.Activation);
-                        writer.WriteInt64(value: mutation.Outcome.Version.Sequence);
-
-                        return (DownstreamKind.MutationOutcome, writer.ToArray());
+                        var outcome = mutation.Outcome;
+                        var completion = new MutationCompletion(
+                            outcome.OperationId.ToString(format: "D"), outcome.Actor.Describe(), outcome.PayloadDigest,
+                            outcome.Decision, outcome.PersistenceStatus, outcome.Code, outcome.Detail,
+                            outcome.AffectedGroupRevision, outcome.DurableWatermark, outcome.Version);
+                        return (DownstreamKind.MutationOutcome, WireRecordSupport.Encode(completion));
                     } catch (ArgumentException exception) {
                         return (DownstreamKind.Refusal, EncodeText(text: $"mutation outcome is not encodable: {exception.Message}"));
                     }
