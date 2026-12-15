@@ -1429,6 +1429,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                                 return true;
                             }
                         }
+                        if (sheetInside && value >= 0f && after >= 0f && i + 2 < n && BehindRim(before, value, after, Beside(p, i + 2))) { return true; }
                         if (((i + 2) < n) && ((before < 0f) != sheetInside) && ((value < 0f) != sheetInside) && ((after < 0f) != sheetInside)) {
                             var further = Beside(i: (i + 2), q: p);
 
@@ -1557,6 +1558,18 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         var further = line[(i + 2)];
 
                         if (((before < 0f) != inside) || ((after < 0f) != inside) || ((further < 0f) != inside)) {
+                            // A second solid can occupy the far flank of a thin rim.
+                            // Keep the single steep approach only where the neighbouring
+                            // lines in both transverse directions also show the sheet.
+                            if (BehindRim(before, value, after, further)) {
+                                at[axis] = i + 1;
+                                if (m_band.SkippedAt(at[0], at[1], at[2])) { continue; }
+                                var steep = Slope(at[0], at[1], at[2]);
+                                at[axis] = i;
+                                steep = MathF.Max(steep, Slope(at[0], at[1], at[2]));
+                                if (MathF.Max(before, further) - MathF.Min(value, after) > 0.5f * h * steep &&
+                                    ThinBeside(at, axis, true, i - 1, i + 2)) { MarkEdge(at, axis); }
+                            }
                             continue;
                         }
                         // Both falls must be positive. Skip the more expensive slope read when either is absent.
@@ -3135,6 +3148,16 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             }
         }
         return false;
+    }
+
+    // Two positive samples rebound before the next solid. Require the inward
+    // slope to put the sheet deeper than both sample distances, as at a taper.
+    private static bool BehindRim(float before, float value, float after, float further) {
+        if (value < 0f || after < 0f || (before < 0f) == (further < 0f)) { return false; }
+        var near = before < 0f ? after : value;
+        var rebound = before < 0f ? value : after;
+        var fall = MathF.Max(before, further) - near;
+        return rebound > near && 0.5f * (fall - near - rebound) > rebound;
     }
 
     // A second sheet can flatten one approach to a thin first sheet. When the other side falls

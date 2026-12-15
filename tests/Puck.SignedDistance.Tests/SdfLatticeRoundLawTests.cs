@@ -81,6 +81,22 @@ public sealed class SdfLatticeRoundLawTests {
         Assert.InRange(grid.FloorOffset, float.BitIncrement(values.Min()), float.BitDecrement(values[0]));
     }
 
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(-1f)]
+    public void AnOccupiedFlankDoesNotHideTheAdjacentRim(float sign) {
+        // The two outside samples are a little above the two neighbouring
+        // shapes. The missing first shape lies between those samples.
+        const int Side = 7;
+        var origin = new Vector3(-3f);
+        var samples = new float[Side * Side * Side];
+        static float Distance(float x) => MathF.Min(MathF.Abs(x - 0.35f) - 0.346f, 1.16f - x);
+        for (var i = 0; i < samples.Length; i++) { samples[i] = Distance(sign * (i % Side - 3)); }
+        using var grid = new SdfSampledLattice(origin, Vector3.One, Side, Side, Side, samples, new int[samples.Length]);
+        var fine = grid.Refine(2, []).ToArray();
+        Assert.Contains(fine, p => p.X == sign * 0.5f && p.Y == 0f && p.Z == 0f && Distance(sign * p.X) < 0f);
+    }
+
     // A neighbouring film flattens one slope approaching the outer film. The coarse Z rows
     // at 27.6 and 47.2 mm both miss it. A fine row between them passes through its middle.
     [Theory]
