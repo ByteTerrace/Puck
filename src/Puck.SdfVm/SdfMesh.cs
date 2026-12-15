@@ -269,8 +269,8 @@ public sealed partial record SdfMesh {
     public Vector3 PositionLow { get; }
     /// <summary>Gets the greatest corner of the box the positions span, object space.</summary>
     public Vector3 PositionHigh { get; }
-    /// <summary>Gets the grid the mesh region codes the mesh's vertices on (<see cref="SdfMeshVertexGrid"/>): the box of
-    /// its whole mesh for a chunk, so the vertices its chunks share code alike, and its own box otherwise. A published
+    /// <summary>Gets the grid the mesh region codes the mesh's vertices on (<see cref="SdfMeshVertexGrid"/>). Chunks
+    /// share the whole mesh's grid. Simplification keeps it while it encloses the resulting vertices. A published
     /// mesh's positions and normals are what this grid decodes (<see cref="NativeCopy"/>), so the host reads what the
     /// region draws.</summary>
     public SdfMeshVertexGrid VertexGrid {
@@ -278,6 +278,16 @@ public sealed partial record SdfMesh {
         init => m_vertexGrid = value;
     }
     private readonly SdfMeshVertexGrid? m_vertexGrid;
+
+    // A coarser level can add vertices beyond the surface box. The original positions
+    // already fit even where computing the grid's centre and half rounded an end inward.
+    internal SdfMeshVertexGrid GridFor(Vector3 low, Vector3 high) {
+        var grid = VertexGrid;
+        var first = Vector3.Min(PositionLow, grid.Center - grid.Half);
+        var last = Vector3.Max(PositionHigh, grid.Center + grid.Half);
+        return Vector3.Min(first, low) == first && Vector3.Max(last, high) == last
+            ? grid : SdfMeshVertexGrid.Of(low, high);
+    }
     /// <summary>Gets the triangle count; a chunked mesh's is its chunks' together.</summary>
     public int TriangleCount => m_triangleCount;
     /// <summary>Gets the slots besides its draw's frame slot whose motion carries some of its vertices, or none.</summary>
