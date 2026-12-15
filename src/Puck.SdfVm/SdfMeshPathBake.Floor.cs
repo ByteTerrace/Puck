@@ -24,8 +24,8 @@ namespace Puck.SdfVm;
 // The floor is also the mesh the irradiance volume traces in the group's place (Group.Trace, read by the dresser through
 // FrameAccess.TraceOf into SdfMeshDraw.Trace): the plan alone chooses it, so a view's retier or the budget's bias leaves
 // the trace scene standing. A kept floor is traced until the trace judge (SdfMeshTraceJudge, run by JudgeFloors on one
-// pool thread) holds it to the group's first finer product and declines it; a declined floor's group traces what it
-// draws, which moves with the view again, as an emitting group's always does (SdfMeshPathBake.Emitting).
+// pool thread) holds it to the group's first finer product and declines it. A static group can then keep a separately
+// checked probe tier (FillTraceTiers). An emitting group always traces what it draws (SdfMeshPathBake.Emitting).
 public sealed partial class SdfMeshPathBake {
     // The groups ObserveResidency found drawing a refused finer tier over a standing kept floor, which the next prepared
     // frame evicts; the evictions made and the bytes of the finer tiers they let go; the groups in reach that drew no
@@ -51,9 +51,12 @@ public sealed partial class SdfMeshPathBake {
     private void ListKeepers() {
         m_keepers.Clear();
         m_missingFloors.Clear();
+        m_traceRequests.Clear();
         foreach (var group in m_groups) {
-            if (group.KeptFloor is not null) { Keep(group: group); }
+            if (group.KeptFloor is not null || group.ProbeCandidate is not null) { Keep(group: group); }
             QueueFloor(group);
+            group.TraceQueued = false;
+            QueueTrace(group);
         }
     }
 
@@ -228,6 +231,8 @@ public sealed partial class SdfMeshPathBake {
         public float DisplayReach { get; set; }
         public int FinerTier { get; set; }
         public bool TestsLighting { get; set; }
+        public bool TraceOnly { get; init; }
+        public bool Accepted { get; set; }
         // The worker publishes through the result channel. Only the frame
         // thread changes the visibility of a floor already held by a dress.
         public bool Covers { get; set; }
@@ -251,18 +256,24 @@ public sealed partial class SdfMeshPathBake {
     private readonly System.Collections.Concurrent.ConcurrentQueue<Group> m_judgeable = new();
 
     private void Judgeable(Group group) {
-        if ((group.KeptFloor is not null) && group.TryQueueJudging()) { m_judgeable.Enqueue(item: group); }
+        if ((group.KeptFloor is not null || group.ProbeCandidate is not null) && group.TryQueueJudging()) { m_judgeable.Enqueue(item: group); }
     }
     // Takes what the bake's jobs settled since the frame before (DrainJobs), marking every floor changed when a judgement
     // among them declined one, so the dresser hands its draws the drawn mesh to trace in its place (FrameAccess.TraceOf);
     // then queues a judgement of each queued group whose kept floor owes the trace judge a verdict (Group.OwesVerdict),
     // each run after the one queued before it. Under the gate, on the frame's thread.
     private void JudgeFloors() {
-        if (DrainJobs()) { TouchAll(); }
+        if (DrainJobs()) {
+            ReviewTraceTiers();
+            TouchAll();
+        }
 
         while (m_judgeable.TryDequeue(result: out var group)) {
             group.ClearJudging();
-            if (group.Retired || !group.OwesVerdict) { continue; }
+            if (group.Retired) { continue; }
+            JudgeTrace(group);
+            QueueTrace(group);
+            if (!group.OwesVerdict) { continue; }
             var verdict = group.FloorVerdict!;
             verdict.State = TraceVerdict.Judging;
             verdict.FinerTier = group.Tier;
@@ -314,7 +325,7 @@ public sealed partial class SdfMeshPathBake {
                 }
             } catch (Exception exception) {
                 // A floor the judge cannot read stays unjudged and traced; the failure is reported, never thrown at a frame.
-                verdict.State = TraceVerdict.Unjudged;
+                verdict.State = verdict.TraceOnly ? TraceVerdict.Refused : TraceVerdict.Unjudged;
                 Finish();
                 EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] trace judge failed: {exception}");
             }
@@ -347,7 +358,10 @@ public sealed partial class SdfMeshPathBake {
 
         private void End(bool admitted) {
             verdict.State = (admitted ? TraceVerdict.Admitted : TraceVerdict.Refused);
-            if (verdict.TestsLighting) {
+            if (verdict.TraceOnly) {
+                if (admitted) { Interlocked.Increment(ref bake.m_traceAdmitted); }
+                else { Interlocked.Increment(ref bake.m_traceDeclined); }
+            } else if (verdict.TestsLighting) {
                 if (admitted) { Interlocked.Increment(ref bake.m_admittedFloors); }
                 else { Interlocked.Increment(ref bake.m_declinedFloors); }
             }
@@ -461,15 +475,28 @@ public sealed partial class SdfMeshPathBake {
 
             var line = new StringBuilder();
 
-            int traced = 0, drawn = 0, judging;
+            int traced = 0, drawn = 0, judging, alternatives = 0, tracePending = 0, traceRefused = 0;
+            var traceBytes = 0L;
+            counted.Clear();
 
             foreach (var group in m_groups) {
                 if (group.Retired || group.Dynamic || group.Glass || (group.Shown is null)) { continue; }
-                if (TraceOf(group: group) is null) { drawn++; } else { traced++; }
+                if (group.TraceQueued || group.FillingTrace || group.ProbeCandidate is { Verdict.Accepted: false }) { tracePending++; }
+                if (TraceOf(group: group) is null) { drawn++; }
+                else if (group.ProbeTrace is { } probe) {
+                    if (m_observedTables is { } tables && PlacementOf(tables, probe.Mesh) is var state && state != AheadState.Stands) {
+                        if (state == AheadState.Refused) { traceRefused++; } else { tracePending++; }
+                        drawn++;
+                        continue;
+                    }
+                    alternatives++;
+                    if (counted.Add(probe.Mesh)) { traceBytes += SdfMeshRegion.PlacedBytesOf(probe.Mesh); }
+                } else { traced++; }
             }
             judging = (Volatile.Read(location: ref m_judgeOwner)?.Unsettled ?? 0);
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-not-ready={notReady} floor-bake-failed={bakeFailed} floor-evicted={evicted} floor-promoted={Interlocked.Read(ref m_promotedFloors)} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B evicted-unstored={m_unstoredEvicted}B holes={m_holes} hole-frames={m_holeFrames}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-floor={traced} trace-drawn={drawn} trace-admitted={Interlocked.Read(location: ref m_admittedFloors)} trace-declined={Interlocked.Read(location: ref m_declinedFloors)} trace-kept={Interlocked.Read(location: ref m_keptVerdicts)} trace-judging={judging}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-tier-b={alternatives} trace-tier-b-pending={tracePending} trace-tier-b-refused={traceRefused} trace-tier-b-bytes={traceBytes}B trace-tier-b-admitted={Interlocked.Read(ref m_traceAdmitted)} trace-tier-b-declined={Interlocked.Read(ref m_traceDeclined)} trace-tier-b-unavailable={m_traceUnavailable}");
             for (var kind = 0; (kind < bytes.Length); kind++) {
                 var name = ((FloorClass)kind).ToString().ToLowerInvariant();
 

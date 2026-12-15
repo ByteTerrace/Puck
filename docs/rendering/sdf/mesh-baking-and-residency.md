@@ -149,6 +149,16 @@ Below `SdfMeshTier.Floor`, the ladder continues to `SdfMeshTier.Coarsest`. Each 
 
 `world.residency` reports groups still awaiting their floor in `floor-not-ready`, terminal bake failures in `floor-bake-failed`, refused floor placements in `floor-evicted` and coverage promotions in `floor-promoted`. A device loss clears the old tables' resident counts and completion stamps. The CPU products remain available for landing on the next device.
 
+#### Choosing the static geometry that probes trace
+
+The lighting check first tests the group's existing floor against the finer surface. A static, opaque, non-emitting shape whose floor fails can keep one additional mesh for lighting, **trace tier B**. The bake picks a cell at most a quarter of the smallest spacing of the finest probe window whose rays reach the group's box. Before publication it uses the finest configured level. The candidate must be finer than the rejected floor and stay on the shape's available ladder. It can skip several rungs.
+
+The bake reuses an available product or fills the requested rung behind visible work. The candidate has to pass the same two-way witness check as the original floor, including the quarter-metre tolerance and witness limit. It gets no display row. The trace scene uses the drawn mesh until every piece of the accepted candidate stands in the mesh region. A failed check, an unavailable candidate or a reclaimed placement leaves the drawn mesh available to lighting. A camera-driven change of display tier carries the checked product with the same shape when the material numbering still matches.
+
+In `world.residency`, `trace-admitted` and `trace-declined` count lighting verdicts on ordinary floors. `trace-tier-b` counts groups using the alternative and `trace-tier-b-bytes` counts their distinct mesh payloads. `trace-tier-b-pending` counts groups awaiting a product, verdict or placement. `trace-tier-b-refused` counts refused placements. The separate `trace-tier-b-admitted`, `trace-tier-b-declined` and `trace-tier-b-unavailable` counts distinguish successful checks, failed checks and missing products.
+
+#### Device pressure
+
 The region budget moves demand in half-rung steps up to the floor. `SdfMeshTier.BiasQuietFrames` is the quiet interval before the bias steps down. `SdfMeshPathBake.TakeLandedRungs` adopts a finer rung only after the bake lands it.
 
 - **Parking and budget split:** `SdfWorldPasses.ParkUnobserved` parks unobserved residencies (`SdfWorldResidency.Park`) through the device-loss table-release path after `SdfResidencyParking.IdleSeconds` (or `SdfWorldResidency.PressedParkAfter` under pool pressure), keeping last images while waking. The parked bake keeps completed meshes and returns interrupted replacements to their last complete draw. Unless another residency still depends on the work, it retires unfinished groups and releases their reservations when the last job or GPU ticket returns, even if no further frame arrives. Waking replans the missing groups. `SdfResidencySelector` divides elastic room under `MemoryAccount.SpendLimitOf` (9/10 of a segment's budget) by what each residency last asked for (`SdfResidencyGrant.Wanted`, evenly when none asked), while `SdfMeshStore.RetainedSets` retains the 4 most recently used sets whole.

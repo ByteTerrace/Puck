@@ -59,6 +59,14 @@ public sealed partial class SdfResidencySelector {
         }
     }
 
+    // The bake sizes a trace product from the windows this residency can actually read, including an overlay.
+    internal SdfMeshIrradianceParameters TraceWindows(SdfResidencyGrant grant) {
+        lock (m_gate) {
+            return grant.Producer is null ? default :
+                (grant.Producer == grant ? grant.Publication.Parameters : grant.Reading.Parameters);
+        }
+    }
+
     internal SdfDisplayDemand LightingDemand(SdfResidencyGrant grant) {
         lock (m_gate) {
             var readers = grant.Readers;

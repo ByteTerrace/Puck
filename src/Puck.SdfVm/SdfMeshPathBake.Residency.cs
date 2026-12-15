@@ -980,6 +980,16 @@ public sealed partial class SdfMeshPathBake {
             // groups that keep a floor hold one, and the walk drops the retired ones from that list, in order.
             NameAwaitedMeshes(m_heldSlots, dynamic: true, m_aheadMeshes);
             NameAwaitedMeshes(m_awaitedInstances, dynamic: false, m_aheadMeshes);
+            // A probe alternative is useful only while it fits beside the draw. Its placement gives way before
+            // an ordinary floor. TraceCasters falls back to the drawn mesh if even one of its pieces is absent.
+            for (var index = 0; index < m_keepers.Count; index++) {
+                var group = m_keepers[index];
+                if (group.Retired || !group.Listed || group.ProbeTrace is not { } product ||
+                    ReferenceEquals(group.Shown, product.Mesh) || ReferenceEquals(group.KeptFloor, product.Mesh) ||
+                    Emits(group) || BeyondReach(group, grant)) { continue; }
+                var mesh = product.Mesh;
+                for (var piece = 0; piece < mesh.PieceCount; piece++) { m_aheadMeshes.Add(mesh.Piece(piece)); }
+            }
             m_dormantNamed = m_dormantRevision;
             m_standInsNamed = m_standInsRevision;
             m_awaitedNamedProduct = m_productRevision;
@@ -989,11 +999,12 @@ public sealed partial class SdfMeshPathBake {
             for (var at = 0; (at < m_keepers.Count); at++) {
                 var group = m_keepers[at];
 
-                if (group.Retired || (group.KeptFloor is not { } floor)) {
+                if (group.Retired || (group.KeptFloor is null && group.ProbeCandidate is null)) {
                     m_keepers.Drop(group: group);
                     continue;
                 }
                 m_keepers.Keep(at: kept++, group: group);
+                if (group.KeptFloor is not { } floor) { continue; }
                 if (BeyondReach(group, grant)) { continue; }
                 // A dormant form's floor waits in the library with its detail, as the form does, until a look names it.
                 if (Dormant(group: group) && !HeldForm(group: group)) { continue; }

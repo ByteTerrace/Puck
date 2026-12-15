@@ -570,7 +570,10 @@ public sealed partial class SdfMeshPathBake {
     private void TouchEmissionMoved(SdfProgram? before, SdfProgram after) {
         if ((Emitting is null) || (before is null)) { return; }
         foreach (var group in m_groups) {
-            if (!group.Retired && (EmitsUnder(group: group, program: before) != EmitsUnder(group: group, program: after))) { Touch(group: group); }
+            if (!group.Retired && (EmitsUnder(group: group, program: before) != EmitsUnder(group: group, program: after))) {
+                if (group.ProbeCandidate is not null) { m_floorRevision++; }
+                Touch(group: group);
+            }
         }
     }
     /// <summary>Gets or sets the identity of the bake on the kernels it dispatches (<see cref="SdfMeshStore.IdentityOf"/>),
@@ -4648,6 +4651,10 @@ public sealed partial class SdfMeshPathBake {
         var retry = outcome == SdfProductOutcome.Failed && LandsAhead && !group.Fill && !group.Retired && !group.FailureRetried;
         if (group.Fill) {
             group.FillOutcome = outcome;
+            if (group.FillingTrace && group.Replaces is { Retired: false } reader && mesh is not null &&
+                outcome == SdfProductOutcome.Ready && !group.Retired) {
+                reader.TakeTrace(group, mesh, numbering ?? group.OwnNumbering);
+            }
             if (group.FillingFloor && group.Replaces is { } drawing) {
                 drawing.FloorOutcome = outcome;
                 if (outcome == SdfProductOutcome.Empty) { Interlocked.Increment(ref m_promotedFloors); }
@@ -4893,7 +4900,7 @@ public sealed partial class SdfMeshPathBake {
         private static double Dot((double X, double Y, double Z) a, (double X, double Y, double Z) b) => (((a.X * b.X) + (a.Y * b.Y)) + (a.Z * b.Z));
     }
     // One bake group as the plan formed it (SdfMeshBakeGroup), and where its bake stands.
-    private sealed class Group(int selector, bool dynamic) : SdfMeshBakeGroup(dynamic: dynamic, selector: selector) {
+    private sealed partial class Group(int selector, bool dynamic) : SdfMeshBakeGroup(dynamic: dynamic, selector: selector) {
         // Where the group's moving operands last snapped (SdfMeshGeometry.OperandSignature) and for how many successive
         // frames they have stood there, which Revisit waits on before planning the group again (OperandSettleFrames).
         public ulong SettlingSignature { get; set; }
@@ -5228,6 +5235,7 @@ public sealed partial class SdfMeshPathBake {
         // The numbering of the mesh the irradiance volume traces in place of the drawn one (Trace), as Trace chooses it.
         public SdfMeshNumbering TraceNumbering {
             get {
+                if (ProbeTrace is { } product) { return product.Numbering; }
                 if (CurrentFloor is not null) { return FloorNumbering; }
                 if (!Ahead && (OwnProduct is not null)) { return m_meshNumbering; }
                 return (((Replaces is { } replaced) && (replaced.Shape == Shape)) ? replaced.TraceNumbering : ShownNumbering);
@@ -5554,6 +5562,7 @@ public sealed partial class SdfMeshPathBake {
             m_mesh?.Release(); m_mesh = null;
             m_shown?.Release(); m_shown = null;
             m_floor?.Release(); m_floor = null;
+            ReleaseTrace();
             Replaces?.RetireReplaced();
         }
         private void RetireReplaced() { Retired = true; }
@@ -5668,7 +5677,7 @@ public sealed partial class SdfMeshPathBake {
         // alone, so it never takes the draws, and the group it stands in for takes its place back when it is done.
         public Ladder? Filling { get; set; }
         public bool FillingFloor { get; set; }
-        public bool Fill => Filling is not null || FillingFloor;
+        public bool Fill => Filling is not null || FillingFloor || FillingTrace;
         public SdfProductOutcome? FloorOutcome { get; set; }
         public bool NeedsFloor => !Retired && Done && !Live && !Fill && !AtFloor && CurrentFloor is null &&
             FloorOutcome is null && OwnProduct is not null;
@@ -5742,12 +5751,13 @@ public sealed partial class SdfMeshPathBake {
         // The mesh the irradiance volume traces in place of the one the group draws (SdfMeshDraw.Trace), or null to trace
         // the drawn one: the group's floor, which the plan alone chooses, so a view's retier or the budget's bias leaves
         // the trace scene standing. A floor of the group's own shape kept beside a finer tier, unless the trace judge
-        // declined it; at or past the floor tier the group's own floor product once it draws it, and until then what the
+        // declined it, in which case a separately admitted probe tier may stand. At or past the floor tier the group's own floor product once it draws it, and until then what the
         // group it replaces traces, where that group is of the same shape. Nothing else: a group drawing its stand-in of
         // another shape, or no floor of its own shape, traces what it draws. A group whose shapes emit traces what it
         // draws too, which the bake's TraceOf decides over this (Emits).
         public SdfMesh? Trace {
             get {
+                if (ProbeTrace is { } product) { return product.Mesh; }
                 if (CurrentFloor is { } kept) { return ((FloorVerdict?.Declined ?? false) ? null : kept); }
                 if (!AtFloor) { return null; }
                 if (!Ahead && (OwnProduct is { } own)) { return own; }
@@ -5767,7 +5777,9 @@ public sealed partial class SdfMeshPathBake {
         // in this group's ids (FloorIn). A group planned at or past its floor tier keeps none, since its product is its
         // floor. Takes a claim of its own.
         public void KeepFloorOf(Group old) {
-            if (AtFloor || old.Generation != Generation) { return; }
+            if (old.Generation != Generation) { return; }
+            KeepTraceOf(old);
+            if (AtFloor) { return; }
 
             if (old.EmptyResult && old.AtFloor && old.Shape == Shape) {
                 FloorOutcome = SdfProductOutcome.Empty;

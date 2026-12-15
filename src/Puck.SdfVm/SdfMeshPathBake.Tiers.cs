@@ -268,7 +268,10 @@ public sealed partial class SdfMeshPathBake {
             if (group.Fill) {
                 if (!group.Done) { continue; }
                 m_replacing.RemoveAt(index: at);
-                if (group.FillingFloor) { GiveBack(group, replaced, index); }
+                if (group.FillingFloor || group.FillingTrace) {
+                    if (group.FillingTrace && replaced.ProbeCandidate is null) { m_traceUnavailable++; }
+                    GiveBack(group, replaced, index);
+                }
                 else { FinishFill(fill: group, index: index, replaced: replaced); }
                 continue;
             }
@@ -677,9 +680,10 @@ public sealed partial class SdfMeshPathBake {
                 DemandRevision: Demand.Revision
             )));
         }
-        if (m_missingFloors.Count != 0 && !over && OwedGroups == 0 && firstsOwed == 0 && firstsInFlight == 0 &&
+        if ((m_missingFloors.Count != 0 || m_traceRequests.Count != 0) && !over && OwedGroups == 0 && firstsOwed == 0 && firstsInFlight == 0 &&
             inFlight == 0 && landing == 0 && owedWaiting == 0 && !replaced && Library.Policy != SdfMeshCachePolicy.Ladder) {
-            FillFloors(fills);
+            if (m_missingFloors.Count != 0) { FillFloors(fills); }
+            else if (!reclaiming && heldBack == 0 && m_detail?.Selector.HostShortfall is not > 0) { FillTraceTiers(frame, fills); }
         }
         // A ladder bake's detail is settled once every drawn geometry's other rungs stand in the store too.
         var ladders = ((Library.Policy == SdfMeshCachePolicy.Ladder) ? FillLadders(fills: fills) : default);
@@ -1009,7 +1013,7 @@ public sealed partial class SdfMeshPathBake {
             group.Retired = true;
             return TierStart.None;
         }
-        if (!eviction && group.Tier != old.Tier) {
+        if (!eviction && !group.FillingTrace && group.Tier != old.Tier) {
             SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStarts);
             if (outside) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand); }
         }

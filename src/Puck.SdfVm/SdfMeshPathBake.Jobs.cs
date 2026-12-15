@@ -266,8 +266,12 @@ public sealed partial class SdfMeshPathBake {
                 SdfMeshBakeReport.WorkFailed(exception: fault.SourceException);
             } else if (result.Job is FloorJudgement { Verdict: var verdict } && verdict.State is TraceVerdict.Admitted or TraceVerdict.Refused) {
                 verdict.Declined = verdict.State == TraceVerdict.Refused;
-                verdict.Drawable = verdict.Covers;
-                if (!verdict.Covers) {
+                if (verdict.TraceOnly) {
+                    verdict.Accepted = !verdict.Declined;
+                    m_floorRevision++;
+                } else if (verdict.Covers) {
+                    verdict.Drawable = true;
+                } else {
                     // The comparison product is already drawn. It becomes the
                     // coarsest permitted draw until the shape changes.
                     verdict.DisplayLimit = verdict.FinerTier;
