@@ -116,6 +116,9 @@ uint sdfGlassBlockListWord(uint capacity, uint entry) {
 // The header's counts: the tiles listed, and the blocks listed.
 static const uint SdfGlassTilesListedWord = 0u;
 static const uint SdfGlassBlocksListedWord = 1u;
+// A reflection group takes two adjacent list entries. Split large lists over rows so
+// neither dimension exceeds the device dispatch limit, even at a full 8K render grid.
+static const uint SdfGlassReflectionPairsPerRow = 4096u;
 // The slot a tile's slot word names, false for a tile no slot holds and for one whose claim the pool refused.
 bool sdfGlassSlotOf(uint slotWord, out uint slot) {
     slot = (slotWord - 1u);

@@ -14,8 +14,8 @@
 //   after the earlier lanes' by a group scan of the words' bit counts), writes the counts, then the glass passes'
 //   indirect arguments: a record a job of the shading plan (passGroup.glassJobs: the tiles a job dispatches at most and
 //   the jobs), each the listed tiles past the job's first, at most a job's width, so the shading pass dispatches a group
-//   for each listed tile and none for any other; and in the buffer's last record a group for each listed block, which
-//   the glass probe lookup dispatches by. It counts a texel for each pixel of a listed tile, and in its detail rows
+//   for each listed tile and none for any other. The last two records dispatch a group for each pair of listed tiles
+//   for reflections and a group for each listed block for probes. It counts each pixel of a listed tile, and in its detail rows
 //   (SdfGlassTilesRecorder.ListDetails) the pool's slots, the listed tiles a slot holds and those the pool held none for,
 //   each as steps.
 // - SdfGlassTilesResolveFronts, from the glass tiles pass once the list step's count and list stand: resolves each pixel
@@ -169,6 +169,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             sdfGlassArgumentsRW[record] = blocks;
             sdfGlassArgumentsRW[(record + 1u)] = 1u;
             sdfGlassArgumentsRW[(record + 2u)] = 1u;
+
+            // The preceding record dispatches reflections (SdfWorldPackage.GlassReflectionArgumentsRecord).
+            uint pairs = ((listed + 1u) / 2u);
+            sdfGlassArgumentsRW[record - 3u] = min(pairs, SdfGlassReflectionPairsPerRow);
+            sdfGlassArgumentsRW[record - 2u] = max(1u, (pairs + SdfGlassReflectionPairsPerRow - 1u) / SdfGlassReflectionPairsPerRow);
+            sdfGlassArgumentsRW[record - 1u] = 1u;
         }
         puckCountDetail(SdfGlassTilesClaimedDetail, claimed, 0u, 0u, 0u, 0u);
         puckCountDetail(SdfGlassTilesUnslottedDetail, unslotted, 0u, 0u, 0u, 0u);

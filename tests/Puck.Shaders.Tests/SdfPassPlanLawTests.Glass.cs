@@ -121,6 +121,14 @@ public sealed partial class SdfPassPlanLawTests {
             Assert.True(condition: marked.PreservesPredecessor);
             Assert.Equal(expected: SdfWorldPackage.Parts.GlassTilesListed, actual: shaded.From);
             Assert.True(condition: shaded.PreservesPredecessor);
+
+            // Two complete indirect argument records beyond the one-job-per-tile upper bound.
+            var arguments = glassed.Resources.Single(predicate: static resource => resource.Name == SdfWorldPackage.Parts.GlassArguments);
+
+            Assert.Equal(expected: 1u, actual: SdfWorldPackage.GlassProbeArgumentsRecord);
+            Assert.Equal(expected: 2u, actual: SdfWorldPackage.GlassReflectionArgumentsRecord);
+            Assert.Equal(expected: 6UL, actual: arguments.Count!.Last().Elements);
+            Assert.Equal(expected: [ShaderPipelineCountBasis.Viewports], actual: arguments.Count!.Last().Per);
             Assert.Equal(expected: SdfWorldPackage.Parts.GlassTilesMarked, actual: glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassTilesListed)).From);
             Assert.True(condition: glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassTilesCleared)).Retained);
             if (temporal) {
