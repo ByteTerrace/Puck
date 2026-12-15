@@ -1,6 +1,7 @@
 using Puck.Commands;
 using Puck.SdfVm;
 using Puck.Shaders;
+using Puck.SignedDistance.Baking;
 
 namespace Puck.World;
 
@@ -40,21 +41,26 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.shaders.bake-capture",
-            description: "Captures the world residency's next mesh bake batch that asks for gradients into a file, for puck mesh replay-bake to run the gradient and surface kernels again on the same inputs with any SPIR-V and compare every sample with the CPU: <path> arms it, <path> miss arms it to pass over every batch whose device samples match the CPU's in distance with no error sample (a distance of +0 with a zero gradient) and take the first that misses, lattice <selector> takes only a batch holding a lattice of that group, status reports the latest. The allowance can give the same selector different sample ranges across cold boots. Replay the capture file to use its exact inputs. Captures are never shipped. The file holds the pass block, the program's words, the dynamic transforms, the sampled table, the point table and the instance masks the kernel read, the samples the device wrote, and the CPU's answer to each lattice with gradients (the field of its group, sampled and tapped as puck mesh audit --cpu does). A capture is taken only while the bake has gradient batches to take: arm it before a cold bake (world.residency shows the bake's progress).",
+            description: "Captures a mesh bake dispatch of this renderer for puck mesh replay-bake. Use <path> [crossings|contour] [miss] [lattice <selector>] before a cold bake, then status to see the outcome. The default captures gradient and surface kernels. Crossings saves the corner signs and owned edges. Contour saves the local planes and solved vertices. The optional lattice restricts capture to its group. With miss, skip field batches without distance or error samples, exact crossing masks, and contour answers within 0.1 mm of the CPU solve. Captures preserve the actual dispatch inputs and device answers for replay and are never shipped.",
             handler: (_, args) => {
                 if (renderProbe.Residency is not { } residency) { return CommandResult.Error(output: "[world.shaders.bake-capture: renderer not ready]"); }
                 if ((args.Count == 1) && args.Is(index: 0, value: "status")) {
                     return new CommandResult(Output: $"[world.shaders.bake-capture: armed={(residency.BakeCapture.Armed ? "yes" : "no")} skipped={residency.BakeCapture.Skipped} latest={(residency.BakeCapture.Latest ?? "none")}]");
                 }
-                const string Usage = "[world.shaders.bake-capture: <path> [miss] [lattice <selector>]|status]";
+                const string Usage = "[world.shaders.bake-capture: <path> [crossings|contour] [miss] [lattice <selector>]|status]";
 
                 if (args.Count < 1) { return CommandResult.Error(output: Usage); }
 
                 var untilMiss = false;
                 int? selector = null;
+                SdfGeometryKind? geometry = null;
 
                 for (var index = 1; (index < args.Count); index++) {
-                    if (args.Is(index: index, value: "miss")) {
+                    if (geometry is null && args.Is(index, "crossings")) {
+                        geometry = SdfGeometryKind.Crossings;
+                    } else if (geometry is null && args.Is(index, "contour")) {
+                        geometry = SdfGeometryKind.Contour;
+                    } else if (args.Is(index, "miss")) {
                         untilMiss = true;
                     } else if (args.Is(index: index, value: "lattice") && ((index + 1) < args.Count) && int.TryParse(s: args[index + 1].ToString(), style: System.Globalization.NumberStyles.AllowLeadingSign, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var parsed)) {
                         selector = parsed;
@@ -66,8 +72,8 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
 
                 var path = Path.GetFullPath(path: args[0].ToString());
 
-                residency.BakeCapture.Arm(note: $"document={source.SourcePath ?? "unknown"} residency={residency.Name}", path: path, selector: selector, untilMiss: untilMiss);
-                return new CommandResult(Output: $"[world.shaders.bake-capture: armed path={path} until-miss={(untilMiss ? "yes" : "no")} lattice={(selector?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "any")}]");
+                residency.BakeCapture.Arm(note: $"document={source.SourcePath ?? "unknown"} residency={residency.Name}", path: path, selector: selector, untilMiss: untilMiss, geometry: geometry);
+                return new CommandResult(Output: $"[world.shaders.bake-capture: armed path={path} kernel={geometry?.ToString() ?? "field"} until-miss={(untilMiss ? "yes" : "no")} lattice={(selector?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "any")}]");
             });
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,

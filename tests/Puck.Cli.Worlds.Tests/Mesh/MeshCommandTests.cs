@@ -3,6 +3,7 @@ using System.Numerics;
 using Puck.Cli.Mesh;
 using Puck.SdfVm;
 using Puck.SignedDistance;
+using Puck.SignedDistance.Baking;
 using Puck.Testing;
 using Puck.World;
 using Puck.World.Authoring;
@@ -140,6 +141,24 @@ public sealed class MeshCommandTests {
         Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--build", directory.RootPath), text: "cannot read the bake identity"));
         Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--against", directory.RootPath), text: "cannot read the bake identity"));
     }
+    [Fact]
+    public void GeometryReplayRejectsASurfaceKernelAndInvalidDispatchBeforeOpeningADevice() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-mesh-replay-");
+        var path = scratch.PathOf("crossings.bake");
+        using var packet = new SdfGeometryPackets().Begin(SdfGeometryKind.Crossings, 1);
+        packet.Input.Span[0] = 0x3f870055u;
+        packet.Output.Span[0] = 0x80005555u;
+        var capture = SdfMeshBakeCapture.FromGeometry(packet, 2, "test");
+        capture.Write(path);
+        var wrongKernel = Invoke("mesh", "replay-bake", path, "--surface-kernel", "unused.spv");
+        Assert.Equal((2, true), Refused(wrongKernel, "--surface-kernel applies only to a field capture"));
+
+        capture.Set(SdfMeshBakeCapture.DeviceSamples, []);
+        capture.Write(path);
+        var shortOutput = Invoke("mesh", "replay-bake", path);
+        Assert.Equal((2, true), Refused(shortOutput, "dimensions do not match"));
+    }
+
     [Fact]
     public void TheRestScenesSurroundSendsAndAnswersNothing() {
         var inert = new RestScene.Inert();

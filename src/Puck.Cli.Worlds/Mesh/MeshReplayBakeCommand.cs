@@ -9,7 +9,7 @@ using Puck.Vulkan.Presentation;
 namespace Puck.Cli.Mesh;
 
 /// <summary>
-/// <c>puck mesh replay-bake</c>: runs the mesh bake's gradient and surface kernels on a batch a World captured
+/// <c>puck mesh replay-bake</c> runs the mesh bake kernels on a dispatch a World captured
 /// (<c>world.shaders.bake-capture</c>, <see cref="SdfMeshBakeCapture"/>) on a headless Vulkan device, and compares every
 /// sample of each lattice the CPU answered with the CPU's answer (<see cref="SdfMeshBakeReplay"/>), so a kernel binary
 /// can be judged against the oracle under any driver, driver setting or compiler. It also counts the samples that differ
@@ -25,23 +25,23 @@ public static class MeshReplayBakeCommand {
     /// <returns>The subverb.</returns>
     public static Command Create() {
         var captureArgument = new Argument<string>(name: "capture") { Description = "The capture file world.shaders.bake-capture wrote." };
-        var kernelOption = new Option<string?>(name: "--kernel") { Description = "The gradient kernel's SPIR-V; absent reads this build's deployed sdf-mesh-bake-gradient.comp.spv." };
+        var kernelOption = new Option<string?>(name: "--kernel") { Description = "SPIR-V for the captured gradient, crossings or contour kernel. Defaults to the matching deployed kernel." };
         var surfaceOption = new Option<string?>(name: "--surface-kernel") { Description = "The surface kernel's SPIR-V, which searches a surface lattice's edges; absent reads this build's deployed sdf-mesh-bake-surface.comp.spv." };
         var repeatOption = CliOptions.Count(defaultValue: 1, description: "Runs the dispatch this many times, reporting each, to tell a steady miscompile from a race.", minimum: 1, name: "--repeat");
-        var distanceOption = CliOptions.Amount(defaultValue: 1e-3, description: "The largest distance miss that matches, in metres.", minimum: 0, name: "--distance-tolerance");
+        var distanceOption = CliOptions.Amount(description: "Maximum position error in metres. Defaults to 0.001 for field samples and 0.0001 for contour vertices. Crossing masks always match exactly.", minimum: 0, name: "--distance-tolerance");
         var gradientOption = CliOptions.Amount(defaultValue: 0.05, description: "The largest distance between the device's and the CPU's unit gradient directions that matches where the CPU's gradient is exact; one whose CPU gradient took the four taps matches within the larger of this and the taps' own resolution bound.", minimum: 0, name: "--gradient-tolerance");
         var validationOption = new Option<bool>(name: "--validation") { Description = "Runs the device under the Khronos validation layer, its messages on standard error." };
         var latticesOption = new Option<bool>(name: "--lattices") { Description = "Also prints each compared lattice's mismatches." };
         var samplesOption = new Option<string?>(name: "--samples-out") { Description = "Writes the last replay's samples to this file, raw, in the capture's layout, for comparing two runs of a module that no longer computes the captured field (a reduced one)." };
         var poisonOption = new Option<string?>(name: "--poison") { Description = "Follows every buffer the kernel reads with a megabyte of this 32-bit word (hex, such as 7fc00000), past its bound range, and also runs each repeat unpoisoned: a sample that differs between the two read past a binding's end." };
         var command = new Command(
-            description: "Runs the gradient and surface bake kernels on a captured batch on a headless Vulkan device and compares every sample with the CPU's answer and with the World device's samples. Exit 0 all matched, 1 a mismatch, 2 an error.",
+            description: "Replays a captured field, crossing or contour dispatch on headless Vulkan and compares it with the CPU oracle and the World device. Returns 0 on a match, 1 on a mismatch and 2 on error.",
             name: "replay-bake"
         ) { captureArgument, kernelOption, surfaceOption, repeatOption, distanceOption, gradientOption, validationOption, latticesOption, poisonOption, samplesOption };
 
         command.SetAction(action: parseResult => Run(
             capturePath: parseResult.GetValue(argument: captureArgument)!,
-            distanceTolerance: (float)parseResult.GetValue(option: distanceOption)!.Value,
+            distanceTolerance: parseResult.GetValue(option: distanceOption),
             gradientTolerance: (float)parseResult.GetValue(option: gradientOption)!.Value,
             kernelPath: parseResult.GetValue(option: kernelOption),
             lattices: parseResult.GetValue(option: latticesOption),
@@ -55,7 +55,7 @@ public static class MeshReplayBakeCommand {
         return command;
     }
 
-    private static int Run(string capturePath, string? kernelPath, string? surfacePath, int repeat, float distanceTolerance, float gradientTolerance, bool validation, bool lattices, string? poison, string? samplesOut) {
+    private static int Run(string capturePath, string? kernelPath, string? surfacePath, int repeat, double? distanceTolerance, float gradientTolerance, bool validation, bool lattices, string? poison, string? samplesOut) {
         if (repeat < 1) {
             Console.Error.WriteLine(value: $"{Verb}: --repeat is at least 1.");
             return 2;
@@ -72,16 +72,22 @@ public static class MeshReplayBakeCommand {
         }
 
         static string Deployed(SdfKernel kernel) => ShaderTarget.Spirv.DeployedPath(directory: SdfKernelSet.DefaultDirectory, stage: "comp", stem: SdfKernelSet.StemOf(kernel: kernel));
-        var kernel = Path.GetFullPath(path: (kernelPath ?? Deployed(kernel: SdfKernel.MeshBakeGradient)));
-        var surfaceKernel = Path.GetFullPath(path: (surfacePath ?? Deployed(kernel: SdfKernel.MeshBakeSurface)));
+        string kernel;
+        string? surfaceKernel;
         SdfMeshBakeCapture capture;
         byte[] bytecode;
-        byte[] surface;
+        byte[]? surface;
 
         try {
-            capture = SdfMeshBakeCapture.Read(path: capturePath);
-            bytecode = File.ReadAllBytes(path: kernel);
-            surface = File.ReadAllBytes(path: surfaceKernel);
+            capture = SdfMeshBakeCapture.Read(capturePath);
+            var replay = capture.Kernel;
+            if (replay != SdfKernel.MeshBakeGradient && surfacePath is not null) {
+                throw new InvalidDataException("--surface-kernel applies only to a field capture.");
+            }
+            kernel = Path.GetFullPath(kernelPath ?? Deployed(replay));
+            surfaceKernel = replay == SdfKernel.MeshBakeGradient ? Path.GetFullPath(surfacePath ?? Deployed(SdfKernel.MeshBakeSurface)) : null;
+            bytecode = File.ReadAllBytes(kernel);
+            surface = surfaceKernel is null ? null : File.ReadAllBytes(surfaceKernel);
         } catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException) {
             Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");
             return 2;
@@ -102,7 +108,7 @@ public static class MeshReplayBakeCommand {
             var mismatched = false;
 
             Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler:
-                $"{Verb}: device={device.Name} driver={device.Identity?.ToString() ?? "-"} kernel={kernel} surface-kernel={surfaceKernel} capture={Path.GetFullPath(path: capturePath)} ({note})"));
+                $"{Verb}: device={device.Name} driver={device.Identity?.ToString() ?? "-"} kernel={kernel} surface-kernel={surfaceKernel ?? "-"} capture={Path.GetFullPath(path: capturePath)} ({note})"));
             Console.Out.WriteLine(value: Describe(label: "world-device", comparison: SdfMeshBakeReplay.Compare(capture: capture, distanceTolerance: distanceTolerance, gradientTolerance: gradientTolerance, samples: worldSamples), differing: 0, lattices: false));
             for (var run = 0; (run < repeat); run++) {
                 var samples = SdfMeshBakeReplay.Run(bytecode: bytecode, capture: capture, services: device.Services, surface: surface);
@@ -127,8 +133,16 @@ public static class MeshReplayBakeCommand {
 
     // The words of the compared lattices that differ bit for bit between two runs' samples.
     private static long Differing(SdfMeshBakeCapture capture, byte[] left, byte[] right) {
-        var rows = capture[SdfMeshBakeCapture.Lattices];
         var differing = 0L;
+        if (capture.Sections.ContainsKey(SdfMeshBakeCapture.Geometry)) {
+            var input = MemoryMarshal.Cast<byte, uint>(left.AsSpan());
+            var output = MemoryMarshal.Cast<byte, uint>(right.AsSpan());
+            for (var word = 0; word < input.Length; word++) {
+                if (input[word] != output[word]) { differing++; }
+            }
+            return differing;
+        }
+        var rows = capture[SdfMeshBakeCapture.Lattices];
 
         for (var row = 0; ((row + 20) <= rows.Length); row += 20) {
             var offset = BitConverter.ToInt32(value: rows, startIndex: row);
@@ -148,7 +162,10 @@ public static class MeshReplayBakeCommand {
         return differing;
     }
     private static string Describe(string label, SdfMeshBakeReplayComparison comparison, long differing, bool lattices) {
-        var line = string.Create(provider: CultureInfo.InvariantCulture, handler:
+        var line = comparison.Geometry is { } geometry
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"  {label}: kernel={geometry} compared={comparison.Compared} mismatched={comparison.Mismatched} invalid={comparison.ErrorSamples} worst-distance={comparison.WorstDistance:G6} words-differing-from-world={differing}")
+            : string.Create(provider: CultureInfo.InvariantCulture, handler:
             $"  {label}: compared={comparison.Compared} cpu-tapped={comparison.Tapped} mismatched={comparison.Mismatched} distance-misses={comparison.DistanceMisses} gradient-misses={comparison.GradientMisses} (on cpu-tapped {comparison.TappedGradientMisses}) non-finite={comparison.NonFinite} error-samples={comparison.ErrorSamples} worst-distance={comparison.WorstDistance:G6} worst-gradient={comparison.WorstGradient:G6} worst-exact-gradient={comparison.WorstExactGradient:G6} words-differing-from-world={differing}");
 
         return (lattices ? (line + string.Concat(values: comparison.Lattices.Select(selector: static lattice => $"\n    {lattice}"))) : line);
