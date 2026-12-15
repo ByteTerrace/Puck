@@ -12,6 +12,39 @@ public sealed class SdfFieldEvaluatorRegionLawTests {
     // The walks at one point that reach its least region's tape: two for each of a region's four sizes.
     private const int Walks = 8;
 
+    [Fact]
+    public void DenseRenderQueriesNarrowTheTapeWithoutMovingTiesOrGradients() {
+        var builder = new SdfProgramBuilder();
+        var a = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.UnitX));
+        var b = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.UnitY));
+        for (var i = 0; i < 256; i++) {
+            var centre = new Vector3(((i % 16) + 0.5f) / 8f, ((i / 16) + 0.5f) / 8f, 0.5f);
+            _ = builder.ResetPoint().Translate(centre).Sphere(material: (i & 1) == 0 ? a : b, radius: 0.05f);
+        }
+        var program = builder.Build();
+        var plain = new SdfFieldEvaluator(program, SdfFieldReading.Render);
+        var points = new SdfFieldEvaluator(program, SdfFieldReading.Render, regional: true);
+        var fixedPartition = new SdfFieldEvaluator(program, SdfFieldReading.Render, regional: true, recordsRegions: true);
+        var cursor = default(SdfFieldEvaluator.RegionCursor);
+        foreach (var x in new[] { 0.125, 0.5, 1.0, 1.875 }) {
+            for (var raw = -1; raw <= 1; raw++) {
+                var p = At(x + raw / 65536d, 0.5625d, 0.515625d);
+                Assert.True(plain.TryDistance(p, out var distance, out var material));
+                Assert.True(plain.TryGradient(p, out var gradient));
+                for (var hit = 0; hit < 16; hit++) {
+                    Assert.True(points.TryDistance(p, ref cursor, out var value, out var winner));
+                    Assert.Equal(distance, value);
+                    Assert.Equal(material, winner);
+                    Assert.True(points.TryGradient(p, out var normal));
+                    Assert.Equal(gradient, normal);
+                }
+                Assert.True(fixedPartition.TryDistance(p, out _, out _, out var before));
+                Assert.True(points.TryDistance(p, out _, out _, out var after));
+                Assert.True(after < before, $"dense tape at {p}: {after} instructions versus {before}");
+            }
+        }
+    }
+
     private static FixedPosition At(double x, double y, double z) =>
         FixedPosition.FromLocal(local: new FixedVector3(X: FixedQ4816.FromDouble(value: x), Y: FixedQ4816.FromDouble(value: y), Z: FixedQ4816.FromDouble(value: z)));
     private static FixedPosition AtRaw(long x, long y, long z) =>

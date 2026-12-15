@@ -175,7 +175,7 @@ One field serves both graphics and physics. When a solid placement uses geometri
 
 In a populated world with roughly 1,900 instances and 1,500+ instructions, recomputing per-instance skip decisions from scratch on every point sample dominates CPU cost. A regional evaluator (`SdfFieldEvaluator.IndexesRegions`) amortizes those decisions across 3D cubes called **region tapes** (`SdfFieldEvaluator.Regions.cs`).
 
-When a query enters a cube of space, the evaluator runs one box walk over that cube (padded by $2^{-5}$ units on every face) and records a compact **tape** of only the instruction ranges that can possibly affect any point inside it. Root cubes are 16 units across and subdivide down to 2 units—each child recorded from its parent's tape—until a tape shrinks to 32 instructions or reaches leaf size.
+When a query enters a cube of space, the evaluator runs one box walk over that cube (padded by $2^{-5}$ units on every face) and records a compact **tape** of only the instruction ranges that can possibly affect any point inside it. Each child records from its parent's tape. Root cubes are 16 units across and subdivide until the edge reaches 2 units or the tape has at most 32 instructions. For repeated render point queries a cube with more than 128 instructions can subdivide further, down to an edge of 0.125 units. Box bounds and authoritative queries retain the 2-unit minimum.
 
 Recording applies three mathematically bit-preserving reductions:
 

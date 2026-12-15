@@ -49,7 +49,7 @@ namespace Puck.SignedDistance.Queries;
 // one region twice, to the same tape. The index holds at most RegionLimit marks and regions and drops them all on
 // reaching it.
 public sealed partial class SdfFieldEvaluator {
-    // A root region's edge, 2⁴ units, and the least edge, 2¹ units, as shifts of a raw coordinate. A root is recorded
+    // A root region's edge, 2⁴ units, and the ordinary leaf edge, 2¹ units, as shifts of a raw coordinate. A root is recorded
     // over the whole stream, so its edge sets what a first touch costs: at this edge the walk visits what stands within
     // a few tens of units of the box.
     private const int RegionRootShift = (FixedQ4816.FractionBitCount + 4);
@@ -60,6 +60,16 @@ public sealed partial class SdfFieldEvaluator {
     // How far past its cube a region's tape is recorded: 2⁻⁵ units in raws. A tape answers every point within the pad
     // of its cube, which is what lets one walk read the taps of a gradient around a point of the cube.
     private const long RegionPad = (1L << (FixedQ4816.FractionBitCount - 5));
+
+    // Mesh preparation and the audit can ask millions of neighbouring points of one dense
+    // field. A two-metre leaf can still contain hundreds of distinct chains. Keep subdividing
+    // such hot leaves down to four times the padding. Box proofs and deterministic walks keep
+    // their original partition, and sparse visits still only mark a child on the first query.
+    private int PointLeafShift => m_marksRegions && m_reading == SdfFieldReading.Render
+        ? FixedQ4816.FractionBitCount - 3 : RegionLeafShift;
+
+    private static bool Divides(RegionNode node, int edge, int least) =>
+        edge > least && node.Instructions > (edge <= RegionLeafShift ? 4 * RegionShortTape : RegionShortTape);
 
     // A tape that holds nothing: one empty range, since a walk reads an empty span as the whole stream.
     private static readonly int[] EmptyTape = [0, 0];
@@ -120,7 +130,7 @@ public sealed partial class SdfFieldEvaluator {
     // which reads the region around it (the whole stream, for a root): a point no later walk comes near costs one walk,
     // and an index that drops its regions loses only those walks came back to.
     private bool TryRegionTape(FixedVector3 point, out RegionNode tape) {
-        var region = RegionAt(least: RegionLeafShift, record: !m_marksRegions, x: point.X.Value, y: point.Y.Value, z: point.Z.Value, edge: out _, settled: out _);
+        var region = RegionAt(least: PointLeafShift, record: !m_marksRegions, x: point.X.Value, y: point.Y.Value, z: point.Z.Value, edge: out _, settled: out _);
 
         tape = region!;
 
@@ -138,7 +148,7 @@ public sealed partial class SdfFieldEvaluator {
             return true;
         }
 
-        var region = RegionAt(least: RegionLeafShift, record: !m_marksRegions, x: x, y: y, z: z, edge: out var edge, settled: out var settled);
+        var region = RegionAt(least: PointLeafShift, record: !m_marksRegions, x: x, y: y, z: z, edge: out var edge, settled: out var settled);
 
         cursor = (((region is not null) && settled) ? new RegionCursor(index: m_regions!, node: region, edge: edge, x: x, y: y, z: z) : default);
         tape = region!;
@@ -211,7 +221,7 @@ public sealed partial class SdfFieldEvaluator {
             _ = regions.Roots.TryUpdate(comparisonValue: RegionNode.Reached, key: key, newValue: node);
         }
 
-        while ((shift > least) && (node.Instructions > RegionShortTape)) {
+        while (Divides(node, shift, least)) {
             shift--;
 
             var children = (node.Children ?? (Interlocked.CompareExchange(comparand: null, location1: ref node.Children, value: new RegionNode?[8]) ?? node.Children!));
@@ -238,7 +248,7 @@ public sealed partial class SdfFieldEvaluator {
             edge = shift;
         }
 
-        settled = ((edge <= least) || (node.Instructions <= RegionShortTape));
+        settled = !Divides(node, edge, least);
 
         return node;
     }
