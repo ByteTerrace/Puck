@@ -15,7 +15,7 @@ namespace Puck.World.Client;
 /// the reference's file name without extension is the document's <see cref="WorldDefinition.DocumentId"/>, and its
 /// counterpart names a face of this document.</remarks>
 public static class WorldPortalStraddle {
-    private static readonly WorldDocumentDerivedTable<Door[]> PerDefinition = new();
+    private static readonly WorldDocumentDerivedTable<DerivedDoors> PerDefinition = new();
 
     /// <summary>One door of a same-world pair.</summary>
     /// <param name="Glass">The door's glass.</param>
@@ -33,30 +33,22 @@ public static class WorldPortalStraddle {
         // A definition derived for a state change alone carries every row the doors read, so the doors one of the worlds
         // a frame presents last derived stand for it without deriving or allocating again; any other is derived once and
         // remembered by definition.
+        var catalog = WorldFaceCatalog.For(definition: definition);
         var derived = LatestDerived;
 
         for (var index = 0; (index < derived.Length); index++) {
-            if ((Volatile.Read(location: ref derived[index]) is { } latest) && latest.Reads(definition: definition)) {
+            if ((Volatile.Read(location: ref derived[index]) is { } latest) && latest.Reads(definition: definition, catalog: catalog)) {
                 return latest.Doors;
             }
         }
 
-        var doors = PerDefinition.GetValue(
-            definition: definition,
-            derive: Derive
-        );
+        // Other worlds may evict this lookup between packs. Publish the same immutable entry
+        // the definition already holds, including its inputs, whenever the slot turns over.
+        var entry = PerDefinition.GetValue(definition: definition, derive: Derive, dependency: catalog);
         var slot = ((Interlocked.Increment(location: ref NextDerived) & int.MaxValue) % derived.Length);
 
-        Volatile.Write(location: ref derived[slot], value: new DerivedDoors(
-            Catalog: WorldFaceCatalog.For(definition: definition),
-            Destinations: definition.Destinations,
-            DocumentId: definition.DocumentId,
-            Doors: doors,
-            Placements: definition.Placements,
-            References: definition.References
-        ));
-
-        return doors;
+        Volatile.Write(location: ref derived[slot], value: entry);
+        return entry.Doors;
     }
     // The doors the worlds a frame presents (the boot world and each session's mirror) last derived, one entry each.
     private static readonly DerivedDoors?[] LatestDerived = new DerivedDoors?[16];
@@ -64,12 +56,12 @@ public static class WorldPortalStraddle {
 
     // The doors a definition derived and every input Derive read to derive them.
     private sealed record DerivedDoors(WorldFaceCatalog Catalog, IReadOnlyList<WorldPlacement> Placements, object? Destinations, object? References, string? DocumentId, Door[] Doors) {
-        public bool Reads(WorldDefinition definition) => (
+        public bool Reads(WorldDefinition definition, WorldFaceCatalog catalog) => (
             ReferenceEquals(objA: Placements, objB: definition.Placements) &&
             ReferenceEquals(objA: Destinations, objB: definition.Destinations) &&
             ReferenceEquals(objA: References, objB: definition.References) &&
             string.Equals(a: DocumentId, b: definition.DocumentId, comparisonType: StringComparison.Ordinal) &&
-            ReferenceEquals(objA: Catalog, objB: WorldFaceCatalog.For(definition: definition))
+            ReferenceEquals(objA: Catalog, objB: catalog)
         );
     }
     /// <summary>Returns the clip a body straddling one of a world's same-world doors is drawn with, or
@@ -183,7 +175,7 @@ public static class WorldPortalStraddle {
         value: glass.Normal,
         w: -Vector3.Dot(vector1: glass.Normal, vector2: glass.Origin)
     );
-    private static Door[] Derive(WorldDefinition definition) {
+    private static DerivedDoors Derive(WorldDefinition definition) {
         var catalog = WorldFaceCatalog.For(definition: definition);
         var doors = new List<Door>();
 
@@ -213,7 +205,14 @@ public static class WorldPortalStraddle {
             }
         }
 
-        return [.. doors];
+        return new DerivedDoors(
+            Catalog: catalog,
+            Destinations: definition.Destinations,
+            DocumentId: definition.DocumentId,
+            Doors: [.. doors],
+            Placements: definition.Placements,
+            References: definition.References
+        );
     }
     private static bool SameWorld(WorldDefinition definition, string destination) =>
         ((definition.DocumentId is { Length: > 0 } own) &&
