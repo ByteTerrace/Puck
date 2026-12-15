@@ -4,6 +4,7 @@
 [[vk::binding(2, 3)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> visibilityResults : register(u2, space3);
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-shadow-visibility.hlsli"
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-shadow-blocks.hlsli"
+#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-mesh-pyramid.hlsli"
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
@@ -20,5 +21,6 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     float4 sample = visibilityCases[id.x];
     float share = sdfShadowPlaneShare(3.0 * sample.x, 0.25 * sample.yz, float2(-0.25, 0.25) * abs(sample.w), 1.0, 0.0001);
 
-    visibilityResults[uint2(id.x, 3u)] = float4(share, 0.0, 0.0, 0.0);
+    visibilityResults[uint2(id.x, 3u)] = float4(share, sdfMeshSamplePhase(id.x, 14u),
+        sdfMeshCellTurn(id.x, 14u, 4u), sdfMeshCellTurn(id.x, 8u, 16u));
 }

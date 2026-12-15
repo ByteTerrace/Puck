@@ -148,12 +148,12 @@ float sdfMeshShadowCleared(float clearance, float lateral) {
     return min((clearance * lateral), ((SdfMeshShadowSlopeBias + edgeOnSlope) * (SdfMeshShadowMaxTexels + 1.5)));
 }
 
-// 4x4 ordered-dither + 8-frame temporal rotation synced with sdfViewsFilter (sdf-views-filter.hlsli).
+// A 4x4 ordered dither with the same rotation as the occlusion pyramid's choice of children.
 float2 sdfMeshPattern(uint2 pixel) {
     uint x = (pixel.x & 3u);
     uint y = (pixel.y & 3u);
     uint a = (x ^ y);
-    uint step = (passGroup.historyFrames & 7u);
+    uint step = (sdfMeshSamplePhase(passGroup.historyFrames, passGroup.temporal) & 7u);
     uint cell = ((((((a & 1u) << 3u) | ((y & 1u) << 2u)) | ((a & 2u) | ((y & 2u) >> 1u))) + (2u * step)) & 15u);
 
     return float2(
@@ -919,9 +919,8 @@ SdfSurfacePlane sdfSurfacePlaneOf(SdfSurfaceRays rays, uint2 pixel, float depth,
     return plane;
 }
 
-// The representative of `kind` of a cell at `rate`: the first pixel of the cell the kind serves in an order the frame turns
-// through in temporal views (`historyFrames`), so the frames a view averages take each of the cell's pixels in turn, or
-// the cell's first pixel where the kind serves none. A cell at a rate of 1 is its one pixel.
+// Elect the first served pixel from the current jitter phase, falling back to the first pixel
+// for an empty cell. A rate of one always selects the cell's sole pixel.
 uint sdfSurfaceElect(uint kind, uint cell, uint rate) {
     uint cellsAcross = (SDF_SURFACE_TILE_EDGE / rate);
     uint2 origin = (uint2((cell % cellsAcross), (cell / cellsAcross)) * rate);
@@ -945,7 +944,7 @@ uint sdfSurfaceElect(uint kind, uint cell, uint rate) {
         return ((origin.y * SDF_SURFACE_TILE_EDGE) + origin.x);
     }
 
-    uint turn = ((passGroup.temporal != 0u) ? (passGroup.historyFrames & (subpixels - 1u)) : 0u);
+    uint turn = sdfMeshCellTurn(passGroup.historyFrames, passGroup.temporal, subpixels);
     uint cellMask = ((1u << subpixels) - 1u);
     uint turned = (((served >> turn) | (served << (subpixels - turn))) & cellMask);
     uint sub = ((firstbitlow(turned) + turn) & (subpixels - 1u));

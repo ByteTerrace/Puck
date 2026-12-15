@@ -102,7 +102,14 @@ public sealed class SdfShadowVisibilityDeviceLawTests {
             Assert.Equal(actual: packed.Z, expected: ((float)(repacked & 0xFFFFu)));
             Assert.Equal(actual: packed.W, expected: ((float)(repacked >> 16)));
 
-            var share = results[((3 * cases.Length) + index)].X;
+            // Both occlusion and shadow representatives return to the same pixel on the same
+            // jitter phase. With eight phases the wider cell visits all four rows.
+            var sampling = results[((3 * cases.Length) + index)];
+            Assert.Equal(expected: (float)(index % 14), actual: sampling.Y);
+            Assert.Equal(expected: (float)((index % 14) % 4), actual: sampling.Z);
+            Assert.Equal(expected: (float)(((index % 8) * 5) % 16), actual: sampling.W);
+
+            var share = sampling.X;
             _ = planeShares.Add(item: share);
             if (share < 0f) { continue; }
 
