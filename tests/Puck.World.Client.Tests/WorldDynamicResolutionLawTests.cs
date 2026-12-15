@@ -31,6 +31,31 @@ public sealed class WorldDynamicResolutionLawTests {
     private const int Hertz = 60;
     private const float Rise = ((float)(1d + WorldDynamicResolution.MaximumRise));
 
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(0.75f)]
+    public void NativePinPreservesTemporalAndReleasesBackToTheAdaptiveGrid(float scale) {
+        var settings = new WorldRenderSettings(new WorldRenderDefaults()) {
+            Tolerance = Puck.SignedDistance.SdfTolerance.Bound with { Edges = Puck.SignedDistance.SdfTolerance.BoundPixels / scale },
+            DynamicResolution = true, Temporal = true,
+        };
+        var view = WorldViewGraphs.WorldInstance;
+        var ceiling = settings.Ceiling(view);
+        Assert.True(ceiling < 1f);
+        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Pin, 1f, out var why), why);
+        Assert.Equal(1f, settings.Ceiling(view));
+        Assert.Equal(1f, settings.RenderCeiling);
+        Assert.Equal(1f, settings.Resolution(view).Pin);
+        Assert.Equal(1d, settings.Grid(view));
+        Assert.True(settings.Temporal);
+        Assert.False(settings.CanPin(view, 1.01f, out _));
+        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Auto, 0f, out why), why);
+        Assert.Equal(ceiling, settings.Ceiling(view));
+        Assert.Equal(ceiling, settings.RenderCeiling);
+        Assert.Equal(0f, settings.Resolution(view).Pin);
+        Assert.True(settings.Temporal);
+    }
+
     [Fact]
     public void ScaledViewsReuseTheirQualityUntilAnInputChanges() {
         var first = new WorldRenderDefaults();

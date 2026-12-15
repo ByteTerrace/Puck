@@ -10,6 +10,23 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed class SdfPassTemporalLawTests : SdfWorldPassesTestBase {
+    [Theory]
+    [InlineData(1f, 8u)]
+    [InlineData(0.75f, 14u)]
+    public void DiagnosticsReadTheInstalledTemporalCycle(float scale, uint period) {
+        using var rig = new TemporalRig(views: 1, temporal: true, renderScale: scale);
+        Assert.Null(rig.Passes.TemporalStatus("unknown"));
+        var live = rig.Passes.TemporalStatus("world");
+        Assert.True(live.HasValue);
+        Assert.Equal(period, live.Value.Period);
+        // The rig warms through a completed render. Its constants describe the history
+        // entering that render, and the installed cycle includes that render's contribution.
+        Assert.Equal(rig.HistoryFrames() + 1u, live.Value.Frames);
+        Assert.Equal(live, rig.Passes.TemporalStatus("world"));
+        rig.Produce();
+        Assert.Equal(live.Value.Frames + 1u, rig.Passes.TemporalStatus("world")?.Frames);
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CompactDeviceTargets")]
     private static extern bool Compact(SdfResidencySelector selector);
 

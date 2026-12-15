@@ -99,8 +99,8 @@ uint sdfHistoryWindowWord(uint3 id, uint word, uint2 extent) {
 static const uint SdfCycleComplete = 0x80000000u;
 uint sdfResolvePeriod() { return (uint)sdfHistoryWeightCap(); }
 bool sdfResolveSumsCycle() { return sdfResolvePeriod() > SDF_TEMPORAL_PERIOD; }
-// The count occupies the low byte, followed by the expected next phase. A skipped or repeated render starts
-// its partial sum anew. No phase is gathered twice into one picture.
+// Glass and opaque periods above 31 use a count in the low byte followed by the expected next
+// phase. An opaque cycle of at most 31 phases uses a membership mask instead.
 uint sdfCycleCount(uint state, uint phase) {
     return (((state >> 8u) & 255u) == phase) ? (state & 255u) : 0u;
 }
@@ -1005,7 +1005,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         centerT = receiverT;
     }
 
-    result.gathered = ((weightSum > 1.0e-6) && isfinite(weightSum) && all(isfinite(sum)));
+    // At quarter scale the closest tap can be two output pixels away on both axes. Its
+    // Gaussian weight is tiny but still finite, and its normalized sample is valid.
+    result.gathered = ((weightSum > 0.0) && isfinite(weightSum) && all(isfinite(sum)));
     result.current = (result.gathered ? (sum / weightSum) : float4(0.0, 0.0, 0.0, 0.0));
     result.current.a = clamp(result.current.a, coverageMin, coverageMax);
     // The nearest surface the footprint sees this phase supplies the air its coverage composites with. Across a depth edge
@@ -1042,29 +1044,31 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     } else if (stationary && held) {
         result.phases = storedPhases;
     } else if (stationary && sampleValid && cycle) {
-        float4 published = 0.0;
-        if ((storedPhases & SdfCycleComplete) != 0u) {
-            published = historyColor.Load(int3(id.xy, 0));
-            // A relight beyond the entire footprint cannot be jitter. Let the new light through immediately.
-            float light = sdfResolveLuma(published.rgb);
-            if ((passGroup.temporalMoved != 0u || passGroup.viewsRate.x > 1u) &&
-                (sdfResolveLightChanged(light, clamp(light, boxMin.x, boxMax.x)) ||
-                 sdfResolveCoverageChanged(published.a, clamp(published.a, coverageMin, coverageMax)))) {
-                storedPhases = 0u;
-                result.accepted = false;
-            }
-        }
-        uint count = sdfCycleCount(storedPhases, phase);
+        // A thin feature can disappear from all nine taps on one phase. Testing the published
+        // mean against that phase's bounds throws away the very coverage we reconstructed.
+        // Instead replace the standing mean only with a whole new cycle. A held tile can skip
+        // phases, so track which distinct phases have contributed, regardless of their order.
+        uint period = sdfResolvePeriod();
+        bool maskFits = period <= 31u;
+        uint mask = storedPhases & ~SdfCycleComplete;
+        uint bit = 1u << (phase & 31u);
+        bool fresh = !maskFits || ((mask & bit) == 0u);
+        uint count = maskFits ? countbits(mask) : sdfCycleCount(storedPhases, phase);
+        bool publish = fresh && (count + 1u == period);
         float4 accumulated = result.current;
-        [unroll] for (uint component = 0u; component < 4u; component++) {
-            uint address = sdfHistoryWindowWord(id, component, extent);
-            if (count != 0u) { accumulated[component] += asfloat(historyWindowRW[address]); }
-            historyWindowRW[address] = asuint(accumulated[component]);
+        result.phases = storedPhases;
+        if (fresh) {
+            [unroll] for (uint component = 0u; component < 4u; component++) {
+                uint address = sdfHistoryWindowWord(id, component, extent);
+                if (count != 0u) { accumulated[component] += asfloat(historyWindowRW[address]); }
+                historyWindowRW[address] = asuint(accumulated[component]);
+            }
+            result.phases = maskFits ? (publish ? SdfCycleComplete : (storedPhases | bit))
+                : sdfCycleState(storedPhases, count + 1u, phase);
         }
-        result.phases = sdfCycleState(storedPhases, count + 1u, phase);
         result.complete = (result.phases & SdfCycleComplete) != 0u;
         if (result.complete) {
-            result.accumulated = (count + 1u == sdfResolvePeriod()) ? accumulated / sdfHistoryWeightCap() : published;
+            result.accumulated = publish ? accumulated / sdfHistoryWeightCap() : historyColor.Load(int3(id.xy, 0));
             result.accepted = true;
             result.total = sdfHistoryWeightCap();
         }
@@ -1072,7 +1076,8 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         uint firstAir = sdfHistoryWindowWord(id, SdfWindowAirWord, extent);
         uint lastAir = sdfHistoryWindowWord(id, SdfWindowAirWord + 1u, extent);
         float4 storedAir = storedPhases != 0u ? sdfUnpackTransport(uint2(historyWindowRW[firstAir], historyWindowRW[lastAir])) : 0.0;
-        if (storedPhases == 0u || result.air.y > storedAir.y || (hit && sdfResolveWindowTurn(id) && abs(result.air.y - storedAir.y) <= SdfResolveAirSurface * storedAir.y)) {
+        if (storedPhases == 0u || result.air.y > storedAir.y * (1.0 + SdfResolveAirSurface) ||
+            (hit && sdfResolveWindowTurn(id) && abs(result.air.y - storedAir.y) <= SdfResolveAirSurface * storedAir.y)) {
             uint2 air = sdfPackTransport(result.air);
             historyWindowRW[firstAir] = air.x;
             historyWindowRW[lastAir] = air.y;
@@ -1219,19 +1224,24 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             result.accumulated = float4(max(previous.rgb, 0.0), saturate(previous.a));
             result.total = historyWeightGathered;
             detail = historyDetail;
-        } else if (lockInk) {
-            // Keep at most one reprojected sample on a moving line. Its width follows the authored coverage
-            // as it moves, without a long filter carrying the previous outline into the adjacent pixel.
-            float prior = min(weightSum, historyWeight);
-            result.total = prior + weightSum;
-            result.accumulated = (sum + prior * history) / max(result.total, 1.0e-6);
         } else {
-            // The gathered weight counts the samples whole; the blend weighs each, the history among them, by its
-            // brightness on the display, so a bright sample the jitter moves across an edge does not carry the mean.
-            float historyToned = (historyWeight * sdfResolveBrightnessWeight(sdfToYCoCg(history.rgb).x));
-
-            result.total = (historyWeight + weightSum);
-            result.accumulated = (((history * historyToned) + tonedSum) / max((historyToned + tonedWeightSum), 1.0e-6));
+            // A moving receiver earns one phase for a fresh gather. A stale center that failed
+            // reprojection can show its fallback, but has no validated sample to carry forward.
+            float earned = (result.gathered && !result.missed) ? sdfHistorySampleWeight(phase) : 0.0;
+            result.total = historyWeight + (stationary ? weightSum : earned);
+            if (lockInk) {
+                // Keep at most one reprojected sample in the line's colour, independently of
+                // the receiver's age. The short response preserves the authored width in motion.
+                float prior = min(weightSum, historyWeight);
+                result.accumulated = (sum + prior * history) / max(prior + weightSum, 1.0e-6);
+            } else {
+                // Normalize the moving gather to one frame while retaining brightness weighting
+                // inside it. The stationary window's provisional blend retains its spatial mass.
+                float normalization = (!stationary && result.gathered) ? rcp(weightSum) : 1.0;
+                float historyToned = (historyWeight * sdfResolveBrightnessWeight(sdfToYCoCg(history.rgb).x));
+                result.accumulated = ((history * historyToned) + tonedSum * normalization)
+                    / max(historyToned + tonedWeightSum * normalization, 1.0e-6);
+            }
         }
     }
     // The working history is half-float. A non-finite current sample contributes no reusable history, and a finite
@@ -1255,8 +1265,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // again would store. A pixel that keeps no window (its history comes from another pixel) may let its history stand
     // while this frame's samples agree with it gathered whole (`agreed`), and a carried pixel, which has no sample to
     // ask, keeps the mark its history carried.
+    // Periods too long for the mask need consecutive renders while rebuilding a partial sum.
+    bool partial = cycle && sdfResolvePeriod() > 31u && (result.phases & 255u) != 0u;
     bool whole = (stationary
-        ? (result.stationary && result.complete)
+        ? (result.stationary && result.complete && !partial)
         : (result.carried ? (historySettle == SdfHistorySettled) : agreed));
 
     result.settle = ((!tapsQuiet || (reactive > 0.0)) ? SdfHistoryChanging
@@ -1528,6 +1540,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     // `rate-carried` row.
     uint carried = 0u;
     uint missed = 0u;
+    uint historyRow = 0u;
+    uint saturated = 0u;
     if (inside) {
         // The spatial path at this frame's sample grid: the sample of render pixel i lies at i + 0.5 + jitter.
         bool unjittered = (!temporal || all(jitter == 0.0));
@@ -1657,6 +1671,14 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
 
             historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryReceiverWord, extent)] = sdfHistoryPackReceiver(history.distance,
                 (history.reusable ? history.total : 0.0), history.generation, settle, (history.reusable && history.trail), history.detail);
+
+            // Count the actual accumulated weight, independent of the settle mark. A moving receiver can
+            // be fully weighted even when a neighbourhood clip keeps it from licensing a held tile.
+            if (history.reusable && !history.trail && history.reactive == 0.0 && !history.missed && !history.carried) {
+                historyRow = history.stationary ? 6u : 5u;
+                saturated = (history.stationary ? history.complete :
+                    history.total >= sdfHistoryWeightCap() * (1.0 - 0.5 / float(SdfHistoryWeightMask))) ? 1u : 0u;
+            }
         }
         bool opaque = (shows && (resolved.a >= 1.0));
         bool pureSky = (skyHalo && shows && all(resolved == 0.0));
@@ -1682,6 +1704,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     // The pixels carried as steps and those with no history to carry as texels (SdfResolveRecorder's `rate-carried`).
     if (WaveActiveAnyTrue((carried | missed) != 0u)) {
         puckCountDetail(4u, carried, missed, 0u, 0u, 0u);
+    }
+    if (historyRow != 0u) {
+        puckCountDetail(historyRow, saturated, 1u, 0u, 0u, 0u);
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
 }

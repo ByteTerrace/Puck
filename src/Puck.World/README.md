@@ -2466,6 +2466,12 @@ camera views a screen films and session views never reconstruct over time: their
 nested quality (`WorldRenderSettings.NestedRestriction`) does not ask, and gives up
 only what the world's `render.nested` table says at the view's presented size. The render section's `temporal`
 member sets it at boot, and `world.save` folds it back.
+`world.temporal` reports the primary view's installed jitter period and frame count.
+Under lockstep an ordinary still takes the initial render and a full period at that grid.
+Use `world.counters gpu pass sdf.world$resolve` to inspect `history-moving` and
+`history-still`. Divide steps by texels in each row for the proportion of moving
+receivers at the weight cap or stationary windows with a full cycle. A zero
+denominator means there were no eligible pixels.
 `world.shadows off|low|medium|high` selects the shadow tier: `off` renders and
 holds no cascade, and `low`, `medium` and `high` render every cascade at 512,
 1024 or 2048 texels a side, each a quarter of the memory and fill of the tier
@@ -2493,9 +2499,10 @@ floors survive `world.save` exactly; `renderScale` has only a scalar form.
 `world.render-scale [view] auto` releases a pin and enables adaptation;
 `auto off` stops it. Defaults and shipped presets leave adaptation off.
 `world.render-scale [view] pin <scale>` is bindable and holds a grid for a
-sweep. A pin outside the floor and ceiling is refused by name, and changes to
-the bounds clamp an existing pin. Pins enter neither saves nor replay. Auto
-continues from the pinned grid within one policy step.
+sweep. A player pin of exactly 1 selects native output with the current temporal
+mode even when the adaptive ceiling is lower. Other pins must be within the
+floor and ceiling and follow changes to these bounds. Pins enter neither
+saves nor replay. Auto restores the adaptive ceiling when it releases the pin.
 Each view uses the same resolution policy: fresh GPU frame time against the
 display period, then fresh present timing, then counted march steps against
 the budget from committed floor evidence per output pixel. A sample within

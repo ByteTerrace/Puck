@@ -17,7 +17,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     // The output tiles by the path that wrote them, then the output pixels whose sample no pass shaded this frame
     // (sdf-resolve.comp.hlsl): those that show their history as steps, and those whose history did not stand for them,
     // which show the samples about them, as texels.
-    private static readonly string[] ResolveDetails = ["glass overlay tiles written", "pure sky tiles", "opaque stationary tiles", "general reconstruction tiles", "rate-carried"];
+    // In the two history rows, steps count full histories and texels count all eligible receivers.
+    private static readonly string[] ResolveDetails = ["glass overlay tiles written", "pure sky tiles", "opaque stationary tiles", "general reconstruction tiles", "rate-carried", "history-moving", "history-still"];
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
     // their established layout, and the one frame writer remains authoritative for common values.
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.ResolveParameters);
