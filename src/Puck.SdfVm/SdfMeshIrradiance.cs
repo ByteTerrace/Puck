@@ -437,6 +437,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind GpuCameraSampleNanoseconds = Registry.Declare(name: "sdf.mesh-gi.gpu-camera-sample-nanoseconds", unit: "nanoseconds", workClass: WorkClass.Pacing);
     /// <summary>Counts the static draws scene builds took into their trace scenes.</summary>
     public static readonly WorkKind StaticDraws = Registry.Declare(name: "sdf.mesh-gi.static-draws", unit: "draws", workClass: WorkClass.Pacing);
+    /// <summary>Counts the static placements the scene inherited at their previous transforms.</summary>
+    public static readonly WorkKind ReusedPlacements = Registry.Declare(name: "sdf.mesh-gi.placements-reused", unit: "draws", workClass: WorkClass.Pacing);
+    /// <summary>Counts changed static-caster boxes across installed scene comparisons.</summary>
+    public static readonly WorkKind CasterBoxes = Registry.Declare(name: "sdf.mesh-gi.caster-boxes", unit: "boxes", workClass: WorkClass.Pacing);
+    /// <summary>Counts independent checks against the original multiset comparison.</summary>
+    public static readonly WorkKind ChangesCompared = Registry.Declare(name: "sdf.mesh-gi.changes.compared", unit: "scenes", workClass: WorkClass.Pacing);
+    /// <summary>Counts differing static-caster box multisets.</summary>
+    public static readonly WorkKind ChangesMismatched = Registry.Declare(name: "sdf.mesh-gi.changes.mismatched", unit: "scenes", workClass: WorkClass.Pacing);
     /// <summary>Counts the top-level entries scene builds made: one a braid of a static draw.</summary>
     public static readonly WorkKind Entries = Registry.Declare(name: "sdf.mesh-gi.entries", unit: "entries", workClass: WorkClass.Pacing);
     /// <summary>Counts the bytes of the prefix each scene export packs on the host (the top level's nodes, its entries
@@ -743,24 +751,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private MultisetDigest? m_sceneKey;
     private MultisetDigest? m_buildingKey;
 
-    // The static-draw key as StaticKey last folded it, and what it read: the list and its journal, the journal serial and
-    // list revision, and per draw whether it was static and its own digest. A frame whose journal names only rows that
-    // are and were not static, or that digest as they did, keeps the key without reading the rest of the list. A row's
-    // element reads its look (its trace, mesh and piece), so the key follows the entry journal too (CollectResolved): a
-    // change of look re-keys the rows naming its entries, and a tier swap under one trace keeps each row's element.
-    private readonly Puck.Abstractions.Gpu.GpuRowCursor m_keyCursor = new();
-    private readonly Puck.Abstractions.Gpu.GpuRowCursor m_keyEntryCursor = new();
-    private readonly Puck.Abstractions.Gpu.GpuUploadRuns m_keyEntryRuns = new(capacity: Puck.Abstractions.Gpu.GpuRegion.MaxCopyRuns);
-
-    private MultisetDigest m_keyValue;
-    private int m_keyStatic;
-    private int m_keyExtent;
-    private long m_skipKeyThrough;
-
-    private ulong[] m_drawKeys = [];
-    private bool[] m_drawStatic = [];
-    private readonly HashSet<int> m_staticRows = [];
-    private readonly Puck.Abstractions.Gpu.GpuUploadRuns m_keyRuns = new(capacity: Puck.Abstractions.Gpu.GpuRegion.MaxCopyRuns);
+    private readonly SdfWorldTables.TraceCasters m_casters = new();
+    private readonly List<SdfMeshBox> m_casterBoxes = [];
 
     // The scene build in flight as a job of the volume's, until a staging lands it (LandScene) or the channel drops it, and
     // the fault the last build settled with, until a staging reports it (ThrowIfBuildFaulted). Under the gate.
@@ -1807,9 +1799,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The hierarchy over the world boxes of the static draws one static draw list holds and the other does not, counted
     // as multisets of their mesh, transform and material (ChangeTree); null when one of them has no box. The build's
     // alone: it counts in workspace kept across builds.
-    private ChangeTree? ChangedBoxes(ReadOnlySpan<SdfMeshDraw> before, ReadOnlySpan<SdfMeshDraw> after) {
+    private List<Box>? ChangedBoxes(ReadOnlySpan<SdfMeshDraw> before, ReadOnlySpan<SdfMeshDraw> after) {
         var counts = m_changeCounts;
-        var changed = m_changeBoxes;
+        var changed = new List<Box>();
 
         try {
             foreach (ref readonly var draw in before) {
@@ -1837,10 +1829,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 if (!TryBox(box: out var box, draw: in draw)) { return null; }
                 changed.Add(item: box);
             }
-            return ChangeTree.Of(boxes: changed);
+            return changed;
         } finally {
             counts.Clear();
-            changed.Clear();
         }
     }
     // Matrix4x4.Equals groups NaN entries. Invalid transforms cannot certify unchanged geometry.
@@ -1854,7 +1845,23 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             box = default;
             return false;
         }
+        return TryPadBox(oriented, out box);
+    }
 
+    // The tables supply the same oriented box that bounds a staged static caster. Lighting
+    // extends it by the probe margin and rounds outwards before building its change hierarchy.
+    private List<Box>? TraceChanges(SdfMeshDraw[] before, SdfMeshDraw[] after) {
+        m_changeBoxes.Clear();
+        m_casterBoxes.Clear();
+        if (!m_casters.CollectBoxes(before, after, m_casterBoxes)) { return null; }
+        foreach (var caster in m_casterBoxes) {
+            if (!TryPadBox(caster, out var box)) { return null; }
+            m_changeBoxes.Add(box);
+        }
+        return m_changeBoxes;
+    }
+
+    private static bool TryPadBox(in SdfMeshBox oriented, out Box box) {
         var reach = SdfEditReach.Padded(FixedAabb.Empty, SdfEditReach.Bounds(oriented.Center, oriented.AxisHalf),
             FixedQ4816.FromDouble(SdfMeshIrradianceProbe.BoxMargin) + FixedQ4816.Epsilon);
         if (reach.IsEverywhere) { box = default; return false; }
@@ -2463,9 +2470,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private void RefreshScene(SdfFrame frame, bool bakePending) {
         ThrowIfBuildFaulted();
 
+        if (SceneBuilding) { return; }
         var (key, draws) = StaticKey(frame: frame);
 
-        if (SceneBuilding || SceneStands(appearance: frame.Program.Appearance, key: key) || WaitingForMemory(m_sceneRefusedAt) || (bakePending && (draws == 0))) { return; }
+        if (SceneStands(appearance: frame.Program.Appearance, key: key) || WaitingForMemory(m_sceneRefusedAt) || (bakePending && (draws == 0))) { return; }
         _ = StartSceneBuild(draws: draws, frame: frame, inline: false, key: key);
     }
     // Whether the installed scene is the one a frame's static draws ask for. The draws' key alone does not decide: a scene
@@ -2484,102 +2492,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         (m_buildFault, m_buildingKey) = (null, null);
         throw new InvalidOperationException(message: "The irradiance volume's scene build failed.", innerException: fault);
     }
-    // An order-independent multiset digest, updated only for cursor-named rows; packing leaves the scene standing.
-    private (MultisetDigest Key, int Draws) StaticKey(SdfFrame frame) {
-        var draws = frame.DrawRows;
-        var region = m_writeTables?.MeshStore;
-        var whole = draws.CollectResolved(entries: m_keyEntryRuns, entryCursor: m_keyEntryCursor, rowCursor: m_keyCursor, rows: m_keyRuns);
-
-        if (whole) {
-            SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.SceneWhole);
-            m_keyValue = MultisetDigest.Empty; m_keyStatic = 0;
-            Array.Clear(array: m_drawStatic); Array.Clear(array: m_drawKeys);
-            m_staticRows.Clear();
-        }
-        if (m_drawKeys.Length < draws.Count) { var size = ArrayCapacity.Grown(m_drawKeys.Length, draws.Count); Array.Resize(array: ref m_drawKeys, newSize: size); Array.Resize(array: ref m_drawStatic, newSize: size); }
-        for (var row = draws.Count; (row < m_keyExtent); row++) {
-            if (m_drawStatic[row]) { m_keyValue = m_keyValue.Remove(element: m_drawKeys[row]); m_keyStatic--; }
-            m_drawStatic[row] = false; m_drawKeys[row] = 0;
-            m_staticRows.Remove(item: row);
-        }
-        for (var run = 0; (run < m_keyRuns.Count); run++) {
-            for (var row = m_keyRuns.Start(index: run); (row < (m_keyRuns.Start(index: run) + m_keyRuns.Length(index: run))); row++) {
-                if (m_drawStatic[row]) { m_keyValue = m_keyValue.Remove(element: m_drawKeys[row]); m_keyStatic--; }
-                var draw = draws[row];
-                var isStatic = draw.InStaticScene;
-
-                m_drawStatic[row] = isStatic;
-                if (isStatic) { m_staticRows.Add(item: row); } else { m_staticRows.Remove(item: row); }
-                m_drawKeys[row] = (isStatic ? DrawKey(draw: in draw, region: region) : 0);
-                if (isStatic) { m_keyValue = m_keyValue.Add(element: m_drawKeys[row]); m_keyStatic++; }
-            }
-        }
-        m_keyExtent = draws.Count;
-        if (SdfRowChecks.SkipSceneRequested) { m_skipKeyThrough = ((draws.Serial + SdfMovedTransforms.History) + 2); SdfRowChecks.SkipSceneRequested = false; }
-        if (draws.Serial <= m_skipKeyThrough) {
-            SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.SceneSkipped);
-            // Leave this consumer's cursor at its previous endpoint until its history expires.
-        } else { m_keyCursor.Commit(); m_keyEntryCursor.Commit(); }
-        return (m_keyValue, m_keyStatic);
-    }
-    // A static row's element of the scene key: what the scene holds for it (TraceDraws), so a row whose drawn mesh moves
-    // to another tier while it traces its group's floor keeps the key. The mesh counts by reference, as the scene holds
-    // it, the transform and material by their bits. Zero, which the digest's mix leaves out, stands for a row that
-    // adds nothing to the scene.
-    private static ulong DrawKey(in SdfMeshDraw draw, SdfMeshRegionStore? region) => ((draw.Trace is { } trace) &&
-        ((region is null) || FloorStands(trace: trace, region: region, omitted: null)))
-        ? ((draw.Piece == 0) ? DrawElement(material: draw.Material, mesh: trace, objectToWorld: draw.FixedPlacement) : 0UL)
-        : DrawElement(material: draw.Material, mesh: draw.Mesh, objectToWorld: draw.FixedPlacement);
-    private static ulong DrawElement(SdfMesh mesh, in Matrix4x4 objectToWorld, int material) {
-        var hash = ProbeHash.Create();
-
-        hash.Add(value: ReferenceSerial.Of(value: mesh));
-        hash.AddBits(value: in objectToWorld);
-        hash.Add(value: unchecked((uint)material));
-        return hash.Value;
-    }
-    // Appends what the trace scene holds for one static row: its drawn mesh, or where the row's placement traces its
-    // group's floor (SdfMeshDraw.Trace), every piece of that floor once, at the placement's first piece. With a region
-    // (`region`, the residency's mesh store) it appends only meshes whose words stand there, which is all a probe job can
-    // bind (SdfMeshRegionStore.TryProbeScene): a floor with a piece that does not stand gives way to the row's drawn mesh,
-    // and a mesh left out is added to `omitted`, whose standing later makes the next scene build due (OmittedStands).
-    private static int TraceDraws(in SdfMeshDraw draw, SdfMeshRegionStore? region, List<SdfMesh> omitted, ref SdfMeshDraw[] into, int count) {
-        if ((draw.Trace is { } trace) && ((region is null) || FloorStands(trace: trace, region: region, omitted: (draw.Piece == 0) ? omitted : null))) {
-            if (draw.Piece != 0) { return count; }
-            for (var piece = 0; (piece < trace.PieceCount); piece++) {
-                var traced = (draw with { Mesh = trace.Piece(index: piece), Piece = 0, Trace = null });
-
-                if (!traced.IsStatic) { continue; }
-                Append(draw: in traced, into: ref into, count: ref count);
-            }
-            return count;
-        }
-        if ((region is not null) && !region.Stands(mesh: draw.Mesh)) {
-            omitted.Add(item: draw.Mesh);
-            return count;
-        }
-        Append(draw: (draw with { Trace = null }), into: ref into, count: ref count);
-        return count;
-
-        static void Append(in SdfMeshDraw draw, ref SdfMeshDraw[] into, ref int count) {
-            if (count == into.Length) { into = RentedArrays.Grow(array: into, keep: count, minimumLength: Math.Max(val1: 16, val2: (2 * count))); }
-            into[count++] = draw;
-        }
-    }
-    // Whether every static piece of a floor stands in the region; the placement's first row records the pieces that do not.
-    private static bool FloorStands(SdfMesh trace, SdfMeshRegionStore region, List<SdfMesh>? omitted) {
-        var stands = true;
-
-        for (var piece = 0; (piece < trace.PieceCount); piece++) {
-            var mesh = trace.Piece(index: piece);
-
-            if (region.Stands(mesh: mesh)) { continue; }
-            stands = false;
-            if (omitted is null) { break; }
-            omitted.Add(item: mesh);
-        }
-        return stands;
-    }
+    private (MultisetDigest Key, int Draws) StaticKey(SdfFrame frame) => m_casters.Read(frame, m_writeTables);
     // Whether a mesh the installed scene left out (m_sceneOmitted) now stands, or, for a converging frame's own scene
     // (`landing`), is still landing; under the gate.
     private bool OmittedStands(bool landing = false) {
@@ -2616,10 +2529,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private ulong m_eligibility;
     private SdfAppearance? m_eligibilityAppearance;
     private SdfMeshIrradianceScene? m_eligibilityScene;
-    // The meshes the installed scene left out because their words did not stand when it was built (TraceDraws), and the
-    // list a build being started fills. Under the gate.
+    // Meshes whose words did not stand when the scene was built. Under the gate.
     private SdfMesh[] m_sceneOmitted = [];
-    private readonly List<SdfMesh> m_omitting = [];
     // Takes the frame's static draws as a scene build's input and starts the build: as a job of the volume's
     // (SceneBuildJob), or, `inline`, for the caller to run on its own thread (a lighting-converged frame's, AwaitScene). One
     // build is in flight at a time, so the spare array and the snapshot's claims are its alone. Null for a disposed volume.
@@ -2631,22 +2542,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // What the scene holds for the frame's static draws, its whole input, into the spare array (indexed: an interface
         // list's enumerator is an allocation). Its tail past them is cleared, so the pooled array keeps no earlier draw's
         // mesh.
-        var meshDraws = frame.DrawRows;
         var snapshot = ((m_snapshotDraws.Length < draws) ? RentedArrays.Grow(array: m_snapshotDraws, keep: 0, minimumLength: draws) : m_snapshotDraws);
-        var count = 0;
-        var floors = 0;
-        // A volume that publishes into a residency's tables traces only what that residency's mesh region holds standing.
-        var region = m_writeTables?.MeshStore;
-
-        m_omitting.Clear();
-        foreach (var index in m_staticRows) {
-            var draw = meshDraws[index];
-
-            if (!draw.InStaticScene) { continue; }
-            if ((draw.Trace is not null) && (draw.Piece == 0)) { floors++; }
-            count = TraceDraws(count: count, draw: in draw, into: ref snapshot, omitted: m_omitting, region: region);
-        }
-        var omitted = m_omitting.ToArray();
+        var (count, floors, omitted) = m_casters.Capture(frame, m_writeTables?.MeshStore, m_diagnosticDraws,
+            ref snapshot, unplaced: m_sceneUnplaced, omitted: m_sceneOmitted.Length != 0);
 
         snapshot.AsSpan(start: count).Clear();
         m_snapshotDraws = snapshot;
@@ -2719,6 +2617,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         oldScene?.Dispose();
         // The replaced draws' array becomes the next snapshot's.
         (m_snapshotDraws, m_diagnosticDraws, m_diagnosticCount) = (m_diagnosticDraws, install.Draws, install.Count);
+        m_casters.Install();
         m_sceneKey = install.Key;
         m_sceneEligibility = install.Eligibility;
         m_sceneOmitted = install.Omitted;

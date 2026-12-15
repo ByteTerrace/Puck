@@ -268,7 +268,8 @@ public sealed partial class SdfWorldTables {
     // members). A static draw is never placed by its slot, so its matrix is its world placement, the pose a rigid copy's
     // root row holds where it rides one (SdfMeshDraw.SameCaster), and the box is read from the draw itself: the record
     // of an absent caster holds none, though the held map may still draw it where it stood.
-    private void StaticCasterChanged(in SdfMeshDraw was, in SdfMeshDraw now) {
+    private void StaticCasterChanged(int row, in SdfMeshDraw was, in SdfMeshDraw now) {
+        TraceCasterChanged(row);
         if (m_shadows is not { } shadows) { return; }
         if (CasterBox(draw: in was, box: out var before) && CasterBox(draw: in now, box: out var after)) {
             shadows.CasterChanged(before: in before, after: in after);
@@ -297,12 +298,14 @@ public sealed partial class SdfWorldTables {
         ref var state = ref m_stagedCasterState[index];
 
         if (!known || (now.IsStatic != previous.IsStatic) || !now.SameCaster(other: in previous)) {
-            StaticCasterChanged(was: in previous, now: in now);
+            StaticCasterChanged(index, was: in previous, now: in now);
             state = ((now.IsStatic && stands) ? CasterStands : CasterNeverStood);
         } else if (stands) {
-            if ((state == CasterNeverStood) || ((state >= 0) && (state != m_castersRead))) { StaticCasterChanged(was: in previous, now: in now); }
+            if ((state == CasterNeverStood) || ((state >= 0) && (state != m_castersRead))) { StaticCasterChanged(index, was: in previous, now: in now); }
             state = CasterStands;
         } else if (state == CasterStands) {
+            // A trace build during the absence cannot bind this mesh, even if no shadow pass reads it.
+            TraceCasterChanged(index);
             state = m_castersRead;
         }
     }
@@ -536,7 +539,7 @@ public sealed partial class SdfWorldTables {
 
         m_meshPublicationOwed |= m_stagedDraws[row].NamesEntry;
         RowChanged(row: row);
-        if (draw.IsStatic) { StaticCasterChanged(was: in draw, now: default); }
+        if (draw.IsStatic) { StaticCasterChanged(row, was: in draw, now: default); }
         NoteDrawDeformation(was: in draw, now: default);
         MoveRowEntry(now: -1, row: row, was: (m_stagedDraws[row].NamesEntry ? m_stagedDraws[row].Entry : -1));
         m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
@@ -641,7 +644,7 @@ public sealed partial class SdfWorldTables {
                     var previous = StagedDraw(row: index);
 
                     if ((draw.IsStatic || previous.IsStatic) && !draw.SameCaster(other: in previous)) {
-                        StaticCasterChanged(was: in previous, now: in draw);
+                        StaticCasterChanged(index, was: in previous, now: in draw);
                     }
                     NoteDrawDeformation(was: in previous, now: in draw);
                     m_stagedDraws[index] = row;

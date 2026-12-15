@@ -215,6 +215,8 @@ In the standard package, the `4×2×4 m` middle spacing guarantees at least one 
 
 Puck builds an incremental two-level bounding volume hierarchy (BVH) over static opaque meshes (picking each mesh's coarsest LOD within `0.05 m` error and excluding dynamic bodies and glass). On GPU devices, background probe work traces and relights asynchronously using **hardware ray queries** (`world.rays on`) or an identical software BVH compute path; a CPU reference path runs when no GPU probe service is attached.
 
+`SdfWorldTables.TraceCasters` tracks static scene changes by source row, including mesh arrivals that leave host transforms untouched. Each row maps to a run of zero or more pieces in the installed trace scene. A build reuses unchanged placements and compares just the affected runs. Equal copies cancel one at a time across rows, so reordering draws or retiering a draw that still traces the same floor leaves its probes valid. The remaining old and new boxes bound the retrace. Installation advances the journal cursor. Discarding a build leaves its changes pending.
+
 Each probe cleanly separates **geometry tracing** from **relighting**:
 
 1. **Geometry trace (once per static edit):** Casts **144 closest-hit rays** on a 12×12 octahedral grid. If more than 25% of rays hit back faces or any hit lies within `0.1 m`, deterministic placement nudges the probe into open space—marking probes trapped wholly inside solids invalid so shading skips them. The same 144 hits fill a compact 12×12 octahedral surface map (distance, normal, curvature); coarse levels flag hits with less than `2 m` of solid thickness behind them as **thin sheets** so metre-wide coarse taps cannot bleed across partitions.
