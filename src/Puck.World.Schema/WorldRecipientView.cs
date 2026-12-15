@@ -103,6 +103,10 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
     /// composing that document: a replica's disclosure recomposes only its state rows and placements, so its render
     /// section is the source's.</summary>
     public WorldRenderDefaults Render => (Observes && (ceiling == WorldDisclosureTier.Replica)) ? Source.Render : Definition.Render;
+    /// <summary>Gets the same clock rate as the recipient's document without materializing its
+    /// rows. Both replica and presentation keep the simulation section. A withheld view sees the
+    /// unauthored rate of <see cref="WorldProjection.Undisclosed"/>.</summary>
+    public int SimulationRateHz => (Observes ? Source : WorldProjection.Undisclosed).SimulationRateHz;
     /// <summary>Whether the declaration can withhold any member of this row.</summary>
     public bool ReadsWhole(int row) => Includes(row) && Observer.ReadsWhole(row);
     /// <summary>Whether a named row is carried whole at this ceiling.</summary>

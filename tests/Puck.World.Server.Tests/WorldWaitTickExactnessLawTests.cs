@@ -3,6 +3,7 @@ using Puck.Hosting;
 using Puck.Launcher;
 
 using Puck.Maths;
+using Puck.World.Protocol;
 using Xunit;
 
 namespace Puck.World.Server.Tests;
@@ -112,6 +113,11 @@ public sealed class WorldWaitTickExactnessLawTests {
         }
 
         public List<string> Log { get; } = [];
+
+        public long Read(Puck.Abstractions.Counting.WorkKind kind) {
+            Assert.True(m_row.Instance.Server.DisclosureWorkSource.TryRead(kind, out var value));
+            return value;
+        }
         public FixedStepPump Pump { get; }
         public InputRouter Router { get; }
         public TickPublishingSimulation Simulation { get; }
@@ -130,6 +136,43 @@ public sealed class WorldWaitTickExactnessLawTests {
             Router.Dispose();
             m_row.Dispose();
         }
+    }
+
+    [Theory]
+    [InlineData(WorldDisclosureTier.Replica)]
+    [InlineData(WorldDisclosureTier.Presentation)]
+    [InlineData(WorldDisclosureTier.Frames)]
+    public void AClockReadFollowsLiveAdmissionAndTheDisclosureCeiling(WorldDisclosureTier tier) {
+        var allowed = true;
+        var definition = new WorldDefinition(Simulation: new WorldSimulationDefaults(RateHz: 240));
+        var view = new WorldRecipientView(definition: () => definition,
+            arena: () => throw new InvalidOperationException("A clock read visited the arena."),
+            recipient: Principal.Console, ceiling: tier, observes: () => allowed, images: new WorldDisclosureImages(),
+            authority: "test", time: static () => default);
+        var withheld = WorldProjection.Undisclosed.SimulationRateHz;
+        var expected = tier == WorldDisclosureTier.Frames ? withheld : 240;
+        Assert.Equal(expected, view.SimulationRateHz);
+        using (view.Admit()) {
+            allowed = false;
+            Assert.Equal(expected, view.SimulationRateHz);
+        }
+        Assert.Equal(withheld, view.SimulationRateHz);
+        allowed = true;
+        definition = definition with { Simulation = new WorldSimulationDefaults(RateHz: 0) };
+        Assert.Equal(tier == WorldDisclosureTier.Frames ? withheld : 0, view.SimulationRateHz);
+    }
+
+    [Fact]
+    public void WaitingForTicksDoesNotMaterializeADisclosedDocument() {
+        using var host = new Host(drainBeforeEveryStep: true);
+        var documents = host.Read(WorldDisclosureImages.DefinitionCompositions);
+        var rows = host.Read(WorldDisclosureImages.RowImages);
+        host.Source.Enqueue(line: "world.wait 3");
+        host.Source.Enqueue(line: "probe.read");
+        host.Burst(steps: 5UL);
+        Assert.Equal(["read@3"], host.Log);
+        Assert.Equal(documents, host.Read(WorldDisclosureImages.DefinitionCompositions));
+        Assert.Equal(rows, host.Read(WorldDisclosureImages.RowImages));
     }
 
     [Fact]
