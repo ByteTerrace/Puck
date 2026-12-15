@@ -85,6 +85,17 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <remarks>A view's screens sample them.</remarks>
     public bool SamplesReads => true;
 
+    /// <summary>Reads the installed view's temporal cycle without resolving or preparing the view.</summary>
+    /// <param name="instance">The graph instance to inspect.</param>
+    /// <returns>Its live jitter period and render count, or null before the temporal pass runs or while off.</returns>
+    public (uint Period, uint Frames)? TemporalStatus(string instance) {
+        lock (m_gate) {
+            if (!m_entries.TryGetValue(instance, out var entry) || !entry.InstalledTemporal ||
+                !entry.Temporal.Epoch.Temporal || entry.Temporal.Frames == 0) { return null; }
+            return (entry.Temporal.Period, entry.Temporal.Frames);
+        }
+    }
+
     /// <summary>Describes every distinct residency this package holds, including views resolved after the host's bake.</summary>
     /// <param name="describe">The description of one residency, its lines in order; called under the package's gate, so
     /// it must not call back into this package.</param>

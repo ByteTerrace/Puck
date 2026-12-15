@@ -90,6 +90,12 @@ public sealed partial class WorldRenderSettings {
                 if (IsPlayerView(view: name) && !CanPin(refusal: out refusal, scale: scale, view: name)) { return false; }
             }
         }
+        // A native player pin explicitly requests the full output for a reference measurement.
+        // It leaves both the adaptive ceiling and the other quality and reconstruction settings intact.
+        if (scale == 1f && Governed(view)) {
+            refusal = null;
+            return true;
+        }
         var ceiling = Authored(view: view);
 
         if (RenderGraphExtent.Quantize(fraction: ceiling) >= 1d) {
@@ -104,6 +110,7 @@ public sealed partial class WorldRenderSettings {
     }
     /// <summary>The view's effective allocation ceiling, retaining the native reconstruction rule.</summary>
     public float Ceiling(string view) {
+        if (NativePin(view)) { return 1f; }
         var scale = Authored(view: view);
 
         return ((Enabled(view: view) && (RenderGraphExtent.Quantize(fraction: scale) >= 1d))
@@ -137,6 +144,7 @@ public sealed partial class WorldRenderSettings {
     /// <returns>The grid, as a fraction of the output on each axis.</returns>
     public double Grid(string view) {
         var state = Resolution(view: view);
+        if (NativePin(view)) { return 1d; }
         var controller = state.Controller;
         var ceiling = Ceiling(view: view);
 
@@ -224,6 +232,8 @@ public sealed partial class WorldRenderSettings {
     // with its nested row's below it (NestedCeiling), unless a views.quality row or a lever names it.
     private static bool IsPlayerView(string view) => ((view == WorldViewGraphs.WorldInstance) || (WorldViewNames.ViewOf(instance: view) is not null));
     private static bool Governed(string view) => ((view == "*") || IsPlayerView(view: view));
+    private bool NativePin(string view) => Governed(view) &&
+        (m_renderViews.TryGetValue(view, out var state) ? state.Pin : m_defaultPin) == 1f;
     // A reference render shades every view at its own extent, whatever a row or a nested table gives up.
     private float Authored(string view) => (m_reference ? 1f : (Quality(view: view)?.RenderScale ??
         (Governed(view: view) ? (Quality(view: "*")?.RenderScale ?? RenderScale) : NestedCeiling(view: view))));

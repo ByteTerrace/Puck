@@ -254,8 +254,8 @@ public sealed partial class WorldRenderSettings {
     /// <summary>Gets the render-scale ceiling each of the world's own views is allocated at: <see cref="RenderScale"/>,
     /// except that a scale quantized to native is lowered to the three-quarter tier while
     /// <see cref="DynamicResolution"/> is on, since a view at a native ceiling reconstructs nothing and has no grid to move.
-    /// One while the views render their reference (<see cref="Reference"/>).</summary>
-    public float RenderCeiling => (m_reference ? 1f : ((m_dynamicResolution && (RenderGraphExtent.Quantize(fraction: RenderScale) >= 1d))
+    /// One for a native player pin or while the views render their reference (<see cref="Reference"/>).</summary>
+    public float RenderCeiling => ((m_reference || NativePin(WorldViewGraphs.WorldInstance)) ? 1f : ((m_dynamicResolution && (RenderGraphExtent.Quantize(fraction: RenderScale) >= 1d))
         ? WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter)
         : RenderScale));
     /// <summary>Gets the engine-wide internal render-scale fraction, applied to every player view's

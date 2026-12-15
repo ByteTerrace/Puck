@@ -191,8 +191,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             $"[world.render-scale: view={view} {mode} ceiling={RenderScaleName(scale: ceiling)} floor={RenderScaleName(scale: settings.Floor(view: view))} grid={RenderScaleName(scale: ((float)grid))} over={controller.OverGrid} signal={signal.ToString().ToLowerInvariant()} load-ms={(controller.MeanLoad * 1000d):0.00} budget-ms={(controller.Budget * 1000d):0.00}]");
     }
     // The world.temporal echo.
-    private static string TemporalEcho(WorldRenderSettings settings) =>
-        $"[world.temporal: {(settings.Temporal ? "on" : "off")}]";
+    private string TemporalEcho(WorldRenderSettings settings) {
+        var live = renderProbe.Views?.TemporalStatus(WorldViewGraphs.WorldInstance);
+        var status = live is { } cycle ? $"period={cycle.Period} frames={cycle.Frames}" : "period=unavailable";
+        return $"[world.temporal: {(settings.Temporal ? "on" : "off")} {status}]";
+    }
     // The world.detail echo's name of a level: the token that selects it.
     private static string DetailName(SdfMeshDetailLevel level) =>
         ((level == SdfMeshDetailLevel.Auto) ? "auto" : (((int)level) - 1).ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
@@ -949,7 +952,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.render-scale",
             forms: WorldRenderScaleForms,
-            description: $"Controls view resolution: {WorldRenderScaleForms.Spelling}. No argument echoes ceiling, saved quality floor, grid and signal. A pin is session-only and must lie between the floor and ceiling; auto releases it and resumes the policy from its grid. A pin or a ceiling at or below what a view's graph holds moves its grid and allocates nothing; a raised ceiling rebuilds the graph once, and a lowered one gives its storage back once it has stood a while. Defaults are off; the floor is Quarter unless a view's quality or tier authors another.",
+            description: $"Controls view resolution with {WorldRenderScaleForms.Spelling}. No argument echoes ceiling, saved quality floor, grid and signal. A session pin stays between floor and ceiling except that pin 1 explicitly renders player views at native resolution with the selected temporal mode. Auto releases the pin and restores the adaptive ceiling. A raised ceiling can rebuild the graph once. A lowered ceiling gives its storage back once it has stood a while. The floor defaults to Quarter.",
             handler: (context, args) => {
                 settings.ReadQuality(definition: server.ReadView(context: context).Definition);
                 if (!WorldRenderScaleCommand.TryParse(args: in args, command: out var command, refusal: out var refusal)) {
@@ -1008,7 +1011,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.temporal",
             forms: WorldTemporalForms,
-            description: $"Turns temporal reconstruction of the world's own views on or off, live: {WorldTemporalForms.Spelling} — no argument echoes the current state. On, each view jitters its samples over an eight-sample sequence and resolves them over its history into its output, at native or reduced render scale, and a still view stands once it has converged; off, a reduced view resolves spatially and a native view writes its output directly. A change rebuilds each view's graph beside the installed one. The world's own views are the seat views, the operator pose and every layout slot that names a camera; the camera views screens film and session views never reconstruct.",
+            description: $"Controls temporal reconstruction with {WorldTemporalForms.Spelling}. With no arguments, reports the requested mode and the main view's installed jitter period and frame count. Native uses eight samples and a 0.75 grid uses fourteen. In world.counters gpu pass sdf.world$resolve, history-moving counts saturated pixels and history-still counts complete windows as steps, with the corresponding eligible pixels as texels. Off, a reduced view resolves spatially and a native view writes its output directly. A change rebuilds each view's graph beside the installed one. Temporal reconstruction applies to seat views, the operator pose and layout slots naming cameras.",
             handler: (context, args) => {
                 if (args.Count == 0) {
                     return new CommandResult(Output: TemporalEcho(settings: settings));

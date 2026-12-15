@@ -51,6 +51,71 @@ public sealed class SdfResolveDeviceLawTests {
             width: RenderWidth, height: RenderHeight, narrowChromaHistory: true);
     }
 
+    [Fact]
+    public void VulkanGathersAMovingHistoryInOneJitterCycle() {
+        using var device = HeadlessVulkanDevice.Create(applicationName: nameof(SdfResolveDeviceLawTests));
+        VerifyPan(device.Services, ".spv");
+    }
+    [Fact]
+    public void DirectXGathersAMovingHistoryInOneJitterCycle() {
+        using var device = DirectXTestDevices.Hardware();
+        VerifyPan(device.Services, ".dxil");
+    }
+
+    private readonly record struct Cycle(uint Render, uint Period, bool Compact, uint? Standing = null);
+
+    [Fact]
+    public void VulkanKeepsTheStationaryMeanUntilEveryPhaseHasContributed() {
+        using var device = HeadlessVulkanDevice.Create(applicationName: nameof(SdfResolveDeviceLawTests));
+        VerifyStill(device.Services, ".spv");
+    }
+    [Fact]
+    public void DirectXKeepsTheStationaryMeanUntilEveryPhaseHasContributed() {
+        using var device = DirectXTestDevices.Hardware();
+        VerifyStill(device.Services, ".dxil");
+    }
+
+    private static void VerifyStill(GpuDeviceServices services, string extension) {
+        const uint Published = 1u << 31;
+        const uint All = (1u << 14) - 1u;
+        foreach (var compact in new[] { false, true }) {
+            // Phase zero sees only black or only white. Neither can invalidate the published
+            // grey mean, even when a moved view repeats phase zero with just phase one missing.
+            foreach (var mask in new[] { Published, Published | (All ^ 2u), Published | (All ^ 1u) }) {
+                var color = Run(services, extension, sharpness: 1f, width: 32, height: 32, cycle: new Cycle(24, 14, compact, mask));
+                var publishes = mask == (Published | (All ^ 1u));
+                // A missing phase zero completes thirteen quarter-grey samples.
+                Check(color, width: 32, x: 4, y: 8, value: publishes ? 3.25f / 14f : 0.5f);
+                Check(color, width: 32, x: 20, y: 8, value: publishes ? 4.25f / 14f : 0.5f);
+            }
+        }
+    }
+
+    private static void VerifyPan(GpuDeviceServices services, string extension) {
+        // A quarter-pixel shift reprojects to the same receiver texel but exceeds the stillness
+        // threshold. A full cycle longer than 63 frames must advance even with only six weight bits.
+        foreach (var compact in new[] { false, true }) {
+            foreach (var grid in new[] { new Cycle(32, 8, compact), new Cycle(24, 14, compact), new Cycle(8, 128, compact) }) {
+                _ = Run(services, extension, sharpness: 1f, width: 32, height: 32, cycle: grid);
+            }
+        }
+    }
+
+    private static void CheckPan(Cycle grid, uint width, uint height, ReadOnlySpan<uint> history) {
+        var pixels = checked((int)(width * height));
+        for (var frame = 0u; frame < grid.Period; frame++) {
+            var surface = history.Slice(checked((int)(frame * SdfWorldPackage.HistorySurfaceWords) * pixels), pixels * 3);
+            var expected = ((frame + 1u) * 63u) / grid.Period;
+            for (var pixel = 0; pixel < pixels; pixel++) {
+                var receiver = surface[pixels + pixel];
+                // An unsettled moving pixel stores its own weight. A settled one stores contrast.
+                Assert.Equal(0u, receiver >> 30);
+                Assert.Equal(expected, (receiver >> 14) & 63u);
+                Assert.Equal(0u, surface[2 * pixels + pixel]);
+            }
+        }
+    }
+
     private static void Verify(GpuDeviceServices services, string extension) {
         foreach (var sharpness in new[] { 0f, 1f }) {
             var color = Run(extension: extension, height: OutputHeight, services: services,
@@ -125,8 +190,11 @@ public sealed class SdfResolveDeviceLawTests {
         }
         Assert.Equal(expected: ((Half)1f), actual: color[(offset + 3)]);
     }
-    private static Half[] Run(GpuDeviceServices services, string extension, float sharpness, uint width, uint height, Half? poisonedHistory = null, bool poisonCurrent = false, bool narrowChromaHistory = false, uint? stationaryPhase = null, bool displacedCamera = false) {
-        var seededHistory = (narrowChromaHistory || stationaryPhase.HasValue);
+    private static Half[] Run(GpuDeviceServices services, string extension, float sharpness, uint width, uint height, Half? poisonedHistory = null, bool poisonCurrent = false, bool narrowChromaHistory = false, uint? stationaryPhase = null, bool displacedCamera = false, Cycle? cycle = null) {
+        var pan = cycle is { Standing: null } ? cycle : null;
+        var renderWidth = cycle?.Render ?? RenderWidth;
+        var renderHeight = cycle?.Render ?? RenderHeight;
+        var seededHistory = (cycle.HasValue || narrowChromaHistory || stationaryPhase.HasValue);
         var temporal = (poisonedHistory.HasValue || poisonCurrent || seededHistory);
         var parameters = SdfWorldInterfaces.ResolveParameters;
         var block = new byte[parameters.SizeBytes];
@@ -134,13 +202,13 @@ public sealed class SdfResolveDeviceLawTests {
         parameters.WriteExtent(block: block, height: height, width: width);
         void Word(string member, uint value, int lane = 0) => BinaryPrimitives.WriteUInt32LittleEndian(
             destination: block.AsSpan(start: (((int)parameters.BlockOffsetOf(member: member)) + (lane * 4))), value: value);
-        Word(member: SdfWorldPackage.ImageExtent, value: RenderWidth);
-        Word(lane: 1, member: SdfWorldPackage.ImageExtent, value: RenderHeight);
+        Word(member: SdfWorldPackage.ImageExtent, value: renderWidth);
+        Word(lane: 1, member: SdfWorldPackage.ImageExtent, value: renderHeight);
         Word(member: SdfWorldPackage.UpscaleSharpness, value: BitConverter.SingleToUInt32Bits(value: sharpness));
         if (temporal) {
             void Float(string member, float value, int lane = 0) => Word(member: member, value: BitConverter.SingleToUInt32Bits(value: value), lane: lane);
 
-            Word(member: SdfWorldPackage.Temporal, value: 1u);
+            Word(member: SdfWorldPackage.Temporal, value: cycle?.Period ?? SdfWorldPackage.NativeTemporalPeriod);
             Word(member: SdfWorldPackage.HistoryFrames, value: (stationaryPhase is { } phase ? (SdfWorldPackage.NativeTemporalPeriod + phase) : 1u));
             Float(member: SdfWorldPackage.ViewRight, value: 1f);
             Float(lane: 1, member: SdfWorldPackage.ViewUp, value: 1f);
@@ -155,23 +223,30 @@ public sealed class SdfResolveDeviceLawTests {
             Float(lane: 9, member: SdfWorldPackage.PreviousView, value: 1f);
             Float(lane: 11, member: SdfWorldPackage.PreviousView, value: 1f);
             Float(lane: 14, member: SdfWorldPackage.PreviousView, value: 1f);
-            Float(lane: 16, member: SdfWorldPackage.PreviousView, value: RenderWidth);
-            Float(lane: 17, member: SdfWorldPackage.PreviousView, value: RenderHeight);
+            Float(lane: 16, member: SdfWorldPackage.PreviousView, value: renderWidth);
+            Float(lane: 17, member: SdfWorldPackage.PreviousView, value: renderHeight);
+            if (cycle?.Standing is not null) {
+                Word(SdfWorldPackage.TemporalMoved, 1u);
+                Word(SdfWorldPackage.HistoryFrames, 14u);
+            }
+            if (pan.HasValue) { Float(lane: 21, member: SdfWorldPackage.PreviousView, value: 0.25f / width); }
         }
-        var source = new byte[((RenderWidth * RenderHeight) * 4)];
+        var source = new byte[((renderWidth * renderHeight) * 4)];
 
-        for (var y = 0u; (y < RenderHeight); y++) {
-            for (var x = 0u; (x < RenderWidth); x++) {
-                var value = ((byte)((y < 16) ? ((x < 8) ? 0 : 255) : ((x < ((y < 32) ? 8 : 1)) ? 64 : 191)));
-                var offset = (((y * RenderWidth) + x) * 4);
+        for (var y = 0u; (y < renderHeight); y++) {
+            for (var x = 0u; (x < renderWidth); x++) {
+                var value = pan.HasValue ? (byte)128 : ((byte)((y < 16) ? ((x < 8) ? 0 : 255) : ((x < ((y < 32) ? 8 : 1)) ? 64 : 191)));
+                var offset = (((y * renderWidth) + x) * 4);
 
                 source[offset] = value; source[(offset + 1)] = value; source[(offset + 2)] = value; source[(offset + 3)] = 255;
             }
         }
         var layout = parameters.Layout.PipelineLayout(stages: GpuShaderStage.Compute);
         var description = new GpuComputePipelineDescription(Bindings: [], Layout: layout, Name: "sdf-resolve-proof", PushConstantBinding: null);
+        var windowWords = cycle?.Compact == true ? SdfWorldPackage.CompactHistoryWindowWords : SdfWorldPackage.HistoryWindowWords;
+        var kernel = SdfKernelSet.StemOf(SdfKernelSet.ResolveOf(windowWords));
         using var module = services.ShaderModuleFactory.Create(stage: GpuShaderStage.Compute,
-            bytecode: File.ReadAllBytes(path: Path.Combine(path1: SdfKernelSet.DefaultDirectory, path2: ("sdf-resolve.comp" + extension))));
+            bytecode: File.ReadAllBytes(path: Path.Combine(path1: SdfKernelSet.DefaultDirectory, path2: (kernel + ".comp" + extension))));
         using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: default);
         var padded = new byte[((((((ulong)block.Length) + IGpuBindings.ConstantBufferAlignment) - 1UL) / IGpuBindings.ConstantBufferAlignment) * IGpuBindings.ConstantBufferAlignment)];
 
@@ -184,15 +259,22 @@ public sealed class SdfResolveDeviceLawTests {
         using var historySurface = (temporal ? services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: ((((ulong)(SdfWorldPackage.HistorySurfaceWords * sizeof(uint))) * width) * height), usage: GpuBufferUsage.Storage) : null);
         var historyInputBytes = new byte[checked((int)(((SdfWorldPackage.HistorySurfaceWords * sizeof(uint)) * width) * height))];
         // The stationary window the resolve updates in place: zero (no phase) unless a stationary window is seeded.
-        var windowBytes = new byte[checked((int)(((SdfWorldPackage.HistoryWindowWords * sizeof(uint)) * width) * height))];
+        var windowBytes = new byte[checked((int)(((windowWords * sizeof(uint)) * width) * height))];
 
-        if (seededHistory) {
+        if (seededHistory && !pan.HasValue) {
             for (var pixel = 0; (pixel < (width * height)); pixel++) {
                 // The surface is planar (frame/sdf-history-surface.hlsli): word w of every pixel lies in plane w.
                 int Address(uint word) => checked((int)((((word * width) * height) + pixel) * sizeof(uint)));
                 // A miss's identity and ray distance are zero; its receiver word holds a full period's weight, the
                 // weight field's largest step.
                 BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: Address(word: 1u)), value: (0x3Fu << 14));
+                if (cycle?.Standing is { } phases) {
+                    BinaryPrimitives.WriteUInt32LittleEndian(historyInputBytes.AsSpan(Address(2u)), phases);
+                    var count = System.Numerics.BitOperations.PopCount(phases & 0x7fff_ffffu);
+                    for (var component = 0u; component < 4u; component++) {
+                        BinaryPrimitives.WriteSingleLittleEndian(windowBytes.AsSpan(Address(component)), component < 3u ? count * 0.25f : count);
+                    }
+                }
                 if (stationaryPhase.HasValue) {
                     // The window shares the surface's planar layout in its own buffer: a phase's color over its coverage
                     // as a shared-exponent word, and the phases word every phase present at full coverage.
@@ -211,10 +293,18 @@ public sealed class SdfResolveDeviceLawTests {
         using var historySeed = (seededHistory ? services.BufferFactory.CreateHostVisible(data: historyInputBytes, name: default, usage: GpuBufferUsage.Storage) : null);
         using var historyWindow = (temporal ? services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: ((ulong)windowBytes.Length), usage: GpuBufferUsage.Storage) : null);
         using var windowSeed = (temporal ? services.BufferFactory.CreateHostVisible(data: windowBytes, name: default, usage: GpuBufferUsage.Storage) : null);
+        using var panReadback = pan is { } motion
+            ? services.BufferFactory.CreateReadback(name: default, sizeBytes: historySurface!.SizeBytes * motion.Period) : null;
+        // Mark the top half as authored ink. Its deliberately short colour filter must not
+        // shorten receiver history. The lower half exercises ordinary Gaussian reconstruction.
+        var reactivity = pan.HasValue ? new float[renderWidth * renderHeight] : [];
+        Array.Fill(reactivity, -1f, 0, reactivity.Length / 2);
+        using var panInk = pan.HasValue ? services.BufferFactory.CreateHostVisible(
+            data: MemoryMarshal.AsBytes(reactivity.AsSpan()), name: default, usage: GpuBufferUsage.Storage) : null;
         using var counters = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: ((ulong)GpuKernelCounters.RowBytes), usage: GpuBufferUsage.Storage);
         // Every record a miss. Each output pixel's transport occupies the structured element declared by the resolve
         // interface, including both packed words.
-        using var visibility = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: ((((ulong)RenderWidth) * RenderHeight) * SdfWorldPackage.VisibilityRecordByteLength), usage: GpuBufferUsage.Storage);
+        using var visibility = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: ((((ulong)renderWidth) * renderHeight) * SdfWorldPackage.VisibilityRecordByteLength), usage: GpuBufferUsage.Storage);
         var transportStride = parameters.Layout.Bindings.Single(predicate: binding => (binding.Name == SdfWorldPackage.TransportWritten)).ElementStride;
 
         Assert.Equal(actual: transportStride, expected: (2u * sizeof(uint)));
@@ -235,11 +325,11 @@ public sealed class SdfResolveDeviceLawTests {
             sourceFormat = GpuPixelFormat.R16G16B16A16Float;
         }
         if (narrowChromaHistory) {
-            var grays = new Half[((RenderWidth * RenderHeight) * 4)];
+            var grays = new Half[((renderWidth * renderHeight) * 4)];
 
-            for (var y = 0u; (y < RenderHeight); y++) {
-                for (var x = 0u; (x < RenderWidth); x++) {
-                    var offset = (((y * RenderWidth) + x) * 4);
+            for (var y = 0u; (y < renderHeight); y++) {
+                for (var x = 0u; (x < renderWidth); x++) {
+                    var offset = (((y * renderWidth) + x) * 4);
                     var gray = ((Half)((x < 8) ? 0.25f : 0.75f));
 
                     grays[offset] = gray; grays[(offset + 1)] = gray; grays[(offset + 2)] = gray; grays[(offset + 3)] = ((Half)1f);
@@ -248,7 +338,7 @@ public sealed class SdfResolveDeviceLawTests {
             source = MemoryMarshal.AsBytes(span: grays.AsSpan()).ToArray();
             sourceFormat = GpuPixelFormat.R16G16B16A16Float;
         }
-        var sourceView = upload.Upload(pixels: source, format: sourceFormat, width: RenderWidth, height: RenderHeight);
+        var sourceView = upload.Upload(pixels: source, format: sourceFormat, width: renderWidth, height: renderHeight);
         using var fillerUpload = services.SurfaceTransferFactory.CreateUpload();
         var fillerSampled = fillerUpload.Upload(pixels: new byte[4], format: GpuPixelFormat.R8G8B8A8Unorm, width: 1, height: 1);
         using var historyUpload = services.SurfaceTransferFactory.CreateUpload();
@@ -259,7 +349,7 @@ public sealed class SdfResolveDeviceLawTests {
 
             for (var pixel = 0; (pixel < (previous.Length / 4)); pixel++) {
                 for (var channel = 0; (channel < 3); channel++) { previous[((pixel * 4) + channel)] = (poisonedHistory ?? ((Half)(narrowChromaHistory ? ((channel == 1) ? 0.74951171875f : 0.75f) : 0.5f))); }
-                previous[((pixel * 4) + 3)] = ((Half)8f);
+                previous[((pixel * 4) + 3)] = (Half)(cycle.HasValue ? 1f : 8f);
             }
             historyView = historyUpload.Upload(pixels: MemoryMarshal.AsBytes(span: previous.AsSpan()).ToArray(), format: GpuPixelFormat.R16G16B16A16Float, width: width, height: height);
         }
@@ -283,6 +373,7 @@ public sealed class SdfResolveDeviceLawTests {
                 [Binding(member: SdfWorldPackage.ResolvedTilesWritten)] = resolvedTiles,
             };
 
+            if (panInk is not null) { buffers[Binding(SdfWorldPackage.Reactivity)] = panInk; }
             if (historyInput is not null) {
                 buffers[Binding(member: SdfWorldPackage.HistorySurface)] = historyInput;
             }
@@ -335,11 +426,11 @@ public sealed class SdfResolveDeviceLawTests {
             recorder.BeginCommandBuffer(commandBufferHandle: command);
             if (historyInput is not null) {
                 recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: historyInput.BufferHandle,
-                    sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
+                    sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, destinationAccessMask: GpuAccess.CopyWrite, destinationStageMask: GpuStage.Transfer);
                 recorder.CopyBuffer(commandBufferHandle: command, destinationBufferHandle: historyInput.BufferHandle,
                     sizeBytes: historyInput.SizeBytes, sourceBufferHandle: historySeed!.BufferHandle);
                 recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: historyInput.BufferHandle,
-                    sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer, destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
+                    sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer, destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
             }
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: transport.BufferHandle,
                 sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
@@ -387,11 +478,38 @@ public sealed class SdfResolveDeviceLawTests {
             recorder.ClearStorageBuffer(commandBufferHandle: command, bufferHandle: visibility.BufferHandle, sizeBytes: visibility.SizeBytes);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: visibility.BufferHandle,
                 sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer, destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
-            recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
-            foreach (var (group, set) in sets) {
-                recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: group, pipelineLayoutHandle: pipeline.LayoutHandle);
+            for (var frame = 0u; ; frame++) {
+                if (pan is { } sample) {
+                    var jitter = SdfTemporalHistory.Sample(frame, sample.Period);
+                    Word(SdfWorldPackage.HistoryFrames, sample.Period + frame);
+                    Word(SdfWorldPackage.Jitter, BitConverter.SingleToUInt32Bits(jitter.X));
+                    Word(SdfWorldPackage.Jitter, BitConverter.SingleToUInt32Bits(jitter.Y), lane: 1);
+                    constants.Write<byte>(block);
+                }
+                recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
+                foreach (var (group, set) in sets) {
+                    recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: group, pipelineLayoutHandle: pipeline.LayoutHandle);
+                }
+                recorder.Dispatch(commandBufferHandle: command, groupCountX: ((width + 7) / 8), groupCountY: ((height + 7) / 8), groupCountZ: 1);
+                if (pan is not { } grid) { break; }
+                // Preserve every receiver word for readback, then feed the actual output to the
+                // next jitter phase. The picture is a constant grey across the whole pan.
+                var surface = historySurface!;
+                recorder.TransitionBuffer(command, surface.BufferHandle, GpuAccess.ShaderWrite, GpuAccess.TransferRead, GpuStage.ComputeShader, GpuStage.Transfer);
+                recorder.CopyBuffer(command, surface.BufferHandle, panReadback!.BufferHandle, surface.SizeBytes, destinationOffsetBytes: frame * surface.SizeBytes);
+                if (frame + 1u == grid.Period) {
+                    recorder.TransitionBuffer(command, panReadback.BufferHandle, GpuAccess.TransferWrite, GpuAccess.HostRead, GpuStage.Transfer, GpuStage.Host);
+                    break;
+                }
+                recorder.TransitionBuffer(command, historyInput!.BufferHandle, GpuAccess.ShaderRead, GpuAccess.CopyWrite, GpuStage.ComputeShader, GpuStage.Transfer);
+                recorder.CopyBuffer(command, surface.BufferHandle, historyInput.BufferHandle, surface.SizeBytes);
+                recorder.TransitionBuffer(command, historyInput.BufferHandle, GpuAccess.CopyWrite, GpuAccess.ShaderRead, GpuStage.Transfer, GpuStage.ComputeShader);
+                recorder.TransitionBuffer(command, surface.BufferHandle, GpuAccess.TransferRead, GpuAccess.ShaderWrite, GpuStage.Transfer, GpuStage.ComputeShader);
+                recorder.MemoryBarrier(command, GpuAccess.ShaderWrite, GpuAccess.ShaderRead | GpuAccess.ShaderWrite, GpuStage.ComputeShader, GpuStage.ComputeShader);
+                recorder.EndCommandBuffer(command);
+                services.QueueSubmitter.SubmitAndWait(commandBufferHandles: [command]);
+                recorder.BeginCommandBuffer(command);
             }
-            recorder.Dispatch(commandBufferHandle: command, groupCountX: ((width + 7) / 8), groupCountY: ((height + 7) / 8), groupCountZ: 1);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: transport.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader, destinationAccessMask: GpuAccess.TransferRead, destinationStageMask: GpuStage.Transfer);
             recorder.CopyBuffer(commandBufferHandle: command, destinationBufferHandle: transportReadback.BufferHandle,
@@ -403,6 +521,11 @@ public sealed class SdfResolveDeviceLawTests {
             var colors = readback.Read(format: GpuPixelFormat.R16G16B16A16Float, height: height, width: width,
                 sourceImageHandle: (temporal ? historyOutput!.ImageHandle : output.ImageHandle), sourceLayout: GpuImageLayout.General);
             var result = MemoryMarshal.Cast<byte, Half>(span: colors.Span).ToArray();
+            if (pan is { } verified) {
+                var surfaces = new byte[checked((int)panReadback!.SizeBytes)];
+                panReadback.Read(destination: surfaces);
+                CheckPan(verified, width, height, MemoryMarshal.Cast<byte, uint>(surfaces.AsSpan()));
+            }
 
             if (narrowChromaHistory) {
                 // At (8,8), the 3x3 holds gray .25 in the left column and .75 elsewhere: Co=Cg=0 while
@@ -425,7 +548,7 @@ public sealed class SdfResolveDeviceLawTests {
             transportReadback.Read(destination: transportBytes);
             // A spatial copy of the grid's own extent carries its sample's word; a temporal pixel the coverage of its
             // misses, which no air composites with.
-            var expectedLow = (((width == RenderWidth) && (height == RenderHeight) && !temporal)
+            var expectedLow = (((width == renderWidth) && (height == renderHeight) && !temporal)
                 ? SdfSurfaceTransport.SampleWord(distance: 0f).Low : 0u);
 
             for (var pixel = 0; (pixel < (width * height)); pixel++) {

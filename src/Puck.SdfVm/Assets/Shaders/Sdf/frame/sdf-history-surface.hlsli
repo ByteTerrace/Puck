@@ -9,7 +9,7 @@
 // - Word 0 (SdfHistoryIdentityWord): the receiver's visibility identity, zero for none.
 // - Word 1 (SdfHistoryReceiverWord): the receiver's tangent-plane distance along the output ray in fourteen bits
 //   (Shared/half-code.hlsli, a relative 2^-9, far inside SdfHistoryDepthTolerance), in bits 0 to 13; the gathered weight in
-//   sixty-thirds of SDF_HISTORY_WEIGHT_CAP in bits 14 to 19; the generation tag of the draw word 0 names in bits 20 to 28
+//   sixty-thirds of the live period in bits 14 to 19; the generation tag of the draw word 0 names in bits 20 to 28
 //   (0 for none, else the draw's generation % 511 + 1); the trail mark in bit 29, set while the pixel's colour still
 //   carries a surface that stood there before (sdf-resolve.comp.hlsl's trail), whose weight bits then hold the share of
 //   that surface left rather than a gathered weight; and the settle mark in bits 30 and 31, what the pixel's history
@@ -22,7 +22,8 @@
 //   history without a sample of its own.
 // - Word 2 (SdfHistoryPhasesWord): in a native phase window, a nibble a phase from the low bit, zero where
 //   the window holds no sample, else one plus the phase's coverage in SDF_HISTORY_COVERAGE_STEPS steps.
-//   A cycle longer than the window holds a running sum instead, with its count and next phase in this word.
+//   A cycle longer than the window holds a running sum instead. Bit 31 marks a completed mean.
+//   The lower bits track distinct phases for periods through 31, or a count and next phase for longer periods.
 //   Both layouts start empty on a zeroed surface or a change of sample grid.
 static const uint SdfHistoryIdentityWord = 0u;
 static const uint SdfHistoryReceiverWord = 1u;
@@ -58,6 +59,16 @@ uint sdfHistorySettleOf(uint receiver) {
 }
 // The live cycle comes from the pass block. Only the stationary storage depends on the compiled variant.
 float sdfHistoryWeightCap() { return max(SDF_HISTORY_WEIGHT_CAP, float(passGroup.temporal)); }
+// One shaded frame contributes one sample, independent of the spatial filter's tap weights.
+// Quantize the cumulative fraction at phase boundaries, then take the difference. The increments
+// sum to exactly 63 codes over any whole period, even when a single frame is less than one code.
+// Rounding a fixed 1 / period on every write would leave a 128-phase history at zero forever.
+float sdfHistorySampleWeight(uint phase) {
+    uint period = (uint)sdfHistoryWeightCap();
+    uint before = (phase * SdfHistoryWeightMask) / period;
+    uint after = ((phase + 1u) * SdfHistoryWeightMask) / period;
+    return float(after - before) * (sdfHistoryWeightCap() / float(SdfHistoryWeightMask));
+}
 // The gathered weight: the cap for a settled pixel, whose weight bits hold its detail.
 float sdfHistoryWeightOf(uint receiver) {
     return ((sdfHistorySettleOf(receiver) == SdfHistorySettled) ? sdfHistoryWeightCap()
