@@ -5,6 +5,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
     // residency attached to it (SdfMeshProbeScenes): the upload under way, the export published there, whose root word
     // base each traced dispatch pushes, and the store, taken at the first upload.
     private SdfMeshProbeScenes.Upload? m_sceneUpload;
+    internal bool UploadingScene => Volatile.Read(ref m_sceneUpload) is { Rooted: false, Withdrawn: false };
     private SdfMeshIrradianceScene.GpuExport? m_sceneExport;
     private SdfMeshProbeScenes? m_sceneStore;
     private long m_sceneUploads;
@@ -37,7 +38,12 @@ internal sealed partial class SdfMeshProbeGpuWork {
     // True while it is still under way, when no query is taken. Under the gate.
     private bool ServeSceneUpload() {
         if (m_sceneUpload is not { } upload) { return false; }
-        if (upload.Work.IsFaulted && !upload.Withdrawn) { upload.Work.GetAwaiter().GetResult(); }
+        if (upload.Work.IsFaulted && !upload.Withdrawn) {
+            m_sceneStore!.Withdraw(upload, m_sceneExport);
+            upload.Retire();
+            m_sceneUpload = null;
+            upload.Work.GetAwaiter().GetResult();
+        }
         if (!upload.Withdrawn && !upload.Cancelled && m_volume.KeepsGpuScene(upload.Scene) && !UploadStalled()) {
             if (!upload.Rooted) { return true; }
             // No query is in flight (a scene upload begins only then, and none is taken while it runs), so the prefix

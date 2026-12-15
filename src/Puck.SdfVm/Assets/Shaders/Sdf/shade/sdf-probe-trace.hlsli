@@ -52,6 +52,23 @@ bool sdfProbeBlocksLight(uint instance, uint primitive, float3 localDirection) {
 // scene shares one buffer: the top root's address, zero for an empty scene, then the first instance record's.
 uint sdfProbeRootWord(uint word) { return sdfProbeScene[pushedIndex.index + word]; }
 
+#if !defined(SDF_PROBE_RAY_QUERY) || defined(SDF_PROBE_PLACEMENT)
+// Depth-major stacks serve ray and nearest-surface walks. Ray queries still use the
+// exported hierarchy for sphere tests, including back-sheet classification.
+groupshared uint sdfProbeTopStack[SDF_PROBE_STACK_DEPTH * SDF_PROBE_GROUP_SIZE];
+groupshared uint sdfProbeGeometryStack[SDF_PROBE_STACK_DEPTH * SDF_PROBE_GROUP_SIZE];
+
+void sdfProbeTraversalFault() {
+    uint probes, stride;
+    sdfProbeOrigins.GetDimensions(probes, stride);
+#ifdef SDF_PROBE_PLACEMENT
+    probes /= 2;
+    if (sdfProbeOrigins[probes].w < 0) { InterlockedAdd(sdfProbeHitsRW[probes], 1u); return; }
+#endif
+    InterlockedAdd(sdfProbeHitsRW[probes * SDF_PROBE_RESULT_STRIDE], 1u);
+}
+#endif
+
 #ifdef SDF_PROBE_RAY_QUERY
 // The software walk's exclusive near bound: a hit closer than this along the ray is the surface the ray left.
 static const float SdfProbeNearest = 1.0e-4;
@@ -98,18 +115,6 @@ bool sdfProbeWalk(float3 origin, float3 direction, float maximum, uint lane, boo
     return true;
 }
 #else
-// Separate stacks for the top hierarchy and the geometry it enters. Depth-major addressing keeps a wave's
-// pushes adjacent, and avoids dynamically indexed thread-local arrays on Vulkan.
-groupshared uint sdfProbeTopStack[SDF_PROBE_STACK_DEPTH * SDF_PROBE_GROUP_SIZE];
-groupshared uint sdfProbeGeometryStack[SDF_PROBE_STACK_DEPTH * SDF_PROBE_GROUP_SIZE];
-
-// The service resets and reads the assertion word after this job's payload, independently of retained slot capacity.
-void sdfProbeTraversalFault() {
-    uint probes, stride;
-    sdfProbeOrigins.GetDimensions(probes, stride);
-    InterlockedAdd(sdfProbeHitsRW[probes * SDF_PROBE_RESULT_STRIDE], 1u);
-}
-
 bool sdfProbeSlab(uint node, float3 origin, float3 inverse, float maximum, out float entry) {
     precise float3 a = (sdfProbeVector(node) - origin) * inverse;
     precise float3 b = (sdfProbeVector(node + 3) - origin) * inverse;

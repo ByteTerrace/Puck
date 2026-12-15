@@ -134,6 +134,8 @@ public sealed partial class SdfResidencySelector {
         Pool = pool;
         Time = (time ?? TimeProvider.System);
         Work = new SdfGpuWorkBudget(time: Time);
+        LightingGeometry = new SdfLightingGeometry(account, pool);
+        TraceBottoms = new SdfMeshTraceBottoms(LightingGeometry);
     }
 
     /// <summary>Gets the half rungs every residency's bake coarsens its demand by. Safe to read from any thread.</summary>
@@ -156,7 +158,8 @@ public sealed partial class SdfResidencySelector {
     /// <summary>Gets the one budget of GPU time and upload bytes the presentation's background GPU work draws on.</summary>
     public SdfGpuWorkBudget Work { get; }
     /// <summary>Gets the device's bottom-level trace structures, which every residency's lighting claims by geometry.</summary>
-    internal SdfMeshTraceBottoms TraceBottoms { get; } = new();
+    internal SdfMeshTraceBottoms TraceBottoms { get; }
+    internal SdfLightingGeometry LightingGeometry { get; }
     /// <summary>Gets the device's measured probe job rates, which every residency's lighting prices its jobs by.</summary>
     internal SdfMeshProbeGpuWork.Rates ProbeRates { get; } = new();
 
@@ -194,6 +197,7 @@ public sealed partial class SdfResidencySelector {
     /// <returns>The reservation, holding nothing; disposing it releases it.</returns>
     public SdfLightingHold ReserveLighting() => new(
         account: m_account,
+        geometry: LightingGeometry,
         device: m_account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: LightingOwner, pool: Pool)
     );
     /// <summary>Registers a residency: its grant, which budgets its detail. The residency's meshes lie in the
@@ -272,6 +276,7 @@ public sealed partial class SdfResidencySelector {
             // The regions are reserved as elastic storage whole; the draw records in them are the residencies' floors.
             var floors = FloorsOf();
             DescribePressure(line);
+            _ = line.Append(LightingGeometry.Describe());
 
             for (var index = 0; (index < MemoryClasses.Count); index++) {
                 var bytes = ((admission.ClassHeld[index] + admission.ClassPromised[index]) + (((MemoryClass)index) switch {

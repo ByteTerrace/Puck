@@ -15,7 +15,17 @@ namespace Puck.SdfVm;
 /// service has drained. So a structure every claimant's tops and queries may read outlives them all. A ready bottom's
 /// structure never changes; a compaction replaces a built one, which no top names, through the compacting client's
 /// retirement.</remarks>
-internal sealed class SdfMeshTraceBottoms {
+internal sealed class SdfMeshTraceBottoms(SdfLightingGeometry storage) {
+    internal void Created(IGpuAccelerationStructure structure) => storage.Structures(checked((long)structure.SizeBytes));
+
+    internal void Destroy(IGpuAccelerationStructure? structure) {
+        if (structure is null) { return; }
+        var bytes = checked((long)structure.SizeBytes);
+        structure.Dispose();
+        storage.Structures(-bytes);
+    }
+
+    internal void Drain() => storage.Cover();
     private readonly Dictionary<SdfMeshIrradianceScene.Geometry, Bottom> m_bottoms = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Gets the lock every bottom's state is read and changed under.</summary>

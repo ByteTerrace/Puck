@@ -272,7 +272,7 @@ public sealed partial class SdfMeshIrradianceScene {
             if (published is not null) { Free(start: published.Prefix); }
             Unclaim(claimant: claimant, kept: null);
         }
-        private void Unclaim(object claimant, GpuExport? kept) {
+        internal void Unclaim(object claimant, GpuExport? kept) {
             List<Geometry>? freed = null;
             foreach (var (geometry, placement) in Geometries) {
                 if (((kept is not null) && kept.Geometries.ContainsKey(geometry)) || !placement.Claims.Remove(claimant) || (placement.Claims.Count != 0)) { continue; }

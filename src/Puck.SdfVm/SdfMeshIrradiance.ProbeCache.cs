@@ -164,6 +164,20 @@ public sealed partial class SdfMeshIrradiance {
             while (Step(budget: int.MaxValue) > 0) { }
         }
 
+        // Upkeep is the sole publisher of new heads. A draining head waits for the move. Published slots are dense by entry, sparse by hash slot.
+        public bool CollectSparse(ref int cursor, List<CacheMove> moves) {
+            if (m_table is not { } table) { return true; }
+            if (table.Older is not null) { cursor = 0; return false; }
+            var end = Math.Min(table.Capacity, cursor + StepSlots);
+            while (cursor < end && moves.Count < CompactRows) {
+                var slot = cursor++;
+                if (table.Used[slot] != Live || !table.Values.TrySnapshot(table.Entries[slot], out var probe)) { continue; }
+                if (probe.Hits is { Sparse: true } hits) { moves.Add(new(table.Keys[slot], probe, hits)); }
+                if (probe.Shading is { Sparse: true } light) { moves.Add(new(table.Keys[slot], probe, light)); }
+            }
+            return cursor >= table.Capacity;
+        }
+
         // Asks that the probes outside a box of cells, from low inclusive to high exclusive, be forgotten once the cache
         // holds more probes than the box has cells; the upkeep begins it (Upkeep). The volume gate is held.
         public void AskRetain((int X, int Y, int Z) low, (int X, int Y, int Z) high) {

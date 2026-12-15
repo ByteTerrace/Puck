@@ -10,14 +10,15 @@ public sealed partial class SdfMeshIrradiance {
     // The local term, the sky light and visibility must agree to float precision; the varying term also includes the
     // convergence residual (ConvergedShare). This diagnostic does no work during presentation.
     private string DescribeRelightReference(ProbeData probe, Vector3 origin, SdfMeshIrradianceScene scene, Layout layout, Lighting lighting,
-        (int X, int Y, int Z)[] lows, ReadOnlySpan<uint> hits, ReadOnlySpan<FeedbackRead> readback) {
+        (int X, int Y, int Z)[] lows, ReadOnlySpan<uint> hits, ReadOnlySpan<FeedbackRead> readback, DiagnosticRays rays) {
         Span<Vector3> radiance = stackalloc Vector3[6];
         Span<Vector3> local = stackalloc Vector3[6];
         Span<Vector3> sky = stackalloc Vector3[6];
         Span<uint> visibility = stackalloc uint[SdfMeshIrradianceProbe.LightWords];
         using var hold = m_blocks.Enter();
         Relight(origin, hits, layout, lighting, lows, scene, lighting.Feedback && layout.Bounce,
-            radiance, local, sky, false, visibility, in hold, readback: readback, receiverReach: 0f, countOverflow: false);
+            radiance, local, sky, false, visibility, in hold, readback: readback, receiverReach: 0f, countOverflow: false, rays: rays);
+        if (!rays.Ready) { return string.Empty; }
         var localError = 0f;
         var relightError = 0f;
         var skyError = 0f;

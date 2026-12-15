@@ -563,7 +563,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public string DescribeCache() {
         var (table, blocks, capacity, count) = CacheFigures();
 
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-cache-probes={count} probe-cache-capacity={capacity} probe-cache-table={table}B probe-cache-blocks={blocks}B probe-cache-bytes={(table + blocks)}B trace-scene-cpu-array-bytes={(m_scene?.HierarchyBytes ?? 0)} trace-scene-descriptor-bytes={(m_scene?.DescriptorBytes ?? 0)} {GpuTrace?.DescribeMemory()}");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-cache-probes={count} probe-cache-capacity={capacity} probe-cache-table={table}B probe-cache-blocks={blocks}B probe-cache-live={Interlocked.Read(ref m_cachePayload)}B probe-cache-packed={Interlocked.Read(ref m_packedRows)} probe-cache-bytes={(table + blocks)}B trace-scene-cpu-array-bytes={(m_scene?.HierarchyBytes ?? 0)} trace-scene-descriptor-bytes={(m_scene?.DescriptorBytes ?? 0)} {GpuTrace?.DescribeMemory()}");
     }
 
     // The probe caches' table bytes over every level; the blocks their entries name are read apart (m_blockOwner), since
@@ -590,6 +590,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // The bytes of the hit and light blocks the volume holds, kept as they are charged and returned (ProbeStorage).
     private long m_blockBytes;
+    private long m_cachePayload;
+    private long m_cacheCapacity;
+    private long m_cacheHoles;
 
     // The trace run's candidates, kept across batches: one run stands at a time (SdfMeshIrradiance.Trace.cs).
     private readonly List<Candidate> m_candidates = [];
@@ -1088,7 +1091,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// (<see cref="SdfWorldTables.Lighting"/>) from the layout the frame asks for and the trace words its static draws
     /// need, so the reservation stands before the bake fills the mesh region.</summary>
     /// <param name="frame">The frame, its baked draws dressed in.</param>
-    /// <param name="demand">The residency's immutable display demand.</param>
     /// <param name="tables">The residency's tables.</param>
     /// <param name="tier">The indirect tier the views asked for: High measures the fine volume, Medium and Off the coarse
     /// one (Off applies none of its light, <see cref="SdfIndirectTier.Off"/>).</param>
@@ -1097,10 +1099,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <returns>The parameters the views pass reads, disabled while the tables bind no table.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> or <paramref name="tables"/> is
     /// <see langword="null"/>.</exception>
-    public SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfDisplayDemand demand, SdfWorldTables tables, SdfIndirectTier tier, bool bakePending) {
+    public SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfWorldTables tables, SdfIndirectTier tier, bool bakePending) {
         ArgumentNullException.ThrowIfNull(argument: frame);
-        ArgumentNullException.ThrowIfNull(argument: demand);
         ArgumentNullException.ThrowIfNull(argument: tables);
+        var demand = tables.Grant.Demand;
 
         // The writer is one delegate to a method of this instance, so a steady frame allocates nothing here.
         m_writeTables = tables;
@@ -1109,6 +1111,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (tables.Jobs is { } jobs) { Jobs = jobs; }
         // A table the probe service retired since the last preparation stops being bound before anything stages.
         tables.SettleMeshIrradiance();
+        if (demand.Observers.IsEmpty) {
+            using (EnterStaging()) {
+                LandJobs();
+                m_sceneRefusedAt = null;
+                return tables.BindsMeshIrradiance ? m_published : default;
+            }
+        }
 
         // The media the tables hold are the ones whose light the camera sample reads (SdfVolumeLight). The reservation
         // counts every medium the table could hold of the frame's, so one whose lane takes it in or out moves no layout.
@@ -1154,7 +1163,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public void Dispose() => gate.Exit();
     }
 
-    /// <summary>Advances the volume for a frame as <see cref="Stage(SdfFrame, SdfDisplayDemand, SdfWorldTables, SdfIndirectTier, bool)"/>
+    /// <summary>Advances the volume for a frame as <see cref="Stage(SdfFrame, SdfWorldTables, SdfIndirectTier, bool)"/>
     /// does, writing the volume table through a delegate rather than a residency's tables. With no tables to hold the
     /// frame's bounded media, its camera sample reads the light about none of them.</summary>
     /// <param name="frame">The frame, its baked draws dressed in.</param>
@@ -3741,7 +3750,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             probe = prepared!.Value;
 
-            if (!probe.Invalid) {
+            if (!probe.Invalid && !lights.Device) {
                 // The farthest in-window receiver is a spacing diagonal plus relocation and the normal bias.
                 SdfMeshProbeDepth.Surfaces(hits: hits!.Hits(index: index), origin: (centre + probe.Offset), reach: SurfaceReachOf(spacing: spacing), scene: scene,
                     sheets: layout.Levels[candidate.Level].Sheets, surfaces: hits.Depth(index: index));
@@ -3867,7 +3876,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // empty it receives each texel's reflectance its bounce leaves open (Shade's Open, zero for a miss or a back face).
     private void Relight(Vector3 origin, ReadOnlySpan<uint> hits, Layout layout, Lighting lighting, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene,
         bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true,
-        uint? draw = null, int blend = 0, Span<Vector3> correction = default, Span<Vector3> skyCorrection = default, ProbeData? previous = null) {
+        uint? draw = null, int blend = 0, Span<Vector3> correction = default, Span<Vector3> skyCorrection = default, ProbeData? previous = null, DiagnosticRays? rays = null) {
         var directions = SdfMeshProbeDepth.RayDirections;
         var weights = SdfMeshProbeDepth.RayWeights;
         // Each texel's fixed light, its varying light for a hit and its sky for a miss, which a draw's quarter subtracts.
@@ -3893,7 +3902,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var direction = directions[texel];
 
             var (varying, fixedLight, texelOpen) = Shade(feedback: feedback, layout: layout, lighting: lighting, local: !reuseLocal, lows: lows, material: material, normal: normal,
-                point: (origin + (direction * distance)), scene: scene, hold: in hold, readback: readback.IsEmpty ? null : readback[texel]);
+                point: (origin + (direction * distance)), scene: scene, hold: in hold, readback: readback.IsEmpty ? null : readback[texel], rays: rays);
 
             (fixedLights[texel], fixedHits[texel]) = (varying, true);
             if (!open.IsEmpty) { open[texel] = texelOpen; }
@@ -3909,7 +3918,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         for (var axis = 0; (axis < 6); axis++) {
             if (!reuseLocal) { local[axis] /= AxisTotals[axis]; }
         }
-        if (!reuseLocal) { AddEmitters(lighting: lighting, local: local, origin: origin, scene: scene); }
+        if (!reuseLocal) { AddEmitters(lighting: lighting, local: local, origin: origin, scene: scene, rays: rays); }
         for (var axis = 0; (axis < 6); axis++) {
             radiance[axis] = ((radiance[axis] / AxisTotals[axis]) + local[axis]);
             sky[axis] /= AxisTotals[axis];
@@ -3936,14 +3945,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             if (ordinal < dirTotal) {
                 var dir = lighting.Lights[ordinal];
-                var visible = (!dir.CastsShadow || scene.Unblocked(direction: dir.Direction, maximum: layout.Reach, origin: origin));
+                var visible = !dir.CastsShadow || Visible(scene, rays, origin, dir.Direction, layout.Reach, false);
 
                 lights[slot] = SdfMeshIrradianceProbe.PackLight(lightIndex: lighting.LightIndices[ordinal], visible: visible);
             } else {
                 var point = lighting.Points[ordinal - dirTotal];
                 var toward = (point.Position - origin);
                 var length = toward.Length();
-                var visible = (!(length > SdfMeshIrradianceProbe.LightBias) || scene.ReachesLight(direction: (toward / length), maximum: (length - SdfMeshIrradianceProbe.LightBias), origin: origin));
+                var visible = !(length > SdfMeshIrradianceProbe.LightBias) || Visible(scene, rays, origin, toward / length, length - SdfMeshIrradianceProbe.LightBias, true);
 
                 lights[slot] = SdfMeshIrradianceProbe.PackLight(lightIndex: point.Index, visible: visible);
             }
@@ -4107,7 +4116,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // bounded near it, as a screen's face lights (sdfLightResponse), eased to zero at its range (SdfPhotometry.Window);
     // the cosine is each axis's with the direction toward the patch. The bounce of that light reaches the probe through
     // the probes about its hits, as every bounce does. KEEP IN SYNC with sdfProbeEmitters in shade/sdf-probe-lighting.hlsli.
-    private static void AddEmitters(Vector3 origin, Lighting lighting, SdfMeshIrradianceScene scene, Span<Vector3> local) {
+    private static void AddEmitters(Vector3 origin, Lighting lighting, SdfMeshIrradianceScene scene, Span<Vector3> local, DiagnosticRays? rays) {
         foreach (var emitter in lighting.Emitters) {
             var toward = (emitter.Patch.Centroid - origin);
             var distanceSquared = toward.LengthSquared();
@@ -4121,7 +4130,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var direction = (toward / distance);
             var shown = emitter.Patch.ProjectedArea(direction: -direction);
 
-            if (!(shown > 0f) || !scene.ReachesLight(direction: direction, maximum: (distance - SdfMeshIrradianceProbe.LightBias), origin: origin)) { continue; }
+            if (!(shown > 0f) || !Visible(scene, rays, origin, direction, distance - SdfMeshIrradianceProbe.LightBias, true)) { continue; }
 
             var light = (emitter.Radiance * ((shown * SdfPhotometry.Window(distance: distance, range: emitter.Range)) / ((MathF.PI * distanceSquared) + shown)));
 
@@ -4133,7 +4142,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // of the probes about it. Local, when asked for: the traced point and spot lights' bounce under their windowed
     // falloff, cone and a traced shadow. Open: with feedback, the reflectance (times the bounce gain) a
     // hit no probe answers leaves without its bounce, zero where the volume answers (sdfProbeShade's `unanswered`).
-    private (Vector3 Varying, Vector3 Local, Vector3 Open) Shade(Lighting lighting, Vector3 point, Vector3 normal, int material, bool feedback, bool local, Layout layout, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene, in ReaderEpochs<Reclaimable>.Hold hold, FeedbackRead? readback = null) {
+    private (Vector3 Varying, Vector3 Local, Vector3 Open) Shade(Lighting lighting, Vector3 point, Vector3 normal, int material, bool feedback, bool local, Layout layout, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene, in ReaderEpochs<Reclaimable>.Hold hold, FeedbackRead? readback = null, DiagnosticRays? rays = null) {
         var surface = lighting.MaterialAt(index: material);
         var reflected = ((surface.Albedo * (1f - surface.Metal)) * (surface.Bleed ?? Vector3.One));
         var varying = Vector3.Zero;
@@ -4147,7 +4156,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var lambert = MathF.Max(x: 0f, y: ((Vector3.Dot(vector1: normal, vector2: light.Direction) + surface.Wrap) / (1f + surface.Wrap)));
 
                 if (lambert <= 0f) { continue; }
-                if (light.CastsShadow && !scene.Unblocked(direction: light.Direction, maximum: layout.Reach, origin: lifted)) { continue; }
+                if (light.CastsShadow && !Visible(scene, rays, lifted, light.Direction, layout.Reach, false)) { continue; }
                 direct += (light.Color * ((light.Weight * lambert) * light.Bounce));
             }
             varying += ((reflected * direct) * lighting.Gains.Lights);
@@ -4169,7 +4178,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     var cone = Math.Clamp(value: (Vector3.Dot(vector1: -direction, vector2: light.SpotAxis) + light.SpotOffset), min: 0f, max: 1f);
 
                     if (cone <= 0f) { continue; }
-                    if ((distance > SdfMeshIrradianceProbe.LightBias) && !scene.ReachesLight(direction: direction, maximum: (distance - SdfMeshIrradianceProbe.LightBias), origin: lifted)) { continue; }
+                    if (distance > SdfMeshIrradianceProbe.LightBias && !Visible(scene, rays, lifted, direction, distance - SdfMeshIrradianceProbe.LightBias, true)) { continue; }
                     points += (light.Color * ((((light.Weight * SdfPhotometry.Falloff(distance: distance, range: light.Range)) * (cone * cone)) * lambert) * light.Bounce));
                 }
                 fixedLight += ((reflected * points) * lighting.Gains.Lights);
@@ -4431,12 +4440,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var description = report.Describe();
 
         if (report.Present && !report.Invalid && (m_scene is { } scene)) {
-            var toward = ((point + (normal * SdfMeshIrradianceProbe.NormalBias)) - report.Position);
-            var distance = toward.Length();
-            var clear = ((distance <= 1e-3f) || scene.Unblocked(report.Position, (toward / distance), (distance - 1e-3f)));
-
-            description = description.Insert(startIndex: (description.Length - 1), value: $" reference-clear={(clear ? 1 : 0)}");
-            if ((GpuTrace is not null) && !m_owed && m_queryReferences.TryGetValue((report.Level, report.Cell), out var reference)) {
+            if (GpuTrace is null) {
+                var toward = point + normal * SdfMeshIrradianceProbe.NormalBias - report.Position;
+                var distance = toward.Length();
+                var clear = distance <= 1e-3f || scene.Unblocked(report.Position, toward / distance, distance - 1e-3f);
+                description = description.Insert(description.Length - 1, $" reference-clear={(clear ? 1 : 0)}");
+            } else if (!m_owed && m_queryReferences.TryGetValue((report.Level, report.Cell), out var reference)) {
                 description = description.Insert(startIndex: (description.Length - 1), value: reference);
             }
         }
@@ -4825,7 +4834,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         private int m_references = 1;
 
-        protected ProbeStorage(int length, IAllocator? allocator) {
+        protected ProbeStorage(int length, int rows, IAllocator? allocator) {
+            Rows = rows;
             m_floats = OwnedBuffer<float>.OfLength(allocator: allocator, clear: true, length: length);
             Index = Register(block: this);
         }
@@ -4864,6 +4874,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         // The bytes the block holds: its object, its words and any hit words it owns.
         public abstract long Bytes { get; }
+        public int Rows { get; }
+        private int m_claims;
+        public bool Sparse => m_claims > 0 && m_claims * 10L < Rows * 9L;
+        public abstract int RowBytes { get; }
+        public void CopyTo(int row, ProbeStorage target, int destination) {
+            var words = m_floats.Length / Rows;
+            Floats(row * words, words).CopyTo(target.Floats(destination * words, words));
+        }
 
         // Counts the block's bytes in the volume's running figure (CacheFigures) until it returns its words, so no
         // figure walks the caches' entries.
@@ -4879,8 +4897,21 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // Names the block from one more entry; false once it has been retired, when nothing may name it again.
         public bool TryAddReference() {
             if (m_references <= 0) { return false; }
+            if (m_volume is { } volume) {
+                if (m_claims++ == 0) { volume.m_cacheCapacity += Bytes; }
+                volume.m_cachePayload += RowBytes;
+            }
             m_references++;
             return true;
+        }
+
+        private void ReleaseClaim(ReaderEpochs<Reclaimable> epochs) {
+            if (m_volume is { } volume) {
+                volume.m_cachePayload -= RowBytes;
+                if (--m_claims == 0) { volume.m_cacheCapacity -= Bytes; }
+                else if (Sparse) { volume.m_cacheHoles++; }
+            }
+            Release(epochs);
         }
         // Drops one entry's (or the batch's) reference, retiring the block at the last.
         public void Release(ReaderEpochs<Reclaimable> epochs) {
@@ -4901,14 +4932,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // The bytes of the block's floats' storage.
         protected long FloatBytes => (((long)m_floats.Capacity) * sizeof(float));
         public static void Release(in ProbeData probe, ReaderEpochs<Reclaimable> epochs) {
-            probe.Hits?.Release(epochs: epochs);
-            probe.Shading?.Release(epochs: epochs);
+            probe.Hits?.ReleaseClaim(epochs: epochs);
+            probe.Shading?.ReleaseClaim(epochs: epochs);
         }
         // Names every block of a probe from one more entry, or none when one of them was retired.
         public static bool TryAddReferences(in ProbeData probe, ReaderEpochs<Reclaimable> epochs) {
             if ((probe.Hits is { } hits) && !hits.TryAddReference()) { return false; }
             if ((probe.Shading is { } shading) && !shading.TryAddReference()) {
-                probe.Hits?.Release(epochs: epochs);
+                probe.Hits?.ReleaseClaim(epochs: epochs);
                 return false;
             }
             return true;
@@ -4919,10 +4950,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // surface map and curvature, then the hit buffer, held as the floats' bits so a batch is one allocation.
     // `hits`, when given, is a buffer of at least count * HitWords words the block borrows until ReleaseHits; its words
     // are read only after the batch wrote them. Otherwise the block owns its hit words, from the volume's allocator.
-    private sealed class ProbeBlock(int count, IAllocator? allocator, OwnedBuffer<uint>? hits = null, bool payloadHits = true) : ProbeStorage(length: (count * FloatsPerProbe), allocator: allocator) {
+    private sealed class ProbeBlock(int count, IAllocator? allocator, OwnedBuffer<uint>? hits = null, bool payloadHits = true) : ProbeStorage(length: (count * FloatsPerProbe), rows: count, allocator: allocator) {
         public const int FloatsPerProbe = (6 + SdfMeshIrradianceProbe.DepthWords);
 
         private readonly bool m_borrowed = (hits is not null);
+        public bool HasHits => m_hits is not null;
+        public override int RowBytes => sizeof(uint) * (FloatsPerProbe + (HasHits ? SdfMeshProbeDepth.HitWords : 0));
         private OwnedBuffer<uint>? m_hits = (hits ?? (payloadHits ? HitBuffer(allocator: allocator, count: count) : null));
 
         public override long Bytes => (FloatBytes + ((m_hits is { } hits) ? (((long)hits.Capacity) * sizeof(uint)) : 0L));
@@ -4947,7 +4980,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The light words of one relight batch's probes, each probe's at its index: the radiance cube (18 floats), the part of
     // it the point and spot lights and emission send (18 floats), its traced-light visibility words, then its sky-light
     // cube (18 floats).
-    private sealed class LightBlock(int count, LightInputs inputs, IAllocator? allocator, bool device = false) : ProbeStorage(length: (count * (device ? SdfMeshIrradianceProbe.LightWords : FloatsPerProbe)), allocator: allocator) {
+    private sealed class LightBlock(int count, LightInputs inputs, IAllocator? allocator, bool device = false) : ProbeStorage(length: (count * (device ? SdfMeshIrradianceProbe.LightWords : FloatsPerProbe)), rows: count, allocator: allocator) {
+        public override int RowBytes => sizeof(uint) * (Device ? SdfMeshIrradianceProbe.LightWords : FloatsPerProbe);
         public LightInputs Inputs { get; } = inputs;
         public bool Device { get; } = device;
         public const int FloatsPerProbe = (90 + SdfMeshIrradianceProbe.LightWords);

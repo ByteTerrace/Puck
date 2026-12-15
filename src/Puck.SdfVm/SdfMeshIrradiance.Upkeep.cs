@@ -65,7 +65,7 @@ public sealed partial class SdfMeshIrradiance {
         foreach (var level in m_levels) {
             if (level.Cache.Owes) { return true; }
         }
-        return false;
+        return m_packingCache || (m_cacheHoles != m_packedHoles && m_cacheCapacity - m_cachePayload > m_cachePayload / 6);
     }
     // Refills until no refill is owed or, `bounded`, until the first round's end past the unit's bound; answers whether a
     // refill is still owed. A refill that faults leaves its refill owed, so Settling holds a converging frame, which
@@ -99,6 +99,7 @@ public sealed partial class SdfMeshIrradiance {
                     }
                 }
                 foreach (var level in m_levels) { level.Cache.Upkeep(gate: m_gate); }
+                CompactCache();
                 if (unit.Spent) { return true; }
             }
         } catch {

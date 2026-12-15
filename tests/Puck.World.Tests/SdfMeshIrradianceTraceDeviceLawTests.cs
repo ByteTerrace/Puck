@@ -132,7 +132,10 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         var hierarchy = scene.ExportGpu(placements);
         if (!skipNode) { CompareLightBits(gpu, extension, scene, hierarchy, meshes, origins); }
         if (skipNode) { hierarchy[0] = hierarchy[hierarchy[0] + 6] >> SdfMeshProbeTrace.NodeCountBits; }
-        var (result, identities) = Run(gpu, extension, hierarchy, meshes, origins);
+        var (result, identities, placement) = Run(gpu, extension, hierarchy, meshes, origins);
+        var maximumPlacement = 0f;
+        var pushes = 0;
+        var depth = new uint[SdfMeshIrradianceProbe.DepthWords];
         var expected = new uint[SdfMeshProbeDepth.HitWords];
         var hits = 0;
         var backFaces = 0;
@@ -144,6 +147,30 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
             var origin = origins[probe];
             SdfMeshProbeDepth.TraceHits(scene, new Vector3(origin.X, origin.Y, origin.Z), origin.W, expected, out var backs);
             backFaces += backs;
+            var row = placement.AsSpan(probe * SdfMeshProbeTrace.PlacementWords, SdfMeshProbeTrace.PlacementWords);
+            var centre = new Vector3(origin.X, origin.Y, origin.Z);
+            if (backs > SdfMeshIrradianceProbe.InsideShare * SdfMeshProbeDepth.HitCount ||
+                SdfMeshProbeDepth.NearestHit(expected) < SdfMeshIrradianceProbe.Clearance) {
+                var nearest = scene.TryNearestSurface(centre, 2f, out var surface, out var normal, out _);
+                Assert.Equal(nearest, row[^1] != 0);
+                if (nearest) {
+                    var offset = surface + normal * (1.25f * SdfMeshIrradianceProbe.Clearance) - centre;
+                    var trial = new Vector3(BitConverter.UInt32BitsToSingle(row[^4]), BitConverter.UInt32BitsToSingle(row[^3]), BitConverter.UInt32BitsToSingle(row[^2]));
+                    var displacement = Vector3.Distance(offset, trial);
+                    Assert.True(displacement <= 0.01f, $"Probe {probe} at {centre} expected {offset} and got {trial}.");
+                    maximumPlacement = Math.Max(maximumPlacement, displacement);
+                    pushes++;
+                }
+            } else {
+                Assert.Equal(0u, row[^1]);
+                // Classify the same device hits on the CPU, isolating the sheet test from ray ties.
+                SdfMeshProbeDepth.Surfaces(scene, centre, row[..SdfMeshProbeDepth.HitWords], origin.W, depth, sheets: true);
+                var measured = row[SdfMeshProbeDepth.HitWords..^4];
+                for (var i = 0; i < SdfMeshProbeDepth.HitCount; i++) { Assert.Equal(depth[i], measured[i]); }
+                for (var i = SdfMeshProbeDepth.HitCount; i < depth.Length; i++) {
+                    Assert.Equal(depth[i] & 0x10001u, measured[i] & 0x10001u);
+                }
+            }
             for (var texel = 0; texel < SdfMeshProbeDepth.HitCount; texel++) {
                 var word = 2 * texel;
                 var at = probe * SdfMeshProbeDepth.HitWords + word;
@@ -194,7 +221,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         }
         if (draws.Length > 0) { Assert.True(hits > 0 && backFaces > 0); }
         Assert.True(ties <= origins.Length * SdfMeshProbeDepth.HitCount / 1000, $"Near ties must be below 0.1% of rays: {ties}");
-        output.WriteLine($"{extension}: {origins.Length * SdfMeshProbeDepth.HitCount} rays, {hits} hits, {backFaces} backs, {ties} ties, max error {maximumError:R} m, max bound {maximumBound:R} m.");
+        output.WriteLine($"{extension}: {origins.Length * SdfMeshProbeDepth.HitCount} rays, {hits} hits, {backFaces} backs, {ties} ties, max error {maximumError:R} m, max bound {maximumBound:R} m, {pushes} clearance trials, maximum placement error {maximumPlacement:R} m.");
     }
 
     // Exercise the production any-hit door through the relight kernel's selected traced-light list.
@@ -326,7 +353,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         }
     }
 
-    private static (uint[] Hits, uint[] Identities) Run(GpuDeviceServices gpu, string extension, uint[] scene, uint[] meshes, Vector4[] origins, int extraCapacityWords = 0, bool expectFault = false) {
+    private static (uint[] Hits, uint[] Identities, uint[] Placement) Run(GpuDeviceServices gpu, string extension, uint[] scene, uint[] meshes, Vector4[] origins, int extraCapacityWords = 0, bool expectFault = false) {
         var layout = SdfWorldInterfaces.ProbeTraceLayout;
         var description = new GpuComputePipelineDescription(Bindings: [], Name: "sdf-probe-trace", PushConstantBinding: null,
             Layout: layout.PipelineLayout(GpuShaderStage.Compute));
@@ -335,20 +362,22 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         using var pipeline = gpu.PipelineFactory.Create(computeShaderModule: module, description: description, name: default);
         using var sceneBuffer = gpu.BufferFactory.CreateHostVisible(name: default, sizeBytes: (ulong)scene.Length * 4, usage: GpuBufferUsage.Storage);
         using var meshBuffer = gpu.BufferFactory.CreateHostVisible(name: default, sizeBytes: (ulong)meshes.Length * 4, usage: GpuBufferUsage.Storage);
-        using var originBuffer = gpu.BufferFactory.CreateHostVisible(name: default, sizeBytes: (ulong)origins.Length * 16, usage: GpuBufferUsage.Storage);
+        using var originBuffer = gpu.BufferFactory.CreateHostVisible(name: default, sizeBytes: (ulong)origins.Length * 32, usage: GpuBufferUsage.Storage);
         using var directionBuffer = gpu.BufferFactory.CreateHostVisible(name: default, sizeBytes: (ulong)SdfMeshProbeDepth.HitCount * 16, usage: GpuBufferUsage.Storage);
-        var bytes = (ulong)(origins.Length * SdfMeshProbeDepth.HitWords * 4);
+        var bytes = (ulong)(origins.Length * SdfMeshProbeTrace.PlacementWords * 4);
+        var hitBytes = (ulong)(origins.Length * SdfMeshProbeDepth.HitWords * 4);
         using var output = gpu.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: bytes + 4 + (ulong)extraCapacityWords * 4, usage: GpuBufferUsage.Storage);
         using var zero = gpu.BufferFactory.CreateHostVisible(name: default, sizeBytes: 4, usage: GpuBufferUsage.Storage);
         zero.Write<uint>([0]);
-        using var identities = gpu.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: bytes, usage: GpuBufferUsage.Storage);
-        using var readback = gpu.BufferFactory.CreateReadback(name: default, sizeBytes: 2 * bytes + 4);
+        using var identities = gpu.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: hitBytes, usage: GpuBufferUsage.Storage);
+        using var readback = gpu.BufferFactory.CreateReadback(name: default, sizeBytes: bytes + hitBytes + 4);
         using var commands = gpu.CommandPoolFactory.Create(name: default);
         var pool = gpu.Bindings.CreatePool(name: default, sizes: GpuDescriptorPoolSizes.ForGroups(description.Layout!.Groups));
         try {
             sceneBuffer.Write<uint>(scene);
             meshBuffer.Write<uint>(meshes);
             originBuffer.Write<Vector4>(origins);
+            originBuffer.Write<Vector4>(origins.Select(o => new Vector4(o.W, 1, expectFault ? 0 : 2, 0)).ToArray(), (ulong)origins.Length * 16);
             var directions = SdfMeshProbeDepth.RayDirections.ToArray().Select(v => new Vector4(v, 0)).ToArray();
             directionBuffer.Write<Vector4>(directions);
             var set = gpu.Bindings.AllocateSet(descriptorSetLayoutHandle: pipeline.GroupLayoutHandles[(int)ShaderInterfaceGroup.Pass], name: default, poolHandle: pool);
@@ -374,7 +403,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: pipeline.LayoutHandle);
             recorder.PushConstants(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, data: stackalloc byte[sizeof(uint)], offset: 0, pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-            recorder.Dispatch(commandBufferHandle: command, groupCountX: (uint)((origins.Length * SdfMeshProbeDepth.HitCount + SdfMeshProbeTrace.GroupSize - 1) / SdfMeshProbeTrace.GroupSize), groupCountY: 1, groupCountZ: 1);
+            recorder.Dispatch(commandBufferHandle: command, groupCountX: (uint)origins.Length, groupCountY: 1, groupCountZ: 1);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: output.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.TransferRead, destinationStageMask: GpuStage.Transfer);
@@ -382,18 +411,22 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: identities.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.TransferRead, destinationStageMask: GpuStage.Transfer);
-            recorder.CopyBuffer(commandBufferHandle: command, sourceBufferHandle: identities.BufferHandle, destinationBufferHandle: readback.BufferHandle, sizeBytes: bytes, destinationOffsetBytes: bytes + 4);
+            recorder.CopyBuffer(commandBufferHandle: command, sourceBufferHandle: identities.BufferHandle, destinationBufferHandle: readback.BufferHandle, sizeBytes: hitBytes, destinationOffsetBytes: bytes + 4);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: readback.BufferHandle,
                 sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
                 destinationAccessMask: GpuAccess.HostRead, destinationStageMask: GpuStage.Host);
             recorder.EndCommandBuffer(command);
             gpu.QueueSubmitter.SubmitAndWait([command]);
-            var words = origins.Length * SdfMeshProbeDepth.HitWords;
-            var result = new uint[words * 2 + 1];
+            var words = origins.Length * SdfMeshProbeTrace.PlacementWords;
+            var hits = new uint[origins.Length * SdfMeshProbeDepth.HitWords];
+            var result = new uint[words + hits.Length + 1];
             readback.Read(MemoryMarshal.AsBytes(result.AsSpan()));
             if (expectFault) { Assert.InRange(result[words], 1u, (uint)(origins.Length * SdfMeshProbeDepth.HitCount)); }
             else { Assert.Equal(0u, result[words]); }
-            return (result[..words], result[(words + 1)..]);
+            for (var i = 0; i < origins.Length; i++) {
+                result.AsSpan(i * SdfMeshProbeTrace.PlacementWords, SdfMeshProbeDepth.HitWords).CopyTo(hits.AsSpan(i * SdfMeshProbeDepth.HitWords));
+            }
+            return (hits, result[(words + 1)..], result[..words]);
 
             void Bind(string name, IGpuBuffer buffer) {
                 var resource = SdfKernelInterfaces.ResourceOf(layout, name);

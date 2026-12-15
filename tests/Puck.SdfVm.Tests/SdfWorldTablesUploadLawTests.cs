@@ -259,7 +259,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
 
         gpu.ResetTallies();
         node.ProduceFrame(context: in context);
-        Assert.Equal(expected: 0L, actual: gpu.HostBytes());
+        Assert.True(gpu.HostBytes() == 0, gpu.DescribeHostWrites());
 
         node.OnDeviceLost();
         gpu.ResetTallies();

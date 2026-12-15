@@ -323,7 +323,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Names what keeps the meshes from being resident (<see cref="SdfWorldTables.MeshResidencyPending"/>),
     /// or <see langword="null"/> once resident. Read on the frame thread; never waits.</summary>
     public string? MeshResidencyPending => OwesUpload ? "its program or bindings await upload" :
-        m_tables is { } tables ? tables.MeshResidencyPending() : "its tables are not built";
+        m_tables is { } tables ? tables.MeshResidencyPending() ??
+            (tables.Grant.Demand.Observers.IsEmpty ? null : MeshIrradiance.ResidencyPending) : "its tables are not built";
 
     // The schedule can lose its last reader before a requested product lands.
     // A reservation with no capture, or one we let go, has no admitted geometry.
@@ -1182,7 +1183,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (HoldingCut) { m_heldFloorFrames++; }
         else if (rendered && !missing && !tables.DrawsAwaitMeshes && MeshPathBake.Program is not null) { m_coveredView = true; }
         m_cutPending = false;
-        EnsureProbeWork(tables: tables);
+        if (!tables.Grant.Demand.Observers.IsEmpty) { EnsureProbeWork(tables: tables); }
         using (HostFrameWork.Measure(HostFrameWorkPart.Lighting)) {
             // Only a frame whose lighting converges waits for the bake's gate to read its static meshes exactly; any other
             // reads a held gate as meshes still owed, which paces a scene refresh rather than the frame.
@@ -1190,7 +1191,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 ? StaticGeometryPending
                 : (MeshPathBake.KernelIdentityPending || MeshPathBake.IrradiancePendingUnlessHeld);
 
-            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, demand: tables.Grant.Demand,
+            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!,
                 tables: tables, tier: IndirectTier, bakePending: bakePending);
         }
         // Latch readiness for this whole frame. A worker finishing after preparation cannot make an image whose

@@ -16,7 +16,7 @@ namespace Puck.SdfVm;
 /// owner, so an allocation moves bytes from promised to held and leaves their sum standing. The guarantee stops at the
 /// estimate: the trace words are sized from each traced mesh's triangles before its hierarchy is built
 /// (<see cref="SdfMeshIrradianceScene.EstimateGpuWords"/>), so the budget moves by what the built scene holds past or
-/// short of it, and the device's ray-query structures are not the lighting owner's.
+/// short of it. The device charges each shared geometry once and keeps acceleration structures charged through retirement.
 /// </para>
 /// The volume's layouts are a ladder, finest first (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>): a pool
 /// with no room for the layout the views ask for steps the lighting down to a coarser one rather than reading over its
@@ -29,9 +29,12 @@ public sealed class SdfLightingHold : IDisposable {
     private readonly MemoryAccount.DeviceReservation m_device;
     private bool m_disposed;
 
-    internal SdfLightingHold(MemoryAccount account, MemoryAccount.DeviceReservation device) {
+    private SdfMeshIrradiance.TraceEstimate Trace { get; }
+    internal long TraceBytesFor(SdfFrame frame) => checked(Trace.Update(frame.DrawRows) * sizeof(uint));
+    internal SdfLightingHold(MemoryAccount account, MemoryAccount.DeviceReservation device, SdfLightingGeometry geometry) {
         m_account = account;
         m_device = device;
+        Trace = new SdfMeshIrradiance.TraceEstimate(geometry);
     }
 
     /// <summary>Gets the bytes reserved for the irradiance table.</summary>
@@ -94,6 +97,7 @@ public sealed class SdfLightingHold : IDisposable {
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
+        Trace.Clear();
         m_device.Dispose();
     }
 }

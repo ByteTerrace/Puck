@@ -45,6 +45,7 @@ public sealed partial class SdfMeshIrradiance {
             var candidate = candidates[first + i];
             if (!candidate.Trace) { continue; }
             scratch.Spacings[i] = layout.SpacingOf(candidate.Level);
+            scratch.Sheets[i] = layout.Levels[candidate.Level].Sheets;
             scratch.Centres[i] = new Vector3(candidate.Cell.X + 0.5f, candidate.Cell.Y + 0.5f, candidate.Cell.Z + 0.5f) * scratch.Spacings[i];
             scratch.Indices.Add(i);
         }
@@ -80,11 +81,15 @@ public sealed partial class SdfMeshIrradiance {
                     var origins = scratch.Origins(count: traced);
                     var slots = scratch.Slots(count: traced);
 
-                    for (var j = 0; j < traced; j++) { origins[j] = new Vector4(centres[indices[j]], layout.Reach); }
+                    var placement = scratch.Placement(traced);
+                    for (var j = 0; j < traced; j++) {
+                        origins[j] = new Vector4(centres[indices[j]], layout.Reach);
+                        placement[j] = scratch.Parameters(indices[j], trial: false);
+                    }
                     for (var j = 0; j < traced; j++) {
                         slots[j] = fresh[indices[j]] = AllocateGpuHits(layout: layout, lows: lows);
                     }
-                    m_batchCall = trace.BeginTrace(scene, origins.AsMemory(start: 0, length: traced), slots.AsMemory(start: 0, length: traced), GpuHitCapacity, answer: GpuAnswer);
+                    m_batchCall = trace.BeginTrace(scene, origins.AsMemory(0, traced), placement.AsMemory(0, traced), slots.AsMemory(0, traced), GpuHitCapacity, answer: GpuAnswer);
                     scratch.Stage = PlaceStage.FirstWait;
                     return null;
                 }
@@ -113,7 +118,12 @@ public sealed partial class SdfMeshIrradiance {
 
                 for (var j = 0; j < indices.Count; j++) {
                     var i = indices[j];
-                    hits.Slice(j * SdfMeshProbeDepth.HitWords, SdfMeshProbeDepth.HitWords).CopyTo(block.Hits(i));
+                    var row = hits.Slice(j * SdfMeshProbeTrace.PlacementWords, SdfMeshProbeTrace.PlacementWords);
+                    row[..SdfMeshProbeDepth.HitWords].CopyTo(block.Hits(i));
+                    row[SdfMeshProbeDepth.HitWords..^4].CopyTo(block.Depth(i));
+                    scratch.Pending[i] = row[^1] != 0;
+                    scratch.Pushed[i] = new Vector3(BitConverter.UInt32BitsToSingle(row[^4]),
+                        BitConverter.UInt32BitsToSingle(row[^3]), BitConverter.UInt32BitsToSingle(row[^2]));
                     SummarizeHits(block.Hits(i), block.Sky(i), out inside[i]);
                 }
                 scratch.Stage = PlaceStage.Nearest;
@@ -157,7 +167,7 @@ public sealed partial class SdfMeshIrradiance {
 
             hits.CopyTo(savedHits.GetSpan().Slice(i * SdfMeshProbeDepth.HitWords));
             valid[i] = StandsClear(hits: hits, inside: inside[i]);
-            if (valid[i]) { return; }
+            if (valid[i] || scratch.Service is not null) { return; }
             pending[i] = scene.TryNearestSurface(centres[i], (0.5f * spacings[i]).Length() + clearance, out var surface, out var normal, out _);
             pushed[i] = surface + normal * (1.25f * clearance) - centres[i];
         });
@@ -212,6 +222,7 @@ public sealed partial class SdfMeshIrradiance {
 
         var round = trialProbes.Count;
         var origins = scratch.Origins(count: round);
+        var placement = scratch.Placement(round);
         var slots = scratch.Slots(count: round);
         var roundSlots = scratch.RoundSlots;
 
@@ -221,10 +232,11 @@ public sealed partial class SdfMeshIrradiance {
         _ = roundSlots.EnsureCapacity(capacity: round);
         for (var j = 0; j < round; j++) {
             origins[j] = new Vector4(centres[trialProbes[j]] + trialOffsets[j], layout.Reach);
+            placement[j] = scratch.Parameters(trialProbes[j], trial: true);
             roundSlots.Add(AllocateGpuHits(layout: layout, lows: lows));
             slots[j] = roundSlots[j];
         }
-        m_batchCall = trace.BeginTrace(scene, origins.AsMemory(start: 0, length: round), slots.AsMemory(start: 0, length: round), GpuHitCapacity, answer: GpuAnswer);
+        m_batchCall = trace.BeginTrace(scene, origins.AsMemory(0, round), placement.AsMemory(0, round), slots.AsMemory(0, round), GpuHitCapacity, answer: GpuAnswer);
         scratch.Stage = PlaceStage.RoundWait;
     }
     // Keeps, for each probe of an answered round, its first trial the trace leaves outside geometry, with its hits and its
@@ -234,11 +246,13 @@ public sealed partial class SdfMeshIrradiance {
 
         for (var j = 0; j < trialProbes.Count; j++) {
             var i = trialProbes[j];
-            var answer = hits.Slice(j * SdfMeshProbeDepth.HitWords, SdfMeshProbeDepth.HitWords);
+            var row = hits.Slice(j * SdfMeshProbeTrace.PlacementWords, SdfMeshProbeTrace.PlacementWords);
+            var answer = row[..SdfMeshProbeDepth.HitWords];
             if (!valid[i]) {
                 _ = SummarizeHits(answer, trialSky, out var trialInside);
                 if (StandsClear(hits: answer, inside: trialInside)) {
                     answer.CopyTo(block.Hits(i));
+                    row[SdfMeshProbeDepth.HitWords..^4].CopyTo(block.Depth(i));
                     SummarizeHits(block.Hits(i), block.Sky(i), out inside[i]);
                     offsets[i] = trialOffsets[j];
                     valid[i] = true;
@@ -324,6 +338,12 @@ public sealed partial class SdfMeshIrradiance {
         public float[] Inside = [];
         public int[] Next = [];
         public uint[] TrialSlots = [];
+        public bool[] Sheets = [];
+        private Vector4[] m_placement = [];
+        public Vector4[] Placement(int count) => ArrayCapacity.EnsureScratch(ref m_placement, count);
+        public Vector4 Parameters(int index, bool trial) => new(
+            SurfaceReachOf(Spacings[index]), Sheets[index] ? 1f : 0f,
+            trial ? 0f : (0.5f * Spacings[index]).Length() + SdfMeshIrradianceProbe.Clearance, 0f);
         public ProbeData[] Result = [];
         public readonly List<int> Indices = [];
         public readonly List<int> TrialProbes = [];
@@ -348,6 +368,7 @@ public sealed partial class SdfMeshIrradiance {
             Cleared(array: ref Inside, count: count);
             Cleared(array: ref Next, count: count);
             Cleared(array: ref TrialSlots, count: count);
+            Cleared(array: ref Sheets, count: count);
             Cleared(array: ref Result, count: count);
             Indices.Clear();
             TrialProbes.Clear();
