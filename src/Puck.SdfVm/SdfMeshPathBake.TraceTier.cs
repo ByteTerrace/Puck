@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
@@ -73,30 +71,7 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // The installed window includes its actual look-ahead and the spacing of a smaller or shared volume. Before
-    // publication, budget for the finest configured level. Neither display pixels nor detail bias select this rung.
-    private static int ProbeTier(SdfMeshIrradianceParameters windows, Vector3 center, Vector3 half, float reach,
-        Vector3 initialSpacing, int finest, int floor) {
-        var spacing = initialSpacing;
-        for (var level = 0; level < SdfMeshIrradianceProbe.Levels; level++) {
-            var window = windows.Window(level);
-            if (!window.Present) { continue; }
-            spacing = window.Spacing;
-            var low = new Vector3(window.Low.X, window.Low.Y, window.Low.Z) * spacing;
-            var high = low + new Vector3(window.Dims.X, window.Dims.Y, window.Dims.Z) * spacing;
-            var gap = Vector3.Max(Vector3.Max(low - center, center - high) - half, Vector3.Zero);
-            if (gap.LengthSquared() <= reach * reach) { break; }
-        }
-        var cell = MathF.Min(spacing.X, MathF.Min(spacing.Y, spacing.Z)) * 0.25f;
-        // A declined floor itself can never be its own alternative. A large floor may skip several rungs.
-        return Math.Max(finest, Math.Min(floor - 1, SdfMeshTier.Finest(cell)));
-    }
-
     private void FillTraceTiers(SdfFrame frame, int active) {
-        var grant = m_detail;
-        var windows = grant?.Selector.TraceWindows(grant) ?? default;
-        var level = SdfMeshIrradiance.FinestOf(frame.IndirectLevels);
-        var initial = level == 1 ? frame.IndirectWindow.Middle : SdfMeshIrradiance.LevelsOf(frame.IndirectTier)[level].Spacing;
         var left = Math.Min(m_traceRequests.Count, SdfMeshTier.EvictionPieces);
         while (left-- > 0 && active < SdfMeshTier.FirstsPerFrame) {
             var drawing = m_traceRequests.Dequeue();
@@ -104,7 +79,7 @@ public sealed partial class SdfMeshPathBake {
             if (!MayTrace(drawing) || !GroupList.Holds(drawing)) { continue; }
             if (drawing.Ahead || drawing.Replaces is not null) { QueueTrace(drawing); continue; }
             var (center, half) = WorldBox(drawing);
-            var tier = ProbeTier(windows, center, half, frame.FarDistance, initial, drawing.FinestTier, drawing.KeptFloorTier);
+            var tier = SdfResidencySelector.TraceTier(m_detail, frame, center, half, drawing.FinestTier, drawing.KeptFloorTier);
             drawing.TraceTried = true;
             active++;
             if (tier == drawing.Tier) {

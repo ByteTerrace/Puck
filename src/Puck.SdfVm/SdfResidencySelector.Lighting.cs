@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
@@ -59,8 +60,36 @@ public sealed partial class SdfResidencySelector {
         }
     }
 
-    // The bake sizes a trace product from the windows this residency can actually read, including an overlay.
-    internal SdfMeshIrradianceParameters TraceWindows(SdfResidencyGrant grant) {
+    // The selector requests a rung. Its geometry and bake
+    // identity are independent of the lighting code that chose it.
+    internal static int TraceTier(SdfResidencyGrant? grant, SdfFrame frame, Vector3 center, Vector3 half, int finest, int floor) {
+        var windows = grant?.Selector.TraceWindows(grant) ?? default;
+        var level = SdfMeshIrradiance.FinestOf(frame.IndirectLevels);
+        var initial = level == 1 ? frame.IndirectWindow.Middle : SdfMeshIrradiance.LevelsOf(frame.IndirectTier)[level].Spacing;
+        return ProbeTier(windows, center, half, frame.FarDistance, initial, finest, floor);
+    }
+
+    // The installed window includes its actual look-ahead and the spacing of a smaller or shared volume. Before
+    // publication, budget for the finest configured level. Neither display pixels nor detail bias select this rung.
+    private static int ProbeTier(SdfMeshIrradianceParameters windows, Vector3 center, Vector3 half, float reach,
+        Vector3 initialSpacing, int finest, int floor) {
+        var spacing = initialSpacing;
+        for (var level = 0; level < SdfMeshIrradianceProbe.Levels; level++) {
+            var window = windows.Window(level);
+            if (!window.Present) { continue; }
+            spacing = window.Spacing;
+            var low = new Vector3(window.Low.X, window.Low.Y, window.Low.Z) * spacing;
+            var high = low + new Vector3(window.Dims.X, window.Dims.Y, window.Dims.Z) * spacing;
+            var gap = Vector3.Max(Vector3.Max(low - center, center - high) - half, Vector3.Zero);
+            if (gap.LengthSquared() <= reach * reach) { break; }
+        }
+        var cell = MathF.Min(spacing.X, MathF.Min(spacing.Y, spacing.Z)) * 0.25f;
+        // A declined floor itself can never be its own alternative. A large floor may skip several rungs.
+        return Math.Max(finest, Math.Min(floor - 1, SdfMeshTier.Finest(cell)));
+    }
+
+    // Size a trace product from the windows this residency can actually read, including an overlay.
+    private SdfMeshIrradianceParameters TraceWindows(SdfResidencyGrant grant) {
         lock (m_gate) {
             return grant.Producer is null ? default :
                 (grant.Producer == grant ? grant.Publication.Parameters : grant.Reading.Parameters);

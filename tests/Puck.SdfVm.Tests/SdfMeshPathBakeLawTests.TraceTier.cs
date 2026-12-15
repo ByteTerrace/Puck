@@ -9,7 +9,7 @@ namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfMeshPathBakeLawTests {
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ProbeTier")]
-    private static extern int ProbeTier(SdfMeshPathBake? bake, SdfMeshIrradianceParameters windows,
+    private static extern int ProbeTier(SdfResidencySelector? selector, SdfMeshIrradianceParameters windows,
         Vector3 center, Vector3 half, float reach, Vector3 initialSpacing, int finest, int floor);
 
     [Fact]
