@@ -118,6 +118,22 @@ public sealed class SdfContourPacketLawTests {
     }
 
     [Fact]
+    public void DirectContoursReserveOnlyTheirPlacementAndConnectivity() {
+        var account = new Account();
+        using (var lattice = Plane(account))
+        using (var products = new RentedScope(allocator: null, owner: account)) {
+            var held = account.Bytes;
+            account.ResetPeak();
+            var estimate = lattice.ContourWorkspaceBytes;
+            var result = lattice.Contour(products: products, helpersIdle: static () => false);
+            Assert.Equal(1024, result.VertexCount);
+            Assert.True(estimate < lattice.CrossingEdgeCount * SdfSampledLattice.ContourBytesPerCrossing);
+            Assert.InRange(account.Peak - held, 1L, estimate);
+        }
+        Assert.Equal(0L, account.Bytes);
+    }
+
+    [Fact]
     public void AMergedPlaneRetainsItsOrderedCrossingsAcrossPacketSuspensions() {
         const int Side = 41;
         const float Surface = 0.365f;

@@ -1251,7 +1251,15 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     public long ContourWorkspaceBytes {
         get {
             var full = checked(CrossingEdgeCount * ContourBytesPerCrossing);
-            if (m_factors == SdfLatticeAxes.One || m_closingBlocks is not null) { return full; }
+            if (m_closingBlocks is not null) { return full; }
+            if (!m_mayMerge) {
+                // Direct placement needs no incident planes, merged vertex tables or second
+                // set of faces. Each crossing supports at most four patches and each patch
+                // consumes at least three incident crossings. Include placement, handoffs,
+                // the fixed cell index, both copies of connectivity and the edge index.
+                const long Direct = (4 * (112 + 64 + 36 + 32) + 2) / 3 + 2 * 25 + 3 * 8;
+                return Math.Min(full, checked(4096L + CrossingEdgeCount * Direct));
+            }
             // Every ordinary refined piece fits in one coarse cell. Share its planes,
             // removing the second full set of four incident copies per crossing. Allow
             // for all workers' largest pieces, even when a helper never joins the run.
@@ -4930,7 +4938,12 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         }
     }
 
+    // A mixed cell of unknown sign can still turn out to have no crossing. That
+    // overestimate leaves room for every possible owner in ExtractRefined.
+    private bool m_mayMerge;
+
     private IEnumerable<bool> SelectCrossings() {
+        m_mayMerge = false;
         var capacity = CrossingCapacity;
         using var keys = capacity == 0 ? null : OwnedBuffer<long>.OfLength(m_allocator, capacity, false, m_observer);
         using var signs = capacity == 0 ? null : OwnedBuffer<uint>.OfLength(m_allocator, capacity, false, m_observer);
@@ -4955,6 +4968,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 } else {
                     // A refined cell's fine cells (CrossFineRow), row by row through its marked sign blocks.
                     var blocks = m_signBlocks[listed++];
+                    if (!m_mayMerge && blocks.Mixed != 0 &&
+                        (!m_measured[blocks.Index] || StrideOf(blocks.Index) != SdfLatticeAxes.One)) { m_mayMerge = true; }
 
                     for (var row = 0; (row < FineRows(blocks: blocks)); row++) {
                         if (batch is not null && batch.Available < m_factors.X * m_factors.Y) {
