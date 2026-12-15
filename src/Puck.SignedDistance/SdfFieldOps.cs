@@ -113,13 +113,12 @@ public static partial class SdfFieldOps {
                 }
                 uint frameLength = SDF_RESET_FRAME_LENGTH(instructionHeader);
                 if (frameLength != 0u) {
-                    if (frameLength >= segmentMeta.w - index - 1u) { SDF_WALK_FAIL }
+                    if (frameLength >= cursorEnd - index - 1u) { SDF_WALK_FAIL }
                     uint key = SDF_RESET_FRAME_KEY(instructionHeader);
                     if (key == 0u || key > index + 1u) { SDF_WALK_FAIL }
 
-                    // The gradient walk runs a repeated frame's prefix again rather than carry the frame cache, a
-                    // second point and Jacobian live across the whole walk (field/sdf-map.hlsli).
-                    #ifndef SDF_FIELD_DUAL
+                    // The bake walks repeat the prefix to save the registers of a second point or Jacobian.
+                    #if !defined(SDF_FIELD_DUAL) && !defined(SDF_BAKE_VALUE)
                     if (key == frameKey && framePending == SDF_SEGMENT_NONE) {
                         localPosition = framePosition;
                         distanceScale = frameScale;
@@ -496,6 +495,18 @@ public static partial class SdfFieldOps {
                 // The walk's one shape site (field/sdf-map.hlsli) evaluates the shape at the chain's point, scales it
                 // by the chain's distance factor, adds the pending lane erosion and the shape's step scale, and
                 // composes it.
+                #ifdef SDF_BAKE_VALUE
+                // The value walk has one shape site. Consume the point before the next instruction.
+                SDF_VM_LOAD_DATA0;
+                SDF_VM_LOAD_DATA1;
+                float candidate = (evaluateShape(SDF_INSTRUCTION_SHAPE(instructionHeader), localPosition, data0, data1) * distanceScale) + laneErosion;
+                float gain = asfloat(SDF_SHAPE_STEP_SCALE(shapeBoundMeta));
+                composeCandidate = ((gain > 0.0) ? candidate * gain : candidate);
+                composeMaterial = sdfParityMaterial((int)SDF_INSTRUCTION_MATERIAL(instructionHeader), parityMaterialDelta);
+                composeBlend = SDF_INSTRUCTION_BLEND(instructionHeader);
+                composeSmooth = data1.x;
+                composePending = true;
+                #else
                 shapePending = true;
                 shapeAt = index;
                 shapeType = SDF_INSTRUCTION_SHAPE(instructionHeader);
@@ -513,6 +524,7 @@ public static partial class SdfFieldOps {
                     composeInstance = segmentInstance;
                     composeSlot = currentSlot;
                 }
+                #endif
                 break;
                 """,
             Operands: SdfShaderOperands.None
@@ -1266,7 +1278,12 @@ public static partial class SdfFieldOps {
             // The relief's mask rows stand directly before it in its segment (the program's door, SdfProgram.
             // ReliefRows.cs); malformed words that count past the segment's start or the row cap are refused here.
             uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
-            if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { SDF_WALK_FAIL }
+            #ifdef SDF_BAKE_VALUE
+            uint first = sdfProgramWord(segmentOffset + SDF_DIRECTORY_HEADER_VECTORS + SDF_BOUND_RECORD_VECTORS * previousSegment + 1u).z;
+            #else
+            uint first = segmentMeta.z;
+            #endif
+            if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - first))) { SDF_WALK_FAIL }
             #ifdef SDF_FIELD_DUAL
             // The masks' weight varies along the surface: its slope is four tetrahedral taps of the weight alone about the
             // point, turned through the walk's Jacobian (sdfMaskProductDual), as a hand-written primitive takes its own. A
@@ -1277,7 +1294,10 @@ public static partial class SdfFieldOps {
             #else
             float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
             #endif
-            """);
+            // Only the final formula needs these operands. Keep them out of the mask walk.
+            SDF_VM_LOAD_DATA0;
+            SDF_VM_LOAD_DATA1;
+            """) with { Operands = SdfShaderOperands.None };
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;

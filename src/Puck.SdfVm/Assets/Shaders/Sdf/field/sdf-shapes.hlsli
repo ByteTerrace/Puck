@@ -229,8 +229,13 @@ precise float sdfGlyphSampleFieldMedian(float2 uv) {
 // The lettering stroke rule. The mesh bake sets both values for each lattice from its group (SdfMeshBakeRequest.Glyphs):
 // the cell its group's tier floors the sampling at, and the thinnest stroke the glyphs are taken to have in units of a
 // glyph's distance scale (SdfProgram.GlyphStroke). Every other kernel leaves the cell zero, which thickens nothing.
+#ifdef SDF_BAKE_VALUE
+#define sdfGlyphCell asfloat(passGroup.meshBakeLattices[sdfSampleRow + 4u].x)
+#define sdfGlyphStroke asfloat(passGroup.meshBakeLattices[sdfSampleRow + 4u].y)
+#else
 static float sdfGlyphCell = 0.0;
 static float sdfGlyphStroke = 0.0;
+#endif
 
 precise float sdfGlyph(float3 p, float4 data0, float4 data1) {
     float2 halfSize = float2(data1.y, data1.z);

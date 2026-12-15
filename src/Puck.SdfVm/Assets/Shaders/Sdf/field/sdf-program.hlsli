@@ -25,10 +25,18 @@ uint4 sdfProgramWord(uint index) {
 // sdfBakePoseBase: the turn from world axes into the group's frame, then three rows a slot from sdfBakePoseFirst for
 // sdfBakePoseCount slots, rather than through this frame's transforms, so a mesh never depends on the frame its lattice
 // dispatched in. The bake kernel sets them per lattice.
+#ifdef SDF_BAKE_VALUE
+static uint sdfSampleRow = 0u;
+#define sdfBakePoseBase (passGroup.meshBakeLattices[sdfSampleRow + 3u].x)
+#define sdfBakePoseFirst (passGroup.meshBakeLattices[sdfSampleRow + 3u].y)
+#define sdfBakePoseCount (passGroup.meshBakeLattices[sdfSampleRow + 3u].z)
+#define sdfBakeLivePoses ((passGroup.meshBakeLattices[sdfSampleRow + 4u].z & 1u) != 0u)
+#else
 static uint sdfBakePoseBase = 0u;
 static uint sdfBakePoseFirst = 0u;
 static uint sdfBakePoseCount = 0u;
 static bool sdfBakeLivePoses = false;
+#endif
 #endif
 float4 sdfDynamicTransformRow(uint index) {
 #ifdef SDF_MESH_BAKE_POSES

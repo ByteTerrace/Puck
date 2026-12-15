@@ -1,7 +1,7 @@
 // The mesh bake's field sampler, one invocation per sample of the dispatch's batch of lattices (the pass block's
 // meshBakeLattices, each sample x fastest within its lattice, the lattices back to back), evaluating the instances its
-// lattice's instance mask selects (sdf-mesh-bake-mask.comp.hlsl) at the sample through the kernel's one interpreter call
-// site. Three kernels share it, each leaving the others' samples alone: sdf-mesh-bake.comp.hlsl answers every lattice
+// lattice selects by run (values) or by the run's bits (derivatives, sdf-mesh-bake-mask.comp.hlsl).
+// Three kernels share it, each leaving the others' samples alone: sdf-mesh-bake.comp.hlsl answers every lattice
 // that asks no gradient, sdf-mesh-bake-gradient.comp.hlsl (SDF_FIELD_DUAL) every sample of one that does, and
 // sdf-mesh-bake-surface.comp.hlsl (SDF_FIELD_DUAL and SDF_BAKE_SURFACE) a surface lattice's searched rows, below. The
 // dual kernels walk the field in forward mode (field/sdf-dual.hlsli), so a walk returns the value and its analytic
@@ -122,12 +122,16 @@ bool sdfBakeEnter(uint rowBase, out float4 orientation, out float3 translation) 
     uint4 cellRow = passGroup.meshBakeLattices[rowBase + 1u];
     uint4 glyphs = passGroup.meshBakeLattices[rowBase + 4u];
     uint4 poses = passGroup.meshBakeLattices[rowBase + 3u];
+#ifdef SDF_BAKE_VALUE
+    sdfSampleRow = rowBase;
+#else
     sdfGlyphCell = asfloat(glyphs.x);
     sdfGlyphStroke = asfloat(glyphs.y);
     sdfBakePoseBase = poses.x;
     sdfBakePoseFirst = poses.y;
     sdfBakePoseCount = poses.z;
     sdfBakeLivePoses = ((glyphs.z & 1u) != 0u);
+#endif
     // Only the world lattice samples segments outside every instance.
     sdfMapOmitWorldSegments = (cellRow.w != SDF_MESH_BAKE_WORLD_SELECTION);
 
@@ -195,7 +199,11 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
     float3 translation;
     if (sdfBakeEnter(rowBase, orientation, translation)) { position = rotatePointByQuaternion(position, orientation) + translation; }
 
+#ifdef SDF_BAKE_VALUE
+    uint maskBase = rowBase;
+#else
     uint maskBase = worldInstanceMaskBase(lattice);
+#endif
     uint outputMode = glyphs.w & 3u;
     uint outputBase = glyphs.w >> 2u;
     uint word = outputBase + local;
@@ -247,12 +255,31 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
     sdfWorkTexels = 1u;
 }
 
+#ifdef SDF_BAKE_VALUE
+// Two independent half groups per 64 samples keep the existing X range even for the largest
+// lattice. Reduce counters once per wave without shared storage or a workgroup barrier.
+[numthreads(32, 1, 1)]
+void CSMain(uint3 group : SV_GroupID, uint slot : SV_GroupIndex) {
+    uint sample = group.x * 64u + group.y * 32u + slot;
+    if (passGroup.meshBakeCount != 0u) { sdfBakeSample(sample, passGroup.meshBakeCount, slot); }
+    if (passGroup.workCounterRow != PuckWorkDisabledRow) {
+        uint4 counts = WaveActiveSum(uint4(sdfWorkSteps, sdfWorkTexels, sdfWorkShapes, sdfWorkGradients));
+        if (WaveIsFirstLane()) {
+            puckAddRowWork(PuckWorkStepsWord, counts.x);
+            puckAddRowWork(PuckWorkTexelsWord, counts.y);
+            puckAddRowWork(PuckWorkShapesWord, counts.z);
+            puckAddRowWork(PuckWorkGradientsWord, counts.w);
+        }
+    }
+}
+#else
 [numthreads(64, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID, uint slot : SV_GroupIndex) {
     if (passGroup.meshBakeCount != 0u) { sdfBakeSample(id.x, passGroup.meshBakeCount, slot); }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
     puckCountShapes(sdfWorkShapes, sdfWorkGradients);
 }
+#endif
 #else
 // Starts the search of the dispatch's sample, where it is a surface lattice's searched row: its edge and point are read
 // once, here, and kept in workgroup memory with its search, so the compiler holds no read-only load in registers through

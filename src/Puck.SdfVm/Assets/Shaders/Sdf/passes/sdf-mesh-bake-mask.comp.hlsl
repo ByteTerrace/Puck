@@ -1,6 +1,6 @@
 // The mesh bake's instance masks: one workgroup per lattice of the dispatch's batch (the pass block's meshBakeLattices),
-// writing lattice `lattice`'s mask words, which select the instances that lattice samples, so the bake pass's field walk
-// (sdf-mesh-bake.comp.hlsl) evaluates that group alone. The lattice selects exactly its group's instances
+// writing lattice `lattice`'s mask words for the gradient and surface walks. The value walk reads the runs
+// directly, so a value-only batch needs no mask dispatch. The lattice selects exactly its group's instances
 // (SdfMeshBakeSelection): ascending, disjoint runs read from the point table, one a row of exact float values (first
 // instance, count), from the row its record's selection word names (offset 28), as many as its mode word's run count
 // (SdfMeshBakeLattice tables both). The world lattice's selection word is SDF_MESH_BAKE_WORLD_SELECTION and its run count

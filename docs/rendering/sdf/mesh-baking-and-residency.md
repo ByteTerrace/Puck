@@ -28,7 +28,7 @@ flowchart TD
     ARENA --> VRAM
 ```
 
-Field sampling runs the instance-mask builder (`sdf-mesh-bake-mask`) and the value, gradient or edge-root kernel. A dispatch holds up to **192 lattices** and **2²¹ samples** inside the portable 16 KiB uniform buffer limit. The sampler walks only each group's selected instances.
+A field dispatch holds up to **192 lattices** and **2²¹ samples** inside the portable 16 KiB uniform buffer limit. The value kernel walks the group's ordered instance runs directly, or the world directory for a world lattice. Each 64-sample range splits across two 32-lane groups. The walk retains only distance and material for each parent field and reduces work counters within each wave. Batches with derivatives also build instance masks (`sdf-mesh-bake-mask`) for the gradient and edge-root walks.
 
 Geometry dispatches use the same point and result buffers. The crossing kernel reads two faces' signs and ownership flags, then writes the cell mask and edge starts. The lattice restores the original cell order and sorts its 64-bit edge keys. The contour kernel solves three to six tangent planes around the crossings' mean in the cell's local frame. A nearly parallel system keeps its small pivots by aligning one axis with the first plane normal. A clipped solution, a crease or a residual near the acceptance limit passes to the CPU solver. Small batches stay on the host.
 

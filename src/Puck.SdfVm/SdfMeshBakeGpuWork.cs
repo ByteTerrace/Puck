@@ -11,8 +11,8 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// The mesh bake's sampling as background GPU work (<see cref="SdfGpuWork"/>): each job is a batch the residency's bake
-/// takes (<see cref="SdfMeshPathBake.TryTake(Puck.SignedDistance.SdfProgram?, out SdfMeshBakeBatch?, long)"/>), dispatched as the mask kernel writing each lattice's instance mask and
-/// the bake kernel sampling every lattice through the field interpreter, its samples copied back and answered
+/// takes (<see cref="SdfMeshPathBake.TryTake(Puck.SignedDistance.SdfProgram?, out SdfMeshBakeBatch?, long)"/>), sampled by the field interpreter
+/// over instance runs (values) or their bit masks (derivatives), its samples copied back and answered
 /// (<see cref="SdfMeshPathBake.Complete(SdfMeshBakeBatch, ReadOnlySpan{byte})"/>). Each slot holds the batch's own inputs and outputs: its pass block, its
 /// point table (sample points, then saved poses), its sampled table, its instance masks and samples, and a World set
 /// binding the tables' current tables with that point table and sampled table in place of theirs.
@@ -309,7 +309,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             searches |= lattice.Searches;
         }
 
-        if (!masked) {
+        if (gradients && !masked) {
             recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderRead, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
@@ -343,11 +343,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         }
         if (gradients) { RecordCapture(batch: batch, groups: groups, masks: masks, program: program, recording: in recording); }
         recording.CopyToReadback(bytes: sampleBytes, source: samplesBuffer);
-        // Recorded whole: the slot's mask buffer holds this job's lattice's mask once it runs. A job handed back before
-        // here never ran, and the buffer keeps the mask it held.
-        slot.MaskOwner = window?.Owner;
-        slot.MaskProgram = program;
-        if (masked) { m_bake.NoteMaskReused(); }
+        // A value-only batch walks the runs directly. Never credit its slot with a mask it did not build.
+        slot.MaskOwner = (gradients ? window?.Owner : null);
+        slot.MaskProgram = (gradients ? program : null);
+        if (gradients && masked) { m_bake.NoteMaskReused(); }
     }
     /// <inheritdoc/>
     /// <remarks>Hands the readback over whole to a job of the bake's own on the engine's pool (<see cref="ReadJob"/>),
@@ -451,7 +450,6 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         Span<long> work = stackalloc long[Kernels];
         Span<double> seconds = stackalloc double[Kernels];
 
-        rows[(int)SdfMeshBakeReport.Kernel.Mask] = batch.Lattices.Length;
         foreach (var lattice in batch.Lattices) {
             var walk = (SdfMeshPathBake.SampleSetupWork + lattice.Instructions);
 
@@ -463,6 +461,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
             var searched = lattice.SearchedRows;
 
+            rows[(int)SdfMeshBakeReport.Kernel.Mask] = batch.Lattices.Length;
             rows[(int)SdfMeshBakeReport.Kernel.Gradient] += (lattice.Samples - searched);
             work[(int)SdfMeshBakeReport.Kernel.Gradient] += (long)(walk * prior.Gradient * (lattice.Samples - searched));
             rows[(int)SdfMeshBakeReport.Kernel.Surface] += searched;
@@ -792,7 +791,9 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     // (GpuRecorderSteps.DebugScope), so a queue that stalls inside the job names the kernel it stands at.
     private void Dispatch(in SdfGpuWorkRecording recording, SdfKernel kernel, nint pass, nint world, uint groups) {
         Bind(commandBuffer: recording.CommandBuffer, pass: pass, pipeline: m_tables.Pipeline(kernel: kernel), recorder: recording.Recorder, world: world);
-        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
+        // The value kernel splits each range of 64 samples between two independent 32-lane groups.
+        var rows = ((kernel == SdfKernel.MeshBake) ? 2u : 1u);
+        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groups, groupCountY: rows, groupCountZ: 1);
     }
     // Binds a kernel and its three groups: the client's frame set, the job's pass set and its World set.
     private void Bind(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint pass, nint world) {

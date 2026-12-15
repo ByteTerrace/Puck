@@ -21,10 +21,11 @@ public static partial class SdfFieldReliefRows {
         public override SdfShaderAction Shader => new(
             Code: $$"""
                 if (open) {
+                    float4 band = sdfFieldData(dataOffset, bandAt, 0u);
                     weight *= {{BandWeight}};
                     if (weight <= 0.0) { weight = 0.0; vanished = true; break; }
                 }
-                band = rowData0;
+                bandAt = row;
                 distance = SDF_FAR_DISTANCE;
                 open = true;
                 break;
@@ -39,8 +40,7 @@ public static partial class SdfFieldReliefRows {
     private sealed class Pose : Entry {
         public override SdfShaderAction Shader => new(
             Code: """
-                origin = rowData0.xyz;
-                turn = rowData1;
+                primitivePosition = rotatePointByInverseQuaternion(q - rowData0.xyz, rowData1);
                 break;
                 """,
             Operands: SdfShaderOperands.None
@@ -53,9 +53,8 @@ public static partial class SdfFieldReliefRows {
     private sealed class Primitive : Entry {
         public override SdfShaderAction Shader => new(
             Code: """
-                if (distance > band.x) {
-                    float3 u = rotatePointByInverseQuaternion((q - origin), turn);
-                    distance = min(distance, sdfReliefRegionDistance(SDF_INSTRUCTION_SHAPE(header), u, rowData0, rowData1));
+                if (distance > (open ? sdfFieldData(dataOffset, bandAt, 0u).x : 0.0)) {
+                    distance = min(distance, sdfReliefRegionDistance(SDF_INSTRUCTION_SHAPE(header), primitivePosition, rowData0, rowData1));
                 }
                 break;
                 """,

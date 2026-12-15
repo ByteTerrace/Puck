@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh-bake' (sha256/9a745b8a539ec275eb61faaf1b96fa6224a70053d1e355d27d5527f914de834b). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh-bake' (sha256/f220a8f6668a780f9e73e1c5b9fbdab2abee02468217bfdd9ef02e2b30eaa1de). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 #define PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 
@@ -158,8 +158,8 @@ struct SdfMeshBakePass {
     [[vk::offset(15376)]] uint workCounterRow;
     [[vk::offset(15380)]] uint workCounterRowDetail;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfMeshBakePass> passGroupIsa791D5127 : register(b0, space3);
-#define passGroup passGroupIsa791D5127
+[[vk::binding(0, 3)]] ConstantBuffer<SdfMeshBakePass> passGroupIsa45F5DC66 : register(b0, space3);
+#define passGroup passGroupIsa45F5DC66
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfInstanceMasks : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfInstanceMasksRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<uint> meshBakeSamplesRW : register(u3, space3);

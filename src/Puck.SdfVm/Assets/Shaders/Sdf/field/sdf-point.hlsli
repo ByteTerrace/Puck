@@ -64,11 +64,15 @@ struct SdfDynamicRoot {
 
 #ifdef SDF_DYNAMIC_TRANSFORMS
 float3 sdfWorldPointInSlot(float3 world, uint slot, inout SdfDynamicRoot root) {
+#ifdef SDF_BAKE_VALUE
+    return sdfPointInSlot(world, slot);
+#else
     if ((int)slot != root.slot) {
         root.slot = (int)slot;
         root.localPosition = sdfPointInSlot(world, slot);
     }
     return root.localPosition;
+#endif
 }
 #endif
 
