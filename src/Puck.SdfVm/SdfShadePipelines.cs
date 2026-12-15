@@ -40,7 +40,7 @@ internal sealed class SdfShadePipelines : IDisposable {
     // Every unit plans, compiles and creates through this path. Only the boot unit may use a
     // compatible subset from a previous boot while the remaining programs build separately.
     internal static async Task<SdfShadePipelines> BuildAsync(SdfShadeKernels request, ShaderCompiler compiler,
-        ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, bool boot, CancellationToken cancellationToken) {
+        ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, bool boot, int width, CancellationToken cancellationToken) {
         var started = Stopwatch.GetTimestamp();
         var plans = request.PlanUnit(compiler: compiler, target: target);
         var scope = boot ? SdfShadeSetHints.ScopeOf(interpreter: request.Interpreter, target: target, variant: request.Variant) : null;
@@ -48,10 +48,10 @@ internal sealed class SdfShadePipelines : IDisposable {
         if (scope is not null && !plans.All(predicate: plan => compiler.IsCached(plan: plan.Plan)) &&
             (Reuse(compiler: compiler, request: request, scope: scope, target: target) is var (held, reused))) {
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: bytecode program={request.Name} reused={held.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
-            return await CreateAsync(bytecodes: reused, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: held).OnJobs();
+            return await CreateAsync(bytecodes: reused, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: held, width: width).OnJobs();
         }
 
-        var bytecodes = await SdfShadeKernels.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, plans: plans).OnJobs();
+        var bytecodes = await SdfShadeKernels.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, plans: plans, width: width).OnJobs();
 
         EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
         if (scope is not null) {
@@ -61,7 +61,7 @@ internal sealed class SdfShadePipelines : IDisposable {
                 Ready: request.Ready,
                 Scope: scope));
         }
-        return await CreateAsync(bytecodes: bytecodes, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: request).OnJobs();
+        return await CreateAsync(bytecodes: bytecodes, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: request, width: width).OnJobs();
     }
     // The cached hinted unit sharing the most programs with a request, if one holds every kernel the request specializes and
     // lacks no more of its programs than an edit leaves (a quarter of them, at least two), with the request narrowed to the
@@ -95,28 +95,30 @@ internal sealed class SdfShadePipelines : IDisposable {
     }
     // Reflects and creates a unit's pipelines from its bytecode, one a kernel the request specializes.
     private static async Task<SdfShadePipelines> CreateAsync(SdfShadeKernels request, (SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[] bytecodes,
-        ShaderCompiler compiler, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
+        ShaderCompiler compiler, GpuPassPipelineCache cache, IGpuDeviceContext device, int width, CancellationToken cancellationToken) {
         var started = Stopwatch.GetTimestamp();
         var leases = new Dictionary<SdfKernel, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>>();
 
         try {
             using var reflector = new ShaderBytecodeReflector(toolchain: compiler.Toolchain);
 
-            foreach (var (kernel, bytecode) in bytecodes) {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (SdfKernelSet.InterfaceMismatch(kernel: kernel, reflected: reflector.Read(bytecode: bytecode.Span)) is { } mismatch) {
-                    throw new InvalidDataException(message: $"The specialized '{SdfKernelSet.StemOf(kernel: kernel)}' does not read this host's interface: {mismatch}");
-                }
-                var description = SdfWorldTables.PipelineLayouts.Specs[(int)kernel].Description;
+            foreach (var batch in bytecodes.Chunk(width)) {
+                foreach (var (kernel, bytecode) in batch) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (SdfKernelSet.InterfaceMismatch(kernel: kernel, reflected: reflector.Read(bytecode: bytecode.Span)) is { } mismatch) {
+                        throw new InvalidDataException(message: $"The specialized '{SdfKernelSet.StemOf(kernel: kernel)}' does not read this host's interface: {mismatch}");
+                    }
+                    var description = SdfWorldTables.PipelineLayouts.Specs[(int)kernel].Description;
 
-                leases.Add(key: kernel, value: cache.Acquire(device: device, key: GpuPassPipelineKey.OfCompute(
-                    bytecode: bytecode,
-                    // Named by the kernel's own identity, so a unit built for another variant shares every pipeline the
-                    // variant does not compile into (SdfShadeKernels.IdentityOf).
-                    description: description with { Name = $"{description.Name}.shade-{request.IdentityOf(kernel: kernel)[..12]}" }
-                )));
+                    leases.Add(key: kernel, value: cache.Acquire(device: device, key: GpuPassPipelineKey.OfCompute(
+                        bytecode: bytecode,
+                        // Named by the kernel's own identity, so a unit built for another variant shares every pipeline the
+                        // variant does not compile into (SdfShadeKernels.IdentityOf).
+                        description: description with { Name = $"{description.Name}.shade-{request.IdentityOf(kernel: kernel)[..12]}" }
+                    )));
+                }
+                await Task.WhenAll(tasks: batch.Select(selector: pair => leases[pair.Kernel].WaitAsync(cancellationToken: cancellationToken))).OnJobs();
             }
-            await Task.WhenAll(tasks: leases.Values.Select(selector: lease => lease.WaitAsync(cancellationToken: cancellationToken))).OnJobs();
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: pipelines program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
             cancellationToken.ThrowIfCancellationRequested();
             return new SdfShadePipelines(leases: leases, request: request);

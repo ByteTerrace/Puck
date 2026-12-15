@@ -272,14 +272,22 @@ public sealed class SdfShadeKernels {
     /// <exception cref="ArgumentNullException"><paramref name="compiler"/> or <paramref name="plans"/> is
     /// <see langword="null"/>.</exception>
     /// <exception cref="InvalidDataException">A kernel does not compile; the message names each error.</exception>
-    public static async Task<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[]> CompileAsync(ShaderCompiler compiler, IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> plans, CancellationToken cancellationToken = default) {
+    public static Task<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[]> CompileAsync(ShaderCompiler compiler, IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> plans, CancellationToken cancellationToken = default) =>
+        CompileAsync(compiler, plans, width: Specialized.Count, cancellationToken);
+
+    internal static async Task<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[]> CompileAsync(ShaderCompiler compiler, IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> plans, int width, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(compiler);
         ArgumentNullException.ThrowIfNull(plans);
 
         var results = new (SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[plans.Count];
         var order = Enumerable.Range(start: 0, count: plans.Count).OrderBy(keySelector: index => (plans[index].Plan.RecordedDuration ?? TimeSpan.MaxValue));
 
-        await Task.WhenAll(tasks: order.Select(selector: async index => {
+        foreach (var batch in order.Chunk(width)) {
+            await Task.WhenAll(tasks: batch.Select(Compile)).OnJobs();
+        }
+        return results;
+
+        async Task Compile(int index) {
             var (kernel, plan) = plans[index];
             var result = await compiler.CompileOutputAsync(cancellationToken: cancellationToken, plan: plan).OnJobs();
 
@@ -289,8 +297,6 @@ public sealed class SdfShadeKernels {
                 throw new InvalidDataException(message: $"The specialized '{SdfKernelSet.StemOf(kernel: kernel)}' does not compile: {((errors.Length != 0) ? string.Join(separator: "; ", values: errors) : "the compile produced no bytecode")}");
             }
             results[index] = (kernel, result.Bytecode!);
-        })).OnJobs();
-
-        return results;
+        }
     }
 }

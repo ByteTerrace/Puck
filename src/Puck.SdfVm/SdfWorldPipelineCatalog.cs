@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Jobs;
 using Puck.Hosting;
 using Puck.Hosting.Jobs;
 using Puck.Shaders;
@@ -19,16 +20,79 @@ namespace Puck.SdfVm;
 public sealed class SdfWorldPipelineCatalog(GpuRegionCopyPass regionCopy, SdfMeshRasterPass meshRaster, ShaderCompiler? compiler = null) {
     private readonly Dictionary<ShaderTarget, SdfKernelSet> m_deployed = [];
     private readonly Lock m_deployedGate = new();
-    // The specializations building at once: no more than the pool their compiles run on has workers, so a residency's
-    // edits never queue more compiles than the pool can run.
-    private readonly SemaphoreSlim m_specializations = new(SpecializationRoom(regionCopy: regionCopy), SpecializationRoom(regionCopy: regionCopy));
+    // A tool invocation or a driver translation holds a worker for the whole call. Count kernels, not units:
+    // a single boot unit can compile views, glass and particles together. Every residency shares this door.
+    private readonly Lock m_shadeGate = new();
+    private readonly HashSet<SdfWorldResidency> m_readers = [];
+    private readonly List<SdfShadeKernels> m_specializations = [];
+    private int m_turns;
+    private long m_released;
 
-    private static int SpecializationRoom(GpuRegionCopyPass? regionCopy) =>
-        ((regionCopy?.Pipelines.Jobs is { } jobs) ? jobs.WorkerThreads : JobWorkers.MachineWorkers);
+    internal void ObserveShading(SdfWorldResidency residency) {
+        lock (m_shadeGate) { _ = m_readers.Add(residency); }
+    }
+    internal void ForgetShading(SdfWorldResidency residency) {
+        lock (m_shadeGate) { _ = m_readers.Remove(residency); }
+    }
 
-    internal bool HasSpecializationRoom => m_specializations.CurrentCount != 0;
-    internal bool TryReserveSpecialization() => m_specializations.Wait(0);
-    internal void ReleaseSpecialization() => m_specializations.Release();
+    // While any reader owes its static bake, reserve three workers in four for the short geometry jobs
+    // that feed and answer the device. Always leave one turn for warmup, including on a serial host.
+    // The bake's published flag never waits on the worker holding the bake. Live edits may finish on the
+    // whole pool once that obligation clears. Already running tools always keep their turns.
+    private int RoomLocked() {
+        var workers = Jobs?.WorkerThreads ?? JobWorkers.MachineWorkers;
+        foreach (var reader in m_readers) {
+            if (!reader.IsParked && reader.MeshPathBake.StillPending) {
+                workers = Math.Max(1, workers / 4);
+                break;
+            }
+        }
+        return Math.Max(0, workers - m_turns);
+    }
+
+    // A queued request retries when a turn returns (including a duplicate's) or the available width changes.
+    internal (long Released, int Room) SpecializationRoom {
+        get { lock (m_shadeGate) { return (m_released, RoomLocked()); } }
+    }
+
+    internal bool TryStartSpecialization<T>(SdfShadeKernels request, BackgroundBuild<T> build,
+        Func<int, CancellationToken, Task<T>> start) where T : class {
+        int width;
+        lock (m_shadeGate) {
+            width = Math.Min(RoomLocked(), System.Numerics.BitOperations.PopCount(request.Ready));
+            if (width == 0) { return false; }
+            // Two synchronous compiles of one output would hold two workers around the compiler's per-key
+            // lock. The follower can take the cache entry later, or build it itself if the leader is withdrawn.
+            foreach (var held in m_specializations) {
+                var common = held.Ready & request.Ready;
+                if (common == 0) { continue; }
+                foreach (var kernel in SdfShadeKernels.Specialized) {
+                    if ((common & SdfShadeKernels.ReadyOf(kernel)) != 0 && held.IdentityOf(kernel) == request.IdentityOf(kernel)) {
+                        return false;
+                    }
+                }
+            }
+            m_specializations.Add(request);
+            m_turns += width;
+        }
+        try {
+            build.Start(token => start(width, token));
+        } catch {
+            Release();
+            throw;
+        }
+        // A superseded build can leave the queue before its delegate starts. Its completion still settles.
+        _ = build.Jobs.RunAfter(build.Completion!, JobClass.Bake, Release);
+        return true;
+
+        void Release() {
+            lock (m_shadeGate) {
+                _ = m_specializations.Remove(request);
+                m_turns -= width;
+                m_released++;
+            }
+        }
+    }
 
     /// <summary>Gets the composition's region copy, one pipeline a device in the pass pipelines, which a residency's table
     /// upload and mesh region record with.</summary>
