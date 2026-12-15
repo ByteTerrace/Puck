@@ -28,7 +28,7 @@ CPU laws cover fitted window crops and near-plane picks, retained views on quali
 
 ### 23. Step 7c: Sparse backing hardware qualification and L2 driver-overhead reservation
 
-The sparse backing work in progress on `codex/restart-pages` passes 64 CPU checks and both RTX 4070 full-pool tests with 2 MiB copied, 4 MiB returned after fences, exact pinned bytes, no new device allocations or empty blocks, and 13/13 groups with clean row checks and zero holes on each backend. Check the 86 B/MiB rounding allowance against driver overhead (below measurement resolution on the 4070), match the Vulkan exhibit capture to Direct3D 12 and repeat both warm player tests on the RTX 2060.
+Sparse buffers reserve [86 B per MiB of virtual extent](../rendering/sdf/mesh-baking-and-residency.md#sparse-memory-checks) through queue retirement. The RTX 4070 full-pool tests copied 2 MiB and returned 4 MiB after fences with exact pinned bytes, no new device allocations or empty blocks, and 13/13 groups with clean row checks and zero holes on each backend. Check the allowance against driver overhead on the RTX 2060, match the Vulkan exhibit capture to Direct3D 12 and repeat both warm player tests on the RTX 2060.
 
 - **Touches:** `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `VulkanLogicalDevice`, `DirectXHeapArena`, `VulkanMemoryArena`, `GpuMemoryPool`, `SdfMeshRegionStore`.
 - **After:** none.
