@@ -64,7 +64,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
     }
     // What the reload cost, as one line per row that reached its authority and one for the process's work since the line
     // began, so the answer alone says why an edit took the time it did.
-    private static string Cost(List<RowReload> reloads, long[] work) {
+    private static string Cost(List<RowReload> reloads, long[] work, long allocated) {
         var text = new System.Text.StringBuilder();
 
         foreach (var reload in reloads) {
@@ -78,7 +78,9 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
         for (var index = 0; (index < AnsweredWork.Length); index++) {
             text.Append(value: ' ').Append(value: AnsweredWork[index].Name).Append(value: "=+").Append(value: (WorldBootWork.Process.Read(kind: AnsweredWork[index]) - work[index]).ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
         }
-        return text.Append(value: ']').ToString();
+        // Process-wide, like the work counters above. This includes concurrent ticks and background publication.
+        return text.Append(value: " allocated-bytes=").Append(value: (GC.GetTotalAllocatedBytes(precise: true) - allocated)
+            .ToString(provider: System.Globalization.CultureInfo.InvariantCulture)).Append(value: ']').ToString();
     }
 
     /// <summary>The verb's forms: every running row, or the one a trailing <c>instance:</c> token names.</summary>
@@ -100,6 +102,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
     /// <param name="only">The one row to reload, or <see langword="null"/> for every running row.</param>
     /// <returns>A result settling once every row's authority answered, or its reading reached an answer of its own.</returns>
     public CommandResult Run(CommandContext context, WorldInstance? only = null) {
+        var allocated = GC.GetTotalAllocatedBytes(precise: true);
         var loop = iterations.Begin(name: Verb, named: false);
         var reloads = new List<RowReload>();
         var work = Array.ConvertAll(array: AnsweredWork, converter: static kind => WorldBootWork.Process.Read(kind: kind));
@@ -141,7 +144,9 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
                 } else if (reloads.TrueForAll(match: static row => row.Pending.Unsubmitted is { IsError: false })) {
                     iterations.End(number: loop, reason: "the source is unchanged");
                 } else {
-                    combined = (combined with { Output = (combined.Output + Cost(reloads: reloads, work: work)) });
+                    var cost = Cost(reloads: reloads, work: work, allocated: allocated);
+                    Console.Error.WriteLine(cost.AsSpan(1));
+                    combined = (combined with { Output = (combined.Output + cost) });
                 }
                 verdict.Settle(result: combined);
             });

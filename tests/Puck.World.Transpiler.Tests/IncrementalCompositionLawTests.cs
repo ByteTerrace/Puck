@@ -43,6 +43,62 @@ public sealed class IncrementalCompositionLawTests {
         return incremental;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASharedImportProofServesOnlyIndependentEdits(bool disk) {
+        using var files = new TemporaryDirectory();
+        var basis = files.WriteText("base.puck", WorldSources.Header + "simulation { rateHz: 60 }");
+        var root = files.WriteText("root.puck", WorldSources.Header + """
+            import "base" defaults
+            metadata {
+                title: "First"
+                description: "LONG"
+            }
+            """.Replace("LONG", new string('x', 5000), StringComparison.Ordinal));
+        var session = new WorldCompileSession(disk ? files.PathOf("compiled") : null);
+        if (disk) { session.ReleaseBetweenLoads(); }
+
+        WorldDefinition Load(WorldDefinition? previous, out string pin) {
+            Assert.True(WorldDefinitionLoader.TryLoadFileForEdit(root, out var value, out pin, out var reason,
+                documents: session, previous: previous), reason);
+            return value!;
+        }
+        var initial = Load(null, out _);
+        if (disk) { initial = Load(null, out _); }
+        Edit(root, "First", "Second title");
+        var work = new WorldBootWork();
+        WorldDefinition edited;
+        string pin;
+        using (WorldBootWork.Attribute(work)) { edited = Load(initial, out pin); }
+        Assert.Equal("Second title", edited.Metadata!.Title);
+        Assert.Equal(0, work.Read(WorldBootWork.Compositions));
+        Assert.Equal(1, work.Read(WorldBootWork.CompositionMembers));
+
+        void AgreeWithFresh(WorldDefinition value, string contentPin) {
+            WorldDefinitionFileSource.ForgetComposedDocuments();
+            Assert.True(WorldDefinitionLoader.TryLoadFileForEdit(root, out var fresh, out var freshPin, out var why,
+                documents: new WorldCompileSession()), why);
+            Assert.Equal(freshPin, contentPin);
+            Assert.Equal(WorldDefinitionSerialization.Serialize(fresh!), WorldDefinitionSerialization.Serialize(value));
+        }
+        AgreeWithFresh(edited, pin);
+        Edit(root, "Second title", "Third");
+        edited = Load(edited, out pin);
+        AgreeWithFresh(edited, pin);
+
+        Edit(root, "Third", "Fourth");
+        Edit(basis, "60", "90");
+        var changed = Load(edited, out pin);
+        AgreeWithFresh(changed, pin);
+        File.Delete(basis);
+        Assert.False(WorldDefinitionLoader.TryLoadFileForEdit(root, out _, out _, out var refused,
+            documents: session, previous: changed));
+        Assert.False(WorldDefinitionLoader.TryLoadFileForEdit(root, out _, out _, out var clean,
+            documents: new WorldCompileSession()));
+        Assert.Equal(clean, refused);
+    }
+
     [Fact]
     public void AnIndependentRootEditKeepsTheWalkAndAChangedNameRepeatsIt() {
         using var files = new TemporaryDirectory();

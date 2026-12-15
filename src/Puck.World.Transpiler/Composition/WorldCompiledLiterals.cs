@@ -131,7 +131,17 @@ internal readonly record struct WorldCompiledLiteral(int Input, int Source, int 
 
     public static bool TryEdit(WorldCompiledSource prior, out WorldCompiledSource? compiled) {
         compiled = null;
-        if (prior.Literals.Length == 0 || prior.Document is not { } document || prior.Worlds.Count != 0 || prior.Tests.Count != 0) { return false; }
+        if (prior.Document is not { } document) { return false; }
+        using var source = new MemoryStream(document, writable: false);
+        return TryEdit(prior, source, document.Length, out compiled);
+    }
+
+    // Read only the old values needed for the source proof. The rest of a persisted document
+    // goes directly into its final destination, even when the replacement lengths differ.
+    public static bool TryEdit(WorldCompiledSource prior, Stream source, int length, out WorldCompiledSource? compiled) {
+        compiled = null;
+        if (prior.Literals.Length == 0 || prior.Worlds.Count != 0 || prior.Tests.Count != 0) { return false; }
+        var start = source.Position;
         var inputs = prior.Inputs.ToArray();
         var next = prior.Literals.ToArray();
         var files = new Dictionary<int, byte[]>();
@@ -145,7 +155,7 @@ internal readonly record struct WorldCompiledLiteral(int Input, int Source, int 
                     !prior.Literals.Any(item => item.Input == index)) { return false; }
                 var bytes = CompileInputs.ReadAllBytes(current.Path);
                 if (ContentPin.Compute(bytes).Hex != current.ContentHash ||
-                    !Prove(prior, index, bytes, next, ref edited)) { return false; }
+                    !Prove(prior, source, start, length, index, bytes, next, ref edited)) { return false; }
                 inputs[index] = current;
                 files.Add(index, bytes);
             }
@@ -156,27 +166,26 @@ internal readonly record struct WorldCompiledLiteral(int Input, int Source, int 
 
         // The old output positions are in document order. Each new value shifts the following
         // positions by exactly its own change in length, independently of source-file order.
-        var size = document.LongLength;
+        var size = (long)length;
         for (var i = 0; i < next.Length; i++) { size += next[i].Length - prior.Literals[i].Length; }
         if (size <= 0 || size > Array.MaxLength) { return false; }
         var result = new byte[(int)size];
+        source.Position = start;
         var from = 0;
         var at = 0;
         for (var i = 0; i < next.Length; i++) {
             var old = prior.Literals[i];
-            if (old.Output < from || old.Length < 0 || old.Output > document.Length - old.Length) { return false; }
-            var part = document.AsSpan(from, old.Output - from);
-            part.CopyTo(result.AsSpan(at));
-            at += part.Length;
-            next[i] = next[i] with { Output = at };
-            var token = files.TryGetValue(old.Input, out var file)
-                ? file.AsSpan(next[i].Source, next[i].Length)
-                : document.AsSpan(old.Output, old.Length);
-            token.CopyTo(result.AsSpan(at));
-            at += token.Length;
+            if (old.Output < from || old.Length < 0 || old.Output > length - old.Length) { return false; }
+            next[i] = next[i] with { Output = at + old.Output - from };
+            if (!files.TryGetValue(old.Input, out var file)) { continue; }
+            source.ReadExactly(result.AsSpan(at, old.Output - from));
+            at += old.Output - from;
+            file.AsSpan(next[i].Source, next[i].Length).CopyTo(result.AsSpan(at));
+            at += next[i].Length;
             from = old.Output + old.Length;
+            source.Position = start + from;
         }
-        document.AsSpan(from).CopyTo(result.AsSpan(at));
+        source.ReadExactly(result.AsSpan(at));
         compiled = prior with { Inputs = inputs, Document = result, Literals = next };
         WorldBootWork.Count(WorldBootWork.CompiledLiterals, edited);
         return true;
@@ -185,13 +194,13 @@ internal readonly record struct WorldCompiledLiteral(int Input, int Source, int 
     // Restore only the indexed tokens to their previous spellings. The reconstructed input must
     // hash to the exact bytes of the old compile, including every comment, delimiter and import.
     // Changes outside these spans, a new expression or a damaged position therefore miss safely.
-    private static bool Prove(WorldCompiledSource prior, int input, byte[] file, WorldCompiledLiteral[] next, ref int edited) {
+    private static bool Prove(WorldCompiledSource prior, Stream source, long start, int length, int input, byte[] file, WorldCompiledLiteral[] next, ref int edited) {
         var restored = new ArrayBufferWriter<byte>(Math.Max(1, file.Length));
         var at = 0;
         foreach (var i in Enumerable.Range(0, next.Length).Where(i => next[i].Input == input).OrderBy(i => next[i].Source)) {
             var old = prior.Literals[i];
             if (old.Source < restored.WrittenCount || old.Output < 0 || old.Length <= 0 ||
-                old.Output > prior.Document!.Length - old.Length) { return false; }
+                old.Output > length - old.Length) { return false; }
             var gap = old.Source - restored.WrittenCount;
             if (gap >= file.Length - at) { return false; }
             restored.Write(file.AsSpan(at, gap));
@@ -200,10 +209,12 @@ internal readonly record struct WorldCompiledLiteral(int Input, int Source, int 
             var stop = file.AsSpan(at + 1).IndexOf((byte)'"');
             if (stop < 0) { return false; }
             var token = file.AsSpan(at, stop + 2);
-            var original = prior.Document.AsSpan(old.Output, old.Length);
+            var original = restored.GetSpan(old.Length)[..old.Length];
+            source.Position = start + old.Output;
+            source.ReadExactly(original);
             if (!Plain(token) || !Plain(original)) { return false; }
             if (!token.SequenceEqual(original)) { edited++; }
-            restored.Write(original);
+            restored.Advance(old.Length);
             next[i] = old with { Source = at, Length = token.Length };
             at += token.Length;
         }

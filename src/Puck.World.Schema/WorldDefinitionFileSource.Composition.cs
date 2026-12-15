@@ -202,6 +202,9 @@ public static partial class WorldDefinitionFileSource {
         composed = (tree ? result : null);
         composedJson = (tree ? null : image!.ComposedJson);
         chain = touched.Links;
+        if (!tree && image!.Inputs is not null && image.Chain.Count > 1) {
+            WorldEditSource.RememberComposition(image, rootBytes, catalog, catalogFingerprint, source);
+        }
 
         return true;
     }

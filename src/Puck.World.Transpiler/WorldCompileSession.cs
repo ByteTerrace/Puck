@@ -419,8 +419,9 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
 
         bool CompileUnheld(out WorldCompiledSource? result, out WorldCompilation? refused) {
             if (!includeTests &&
-                (Compiles.TryGetValue(key, out var prior) || TryReadPersisted(key, out prior, forEdit: true)) &&
-                WorldCompiledLiteral.TryEdit(prior!, out result)) {
+                (Compiles.TryGetValue(key, out var prior)
+                    ? WorldCompiledLiteral.TryEdit(prior!, out result)
+                    : TryReadPersisted(key, out result, forEdit: true))) {
                 refused = null;
                 return true;
             }
@@ -482,15 +483,19 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             var facts = ReadInputs(reader);
             return forEdit ? reader.ReadInt32() > 0 : CompileInputs.Stand(facts);
         }
-        compiled = ReadPersisted(key: key, stands: Eligible, read: static reader => {
+        compiled = ReadPersisted(key: key, stands: Eligible, read: reader => {
             var inputs = ReadInputs(reader: reader);
             var literals = new WorldCompiledLiteral[BinaryCacheEntry.ReadCount(reader)];
             for (var i = 0; i < literals.Length; i++) {
                 literals[i] = new(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
             }
-            var document = (reader.ReadBoolean()
-                ? reader.ReadBytes(count: reader.ReadInt32())
-                : null);
+            var length = reader.ReadBoolean() ? BinaryCacheEntry.ReadCount(reader) : -1;
+            var start = reader.BaseStream.Position;
+            byte[]? document = null;
+            if (length >= 0) {
+                if (forEdit) { reader.BaseStream.Position += length; }
+                else { document = reader.ReadBytes(length); }
+            }
             var emitsDocument = reader.ReadBoolean();
             var worlds = ReadWorlds(reader: reader);
             var schema = (reader.ReadBoolean()
@@ -511,7 +516,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
                 );
             }
 
-            return new WorldCompiledSource(
+            var result = new WorldCompiledSource(
                 Document: document,
                 EmitsDocument: emitsDocument,
                 Inputs: inputs,
@@ -519,7 +524,12 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
                 Tests: tests,
                 Worlds: worlds
             ) { Literals = literals };
-
+            if (!forEdit) { return result; }
+            var end = reader.BaseStream.Position;
+            reader.BaseStream.Position = start;
+            if (length <= 0 || !WorldCompiledLiteral.TryEdit(result, reader.BaseStream, length, out var edited)) { return null!; }
+            reader.BaseStream.Position = end;
+            return edited!;
         });
         return (compiled is not null);
     }
