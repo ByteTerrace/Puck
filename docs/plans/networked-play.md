@@ -29,6 +29,7 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 - **After:** none.
 
 ### 2. Row-level document manifest delivery
+- **Finding:** A live `world.load worlds/gallery/gallery.puck force` from a small World sends a 36,083,705-byte rebuild. The 16 MiB limit in `WorldFrameCodec.MaxPayloadBytes` rejects it with `PayloadTooLarge`. The original World keeps running. A direct gallery boot succeeds.
 - **Delivers:** Shape and definition changes travel as row records encoded once per audience and audio/assets resolve strictly by content pins instead of sending whole root-member `WorldDocumentManifest` payloads per sink.
 - **Done when:** On a debug-world loopback pair booting matching packages, initial delivery bytes equal the manifest size, a single-row `world.row.set` edit sends bytes proportional to that row per sink with no record exceeding one row.
 - **Touches:** `WorldDocument`, `WorldOutputHub`, `WorldDeliveryCursor`, `WorldDocumentManifest`, `WorldDisclosureImages`, `IClientSink`.

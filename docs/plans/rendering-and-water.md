@@ -12,7 +12,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 ## What exists
 
-- `PreparedShaderBindings`, `worlds/standard/quality.puck`, `SdfWorldShadows`, `sdfLocalAdaptationGain`, `ImageColorEncoding`, `SdfViewExposures`, `SdfWorldPackage.TemporalPeriod` (fixed 8), `InfinityViewFrame`, `SdfWallpaperFold` (4 continuous groups `Pmm`, `P4M`, `P3M1`, `P6M`), `SdfShadeGloss`, `SdfParticles` (`budget`/`lightTexel`), `ClosingPoint`, `SdfMeshAudit` (`ClosedCrossings`), and `FixedEllipsoidProjection` / `sdfEllipse2D` (`IsSpheroid` lowering) are built.
+- `PreparedShaderBindings`, `worlds/standard/quality.puck`, `SdfWorldShadows`, `sdfLocalAdaptationGain`, `ImageColorEncoding`, `SdfViewExposures`, `SdfWorldPackage.TemporalPeriod` (scaled with render resolution), `InfinityViewFrame`, `SdfWallpaperFold` (4 continuous groups `Pmm`, `P4M`, `P3M1`, `P6M`), `SdfShadeGloss`, `SdfParticles` (`budget`/`lightTexel`), `ClosingPoint`, `SdfMeshAudit` (`ClosedCrossings`), and `FixedEllipsoidProjection` / `sdfEllipse2D` (`IsSpheroid` lowering) are built.
 - `SdfGlass`, `sdfGlassLitAt`, `sdfGlassThicknessAt` (path-length only), single-solid submerged `winding == 1` scattering/absorption in `sdf-glass-stage.hlsli`, `SdfFlow`, `sdfApplyFlow`, `sdfGlassFrontDistanceOf`, `FieldLattice.StepFlow` directional `m_flowFlux` rows, operand geometry (`CreationMotion.OperandShapes`, `SdfInstanceRange.Operands`, `SdfMeshGeometryBuilder.AppendOperands`, `SdfMeshPathBake.Revisit` currently gated at `OperandSettleFrames = 6`), `worlds/standard/water.puck` templates, and `worlds/debug/water-arc.puck` / `water-chain-tests.puck` exist; no hydrology lab file exists in `worlds/debug/labs/` yet.
 
 ## Stream 1: Rendering passes, colour, sky, and air lighting

@@ -58,12 +58,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 4: Residency
 
-### 17. Step 5b: Priority eviction across residencies, pressure rungs 4–7, and in-device relocation
-- **Delivers:** Placed elastic detail evicts in `SdfResidencySelector` priority order (lowest first, letting fixed shader-pipeline replacements displace elastic bytes); `SdfWorldTables` sheds draw rows by distance and priority rather than list tail (`draws-shed`); pressure rungs 4–7 release unobserved worlds, drop observed windows to fallback (smallest display pixels first, never the occupied world), draw in occupied reach and haze (never nearer than interaction reach), and print shortfalls past device minimums; and kept meshes relocate via in-device GPU copy without host re-upload (`owed` flat, draws live).
-- **Done when:** Laws verify priority eviction, fixed-over-elastic displacement, distance-ordered `draws-shed`, rungs 4–7, and zero-bus-byte relocation; and on the RTX 4070 under a lowered device budget with fixed demand, `retiers` stays flat while evictions rise, `owed` does not rise during relocation, and 0 draws drop out of the frame.
-- **Touches:** `SdfResidencySelector`, `SdfMeshRegionArena`, `SdfMeshRegionStore`, `SdfWorldTables`, `SdfWorldPasses`, `SdfWorldResidency`.
-- **After:** none.
-
 ### 19. Step 4b: Same-frame capture closure, read-only portal occlusion, catch-up, and disclosure enforcement
 - **Delivers:** `RenderGraphRuntimeNode.ProduceFrame` and `WorldViewGraphHost.RootFilmedViews` seal after root camera placement and close same-frame producer discovery (`WorldScreenBinder.FitNestedCameraSkies`) to fixed point; `SdfWorldPasses.PortalOccluded` reads completed occlusion evidence without preparing residencies mid-capture; skipped residencies catch up by input kind (time seek, distance-accumulated `WorldGaitDrivers`, exposure reset on return); camera-sample and occlusion history key by view identity and binding generation; and disclosure is enforced on every bind and async GPU job install.
 - **Done when:** Laws verify first-turn filming-camera discovery, sky-screen discovery during pending graph replacement, distance-exact out-and-back gait catch-up, generation-guarded exposure and occlusion readbacks across slot reuse, and 0 forbidden frames or lighting installed after disclosure narrowing or revocation.
@@ -92,7 +86,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Sparse mapped backing is hardware-qualified on Direct3D 12 and Vulkan (verifying page alignment, separate binding queue, enhanced-barrier physical reuse, ray-query BLAS reads over sparse mesh regions, and measured L2 per-virtual-page driver overhead reserved in the workspace class).
 - **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) and the RTX 2060 warm player build (Direct3D 12 and Vulkan), the full-pool two-half budget-drop check passes: the releasable half lowers ledger held native bytes after fences with 0 new device allocations and 0 kept empty blocks, the obstructed half accounts for every pinned byte, `world.rows check on` is clean, and captures show 0 holes.
 - **Touches:** `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `VulkanLogicalDevice`, `DirectXHeapArena`, `VulkanMemoryArena`, `GpuMemoryPool`, `SdfMeshRegionStore`.
-- **After:** 17, 22.
+- **After:** 22.
 
 ### 24. Step 9a: Lighting as a demand class, GPU probe placement, probe-cache compaction, and bounded byte ownership
 - **Delivers:** `SdfMeshIrradiance` reads demand points directly from `SdfResidencySelector`, sizes and allocates volume levels on demand ahead of first sight, moves probe placement (`SdfMeshIrradianceScene.TryNearestSurface`), depth classification (`SdfMeshProbeDepth`), and diagnostics onto the GPU trace, compacts sparse probe-cache block survivors, accounts `SdfMeshTraceBottoms` and `SdfMeshIrradianceScene.EstimateGpuWords` once under `SdfLightingHold` and `SdfMeshProbeScenes`, counts faulted exports in `SdfMeshProbeScenes`, and integrates lighting-floor debt and trace-scene rebuilds into `world.wait residency`.
@@ -106,17 +100,11 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `SdfMeshIrradiance`, `SdfWorldResidency`, `WorldFramePresenter`, `SdfLightingHold`, `SdfWorldPackage`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `worlds/standard/quality.puck`.
 - **After:** 24.
 
-### 27. Step 8: Observed-use feedback from `SdfMeshOcclusion` into `SdfMeshPathBake.Retier`
-- **Delivers:** Per-phase GPU selection marks from `SdfMeshOcclusion` (read via `SdfWorldTables.ObserveSelectionMarks` and `RenderGraphSlotResults`, keyed by row generation and table epoch, carrying consumer class) split wanted detail into observed (used or within near eye reach) and speculative (unused past grace, admitted only into spare past observed demand, evicted first, and gated on re-admission by doubling `SdfMeshTier.BiasQuietFrames`).
-- **Done when:** Laws prove stale or dropped batches classify as unknown (never unused) and evicted speculative detail does not thrash; and on the RTX 4070 at the meadow under a lowered device budget, `detail-bias` drops by >= 1 half-rung versus before Step 8 with 0 eviction/re-request loops across a half turn.
-- **Touches:** `SdfMeshOcclusion`, `SdfWorldTables`, `RenderGraphSlotResults`, `SdfResidencySelector`, `SdfMeshPathBake`, `SdfMeshTier`.
-- **After:** 17.
-
 ### 28. Step 10a: Predicted portal arrival, residency areas, velocity lookahead, and Ambertide distance bound
 - **Delivers:** Predicted portal arrival (prototyped on paintings with unstored destination and marker, carrying matching lighting without advancing simulation), velocity-led lookahead demand with wake lead for parked worlds and turn-away cancellation, authored residency areas (occupied floors first, unoccupied evicting first), and distance-bounded residency on `worlds/concept/ambertide/ambertide.puck` bounding parked-reserve mesh tiers at strategy-camera distance.
 - **Done when:** On the controlled paintings walk on the RTX 4070, crossing slowest frame <= 16.67 ms and <= approach slowest frame, the destination marker is complete on the crossing frame, and unused predicted bytes free within 10 s of turning away; and Ambertide's running match mesh region drops from ~940 MB to <= 450 MB *(proposed)* on the Steam Machine.
 - **Touches:** `WorldPortalReach`, `SdfMeshDemand`, `SdfResidencySelector`, `SdfWorldResidency`, `worlds/concept/ambertide/ambertide.puck`.
-- **After:** 24, 27.
+- **After:** 24.
 
 ### 29. Step 10b: Terrain source-tile seam verification, routed moon residency, and full seam-walk acceptance
 - **Delivers:** Terrain source tiles (`WorldPlacementStamper.SourceTilesOf`) reach authored 1.56 m relief spacing cleanly across the valley/north-west wall with verified mixed-tier seams; routed moon residency (`worlds/moon/moon.puck`) runs on the unified area/tier pipeline; and the benchmark crossing route drives free-flight and mixed-sound recording across all three crossings.
@@ -134,7 +122,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Hardware verification confirms an actual memory refusal under lowered device budget keeps prior surfaces drawable up to queued exchange, settles refusals to a coarser tier or terminal outcome with account retirement, and resumes lighting.
 - **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) under a forced-refusal lowered-budget leg, `world.residency` records an actual refusal and account retirement, prior surfaces remain drawable until exchange submission, settlement reaches coarser or terminal state without holes, and lighting resumes.
 - **Touches:** `SdfMeshRegionStore`, `SdfMeshPathBake`, `SdfResidencySelector`, `SdfMeshIrradiance`, `MemoryAccount`.
-- **After:** 17, 24.
+- **After:** 24.
 
 ### 36. Windowed Vulkan portal replacement, reopening, and shutdown diagnostics
 - **Delivers:** Windowed Vulkan GPU resource diagnostics confirm zero leaks or validation errors across gallery portal exhibit replacement, reopening, and clean shutdown.
