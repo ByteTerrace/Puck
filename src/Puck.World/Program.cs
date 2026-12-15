@@ -833,7 +833,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // A player's build bakes what its shipped caches lack on the play bar, degrading (a bake deferred, a coarser rung drawn
     // meanwhile) instead of drawing on headroom the player never offered. Anywhere else (a checkout, a player folder's own
     // baking boots) authoring draws on the machine's headroom.
-    Puck.Hosting.Jobs.MemoryAccount.Shared.SetAuthoringOnPlayBar(onPlayBar: (runsAsPlayer || (caches.MeshPolicy == Puck.SdfVm.SdfMeshCachePolicy.Stored)));
+    var playerBudget = runsAsPlayer || caches.MeshPolicy == Puck.SdfVm.SdfMeshCachePolicy.Stored;
+    Puck.Hosting.Jobs.MemoryAccount.Shared.SetAuthoringOnPlayBar(onPlayBar: playerBudget);
     // Everything the boot resolved above becomes the one service collection its shape needs; the composition laws build
     // the same collection through the same method.
     services.AddWorldBoot(inputs: new WorldBootInputs(
@@ -966,6 +967,13 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     if (runsAsPlayer) {
         Puck.World.Transpiler.WorldCompileSession.Shared.ReleaseBetweenLoads();
         Puck.World.WorldDefinitionFileSource.ForgetComposedDocuments();
+    }
+    // A large document can leave more free space inside managed segments than the entire
+    // player reserve. Reclaim that space after loading and before the first frame or mesh
+    // admission. A running World never has to compact in response to a frame's allocation.
+    if (playerBudget && GC.GetGCMemoryInfo().FragmentedBytes >= Puck.Hosting.Jobs.MemoryAccount.Shared.Headroom) {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
     ProcessClock.Mark(name: "wired");
     if (connectTarget is null && hostSettings.Listen is null && batchHost is null &&
