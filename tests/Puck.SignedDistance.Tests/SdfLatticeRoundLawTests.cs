@@ -8,6 +8,50 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
+    // A bar is thinner than a fine X step. The Y interval is narrow enough that a scan along X
+    // can mistake either exterior face for a continuation of the bar.
+    [Theory]
+    [InlineData(0.125f)]
+    [InlineData(0.25f)]
+    [InlineData(0.375f)]
+    public void ClosingAThinBarKeepsItsExteriorFacesOutside(float shift) {
+        const int Width = 9, Height = 9, Depth = 15;
+        var cell = new Vector3(0.0147f, 0.000782f, 0.0148f);
+        var origin = -cell * new Vector3(4, 4, 7);
+        var centre = new Vector3(cell.X * shift, 0.00006f, 0);
+        var half = new Vector3(0.003f, 0.002f, 0.06f);
+        float Field(Vector3 point) {
+            var d = Vector3.Abs(point - centre) - half;
+            return MathF.Min(0f, MathF.Max(d.X, MathF.Max(d.Y, d.Z))) + Vector3.Max(d, Vector3.Zero).Length();
+        }
+
+        var values = new float[Width * Height * Depth];
+        for (var i = 0; i < values.Length; i++) {
+            values[i] = Field(origin + cell * new Vector3(i % Width, i / Width % Height, i / (Width * Height)));
+        }
+        using var grid = new SdfSampledLattice(origin, cell, Width, Height, Depth, values, new int[values.Length]);
+        for (var points = grid.Refine(2); !points.IsEmpty; points = grid.RefineNear()) {
+            var samples = new float[points.Length];
+            for (var i = 0; i < samples.Length; i++) {
+                var p = points.Span[i];
+                samples[i] = Field(new Vector3(p.X, p.Y, p.Z));
+            }
+            grid.AnswerRefinement(0, samples, new int[samples.Length]);
+        }
+
+        var quads = grid.Contour().Quads.Span;
+        var sides = new Dictionary<(int, int), int>();
+        for (var i = 0; i < quads.Length; i++) {
+            var a = quads[i];
+            var b = quads[i % 4 == 3 ? i - 3 : i + 1];
+            if (a == b) { continue; }
+            var side = a < b ? (a, b) : (b, a);
+            sides[side] = sides.GetValueOrDefault(side) + 1;
+        }
+        Assert.NotEmpty(sides);
+        Assert.All(sides.Values, static count => Assert.Equal(2, count));
+    }
+
     [Fact]
     public void ARefinedShellUsesTheSameCrossingsAcrossCoarseWordBoundaries() {
         var plain = Crossings(0);

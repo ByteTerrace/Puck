@@ -4582,6 +4582,12 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var (x, y, z) = FineCoordinates(key: key);
         var slot = FineSlot(x: x, y: y, z: z);
 
+        // A line across a long step can see a thin sheet even on the outside face of a much shorter axis.
+        // Turning an outside sample there inside would require a quad with two cells beyond the lattice.
+        if (m_fineValues[slot] >= 0f && (x == 0 || y == 0 || z == 0 ||
+            x == (m_samplesX - 1) * m_factors.X || y == (m_samplesY - 1) * m_factors.Y ||
+            z == (m_samplesZ - 1) * m_factors.Z)) { return; }
+
         if (m_closedValues.Length != m_fineValues.Length) {
             m_closedValues.Resize(m_fineValues.Length);
             m_closedValues.GetSpan().Fill(value: float.NaN);
