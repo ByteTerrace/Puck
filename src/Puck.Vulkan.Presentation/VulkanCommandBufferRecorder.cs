@@ -113,16 +113,11 @@ public sealed class VulkanCommandBufferRecorder : IVulkanCommandBufferRecorder {
 
         nint currentPipelineHandle = 0;
         nint currentPipelineLayoutHandle = 0;
-        var primaryPipelineId = ((drawCommands.Count == 0) ? default : graphicsPipelines.First().Key);
-
-        foreach (var drawCommand in drawCommands) {
-            var pipelineId = ((drawCommand.PipelineId == default)
-                ? primaryPipelineId
-                : drawCommand.PipelineId
-            );
+        for (var index = 0; index < drawCommands.Count; index++) {
+            var drawCommand = drawCommands[index];
             var selectedPipeline = SelectPipeline(
                 graphicsPipelines: graphicsPipelines,
-                pipelineId: pipelineId
+                pipelineId: drawCommand.PipelineId
             );
 
             if (selectedPipeline.Handle != currentPipelineHandle) {

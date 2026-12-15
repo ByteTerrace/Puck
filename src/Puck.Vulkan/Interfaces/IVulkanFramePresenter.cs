@@ -14,16 +14,19 @@ public interface IVulkanFramePresenter {
     /// <param name="commandResources">The command pool and per-image command buffers used for the frame.</param>
     /// <param name="frameSynchronization">The fences and semaphores coordinating the frame.</param>
     /// <param name="logicalDevice">The logical device the frame is rendered on.</param>
+    /// <typeparam name="TState">The caller's recording state, passed without boxing or a closure.</typeparam>
+    /// <param name="state">The draw inputs for this submission.</param>
     /// <param name="recordAcquiredImage">A callback that records the command buffer for the acquired image, given its index.</param>
     /// <param name="swapchain">The swapchain presented to.</param>
     /// <param name="waits">Whether the frame waits, for a bounded time, for its slot's fence and a swapchain image rather
     /// than skipping at once when either is not ready: a frame that must replace what the display shows.</param>
     /// <returns>An outcome describing whether the frame was presented, skipped, or requires swapchain or device recreation.</returns>
-    VulkanFramePresentationOutcome Present(
+    VulkanFramePresentationOutcome Present<TState>(
         VulkanCommandResources commandResources,
         VulkanFrameSynchronization frameSynchronization,
         VulkanLogicalDevice logicalDevice,
-        Action<uint> recordAcquiredImage,
+        TState state,
+        Action<TState, uint> recordAcquiredImage,
         VulkanSwapchain swapchain,
         bool waits = false
     );

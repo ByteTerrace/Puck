@@ -544,8 +544,9 @@ public static partial class SdfFrameBlock {
     // frame whose program materials and volumes read none, so its views stand while the world's state moves.
     internal static Vector4 WorldLanesOf(SdfFrame frame) {
         if (frame.HasMeshBend || ((ShadeReadsOf(frame: frame) & SdfShadeReads.WorldLanes) != 0)) { return frame.WorldLanes; }
-        foreach (var volume in frame.Volumes) {
-            if (volume.IntensityLane >= SdfLanes.FirstWorld) { return frame.WorldLanes; }
+        var volumes = frame.Volumes;
+        for (var i = 0; i < volumes.Count; i++) {
+            if (volumes[i].IntensityLane >= SdfLanes.FirstWorld) { return frame.WorldLanes; }
         }
 
         return Vector4.Zero;
