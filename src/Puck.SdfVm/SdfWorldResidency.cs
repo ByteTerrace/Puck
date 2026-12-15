@@ -189,18 +189,20 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_width = width;
         Name = name;
         m_ownedLibrary = ((meshLibrary is null) ? new SdfMeshLibrary() : null);
+        var library = meshLibrary ?? m_ownedLibrary!;
         // An emitting group traces what it draws (SdfMeshPathBake.Emitting), by the test the volume samples emitters with.
         MeshPathBake = new SdfMeshPathBake {
             Demand = MeshDemand,
             Emitting = static (program, material) => SdfMeshIrradianceScene.Emits(appearance: program.Appearance, material: material),
+            HostAccount = library.Account,
             Identity = SdfMeshStore.IdentityOf(kernels: kernels),
             LandsAhead = true,
-            Library = (meshLibrary ?? m_ownedLibrary!),
+            Library = library,
             Residency = name,
         };
         m_meshDresser = new SdfMeshDresser(bake: MeshPathBake);
         m_irradianceEraBits = irradianceEraBits;
-        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
+        MeshIrradiance = CreateIrradiance();
         // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
         // frames before it (or the source's own far distance before the first frame), which a restart at another plans
         // again. The capturing thread that starts the build takes the bake's snapshot under its gate, and the build plans
@@ -1513,6 +1515,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public SdfMeshIrradiance MeshIrradiance { get; private set; }
     // The era bits every irradiance volume the residency makes takes, a forgotten one's replacement included.
     private readonly int? m_irradianceEraBits;
+    // Probe storage and trace scenes use the same host allocator and account as the meshes they trace.
+    private SdfMeshIrradiance CreateIrradiance() =>
+        new(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits, account: MeshPathBake.HostAccount);
     /// <summary>Gets the exposure each view of the residency's latest frame maps the luminance it shades by.</summary>
     public SdfViewExposures Exposures { get; } = new();
     /// <summary>Gets the scene's light about each bounded medium of the residency's latest frame, read once for the world

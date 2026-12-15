@@ -29,16 +29,16 @@ namespace Puck.SdfVm;
 /// <param name="byteBudget">The retained byte budget, or null for the machine-derived default.</param>
 /// <param name="allocator">The host allocator for published payloads; null keeps an offline library managed.</param>
 /// <param name="surfaceOnly">Keep merged surfaces for offline consumers that use no coarser levels. Requires a memory-only library.</param>
-public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget = null, IAllocator? allocator = null, bool surfaceOnly = false) : IDisposable {
+/// <param name="account">Host storage account for a memory-only library. A disk-backed library uses its store's account.</param>
+public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget = null, IAllocator? allocator = null, bool surfaceOnly = false, MemoryAccount? account = null) : IDisposable {
     /// <summary>Gets the maximum retained bytes; live residencies retain their own in-use meshes independently.</summary>
     public long ByteBudget => Math.Max(val1: 0, val2: Math.Min(val1: (byteBudget ?? Account.CacheBudget), val2: (Account.Read().Budget / 16)));
 
     /// <summary>Gets the allocator supplied by the host, or null for a managed-only offline library.</summary>
     public IAllocator? Allocator { get; } = allocator;
 
-    /// <summary>Gets the single account for store scratch and published planes. A memory-only library
-    /// uses the process account, as does the default store.</summary>
-    public MemoryAccount Account => Disk?.Account ?? MemoryAccount.Shared;
+    /// <summary>Gets the host account for the library and its residencies. Defaults to the process account.</summary>
+    public MemoryAccount Account => Disk?.Account ?? account ?? MemoryAccount.Shared;
 
     private bool m_listening;
 

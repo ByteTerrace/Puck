@@ -335,7 +335,7 @@ public sealed partial class SdfWorldResidency {
 
         var forgotten = MeshIrradiance;
 
-        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
+        MeshIrradiance = CreateIrradiance();
         m_lightingForgotten = true;
         m_lightingDrops++;
         forgotten.Dispose();

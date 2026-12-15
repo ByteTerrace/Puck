@@ -176,10 +176,16 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
     // the irradiance volume, a change of the view's lighting that owes a period of its own.
     [Fact]
     public void AShadowCastFromOutsideTheViewSettlesAsAMovedDraw() {
-        using var rig = new TemporalRig(views: 1, cadence: true, temporal: true);
+        // The caster also needs a trace scene, even with indirect light off. Give the fixture a
+        // stable host budget through landing and the subsequent scene replacement.
+        var account = SdfTestMemory.TraceAccount();
+        using var library = new SdfMeshLibrary(account: account);
+        using var rig = new TemporalRig(views: 1, cadence: true, temporal: true, meshLibrary: library);
 
         rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8f)], IndirectSources = SdfIndirectSources.None, ShadowCoverage = new SdfShadowCoverage(Near: 16f, Far: 120f, Casters: 200f) };
         rig.StandConverged();
+        Assert.Same(account, rig.Selected.MeshPathBake.HostAccount);
+        Assert.Contains(account.ReadOwners().Owners, owner => owner.Name == "sdf.mesh-gi.volume" && owner.Owned > 0);
         rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8.5f)] };
         var moved = false;
         var renders = 0;
