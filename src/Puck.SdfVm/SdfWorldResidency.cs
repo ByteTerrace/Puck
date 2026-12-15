@@ -279,6 +279,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             (m_tables?.Lighting.Describe() ?? "lighting=none"),
             (m_tables?.DescribeLightingBind() ?? "lighting-bind=none"),
             DescribeParking(),
+            .. DescribeTextGrids(),
             DescribeCaptures(),
             $"{(m_tables?.GpuWork.DescribeBytes() ?? "gpu-work=none")} late-stagings={LateStagings}{(m_tables?.GpuWork.Describe() ?? string.Empty)}",
             (m_tables?.DescribeFrameSampled() ?? "frame-sampled=none"),
@@ -287,6 +288,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
             LightingSource is { } source ? $"lighting-follower={source.LightingName} trace-hits-device-bytes={m_probeWork?.HitBytes ?? 0}" : MeshIrradiance.DescribeCache(),
             .. MeshPathBake.DescribeDemand(),
         ];
+    }
+
+    private IEnumerable<string> DescribeTextGrids() {
+        if (m_tables is not { } tables) { yield break; }
+        foreach (var (screen, decal) in m_screenDecalFrames) {
+            if (decal is not null) { yield return tables.DescribeTextGrid(screen); }
+        }
     }
 
     // The package frame the residency's frame was last started for (SdfWorldPasses.Begin).

@@ -294,6 +294,11 @@ public sealed class WorldTextAuthoringLawTests {
         var tables = Assert.IsType<SdfWorldTables>(residency.Tables);
         Assert.True(tables.SlotOfScreen(17) >= 0);
         Assert.Contains("text-grids=1 ", residency.DescribeParking());
+        var packed = Assert.Single(residency.DescribeResidency(1f), row => row.StartsWith("text-screen=", StringComparison.Ordinal));
+        Assert.Contains("text-screen=17 slot=0 map-word=1 grid=10x2 glyphs=13 half=1x1 ", packed);
+        var plan = SdfMeshBakeGroup.Plan(residency.Frame!.Program, residency.Frame.DynamicTransforms, 40,
+            static (slot, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: slot));
+        Assert.Contains(plan, group => group.MaterialOrder.AsSpan().SequenceEqual([SdfProgramBuilder.ScreenMaterialId + 1 + 17]));
 
         var moved = hall with { ScreensRaw = [screen with { Index = 2 }] };
         mirror.DeliverDefinition(moved, default, default);
