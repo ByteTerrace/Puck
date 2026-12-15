@@ -13,6 +13,35 @@ public sealed class SdfMeshRegionArenaLawTests {
     private static SdfMeshRegionArena RoomForOne(SdfMesh mesh) => new(limitBytes: (((ulong)SdfMeshRegion.PlacedWordsOf(mesh: mesh)) * sizeof(uint)));
 
     [Fact]
+    public void SparseAddressesStayPutUntilANamedMeshNeedsAContiguousRun() {
+        var small = new[] { Triangle(), Triangle(), Triangle(), Triangle() };
+        var words = SdfMeshRegion.PlacedWordsOf(small[0]);
+        var stride = (words + 3) & ~3;
+        using var arena = new SdfMeshRegionArena(retainedSlackWords: 0, limitBytes: (ulong)(4 * stride * sizeof(uint)));
+        arena.TrackChunks(4096);
+        foreach (var mesh in small) { arena.Name(mesh); }
+        arena.Plan();
+        var last = arena.Placements[small[3]];
+        arena.Unname(small[0]);
+        arena.Unname(small[2]);
+        arena.Plan();
+        Assert.Equal(last, arena.Placements[small[3]]);
+        Assert.Empty(arena.Moved);
+        Assert.Equal(4096L, arena.HeldWords);
+
+        var larger = new SdfMesh(new Vector3[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.One },
+            new uint[] { 0, 1, 2, 1, 2, 3 });
+        Assert.InRange(SdfMeshRegion.PlacedWordsOf(larger), stride + 1, stride * 2);
+        arena.Name(larger);
+        arena.Plan();
+        Assert.Contains(larger, arena.Refused);
+        Assert.Contains(small[3], arena.Moved);
+        arena.ReleaseMoveSources();
+        arena.Plan();
+        Assert.Contains(larger, arena.Placements.Keys);
+    }
+
+    [Fact]
     public void DrawAndAheadFloorClaimsProtectTheSameWordsOnce() {
         var mesh = Triangle();
         var words = (long)SdfMeshRegion.PlacedWordsOf(mesh);

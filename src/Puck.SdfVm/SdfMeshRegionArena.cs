@@ -19,7 +19,7 @@ namespace Puck.SdfVm;
 /// past the limit: its draws wait until a later plan finds it room.</para>
 /// <para>A plan (<see cref="Plan"/>) compacts the arena, moving only the meshes it must, when a named mesh finds no free
 /// run although the named meshes packed would fit the limit, and, where free words cost device memory
-/// (<see cref="FreeWordsCost"/>), when the free words under the last placed mesh pass both <see cref="PackedShare"/>
+/// (a contiguous region), when the free words under the last placed mesh pass both <see cref="PackedShare"/>
 /// times the named meshes' words and the retained slack (<see cref="Compact"/>): the highest placed meshes each take the
 /// lowest free run below where they lie, at most <see cref="MostCompactionWords"/> a plan, until the meshes it refused
 /// fit. A moved mesh keeps its words where they were until the region has copied them and every reader has taken the new
@@ -375,10 +375,6 @@ public sealed class SdfMeshRegionArena : IDisposable {
     public long CompactionMoves { get; private set; }
     /// <summary>Gets how many words compactions moved, over the arena's life.</summary>
     public long CompactionWords { get; private set; }
-    /// <summary>Gets or sets whether the arena's free words below its last placed mesh cost device memory, as an unmapped
-    /// region's do, so a plan compacts the arena once they pass the packed share; a mapped region gives a free chunk back
-    /// wherever it lies, and never compacts for its free words alone. True until set.</summary>
-    public bool FreeWordsCost { get; set; } = true;
     /// <summary>Gets whether words moved meshes left are still kept (<see cref="ReleaseMoveSources"/>): no plan
     /// compacts again until they are released.</summary>
     public bool HoldsMoveSources => (m_moveSources.Count > 0);
@@ -509,11 +505,14 @@ public sealed class SdfMeshRegionArena : IDisposable {
         PlaceNamed(priorityOf: priorityOf);
         if (placeAhead) { PlaceAhead(floors: false); }
 
-        var packedFits = ((m_refused.Count > 0) && (NamedWords <= LimitWords) && (m_placementChanges != changes));
+        // Even if this plan placed nothing, a newly requested mesh may need a
+        // contiguous run larger than any hole. A sparse arena otherwise keeps
+        // every address stable and lets backing return whole unused pages.
+        var packedFits = m_refused.Count > 0 && NamedWords <= LimitWords;
 
         // Compaction waits for the copies of the moves before it, whose words a new move must not take.
         // One that moved nothing is not tried again until a placement changes.
-        if (mayMove && !HoldsMoveSources && (m_placementChanges != m_stuckAtChanges) && (packedFits || (FreeWordsCost && Sparse())) && !Compact(fitRefused: packedFits)) {
+        if (mayMove && !HoldsMoveSources && (m_placementChanges != m_stuckAtChanges) && (packedFits || (m_chunkWords == 0 && Sparse())) && !Compact(fitRefused: packedFits)) {
             m_stuckAtChanges = m_placementChanges;
         }
         Changed = (m_placementChanges != changes);

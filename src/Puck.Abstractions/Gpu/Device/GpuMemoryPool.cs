@@ -268,7 +268,8 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
             var blocks = ((shortfall > shelf.PendingBytes) ? (((shortfall - shelf.PendingBytes) + (BlockBytes - 1UL)) / BlockBytes) : 0UL);
 
             // Each block is admitted for the share of the burst it holds, as a placement into it would be.
-            throw Defer(blocks: checked((int)blocks), request: new GpuMemoryBlockRequest<TKey>(Bytes: BlockBytes, Key: key, Own: false, Payer: payer, PayerBytes: Math.Min(val1: BlockBytes, val2: shortfall)), shelf: shelf);
+            var missing = shortfall > shelf.PendingBytes ? shortfall - shelf.PendingBytes : 0UL;
+            throw Defer(blocks: checked((int)blocks), request: new GpuMemoryBlockRequest<TKey>(Bytes: BlockBytes, Key: key, Own: false, Payer: payer, PayerBytes: missing), shelf: shelf);
         }
     }
     /// <summary>Returns a placement's range to its block as its resource is released. A block left empty is freed when a
@@ -400,11 +401,14 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
 
         var trims = m_trims;
 
+        var remaining = request.PayerBytes;
         for (var block = 0; (block < blocks); block++) {
-            var grant = m_admit(arg: request);
+            var part = request with { PayerBytes = Math.Min(request.Bytes, remaining) };
+            remaining -= part.PayerBytes;
+            var grant = m_admit(arg: part);
 
             if (request.Own) { shelf.PendingOwn.Add(item: request.Bytes); } else { shelf.PendingBytes += request.Bytes; }
-            GpuMemoryProvisioning.Enqueue(provide: () => Provide(grant: grant, request: request, trims: trims));
+            GpuMemoryProvisioning.Enqueue(provide: () => Provide(grant: grant, request: part, trims: trims));
         }
         GpuMemoryBlockWork.Process.Deferred();
         return GpuMemoryRefusedException.Provisioning(bytes: checked((long)request.PayerBytes), family: request.Payer);

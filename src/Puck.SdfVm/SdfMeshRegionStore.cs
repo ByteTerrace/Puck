@@ -144,7 +144,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 byteCount: first,
                 copyPipeline: copyPipeline,
                 memory: GpuHostVisibleMemory.Host,
-                name: new GpuObjectName(owner: SdfResidencySelector.RegionOwner, part: "mesh-region"),
+                name: new GpuObjectName(owner: m_grant.RegionPayer, part: "mesh-region"),
                 policy: GpuResidencyPolicy.Staged,
                 recorder: services.Recorder,
                 slotCount: (LandingSlots + UploadSlots),
@@ -172,7 +172,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         m_grant.Created(capacityBytes: ((long)m_region.DestinationBytes));
         // The arena compacts by moving standing meshes on the GPU (SdfMeshRegionArena.Moved, GpuRegion.TryOweMove). A
         // mapped region's free words cost nothing past the chunks they share, so only an unmapped one compacts to shrink.
-        m_arena.FreeWordsCost = !m_region.Mapped;
+        m_arena.TrackChunks(m_region.MappedChunkBytes / sizeof(uint));
         m_bytes = m_region.ByteCount;
         for (var slot = (LandingSlots - 1); (slot >= 0); slot--) { m_freeLandingSlots.Push(item: slot); }
         for (var slot = ((LandingSlots + UploadSlots) - 1); (slot >= LandingSlots); slot--) { m_freeUploadSlots.Push(item: slot); }

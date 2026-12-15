@@ -219,6 +219,9 @@ public sealed unsafe class GpuRegion : IDisposable {
     private IGpuBuffer? m_destination;
     private GpuBufferPages? m_pages;
     private ulong m_pageRevision;
+    // External destinations can have other writers in the gaps. Retain the
+    // exact words this target received independently of outstanding uploads.
+    private readonly GpuUploadRuns? m_written;
 
     // The moves within the destination (TryOweMove) and the gathers from an owner's packed buffer (TryOweGather) owed until
     // the next recorded copy, in words from the destination's base; null until reserved (ReserveRunCopies).
@@ -611,6 +614,10 @@ public sealed unsafe class GpuRegion : IDisposable {
                 : words
             )
         );
+        if (m_external) {
+            m_written = new GpuUploadRuns(4, exact: true);
+            m_owed[0] = new GpuUploadRuns(MaxCopyRuns, exact: true);
+        }
         m_blocks = new RingBlock[slotCount];
         m_fresh = FreshOf(policy: policy);
         m_knownWords = (m_external
@@ -1279,6 +1286,20 @@ public sealed unsafe class GpuRegion : IDisposable {
         m_shadowBytes = byteCount;
         m_contentRevision = Interlocked.Increment(location: ref ContentRevisions);
     }
+    /// <summary>Extends only the addressable range of a source-backed sparse region.
+    /// Its owner maps the occupied pages through <see cref="MapRange"/> before publication.
+    /// Holes in the new extent require neither device pages nor a clear.</summary>
+    public void ExtendMappedAddress(long byteCount) {
+        ObjectDisposedException.ThrowIf(m_disposed, this);
+        if (!Mapped || m_external || !Sourced || m_shadowBytes != 0L) {
+            throw new InvalidOperationException("Only a sparse destination entirely supplied by its owner can extend without mapping.");
+        }
+        if (byteCount <= ByteCount || byteCount > MostBytes || byteCount % sizeof(uint) != 0) {
+            throw new ArgumentOutOfRangeException(nameof(byteCount));
+        }
+        ByteCount = byteCount;
+    }
+
     // Grows a staged region's own destination: a mapped one backs the chunks the new size reaches and keeps every word
     // where it stands, replacing nothing; any other is replaced by a larger one, which carries the old one's bytes on the
     // GPU (RecordCarry).
@@ -2072,6 +2093,8 @@ public sealed unsafe class GpuRegion : IDisposable {
 
         m_destinationWord = destinationWord;
         m_knownWords = 0;
+        m_written!.Clear();
+        m_pageRevision = m_pages!.Revision;
     }
     /// <summary>Copies <paramref name="bytes"/> into <see cref="Contents"/> at <paramref name="offset"/> and owes, in
     /// every buffer, each run of words that differed, and every word of the span the destination is not known to hold
@@ -2141,7 +2164,9 @@ public sealed unsafe class GpuRegion : IDisposable {
             moved += (endWord - ((int)(knownEnd / sizeof(uint))));
         }
 
-        if ((offset / sizeof(uint)) <= m_knownWords) {
+        var startWord = (int)(offset / sizeof(uint));
+        m_written?.Add(startWord, endWord - startWord);
+        if (startWord <= m_knownWords) {
             m_knownWords = Math.Max(
                 val1: m_knownWords,
                 val2: endWord
@@ -2405,7 +2430,15 @@ public sealed unsafe class GpuRegion : IDisposable {
 
         var owed = m_owed[0];
 
-        m_pages!.OweChanged(after: m_pageRevision, bytes: (((long)m_knownWords) * sizeof(uint)), offset: (((long)m_destinationWord) * sizeof(uint)), owed: owed);
+        if (m_written is null) {
+            m_pages!.OweChanged(after: m_pageRevision, bytes: (((long)m_knownWords) * sizeof(uint)), offset: (((long)m_destinationWord) * sizeof(uint)), owed: owed);
+        } else if (m_pageRevision != m_pages!.Revision) {
+            for (var run = 0; run < m_written.Count; run++) {
+                var start = m_written.Start(run);
+                m_pages.OweChanged(m_pageRevision, ((long)m_destinationWord + start) * sizeof(uint),
+                    (long)m_written.Length(run) * sizeof(uint), owed, start);
+            }
+        }
         m_pageRevision = m_pages.Revision;
         m_copyRuns.Clear();
         m_deferredCopies?.Clear();

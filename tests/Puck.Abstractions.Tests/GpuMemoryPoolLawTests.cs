@@ -130,9 +130,12 @@ public sealed class GpuMemoryPoolLawTests {
         );
 
         using (GpuMemoryProvisioning.Defer()) {
-            Assert.True(condition: Assert.Throws<GpuMemoryRefusedException>(testCode: () => Place(key: 0, pool: pool, size: 64UL)).Deferred);
-            // A second placement while the block is being made asks for no other.
-            _ = Assert.Throws<GpuMemoryRefusedException>(testCode: () => Place(key: 0, pool: pool, size: 64UL));
+            // Hold the fake allocation until the second request has observed the pending
+            // block. A fast provisioning thread could otherwise have finished already.
+            lock (madeOn) {
+                Assert.True(condition: Assert.Throws<GpuMemoryRefusedException>(testCode: () => Place(key: 0, pool: pool, size: 64UL)).Deferred);
+                _ = Assert.Throws<GpuMemoryRefusedException>(testCode: () => Place(key: 0, pool: pool, size: 64UL));
+            }
             Assert.True(condition: SpinWait.SpinUntil(condition: () => (pool.Blocks == 1), timeout: TimeSpan.FromSeconds(value: 10d)));
             Assert.Equal(expected: 0UL, actual: Place(key: 0, pool: pool, size: 64UL).Offset);
         }
@@ -153,6 +156,27 @@ public sealed class GpuMemoryPoolLawTests {
         Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 1024", "free 1 retiring", "free 2 retiring"]);
         Assert.True(condition: pool.IsRetired);
         _ = Assert.Throws<ObjectDisposedException>(testCode: () => Place(key: 0, pool: pool, size: 64UL));
+    }
+
+    [Fact]
+    public void APageBurstChargesOnlyTheMissingPartOfEachPhysicalBlock() {
+        var charged = new List<ulong>();
+        var pool = new GpuMemoryPool<int, int>(Block, request => {
+            charged.Add(request.PayerBytes);
+            return null;
+        }, static (_, _) => 1, static (_, _) => { });
+        var first = Place(pool, 0, 64);
+        charged.Clear();
+        using (GpuMemoryProvisioning.Defer()) {
+            var refused = Assert.Throws<GpuMemoryRefusedException>(() => pool.EnsureRoom(0, 2 * Block, "pages"));
+            Assert.True(refused.Deferred);
+        }
+        Assert.Equal(new[] { Block, 64UL }, charged);
+        Assert.True(SpinWait.SpinUntil(() => pool.Blocks == 3, TimeSpan.FromSeconds(10)));
+        Assert.Equal(3 * Block, first.Size + pool.FreeBytes(0));
+        pool.Return(first);
+        pool.Trim();
+        Assert.Equal(0, pool.Blocks);
     }
 
     private static GpuMemoryPlacement<int> Place(GpuMemoryPool<int, int> pool, int key, ulong size) =>

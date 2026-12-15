@@ -331,7 +331,13 @@ Growing or compacting a large contiguous GPU buffer normally forces the engine t
 - **Off-frame-thread provisioning:** Native heap allocations (`CreateHeap`, `vkAllocateMemory`) can stall 10–66 ms near the memory budget. Frame-thread allocations defer missing pool blocks to a background provisioning thread and retry on the next service while emptied blocks linger briefly for fast reuse.
 - **Queue-ordered bindings and timeline retirement:** Pack workers prepare missing chunks off-thread, while the queue submitter executes sparse bindings in strict queue order—flushing earlier work first so in-flight readers keep valid backing and unbinding vacant chunks only after the device timeline retires every reader.
 
-Each sparse region caps its virtual extent to `GpuRegion.MostBytes` (held under 2 GiB because NVIDIA's Vulkan driver returns zero from `GetDimensions` past 2 GiB despite advertising a 2^32 − 1 `maxStorageBufferRange`). For remaining sparse-backing qualification and compaction work, see [Bake and residency](../../plans/bake-and-residency.md#stream-4-residency), [Direct3D 12](../directx.md), and [Vulkan](../vulkan.md).
+Each sparse region caps its virtual extent to `GpuRegion.MostBytes` (held under 2 GiB because NVIDIA's Vulkan driver returns zero from `GetDimensions` past 2 GiB despite advertising a 2^32 − 1 `maxStorageBufferRange`). Only a failed contiguous placement can trigger virtual packing. A region can return unused pages at any address.
+
+Each mesh store charges its own child of `sdf.mesh-region`. After placement the store counts missing pages once, including pages shared by several meshes, and reserves only the extra coverage beyond reusable pool space. The pool admits each native block at full size, applying credit for only the pages in that request. An unused portion of a shared block remains held as pool slack. The memory report sums each child's promise separately. Cancelled and refused growth retains the previous mappings and releases unused promises.
+
+Staged external destinations retain exact host word ranges. Rebinding a page restores the intersection with those ranges, preserving gaps another owner wrote. Page leases use the newest mapping revision over their own range, so unrelated rebindings need no linear scan of a large lease.
+
+For sparse-backing qualification, see [Bake and residency](../../plans/bake-and-residency.md#stream-4-residency), [Direct3D 12](../directx.md), and [Vulkan](../vulkan.md).
 
 ## Gradients and normals
 
