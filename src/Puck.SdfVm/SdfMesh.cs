@@ -1190,96 +1190,12 @@ public static partial class SdfMeshRegion {
     /// <exception cref="ArgumentNullException">The hold names no mesh.</exception>
     /// <exception cref="ArgumentException">A level or cluster would use a reserved indirect draw segment.</exception>
     public static void WriteMesh(in SdfMesh.Held held, SdfMeshRegionMesh placement, Span<uint> destination) {
-        var mesh = held.Mesh;
-
-        ArgumentNullException.ThrowIfNull(argument: mesh, paramName: nameof(held));
-
-        // The highest identity bit names an instanced command. The last segment below it is SdfMeshRelativeGlass.
-        const int RelativeGlass = ((1 << (31 - SdfKernelInterfaces.MeshLevelShift)) - 1);
-        var last = mesh.Levels.Count + (mesh.Clusters is { } partition ? partition.Count * partition.Levels : 0);
-        if (last >= RelativeGlass) {
-            throw new ArgumentException(message: "The mesh's levels and clusters exceed the indirect draw identity.", paramName: nameof(held));
-        }
-
-        var positions = held.Positions.Span;
-        var normals = held.Normals.Span;
-        var grid = mesh.VertexGrid;
-        var section = destination[placement.VertexWord..];
-
-        grid.WriteHeader(words: section);
-        section = section[SdfMeshVertexGrid.HeaderWords..];
-        for (var vertex = 0; (vertex < positions.Length); vertex++) {
-            grid.WriteVertex(
-                normal: (normals.IsEmpty ? 0u : SdfMeshVertexGrid.NormalCode(normal: normals[vertex])),
-                position: positions[vertex],
-                words: section.Slice(length: SdfMeshRecord.VertexWords, start: (vertex * SdfMeshRecord.VertexWords))
-            );
-        }
-
-        var materialWord = placement.MaterialWord;
-        var indexWord = placement.IndexWord;
-
-        for (var level = 0; (level <= mesh.Levels.Count); level++) {
-            var levelMaterials = held.LevelMaterials(level: level).Span;
-            var levelIndices = held.LevelIndices(level: level).Span;
-
-            levelMaterials.CopyTo(destination: destination[materialWord..]);
-            levelIndices.CopyTo(destination: destination[indexWord..]);
-            materialWord += levelMaterials.Length;
-            indexWord += levelIndices.Length;
-        }
-        // A shared table after this mesh's indices, independent of draw count, then the clusters' table.
-        var firstTriangle = 0;
-        Span<int> levelFirst = stackalloc int[SdfMeshClusters.MostLevels];
-
-        for (var level = 0; (level <= mesh.Levels.Count); level++) {
-            var triangles = ((level == 0) ? mesh.TriangleCount : mesh.Levels[(level - 1)].TriangleCount);
-
-            if (level < levelFirst.Length) { levelFirst[level] = firstTriangle; }
-            destination[indexWord++] = ((uint)firstTriangle);
-            destination[indexWord++] = ((uint)(3 * triangles));
-            destination[indexWord++] = BitConverter.SingleToUInt32Bits(value: ((level == 0) ? 0f : mesh.Levels[(level - 1)].Error));
-            firstTriangle += triangles;
-        }
-        if (mesh.Clusters is { } clusters) {
-            clusters.Write(destination: destination.Slice(start: indexWord, length: clusters.TableWords), levelFirst: levelFirst);
-            indexWord += clusters.TableWords;
-        } else {
-            destination[indexWord++] = 0u;
-            destination[indexWord++] = 0u;
-        }
-        if (mesh.VertexMembers.IsEmpty) { return; }
-
-        var members = mesh.Members.Span;
-        var skin = destination[placement.SkinWord..];
-
-        skin[0] = ((uint)members.Length);
-        for (var member = 0; (member < members.Length); member++) {
-            var words = skin.Slice(length: SdfMeshRecord.MemberWords, start: (1 + (member * SdfMeshRecord.MemberWords)));
-
-            var (offset, position, orientation) = members[member];
-
-            words[0] = unchecked((uint)offset);
-            words[1] = BitConverter.SingleToUInt32Bits(value: position.X);
-            words[2] = BitConverter.SingleToUInt32Bits(value: position.Y);
-            words[3] = BitConverter.SingleToUInt32Bits(value: position.Z);
-            words[4] = BitConverter.SingleToUInt32Bits(value: orientation.X);
-            words[5] = BitConverter.SingleToUInt32Bits(value: orientation.Y);
-            words[6] = BitConverter.SingleToUInt32Bits(value: orientation.Z);
-            words[7] = BitConverter.SingleToUInt32Bits(value: orientation.W);
-        }
-
-        var vertexMembers = mesh.VertexMembers.Span;
-        var perVertex = skin[(1 + (members.Length * SdfMeshRecord.MemberWords))..];
-
-        for (var vertex = 0; (vertex < vertexMembers.Length); vertex++) {
-            var influence = (mesh.Influences.IsEmpty ? SdfMeshInfluence.Rigid : mesh.Influences.Span[vertex]);
-
-            perVertex[(SdfMeshRecord.SkinVertexWords * vertex)] = vertexMembers[vertex];
-            perVertex[((SdfMeshRecord.SkinVertexWords * vertex) + 1)] = influence.Blend;
-            perVertex[((SdfMeshRecord.SkinVertexWords * vertex) + 2)] = influence.GradientXY;
-            perVertex[((SdfMeshRecord.SkinVertexWords * vertex) + 3)] = influence.GradientZ;
-        }
+        ArgumentNullException.ThrowIfNull(held.Mesh, nameof(held));
+        _ = destination.Slice(placement.VertexWord, VertexWordsOf(held.Mesh));
+        _ = destination.Slice(placement.MaterialWord, MaterialWordsOf(held.Mesh));
+        _ = destination.Slice(placement.IndexWord, IndexWordsOf(held.Mesh));
+        if (!held.Mesh.VertexMembers.IsEmpty) { _ = destination.Slice(placement.SkinWord, SkinWordsOf(held.Mesh)); }
+        WriteMeshSlice(in held, placement, 0, destination);
     }
 
     private static void RequireDestination(Span<uint> destination, SdfMeshRegionLayout layout) {

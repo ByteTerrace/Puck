@@ -1024,6 +1024,17 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     // Drops the geometry's cache claims under the gate. Loads own the in-flight read independently.
     private void Evict((UInt128 Identity, SdfMeshGeometry Geometry) key) => m_held.Remove(hash: key);
 
+    // An eviction to a standing floor must let the last live reader give the native planes back.
+    // Release leaves the shared product discoverable until that reader leaves, just as a trim does.
+    internal void YieldUnstored(SdfMeshGeometry geometry, UInt128 identity) {
+        lock (m_gate) {
+            var key = (identity, geometry);
+            if (m_held.TryPeek(key, out var held) && held.Variants.Any(static variant => variant.Mesh.UnstoredBytes > 0)) {
+                Evict(key);
+            }
+        }
+    }
+
     // The geometries the cache let go of (its budget, or a trim) whose meshes a residency or the mesh region may still
     // hold, each with the meshes the cache held for it and no claim on any. Invariant: one geometry under one bake
     // identity has one mesh in the process for as long as anything holds it. The cache's budget bounds what the library

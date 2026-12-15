@@ -34,7 +34,7 @@ public sealed partial class SdfResidencySelector {
 
     private bool RespondToPressure(Dictionary<SdfWorldResidency, int>.KeyCollection worlds, long room, long limit) {
         if (room >= 0) {
-            EndPressure();
+            if (HasOffers && HostShortfall == 0) { EndPressure(); }
             m_pressureFrames = 0;
             m_shortfall = 0;
             m_rung = 0;

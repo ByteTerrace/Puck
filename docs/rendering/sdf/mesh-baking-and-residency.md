@@ -86,6 +86,8 @@ By default, the store leaves a sixteenth of its volume free, up to 16 GiB. Below
 
 In `world.residency`, `store-finished-written` counts completed file writes, `store-finished-skipped` counts writes skipped for the volume reserve, and `store-finished-failed` counts failed attempts. `store-volume-available`, `store-volume-reserve` and `store-volume-shortfall` report the last volume reading in bytes. `store-writes-dropped` counts discarded background work such as sampling and contour checkpoints. It cannot tell whether a finished mesh was saved.
 
+When a write is skipped the host can hold the entire mesh. The selector includes outstanding copy requests in host demand. If the host cannot admit one, unstored detail can yield to a standing floor even before its own landing completes. The library releases its cache claim after the replacement takes the floor. Draw and transfer leases retain the old payload through their last reader. `evicted-unstored` counts the bytes offered back through these replacements.
+
 Cache-only native planes count as cached memory. A residency claim moves them to live memory. Trimming removes the cache claim while leaving the mesh discoverable for as long as another consumer holds it, even with a zero-byte retention budget. The library shares in-flight disk reads across trims. The counter `sdf.mesh-cache.duplicate-decodes` records any completed decode that finds the geometry already published.
 
 A landing holds a need on its planes until the copy finishes. Released planes return in place. The frame pump requests missing planes and continues with ready work. A refusal of scratch memory or destination planes leaves the entry valid and queues a retry under memory admission. A missing or damaged entry invalidates the geometry. `world.residency` reports restore deferrals, misses and frame waits separately.
@@ -229,7 +231,7 @@ world.screenshot glacier.png presented
 world.wait captures 60
 ```
 
-Read `detail-bias`, `over-limit` and `region-refused` at each stop and inspect the water from `glacier`. The RTX 2060 warm player at `ca460676ec` fits the original set under 4,096 MiB. At `meadow` it settled with `over-limit=0B` and `region-refused=0`, and the lake drew from `glacier`. This reading did not exercise coarsening. A lower limit can exercise the transition to coarser meshes. For example, `host.memory budget device 3288334336` sets a 3,136 MiB limit.
+Read `detail-bias`, `over-limit` and `region-refused` at each stop and inspect the water from `glacier`. The RTX 2060 benchmark build at `ca460676ec` started with an empty cache. The original set fit under 4,096 MiB. At `meadow` it settled with `over-limit=0B` and `region-refused=0`, and the lake drew from `glacier`. This reading did not exercise coarsening. A lower limit can exercise the transition to coarser meshes. For example, `host.memory budget device 3288334336` sets a 3,136 MiB limit.
 
 ### The mesh region's mapped backing
 

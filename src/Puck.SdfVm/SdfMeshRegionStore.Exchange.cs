@@ -12,6 +12,9 @@ public sealed partial class SdfMeshRegionStore {
     private readonly record struct ExchangeKey(SdfWorldTables Client, object Previous, object Next);
 
     private readonly Dictionary<ExchangeKey, LandingJob> m_exchanges = [];
+    private long m_exchangeRefusals;
+    private long m_exchangeDeferrals;
+    private long m_exchangeSubmissions;
     private readonly List<(SdfWorldTables Client, LandingJob Upload)> m_abandonedExchanges = [];
     private readonly List<ExchangeKey> m_finishedExchanges = [];
     private readonly List<SdfMesh> m_exchangeLeaving = [];
@@ -31,9 +34,15 @@ public sealed partial class SdfMeshRegionStore {
             LandPacks();
             var key = new ExchangeKey(client, previous, next);
             m_exchanges.TryGetValue(key, out var upload);
+            if (upload is { Submitted: false }) {
+                // Provisioning held the attempt. Re-prove the ranges and ask for its buffer again.
+                AbandonExchange(key);
+                upload = null;
+            }
             if (upload is { Settled: false }) { return false; }
             if (upload is null && ExchangePacksOf(client) >= UploadSlots) { return false; }
-            if (upload is not null && (!upload.Packed || (upload.PackFault is not null) || upload.Failures is { Count: > 0 })) {
+            if (upload is not null && (!upload.Packed || upload.Unreadable || upload.PackFault is not null || upload.Failures is { Count: > 0 })) {
+                if (upload.PackFault?.SourceException is GpuMemoryRefusedException or HostMemoryRefusedException) { m_exchangeRefusals++; }
                 AbandonExchange(key);
                 return false;
             }
@@ -98,12 +107,19 @@ public sealed partial class SdfMeshRegionStore {
             } catch (Exception error) when (error is GpuMemoryRefusedException or GpuCreationFaultException or
                 GpuRecordingFaultException or GpuSubmissionAbandonedException) {
                 m_region.CancelGathers(upload.Buffer!);
+                if (error is GpuMemoryRefusedException { Deferred: true }) {
+                    m_exchangeDeferrals++;
+                } else {
+                    if (error is GpuMemoryRefusedException) { m_exchangeRefusals++; }
+                    AbandonExchange(key);
+                }
                 return false;
             } finally {
                 m_retired.Hold(commands);
                 m_retired.Hold(new UploadSlot(this, slot));
             }
             ReturnLandingBuffer(upload.Buffer, used: true, retire: true);
+            m_exchangeSubmissions++;
             ReleasePackClaims(upload);
             _ = m_exchanges.Remove(key);
 
@@ -152,7 +168,8 @@ public sealed partial class SdfMeshRegionStore {
     }
 
     private void BeginExchange(ExchangeKey key, Puck.Hosting.Jobs.JobPool? jobs) {
-        var upload = new LandingJob(this) { Packer = new MeshWords(m_hostCopies) };
+        var upload = new LandingJob(this);
+        var deferred = false;
         try {
             foreach (var mesh in m_exchangeArriving) {
                 if (!mesh.TryAcquire(cached: false)) { return; }
@@ -166,10 +183,17 @@ public sealed partial class SdfMeshRegionStore {
             Array.Fill(upload.PackedSlices, true);
             m_exchanges.Add(key, upload);
             SubmitPack(job: upload, jobs: jobs);
+        } catch (GpuMemoryRefusedException error) when (error.Deferred) {
+            // Provisioning is not a refusal. Keep the key visible to the bake through its next
+            // observation, even when no work could be submitted to a worker yet.
+            m_exchangeDeferrals++;
+            m_exchanges[key] = upload;
+            deferred = true;
         } catch (Exception error) when (error is GpuMemoryRefusedException or HostMemoryRefusedException) {
-            // The group will accept its coarser tier if storage remains tight.
+            // An exchange replaces every piece in one submission. It cannot land just a prefix.
+            m_exchangeRefusals++;
         } finally {
-            if (!upload.Submitted) {
+            if (!upload.Submitted && !deferred) {
                 _ = m_exchanges.Remove(key);
                 ReleasePackClaims(upload);
                 ReturnLandingBuffer(upload.Buffer, used: false);
@@ -177,11 +201,11 @@ public sealed partial class SdfMeshRegionStore {
         }
     }
 
-    // Whether a replacement's words are being packed: its pack has not settled. Reads the pool's status alone, so it
-    // installs nothing and may be asked from any thread.
+    // A settled pack can still wait for a command slot or earlier readers. Until submission or
+    // explicit abandonment the bake must keep its predecessor drawable and the candidate alive.
     internal bool PacksExchange(SdfWorldTables client, object previous, object next) {
         lock (m_gate) {
-            return m_exchanges.TryGetValue(new(client, previous, next), out var upload) && !upload.IsSettled;
+            return m_exchanges.ContainsKey(new(client, previous, next));
         }
     }
 
@@ -206,7 +230,7 @@ public sealed partial class SdfMeshRegionStore {
     // once its pack settles (ReapExchanges), since a unit may still write its buffer.
     private void AbandonExchange(ExchangeKey key) {
         if (!m_exchanges.Remove(key, out var upload)) { return; }
-        if (upload.Settled) { ReleaseExchange(upload); }
+        if (!upload.Submitted || upload.Settled) { ReleaseExchange(upload); }
         else {
             upload.Cancel();
             m_abandonedExchanges.Add((key.Client, upload));
@@ -256,7 +280,7 @@ public sealed partial class SdfMeshRegionStore {
     // Releases a replacement's claims and buffer once its pack has settled, or stops a pack that has not, waiting for the
     // unit writing it at most (LandingJob.Stop), as the store goes.
     private void ReleaseExchange(LandingJob upload) {
-        if (!upload.Settled) { upload.Stop(); }
+        if (upload.Submitted && !upload.Settled) { upload.Stop(); }
         if (upload.PackFault is { } fault) {
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[sdf.mesh-region] replacement packing failed: {fault.SourceException.Message}");
         }

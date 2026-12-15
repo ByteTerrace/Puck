@@ -31,6 +31,7 @@ public sealed partial class SdfMeshPathBake {
     // frame evicts; the evictions made and the bytes of the finer tiers they let go; the groups in reach that drew no
     // standing mesh at the latest frame, and the frames that had any.
     private readonly List<Group> m_evictions = [];
+    private long m_unstoredEvicted;
     private long m_evicted;
     private long m_evictedBytes;
     private int m_holes;
@@ -89,7 +90,8 @@ public sealed partial class SdfMeshPathBake {
     private void OfferDetail(SdfWorldTables tables) {
         var grant = tables.Grant;
         var selector = grant.Selector;
-        var needed = selector.DetailShortfall - tables.PendingRetiredBytes;
+        var host = selector.HostShortfall;
+        var needed = host > 0 ? host : selector.DetailShortfall - tables.PendingRetiredBytes;
         if (needed <= 0) { selector.EndPressure(); return; }
         var weight = Weight;
         m_detailOffers.Clear();
@@ -97,6 +99,7 @@ public sealed partial class SdfMeshPathBake {
             var group = m_keepers[index];
             if (!CanEvict(group) || group.SharedMinimum || group.Live || !group.DrawsOwn ||
                 ReferenceEquals(group.Mesh, group.KeptFloor)) { continue; }
+            if (host > 0 && group.Mesh!.UnstoredBytes == 0) { continue; }
             m_detailOffers.Add((group, (DisplayRankOf(group, weight), -group.Index)));
         }
         m_lowest.EnqueueRange(m_detailOffers);
@@ -106,13 +109,13 @@ public sealed partial class SdfMeshPathBake {
         while (needed > 0 && m_evictions.Count < SdfMeshTier.MaxInFlight &&
             m_lowest.TryDequeue(out var group, out var priority) && priority.Rank <= next) {
             if (AnyPiece(group.KeptFloor!, tables, static (region, piece) => !region.MeshStands(piece)) ||
-                AnyPiece(group.Mesh!, tables, static (region, piece) => !region.MeshStands(piece))) { continue; }
+                (host == 0 && AnyPiece(group.Mesh!, tables, static (region, piece) => !region.MeshStands(piece)))) { continue; }
             if (!offered) {
                 offered = true;
                 if (!selector.Offer(grant, priority.Rank, out next)) { break; }
             }
             m_evictions.Add(group);
-            needed -= group.PlacedBytes;
+            needed -= host > 0 ? group.Mesh!.UnstoredBytes : group.PlacedBytes;
         }
         m_lowest.Clear();
         if (!offered) { _ = selector.Offer(grant, float.PositiveInfinity, out _); }
@@ -182,7 +185,14 @@ public sealed partial class SdfMeshPathBake {
             floor.DemandedTier = group.DemandedTier;
             floor.DemandPixel = group.DemandPixel;
             floor.RetierDeltaBytes = -bytes;
-            _ = StartReplacement(group: floor, index: index, old: group);
+            // A disk shortfall leaves the cache owning the entire host payload. Drop that claim
+            // only after the replacement has acquired the floor. Draw and transfer leases still
+            // protect readers of the old surface until submission and retirement.
+            var unstored = detail.UnstoredBytes;
+            if (StartReplacement(group: floor, index: index, old: group) != TierStart.None && unstored > 0) {
+                Library.YieldUnstored(group.Sealed, group.Identity);
+                m_unstoredEvicted += unstored;
+            }
         }
         m_evictions.Clear();
     }
@@ -445,7 +455,7 @@ public sealed partial class SdfMeshPathBake {
                 if (TraceOf(group: group) is null) { drawn++; } else { traced++; }
             }
             judging = (Volatile.Read(location: ref m_judgeOwner)?.Unsettled ?? 0);
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-not-ready={notReady} floor-bake-failed={bakeFailed} floor-evicted={evicted} floor-promoted={Interlocked.Read(ref m_promotedFloors)} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-not-ready={notReady} floor-bake-failed={bakeFailed} floor-evicted={evicted} floor-promoted={Interlocked.Read(ref m_promotedFloors)} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B evicted-unstored={m_unstoredEvicted}B holes={m_holes} hole-frames={m_holeFrames}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-floor={traced} trace-drawn={drawn} trace-admitted={Interlocked.Read(location: ref m_admittedFloors)} trace-declined={Interlocked.Read(location: ref m_declinedFloors)} trace-kept={Interlocked.Read(location: ref m_keptVerdicts)} trace-judging={judging}");
             for (var kind = 0; (kind < bytes.Length); kind++) {
                 var name = ((FloorClass)kind).ToString().ToLowerInvariant();

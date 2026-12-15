@@ -633,7 +633,7 @@ public enum SdfResidencyMinimum : byte {
 /// </para>
 /// Called on the frame thread, apart from the reads the selector's line makes.
 /// </summary>
-public sealed class SdfResidencyGrant : IDisposable {
+public sealed partial class SdfResidencyGrant : IDisposable {
     // The region's reservation; null for a residency's grant, which budgets detail and reserves nothing.
     private readonly MemoryAccount.DeviceReservation? m_reservation;
     private readonly SdfResidencySelector m_selector;

@@ -105,6 +105,10 @@ public sealed partial record SdfMesh {
     /// (<see cref="SdfMeshChunks.Join"/>).</summary>
     public long StorageBytes => (m_payload?.Charged ?? ManagedBytes());
 
+    // A stored product can release its planes while still drawn. A native product without a store
+    // entry instead needs its last live and cached claims to leave. Count only the planes it owns.
+    internal long UnstoredBytes => LetsGoPlanes ? 0L : m_payload?.Charged ?? 0L;
+
     // A draw can borrow both geometry and material planes. Attribute a shared host allocation to every
     // reader, using its current account balance so planes released since publication cost zero.
     internal void MarkHostStorage(Dictionary<MemoryAccount.Owner, bool> owners, bool selected) =>

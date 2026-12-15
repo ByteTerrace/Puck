@@ -4489,7 +4489,7 @@ public sealed partial class SdfMeshPathBake {
     // Publishes a group's mesh: copies it into the library's storage under the process account and lands it. The group's
     // final lattice went with its contour, so before the copy its admission gives up the room it no longer holds, which
     // the copy's own owners then charge. A copy the account still has no room for waits, parked with the bytes refused,
-    // until the group can reserve them again (ResumeParked), and is published then: the group never fails for it.
+    // until the group can reserve them again (ResumeParked) or the residency settles coarser (ObserveCopies).
     private void PublishMesh(Group group, SdfMesh? mesh, int merged) {
         if (Library.Disk is not { } disk || !StageCodeCurrent(group)) {
             SdfMesh? stored;
@@ -5077,10 +5077,10 @@ public sealed partial class SdfMeshPathBake {
             if (change is DrawChange.Clear or DrawChange.RefusePlacement) {
                 var named = NamesAhead;
                 CancelDrawExchange();
-                m_shown?.Release();
-                m_shown = null;
-                m_standIn = null;
                 if (change == DrawChange.Clear) {
+                    m_shown?.Release();
+                    m_shown = null;
+                    m_standIn = null;
                     m_mesh?.Release();
                     m_mesh = null;
                 } else if (!named) {
@@ -5160,7 +5160,7 @@ public sealed partial class SdfMeshPathBake {
         // The mesh the frame draws for the group: the one its product replaces while that lands ahead, else its product.
         public SdfMesh? Shown => m_shown ?? (PlacementRefused ? null : m_mesh);
         // Whether the group's product waits for its words to stand in the mesh region before it takes the draws.
-        public bool Ahead => m_shown is not null && m_mesh is not null;
+        public bool Ahead => !PlacementRefused && m_shown is not null && m_mesh is not null;
         public bool NamesAhead => Ahead || PlacementRefused;
         public bool AheadListed { get; set; }
         private void CancelDrawExchange() {

@@ -739,7 +739,8 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     internal bool Refuses(SdfMesh mesh) {
         lock (m_gate) { return RefusesOne(mesh) || (mesh.GeometrySource is { } source && RefusesOne(source)); }
     }
-    private bool RefusesOne(SdfMesh mesh) => m_arena.Refused.Contains(mesh) || m_owed.IsSetAside(mesh) || HasNoBacking(mesh);
+    private bool RefusesOne(SdfMesh mesh) => m_arena.Refused.Contains(mesh) || m_owed.IsSetAside(mesh) || HasNoBacking(mesh) ||
+        (HostLandingRequest > 0 && LandsOne(mesh) && mesh.Resident);
 
     // Whether the latest fit was refused memory, not only deferred to the provisioning thread (m_backingDeferred).
     private bool MemoryRefused => m_backingRefused && !m_backingDeferred;
@@ -757,7 +758,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private bool RefusesAheadOne(SdfMesh mesh) => m_arena.AheadRefused.Contains(mesh) || RefusesOne(mesh);
     /// <summary>Gets whether any mesh may be refused now (<see cref="Refuses"/>), so a reader with nothing refused skips
     /// asking mesh by mesh.</summary>
-    internal bool HasRefusals { get { lock (m_gate) { return m_arena.Refused.Count != 0 || m_owed.HasSetAside || MemoryRefused; } } }
+    internal bool HasRefusals { get { lock (m_gate) { return m_arena.Refused.Count != 0 || m_owed.HasSetAside || MemoryRefused || HostLandingRequest > 0; } } }
 
     // Called only during a background admission on the frame thread. An owed geometry is never bound. `unplaced` tells a
     // refusal for the scene's own meshes (one the region does not place or whose words do not stand, which only a scene

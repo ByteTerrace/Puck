@@ -79,12 +79,14 @@ public sealed partial class SdfMeshPathBake {
             m_reloads.Clear();
             foreach (var (_, _, room, _) in m_parked) { room.Dispose(); }
             m_parked.Clear();
+            if (m_detail is { } grant) { Volatile.Write(ref grant.HostCopyRequest, 0L); }
             m_doneThrough = m_stillThrough = 0;
         }
     }
 
     // A landing time belongs to one device. CPU products can outlive its tables.
     private void ResetPlacements(SdfWorldTables? tables) {
+        if (m_detail is { } grant) { Volatile.Write(ref grant.HostCopyRequest, 0L); }
         m_observedTables = tables;
         m_allResident = false;
         m_regionNamedBytes = 0;
@@ -713,6 +715,7 @@ public sealed partial class SdfMeshPathBake {
             }
             // The region's account is read every frame: the next frame's tiers are budgeted by it (Retier).
             m_regionNamedBytes = ((long)tables.MeshRegionNamedBytes);
+            ObserveCopies(tables.Grant);
             ServeAhead(tables: tables);
             var refused = tables.MeshRegionRefused;
             m_regionRefused = refused + m_refusedAhead;
@@ -898,7 +901,7 @@ public sealed partial class SdfMeshPathBake {
         if (group.PlacementRefused || group.RetryPending || !group.Done) { return; }
         group.RefusedFrames = state == AheadState.Refused ? group.RefusedFrames + 1 : 0;
         if (group.RefusedFrames < MostAheadFrames) { return; }
-        if (group.Tier < group.CoarsestTier && !(group.Replaces is { DrawsOwn: true, Shown: { } previous } &&
+        if (LandsAhead && group.Tier < group.CoarsestTier && !(group.Replaces is { DrawsOwn: true, Shown: { } previous } &&
             PlacementOf(tables, previous) == AheadState.Stands)) {
             QueueDrawRetry(group, m_preparedFrames);
         } else {
@@ -1282,6 +1285,7 @@ public sealed partial class SdfMeshPathBake {
             // The detail budget's debt (SdfMeshTier): the groups that still owe a finer tier, the worst
             // such group's cell in display pixels and the longest wait, now and since the bake started, the finer tiers
             // landed, and the resident triangles by the tier they were baked at.
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" copy-refusals={m_copyRefusals} parked-copies={m_parked.Count}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
