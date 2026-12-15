@@ -36,7 +36,7 @@ public sealed class GpuMemoryReading {
         Serial = serial;
         Estimated = estimated;
         Layout = segments;
-        Segments = readings;
+        m_rows = readings;
     }
 
     /// <summary>Gets the reading of a host with no device brought up.</summary>
@@ -53,7 +53,12 @@ public sealed class GpuMemoryReading {
     /// <summary>Gets the device's segments and their pools, or <see langword="null"/> when nothing was read.</summary>
     public GpuMemorySegments? Layout { get; }
     /// <summary>Gets each segment's figures, in index order; empty when nothing was read.</summary>
-    public IReadOnlyList<GpuSegmentReading> Segments { get; }
+    public IReadOnlyList<GpuSegmentReading> Segments => m_rows;
+    private readonly GpuSegmentReading[] m_rows;
+
+    /// <summary>Returns a frame view backed by this immutable reading.</summary>
+    /// <returns>The same figures, without another copy.</returns>
+    public GpuMemoryReadingView Borrow() => new(this, m_rows);
 
     /// <summary>Returns the reading of a device that was lost and is being recreated.</summary>
     /// <param name="serial">The serial of the last reading the lost device published.</param>
@@ -69,8 +74,13 @@ public sealed class GpuMemoryReading {
     /// <exception cref="ArgumentException"><paramref name="readings"/> does not hold one reading per segment, in order.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="serial"/> is zero.</exception>
     public static GpuMemoryReading Read(GpuMemorySegments segments, ReadOnlySpan<GpuSegmentReading> readings, bool estimated, ulong serial) {
-        ArgumentNullException.ThrowIfNull(argument: segments);
         ArgumentOutOfRangeException.ThrowIfZero(value: serial);
+        Validate(segments: segments, readings: readings);
+        return new(estimated: estimated, readings: readings.ToArray(), segments: segments, serial: serial, state: GpuMemoryReadingState.Read);
+    }
+
+    internal static void Validate(GpuMemorySegments segments, ReadOnlySpan<GpuSegmentReading> readings) {
+        ArgumentNullException.ThrowIfNull(argument: segments);
 
         if (readings.Length != segments.Segments.Count) {
             throw new ArgumentException(message: $"A reading holds one figure set per segment: {segments.Segments.Count} segments, {readings.Length} readings.", paramName: nameof(readings));
@@ -80,9 +90,43 @@ public sealed class GpuMemoryReading {
                 throw new ArgumentException(message: $"Reading {index} names segment {readings[index].Segment.Name}, not {segments.Segments[index].Name}.", paramName: nameof(readings));
             }
         }
-
-        return new(estimated: estimated, readings: readings.ToArray(), segments: segments, serial: serial, state: GpuMemoryReadingState.Read);
     }
+}
+
+/// <summary>One synchronous read on the device's frame thread. The producer owns the rows until the next
+/// refresh, loss or teardown. Copy before that boundary. Cross-thread and retained readers use
+/// <see cref="IGpuDeviceContext.MemoryReading"/>.</summary>
+public readonly ref struct GpuMemoryReadingView {
+    internal GpuMemoryReadingView(GpuMemoryReading snapshot, ReadOnlySpan<GpuSegmentReading> rows) {
+        Snapshot = snapshot;
+        Segments = rows;
+        Layout = snapshot.Layout;
+        Estimated = snapshot.Estimated;
+        Serial = snapshot.Serial;
+        Publication = (snapshot, 0UL);
+    }
+
+    internal GpuMemoryReadingView(GpuMemorySegments layout, ReadOnlySpan<GpuSegmentReading> rows, bool estimated, ulong serial, object source, ulong revision) {
+        Layout = layout;
+        Segments = rows;
+        Estimated = estimated;
+        Serial = serial;
+        Publication = (source, revision);
+    }
+
+    /// <summary>Gets the immutable backing reading of a fixed view. Live rows have no snapshot.</summary>
+    public GpuMemoryReading? Snapshot { get; }
+    /// <summary>Gets the device's segments, absent on device loss or before the first refresh.</summary>
+    public GpuMemorySegments? Layout { get; }
+    /// <summary>Gets the published values in layout order.</summary>
+    public ReadOnlySpan<GpuSegmentReading> Segments { get; }
+    /// <summary>Gets whether the values are estimates.</summary>
+    public bool Estimated { get; }
+    /// <summary>Gets the budget serial. It stands through a usage-only change.</summary>
+    public ulong Serial { get; }
+    /// <summary>Gets the identity of this publication. A new device has a distinct source and any changed
+    /// figure advances the revision, even when its budget stands.</summary>
+    public (object Source, ulong Revision) Publication { get; }
 }
 
 /// <summary>
@@ -90,13 +134,19 @@ public sealed class GpuMemoryReading {
 /// change (Direct3D 12's budget-change event), when it has not read yet, and otherwise at most once every
 /// <see cref="Interval"/>, since usage moves with every allocation and no API signals it; and a published reading's
 /// <see cref="GpuMemoryReading.Serial"/> moves only when a budget, the segments or the estimate differ from the last
-/// reading, never for usage alone. The serial is what a reader that derives something from the budgets (the account's
-/// spend limits) watches, and usage is fresh in every reading whatever the serial. Called on one thread, the one that
-/// refreshes.
+/// reading, never for usage alone. Refresh and borrow on one owning thread. Any thread can request an
+/// immutable <see cref="Reading"/> without racing the frame thread's next publication.
 /// </summary>
 /// <param name="serial">The serial of the last reading the device's predecessor published, so a recreated device's
 /// serial keeps moving forward; zero for none.</param>
 public sealed class GpuMemoryReadingRefresh(ulong serial) {
+    private readonly Lock m_gate = new();
+    private readonly object m_source = new();
+    private GpuMemoryReading? m_snapshot = GpuMemoryReading.Absent;
+    private GpuMemorySegments? m_layout;
+    private GpuSegmentReading[] m_rows = [];
+    private ulong m_revision;
+    private bool m_estimated;
     private long m_readAt;
     private bool m_read;
 
@@ -107,40 +157,64 @@ public sealed class GpuMemoryReadingRefresh(ulong serial) {
     /// <summary>Gets the serial of the last reading published, or the predecessor's before the first.</summary>
     public ulong Serial { get; private set; } = serial;
 
+    /// <summary>Gets the latest immutable reading, shared between readers until any figure changes.</summary>
+    public GpuMemoryReading Reading {
+        get {
+            lock (m_gate) {
+                return m_snapshot ??= GpuMemoryReading.Read(m_layout!, m_rows, m_estimated, Serial);
+            }
+        }
+    }
+
+    /// <summary>Reads on the refresh thread, valid until this device next publishes or is lost.</summary>
+    /// <returns>A view of the current publication, without making a snapshot.</returns>
+    public GpuMemoryReadingView Borrow() => ((m_layout is null)
+        ? m_snapshot!.Borrow()
+        : new GpuMemoryReadingView(m_layout, m_rows, m_estimated, Serial, m_source, m_revision));
+
+    /// <summary>Publishes the loss of this device, retaining its budget serial for recreation.</summary>
+    public void MarkLost() {
+        lock (m_gate) {
+            m_layout = null;
+            m_snapshot = GpuMemoryReading.Lost(serial: Serial);
+        }
+    }
+
     /// <summary>Returns whether a read is due.</summary>
     /// <param name="timestamp">The time now, in <see cref="System.Diagnostics.Stopwatch"/> ticks.</param>
     /// <param name="signalled">Whether the API signalled a change since the last read, or the device changed.</param>
     /// <returns>Whether to read.</returns>
     public bool Due(long timestamp, bool signalled) => (signalled || !m_read || ((timestamp - m_readAt) >= Interval));
-    /// <summary>Records a read and returns the reading to publish, its serial moved when its budgets, segments or estimate
-    /// differ from <paramref name="last"/>'s.</summary>
-    /// <param name="last">The reading published before.</param>
+    /// <summary>Copies the driver's latest figures. Publishes only a changed reading and advances the
+    /// budget serial when its budgets, layout or estimate flag differ.</summary>
     /// <param name="segments">The device's segments.</param>
     /// <param name="readings">One reading for each of <paramref name="segments"/>, in its order.</param>
     /// <param name="estimated">Whether the figures are estimates.</param>
     /// <param name="timestamp">The time of the read, in <see cref="System.Diagnostics.Stopwatch"/> ticks.</param>
-    /// <returns>The reading.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="last"/> or <paramref name="segments"/> is
-    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="segments"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="readings"/> does not hold one reading per segment, in order.</exception>
-    public GpuMemoryReading Publish(GpuMemoryReading last, GpuMemorySegments segments, ReadOnlySpan<GpuSegmentReading> readings, bool estimated, long timestamp) {
-        ArgumentNullException.ThrowIfNull(argument: last);
-        var changed = ((last.State != GpuMemoryReadingState.Read) || !ReferenceEquals(objA: last.Layout, objB: segments) || (last.Estimated != estimated) || (last.Segments.Count != readings.Length));
+    public void Publish(GpuMemorySegments segments, ReadOnlySpan<GpuSegmentReading> readings, bool estimated, long timestamp) {
+        GpuMemoryReading.Validate(segments, readings);
+        var budgetChanged = (!ReferenceEquals(m_layout, segments) || (m_estimated != estimated));
+        var same = !budgetChanged;
 
-        var same = !changed && last.Serial == Serial;
-        for (var index = 0; !changed && index < readings.Length; index++) {
-            var prior = last.Segments[index];
-            changed = prior.Budget != readings[index].Budget;
-            same &= prior == readings[index];
+        for (var index = 0; !budgetChanged && (index < readings.Length); index++) {
+            budgetChanged = (m_rows[index].Budget != readings[index].Budget);
+            same &= (m_rows[index] == readings[index]);
         }
 
-        // A usage-only change still publishes a new immutable snapshot under the same serial.
-        var reading = same ? last : GpuMemoryReading.Read(estimated: estimated, readings: readings, segments: segments, serial: (changed ? (Serial + 1UL) : Serial));
-
-        Serial = reading.Serial;
+        if (!same) {
+            lock (m_gate) {
+                if (m_rows.Length != readings.Length) { m_rows = new GpuSegmentReading[readings.Length]; }
+                readings.CopyTo(m_rows);
+                m_layout = segments;
+                m_estimated = estimated;
+                if (budgetChanged) { Serial++; }
+                m_revision++;
+                m_snapshot = null;
+            }
+        }
         m_readAt = timestamp;
         m_read = true;
-
-        return reading;
     }
 }

@@ -92,15 +92,18 @@ public sealed class VulkanRenderer(
     GpuMemoryProfile IGpuDeviceContext.MemoryProfile => (m_device?.MemoryProfile ?? default);
     // Published by RefreshMemoryReading on the frame thread; any thread may read it.
     GpuMemoryReading IGpuDeviceContext.MemoryReading => ((m_device is not null)
-        ? Volatile.Read(location: ref m_memoryReading)
+        ? m_memoryRefresh.Reading
         : ((m_memoryRefresh.Serial == 0UL)
             ? GpuMemoryReading.Absent
             : GpuMemoryReading.Lost(serial: m_memoryRefresh.Serial)));
 
+    GpuMemoryReadingView IGpuDeviceContext.BorrowMemoryReading() => ((m_device is not null)
+        ? m_memoryRefresh.Borrow()
+        : ((IGpuDeviceContext)this).MemoryReading.Borrow());
+
     // Vulkan's budget has no change signal, so the frame thread reads it at the backends' fixed interval; one rule across
     // devices, so a recreated device's serial keeps moving forward.
     private readonly GpuMemoryReadingRefresh m_memoryRefresh = new(serial: 0UL);
-    private GpuMemoryReading m_memoryReading = GpuMemoryReading.Absent;
     private GpuSegmentReading[] m_budgetScratch = [];
 
     private VulkanLogicalDevice? m_memoryReadDevice;
@@ -147,13 +150,7 @@ public sealed class VulkanRenderer(
         );
 
         m_memoryReadDevice = device;
-        Volatile.Write(location: ref m_memoryReading, value: m_memoryRefresh.Publish(
-            estimated: estimated,
-            last: Volatile.Read(location: ref m_memoryReading),
-            readings: readings,
-            segments: segments,
-            timestamp: now
-        ));
+        m_memoryRefresh.Publish(estimated: estimated, readings: readings, segments: segments, timestamp: now);
     }
 
     /// <summary>Gets the logical device, valid after <see cref="Initialize"/>. Any thread may read it; a creation holds

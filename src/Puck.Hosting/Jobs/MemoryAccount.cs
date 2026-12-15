@@ -202,8 +202,16 @@ public sealed class MemoryAccount {
     private bool m_authoringOnPlayBar;
     private long m_negativeResiduals;
 
-    private GpuMemoryReading m_device = GpuMemoryReading.Absent;
+    // The account owns its rows from RecordCurrent through the next publication. Only the immutable
+    // snapshots escape ReadPools. The budget serial alone cannot distinguish usage-only changes.
+    private (object Source, ulong Revision) m_devicePublication = (GpuMemoryReading.Absent, 0UL);
+    private GpuMemoryReading? m_device = GpuMemoryReading.Absent;
+    private GpuMemorySegments? m_deviceLayout;
+    private ulong m_deviceSerial;
+    private bool m_deviceEstimated;
+    private GpuSegmentReading[] m_deviceRows = [];
     private MemorySegmentLimit[] m_segmentLimits = [];
+    private MemorySegmentLimit[]? m_limitSnapshot;
 
     private HostMemorySample? m_sample;
     private long m_sampledAt;
@@ -671,9 +679,24 @@ public sealed class MemoryAccount {
     /// <exception cref="ArgumentNullException"><paramref name="reading"/> is <see langword="null"/>.</exception>
     public void Record(GpuMemoryReading reading) {
         ArgumentNullException.ThrowIfNull(argument: reading);
+        RecordCurrent(reading: reading.Borrow());
+    }
+
+    /// <summary>Records and accounts for a borrowed device reading before its producer can refresh.
+    /// Copies all live figures under the account lock. Retains no reference to the producer's row storage.</summary>
+    /// <param name="reading">The device's current publication, borrowed on the frame thread.</param>
+    public void RecordCurrent(scoped GpuMemoryReadingView reading) {
         lock (m_gate) {
-            if (ReferenceEquals(objA: reading, objB: m_device)) { return; }
-            var limits = new MemorySegmentLimit[reading.Segments.Count];
+            if ((m_devicePublication == reading.Publication) ||
+                ((reading.Snapshot is not null) && ReferenceEquals(reading.Snapshot, m_device))) { return; }
+            var count = reading.Segments.Length;
+            var limits = ((m_segmentLimits.Length == count) ? m_segmentLimits : new MemorySegmentLimit[count]);
+            if (reading.Snapshot is null && reading.Layout is not null) {
+                if (m_deviceRows.Length != count) { m_deviceRows = new GpuSegmentReading[count]; }
+                reading.Segments.CopyTo(m_deviceRows);
+            } else {
+                m_deviceRows = [];
+            }
 
             for (var index = 0; (index < limits.Length); index++) {
                 var segment = reading.Segments[index];
@@ -686,8 +709,13 @@ public sealed class MemoryAccount {
 
                 limits[index] = new(Segment: segment.Segment, Budget: budget, SpendLimit: Math.Max(val1: 0L, val2: (SpendLimitOf(budget: budget) - beyond)));
             }
-            m_device = reading;
+            m_devicePublication = reading.Publication;
+            m_deviceLayout = reading.Layout;
+            m_deviceSerial = reading.Serial;
+            m_deviceEstimated = reading.Estimated;
+            m_device = (reading.Snapshot ?? ((reading.Layout is null) ? GpuMemoryReading.Absent : null));
             m_segmentLimits = limits;
+            m_limitSnapshot = null;
             foreach (var state in m_segments.Values) {
                 if ((state.RefusedLimit is not null) && (RecordedLimit(segment: state.Segment) is { } recorded) && (recorded.Budget != state.RefusedBudget)) {
                     state.RefusedLimit = null;
@@ -889,7 +917,9 @@ public sealed class MemoryAccount {
             }
             segments.Sort(comparison: static (left, right) => ((string.CompareOrdinal(strA: left.Backend, strB: right.Backend) is var order and not 0) ? order : left.Segment.Index.CompareTo(value: right.Segment.Index)));
 
-            return new(Device: device, DeviceReading: m_device, Host: host, NegativeResiduals: m_negativeResiduals, Sample: sample, SampleAge: age, SegmentAdmissions: segments, SegmentLimits: m_segmentLimits);
+            m_device ??= GpuMemoryReading.Read(m_deviceLayout!, m_deviceRows, m_deviceEstimated, m_deviceSerial);
+            m_limitSnapshot ??= [.. m_segmentLimits];
+            return new(Device: device, DeviceReading: m_device, Host: host, NegativeResiduals: m_negativeResiduals, Sample: sample, SampleAge: age, SegmentAdmissions: segments, SegmentLimits: m_limitSnapshot);
         }
     }
 

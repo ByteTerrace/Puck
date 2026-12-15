@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
@@ -12,6 +13,83 @@ namespace Puck.Hosting.Tests;
 /// never refused a charge once it holds one; and a limit that falls under what a pool holds fires one trim.
 /// </summary>
 public sealed class MemoryAdmissionLawTests {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    // Start this test loop optimized. Its own tier transition can otherwise allocate between two updates.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public void UsageMovesAdmissionEachRefreshWithoutAllocatingOrRewritingEarlierSnapshots(bool vulkan) {
+        const ulong Budget = 8UL << 30;
+        var segments = (vulkan
+            ? GpuMemorySegments.FromVulkan(profile: default, memoryTypes: [1, 0, 2, 1, 1, 2], memoryHeaps: [Budget, 1, Budget, 0, Budget, 1])
+            : GpuMemorySegments.FromDirectX(profile: default));
+        var rows = segments.Segments.Select(segment => new GpuSegmentReading(segment, Budget, 0UL, null, null)).ToArray();
+        var producer = new GpuMemoryReadingRefresh(serial: 7UL);
+        var account = new MemoryAccount(availablePhysicalBytes: static () => null, clock: static () => 1L, installedPhysicalBytes: (64L * Gibibyte));
+
+        // Exercise both the first publication and its usage-only update before measuring the settled path.
+        rows[0] = rows[0] with { Usage = 1UL };
+        producer.Publish(segments, rows, false, 0L);
+        account.RecordCurrent(producer.Borrow());
+        rows[0] = rows[0] with { Usage = 0UL };
+        producer.Publish(segments, rows, false, 1L);
+        account.RecordCurrent(producer.Borrow());
+        var earlier = account.ReadPools();
+        var original = producer.Reading;
+        var limit = earlier.SegmentLimits[0].SpendLimit;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (var turn = 1; (turn <= 8192); turn++) {
+            rows[0] = rows[0] with { Usage = (ulong)turn };
+            producer.Publish(segments, rows, false, (turn * GpuMemoryReadingRefresh.Interval));
+            account.RecordCurrent(producer.Borrow());
+        }
+
+        var allocated = (GC.GetAllocatedBytesForCurrentThread() - before);
+
+        Assert.Equal(0L, allocated);
+        Assert.Equal(8UL, producer.Serial);
+        Assert.Equal(0UL, original.Segments[0].Usage);
+        Assert.Equal(0UL, earlier.DeviceReading.Segments[0].Usage);
+        Assert.Equal(limit, earlier.SegmentLimits[0].SpendLimit);
+
+        // Neither the driver's scratch nor a publication the account has yet to see may change what it recorded.
+        rows[0] = rows[0] with { Usage = 13UL };
+        Assert.Equal(8192UL, producer.Reading.Segments[0].Usage);
+        producer.Publish(segments, rows, false, (8193L * GpuMemoryReadingRefresh.Interval));
+        var recorded = account.ReadPools();
+
+        Assert.Equal(8192UL, recorded.DeviceReading.Segments[0].Usage);
+        Assert.Equal(limit - 8192L, recorded.SegmentLimits[0].SpendLimit);
+        Assert.Equal(earlier.DeviceReading.Serial, recorded.DeviceReading.Serial);
+        account.Record(recorded.DeviceReading);
+        Assert.Same(recorded.SegmentLimits, account.ReadPools().SegmentLimits);
+        account.RecordCurrent(producer.Borrow());
+        Assert.Equal(limit - 13L, account.ReadPools().SegmentLimits[0].SpendLimit);
+        Assert.Equal(limit - 8192L, recorded.SegmentLimits[0].SpendLimit);
+
+        producer.MarkLost();
+        account.RecordCurrent(producer.Borrow());
+        Assert.Equal(GpuMemoryReadingState.Lost, account.ReadPools().DeviceReading.State);
+        Assert.Empty(account.ReadPools().SegmentLimits);
+        Assert.Equal(8192UL, recorded.DeviceReading.Segments[0].Usage);
+
+        producer.Publish(segments, rows, false, (8194L * GpuMemoryReadingRefresh.Interval));
+        account.RecordCurrent(producer.Borrow());
+        Assert.Equal(9UL, account.ReadPools().DeviceReading.Serial);
+        // Equal serials and revisions on two different producers name independent readings.
+        var other = new GpuMemoryReadingRefresh(serial: 8UL);
+        var replacement = new GpuMemoryReadingRefresh(serial: 8UL);
+        other.Publish(segments, rows, false, 0L);
+        account.RecordCurrent(other.Borrow());
+        rows[0] = rows[0] with { Usage = 42UL };
+        replacement.Publish(segments, rows, false, 0L);
+        account.RecordCurrent(replacement.Borrow());
+        Assert.Equal(limit - 42L, account.ReadPools().SegmentLimits[0].SpendLimit);
+        account.Record(GpuMemoryReading.Absent);
+        Assert.Same(GpuMemoryReading.Absent, account.ReadPools().DeviceReading);
+    }
+
     [Fact]
     public void AWorkspaceRetryMustAlsoFitItsElasticOutput() {
         var now = 1L;

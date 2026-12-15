@@ -37,6 +37,10 @@ public interface IGpuDeviceContext {
     /// <see cref="RefreshMemoryReading"/>. A device not brought up reads <see cref="GpuMemoryReading.Absent"/>, and one
     /// lost or being recreated reads <see cref="GpuMemoryReadingState.Lost"/>. Safe to read from any thread.</summary>
     GpuMemoryReading MemoryReading { get; }
+    /// <summary>Borrows the latest device reading on the frame thread. Consume it synchronously, before refresh
+    /// or teardown. Readers that keep a reading or work on another thread use <see cref="MemoryReading"/>.</summary>
+    /// <returns>All visible figures, including usage changes under the same budget serial.</returns>
+    GpuMemoryReadingView BorrowMemoryReading() => MemoryReading.Borrow();
     /// <summary>Gets the clock that meters the device's background work: what its credit accrues by, how long a deferred
     /// job waits and how stale a probe's light is. A device runs on the host's own clock; a test device hands out a clock
     /// it steps by frames (<c>VirtualClock</c>), so the frames a law drives, never the wall time they happen to take,
