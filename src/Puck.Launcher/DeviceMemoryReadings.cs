@@ -31,7 +31,7 @@ public static class DeviceMemoryReadings {
 
         if (rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var device)) {
             device.RefreshMemoryReading();
-            account.Record(reading: device.MemoryReading);
+            account.RecordCurrent(reading: device.BorrowMemoryReading());
             read = Stopwatch.GetTimestamp();
             _ = device.ReserveMemory(bytes: ((ulong)account.FloorOf(pool: GpuMemorySegments.ExpectedPool(role: GpuMemoryRole.DeviceLocal, unifiedMemory: device.MemoryProfile.UnifiedMemory))));
             reserved = Stopwatch.GetTimestamp();

@@ -212,6 +212,11 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         : GpuMemoryReading.Absent));
 
     /// <inheritdoc />
+    public GpuMemoryReadingView BorrowMemoryReading() => ((m_created && (Volatile.Read(location: ref m_videoMemory) is { } memory))
+        ? memory.Borrow()
+        : MemoryReading.Borrow());
+
+    /// <inheritdoc />
     /// <remarks>Tests the budget-change event without waiting and queries the adapter only when it is set, a second has
     /// passed or the device refused an allocation since the last refresh; a device not brought up is not brought up by
     /// it.</remarks>

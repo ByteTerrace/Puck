@@ -30,7 +30,6 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
 
     private readonly GpuMemoryReadingRefresh m_refresh;
 
-    private GpuMemoryReading m_reading = GpuMemoryReading.Absent;
     // The reservation last passed to the adapter, after clamping, and whether the adapter took it; null before the first.
     // The granular figure it was passed for, which a floor moving within one granule below it leaves standing.
     private ulong? m_reserved;
@@ -90,7 +89,10 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
 
     /// <summary>Gets the latest reading; <see cref="GpuMemoryReading.Absent"/> before the first refresh, and a lost
     /// reading once a query fails or the instance is disposed.</summary>
-    public GpuMemoryReading Reading => Volatile.Read(location: ref m_reading);
+    public GpuMemoryReading Reading => m_refresh.Reading;
+
+    // The caller consumes this on the refresh thread before the next driver query.
+    internal GpuMemoryReadingView Borrow() => m_refresh.Borrow();
 
     /// <summary>Reads every segment group again when the budget-change event is set, tested without waiting, or a second
     /// has passed since the last read (<see cref="GpuMemoryReadingRefresh"/>); otherwise makes no driver call.</summary>
@@ -122,7 +124,7 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
             try {
                 ((IDXGIAdapter3*)m_adapter)->QueryVideoMemoryInfo(NodeIndex: 0U, MemorySegmentGroup: ((DXGI_MEMORY_SEGMENT_GROUP)segment.Index), pVideoMemoryInfo: &info);
             } catch (COMException) {
-                Volatile.Write(location: ref m_reading, value: GpuMemoryReading.Lost(serial: m_refresh.Serial));
+                m_refresh.MarkLost();
 
                 return true;
             }
@@ -136,7 +138,7 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
             );
         }
 
-        Volatile.Write(location: ref m_reading, value: m_refresh.Publish(estimated: false, last: m_reading, readings: readings, segments: m_segments, timestamp: now));
+        m_refresh.Publish(estimated: false, readings: readings, segments: m_segments, timestamp: now);
 
         return true;
     }
@@ -149,7 +151,8 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
     /// <returns>The bytes the adapter last took, or <see langword="null"/> before the first reading, after disposal or
     /// when the adapter refused the call.</returns>
     public ulong? Reserve(ulong bytes) {
-        if ((0 == m_adapter) || (Reading is not { State: GpuMemoryReadingState.Read } reading)) {
+        var reading = Borrow();
+        if ((0 == m_adapter) || (reading.Layout is null)) {
             return null;
         }
 
@@ -197,6 +200,6 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
         }
 
         DirectXConstants.Release(pointer: ref m_adapter);
-        Volatile.Write(location: ref m_reading, value: GpuMemoryReading.Lost(serial: m_refresh.Serial));
+        m_refresh.MarkLost();
     }
 }
