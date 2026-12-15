@@ -357,6 +357,34 @@ public sealed partial class WorldRoutedPresentationLawTests {
         );
     }
     [Fact]
+    public void FirstPersonFadeUsesTheDestinationBodySlotsAndLeavesOtherSeatsAndWindowsAlone() {
+        var definition = Fixtures.BuildDocument() with {
+            DocumentId = "away",
+            CreationsRaw = [CreationFixtures.Sphere(id: "worn", scale: 1f)],
+            LookRowsRaw = [new WorldLook("worn", new WorldLookSource.Creation("worn"), 1f, WorldLookMotion.Default)],
+        };
+        using var away = Endpoint(identity: Away, definition: definition, position: AwayPose);
+        ClientFixtures.PrepareForms(away.Mirror.Definition);
+        using var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: away, hostFrame: static () => null);
+        using var window = WindowOf(scene);
+        var view = Capture(scene.FrameSource).Views[0];
+        window.View = view;
+        scene.BeginViews();
+        _ = scene.AddView(view, seat: 1, fadeBody: 0, opacity: 0f);
+        _ = scene.AddView(view, seat: 2, fadeBody: 0, opacity: 0.6f);
+        _ = scene.AddView(view, seat: 3, fadeBody: 999, opacity: 0f);
+        scene.EndViews();
+        var frame = Capture(scene.FrameSource);
+        Assert.True(scene.BodyStamps.TryBodyTransformSlot(0, out var first, out var count));
+        Assert.True(count > 0);
+        Assert.Equal(4, frame.Views.Count);
+        Assert.Equal(new SdfStampFade(first, count, 0f), frame.Views[0].StampFade);
+        Assert.Equal(new SdfStampFade(first, count, 0.6f), frame.Views[1].StampFade);
+        Assert.Equal(default, frame.Views[2].StampFade);
+        Assert.Equal(default, frame.Views[3].StampFade);
+    }
+
+    [Fact]
     public void ARoutedSeatsViewEmitsItsDestinationsDefinition() {
         var home = (Fixtures.BuildDocument() with { DocumentId = "home" });
 

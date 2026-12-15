@@ -1652,6 +1652,12 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
         return (creation is not null);
     }
+    // Transform slots belong to the pool that packed this frame. A seat crossing a boundary
+    // carries a body index and visibility across the latch, never a slot in its old scene.
+    internal SdfStampFade FadeForBody(int body, float opacity) =>
+        body >= 0 && TryBodyTransformSlot(body, out var first, out var count)
+            ? new SdfStampFade(first, count, opacity) : default;
+
     /// <summary>Resolves a live body's root dynamic transform, or false when its render stamp is absent.</summary>
     public bool TryBodyTransformSlot(int bodyIndex, out int transformSlot) => TryBodyTransformSlot(bodyIndex: bodyIndex, slotCount: out _, transformSlot: out transformSlot);
     /// <summary>Resolves a live body's root dynamic transform and the slots its registration reserves from it, or false

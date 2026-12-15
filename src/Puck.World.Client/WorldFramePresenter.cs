@@ -2205,15 +2205,15 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // own package. A layout transition dips only the grid inside that ceiling (ResolvedRenderScale), which
             // allocates and rebuilds nothing, so a view at a native ceiling, which reconstructs nothing, does not dip.
             var fade = m_roster.Seat(slot: slot)!.View.Fade;
+            var fadeBody = fade.Body >= 0 ? fade.Body : presentedElsewhere is null
+                ? m_anchor.PerceivedBody(slot) : m_continuum.FramedBody(slot);
             var editing = SeatEdits(slot: slot);
             var seatView = WorldCameraLook.Dress(program: m_seatProgram[slot], view: new SdfViewSnapshot(
                 Camera: camera,
                 Region: region
             ) {
                 Clip = m_seatClip[slot],
-                StampFade = (((presentedElsewhere is null) && m_animator.TryBodyTransformSlot(bodyIndex: ((fade.Body >= 0) ? fade.Body : m_anchor.PerceivedBody(slot: slot)), transformSlot: out var fadeSlot, slotCount: out var fadeSlots))
-                    ? new SdfStampFade(fadeSlot, fadeSlots, fade.Opacity)
-                    : default),
+                StampFade = presentedElsewhere is null ? m_animator.FadeForBody(fadeBody, fade.Opacity) : default,
                 // The seat's own guess layer, drawn in this view alone: every other view, camera, anchor and pointer ray
                 // reads the shared pose (WorldCreationInstances.Guess.cs). A seat presented elsewhere takes its routed
                 // scene's (WorldRoutedScene.Dress).
@@ -2253,6 +2253,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             if (m_continuum.PresentedElsewhere(slot: slot) is { } elsewhere) {
                 RouteView(
                     endpoint: elsewhere,
+                    fadeBody: fadeBody,
+                    opacity: fade.Opacity,
                     seat: slot,
                     view: (m_views.Count - 1)
                 );

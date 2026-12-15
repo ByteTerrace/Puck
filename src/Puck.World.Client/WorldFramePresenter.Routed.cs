@@ -177,14 +177,14 @@ public sealed partial class WorldFramePresenter {
     }
     // Latches a view into the scene of the world its seat is presented in, creating the scene the first frame a seat is
     // presented there.
-    private void RouteView(WorldAuthorityEndpoint endpoint, int view, int seat) {
+    private void RouteView(WorldAuthorityEndpoint endpoint, int view, int seat, int fadeBody, float opacity) {
         var scene = SceneOf(endpoint: endpoint);
 
         while (m_viewRoutes.Count < view) {
             m_viewRoutes.Add(item: (null, 0));
         }
 
-        m_viewRoutes.Add(item: (scene, scene.AddView(seat: seat, view: m_views[view])));
+        m_viewRoutes.Add(item: (scene, scene.AddView(seat: seat, view: m_views[view], fadeBody: fadeBody, opacity: opacity)));
     }
     // The scene of an endpoint's world, created the first time a seat is presented there or a window attaches to it.
     private WorldRoutedScene SceneOf(WorldAuthorityEndpoint endpoint) {

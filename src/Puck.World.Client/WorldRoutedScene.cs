@@ -46,8 +46,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     public IWorldStampSource Source => m_emitter.Source;
     private readonly Func<SdfFrame?> m_hostFrame;
     private readonly List<SdfViewSnapshot> m_views = [];
-    // The roster slot each latched seat view belongs to (-1 for none), which decides the one view the guess overlay reaches.
-    private readonly List<int> m_viewSeats = [];
+    // The roster slot selects the guess overlay. Only the destination knows the transform range for the framed body.
+    private readonly List<(int Slot, int FadeBody, float Opacity)> m_viewSeats = [];
     private readonly List<WorldRoutedWindow> m_windows = [];
     // The seats and windows the presenter latched last (EndViews), which membership changes wait for, and the views the
     // last dressed frame rendered, kept for a frame with neither: a frame always carries a view.
@@ -203,10 +203,12 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// whatever its boot frame's copy says (<see cref="SdfViewSnapshot.Elsewhere"/>).</param>
     /// <param name="seat">The roster slot whose view it is, which takes this scene's guess overlay when the guess is that
     /// seat's (<see cref="WorldCreationInstances.GuessSlot"/>); -1 for none.</param>
+    /// <param name="fadeBody">The body framed by this seat in the destination population, or -1 for none.</param>
+    /// <param name="opacity">The body's visibility in this seat's view.</param>
     /// <returns>The view's index in the scene's frames.</returns>
-    public int AddView(in SdfViewSnapshot view, int seat = -1) {
+    public int AddView(in SdfViewSnapshot view, int seat = -1, int fadeBody = -1, float opacity = 1f) {
         m_views.Add(item: (view with { Elsewhere = false }));
-        m_viewSeats.Add(item: seat);
+        m_viewSeats.Add((seat, fadeBody, opacity));
 
         return (m_views.Count - 1);
     }
@@ -251,9 +253,12 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             var guessSlot = m_emitter.BodyStamps.GuessSlot;
 
             for (var seat = 0; (seat < m_latchedSeatCount); seat++) {
-                m_dressedViews.Add(item: (((guessSlot >= 0) && (m_viewSeats[seat] == guessSlot))
-                    ? (m_views[seat] with { PoseOverlay = m_emitter.BodyStamps.GuessOverlay })
-                    : m_views[seat]));
+                var (slot, body, opacity) = m_viewSeats[seat];
+                var view = m_views[seat];
+                m_dressedViews.Add(view with {
+                    StampFade = BodyStamps.FadeForBody(body, opacity),
+                    PoseOverlay = (guessSlot >= 0 && slot == guessSlot) ? BodyStamps.GuessOverlay : view.PoseOverlay,
+                });
             }
 
             // The emitter's own view frames the world's default projection at a session screen's quality.

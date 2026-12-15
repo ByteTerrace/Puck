@@ -13,6 +13,8 @@ When multiple seats, portals, or in-world screens look into the same world, dupl
 - **One residency per world** owns the shared scene tables, draw records, look entries, and shadow maps, submitting a single two-deep ring upload before any view records. Background mesh baking, dual contouring, eviction floors, and sparse GPU backing live in [Mesh baking and residency](mesh-baking-and-residency.md); shared directional cascades and distant shadows live in [Lighting and shading](lighting-and-shading.md#the-shadow-cascades).
 - **One `sdf.world` graph instance per view** splices the view's pass fragment into the render graph, which schedules every pass and inserts resource barriers automatically. Split-screen seats run as separate instances (`world`, `world$2`, and so on) reading the same residency, then compose onto the display through the root graph's `place` pass.
 
+A seat's camera controls the visibility of the body it follows. When the seat crosses into another world, the destination resolves that body's transform slots after packing its own scene. The first-person view can hide the avatar while another seat or a window still sees it.
+
 ```mermaid
 flowchart TD
     BG["Background GPU work (bake, landing, probes)"]
