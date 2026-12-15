@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 
+using Puck.Abstractions.Machines;
 using Puck.Attestation;
 using Xunit;
 
@@ -132,6 +133,29 @@ public sealed class AuthorityWireCodecLawTests {
             (true, 3, "seated"),
             (session.Reply.Accepted, session.Reply.AssignedIndex, session.Reply.Reason)
         );
+    }
+    [Fact]
+    public void MachineRepliesKeepTheirTypedValueOrExplainItsOmission() {
+        using var small = System.Text.Json.JsonDocument.Parse("{\"count\":7}");
+        using var large = System.Text.Json.JsonDocument.Parse("\"" + new string('x', 65_500) + "\"");
+        foreach (var document in new[] { small, large }) {
+            var result = new WorldSubmissionResult.MachineOperation(
+                Result: new MachineOperationResult(MachineOperationStatus.Applied, document.RootElement, new string('r', 50)));
+            var (kind, bytes) = WorldPeerWireFormat.EncodeResult(result);
+            Assert.Equal(WorldPeerWireFormat.DownstreamKind.MachineOperationOutcome, kind);
+            Assert.True(WorldPeerWireFormat.TryReadResult(kind, bytes, out var reply, out var reason), reason);
+            var received = Assert.IsType<WorldSubmissionResult.MachineOperation>(reply).Result;
+            Assert.Equal(MachineOperationStatus.Applied, received.Status);
+            if (ReferenceEquals(document, large)) {
+                Assert.Null(received.Value);
+                Assert.Contains("omitted", received.Reason, StringComparison.Ordinal);
+            } else {
+                Assert.Equal(7, received.Value!.Value.GetProperty("count").GetInt32());
+            }
+            Assert.False(WorldPeerWireFormat.TryReadResult(kind, bytes.AsSpan(0, bytes.Length - 1), out _, out _));
+            bytes[0] = byte.MaxValue;
+            Assert.False(WorldPeerWireFormat.TryReadResult(kind, bytes, out _, out _));
+        }
     }
     [Fact]
     public void JournalPageRoundTripsEveryEntryInAppendOrder() {

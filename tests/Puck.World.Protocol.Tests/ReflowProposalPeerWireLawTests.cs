@@ -200,6 +200,9 @@ public sealed class ReflowProposalPeerWireLawTests {
             userMessage: reason
         );
         var answer = Assert.IsType<WorldSubmissionResult.Query>(@object: decoded).Answer;
+        for (var length = 0; length < body.Length; length++) {
+            Assert.False(WorldPeerWireFormat.TryReadResult(kind, body.Span[..length], out _, out _));
+        }
         var round = Assert.IsType<WorldPlacementProposal>(@object: answer.Payload);
 
         Assert.Equal(
