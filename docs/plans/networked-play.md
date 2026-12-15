@@ -55,12 +55,6 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 
 ## Stream 2: Remote content, machines, relayed windows, and leases
 
-### 7. Complete pin-based content resolution, unified content fetch, and remote-seat pause checks
-- **Delivers:** Directory-loaded documents resolve assets uniformly through `ContentResolver` (removing `WorldTextCatalog` directory closures), `WorldProjectionPrototypeFetch` is generalized across asset families, remote-seat input pause under held sticks and stick-to-apply tick lag are verified, and windowed hosts render delivered fonts.
-- **Done when:** Staged debug-world client runs report resolved world text via `world.nesting` with zero fetches when both processes boot one package, and headless pair checks confirm pause under held stick and single-tick immediate-send latency (`WorldSeatInput.HoldsUnpublished`).
-- **Touches:** `WorldTextCatalog`, `ContentResolver`, `WorldProjectionPrototypeFetch`, `WorldPeerHost`, `WorldForwardedAuthority`, `WorldClient`, `WorldSeatInput`.
-- **After:** none.
-
 ### 8. Remote machine pin assets, sight-based subscriptions, and live coupled-link capture
 - **Delivers:** `WorldMachineHost.BeginCaptureReplica` emits asset pins resolved via `ContentResolver` instead of inline cartridge bytes; clients subscribe only to visible machines (`WorldPortalVisibility`); and coupled machine pairs capture as single units instead of returning unavailable.
 - **Done when:** Loopback pair tests show zero digest mismatches during live pad presses, live cartridge swaps replicate to client screens, sight culling stops off-screen machine tape traffic, and `WorldMachineRemote.Hidden` machines open zero subscriptions.
