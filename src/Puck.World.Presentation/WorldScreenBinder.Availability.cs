@@ -205,10 +205,11 @@ public sealed partial class WorldScreenBinder {
         var latch = DeliveryLatch.Capture();
 
         WalkRoute(available: ref available, feed: feed, infinity: infinity, latch: in latch, spans: spans);
-        if (spans.Count == 0) {
+        if (spans.Count == 0 && feed is null && infinity is null) {
             return WorldViewAccess.Open;
         }
         available &= FramesShared(feed: feed, infinity: infinity);
+        if (available && spans.Count == 0) { return WorldViewAccess.Open; }
 
         return new WorldViewAccess(
             Available: available,
@@ -237,19 +238,23 @@ public sealed partial class WorldScreenBinder {
     // residency's frame for it.
     private bool FramesShared(SessionFeed? feed, InfinityEntry? infinity) {
         for (var current = feed; current is not null; current = current.ParentFeed) {
+            if (ResidencyOfFeed(current.RegistrationName) is { PressureFallback: true }) { return false; }
             if ((current.Home || (current.Route.Window is not null)) && !FrameShared(feed: current)) { return false; }
             if (!InfinityFramesShared(current.ParentInfinity)) { return false; }
         }
         return InfinityFramesShared(infinity);
     }
 
-    private bool InfinityFramesShared(InfinityEntry? entry) => entry?.Endpoint is null ||
-        FrameShared(ref entry.FrameSharedAt, ref entry.FrameShared, feed: null, infinity: entry);
+    private bool InfinityFramesShared(InfinityEntry? entry) {
+        if (entry is null) { return true; }
+        if (entry.Endpoint is null) { return entry.Residency is not { PressureFallback: true }; }
+        return FrameShared(ref entry.FrameSharedAt, ref entry.FrameShared, feed: null, infinity: entry);
+    }
 
     private bool CoversInfinityFrames(InfinityEntry entry) {
         if (entry.Hosted?.Observation?.Proof is not { SharesAuthority: true } proof ||
             !ReferenceEquals(entry.Endpoint, WholeEndpointOf(entry.Hosted)) ||
-            InfinityResidencyOf(entry) is not { } residency) { return false; }
+            InfinityResidencyOf(entry) is not { PressureFallback: false } residency) { return false; }
         if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
         return Covers(residency.CapturedFrame) && Covers(residency.PackedFrame);
 

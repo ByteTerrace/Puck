@@ -44,6 +44,7 @@ public sealed partial class SdfMeshPathBake {
 
     // The frames since Retier last decided the tiers, which it does once a measure (SdfMeshTier.MeasureFrames).
     private int m_decideFrames;
+    private long m_recoveryRevision;
     // The frames in a row Retier has left the detail alone, counted up to SdfMeshTier.SettleFrames; read off the
     // frame's thread (DetailSettled).
     private int m_detailQuiet;
@@ -352,6 +353,9 @@ public sealed partial class SdfMeshPathBake {
         m_decideFrames = 0;
 
         var named = m_regionNamedBytes;
+        var recovery = m_detail?.Selector.RecoveryRevision ?? 0L;
+        var recovered = m_recoveryRevision != recovery;
+        m_recoveryRevision = recovery;
         var bias = m_bias;
         var inFlight = 0;
         // The replacements baked and landing ahead of the draws: they add no bake work, so they do not count
@@ -467,7 +471,7 @@ public sealed partial class SdfMeshPathBake {
         // coarser one it could give back, each counted and, past its hold, a candidate.
         void Decide(Group group, int index, float pixel, int demanded, int resident) {
             group.FarHeldBack = false;
-            if (demanded != group.DemandedTier) {
+            if (demanded != group.DemandedTier || (recovered && group.DeclinedTier == TierDecline.Evicted)) {
                 group.DemandedTier = demanded;
                 group.DeclinedTier = TierDecline.None;
                 group.OwedFrames = 0;
@@ -593,12 +597,15 @@ public sealed partial class SdfMeshPathBake {
 
         // A mesh the region refuses presses whatever the bytes say: the arena's free runs, not the sum, decide a place.
         var over = ((named > budget) || ((heldBack > 0) && (named > (budget - replacement))) || (m_regionRefused > 0));
-        var anySpare = false;
+        var reclaiming = m_detail?.Selector.HasOffers == true;
+        var anySpare = reclaiming;
         // Whether another half rung of bias would relieve nothing this bake draws, which the selector reads as this
         // residency's part in whether a rise could relieve any budget. The walk stops at the first group a rise relieves.
         var floored = ((bias >= SdfMeshTier.MaxBias) || (((m_detail is not null) || over) && !BiasRelieves(bias: bias)));
 
-        if (over) {
+        if (reclaiming) {
+            pressing = true;
+        } else if (over) {
             var expected = (named - freed);
 
             spare.Sort(comparison: static (left, right) => ((right.Saving.CompareTo(value: left.Saving) is var order and not 0) ? order : left.Index.CompareTo(value: right.Index)));
@@ -992,6 +999,9 @@ public sealed partial class SdfMeshPathBake {
         Replace(group: group, index: index);
         if (group.Replaces is not null) { m_replacing.Add(item: group); }
         ShowReplaced(group: group, old: old);
+        // Replace counted a bare group under the old priority. Publish the
+        // stand-in in the same preparation, before the next priority sweep.
+        CountHoles(group, listed: true);
         if (retry) {
             m_retiredGroups.Add(old);
             old.Retired = true;

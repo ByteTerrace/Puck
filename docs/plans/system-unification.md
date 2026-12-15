@@ -39,7 +39,7 @@ This finite work list consolidates the remaining unbuilt unification work for in
 - **Delivers:** Probe Trace/RecordRead/Structures and mesh/buffer uploads (`SdfWorldTables`) observe `GpuSeconds` through `SdfGpuWorkRate` (`RobustDecayedRegression` with fixed per-job intercept) removing `SdfGpuWork.UploadCopyBytesPerSecond`, and the confirmed naming conflict between height share (`WorldRenderSettings.DisplayShare`) and pixel area share (`SdfFrame.DisplayShare`) is resolved into distinct unambiguous names.
 - **Done when:** Upload and probe estimators converge below 2x median estimate error on `world.residency` during cold gallery runs on the RTX 4070, `UploadCopyBytesPerSecond` is deleted, and `WorldRenderSettings` / `SdfFrame` compile and test cleanly with matching height/area terminology.
 - **Touches:** `SdfGpuWorkRate`, `SdfMeshProbeGpuWork`, `SdfGpuWork`, `SdfWorldTables`, `WorldRenderSettings`, `SdfFrame`, `WorldFramePresenter`.
-- **After:** bake-and-residency 15.
+- **After:** none.
 
 ---
 

@@ -154,7 +154,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.
 - **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB *(proposed)* per frame.
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
-- **After:** 30, 32.
+- **After:** 32.
 
 ## Open findings
 

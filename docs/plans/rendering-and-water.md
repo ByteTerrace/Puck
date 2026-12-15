@@ -71,7 +71,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 - **Delivers:** `SdfMeshStore` separates read-only package caches from per-version writable install caches; contour placement fixes blended-gradient crossings and sub-cell faces closing to one crease (resolving groove/box junctions, smooth-subtraction rims, shin blades, thin sheets, and remaining boot/wedge reversals while verifying finest refinement splits are never skipped); and the whole-world stored-mesh audit classifies glyphs, sampled regions, unstored groups, and audited groups separately.
 - **Done when:** Zero rightly-facing regressions, zero wrongly-facing triangles across the 14 blend exhibits, improved/clean mech-suit rim and wedge reversals on both Direct3D 12 and Vulkan stored-mesh audits with authored-bounds deviation tracking missing geometry, and unchanged/improved cold-bake timing.
 - **Touches:** `SdfMeshStore`, `SdfSampledLattice`, `SdfDualContouring`, `SdfMeshPathBake`, `SdfMeshAudit`, `MeshCommand`.
-- **After:** bake-and-residency 10.
+- **After:** none.
 
 ### 10. Exact non-uniform scale distance for triaxial ellipsoid and capsule
 - **Delivers:** Adds a device law matching HLSL `sdfEllipse2D` to `FixedEllipsoidProjection` across extreme radii (`2^-13` to `2^20` m), adds an exact 3D triaxial ellipsoid `SdfShapeType` with bracketed 1D root evaluation (with error intervals in `SdfFieldEvaluator` and costs in `SdfShadeCost`), and lowers non-uniformly scaled capsules through the triaxial ellipsoid elongation.

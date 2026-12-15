@@ -457,6 +457,11 @@ public readonly record struct SdfMeshDisplacement(int Handle, SdfDisplacement So
 /// transforms places it on the CPU as the kernels place it on the GPU (<c>sdfMeshPoseOf</c>). Such a draw compares
 /// equal, and stages the same content, wherever its slot moves, so a body that only moved changes no draw.</remarks>
 public readonly record struct SdfMeshDraw {
+    // The generated record formatter would follow WithoutLook recursively.
+    /// <inheritdoc/>
+    public override string ToString() =>
+        $"SdfMeshDraw {{ Entry = {Entry}, Piece = {Piece}, Tier = {Tier}, Band = {Band.Role}, Material = {Material}, Triangles = {(Mesh?.IndexCount ?? 0) / 3} }}";
+
     /// <summary>Initializes a new instance of the <see cref="SdfMeshDraw"/> struct.</summary>
     /// <param name="mesh">The triangles to draw: one piece, never a chunked mesh (<see cref="Mesh"/>).</param>
     /// <param name="objectToWorld">The object-to-world transform, in the row-vector convention of

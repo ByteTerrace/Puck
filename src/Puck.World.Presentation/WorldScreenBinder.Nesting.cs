@@ -503,7 +503,7 @@ public sealed partial class WorldScreenBinder {
     /// <inheritdoc/>
     /// <remarks>A session wants its existing residency. Any other view wants the residency it resolves this frame, the
     /// World's own, or the routed scene a seat is presented in.</remarks>
-    public void Want(string view, string consumer, string why, float metres) {
+    public void Want(string view, string consumer, string why, float metres, bool displayed = false) {
         // A predicted approach has a distance. It can request staging
         // without asking the host to film an unseen session.
         var session = m_feedsByName.TryGetValue(view, out var feed);
@@ -512,7 +512,7 @@ public sealed partial class WorldScreenBinder {
             ? ResidencyOfFeed(view: view)
             : ((ViewHost is { } host) ? ResolveInstanceView(name: view, world: host)?.Residency : null));
 
-        residency?.Want(consumer: consumer, metres: metres, why: why);
+        residency?.Want(consumer: consumer, metres: metres, why: why, displayed: displayed);
     }
 
     // The residency a session view renders: the World's own, its endpoint scene's or its own; null for a view no feed

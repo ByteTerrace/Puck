@@ -1,4 +1,6 @@
 using Puck.Hosting;
+using Puck.Shaders;
+using System.Runtime.CompilerServices;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -111,10 +113,80 @@ public sealed class SdfWorldPassesHostParkingLawTests {
 
     private const string RoutedInstance = "routed$a$camera$0";
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "RespondToPressure")]
+    private static extern bool Respond(SdfResidencySelector selector, Dictionary<SdfWorldResidency, int>.KeyCollection worlds, long room, long limit);
+
+    [Fact]
+    public void PressureReleasesUnseenThenSmallestWindowThenOuterShellsAndReportsTheMinimum() {
+        using var rig = new Rig(displayed: true);
+        using var large = rig.NewResidency("large", 0.5f);
+        using var small = rig.NewResidency("small", 0.1f);
+        using var unseen = rig.NewResidency("unseen");
+        using var seat = rig.NewResidency("routed-seat", 0.01f);
+        Dictionary<SdfWorldResidency, int> worlds = new() { [seat] = 1, [large] = 1, [small] = 1, [unseen] = 1 };
+        foreach (var world in worlds.Keys) {
+            world.ProduceFirstFrame(rig.Context);
+            if (world != unseen) { world.Want("viewer", "window", displayed: world == seat); }
+            if (world == seat) { world.Want("also-a-window", "seen"); }
+            world.BeginFrame();
+        }
+        var tables = Assert.IsType<SdfWorldTables>(seat.Tables);
+        var selector = tables.Grant.Selector;
+        void Press() {
+            for (var i = 0; i < SdfMeshTier.MeasureFrames; i++) { Assert.True(Respond(selector, worlds.Keys, -12345L, 1024L)); }
+        }
+
+        Press();
+        Assert.True(unseen.PressureFallback);
+        Assert.Null(unseen.Tables);
+        Assert.False(small.IsParked);
+        Assert.Contains("pressure-rung=4 ", selector.Describe());
+        Press();
+        Assert.True(small.PressureFallback);
+        Assert.False(large.IsParked);
+        Assert.Contains("pressure-rung=5 ", selector.Describe());
+        small.Want("viewer", "still-seen");
+        Assert.True(small.StandsParked);
+        Press();
+        Assert.True(large.PressureFallback);
+        Assert.False(seat.IsParked);
+        Assert.Equal(float.PositiveInfinity, tables.Grant.ResidentReach);
+        Press();
+        Assert.Equal(20f, tables.Grant.ResidentReach);
+        Press();
+        Assert.Equal(10f, tables.Grant.ResidentReach);
+        Assert.Contains("pressure-rung=6 ", selector.Describe());
+
+        var block = new byte[SdfFrameBlock.SizeBytes];
+        SdfFrameBlock.Write(block, tables.PassValues, seat.Frame!, 0, Extent, Extent);
+        int Offset(string member) => (int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member);
+        Assert.Equal(10f, BitConverter.ToSingle(block, Offset(SdfWorldPackage.FarDistance)));
+        Assert.Equal(8f, BitConverter.ToSingle(block, Offset(SdfWorldPackage.ViewClip) + 12));
+        Press();
+        Press();
+        Assert.Same(tables, seat.Tables);
+        Assert.Equal(10f, tables.Grant.ResidentReach);
+        Assert.Contains("pressure-rung=7 ", selector.Describe());
+        Assert.Contains("minimum-misses=1 minimum-shortfall=12345B", selector.Describe());
+        // Crossing takes priority over pressure even when the previous root is still held.
+        small.Want("seat", "displayed", displayed: true);
+        Assert.False(small.StandsParked);
+        Assert.False(small.PressureFallback);
+
+        for (var i = 0; i < SdfMeshTier.BiasQuietFrames; i++) { Respond(selector, worlds.Keys, 1L << 32, 1L << 33); }
+        Assert.Equal(float.PositiveInfinity, tables.Grant.ResidentReach);
+        Assert.Contains("minimum-shortfall=0B", selector.Describe());
+        for (var i = 0; i < 2 * SdfMeshTier.BiasQuietFrames; i++) { Respond(selector, worlds.Keys, 1L << 32, 1L << 33); }
+        Assert.False(large.PressureFallback);
+        Assert.False(large.StandsParked);
+        Assert.True(unseen.StandsParked);
+        Assert.False(unseen.PressureFallback);
+    }
+
     // Wants the host from inside its capture while the frame displays it, as the World's sight walk does.
     private sealed class DisplayingFrameSource(SdfFrame frame, Func<SdfWorldResidency?> host, Func<bool> displayed) : ISdfFrameSource {
         public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
-            if (displayed() && (host() is { } wanted)) { wanted.Want(consumer: "world", why: "displayed"); }
+            if (displayed() && (host() is { } wanted)) { wanted.Want(consumer: "world", why: "displayed", displayed: true); }
             return frame;
         }
     }
@@ -159,12 +231,15 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         // The residency the routed instance resolves to, or none.
         public SdfWorldResidency? Routed { get; set; }
         public SdfWorldPasses Passes => m_passes;
+        public FrameContext Context => m_context;
 
         private readonly SdfFrame m_frame;
 
         // A residency of its own rendering the rig's frame, as a routed world's would.
-        public SdfWorldResidency NewResidency(string name) => new(
-            frameSource: new FixedFrameSource(frame: m_frame),
+        public SdfWorldResidency NewResidency(string name, float share = 1f) => new(
+            frameSource: new FixedFrameSource(frame: m_frame with {
+                Settings = m_frame.Settings with { DisplayShare = share, FarDistance = 40f, InteractionReach = 8f },
+            }),
             height: Extent,
             kernels: SdfTestPipelines.Kernels(),
             name: name,

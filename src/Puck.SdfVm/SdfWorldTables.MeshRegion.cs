@@ -245,7 +245,7 @@ public sealed partial class SdfWorldTables {
     /// owed, since the map may have been drawn without it. Called on the frame thread by the recording.</summary>
     internal void CastersRead() => m_castersRead++;
 
-    private SdfMeshDraws m_currentDrawRows;
+    private StagedDraws m_currentDrawRows;
 
     // The draw records' region.
     private readonly GpuRegion m_meshRegion;
@@ -307,7 +307,8 @@ public sealed partial class SdfWorldTables {
         }
     }
 
-    internal SdfMeshRowStamp RowStamp => new(m_currentDrawRows.Rows, m_meshSourceRevision);
+    private SdfMeshRowStamp m_rowStamp;
+    internal SdfMeshRowStamp RowStamp => m_rowStamp;
 
     // An explicit publication cause, or null to classify each staged row as a hand-over, landing or pose (StagingTally).
     private SdfMeshStagingCause? m_stagingCause;
@@ -416,10 +417,9 @@ public sealed partial class SdfWorldTables {
     // Grows the draw region to hold a list's records: doubled, at least the list and MinimumDrawCapacity, at most
     // SdfMeshRegion.MaxDraws. The next upload carries the records the old buffer held on the GPU, and every set that
     // binds the region is written again. Returns the rows the region holds records for: the whole list, or, when the
-    // account or the device refuses the growth, the rows the standing region fits, the first rows of the list. The rest
-    // are shed for the staging (StageMeshRegion stages, names and draws none of them) and owed to the next staging,
-    // which asks for the growth again, so the refusal costs the presentation the tail of its draw list for as long as it
-    // stands, never the presentation. Decided before the store's transaction opens, so no name is taken for a shed row.
+    // account or the device refuses growth, as many as the standing region fits.
+    // Select the survivors before opening the store transaction so a shed row
+    // holds neither an entry nor a name. The next staging retries the growth.
     private int EnsureMeshDrawCapacity(int count) {
         if (count <= m_meshDrawCapacity) { return count; }
 
@@ -431,30 +431,22 @@ public sealed partial class SdfWorldTables {
             try {
                 Retire(replaced: m_meshRegion.Grow(byteCount: bytes), carryingRegion: m_meshRegion);
             } catch (GpuMemoryRefusedException) {
-                m_drawShedStagings++;
-                m_drawsShed = (count - m_meshDrawCapacity);
                 return m_meshDrawCapacity;
             }
             m_seedMeshHistory = true;
             m_bindingRevision++;
         }
         m_meshDrawCapacity = capacity;
-        m_drawsShed = 0;
         m_meshGrant.Floor(bytes: (bytes + (((long)m_entryCapacity) * SdfMeshRegion.EntryBytes)));
         return count;
     }
-
-    // The rows the latest staging shed because the draw region could not grow to hold them, and the stagings that shed
-    // any (EnsureMeshDrawCapacity).
-    private int m_drawsShed;
-    private long m_drawShedStagings;
 
     // Packs new draws or a new revision: names the meshes its entries draw in the store, has the store place them, packs
     // the entries that changed from the store's placements, then the records that changed; the upload sends the slot what
     // it owes. The store's gate is held from the names to the records, so every entry is packed from the plan its names
     // made.
     private void StageMeshRegion(SdfFrame frame) {
-        var draws = frame.DrawRows;
+        var input = frame.DrawRows;
         Span<long> marks = stackalloc long[MeshStagingSteps.Length + 1];
         var changed = 0;
 
@@ -465,10 +457,10 @@ public sealed partial class SdfWorldTables {
         // the frame thread's upkeep serves those once a frame before any residency prepares (SdfWorldResidency.Upkeep,
         // ServiceMemoryTrim). The sets follow a store buffer replaced since then here, before the records are packed.
         BindMeshStore();
-        SdfMeshHistory.ProcessWork.Raise(kind: SdfMeshHistory.PeakRowsExtent, value: draws.Count);
-        PrepareMeshTransformCuts(frame: frame);
-        // The rows the draw region holds records for: the list, or its first rows when a growth was refused.
-        var count = EnsureMeshDrawCapacity(count: draws.Count);
+        SdfMeshHistory.ProcessWork.Raise(kind: SdfMeshHistory.PeakRowsExtent, value: input.Count);
+        var draws = SelectDraws(frame, input);
+        var count = draws.Count;
+        PrepareMeshTransformCuts(frame, draws);
 
         // The staged rows hold as many rows as the draw region, grown with it and outside the store's gate, so a staging
         // whose draws grew copies none of them while every residency on the store waits.
@@ -482,10 +474,13 @@ public sealed partial class SdfWorldTables {
         marks[1] = Stopwatch.GetTimestamp();
         lock (m_meshStore.Gate) {
             marks[2] = Stopwatch.GetTimestamp();
+            // The producer journals use source indices. Entering, using or leaving a projection
+            // compares the projected table against the last staged words, including look-only edits.
+            var compareAll = !m_meshStaged || draws.Projected || m_currentDrawRows.Projected;
             m_currentDrawRows = draws;
             var rosterChanged = !ReferenceEquals(objA: m_entrySource, objB: draws.Roster);
             var whole = m_drawCursor.Collect(draws.Changes, draws.Serial, draws.Roster, draws.Count,
-                draws.Revision, m_owedDraws, force: !m_meshStaged);
+                draws.Revision, m_owedDraws, force: compareAll);
 
             if (whole) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.TablesWhole); }
             m_owedDraws.Append(source: m_reseatedDraws);
@@ -493,7 +488,7 @@ public sealed partial class SdfWorldTables {
             m_meshClaims ??= new SdfMeshClaims();
             for (var row = count; (row < m_stagedCount); row++) { NoteUnnamedRow(row: row); Unname(row: row); }
             // The entries name their meshes, the new name taken before the old one goes; a row names no mesh.
-            var entries = NameChangedEntries(draws: draws, rosterChanged: rosterChanged);
+            var entries = NameChangedEntries(draws, rosterChanged, compareAll);
 
             marks[3] = Stopwatch.GetTimestamp();
             m_meshStore.Plan(measures: true, planner: this);
@@ -516,6 +511,7 @@ public sealed partial class SdfWorldTables {
             m_meshDrawCount = ((uint)count);
             m_glassDrawCount = ((uint)m_glassIndices.Count);
             m_stagedCount = count;
+            m_rowStamp = new SdfMeshRowStamp(draws.Rows, draws.Revision) { Sources = draws.Sources };
             m_meshHistory.RetireAfter(count: count);
             EnsurePreviousMeshCapacity(count: count);
             m_meshSource = draws.Roster; m_meshCauseSource = draws.Roster; m_meshSourceRevision = draws.Revision; m_meshSourceSerial = draws.Serial; m_meshStaged = true;
@@ -548,7 +544,7 @@ public sealed partial class SdfWorldTables {
     }
     private void FinishMeshStaging(SdfFrame frame) {
         AccountMeshOwed(frame: true);
-        CheckMeshRows(frame: frame);
+        CheckMeshRows(m_currentDrawRows);
         CheckExchangedRows(draws: frame.DrawRows);
         if ((m_skipDrawThrough > 0) && (frame.DrawRows.Serial <= m_skipDrawThrough)) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Skipped);
@@ -560,19 +556,22 @@ public sealed partial class SdfWorldTables {
 
     /// <summary>Stages again the draws of the frame the tables last packed when the store changed a mesh its draws name
     /// since (one landed, moved or lost its place), so a frame that stands draws them as they stand; does nothing
-    /// otherwise. Staging the same frame again consumes no transform or draw change a staging already consumed.</summary>
+    /// otherwise, except for a change of reach or to retry refused growth. Staging the same frame again consumes
+    /// no transform or draw change a staging already consumed.</summary>
     /// <param name="frame">The frame the tables last packed.</param>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
     public void StageLandedMeshes(SdfFrame frame) {
         ArgumentNullException.ThrowIfNull(argument: frame);
-        if (m_disposed || !m_meshLandedSinceStaging || !ReferenceEquals(objA: frame.DrawRows.Roster, objB: m_meshSource) || (frame.DrawRowsRevision != m_meshSourceRevision)) { return; }
+        if (m_disposed || (!m_meshLandedSinceStaging && !RetrySelection) ||
+            !ReferenceEquals(objA: frame.DrawRows.Roster, objB: m_meshSource) || frame.DrawRowsRevision != m_meshSourceRevision) { return; }
         BeginMotionStaging(frame: frame);
         StageMeshRegion(frame: frame);
+        PackFormBandRows();
     }
 
     // Stages the records of the draws among the first count rows the candidates name (every one of them without
     // candidates); count is the rows the draw region holds records for (EnsureMeshDrawCapacity).
-    private int StageChangedDraws(SdfMeshDraws draws, int count, GpuUploadRuns? candidates = null) {
+    private int StageChangedDraws(StagedDraws draws, int count, GpuUploadRuns? candidates = null) {
         var records = m_meshDrawWords.AsSpan(length: (count * SdfMeshRecord.DrawWords), start: 0);
         m_meshDrawDifferences.Clear();
         var changedRecords = 0;
@@ -756,7 +755,8 @@ public sealed partial class SdfWorldTables {
     internal bool ReplacesMeshEntries(SdfMesh mesh, SdfMeshRows.Run owner, int named) {
         var count = 0;
         for (var entry = m_entriesByMesh.First(mesh); entry >= 0; entry = m_entriesByMesh.Next(entry)) {
-            if (entry < owner.Start || entry - owner.Start >= owner.Count) { return false; }
+            var source = m_currentDrawRows.SourceEntry(entry);
+            if (source < owner.Start || source - owner.Start >= owner.Count) { return false; }
             count++;
         }
         return count == named && count != 0;
@@ -816,6 +816,6 @@ public sealed partial class SdfWorldTables {
         var ticks = (Volatile.Read(location: ref m_owedTicks) + ((since == 0) ? 0 : (System.Diagnostics.Stopwatch.GetTimestamp() - since)));
         var seconds = (((double)ticks) / System.Diagnostics.Stopwatch.Frequency);
 
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"region-named={MeshRegionNamedBytes}B owed={(Volatile.Read(location: ref m_owedWords) * sizeof(uint))}B owed-frames={Volatile.Read(location: ref m_owedFrames)} owed-seconds={seconds:0.000}s owed-clock={((since == 0) ? "settled" : "running")} frame-staged-last={Volatile.Read(location: ref m_frameStagedLast)}B frame-staged-most={Volatile.Read(location: ref m_frameStagedMost)}B@upload{Volatile.Read(location: ref m_frameStagedMostUpload)} frame-staged-total={Volatile.Read(location: ref m_frameStagedTotal)}B uploads={m_uploads} owed-cleared-upload={Volatile.Read(location: ref m_owedClearedUpload)} draw-capacity={m_meshDrawCapacity} draws-shed={m_drawsShed} shed-stagings={m_drawShedStagings} | {m_meshStore.Describe()}");
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"region-named={MeshRegionNamedBytes}B owed={(Volatile.Read(location: ref m_owedWords) * sizeof(uint))}B owed-frames={Volatile.Read(location: ref m_owedFrames)} owed-seconds={seconds:0.000}s owed-clock={((since == 0) ? "settled" : "running")} frame-staged-last={Volatile.Read(location: ref m_frameStagedLast)}B frame-staged-most={Volatile.Read(location: ref m_frameStagedMost)}B@upload{Volatile.Read(location: ref m_frameStagedMostUpload)} frame-staged-total={Volatile.Read(location: ref m_frameStagedTotal)}B uploads={m_uploads} owed-cleared-upload={Volatile.Read(location: ref m_owedClearedUpload)} draw-capacity={m_meshDrawCapacity} draws-shed={m_drawsShed} reach-shed={m_reachShed} shed-stagings={m_drawShedStagings} | {m_meshStore.Describe()}");
     }
 }

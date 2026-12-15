@@ -736,6 +736,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// read for several frames advances its source by all of them when it is read again.</param>
     public void BeginFrame(double frameSeconds = 0) {
         JoinPack();
+        BeginObservation();
         if (m_begun && !m_captured) {
             m_skippedSeconds += m_frameSeconds;
             // A frame nothing read shows the player nothing of the residency: its background work takes the least weight.
@@ -1001,7 +1002,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_frame is { } shown) {
             MeshPathBake.Weight = shown.DisplayShare;
             if (m_tables is { } weighed) {
-                weighed.Grant.Demand = DisplayDemand;
                 weighed.Grant.Minimum = Minimum;
                 weighed.GpuWork.Weigh(share: shown.DisplayShare);
                 weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
@@ -1060,6 +1060,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         tables.DebugOptions = m_debugOptions;
         tables.DebugLabel = Name;
         tables.MeshDemand = MeshDemand;
+        tables.Grant.Demand = DisplayDemand;
+        tables.Grant.Minimum = Minimum;
         BindScreens(
             frame: frame,
             tables: tables
@@ -1149,11 +1151,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var tables = m_tables!;
 
         // A frame the tables packed already, as when the frame source filmed nothing this frame, stands as it was.
-        if (m_packExchanged || !ReferenceEquals(
+        if (m_packExchanged || m_packedReach != tables.Grant.ResidentReach || !ReferenceEquals(
             objA: frame,
             objB: m_packedFrame
         )) {
             using (HostFrameWork.Measure(HostFrameWorkPart.Pack)) { tables.Pack(frame: frame); }
+            m_packedReach = tables.Grant.ResidentReach;
             SignContent(frame: frame, tables: tables);
             m_packedFrame = frame;
             PackRefused = false;
@@ -1187,7 +1190,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 ? StaticGeometryPending
                 : (MeshPathBake.KernelIdentityPending || MeshPathBake.IrradiancePendingUnlessHeld);
 
-            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, demand: MeshDemand.Display,
+            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, demand: tables.Grant.Demand,
                 tables: tables, tier: IndirectTier, bakePending: bakePending);
         }
         // Latch readiness for this whole frame. A worker finishing after preparation cannot make an image whose
@@ -1353,7 +1356,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public void Upkeep() {
         JoinPack();
         if (m_disposed) { return; }
-        if (MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null)) { ClaimWake(); }
+        if (MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null) || PickPending) {
+            if (PressureFallback) { RestorePressure(); }
+            ClaimWake();
+        }
         if (m_kernelPublisher is not null && KernelReloadOwed && (StandsParked || SightLetGo)) { m_deferredReloads++; }
         ForgetParkedLighting();
         if (m_tables is not { } tables) { return; }

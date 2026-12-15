@@ -81,11 +81,48 @@ public sealed partial class SdfMeshPathBake {
             active++;
         }
     }
-    // Finds each group whose drawn finer tier the mesh region refuses while the floor it keeps stands there: its draws
-    // wait out of the frame, so the next prepared frame evicts it to that floor (Evict). The groups that keep a floor are
-    // read a share of SdfMeshTier.EvictionPieces mesh pieces a frame from where the last frame's share ended, so a
-    // region refusing meshes costs the frame that share, and a refused draw waits at most one sweep. Under the gate, on
-    // the frame's thread, after the frame's mesh region is staged.
+    // Only the cheapest prefix is consumed. Heapify the offers in one pass
+    // and validate the page generations only for the candidates reached.
+    private readonly List<(Group Element, (float Rank, int Order) Priority)> m_detailOffers = [];
+    private readonly PriorityQueue<Group, (float Rank, int Order)> m_lowest = new();
+
+    private void OfferDetail(SdfWorldTables tables) {
+        var grant = tables.Grant;
+        var selector = grant.Selector;
+        var needed = selector.DetailShortfall - tables.PendingRetiredBytes;
+        if (needed <= 0) { selector.EndPressure(); return; }
+        var weight = Weight;
+        m_detailOffers.Clear();
+        for (var index = 0; index < m_keepers.Count; index++) {
+            var group = m_keepers[index];
+            if (!CanEvict(group) || group.SharedMinimum || group.Live || !group.DrawsOwn ||
+                ReferenceEquals(group.Mesh, group.KeptFloor)) { continue; }
+            m_detailOffers.Add((group, (DisplayRankOf(group, weight), -group.Index)));
+        }
+        m_lowest.EnqueueRange(m_detailOffers);
+        m_detailOffers.Clear();
+        var offered = false;
+        var next = float.PositiveInfinity;
+        while (needed > 0 && m_evictions.Count < SdfMeshTier.MaxInFlight &&
+            m_lowest.TryDequeue(out var group, out var priority) && priority.Rank <= next) {
+            if (AnyPiece(group.KeptFloor!, tables, static (region, piece) => !region.MeshStands(piece)) ||
+                AnyPiece(group.Mesh!, tables, static (region, piece) => !region.MeshStands(piece))) { continue; }
+            if (!offered) {
+                offered = true;
+                if (!selector.Offer(grant, priority.Rank, out next)) { break; }
+            }
+            m_evictions.Add(group);
+            needed -= group.PlacedBytes;
+        }
+        m_lowest.Clear();
+        if (!offered) { _ = selector.Offer(grant, float.PositiveInfinity, out _); }
+    }
+
+    private static bool CanEvict(Group group) => !group.Retired && group.Listed && group.Done && group.Replaces is null &&
+        !group.Ahead && group.FloorDrawable && group.KeptFloor is not null && group.Mesh is not null;
+
+    // A refused placement cannot wait for global ranking. Visit at most
+    // one sweep of keepers, in shares of EvictionPieces each frame.
     private void CollectEvictions(SdfWorldTables tables) {
         var count = m_keepers.Count;
 
@@ -99,7 +136,9 @@ public sealed partial class SdfMeshPathBake {
 
             if (++at == count) { at = 0; }
             spent++;
-            if (group.Retired || !group.Listed || !group.Done || (group.Replaces is not null) || group.Ahead || !group.FloorDrawable || (group.KeptFloor is not { } floor) || (group.Mesh is not { } mesh)) { continue; }
+            if (!CanEvict(group)) { continue; }
+            var mesh = group.Mesh!;
+            var floor = group.KeptFloor!;
             spent += (mesh.PieceCount + floor.PieceCount);
             if (!AnyPiece(mesh: mesh, tables: tables, test: static (region, piece) => region.RefusesMesh(mesh: piece)) || AnyPiece(mesh: floor, tables: tables, test: static (region, piece) => !region.MeshStands(mesh: piece))) { continue; }
             m_evictions.Add(item: group);

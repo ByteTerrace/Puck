@@ -47,7 +47,7 @@ public sealed class SdfMeshRegionArena : IDisposable {
     // Each placed mesh's first word.
     private readonly Dictionary<SdfMesh, int> m_placements = new(comparer: ReferenceEqualityComparer.Instance);
     // Each mesh a draw row names, with how many rows of every residency name it.
-    private readonly Dictionary<SdfMesh, int> m_named = new(comparer: ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<SdfMesh, (int Names, int Floors)> m_named = new(comparer: ReferenceEqualityComparer.Instance);
     // Each mesh named ahead, with how many residencies name it ahead and how many of those name it as a floor.
     private readonly Dictionary<SdfMesh, (int Names, int Floors)> m_ahead = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly List<SdfMesh> m_placed = [];
@@ -247,6 +247,8 @@ public sealed class SdfMeshRegionArena : IDisposable {
 
     /// <summary>Gets the words of the meshes draws name, each counted once, placed or refused.</summary>
     public long NamedWords { get; private set; }
+    /// <summary>Words protected by at least one required draw or kept floor, counted once across readers.</summary>
+    public long FloorWords { get; private set; }
     /// <summary>Gets the most words the arena places: no mesh is placed whose words end past it.</summary>
     public long LimitWords { get; private set; }
 
@@ -402,10 +404,14 @@ public sealed class SdfMeshRegionArena : IDisposable {
 
     /// <summary>Names a mesh for one more draw row.</summary>
     /// <param name="mesh">The mesh.</param>
-    public void Name(SdfMesh mesh) {
+    /// <param name="floor">The name must survive detail eviction.</param>
+    public void Name(SdfMesh mesh, bool floor = false) {
         ref var names = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_named, exists: out var named, key: mesh);
 
-        names++;
+        names.Names++;
+        if (floor && names.Floors++ == 0 && m_ahead.GetValueOrDefault(mesh).Floors == 0) {
+            FloorWords += SdfMeshRegion.PlacedWordsOf(mesh);
+        }
         if (named) { return; }
         NamedWords += SdfMeshRegion.PlacedWordsOf(mesh: mesh);
         RefreshUnused(mesh: mesh);
@@ -413,10 +419,14 @@ public sealed class SdfMeshRegionArena : IDisposable {
     }
     /// <summary>Lets go of one draw row's name of a mesh.</summary>
     /// <param name="mesh">The mesh.</param>
-    public void Unname(SdfMesh mesh) {
-        var left = (m_named[mesh] - 1);
+    /// <param name="floor">The name was taken for a required draw.</param>
+    public void Unname(SdfMesh mesh, bool floor = false) {
+        var left = m_named[mesh];
+        if (floor && --left.Floors == 0 && m_ahead.GetValueOrDefault(mesh).Floors == 0) {
+            FloorWords -= SdfMeshRegion.PlacedWordsOf(mesh);
+        }
 
-        if (left != 0) { m_named[mesh] = left; return; }
+        if (--left.Names != 0) { m_named[mesh] = left; return; }
         _ = m_named.Remove(key: mesh);
         _ = m_refused.Remove(item: mesh);
         NamedWords -= SdfMeshRegion.PlacedWordsOf(mesh: mesh);
@@ -432,6 +442,9 @@ public sealed class SdfMeshRegionArena : IDisposable {
     public void NameAhead(SdfMesh mesh, bool product) {
         ref var ahead = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_ahead, exists: out _, key: mesh);
 
+        if (!product && ahead.Floors == 0 && m_named.GetValueOrDefault(mesh).Floors == 0) {
+            FloorWords += SdfMeshRegion.PlacedWordsOf(mesh);
+        }
         ahead = ((ahead.Names + 1), (ahead.Floors + (product ? 0 : 1)));
         RefreshUnused(mesh: mesh);
         m_aheadChanged = true;
@@ -441,6 +454,9 @@ public sealed class SdfMeshRegionArena : IDisposable {
     /// <param name="product">Whether the residency named it as a product.</param>
     public void UnnameAhead(SdfMesh mesh, bool product) {
         var ahead = m_ahead[mesh];
+        if (!product && ahead.Floors == 1 && m_named.GetValueOrDefault(mesh).Floors == 0) {
+            FloorWords -= SdfMeshRegion.PlacedWordsOf(mesh);
+        }
 
         if (ahead.Names == 1) {
             _ = m_ahead.Remove(key: mesh);

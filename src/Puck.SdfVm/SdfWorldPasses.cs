@@ -684,25 +684,19 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         }
     }
 
-    // Parks at most one residency a frame (SdfWorldResidency.Park): of the residencies that hold tables, the host among
-    // them, the one no reader has asked for longest, once that is SdfWorldResidency.PressedParkAfter while the
-    // device's pool stands past its limit after the bytes still retiring, or while the sight has let the world go,
-    // and SdfWorldResidency.IdleParkSeconds otherwise, when its meshes are no longer making their arrival
-    // (SdfWorldResidency.MeshesFirstArriving). The pool's limit follows
-    // the system's budget for the process, so a world nobody looks at gives its fixed storage back before the system
-    // moves memory a view reads out of the device. The host parks too: its capture still places the cameras every frame
-    // (CaptureForPack, whose preparation of a parked residency settles nothing), but a presentation that displays and
-    // reads nothing of the host's own world keeps nothing of it, so its tables, bake and lighting are the sight's to
-    // keep (SdfWorldResidency.Want) like any other world's. Runs after every residency began its frame and before
-    // any is captured, so no residency it parks has begun a preparation.
+    // The selector persists even when the last tables park. It alone decides
+    // forced releases and recovery. With room, the oldest unseen world can
+    // park on its ordinary idle or out-of-sight timer. A routed seat protects
+    // the world it now occupies, which can differ from the capturing host.
+    private SdfResidencySelector? m_selector;
     private void ParkUnobserved() {
         SdfWorldTables? live = null;
 
         foreach (var residency in m_residencies.Keys) {
             if (residency.Tables is { } tables) { live = tables; break; }
         }
-        if (live is null) { return; }
-        var pressed = live.Grant.Selector.Excess > live.PendingRetiredBytes;
+        if (live is not null) { m_selector = live.Grant.Selector; }
+        if (m_selector is null || m_selector.RelievePressure(m_residencies.Keys, live?.PendingRetiredBytes ?? 0L) || live is null) { return; }
         SdfWorldResidency? candidate = null;
         var longest = 0d;
 
@@ -716,9 +710,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
             // A world still making its arrival is not parked for idleness alone: a park stops its bake (a parked residency
             // owes no preparation), so the glance that comes for it would find holes. Pressure parks it all the same.
-            if (!pressed && !letGo && residency.MeshesFirstArriving) { continue; }
+            if (residency.Occupied || (!letGo && residency.MeshesFirstArriving)) { continue; }
 
-            var wait = ((pressed || letGo) ? residency.PressedParkAfter : residency.Parking.IdleSeconds);
+            var wait = (letGo ? residency.PressedParkAfter : residency.Parking.IdleSeconds);
 
             if (wait <= 0d) { continue; }
 
@@ -737,7 +731,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             // A park hands the residency's tables to the device's retirement: named on stderr, so a frame that pays for the
             // release can be read against it.
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $"[sdf.residency] park residency={candidate.Name} why={(pressed ? "pressed" : (candidate.SightLetGo ? "let-go" : "idle"))} unobserved={longest:0.0}s device-bytes={parked}"));
+                handler: $"[sdf.residency] park residency={candidate.Name} why={(candidate.SightLetGo ? "let-go" : "idle")} unobserved={longest:0.0}s device-bytes={parked}"));
         }
     }
 

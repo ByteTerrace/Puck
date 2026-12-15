@@ -45,7 +45,7 @@ public sealed partial class SdfMeshRegionStore {
                 for (var piece = 0; piece < previousMesh.PieceCount; piece++) {
                     var mesh = previousMesh.Piece(piece);
                     if (!StandsOne(mesh) || !m_uses.TryGetValue(mesh, out var use) || use.Count != 1 ||
-                        !ReferenceEquals(use.Clients[0], client) || !client.ReplacesMeshEntries(mesh, entries, use.Names[0])) { continue; }
+                        !ReferenceEquals(use.Clients[0], client) || !client.ReplacesMeshEntries(mesh, entries, use.Names[0].Count)) { continue; }
                     var names = m_arena.AheadNamesOf(mesh);
                     if (names > 0 && !(names == 1 && givesFloor && ahead.Contains((mesh, false)))) { continue; }
                     if (!m_exchangeLeaving.Contains(mesh)) { m_exchangeLeaving.Add(mesh); }

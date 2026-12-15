@@ -1734,7 +1734,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         foreach (var displayed in m_sightRendering.Members) {
             var name = topology.Names[displayed];
 
-            scenes.Want(consumer: name, metres: float.NaN, view: name, why: "displayed");
+            scenes.Want(consumer: name, metres: float.NaN, view: name, why: "displayed", displayed: true);
         }
         foreach (var rendering in m_sightRendering.Members) { _ = m_sightFrontier.Add(index: rendering); }
         while (m_sightFrontier.Count > 0) {

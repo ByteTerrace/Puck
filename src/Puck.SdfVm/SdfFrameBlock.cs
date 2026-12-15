@@ -33,6 +33,8 @@ namespace Puck.SdfVm;
 /// <param name="MeshEntries">The look entries the bound entry region holds, the bound every look-entry word read holds its
 /// entry to.</param>
 public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null, IReadOnlyList<uint>? ShadeGlosses = null, uint MeshEntries = 0u) {
+    internal float ResidentReach { get; init; }
+
     /// <summary>Returns the first vector of the binding table a view wears (<c>SdfWorldPackage.ShadeView</c>).</summary>
     /// <param name="view">The view's index in the frame.</param>
     /// <returns>The vector, or zero for a view that wears its materials' own.</returns>
@@ -325,6 +327,11 @@ public static partial class SdfFrameBlock {
         ref readonly var snapshot = ref frame.ViewAt(view);
         var camera = snapshot.Camera;
         var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
+        var haze = 0f;
+        if (tables.ResidentReach > 0f && tables.ResidentReach < far) {
+            far = tables.ResidentReach;
+            haze = MathF.Max(frame.Settings.InteractionReach, 0.8f * far);
+        }
         var quality = snapshot.Quality;
         var rate = (frame.Settings.ViewsRate ?? SdfViewsRate.Full);
 
@@ -361,8 +368,8 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: (FrustumOffset + sizeof(float)), value: camera.FrustumOffset.Y);
         WriteSingle(block: block, offset: NearDistance, value: camera.Near);
         WriteVector4(block: block, offset: ViewClip, value: ((snapshot.Clip.Depth > 0f)
-            ? new Vector4(x: snapshot.Clip.Depth, y: MathF.Max(x: 0f, y: snapshot.Clip.Radius), z: snapshot.Clip.Spread, w: 0f)
-            : Vector4.Zero));
+            ? new Vector4(x: snapshot.Clip.Depth, y: MathF.Max(x: 0f, y: snapshot.Clip.Radius), z: snapshot.Clip.Spread, w: haze)
+            : new Vector4(0f, 0f, 0f, haze)));
         WriteSingle(block: block, offset: FarDistance, value: far);
         WriteUInt32(block: block, offset: DebugMode, value: ((uint)tables.DebugMode));
         WriteVector4(block: block, offset: DebugOptions, value: new Vector4(x: tables.DebugOptions.Tolerance, y: (tables.DebugOptions.Bodies ? 1f : 0f), z: tables.DebugOptions.Band, w: 0f));

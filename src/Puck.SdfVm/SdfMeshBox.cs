@@ -274,7 +274,7 @@ public readonly record struct SdfMeshBox(Vector3 Center, Vector3 HalfX, Vector3 
     }
 
     // The box an object-space box of a draw's mesh becomes under the draw's matrix and then its carry.
-    private static SdfMeshBox Placed(in SdfMeshDraw draw, Vector3 center, Vector3 half, in Matrix4x4 matrix) {
+    internal static SdfMeshBox Placed(in SdfMeshDraw draw, Vector3 center, Vector3 half, in Matrix4x4 matrix) {
         return Placed(
             carryRotation: draw.CarryRotation,
             carryScale: draw.CarryScale,

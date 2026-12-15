@@ -15,6 +15,29 @@ namespace Puck.SdfVm.Tests;
 /// background budget is one rate of wall time for every service.
 /// </summary>
 public sealed class SdfResidencySelectorLawTests {
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "Offer")]
+    private static extern bool Offer(SdfResidencySelector selector, SdfResidencyGrant grant, float priority, out float next);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PlacedDetailGivesWayAcrossWorldsInDisplayOrder(bool smallerFirst) {
+        var selector = new SdfResidencySelector(account: Account(), pool: PhysicalMemory.Device);
+        using var low = selector.Register("small");
+        using var high = selector.Register("large");
+        foreach (var grant in new[] { low, high }) {
+            _ = grant.Budget(filled: Mebibyte, named: Mebibyte);
+            _ = grant.Decide(new SdfDetailReport(false, false, true, 1));
+        }
+        Assert.False(Offer(selector, smallerFirst ? low : high, smallerFirst ? 1f : 3f, out _));
+        if (smallerFirst) { Assert.False(Offer(selector, high, 3f, out _)); }
+        Assert.True(Offer(selector, low, 1f, out var next));
+        Assert.Equal(3f, next);
+        Assert.False(Offer(selector, low, 5f, out _));
+        Assert.True(Offer(selector, high, 3f, out next));
+        Assert.Equal(5f, next);
+    }
+
     private const nint Device = 0xD0;
     private const long Gibibyte = (1L << 30);
     private const long Mebibyte = (1L << 20);

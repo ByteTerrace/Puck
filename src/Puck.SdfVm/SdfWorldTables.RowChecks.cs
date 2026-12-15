@@ -36,19 +36,16 @@ public sealed partial class SdfWorldTables {
     // Rebuilds every staged entry from its look and the store, and every staged record from its row without its look and
     // the entry it names, and compares each with the words staged; then checks each generation moved exactly where its
     // ledger says it must. Under the store's gate, at the end of a staging.
-    private void CheckMeshRows(SdfFrame frame) {
+    private void CheckMeshRows(StagedDraws draws) {
         if (!SdfRowChecks.Enabled) {
             if (m_ledgerEnabled) { (m_rowLedger, m_ledgerExtent, m_entryLedger, m_entryLedgerExtent, m_ledgerEnabled) = ([], 0, [], 0, false); }
             return;
         }
-        var draws = frame.DrawRows;
-
         if (!m_ledgerEnabled) { (m_rowLedger, m_ledgerExtent, m_entryLedger, m_entryLedgerExtent, m_ledgerEnabled) = ([], 0, [], 0, true); }
         var rosterChanged = !ReferenceEquals(objA: m_ledgerRoster, objB: draws.Rows);
 
         CheckEntries(draws: draws);
-        // A staging that shed rows (EnsureMeshDrawCapacity) holds records for the first m_stagedCount alone.
-        var extent = Math.Min(val1: draws.Count, val2: m_stagedCount);
+        var extent = draws.Count;
 
         ArrayCapacity.EnsureLength(ref m_rowLedger, extent);
         var words = MemoryMarshal.Cast<byte, uint>(span: m_meshRegion.ContentsAt(length: (extent * SdfMeshRegion.DrawBytes), offset: 0));
@@ -105,7 +102,7 @@ public sealed partial class SdfWorldTables {
     // return to showing, another occupancy) and that count otherwise (an address-only move, another roster showing the
     // same surface). The ledger keeps an index's count across its absence and its retirement, so a count that went back
     // is caught.
-    private void CheckEntries(SdfMeshDraws draws) {
+    private void CheckEntries(StagedDraws draws) {
         var extent = Math.Min(val1: draws.EntryCount, val2: m_stagedEntryCount);
         Span<uint> expected = stackalloc uint[SdfMeshRecord.EntryWords];
 

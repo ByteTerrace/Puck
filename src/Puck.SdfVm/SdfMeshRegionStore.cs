@@ -111,7 +111,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     // in order.
     private sealed class Use {
         public SdfWorldTables[] Clients = new SdfWorldTables[2];
-        public int[] Names = new int[2];
+        public (int Count, int Floors)[] Names = new (int, int)[2];
         public float[] Priority = new float[2];
         public int[] First = new int[2];
         public long[] Measured = new long[2];
@@ -242,7 +242,8 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             foreach (var mesh in m_scratch) {
                 var use = m_uses[mesh];
 
-                for (var names = use.Names[use.IndexOf(client: client)]; (names > 0); names--) { UnnameOne(client: client, mesh: mesh); }
+                var names = use.Names[use.IndexOf(client)];
+                for (var i = 0; i < names.Count; i++) { UnnameOne(client, mesh, floor: i < names.Floors); }
             }
             m_scratch.Clear();
             _ = m_unmeasured.RemoveAll(match: entry => ReferenceEquals(objA: entry.Client, objB: client));
@@ -262,18 +263,19 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     /// <summary>Names a mesh for one more look entry of a residency.</summary>
     /// <param name="client">The residency's tables.</param>
     /// <param name="mesh">The mesh, a chunk of a chunked mesh being a mesh of its own.</param>
-    internal void Name(SdfWorldTables client, SdfMesh mesh) {
+    /// <param name="floor">The entry has no cheaper display fallback.</param>
+    internal void Name(SdfWorldTables client, SdfMesh mesh, bool floor) {
         lock (m_gate) {
-            NameOne(client: client, mesh: mesh);
+            NameOne(client, mesh, floor);
             // A mesh renumbered from another draws that mesh's geometry, so an entry naming it names both.
-            if (mesh.GeometrySource is { } source) { NameOne(client: client, mesh: source); }
+            if (mesh.GeometrySource is { } source) { NameOne(client, source, floor); }
         }
     }
     // The meshes renumbered from each mesh that an entry names (SdfMesh.GeometrySource): what a change to the mesh's place
     // or standing reaches beside the mesh itself, since their draws read its words.
     private readonly Dictionary<SdfMesh, List<SdfMesh>> m_variants = new(comparer: ReferenceEqualityComparer.Instance);
 
-    private void NameOne(SdfWorldTables client, SdfMesh mesh) {
+    private void NameOne(SdfWorldTables client, SdfMesh mesh, bool floor) {
         {
             if (!m_uses.TryGetValue(key: mesh, value: out var use)) {
                 m_uses.Add(key: mesh, value: use = new Use());
@@ -299,7 +301,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 }
                 index = use.Count++;
                 use.Clients[index] = client;
-                use.Names[index] = 0;
+                use.Names[index] = default;
                 use.Priority[index] = float.NegativeInfinity;
                 use.First[index] = -1;
                 use.Measured[index] = 0L;
@@ -308,28 +310,31 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 client.AttributeNamedWords(delta: (((double)words) / use.Count));
                 if (m_landingRanks.ContainsKey(key: mesh)) { client.AddOwedWords(delta: words); }
             }
-            use.Names[index]++;
-            m_arena.Name(mesh: mesh);
+            use.Names[index].Count++;
+            if (floor) { use.Names[index].Floors++; }
+            m_arena.Name(mesh, floor);
             m_landingTouched.Add(item: mesh);
         }
     }
     /// <summary>Lets go of one look entry's name of a mesh.</summary>
     /// <param name="client">The residency's tables.</param>
     /// <param name="mesh">The mesh.</param>
-    internal void Unname(SdfWorldTables client, SdfMesh mesh) {
+    /// <param name="floor">The entry was named without a cheaper display fallback.</param>
+    internal void Unname(SdfWorldTables client, SdfMesh mesh, bool floor) {
         lock (m_gate) {
-            UnnameOne(client: client, mesh: mesh);
-            if (mesh.GeometrySource is { } source) { UnnameOne(client: client, mesh: source); }
+            UnnameOne(client, mesh, floor);
+            if (mesh.GeometrySource is { } source) { UnnameOne(client, source, floor); }
         }
     }
-    private void UnnameOne(SdfWorldTables client, SdfMesh mesh) {
+    private void UnnameOne(SdfWorldTables client, SdfMesh mesh, bool floor) {
         {
             var use = m_uses[mesh];
             var index = use.IndexOf(client: client);
 
-            m_arena.Unname(mesh: mesh);
+            m_arena.Unname(mesh, floor);
             m_landingTouched.Add(item: mesh);
-            if (--use.Names[index] > 0) { return; }
+            if (floor) { use.Names[index].Floors--; }
+            if (--use.Names[index].Count > 0) { return; }
 
             var words = SdfMeshRegion.PlacedWordsOf(mesh: mesh);
 
@@ -429,6 +434,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
             Apply(planner: planner);
             m_grant.RegionNamed(bytes: NamedBytes);
+            m_grant.Floor(m_arena.FloorWords * sizeof(uint));
             marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         }
         LongSteps.Note(marks: marks, steps: PlanSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long plan", countName: "rows-measured", count: measured);
@@ -819,6 +825,8 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             // staged: a refused flush leaves those words owed for a later flush.
             try { m_region.Flush(slot: slot); } catch (GpuMemoryRefusedException) { m_refusals++; }
             GpuRegionCopyRecording.RecordFlushed(commandBuffer: commandBuffer, readers: readers, recorder: recorder, region: m_region, slot: slot);
+            m_recordedCarryWords += m_pendingCarryWords;
+            m_pendingCarryWords = 0L;
             m_unsubmitted++;
             m_retired.Hold(item: new UploadSlot(store: this, slot: slot), pendingUse: () => (m_unsubmitted > 0));
             return true;
@@ -826,7 +834,12 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     }
     /// <summary>Reports that the upload a residency recorded the region's owed copies into has been submitted.</summary>
     internal void SubmittedOwed() {
-        lock (m_gate) { if (m_unsubmitted > 0) { m_unsubmitted--; } }
+        lock (m_gate) {
+            if (m_unsubmitted > 0 && --m_unsubmitted == 0) {
+                m_carriedWords += m_recordedCarryWords;
+                m_recordedCarryWords = 0L;
+            }
+        }
     }
     // An upload slot coming back once the upload that recorded into it has completed.
     private sealed class UploadSlot(SdfMeshRegionStore store, int slot) : IDisposable {
@@ -936,7 +949,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 if (mesh.GeometrySource is not null) { variants++; variantWords += (SdfMeshRegion.WordsOf(mesh: mesh) - SdfMeshRegion.PlacedWordsOf(mesh: mesh)); }
             }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} store-named={NamedBytes}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} displaced={m_arena.Displaced} priority-plans={m_arena.PriorityPlans} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} store-named={NamedBytes}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-carried={m_carriedWords * sizeof(uint)}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} displaced={m_arena.Displaced} priority-plans={m_arena.PriorityPlans} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
         }
     }
     /// <summary>Gets the bytes of the region's buffers, by the memory they live in.</summary>

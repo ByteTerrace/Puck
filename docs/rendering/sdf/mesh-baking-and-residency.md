@@ -180,6 +180,14 @@ Every placement and eviction runs through one strict priority order:
 
 Unreferenced meshes remain as retained slack up to **32 MiB** so returning bodies reuse them without re-uploading, and arena compaction moves at most **32 MiB** per plan.
 
+When a fixed pipeline replacement needs room, the account can promise it the held elastic bytes above the floor once. The region counts the union of required draw meshes and kept floors, including shared geometry. Each bake offers its lowest-ranked replaceable detail to `SdfResidencySelector`. A winning bake exchanges only as far as the next world's offer and only while both the detail and its floor have current device placements. The floor remains drawable through the change.
+
+If either the draw or look table cannot grow, the tables keep the highest-priority placements, breaking ties by distance and then source row. They compact rows and shared looks together. Pick readbacks retain the original row map. `draws-shed` counts missing capacity, and `reach-shed` counts rows entirely outside the occupied reach.
+
+After detail eviction, sustained pressure releases unseen worlds first (rung 4), then observed windows in increasing order of display area (5). Their consumers see the authored fallback. A displayed root protects its world even when a seat has crossed into a routed scene. Pressure then shortens the occupied world's reach from the outside in (6). The outer fifth fades into sky haze, leaving the document's interaction and targeting range clear. At the minimum (7) the selector retains coverage and reports `minimum-shortfall` in bytes. Queued retirements reduce the outstanding pressure. Recovery restores occupied reach before windows, with a quiet interval between returns.
+
+For a contiguous region replacement, `gpu-carried` counts the live mesh bytes that follow the submitted device copy into the new buffer. A stale page lease or unfinished landing cannot follow that copy. `gpu-moved` counts moves within the region. Read both beside `written`, `owed`, `owed-frames` and `hole-frames` to distinguish relocation from a new landing.
+
 #### Routed scenes, demand snapshots, and draw replacement
 
 Routing, demand capture, far products, and staged replacements share one owner chain per invariant:

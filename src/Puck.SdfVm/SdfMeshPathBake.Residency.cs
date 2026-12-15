@@ -722,6 +722,7 @@ public sealed partial class SdfMeshPathBake {
                 CollectEvictions(tables: tables);
                 scope.Continue(site: BakeGate.Observe);
             }
+            if (m_evictions.Count == 0) { OfferDetail(tables); }
             if (m_allResident && m_landed.IsEmpty) {
                 m_holes = 0;
                 return;
@@ -917,9 +918,28 @@ public sealed partial class SdfMeshPathBake {
     }
 
     private long m_awaitedNamedProduct = -1L;
+    private float m_namedReach = float.PositiveInfinity;
+    private long m_reachRevision;
+
+    // A shared template can have copies on both sides of the haze.
+    // Hold its floor if any copy can still be drawn by a rendered eye.
+    private bool BeyondReach(Group group, SdfResidencyGrant grant) {
+        if (!float.IsFinite(grant.ResidentReach) || !group.HasDemandBox || HeldForm(group)) { return false; }
+        if (CopiesOf(group) is not { } copies) {
+            var (center, half) = WorldBox(group);
+            return grant.Demand.DistanceTo(center, half) > grant.ResidentReach;
+        }
+        for (var i = 0; i < copies.Count; i++) {
+            var (center, half, _) = CopyBox(group.DemandCenter, group.DemandHalf, copies[i]);
+            if (grant.Demand.DistanceTo(center, half) <= grant.ResidentReach) { return false; }
+        }
+        return true;
+    }
 
     private void ServeAhead(SdfWorldTables tables) {
-        var floorsMoved = (m_floorsNamed != m_floorRevision);
+        var grant = tables.Grant;
+        var floorsMoved = m_floorsNamed != m_floorRevision || m_namedReach != grant.ResidentReach ||
+            (float.IsFinite(grant.ResidentReach) && m_reachRevision != grant.Demand.CameraRevision);
         var dormantMoved = DormantNamesMoved();
         var standInsMoved = m_standInsNamed != m_standInsRevision ||
             (m_awaitedInstances.Count > 0 && m_awaitedNamedProduct != m_productRevision);
@@ -928,8 +948,9 @@ public sealed partial class SdfMeshPathBake {
         for (var at = (m_ahead.Count - 1); (at >= 0); at--) {
             var group = m_ahead[at];
 
-            if (group.Listed && !group.Retired && group.Ahead && Dormant(group) && !HeldForm(group)) {
-                group.SetDraw(DrawChange.Publish);
+            if (group.Listed && !group.Retired && group.Ahead &&
+                ((Dormant(group) && !HeldForm(group)) || BeyondReach(group, grant))) {
+                group.SetDraw(DrawChange.Publish, tables: tables);
             }
             // A group retired, or whose product was replaced by none, waits on nothing.
             if (!group.Listed || group.Retired || !group.NamesAhead || (group.Mesh is null)) {
@@ -941,7 +962,7 @@ public sealed partial class SdfMeshPathBake {
         if ((m_aheadNamed != m_aheadRevision) || floorsMoved || dormantMoved || standInsMoved || !ReferenceEquals(objA: tables, objB: m_aheadTables)) {
             m_aheadMeshes.Clear();
             foreach (var group in m_ahead) {
-                if (Dormant(group) && !HeldForm(group)) { continue; }
+                if ((Dormant(group) && !HeldForm(group)) || BeyondReach(group, grant)) { continue; }
                 var mesh = group.Mesh!;
 
                 for (var piece = 0; (piece < mesh.PieceCount); piece++) { m_aheadMeshes.Add(item: mesh.Piece(index: piece)); }
@@ -965,6 +986,7 @@ public sealed partial class SdfMeshPathBake {
                     continue;
                 }
                 m_keepers.Keep(at: kept++, group: group);
+                if (BeyondReach(group, grant)) { continue; }
                 // A dormant form's floor waits in the library with its detail, as the form does, until a look names it.
                 if (Dormant(group: group) && !HeldForm(group: group)) { continue; }
                 for (var piece = 0; (piece < floor.PieceCount); piece++) { m_aheadMeshes.Add(item: floor.Piece(index: piece)); }
@@ -973,6 +995,8 @@ public sealed partial class SdfMeshPathBake {
             tables.NameMeshesAhead(meshes: m_aheadMeshes, products: products);
             m_aheadNamed = m_aheadRevision;
             m_floorsNamed = m_floorRevision;
+            m_namedReach = grant.ResidentReach;
+            m_reachRevision = grant.Demand.CameraRevision;
             m_aheadTables = tables;
         }
         var landing = false;
@@ -981,7 +1005,7 @@ public sealed partial class SdfMeshPathBake {
 
         m_aheadStates.Clear();
         foreach (var group in m_ahead) {
-            if (Dormant(group) && !HeldForm(group)) {
+            if ((Dormant(group) && !HeldForm(group)) || BeyondReach(group, grant)) {
                 m_aheadStates.Add(AheadState.Landing);
                 continue;
             }
@@ -1275,7 +1299,7 @@ public sealed partial class SdfMeshPathBake {
 
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-stale-coarser={coarser} demand-stale-finer={finer}");
             DescribeWaits(line: line);
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} spare-bytes={m_spareBytes}B/{m_decidedNamedBytes}B tiers-held-back={m_tiersHeldBack} coarsened={m_coarsened} spares-given={m_sparesGiven} retiers-after-settle=[moved:{m_retiersAfterSettle.Moved},bias:{m_retiersAfterSettle.Bias},still-finer:{m_retiersAfterSettle.StillFiner},still-coarser:{m_retiersAfterSettle.StillCoarser}] detail-bias={m_bias}bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} spare-bytes={m_spareBytes}B/{m_decidedNamedBytes}B tiers-held-back={m_tiersHeldBack} coarsened={m_coarsened} spares-given={m_sparesGiven} retiers-after-settle=[moved:{m_retiersAfterSettle.Moved},bias:{m_retiersAfterSettle.Bias},still-finer:{m_retiersAfterSettle.StillFiner},still-coarser:{m_retiersAfterSettle.StillCoarser}] detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
             for (var tier = 0; (tier < tierTriangles.Length); tier++) {
                 if (tierTriangles[tier] > 0) { _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tier{tier}={tierTriangles[tier]}tri@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm"); }
             }

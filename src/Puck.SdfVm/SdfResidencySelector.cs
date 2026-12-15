@@ -64,7 +64,7 @@ public readonly record struct SdfDetailReport(bool Over, bool AnySpare, bool Can
 /// </para>
 /// <para>Thread-safe: the frame thread registers, reports and decides; any thread reads the bias and the line.</para>
 /// </summary>
-public sealed class SdfResidencySelector {
+public sealed partial class SdfResidencySelector {
     /// <summary>The owner every mesh region's buffers are named under (<see cref="GpuObjectName.Owner"/>), apart from
     /// the tables' other objects, so the account reserves and classes the regions on their own.</summary>
     public const string RegionOwner = "sdf.mesh-region";
@@ -270,6 +270,7 @@ public sealed class SdfResidencySelector {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"selector pool={((Pool == PhysicalMemory.Device) ? "device" : "host")} residencies={m_grants.Count} limit={Bytes(bytes: admission.Limit)} held={admission.Held}B promised={admission.Promised}B over-limit={admission.OverLimit}B");
             // The regions are reserved as elastic storage whole; the draw records in them are the residencies' floors.
             var floors = FloorsOf();
+            DescribePressure(line);
 
             for (var index = 0; (index < MemoryClasses.Count); index++) {
                 var bytes = ((admission.ClassHeld[index] + admission.ClassPromised[index]) + (((MemoryClass)index) switch {
@@ -331,9 +332,63 @@ public sealed class SdfResidencySelector {
         PublishFloors();
     }
 
+    // Each residency offers its cheapest visible loss first. Only the selector
+    // compares offers from different authorities. Do not enter a bake or read
+    // its mutable groups from another residency's staging thread.
+    internal long DetailShortfall {
+        get {
+            var excess = Excess;
+            if (excess == 0) { return 0; }
+            lock (m_gate) { return Math.Max(0, excess - (m_region?.Retiring ?? 0L)); }
+        }
+    }
+
+    private long m_pressureSince;
+    private int m_offers;
+    private long m_lastOffer;
+    internal bool HasOffers => Volatile.Read(ref m_offers) != 0 &&
+        Time.GetElapsedTime(Volatile.Read(ref m_lastOffer)).TotalSeconds <= FreshSeconds;
+
+    internal bool Offer(SdfResidencyGrant grant, float priority, out float next) {
+        var now = Time.GetTimestamp();
+        lock (m_gate) {
+            next = float.PositiveInfinity;
+            if (m_pressureSince == 0) { m_pressureSince = now; }
+            grant.Offered = priority;
+            grant.OfferedAt = now;
+            var fresh = (long)(FreshSeconds * Time.TimestampFrequency);
+            SdfResidencyGrant? selected = null;
+            var pending = false;
+            foreach (var peer in m_grants) {
+                if (peer.OfferedAt < m_pressureSince || now - peer.OfferedAt > fresh) {
+                    pending |= peer.Named > 0L && peer.ReportedAt != 0 && now - peer.ReportedAt <= fresh && now - m_pressureSince < fresh;
+                    continue;
+                }
+                if (!float.IsFinite(peer.Offered)) { continue; }
+                if (selected is null || peer.Offered < selected.Offered) { selected = peer; }
+                if (peer != grant) { next = Math.Min(next, peer.Offered); }
+            }
+            Volatile.Write(ref m_lastOffer, now);
+            Volatile.Write(ref m_offers, selected is not null || pending ? 1 : 0);
+            if (pending || selected != grant) { return false; }
+            grant.OfferedAt = 0;
+            return true;
+        }
+    }
+
+    internal void EndPressure() {
+        if (Volatile.Read(ref m_pressureSince) == 0) { return; }
+        lock (m_gate) {
+            m_pressureSince = 0;
+            foreach (var grant in m_grants) { grant.OfferedAt = 0; }
+            Volatile.Write(ref m_offers, 0);
+        }
+    }
+
     internal void ForgetDemand(SdfResidencyGrant grant) {
         lock (m_gate) {
             grant.ReportedAt = 0;
+            grant.OfferedAt = 0;
             if (grant.BounceRevision >= 0) { m_fallLevel = m_bounceLevel = -1; }
         }
     }
@@ -360,7 +415,7 @@ public sealed class SdfResidencySelector {
 
     // Under m_gate.
     private long FloorsOf() {
-        var floors = 0L;
+        var floors = m_region?.FloorBytes ?? 0L;
 
         foreach (var grant in m_grants) { floors += grant.FloorBytes; }
 
@@ -602,11 +657,15 @@ public sealed class SdfResidencyGrant : IDisposable {
     public int Bias => m_selector.Bias;
     /// <summary>Gets or sets the residency's name, which the selector's line prints.</summary>
     public string Name { get; set; }
+    internal float Offered;
+    internal long OfferedAt;
     /// <summary>Gets the selector the grant belongs to.</summary>
     public SdfResidencySelector Selector => m_selector;
 
     /// <summary>Demand points from the latest admitted capture.</summary>
     public SdfDisplayDemand Demand { get; internal set; } = SdfDisplayDemand.Empty;
+    /// <summary>Maximum distance in metres for occupied draws. Infinity keeps the authored reach.</summary>
+    public float ResidentReach { get; internal set; } = float.PositiveInfinity;
     /// <summary>Readers with outstanding minimum service on this grant.</summary>
     public SdfResidencyMinimum Minimum { get; internal set; }
     /// <summary>Gets or sets whether the residency's region is mapped (<see cref="GpuRegion.Mapped"/>): it grows and

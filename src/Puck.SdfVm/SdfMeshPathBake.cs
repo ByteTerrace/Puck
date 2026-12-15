@@ -5063,8 +5063,9 @@ public sealed partial class SdfMeshPathBake {
             }
             if (change == DrawChange.Publish) {
                 if (!NamesAhead || m_mesh is not { } candidate) { return false; }
-                var unshownForm = Owner is { } holding && holding.Dormant(this) && !holding.HeldForm(this);
-                if (!unshownForm && (tables is null || PlacementOf(tables, candidate) != AheadState.Stands)) { return false; }
+                var unshown = Owner is { } holding && ((holding.Dormant(this) && !holding.HeldForm(this)) ||
+                    (tables is not null && holding.BeyondReach(this, tables.Grant)));
+                if (!unshown && (tables is null || PlacementOf(tables, candidate) != AheadState.Stands)) { return false; }
                 CancelDrawExchange();
                 m_shown?.Release();
                 m_shown = null;

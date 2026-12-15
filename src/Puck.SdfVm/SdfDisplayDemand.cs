@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Cameras;
 
@@ -27,6 +28,18 @@ public sealed class SdfDisplayDemand {
     /// <summary>Advances when a reader camera moves, changes reach, appears or leaves. Display scale changes can publish
     /// a new snapshot at the same camera revision.</summary>
     public long CameraRevision { get; }
+
+    // Reach is radial, including behind the eye. A predicted camera must not
+    // displace the occupied view, and unknown bounds stay in the set.
+    internal float DistanceTo(Vector3 center, Vector3 half) {
+        if (RenderedCount == 0) { return 0f; }
+        var squared = float.PositiveInfinity;
+        for (var i = 0; i < RenderedCount; i++) {
+            var delta = Vector3.Abs(Observers[i].Camera.Position - center) - half;
+            squared = MathF.Min(squared, Vector3.Max(delta, Vector3.Zero).LengthSquared());
+        }
+        return MathF.Sqrt(squared);
+    }
 
     /// <summary>Whether a view index in this frame reaches a display.</summary>
     public bool Reads(int view) {

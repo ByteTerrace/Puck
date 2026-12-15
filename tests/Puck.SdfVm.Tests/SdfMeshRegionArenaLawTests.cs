@@ -13,6 +13,26 @@ public sealed class SdfMeshRegionArenaLawTests {
     private static SdfMeshRegionArena RoomForOne(SdfMesh mesh) => new(limitBytes: (((ulong)SdfMeshRegion.PlacedWordsOf(mesh: mesh)) * sizeof(uint)));
 
     [Fact]
+    public void DrawAndAheadFloorClaimsProtectTheSameWordsOnce() {
+        var mesh = Triangle();
+        var words = (long)SdfMeshRegion.PlacedWordsOf(mesh);
+        using var arena = RoomForOne(mesh);
+        arena.Name(mesh);
+        arena.NameAhead(mesh, product: true);
+        Assert.Equal(0L, arena.FloorWords);
+        arena.NameAhead(mesh, product: false);
+        arena.Name(mesh, floor: true);
+        arena.Name(mesh, floor: true);
+        Assert.Equal(words, arena.FloorWords);
+        arena.UnnameAhead(mesh, product: false);
+        arena.Unname(mesh, floor: true);
+        Assert.Equal(words, arena.FloorWords);
+        arena.Unname(mesh, floor: true);
+        Assert.Equal(0L, arena.FloorWords);
+        Assert.Equal(words, arena.NamedWords);
+    }
+
+    [Fact]
     public void AFloorNamedAheadIsPlacedBeforeADrawsDetailThatFindsNoRoomBesideIt() {
         var floor = Triangle();
         var detail = Triangle();
