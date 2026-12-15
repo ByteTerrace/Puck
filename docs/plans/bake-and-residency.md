@@ -27,9 +27,11 @@ Both audits matched all 1,390 audited groups by geometry and tier. Five groups g
 - **After:** none.
 
 ### 13. Certified skipping in the main bake
-- **Delivers:** Per-vertex field certification from `SdfMeshPathBake.TryCertified` extends from field levels into the main bake's refinement and crossing stages, skipping GPU samples where coarser certified bounds prove the surface cannot enter.
-- **Done when:** A law proves matching topology and <= 0.1 mm surface deviation against uncertified baking, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts total GPU bake samples by >= 15% with 0 `puck mesh audit` open or uncovered-surface errors.
-- **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`.
+
+The uncertified comparison passes the topology and 0.1 mm position law. On the RTX 4070 Vulkan cold debug bake the control disables fine, gradient and slab certificates. The control evaluated 861,710,285 field rows. Enabling certificates on the same base reduced the total to 730,233,096, down 15.26%. With GPU fan checks integrated, the total was 876,304,581, up 1.69% against the control. The completion reports include 134,397,006 fan queries. Count these evaluations when checking the 15% total reduction.
+
+The integrated Vulkan audit had zero open edges and 184 uncovered crossings. Keep the law and verify zero open edges and uncovered crossings alongside the total GPU sample target.
+
 - **After:** 11.
 
 ### 14. Cold bake time and GPU contour comparison on the RTX 4070 and RTX 2060
