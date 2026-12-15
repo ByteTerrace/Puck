@@ -48,6 +48,22 @@ public static partial class WorldDefinitionValidator {
         if (definition.Render.ViewsRate?.Refusal(path: "render.viewsRate") is { } rate) { errors.Add(item: rate); }
         if (definition.Render.Surface?.Refusal(path: "render.surface") is { } surface) { errors.Add(item: surface); }
         if (definition.Render.Parking?.Refusal(path: "render.parking") is { } parking) { errors.Add(item: parking); }
+        if (definition.Render.Residency is { } residency) {
+            if (!float.IsFinite(residency.LookAheadSeconds) || residency.LookAheadSeconds is < 0f or > 10f) {
+                errors.Add("render.residency.lookAheadSeconds must be between zero and ten seconds.");
+            }
+            if (residency.Areas is { } areas) {
+                for (var index = 0; index < areas.Count; index++) {
+                    var area = areas[index];
+                    if (area is null || !float.IsFinite(area.Center.Value.LengthSquared()) ||
+                        !float.IsFinite(area.HalfSize.Value.LengthSquared()) ||
+                        !(area.HalfSize.Value is { X: > 0f, Y: > 0f, Z: > 0f }) ||
+                        !float.IsFinite(area.DetailReach) || area.DetailReach < 0f) {
+                        errors.Add($"render.residency.areas[{index}] requires a finite center, positive half sizes and nonnegative detail reach.");
+                    }
+                }
+            }
+        }
         if (definition.Render.FarShadows?.Refusal(path: "render.farShadows") is { } far) { errors.Add(item: far); }
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 

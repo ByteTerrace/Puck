@@ -375,6 +375,7 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 /// Read off the live definition every frame.</param>
 /// <param name="Parking">The residency-parking timings the world boots with (<see cref="SdfResidencyParking"/>); a
 /// quality preset's row replaces it. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
+/// <param name="Residency">The world's velocity lookahead and optional residency areas, in its own coordinates.</param>
 /// <param name="Tolerance">How far the world's views may stand from their reference (<see cref="SdfTolerance"/>): the
 /// pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and
 /// the frames a standing pixel's shading may wait. The look's own statement of what it can lose, which a quality
@@ -422,6 +423,7 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
     [property: DocumentUnit("%")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderResidency? Residency = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfTolerance? Tolerance = null
 ) {
     /// <summary>The largest <see cref="AwaitedWorkShare"/> the validator admits: all of the frame's idle time, past which

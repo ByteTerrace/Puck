@@ -26,6 +26,23 @@ public static class WorldWindowFrustumFit {
     // The two face frames a window screen's apertures are: the local face that claims the screen index, and the
     // counterpart its portal facet names in the destination, on the route the window's session observes when the face
     // carries routes. On the self route the counterpart is the face itself and the window reflects (`reflects`).
+    /// <summary>Maps a predicted crossing through the currently selected route.
+    /// Mirrors and unresolved or unmapped destinations make no prediction.</summary>
+    /// <param name="local">The world owning the screen.</param>
+    /// <param name="destination">The delivered destination.</param>
+    /// <param name="screen">The screen index.</param>
+    /// <param name="observed">The active route's destination name.</param>
+    /// <param name="approach">The arriving seat in local coordinates.</param>
+    /// <param name="camera">The mapped eye when resolved.</param>
+    /// <returns>Whether the viewer could arrive through this aperture.</returns>
+    public static bool TryMapArrival(WorldDefinition local, WorldDefinition destination, int screen, string observed,
+        in WorldPortalApproach approach, out CameraSnapshot camera) {
+        camera = default;
+        if (!TryResolveFrames(local, destination, screen, observed, out var from, out var to, out _, out var mirror) || mirror) { return false; }
+        camera = approach.Map(WorldFaceGeometry.FromFrame(from), WorldFaceGeometry.FromFrame(to));
+        return true;
+    }
+
     private static bool TryResolveFrames(WorldDefinition local, WorldDefinition destination, int screenIndex, string? observed, out WorldFaceFrame source, out WorldFaceFrame counterpart, out WorldScreenSource? counterpartGlass, out bool reflects) {
         ArgumentNullException.ThrowIfNull(argument: local);
         ArgumentNullException.ThrowIfNull(argument: destination);

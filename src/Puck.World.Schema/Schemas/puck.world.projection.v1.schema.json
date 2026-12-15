@@ -1365,6 +1365,59 @@
           "description": "The residency-parking timings the world boots with (SdfResidencyParking); a quality preset\u0027s row replaces it. Absent runs None.",
           "default": null
         },
+        "residency": {
+          "description": "The world\u0027s velocity lookahead and optional residency areas, in its own coordinates.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "lookAheadSeconds": {
+              "description": "How far to project seat velocity toward an opening, in seconds. Zero disables prediction.",
+              "type": "number",
+              "default": 1.5
+            },
+            "areas": {
+              "description": "Boxes in the scene. Overlapping boxes keep the strongest claim.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "description": "A region whose distant contents can give up detail. Only boxes wholly inside it participate.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "center": {
+                    "$ref": "#/$defs/DocumentVector3",
+                    "description": "The center, in world metres."
+                  },
+                  "halfSize": {
+                    "$ref": "#/$defs/DocumentVector3",
+                    "description": "Positive half extents along the world axes."
+                  },
+                  "detailReach": {
+                    "description": "Distance from the box over which a camera or an anticipated eye keeps detail.",
+                    "type": "number",
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "center",
+                  "halfSize"
+                ],
+                "additionalProperties": false,
+                "title": "WorldResidencyArea"
+              },
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "default": null,
+          "title": "WorldRenderResidency"
+        },
         "tolerance": {
           "$ref": "#/$defs/SdfTolerance",
           "description": "How far the world\u0027s views may stand from their reference (SdfTolerance): the pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and the frames a standing pixel\u0027s shading may wait. The look\u0027s own statement of what it can lose, which a quality table scales (ToleranceScale) or replaces. Absent runs Bound, what the display itself resolves.",

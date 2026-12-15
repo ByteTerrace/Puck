@@ -264,6 +264,8 @@ public sealed partial class SdfWorldResidency {
         }
 
         m_parked = true;
+        m_heldArrivals = false;
+        m_arrivals.Clear();
         m_wakeOwed = false;
         m_wokenAt = 0L;
         m_parkedAt = (m_clock?.GetTimestamp() ?? 0L);
@@ -331,7 +333,7 @@ public sealed partial class SdfWorldResidency {
     // drops it: no tables, so no client or recording reads the old volume, and the parked tables' client was stopped at
     // the park and retired long before.
     private void ForgetParkedLighting() {
-        var forget = Parking.ForgetLightingSeconds;
+        var forget = UnusedPrediction ? 1d : Parking.ForgetLightingSeconds;
 
         if (!m_parked || m_lightingForgotten || (forget <= 0d) || (m_clock is not { } clock) || (clock.GetElapsedTime(startingTimestamp: m_parkedAt).TotalSeconds < forget)) {
             return;
@@ -349,6 +351,7 @@ public sealed partial class SdfWorldResidency {
         m_tablesGeneration++;
         if (!m_parked) { return; }
         m_parked = false;
+        m_speculative = m_arrivals.Count != 0;
         m_wakeOwed = false;
         m_wakes++;
         m_wokenAt = (m_clock?.GetTimestamp() ?? 0L);
@@ -361,5 +364,5 @@ public sealed partial class SdfWorldResidency {
     }
     /// <summary>Describes the residency's parking for <c>world.residency</c>.</summary>
     /// <returns>One line.</returns>
-    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking upkeep-quiet={m_quietPolls} upkeep-trims={m_upkeepTrims} reload-deferred={m_deferredReloads} pressure-fallback={(PressureFallback ? "yes" : "no")} occupied={(Occupied ? "yes" : "no")} resident-reach={m_tables?.Grant.ResidentReach ?? float.PositiveInfinity:0.###}m parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
+    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking predictions={m_approaches} predicting={m_arrivals.Count} cancellations={m_cancellations} upkeep-quiet={m_quietPolls} upkeep-trims={m_upkeepTrims} reload-deferred={m_deferredReloads} pressure-fallback={(PressureFallback ? "yes" : "no")} occupied={(Occupied ? "yes" : "no")} resident-reach={m_tables?.Grant.ResidentReach ?? float.PositiveInfinity:0.###}m parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
 }

@@ -1402,7 +1402,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             ReportBehind();
             // An arrival ends at the volume's first convergence: from then on its light only trails the lighting.
             if (m_arriving && ConvergedTerms) { m_arriving = false; }
-            Volatile.Write(location: ref m_owesFirstLight, value: OwesFirstLightOf(layout: layout, seen: (demand.RenderedCount > 0 && frame.DisplayAreaShare > 0f && tier != SdfIndirectTier.Off)));
+            Volatile.Write(location: ref m_owesFirstLight, value: OwesFirstLightOf(layout: layout, seen: (tier != SdfIndirectTier.Off && ((demand.RenderedCount > 0 && frame.DisplayAreaShare > 0f) || demand.HasArrival))));
         }
         ScheduleGpuCameraSamples(frame: frame, demand: demand, media: media);
         // A frame that does not converge lighting ends any convergence one left behind.
@@ -1949,7 +1949,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (!seen || m_scene is null) { return false; }
         if (m_arriving) { return true; }
         if (!Unwritten) { return false; }
-        foreach (var observer in m_demand.Observers.AsSpan()[..m_demand.RenderedCount]) {
+        foreach (var observer in m_demand.Observers) {
+            if (observer.Kind == SdfDisplayDemandKind.Anticipated) { continue; }
             var missing = false;
             for (var level = layout.Finest; level < m_levels.Length; level++) {
                 var cell = SdfMeshLattice.CellOf(cell: layout.SpacingOf(level), point: observer.Camera.Position);

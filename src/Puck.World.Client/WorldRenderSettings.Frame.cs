@@ -46,6 +46,7 @@ public sealed partial class WorldRenderSettings {
             Reflections = ((levers is { } reflecting) ? reflecting.Reflections : render.Reflections),
             SurfaceQuality = ((levers is { } surfacing) ? surfacing.SurfaceQuality : render.Surface),
             Parking = ((levers is { } parking) ? parking.Parking : render.Parking),
+            ResidencyAreas = render.Residency?.Areas,
             IndirectSources = environment.Indirect.Gains.Sources,
             IndirectGains = environment.Indirect.Gains,
             IndirectBounces = environment.Indirect.Bounces,

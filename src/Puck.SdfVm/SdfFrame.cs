@@ -62,6 +62,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// its image is the viewer's own view carried through the glass. Zero, the default, for a view whose region places
     /// it in the residency's output.</summary>
     public float DemandHeight { get; init; }
+    /// <summary>The seat's projected displacement in this scene. Only mesh
+    /// and light demand use it. It does not move the rendered view.</summary>
+    public System.Numerics.Vector3 DemandLead { get; init; }
     /// <summary>Display pixels high as seen through the last composed graph. Zero means no path to the display.
     /// Absent when the presenter has no graph reading for this view.</summary>
     public float? DisplayHeight { get; init; }
@@ -423,8 +426,11 @@ public sealed record SdfFrame(
     public SdfDisplayDemand DisplayDemand => m_content.DisplayDemand ?? SdfDisplayDemand.Capture(this, 1, SdfDisplayDemand.Empty);
 
     /// <summary>Publishes demand after the producer fits the views and before giving the frame to its readers.</summary>
-    public SdfDisplayDemand CaptureDisplayDemand(uint height, SdfDisplayDemand previous) {
-        var demand = SdfDisplayDemand.Capture(this, height, previous);
+    public SdfDisplayDemand CaptureDisplayDemand(uint height, SdfDisplayDemand previous) =>
+        CaptureDisplayDemand(height, previous, arrivals: null);
+
+    internal SdfDisplayDemand CaptureDisplayDemand(uint height, SdfDisplayDemand previous, IReadOnlyList<SdfViewSnapshot>? arrivals) {
+        var demand = SdfDisplayDemand.Capture(this, height, previous, arrivals);
         m_content = m_content with { DisplayDemand = demand };
         return demand;
     }
@@ -963,7 +969,9 @@ public sealed record SdfFrame(
     }
     /// <inheritdoc cref="SdfFrameSettings.IndirectLevels"/>
     public int IndirectLevels {
-        get => m_settings.IndirectLevels;
+        // An approaching seat needs the destination's complete probe volume even
+        // when the present window only reads its coarsest levels.
+        get => m_content.DisplayDemand is { HasArrival: true } ? 0 : m_settings.IndirectLevels;
         init => m_settings = (m_settings with { IndirectLevels = value });
     }
     /// <inheritdoc cref="SdfFrameSettings.DisplayAreaShare"/>

@@ -33,7 +33,7 @@ public readonly record struct WorldPortalLead(bool Leads, string Why, float Metr
 /// <param name="viewports">Each local seat's published view for the current frame, used to bind a consumer view name
 /// directly to its owning seat without a distance heuristic; <see langword="null"/> where no seat viewports are
 /// published, which judges every glass by line.</param>
-public sealed class WorldPortalReach(WorldSeatSenses? senses, WorldSeatViewports? viewports = null) {
+public sealed partial class WorldPortalReach(WorldSeatSenses? senses, WorldSeatViewports? viewports = null) {
     /// <summary>How far in front of a glass, in metres, its facing side reaches: a walk ends at a cell whose foot stands
     /// no farther than this from the glass's plane, on the side it faces.</summary>
     public const float FacingDepth = 2f;
@@ -71,15 +71,21 @@ public sealed class WorldPortalReach(WorldSeatSenses? senses, WorldSeatViewports
     /// <param name="consumer">The consumer view's render instance name, matched against each seat's published
     /// <see cref="WorldSeatView.RenderInstance"/>; <see langword="null"/> leaves the walk unmeasured and the line
     /// read.</param>
+    /// <param name="approach">Distance covered by the velocity forecast, zero without one.</param>
     /// <returns>The judgement.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="glass"/> is <see langword="null"/>.</exception>
-    public WorldPortalLead Judge(in CameraSnapshot camera, WorldScreen glass, bool seated, WorldDefinition? world, string? consumer = null) {
+    public WorldPortalLead Judge(in CameraSnapshot camera, WorldScreen glass, bool seated, WorldDefinition? world, string? consumer = null, float approach = 0f) {
         ArgumentNullException.ThrowIfNull(argument: glass);
 
-        var lead = (world?.Views.PortalLead ?? WorldViewDefaults.DefaultPortalLead);
+        var lead = MathF.Max(approach, world?.Views.PortalLead ?? WorldViewDefaults.DefaultPortalLead);
         var limit = (lead + WorldPortalVisibility.ReachOf(glass: glass));
 
-        if (seated && (senses is not null) && (world is not null) && TrySeatOf(consumer: consumer, endpoint: out var endpoint, foot: out var foot, world: world)) {
+        if (seated && (senses is not null) && (world is not null) && TrySeatOf(consumer, world, out var endpoint, out var foot, out var velocity, out _)) {
+            var normal = WorldPortalVisibility.FacingOf(glass);
+            if (approach == 0f && (Vector3.Dot(velocity, normal) > 0.05f ||
+                Vector3.Dot(camera.Forward, normal) > 0f && Vector3.Dot(velocity, normal) >= 0f)) {
+                return new(false, "departing", 0f);
+            }
             var navigation = senses.Navigation(endpoint: endpoint);
 
             navigation.Prepare();
@@ -123,9 +129,10 @@ public sealed class WorldPortalReach(WorldSeatSenses? senses, WorldSeatViewports
 
     // The seat whose view this consumer renders: matched directly against the frame's published seat viewports so any
     // authored boom or crane distance resolves the owning seat, and non-seat cameras fall through to line judgement.
-    private bool TrySeatOf(string? consumer, WorldDefinition world, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityEndpoint? endpoint, out Vector3 foot) {
+    private bool TrySeatOf(string? consumer, WorldDefinition world, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityEndpoint? endpoint, out Vector3 foot, out Vector3 velocity, out float height) {
         endpoint = null;
-        foot = default;
+        foot = velocity = default;
+        height = 0f;
 
         if ((viewports is null) || string.IsNullOrEmpty(value: consumer)) {
             return false;
@@ -141,6 +148,8 @@ public sealed class WorldPortalReach(WorldSeatSenses? senses, WorldSeatViewports
                 && (ReferenceEquals(objA: route.Endpoint.Definition, objB: world) || WorldClient.SameDocument(left: route.Endpoint.Definition.DocumentId, right: world.DocumentId))) {
                 endpoint = route.Endpoint;
                 foot = body.Position;
+                velocity = body.Velocity;
+                height = view.Height * view.Region.Height;
                 return true;
             }
             return false;

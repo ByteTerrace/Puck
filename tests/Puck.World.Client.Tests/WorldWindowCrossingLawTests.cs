@@ -15,6 +15,32 @@ namespace Puck.World.Client.Tests;
 /// traveler.</summary>
 public sealed class WorldWindowCrossingLawTests {
     [Fact]
+    public void VelocityPointsAtASingleOpeningAndTurningAwayDropsThePrediction() {
+        var screen = new WorldScreen(0, new Vector3(0f, 1f, 0f), Vector3.UnitX, Vector3.UnitY, 1f, 1.2f, 0.01f, 0f,
+            new WorldScreenSource.View("painting"), default);
+        var foot = new Vector3(0.25f, 0f, 4f);
+        var velocity = new Vector3(0f, 0f, -4f);
+        var eye = new Puck.Abstractions.Cameras.CameraSnapshot(foot + Vector3.UnitY * 1.5f, Vector3.UnitX,
+            Vector3.UnitY, -Vector3.UnitZ, 0.4f, 1.6f);
+        Assert.False(WorldPortalReach.TryForecast(eye, screen, foot, velocity, 720f, 0.8f, out _));
+        Assert.True(WorldPortalReach.TryForecast(eye, screen, foot, velocity, 720f, 1.3f, out var arrival));
+        Assert.Equal(1f, arrival.Seconds);
+        Assert.Equal(4f, arrival.Metres);
+        Assert.Equal(720f, arrival.PixelHeight);
+        Assert.False(WorldPortalReach.TryForecast(eye, screen, foot, -velocity, 720f, 2f, out _));
+        Assert.False(WorldPortalReach.TryForecast(eye, screen, foot, Vector3.Zero, 720f, 2f, out _));
+        Assert.False(WorldPortalReach.TryForecast(eye, screen, foot, velocity + 2f * Vector3.UnitX, 720f, 2f, out _));
+
+        var source = WorldWindowFrustumFit.Glass(screen);
+        var destination = source with { Right = -Vector3.UnitX, Normal = -Vector3.UnitZ, Origin = new Vector3(3f, 1f, -20f) };
+        var mapped = arrival.Map(source, destination);
+        Assert.Equal(new Vector3(3.25f, 1.5f, -20f), mapped.Position);
+        Assert.Equal(eye.Forward, mapped.Forward);
+        Assert.Equal(eye.TanHalfFieldOfView, mapped.TanHalfFieldOfView);
+        Assert.Equal(foot + Vector3.UnitY * 1.5f, eye.Position);
+    }
+
+    [Fact]
     public void SharedSeatsRenderTheUnionOfSnappedSliversAndAnUnseenSeatAddsNothing() {
         var screen = new WorldScreen(0, Vector3.Zero, Vector3.UnitX, Vector3.UnitY, 5f, 2f, 0.01f, 0f,
             new WorldScreenSource.View("glass"), default);
