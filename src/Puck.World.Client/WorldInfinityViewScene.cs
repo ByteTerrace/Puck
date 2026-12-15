@@ -47,6 +47,8 @@ public sealed class WorldInfinityViewScene : ISdfFrameDresser {
 
     /// <inheritdoc/>
     public SdfGlyphAtlas? GlyphAtlas => m_inner.GlyphAtlas;
+    /// <inheritdoc/>
+    public ISdfSurfaceTexts? SurfaceTexts => m_inner.SurfaceTexts;
     /// <summary>Gets the shown world's own far distance, which its bake plans at before the first frame; the layer's
     /// far distance ends its views' march alone.</summary>
     public float FarDistance => m_inner.FarDistance;

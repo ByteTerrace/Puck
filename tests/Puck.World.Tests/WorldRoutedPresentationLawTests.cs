@@ -393,6 +393,9 @@ public sealed partial class WorldRoutedPresentationLawTests {
         scene.EndViews();
 
         var frame = Capture(source: scene.FrameSource);
+        Assert.Same(scene.SurfaceTexts, scene.FrameSource.SurfaceTexts);
+        scene.SurfaceTexts.Refresh();
+        Assert.Null(scene.TextFault);
 
         var destination = new WorldSessionSceneEmitter(domains: new WorldValueDomainGuard(),
             effectiveCameraName: null,

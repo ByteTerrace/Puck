@@ -79,6 +79,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private readonly WorldTextCatalog m_text = new();
 
     private WorldScreenDecals m_decals;
+    private WorldSurfaceTexts? m_surfaceTexts;
+    private WorldStateMirror? m_surfaceMirror;
 
     private WorldDefinition? m_textDefinition;
 
@@ -196,6 +198,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_source.FollowMirror(mirror);
         m_preparedFrames = null;
         m_textDefinition = null;
+        m_surfaceMirror = null;
+        m_surfaceTexts = null;
         m_shadowObservation = ObserveShadows(mirror);
         m_decals = DecalsOf(mirror);
     }
@@ -244,6 +248,19 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <inheritdoc/>
     /// <remarks>The destination's text screens', drawn through its own font catalog.</remarks>
     public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals => m_decals.Providers;
+
+    /// <inheritdoc/>
+    public ISdfSurfaceTexts SurfaceTexts {
+        get {
+            var state = m_mirror.FollowState();
+            if (m_surfaceTexts is null || !ReferenceEquals(state, m_surfaceMirror)) {
+                m_surfaceMirror = state;
+                m_surfaceTexts = new WorldSurfaceTexts(state, TextCatalog);
+            }
+            m_surfaceTexts.Advance(m_mirror.PresentationSeconds);
+            return m_surfaceTexts;
+        }
+    }
     /// <summary>Gets why the destination's font catalog does not resolve, which leaves its text screens blank: a font
     /// of a world delivered from a remote authority that this process does not hold, a font
     /// asset that fails its pin, or text its fonts cannot draw; <see langword="null"/> while it resolves or the
@@ -280,6 +297,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             .. WorldPrototypeFacets.Seated(definition: definition),
         ];
         m_decals.Invalidate();
+        m_surfaceTexts?.Invalidate();
 
         try {
             m_text.Reconcile(definition: definition);

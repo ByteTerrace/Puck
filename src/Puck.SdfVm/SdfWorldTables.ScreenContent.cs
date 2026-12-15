@@ -14,6 +14,7 @@ public sealed partial class SdfWorldTables {
     private ISdfSurfaceTexts? m_textSource;
     private long m_textSourceVersion;
     private int m_textSourceSlots;
+    internal int SurfaceTextSlots => m_textSourceSlots;
     private readonly long[] m_textVersions = new long[SdfSurfaceTextLayout.MaxTexts];
 
     // Binds the frame source's atlas to these tables once per atlas: the tables own their binding, so tables built anew

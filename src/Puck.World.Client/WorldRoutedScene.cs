@@ -178,6 +178,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// <remarks>The world's own font atlas (<see cref="WorldSessionSceneEmitter.GlyphAtlas"/>).</remarks>
     public SdfGlyphAtlas? GlyphAtlas => m_emitter.GlyphAtlas;
     /// <inheritdoc/>
+    public ISdfSurfaceTexts SurfaceTexts => m_emitter.SurfaceTexts;
+    /// <inheritdoc/>
     /// <remarks>The world's text screens' (<see cref="WorldSessionSceneEmitter.ScreenDecals"/>).</remarks>
     public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals => m_emitter.ScreenDecals;
     /// <summary>Gets why the world's font catalog does not resolve, which leaves its text screens blank, or
