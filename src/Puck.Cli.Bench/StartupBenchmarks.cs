@@ -284,6 +284,9 @@ public static class StartupBenchmarks {
             ? (bytes / (double)(1L << 20))
             : ((row.BakeStages?.ManagedAllocatedGigabytes is { } gb) ? ((gb * 1e9) / (1L << 20)) : null))),
         ("bake.gc-pause", "s", static row => row.BakeStages?.GcPauseSeconds),
+        ("bake.samples-dispatched", "count", static row => row.BakeStages?.DispatchedSamples),
+        ("bake.fine-samples", "count", static row => row.BakeStages?.FineSamples),
+        ("bake.crossings-contour-cpu-share", "ratio", static row => row.BakeStages?.CrossingsContourCpuShare),
         ("bake.allocator-committed", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedBytes)),
         ("bake.allocator-committed-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedPeakBytes)),
         ("bake.private-resident", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.PrivateResidentBytes)),
@@ -345,6 +348,9 @@ public static class StartupBenchmarks {
                 .OfType<double>().Where(predicate: double.IsFinite).ToArray();
 
             if (values.Length > 0) { yield return new(key: $"{BakeStageMetricPrefix}{stage}", value: BenchMetric.Of(samples: values, unit: "s")); }
+            var cpu = rows.Select(row => row.BakeStages?.StageCpuSeconds is { } times && times.TryGetValue(stage, out var time) ? (double?)time : null)
+                .OfType<double>().ToArray();
+            if (cpu.Length == rows.Count) { yield return new(key: $"{BakeStageMetricPrefix}cpu.{stage}", value: BenchMetric.Of(samples: cpu, unit: "s")); }
         }
     }
     // Every sample of every world, or null until all of them passed.

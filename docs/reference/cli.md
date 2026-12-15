@@ -3961,8 +3961,13 @@ and records what the bake cost the host, per sample and as `bake.*` metrics:
 - the host pool's refusals and the most bytes authoring held past its slots at once
   (`bake.overrun`), and the admission wait and deferrals
   summed over the bakes' done lines;
-- each CPU stage's summed worker wall time (`bake.stage.<stage>` in seconds, parsed from
-  every done line's `stages=[…]`), the process's managed allocation (`bake.allocated` in
+- `bake.samples-dispatched` counts dispatched GPU rows and `bake.fine-samples` counts
+  answered fine refinement rows across all completed residencies.
+- `bake.stage.<stage>` reports summed worker wall seconds and `bake.stage.cpu.<stage>`
+  reports CPU seconds. `bake.crossings-contour-cpu-share` divides the CPU seconds of those
+  two stages by total stage CPU seconds. An unavailable or unmatched CPU reading leaves
+  this fraction absent.
+- the process's managed allocation (`bake.allocated` in
   MiB from `host.memory`'s `allocated-bytes`, falling back to `managed=[allocated:…]`) and
   collector pause (`bake.gc-pause` in seconds);
 - the native allocator's committed bytes, now and at their peak, against the

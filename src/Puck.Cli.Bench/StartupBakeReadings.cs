@@ -416,6 +416,18 @@ public sealed record StartupBakeStages(
     double? ManagedAllocatedGigabytes,
     double? GcPauseSeconds
 ) {
+    /// <summary>Worker CPU seconds per stage over every completed bake, absent for incomplete CPU readings.</summary>
+    public IReadOnlyDictionary<string, double>? StageCpuSeconds { get; private init; }
+    /// <summary>GPU sample rows dispatched over all the completed bakes.</summary>
+    public long? DispatchedSamples { get; private init; }
+    /// <summary>Fine refinement rows answered, excluding locally certified vertices.</summary>
+    public long? FineSamples { get; private init; }
+    /// <summary>Crossing selection and contouring as a fraction of total stage CPU seconds.</summary>
+    public double? CrossingsContourCpuShare =>
+        StageCpuSeconds is { } stages && stages.TryGetValue("crossings", out var crossings) &&
+        stages.TryGetValue("contour", out var contour) && stages.Values.Sum() is > 0d and var total
+            ? (crossings + contour) / total : null;
+
     /// <summary>Reads stage wall times and managed allocation/pause figures from every <c>[sdf.mesh-bake] done</c> line
     /// in a transcript.</summary>
     /// <param name="lines">The transcript's lines.</param>
@@ -423,6 +435,10 @@ public sealed record StartupBakeStages(
     /// <c>managed=[…]</c>.</returns>
     public static StartupBakeStages? Read(IEnumerable<CliProcessOutputLine> lines) {
         var stages = new SortedDictionary<string, double>(comparer: StringComparer.Ordinal);
+        var cpu = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        var completeCpu = true;
+        long? dispatched = 0;
+        long? fine = 0;
         double? allocatedGb = null;
         double? gcPauseSeconds = null;
         var found = false;
@@ -432,20 +448,35 @@ public sealed record StartupBakeStages(
 
             if (!text.StartsWith(value: "[sdf.mesh-bake] done ", comparisonType: StringComparison.Ordinal)) { continue; }
 
+            // Missing counters make the whole sample unavailable. A partial sum across worlds
+            // would look like an improvement exactly when a residency stopped reporting.
+            dispatched += Count(CliLineFields.Field(text, "samples-dispatched"));
+            var kinds = CliLineFields.Field(text, "kinds")?.TrimStart('[').Split(',');
+            fine += Count(kinds?.FirstOrDefault(static part => part.StartsWith("fine:", StringComparison.Ordinal))?[5..]);
             const string StagesPrefix = " stages=[";
             var stagesStart = text.IndexOf(value: StagesPrefix, comparisonType: StringComparison.Ordinal);
 
+            if (stagesStart < 0) { completeCpu = false; }
             if (stagesStart >= 0) {
                 var bodyStart = (stagesStart + StagesPrefix.Length);
                 var bodyEnd = text.IndexOf(value: ']', startIndex: bodyStart);
 
+                if (bodyEnd <= bodyStart) { completeCpu = false; }
                 if (bodyEnd > bodyStart) {
                     foreach (var entry in text[bodyStart..bodyEnd].Split(separator: ',', options: StringSplitOptions.RemoveEmptyEntries)) {
                         var marker = entry.IndexOf(value: ":wall=", comparisonType: StringComparison.Ordinal);
 
-                        if (marker <= 0) { continue; }
+                        if (marker <= 0) { completeCpu = false; continue; }
 
                         var name = entry[..marker].Trim();
+                        var cpuPart = entry.Split('/').FirstOrDefault(static part => part.StartsWith("cpu=", StringComparison.Ordinal));
+                        if (name.Length > 0 && !entry.Contains("/unmatched=", StringComparison.Ordinal) &&
+                            double.TryParse(cpuPart?[4..].TrimEnd('s'), NumberStyles.Float, CultureInfo.InvariantCulture, out var time) &&
+                            double.IsFinite(time) && time >= 0d) {
+                            cpu[name] = cpu.GetValueOrDefault(name) + time;
+                        } else {
+                            completeCpu = false;
+                        }
                         var afterWall = entry[(marker + ":wall=".Length)..];
                         var slash = afterWall.IndexOf(value: '/');
                         var numberText = ((slash >= 0) ? afterWall[..slash] : afterWall).TrimEnd('s');
@@ -484,7 +515,13 @@ public sealed record StartupBakeStages(
                 }
             }
         }
-        return (found ? new StartupBakeStages(GcPauseSeconds: gcPauseSeconds, ManagedAllocatedGigabytes: allocatedGb, StageWallSeconds: stages) : null);
+        return found ? new StartupBakeStages(stages, allocatedGb, gcPauseSeconds) {
+            StageCpuSeconds = completeCpu && cpu.Count > 0 ? cpu : null,
+            DispatchedSamples = dispatched,
+            FineSamples = fine,
+        } : null;
+
+        static long? Count(string? value) => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var count) ? count : null;
     }
 
     /// <summary>Describes the heaviest stage walls and collector pause on one line.</summary>
@@ -494,6 +531,9 @@ public sealed record StartupBakeStages(
             .Select(selector: static pair => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Key}={pair.Value:F2}s"));
         var pause = ((GcPauseSeconds is { } seconds) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $", gc-pause {seconds:F2}s") : string.Empty);
 
-        return $"stages [{string.Join(separator: ", ", values: top)}]{pause}";
+        var share = CrossingsContourCpuShare is { } ratio ? FormattableString.Invariant($"{100d * ratio:0.00}%") : "unavailable";
+        var rows = DispatchedSamples is { } count ? FormattableString.Invariant($", dispatched {count}") : string.Empty;
+        var fine = FineSamples is { } answered ? FormattableString.Invariant($", fine {answered}") : string.Empty;
+        return $"stages [{string.Join(separator: ", ", values: top)}], crossings+contour CPU {share}{rows}{fine}{pause}";
     }
 }

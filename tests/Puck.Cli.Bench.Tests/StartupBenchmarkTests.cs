@@ -103,6 +103,25 @@ public sealed class StartupBenchmarkTests {
         Assert.Null(@object: StartupBenchmarks.Summarize(expected: 1, headless: false, rows: [sample]));
     }
     [Fact]
+    public void BakeWorkCountsEveryResidencyAndNeverSubstitutesWorkerWallForCpu() {
+        var a = BakeLine(100, "[sdf.mesh-bake] done samples-dispatched=4000000000 kinds=[slab:10,fine:123] stages=[crossings:wall=3s/cpu=1s,contour:wall=2s/cpu=1s,other:wall=1s/cpu=2s]");
+        var b = BakeLine(200, "[sdf.mesh-bake] done samples-dispatched=300 kinds=[fine:12,material:2] stages=[crossings:wall=3s/cpu=1s,contour:wall=2s/cpu=0s,other:wall=5s/cpu=3s]");
+        var stages = StartupBakeStages.Read(Transcript(extra: [a, b]).OutputLines);
+        Assert.NotNull(stages);
+        Assert.Equal(4_000_000_300L, stages.DispatchedSamples);
+        Assert.Equal(135L, stages.FineSamples);
+        Assert.Equal(3d / 8d, stages.CrossingsContourCpuShare);
+        Assert.Equal(2d, stages.StageCpuSeconds!["crossings"]);
+
+        var incomplete = BakeLine(300, "[sdf.mesh-bake] done stages=[contour:wall=2s/cpu=unavailable]");
+        var partial = StartupBakeStages.Read(Transcript(extra: [a, incomplete]).OutputLines);
+        Assert.NotNull(partial);
+        Assert.Null(partial.CrossingsContourCpuShare);
+        Assert.Null(partial.DispatchedSamples);
+        Assert.Null(partial.FineSamples);
+    }
+
+    [Fact]
     public void BakeStagesAndAllocationParseFromDoneAndHostMemoryLines() {
         var transcript = Transcript(extra: [
             BakeLine(100, "[sdf.mesh-bake] start residency=world residency-id=a groups=2"),
