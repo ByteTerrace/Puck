@@ -403,17 +403,21 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // the build, never of a run's state. Their per-user defaults are named here and nowhere else, like the state root's.
     var cacheRoot = parseResult.GetValue(option: cacheDirOption);
     var runsAsPlayer = Puck.Launcher.Release.PlayerBuildLayout.ProcessRunsAsPlayer();
+    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(
+        cacheRoot ?? (runsAsPlayer ? Path.Join(AppContext.BaseDirectory, Puck.Launcher.Release.PlayerBuildLayout.CacheDirectoryName) : null),
+        PuckUserDirectory.Resolve(name: "meshes"));
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
     PrepareCodeIdentities();
     var caches = new WorldCacheRoots(
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),
         compiledWorlds: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compiled-worlds") : Path.Join(path1: cacheRoot, path2: "compiled-worlds")),
-        meshes: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "meshes") : Path.Join(path1: cacheRoot, path2: "meshes")),
+        meshes: meshes.Writable,
         pipelines: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "pipelines") : Path.Join(path1: cacheRoot, path2: "pipelines")),
         shaders: ((cacheRoot is null) ? Puck.Shaders.ShaderCompiler.DefaultCacheDirectory : Path.Join(path1: cacheRoot, path2: "shaders"))
     ) {
-        // A player's build starts from the meshes its channel shipped and bakes what they lack; a producer or a check
+        PackageMeshes = meshes.Package,
+        // A player's build starts from the meshes its channel shipped and bakes what they lack. A producer or a check
         // boot of a folder not yet marked complete names its policy.
         MeshPolicy = (parseResult.GetValue(option: meshCacheOption) ?? (runsAsPlayer ? Puck.SdfVm.SdfMeshCachePolicy.Stored : Puck.SdfVm.SdfMeshCachePolicy.Demand)),
     };

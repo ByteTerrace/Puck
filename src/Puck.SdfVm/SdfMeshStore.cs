@@ -42,7 +42,9 @@ namespace Puck.SdfVm;
 /// sample sets, which let a later bake resume past a stage whose code did not change) are kept apart, in
 /// <see cref="IntermediateDirectory"/> under their own bound (<see cref="IntermediateCapacityBytes"/>), so a bake that
 /// writes gibibytes of samples never evicts another identity's finished meshes, and a store shipped to a consumer holds
-/// meshes alone. The identity records beside the sets
+/// meshes alone. An installed player reads finished entries from its own store first, then the immutable
+/// <see cref="PackageDirectory"/>. Retention, leases, stamps and repairs touch only the writable directory.
+/// The identity records beside the sets
 /// (<see cref="IdentityExtension"/>) are bounded apart, by count (<see cref="RecordedIdentities"/>), and are not counted
 /// in <see cref="CapacityBytes"/>. Its members are thread-safe.</para>
 /// </summary>
@@ -102,12 +104,13 @@ public sealed class SdfMeshStore {
     /// <param name="intermediateCapacityBytes">The bytes the intermediates hold at most.</param>
     /// <param name="readVolume">Reads free space on the cache volume. Defaults to the host volume query.</param>
     /// <param name="time">The monotonic clock for refreshing the volume reading.</param>
+    /// <param name="packageDirectory">A read-only source of finished meshes, disjoint from both writable stores.</param>
     /// <exception cref="ArgumentException"><paramref name="directory"/> is <see langword="null"/>, empty or white
     /// space.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacityBytes"/> or
     /// <paramref name="intermediateCapacityBytes"/> is not positive.</exception>
     public SdfMeshStore(string directory, long? capacityBytes = null, IAllocator? allocator = null, long intermediateCapacityBytes = DefaultIntermediateCapacityBytes,
-        Func<string, HostVolumeReading?>? readVolume = null, TimeProvider? time = null) {
+        Func<string, HostVolumeReading?>? readVolume = null, TimeProvider? time = null, string? packageDirectory = null) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: directory);
         if (capacityBytes is { } named) { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: named, paramName: nameof(capacityBytes)); }
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: intermediateCapacityBytes);
@@ -115,6 +118,13 @@ public sealed class SdfMeshStore {
         IntermediateCapacityBytes = intermediateCapacityBytes;
         Directory = Path.GetFullPath(path: directory);
         IntermediateDirectory = (Path.TrimEndingDirectorySeparator(path: Directory) + IntermediateSuffix);
+        if (packageDirectory is not null) {
+            PackageDirectory = Path.GetFullPath(packageDirectory);
+            if (PuckPaths.IsWithin(Directory, PackageDirectory) || PuckPaths.IsWithin(PackageDirectory, Directory) ||
+                PuckPaths.IsWithin(IntermediateDirectory, PackageDirectory) || PuckPaths.IsWithin(PackageDirectory, IntermediateDirectory)) {
+                throw new ArgumentException("The package meshes must be separate from both writable stores.", nameof(packageDirectory));
+            }
+        }
         m_followsVolume = (capacityBytes is null);
         m_readVolume = readVolume ?? HostVolume.Read;
         m_time = time ?? TimeProvider.System;
@@ -175,6 +185,8 @@ public sealed class SdfMeshStore {
     public long IntermediateCapacityBytes { get; }
     /// <summary>Gets the absolute directory the entries are kept in.</summary>
     public string Directory { get; }
+    /// <summary>The player package's immutable mesh sets, if supplied.</summary>
+    public string? PackageDirectory { get; }
     /// <summary>Gets the absolute directory a bake's intermediates (stage checkpoints and sample sets) are kept in, beside
     /// <see cref="Directory"/>: its name with <see cref="IntermediateSuffix"/>. A store shipped to a consumer is
     /// <see cref="Directory"/> alone.</summary>
@@ -225,7 +237,10 @@ public sealed class SdfMeshStore {
     /// <param name="identity">The bake's identity.</param>
     /// <param name="geometry">The group's geometry.</param>
     /// <returns><see langword="true"/> when an entry's file exists.</returns>
-    public bool Contains(UInt128 identity, SdfMeshGeometry geometry) => File.Exists(path: PathOf(identity: identity, key: KeyOf(geometry: geometry, identity: identity)));
+    public bool Contains(UInt128 identity, SdfMeshGeometry geometry) {
+        var key = KeyOf(identity, geometry);
+        return File.Exists(PathOf(identity, key)) || (PackageDirectory is not null && File.Exists(PathOf(identity, key, package: true)));
+    }
     /// <summary>Returns whether the store may hold an entry for a geometry under a bake's identity, as
     /// <see cref="MayHoldSamples(UInt128, UInt128)"/> answers for a sample set: false only when the identity's directory
     /// has been listed (or found absent) and the entry is not in it nor written since by this process, with no file
@@ -234,7 +249,11 @@ public sealed class SdfMeshStore {
     /// <param name="identity">The bake's identity.</param>
     /// <param name="geometry">The group's geometry.</param>
     /// <returns><see langword="false"/> when the entry is known to be absent.</returns>
-    public bool MayHold(UInt128 identity, SdfMeshGeometry geometry) => EntrySetOf(identity, Extension).MayHold(KeyOf(identity, geometry));
+    public bool MayHold(UInt128 identity, SdfMeshGeometry geometry) {
+        var key = KeyOf(identity, geometry);
+        return EntrySetOf(identity, Extension).MayHold(key) ||
+            (PackageDirectory is not null && EntrySetOf(identity, Extension, package: true).MayHold(key));
+    }
     /// <summary>Returns whether the store holds an entry for a geometry under a bake's identity, as this process knows
     /// it: the identity's listed entries with this process's writes and deletes once the listing stands, and the file
     /// system's own answer (<see cref="Contains"/>) until then. Unlike <see cref="MayHold"/> it never answers for an
@@ -242,11 +261,16 @@ public sealed class SdfMeshStore {
     /// <param name="identity">The bake's identity.</param>
     /// <param name="geometry">The group's geometry.</param>
     /// <returns><see langword="true"/> when the store holds the entry.</returns>
-    public bool Holds(UInt128 identity, SdfMeshGeometry geometry) =>
-        (EntrySetOf(identity, Extension).Holds(KeyOf(identity, geometry)) ?? Contains(identity: identity, geometry: geometry));
+    public bool Holds(UInt128 identity, SdfMeshGeometry geometry) {
+        var key = KeyOf(identity, geometry);
+        return Held(identity, key, package: false) || (PackageDirectory is not null && Held(identity, key, package: true));
+    }
+
+    private bool Held(UInt128 identity, UInt128 key, bool package) =>
+        EntrySetOf(identity, Extension, package).Holds(key) ?? File.Exists(PathOf(identity, key, package: package));
     /// <summary>Reads a geometry's mesh under a bake's identity: the mesh and the material ids its group's shapes carried,
     /// in the order the geometry numbers them (<see cref="SdfMeshLibrary.Store"/>). An entry the store refuses is
-    /// deleted.</summary>
+    /// deleted from the writable store. A damaged package entry is ignored for this process.</summary>
     /// <param name="identity">The bake's identity.</param>
     /// <param name="geometry">The group's geometry.</param>
     /// <param name="mesh">The mesh, or null when a sound entry records that the bake found no surface.</param>
@@ -295,9 +319,11 @@ public sealed class SdfMeshStore {
     /// their paths.</summary>
     /// <returns>The entries' paths; none when the directory does not exist.</returns>
     public IReadOnlyList<string> EntryPaths() {
-        if (!System.IO.Directory.Exists(path: Directory)) { return []; }
-
-        var paths = System.IO.Directory.GetFiles(path: Directory, searchOption: SearchOption.AllDirectories, searchPattern: ("*" + Extension));
+        static string[] Files(string? root) => System.IO.Directory.Exists(root)
+            ? System.IO.Directory.GetFiles(root, "*" + Extension, SearchOption.AllDirectories)
+            : [];
+        var paths = Files(Directory);
+        if (PackageDirectory is not null) { paths = [.. paths, .. Files(PackageDirectory)]; }
 
         Array.Sort(array: paths, comparer: StringComparer.Ordinal);
 
@@ -451,7 +477,8 @@ public sealed class SdfMeshStore {
         private readonly UInt128 m_identity;
         private readonly UInt128 m_key;
         private readonly string m_extension;
-        private readonly string m_path;
+        private string m_path;
+        private bool m_package;
         private readonly SdfMeshStorage m_storage;
         private readonly int[]? m_taking;
         private readonly bool m_restoring;
@@ -549,6 +576,13 @@ public sealed class SdfMeshStore {
         /// or unreadable.</returns>
         internal bool Open(bool asynchronous) {
             try {
+                // Resolve the layer on the worker that opens the file, including for asynchronous restores.
+                // Checkpoints and samples are always local. A replacement in the install hides a bad package entry.
+                if (m_extension == Extension && m_store.PackageDirectory is not null &&
+                    !m_store.Held(m_identity, m_key, package: false) && m_store.Held(m_identity, m_key, package: true)) {
+                    m_package = true;
+                    m_path = m_store.PathOf(m_identity, m_key, package: true);
+                }
                 m_handle = File.OpenHandle(access: FileAccess.Read, mode: FileMode.Open, options: (asynchronous ? (FileOptions.Asynchronous | FileOptions.SequentialScan) : FileOptions.SequentialScan), path: m_path, share: FileShare.Read);
 
                 var length = RandomAccess.GetLength(handle: m_handle);
@@ -705,7 +739,7 @@ public sealed class SdfMeshStore {
         // system leaves the entry where it is.
         private void Unread(Exception exception) {
             if (exception is FileNotFoundException or DirectoryNotFoundException) {
-                m_store.Forget(m_identity, m_extension, m_key);
+                m_store.Forget(m_identity, m_extension, m_key, m_package);
             } else {
                 Refusal = $"cannot read {Path.GetFileName(path: m_path)}: {exception.Message}";
             }
@@ -717,10 +751,10 @@ public sealed class SdfMeshStore {
             Release();
             if (!m_tends) { return; }
             if (!Found && Damaged) {
-                Delete(path: m_path);
-                m_store.Forget(m_identity, m_extension, m_key);
+                if (!m_package) { Delete(path: m_path); }
+                m_store.Forget(m_identity, m_extension, m_key, m_package);
             }
-            if (Found || Declined) { Puck.Abstractions.CacheRetention.Stamp(path: m_path); }
+            if (!m_package && (Found || Declined)) { Puck.Abstractions.CacheRetention.Stamp(path: m_path); }
         }
         // Releases the decode (abandoning what its storage holds unless it handed it on), the entry's bytes and the file.
         private void Release() {
@@ -1084,15 +1118,15 @@ public sealed class SdfMeshStore {
     internal bool MayHoldSamples(UInt128 identity, UInt128 key) => EntrySetOf(identity, SampleExtension).MayHold(SampleKeyOf(identity, key));
 
     // The entry keys this store knows, by identity and entry kind (a finished mesh's, a checkpoint's or a sample set's).
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<(UInt128 Identity, string Extension), EntrySet> m_entrySets = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(UInt128 Identity, string Extension, bool Package), EntrySet> m_entrySets = new();
 
     [OffPool(reason: OffPoolReason.Io)]
-    private EntrySet EntrySetOf(UInt128 identity, string extension) {
-        if (m_entrySets.TryGetValue((identity, extension), out var known)) { return known; }
+    private EntrySet EntrySetOf(UInt128 identity, string extension, bool package = false) {
+        if (m_entrySets.TryGetValue((identity, extension, package), out var known)) { return known; }
         var set = new EntrySet();
 
-        if (!m_entrySets.TryAdd((identity, extension), set)) { return m_entrySets[(identity, extension)]; }
-        var directory = Path.Combine(IsFinishedKind(extension: extension) ? Directory : IntermediateDirectory, SetNameOf(identity: identity));
+        if (!m_entrySets.TryAdd((identity, extension, package), set)) { return m_entrySets[(identity, extension, package)]; }
+        var directory = Path.Combine(RootOf(extension, package), SetNameOf(identity: identity));
 
         // A cold store has no directory, which one look settles; a directory is listed on the runtime's thread pool, as
         // I/O beside the job pool, and the set answers "may hold" until the listing stands.
@@ -1105,10 +1139,11 @@ public sealed class SdfMeshStore {
     }
     // Records an entry this process wrote in the known entries of its identity and kind, when they exist.
     private void KeepIfWritten(bool written, UInt128 identity, string extension, UInt128 key) {
-        if (written) { m_entrySets.GetValueOrDefault((identity, extension))?.Add(key); }
+        if (written) { m_entrySets.GetValueOrDefault((identity, extension, false))?.Add(key); }
     }
     // Records that an entry is gone or refused, so no start asks for it again.
-    private void Forget(UInt128 identity, string extension, UInt128 key) => m_entrySets.GetValueOrDefault((identity, extension))?.Remove(key);
+    private void Forget(UInt128 identity, string extension, UInt128 key, bool package = false) =>
+        m_entrySets.GetValueOrDefault((identity, extension, package))?.Remove(key);
     private static List<UInt128> ListEntries(string directory, string extension) {
         var keys = new List<UInt128>();
 
@@ -1148,11 +1183,11 @@ public sealed class SdfMeshStore {
         }
 
         public bool MayHold(UInt128 key) {
-            lock (m_gate) { return (!m_listed || m_keys.Contains(key)); }
+            lock (m_gate) { return (m_listed ? m_keys.Contains(key) : !m_removed.Contains(key)); }
         }
         // Whether the set holds a key; null until the listing stands, when only the file system knows.
         public bool? Holds(UInt128 key) {
-            lock (m_gate) { return (m_listed ? m_keys.Contains(key) : (m_keys.Contains(key) ? true : null)); }
+            lock (m_gate) { return (m_listed || m_removed.Contains(key) ? m_keys.Contains(key) : (m_keys.Contains(key) ? true : null)); }
         }
         public void Listed(List<UInt128> keys) {
             lock (m_gate) {
@@ -1341,7 +1376,9 @@ public sealed class SdfMeshStore {
     }
     // A finished mesh lives in its identity's set under Directory (the directory SetDirectoryOf names), an intermediate in
     // its stage identity's set under IntermediateDirectory.
-    private string PathOf(UInt128 identity, UInt128 key, string extension = Extension) {
+    private string RootOf(string extension, bool package) =>
+        package ? PackageDirectory! : (IsFinishedKind(extension) ? Directory : IntermediateDirectory);
+    private string PathOf(UInt128 identity, UInt128 key, string extension = Extension, bool package = false) {
         Span<char> set = stackalloc char[32];
         Span<char> name = stackalloc char[32 + MaxExtensionLength];
 
@@ -1350,7 +1387,7 @@ public sealed class SdfMeshStore {
         extension.CopyTo(destination: name[32..]);
 
         return Path.Join(
-            path1: (IsFinishedKind(extension: extension) ? Directory : IntermediateDirectory),
+            path1: RootOf(extension, package),
             path2: set,
             path3: name[..(32 + extension.Length)]);
     }

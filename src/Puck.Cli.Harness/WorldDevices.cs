@@ -42,8 +42,7 @@ public static class WorldDevices {
     }
     /// <summary>Resolves the directory of the baked-mesh store a World booted with <c>--cache-dir</c> reads and fills.</summary>
     /// <param name="cacheRoot">The <c>--cache-dir</c> value, or <see langword="null"/> for the per-user store.</param>
-    /// <returns>The store's full path.</returns>
-    public static string MeshStore(string? cacheRoot) => Path.GetFullPath(path: ((cacheRoot is null)
-        ? Puck.Abstractions.PuckUserDirectory.Resolve(name: "meshes")
-        : Path.Join(path1: cacheRoot, path2: "meshes")));
+    /// <returns>The writable store and optional player package directories.</returns>
+    public static (string Writable, string? Package) MeshStore(string? cacheRoot) =>
+        Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot, Puck.Abstractions.PuckUserDirectory.Resolve(name: "meshes"));
 }

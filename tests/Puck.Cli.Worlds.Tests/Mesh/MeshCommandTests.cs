@@ -20,6 +20,25 @@ public sealed class MeshCommandTests {
         ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: args));
 
     [Fact]
+    public void ThePlayerAndItsAuditKeepEachCompletedVersionOutOfTheProducerStore() {
+        using var directory = new TemporaryDirectory(prefix: "puck-player-mesh-");
+        var cache = directory.PathOf("cache");
+        var shipped = Path.Join(cache, "meshes");
+        var record = directory.WriteText("player.json", """{"complete":false}""");
+        var producer = CliWorldDocuments.MeshStore(cache);
+        Assert.Equal(shipped, producer.Directory);
+        Assert.Null(producer.PackageDirectory);
+        File.WriteAllText(record, """{"complete":true,"version":"one"}""");
+        var first = CliWorldDocuments.MeshStore(cache);
+        Assert.Equal(shipped, first.PackageDirectory);
+        Assert.False(Puck.Abstractions.PuckPaths.IsWithin(cache, first.Directory));
+        Assert.Equal(first.Directory, CliWorldDocuments.MeshStore(cache + Path.DirectorySeparatorChar).Directory);
+        File.WriteAllText(record, """{"complete":true,"version":"two"}""");
+        Assert.NotEqual(first.Directory, CliWorldDocuments.MeshStore(cache).Directory);
+        Assert.False(Directory.Exists(cache));
+    }
+
+    [Fact]
     public void AGapNarrowerThanTheLatticeAuditsAsAClosedManifold() {
         // 4.5 mm of air is wider than this group's 4 mm finest tier, but narrower than its lattice.
         // Different heights keep the two box faces explicit when the creation is compiled.

@@ -69,10 +69,10 @@ public static class MeshSceneCommand {
 
         if (!MeshCommand.TryIdentity(build: build, buildDirectory: buildDirectory, extension: extension, identity: out var identity, named: identityText, verb: Verb)) { return 2; }
 
-        var meshes = CliWorldDocuments.MeshStore(cacheRoot: cacheRoot);
+        var store = CliWorldDocuments.MeshStore(cacheRoot: cacheRoot);
+        var meshes = store.Directory;
         var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
         var groups = scene.Plan(farDistance: WorldRenderFarDistance.Resolve(defaults: definition.Render));
-        var store = new SdfMeshStore(directory: meshes);
         var draws = new List<SdfMeshDraw>();
         var labels = new List<string>();
         var missing = 0;

@@ -16,6 +16,58 @@ public sealed class SdfMeshStoreLawTests {
     private static readonly SdfMeshGeometry Geometry = new(Dynamic: false, Hash: 0x0123_4567_89AB_CDEFul);
     private static readonly UInt128 Identity = 7;
 
+    [Fact]
+    public void APlayerReadsAndRestoresThePackageWithoutStampingItAndKeepsReplacementsLocally() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-mesh-package-");
+        var producer = new SdfMeshStore(scratch.PathOf("package"));
+        Assert.True(producer.Write(Identity, Geometry, Mesh(), []));
+        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
+        var entry = Assert.Single(producer.EntryPaths());
+        var original = File.ReadAllBytes(entry);
+        File.SetLastWriteTimeUtc(entry, DateTime.UnixEpoch);
+        var stamp = File.GetLastWriteTimeUtc(entry);
+        var player = new SdfMeshStore(scratch.PathOf("install"), packageDirectory: producer.Directory);
+        Assert.True(player.Contains(Identity, Geometry));
+        Assert.True(player.Holds(Identity, Geometry));
+        Assert.True(player.MayHold(Identity, Geometry));
+        Assert.True(player.TryRead(Identity, Geometry, out var mesh, out _, out var why), why);
+        Assert.NotNull(mesh);
+        mesh.Release();
+        Assert.False(Directory.Exists(player.Directory));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(entry));
+
+        Assert.True(player.Write(Identity, Geometry, null, []));
+        Assert.True(player.TryPeek(Identity, Geometry, out var local, out _, out why), why);
+        Assert.Null(local);
+        Assert.True(producer.TryPeek(Identity, Geometry, out var shipped, out _, out why), why);
+        Assert.NotNull(shipped);
+        shipped.Release();
+        Assert.Equal(original, File.ReadAllBytes(entry));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(entry));
+        Assert.Throws<ArgumentException>(() => new SdfMeshStore(producer.Directory, packageDirectory: producer.Directory));
+        Assert.Throws<ArgumentException>(() => new SdfMeshStore(player.Directory, packageDirectory: player.IntermediateDirectory));
+    }
+
+    [Fact]
+    public void ARejectedPackageEntryStaysOnDiskWhileTheInstallRepairsIt() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-mesh-repair-");
+        var producer = new SdfMeshStore(scratch.PathOf("package"));
+        Assert.True(producer.Write(Identity, Geometry, null, []));
+        Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
+        var entry = Assert.Single(producer.EntryPaths());
+        var damaged = File.ReadAllBytes(entry);
+        damaged[^1] ^= 1;
+        File.WriteAllBytes(entry, damaged);
+        var player = new SdfMeshStore(scratch.PathOf("install"), packageDirectory: producer.Directory);
+        Assert.False(player.TryRead(Identity, Geometry, out _, out _, out var refusal));
+        Assert.NotNull(refusal);
+        Assert.False(player.Holds(Identity, Geometry));
+        Assert.True(player.Write(Identity, Geometry, null, []));
+        Assert.True(player.Holds(Identity, Geometry));
+        Assert.True(player.TryRead(Identity, Geometry, out _, out _, out var why), why);
+        Assert.Equal(damaged, File.ReadAllBytes(entry));
+    }
+
     private sealed class Messages : Puck.Abstractions.IEngineDiagnosticSink {
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> Lines = new();
         public void WriteLine(string source, string? value) {

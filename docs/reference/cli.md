@@ -489,6 +489,14 @@ boot's logs in `player-logs/`. Its `README.md` names how to install the build fr
 its channel: with `--channel-url`, the one command that downloads the installer
 from `<url>/<channel-name>/<rid>/` and installs the channel's newest release.
 
+A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
+`mesh scene` first look for a replacement under the user's
+`Puck/meshes-players/<version>/meshes`, then in the package. The version key
+covers both the installation path and the player record. Pins, cleanup, access
+stamps, intermediate work and repairs stay in the writable store. A producer
+still fills the incomplete player folder directly. A separate `--cache-dir`
+continues to give an isolated run a private store.
+
 `world caches` carries a baked mesh store from a machine with a GPU to a release
 built without one.
 The sets live in a release channel's tree, the store `channel push` writes: each

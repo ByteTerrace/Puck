@@ -12,6 +12,25 @@ public static class PlayerBuildLayout {
     public const string CacheDirectoryName = "cache";
     /// <summary>The baked-mesh store inside <see cref="CacheDirectoryName"/>.</summary>
     public const string MeshesDirectoryName = "meshes";
+    /// <summary>Resolves the two mesh roots shared by player boots, scene queries and audits. A complete player
+    /// ships immutable sets. A producer filling an incomplete player and a private benchmark store write directly.</summary>
+    /// <param name="cacheRoot">The device cache root, or null for the default user store.</param>
+    /// <param name="userMeshes">The host's default writable store.</param>
+    /// <returns>The writable store and optional package store, as absolute paths.</returns>
+    public static (string Writable, string? Package) MeshDirectories(string? cacheRoot, string userMeshes) {
+        if (cacheRoot is null) { return (Path.GetFullPath(userMeshes), null); }
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheRoot));
+        var meshes = Path.Join(root, MeshesDirectoryName);
+        if (!Puck.Abstractions.PuckPaths.Comparer.Equals(Path.GetFileName(root), CacheDirectoryName) ||
+            Path.GetDirectoryName(root) is not { } folder || !TryReadComplete(folder, out var record, out _)) {
+            return (meshes, null);
+        }
+        // An installed version owns a directory. A detached player folder may be replaced in place, so include
+        // its build record too. Put each writable store beside the author's store, outside its eviction scope.
+        var version = Puck.Maths.IdentityKeyBuilder.HexOfText(Puck.Abstractions.PuckPaths.Key(folder) + "\n" + record.ToJsonString());
+        var installs = Path.TrimEndingDirectorySeparator(Path.GetFullPath(userMeshes)) + "-players";
+        return (Path.Join(installs, version, MeshesDirectoryName), meshes);
+    }
     /// <summary>The launcher: the stub and the installer, each one self-contained file, which the installer lays beside
     /// an install's release record.</summary>
     public const string LauncherDirectoryName = "launcher";

@@ -167,7 +167,8 @@ public static class MeshCommand {
         }
 
         var buildDirectory = Path.GetFullPath(path: (request.Build ?? AppContext.BaseDirectory));
-        var meshes = CliWorldDocuments.MeshStore(cacheRoot: request.CacheRoot);
+        var store = CliWorldDocuments.MeshStore(cacheRoot: request.CacheRoot);
+        var meshes = store.Directory;
 
         var identity = default(UInt128);
 
@@ -183,7 +184,6 @@ public static class MeshCommand {
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);
         var groups = scene.Plan(farDistance: farDistance, tier: tier);
-        var store = new SdfMeshStore(directory: meshes);
         // A World stores each group at the tiers its demand asked, rarely its finest, so with no tier named each group is
         // read at the finest tier the store holds it at: its geometry key is then the one the World's bake-begun line
         // printed for it.
@@ -292,6 +292,7 @@ public static class MeshCommand {
             ? "  baked offline on the CPU through the field evaluator\n"
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  store {meshes}, bake identity {identity:x32} ({((request.Identity is null) ? $"{request.Backend}, build {buildDirectory}" : "named")})\n")));
         output.Append(value: work);
+        if (!request.Cpu && store.PackageDirectory is { } package) { output.AppendLine($"  read-only package {package}"); }
         WriteProgramCoverage(output: output, scene: scene);
 
         var ordered = Enumerable.Range(start: 0, count: groups.Count)
