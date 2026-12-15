@@ -785,6 +785,24 @@ public sealed class MemoryAccount {
             return (LimitOf(pool: pool) is not null);
         }
     }
+    /// <summary>Checks whether a deferred play job can retry its transient host reservation and
+    /// hold an elastic result alongside it. A low-memory signal postpones retries. This check
+    /// reserves nothing. Both owners still make their own admissions.</summary>
+    /// <param name="workspace">The simultaneous bytes of scratch, eligible to run alone.</param>
+    /// <param name="elastic">The bytes of the result while the scratch is still held, or zero.</param>
+    /// <returns>Whether the current reading allows another attempt.</returns>
+    public bool CanReserveHostWorkspace(long workspace, long elastic) {
+        ArgumentOutOfRangeException.ThrowIfNegative(workspace);
+        ArgumentOutOfRangeException.ThrowIfNegative(elastic);
+        if (workspace > long.MaxValue - elastic) { return false; }
+        RefreshAvailable();
+        lock (m_gate) {
+            // TryReserveWithin can reserve scratch alone. That exception never grants the
+            // destination the extra bytes its elastic owner will ask for during the decode.
+            if (m_lowMemory || (m_reserved > 0 && !Fits(PhysicalMemory.Host, workspace))) { return false; }
+            return elastic == 0 || FitsHostBar(PhysicalMemory.Host, workspace + elastic);
+        }
+    }
     /// <summary>Reads one pool's admission figures under the account's lock: its limit, what it holds and has promised,
     /// and both by class.</summary>
     /// <param name="pool">The pool.</param>

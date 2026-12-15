@@ -637,6 +637,8 @@ public sealed partial class SdfMeshPathBake {
             foreach (var (_, _, room, _) in m_parked) { room.Dispose(); }
             m_parked.Clear();
             m_drawRetries.Clear();
+            m_reloads.Clear();
+            if (m_detail is { } grant) { Volatile.Write(ref grant.HostCopyRequest, 0L); }
             // Pool work still reading the program holds a claim of its own (ClaimProgram).
             Puck.SignedDistance.SdfProgram.Exchange(held: ref m_program, next: null);
             RetireReadback();
@@ -850,25 +852,26 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    private readonly List<(Group Group, long Due)> m_drawRetries = [];
+    private readonly List<(Group Group, long Due, int Tier)> m_drawRetries = [];
 
-    private void QueueDrawRetry(Group group, long due) {
+    private void QueueDrawRetry(Group group, long due, int? tier = null) {
         group.RetryPending = true;
-        m_drawRetries.Add((group, due));
+        m_drawRetries.Add((group, due, tier ?? (group.Failed ? group.Tier : group.Tier + 1)));
     }
 
     private void RetryDraws(SdfFrame frame) {
+        var request = ResumeReloads();
         if (!LandsAhead) { return; }
-        if (m_detail is { } grant) { ObserveCopies(grant); }
+        if (m_detail is { } grant) { ObserveCopies(grant, request); }
         var started = 0;
         for (var at = m_drawRetries.Count - 1; at >= 0 && started < SdfMeshTier.FirstsPerFrame; at--) {
-            var (group, due) = m_drawRetries[at];
+            var (group, due, tier) = m_drawRetries[at];
             var listed = GroupList.Holds(group) && !group.Retired;
             if (listed && m_preparedFrames < due) { continue; }
             m_drawRetries.RemoveAt(at);
             group.RetryPending = false;
             if (!listed) { continue; }
-            if (Retier(frame, group.Index, group, group.Failed ? group.Tier : group.Tier + 1, delta: 0L, retry: true) != TierStart.None) {
+            if (Retier(frame, group.Index, group, tier, delta: 0L, retry: true) != TierStart.None) {
                 started++;
             } else if (!group.Failed) {
                 group.SetDraw(DrawChange.RefusePlacement);

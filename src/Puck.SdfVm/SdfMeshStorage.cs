@@ -16,6 +16,22 @@ internal sealed record SdfMeshPieceShape(Vector3 BakeCell, SdfMeshVertexGrid Gri
 // The counts of every plane of a mesh, which a decode measures from an entry's plane headers and a copy reads from a
 // mesh. A chunked mesh's pieces are its chunks, and its vertex and triangle attributes are shared by them.
 internal sealed record SdfMeshShape(bool Chunked, bool Encloses, SdfMeshPieceShape[] Pieces) {
+    // The host planes NativeStorage.Begin allocates. A chunk's share of each joined plane
+    // appears once in its piece. Managed headers and cluster descriptions have no native blocks.
+    internal long PlaneBytes {
+        get {
+            var bytes = 0L;
+            foreach (var piece in Pieces) {
+                bytes += ((long)piece.Vertices + piece.Normals) * System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3>();
+                bytes += ((long)piece.Indices + piece.Materials) * sizeof(uint);
+                bytes += (long)piece.Members * System.Runtime.CompilerServices.Unsafe.SizeOf<SdfMeshMember>();
+                bytes += piece.VertexMembers + (long)piece.Influences * System.Runtime.CompilerServices.Unsafe.SizeOf<SdfMeshInfluence>();
+                foreach (var level in piece.Levels) { bytes += ((long)level.Indices + level.Materials) * sizeof(uint); }
+            }
+            return bytes;
+        }
+    }
+
     // The shape of a mesh's planes; a chunked mesh's pieces carry no skin, as a chunk is a view of the joined attributes.
     public static SdfMeshShape Of(SdfMesh mesh) {
         var chunked = (mesh.Chunks.Count != 0);

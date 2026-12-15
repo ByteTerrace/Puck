@@ -13,6 +13,54 @@ namespace Puck.Hosting.Tests;
 /// </summary>
 public sealed class MemoryAdmissionLawTests {
     [Fact]
+    public void AWorkspaceRetryMustAlsoFitItsElasticOutput() {
+        var now = 1L;
+        var low = false;
+        var account = new MemoryAccount(installedPhysicalBytes: 16 * Gibibyte,
+            availablePhysicalBytes: static () => 8 * Gibibyte, clock: () => now,
+            lowMemorySignaled: () => low, processUsage: static () => (0L, 0L));
+        account.SetHostBar(Mebibyte);
+        account.SetAuthoringOnPlayBar(true);
+        var before = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal(0L, before.Room);
+        Assert.True(account.CanReserveHostWorkspace(Mebibyte, 0));
+        Assert.True(account.CanReserveHostWorkspace(Mebibyte - 1, 1));
+        Assert.False(account.CanReserveHostWorkspace(Mebibyte, 1));
+        Assert.False(account.CanReserveHostWorkspace(long.MaxValue, 1));
+        var after = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal((before.Promised, before.Refusals, before.Alone), (after.Promised, after.Refusals, after.Alone));
+
+        using var reader = account.CreateOwner("read", memoryClass: MemoryClass.Workspace);
+        var reason = new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room");
+        Assert.True(reader.TryReserveWithin(Mebibyte, TimeSpan.Zero, in reason));
+        Assert.False(account.CanReserveHostWorkspace(1, 0));
+        using var result = account.CreateOwner("result", memoryClass: MemoryClass.Elastic);
+        Assert.False(result.TryAcquire(1, MemoryBacking.NativeAllocator));
+        reader.ReleaseReservation();
+        Assert.True(account.CanReserveHostWorkspace(1, 1));
+        low = true;
+        now += MemoryAccount.AvailableInterval;
+        Assert.False(account.CanReserveHostWorkspace(1, 1));
+        Assert.True(account.ReadAdmission(PhysicalMemory.Host).MachineLowMemory);
+        low = false;
+        now += MemoryAccount.AvailableInterval;
+        Assert.True(account.CanReserveHostWorkspace(1, 1));
+    }
+
+    [Fact]
+    public void AuthoringApartDoesNotSpendThePlayBarOfAWorkspaceRetry() {
+        var account = new MemoryAccount(installedPhysicalBytes: 16 * Gibibyte,
+            availablePhysicalBytes: static () => 8 * Gibibyte, processUsage: static () => (0L, 0L),
+            lowMemorySignaled: static () => false, reclaim: static () => { });
+        account.SetHostBar(2 * Gibibyte);
+        using var other = Authoring(account, "competing author");
+        Assert.True(other.TryReserve(Gibibyte));
+        Assert.True(account.CanReserveHostWorkspace(Gibibyte, Gibibyte));
+        account.SetAuthoringOnPlayBar(true);
+        Assert.False(account.CanReserveHostWorkspace(Gibibyte, Gibibyte));
+    }
+
+    [Fact]
     public void AFixedReplacementCanSpendHeldDetailOnceAndNeverItsFloor() {
         var (account, ledger, segments) = Discrete();
         Budget(account, segments, 2L * Gibibyte, 1UL);

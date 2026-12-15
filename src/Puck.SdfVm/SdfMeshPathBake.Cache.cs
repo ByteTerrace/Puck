@@ -144,24 +144,20 @@ public sealed partial class SdfMeshPathBake {
     public bool Filling => ((Volatile.Read(location: ref m_filling) != 0) && (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: Volatile.Read(location: ref m_decidedAt)) < FillingPatience));
 
 
-    // The groups whose load the account had no room for, each with when it was declined, when its next read is due
-    // whatever the account does, and the account's room epoch then (Reload). Under the gate.
-    private readonly List<(Group Group, long At, long Due, long Room)> m_reloads = [];
+    // Declined reads, their backoff timers, and the workspace and planes the account must admit.
+    // Blocked records the first observed lack of room after the read released its scratch. Under the gate.
+    private readonly record struct PendingLoad(Group Group, long At, long Due, long Room, SdfMeshReadShortfall Shortfall, bool Blocked = false);
+    private readonly List<PendingLoad> m_reloads = [];
 
-    // The longest a declined load waits before it is read again with no room returned, in seconds; the wait doubles from
-    // one second. A load is read again sooner, a second after it was declined, once the account may have room again
-    // (MemoryAccount.RoomEpoch): room an owner gave back or the machine freed is taken when it comes, not half a minute
-    // after.
+    // With no observed change in affordability, double the wait from one second to half a minute.
+    // A change in MemoryAccount.RoomEpoch shortens this wait to a second.
     private const int MostReloadSeconds = 32;
     private const int LeastReloadSeconds = 1;
 
-    // Holds a group whose stored entry the account had no room to read, to read it again once the account may have room
-    // (a second at least after the decline), or after a wait that doubles each time in a row when no room comes, so a
-    // short account costs a read a group a second at most rather than a worker spinning on it. The group stays held
-    // meanwhile, offering no lattice. On the pool.
-    private void Reload(Group group) {
+    // Hold the group without offering a lattice until ResumeReloads sees room or settles its refusal. On the pool.
+    private void Reload(Group group, SdfMeshReadShortfall shortfall) {
         var now = System.Diagnostics.Stopwatch.GetTimestamp();
-        var epoch = HostAccount.RoomEpoch;
+        var epoch = Library.Account.RoomEpoch;
 
         Publish(group: group, site: SdfMeshBakeReport.Gate.Load, apply: () => {
             if (group.Retired || !GroupList.Holds(group: group)) { return; }
@@ -169,7 +165,7 @@ public sealed partial class SdfMeshPathBake {
             var seconds = Math.Min(val1: MostReloadSeconds, val2: (1 << Math.Min(val1: group.LoadRetries, val2: 5)));
 
             group.LoadRetries++;
-            m_reloads.Add(item: (group, now, (now + (seconds * System.Diagnostics.Stopwatch.Frequency)), epoch));
+            m_reloads.Add(new(group, now, now + seconds * System.Diagnostics.Stopwatch.Frequency, epoch, shortfall));
         });
     }
     // Gives a replacement's place back to the group it stood in for, which drew throughout, and lets the replacement
@@ -181,22 +177,50 @@ public sealed partial class SdfMeshPathBake {
         m_retiredGroups.Add(item: replacement);
         replacement.Retired = true;
     }
-    // Queues again each held load whose wait has passed. Under the gate, on the frame's thread.
-    private void ResumeReloads() {
-        if (m_reloads.Count == 0) { return; }
+    // A read that released its own scratch can advance the room epoch without leaving any space
+    // for its planes. Check both before reissuing it. A real change from blocked to affordable
+    // bypasses the timer. Offline builds keep the original backoff and never substitute a tier.
+    private long ResumeReloads() {
+        if (m_reloads.Count == 0) { return 0; }
 
         var now = System.Diagnostics.Stopwatch.GetTimestamp();
-        var room = HostAccount.RoomEpoch;
+        var account = Library.Account;
+        var room = account.RoomEpoch;
         var least = (LeastReloadSeconds * System.Diagnostics.Stopwatch.Frequency);
+        var interactive = LandsAhead && m_detail is not null && Library.Policy != SdfMeshCachePolicy.Ladder;
+        var request = 0L;
+        var started = 0;
 
         for (var at = (m_reloads.Count - 1); (at >= 0); at--) {
-            var (group, declined, due, then) = m_reloads[at];
-            var ready = ((now >= due) || ((room != then) && ((now - declined) >= least)));
+            var load = m_reloads[at];
+            var group = load.Group;
+            if (group.Retired || !GroupList.Holds(group)) {
+                m_reloads.RemoveAt(at);
+                continue;
+            }
+            var (workspace, destination) = load.Shortfall;
+            if (interactive && !account.CanReserveHostWorkspace(workspace, destination)) {
+                if (++group.RefusedFrames < MostAheadFrames) {
+                    request = Math.Max(request, workspace + destination);
+                    if (!load.Blocked) { m_reloads[at] = load with { Blocked = true }; }
+                    continue;
+                }
+                m_reloads.RemoveAt(at);
+                m_loadsDone++;
+                m_loadLast = now;
+                group.LoadsRung = null;
+                group.LoadsForm = false;
+                RefuseHostProduct(group, stored: true);
+                continue;
+            }
 
-            if (!group.Retired && GroupList.Holds(group: group) && !ready) { continue; }
-            m_reloads.RemoveAt(index: at);
-            if (!group.Retired && GroupList.Holds(group: group)) { ScheduleLoad(group: group); }
+            if (!load.Blocked && now < load.Due && (room == load.Room || now - load.At < least)) { continue; }
+            if (interactive && started >= SdfMeshTier.FirstsPerFrame) { continue; }
+            m_reloads.RemoveAt(at);
+            ScheduleLoad(group);
+            started++;
         }
+        return request;
     }
     // Whether the library or its store holds a planned group's mesh: of its geometry, or for a dynamic group of its
     // form, baked at another pose.

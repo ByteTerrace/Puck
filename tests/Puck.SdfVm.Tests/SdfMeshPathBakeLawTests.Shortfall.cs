@@ -85,6 +85,142 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Equal((baseline.Promised, 0L), (after.Promised, after.Retired));
     }
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    public void ARefusedStoredArrivalRetriesOnlyWithRoomOrOnACheaperStoredTier(bool scratch, bool recover, bool warm) {
+        using var directory = new TemporaryDirectory(prefix: "puck-stored-arrival-", bestEffortDelete: true);
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        account.SetAuthoringOnPlayBar(true);
+        var store = new SdfMeshStore(directory.PathOf("meshes"), time: clock) { Account = account, WorkspacePatience = TimeSpan.Zero };
+        using var rig = new Rig(slots: 1, selector: new SdfResidencySelector(account, PhysicalMemory.Device, clock), clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account, Identity = new(7), Residency = "stored-arrival",
+            Library = new SdfMeshLibrary(store, allocator: new SystemAllocator()) { Policy = SdfMeshCachePolicy.Stored },
+            PlannedTier = static group => group.FloorTier,
+        });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        var (program, _) = Program([Shapes[2]]);
+        var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f, static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic)));
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+        var mesh = HostDraw("stored", 0f).Mesh;
+        Assert.True(group.CoarsestTier >= group.FloorTier + 2);
+        var floor = group.SealedAt(group.FloorTier)!.Value;
+        var cheaper = group.SealedAt(group.FloorTier + 2)!.Value;
+        Assert.True(store.Write(7, floor, mesh, group.MaterialOrder));
+        Assert.True(store.Write(7, cheaper, mesh, group.MaterialOrder));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        // A different residency can already hold the cheaper mesh through a cache trim.
+        SdfMesh? shared = null;
+        if (warm) {
+            Assert.True(bake.Library.TryLoad(7, cheaper, group.MaterialOrder, out shared, out var refusal, out _), refusal);
+            Assert.NotNull(shared);
+        }
+        try { Exercise(); }
+        finally { shared?.Release(); }
+
+        void Exercise() {
+            account.SetHostBar(1);
+            using var other = account.CreateOwner("other", memoryClass: MemoryClass.Workspace);
+            if (scratch) {
+                Assert.True(other.TryReserveWithin(1, TimeSpan.Zero, new Puck.Abstractions.Waiting.WaitReason("law", "room")));
+            }
+            TestLiveness.Until(reason: bake.Describe, step: () => {
+                _ = run.Dresser.Dress(frame);
+                bake.ObserveResidency(rig.Engine);
+                return bake.Describe().Contains("reloads-held=1 ", StringComparison.Ordinal);
+            });
+
+            // Unrelated changes to RoomEpoch leave the blocked plane just as unaffordable.
+            using var noise = account.CreateOwner("noise");
+            for (var i = 0; i < 20; i++) {
+                noise.Change(1, MemoryBacking.Managed);
+                noise.Change(-1, MemoryBacking.Managed);
+                _ = run.Dresser.Dress(frame);
+                bake.ObserveResidency(rig.Engine);
+            }
+            Assert.Contains("loads-declined=1 ", bake.Describe());
+            Assert.True(store.Contains(7, floor));
+            if (recover) {
+                other.ReleaseReservation();
+                account.SetHostBar(null);
+            }
+
+            TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+                _ = run.Dresser.Dress(frame);
+                bake.ObserveResidency(rig.Engine);
+                return !bake.Pending;
+            });
+            var report = bake.Describe();
+            Assert.Contains("reloads-held=0 ", report);
+            Assert.Contains("dispatches=0 ", report);
+            Assert.Contains(recover || warm ? "loads-declined=1 " : "loads-declined=2 ", report);
+            Assert.Contains(recover ? "loaded=1 " : "loaded=0 ", report);
+            if (warm) { Assert.Same(shared, run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh); }
+            Assert.Equal(2, store.EntryPaths().Count);
+            Assert.Equal(0L, run.Bake.Library.LostRevision);
+        }
+    }
+
+    [Fact]
+    public void ARefusedStoredDetailLeavesItsStandingFloorAndEndsTheHandoff() {
+        using var directory = new TemporaryDirectory(prefix: "puck-stored-detail-", bestEffortDelete: true);
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        account.SetAuthoringOnPlayBar(true);
+        var store = new SdfMeshStore(directory.PathOf("meshes"), time: clock) { Account = account, WorkspacePatience = TimeSpan.Zero };
+        using var rig = new Rig(slots: 1, selector: new SdfResidencySelector(account, PhysicalMemory.Device, clock), clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account, Identity = new(7), Residency = "stored-detail",
+            Library = new SdfMeshLibrary(store, allocator: new SystemAllocator()) { Policy = SdfMeshCachePolicy.Stored },
+        });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        var (program, _) = Program([Shapes[2]]);
+        var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f, static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic)));
+        var at = Shapes[2].Center;
+        var mesh = new SdfMesh(new Vector3[] { at, at + Vector3.UnitX * 0.2f, at + Vector3.UnitY * 0.2f }, new uint[] { 0, 1, 2 });
+        for (var tier = group.FinestTier; tier <= group.FloorTier; tier++) {
+            Assert.True(store.Write(7, group.SealedAt(tier)!.Value, mesh, group.MaterialOrder));
+        }
+
+        // Only the floor is warm. Its first detail still has to take the finer entry from disk.
+        Assert.True(bake.Library.TryLoad(7, group.SealedAt(group.FloorTier)!.Value, group.MaterialOrder, out var cached, out var refusal, out var declined), refusal);
+        Assert.False(declined);
+        Assert.NotNull(cached);
+        cached.Release();
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, 2f))]) { FarDistance = 100f };
+        bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        var first = run.Dresser.Dress(frame);
+        var floor = first.DressedDraws().Single(draw => draw.Mesh is not null).Mesh;
+        Assert.NotNull(floor);
+        LandRootCut(rig, first);
+        bake.ObserveResidency(rig.Engine);
+        Assert.True(rig.Engine.MeshStands(floor));
+
+        account.SetHostBar(1);
+        TestLiveness.Within(512, building: () => bake.WorkingGroups > 0 && !bake.Describe().Contains("reloads-held=1 ", StringComparison.Ordinal),
+            reason: () => $"{bake.Describe()} {bake.DescribeFloors()} {bake.DescribeResidency(100f)}", step: () => {
+            var dressed = run.Dresser.Dress(frame);
+            Assert.Same(floor, dressed.DressedDraws().Single(draw => draw.Mesh is not null).Mesh);
+            bake.ObserveResidency(rig.Engine);
+            return !bake.Pending && !bake.IrradiancePending && bake.DetailSettled &&
+                bake.Describe().Contains("loads-declined=1 ", StringComparison.Ordinal);
+        });
+        Assert.True(rig.Engine.MeshStands(floor));
+        Assert.Contains("reloads-held=0 ", bake.Describe());
+        Assert.Contains("dispatches=0 ", bake.Describe());
+        Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
+    }
+
     [Fact]
     public void ARefusedNativePublicationGivesItsStandingFloorBackAndUnblocksLighting() {
         using var scratch = new TemporaryDirectory(prefix: "puck-refused-copy-", bestEffortDelete: true);
