@@ -5,6 +5,64 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfWorldTablesWorkLawTests {
+    // A field rebuild can occur between every pair of GPU windows. Keep the first
+    // window in flight so abandoning its ticket cannot masquerade as progress by
+    // handing out the same prefix again.
+    [Fact]
+    public void AKeptSurfaceSearchAdvancesAcrossFieldRebuilds() {
+        using var rig = new Rig();
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { PlannedTier = MeshBakeTestRun.PlannedTier });
+        var bake = run.Bake;
+        var shapes = SdfMeshPathBakeLawTests.Shapes[2..];
+        var (program, materials) = SdfMeshPathBakeLawTests.Program(shapes);
+        var frame = rig.Frame with { Program = program, ProgramChanged = true };
+        SdfMeshBakeBatch ticket;
+        while (true) {
+            ticket = run.TakeOffered(frame);
+            if (Assert.Single(ticket.Lattices).Searches) { break; }
+            bake.Complete(ticket, SdfMeshPathBakeLawTests.Answer(ticket, materials, shapes));
+        }
+        var request = ticket.Lattices[0];
+        bake.Abandon(ticket);
+        rig.Engine.UploadProgram(program);
+        rig.Engine.Pack(frame);
+        rig.Engine.SubmitUpload();
+        var type = typeof(SdfMeshPathBake).Assembly.GetType("Puck.SdfVm.SdfMeshBakeGpuWork", throwOnError: true)!;
+        using var client = (ISdfGpuWorkClient)Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null, args: [rig.Engine, bake, null], culture: null)!;
+        var windows = new List<object>();
+        var answered = 0;
+        var searched = 0;
+        try {
+            do {
+                if (answered > 0) {
+                    var (next, _) = SdfMeshPathBakeLawTests.Program(shapes);
+                    Assert.False(frame.Program.SharesField(next));
+                    frame = frame with { Program = next };
+                    _ = run.Dresser.Dress(frame);
+                    // Stale tables can neither dispatch the next window nor erase progress.
+                    Assert.False(client.TryTake(rig.Engine, int.MaxValue, new(0, false), out _, out _));
+                    rig.Engine.UploadProgram(next);
+                    rig.Engine.Pack(frame);
+                    rig.Engine.SubmitUpload();
+                }
+                Assert.True(client.TryTake(rig.Engine, int.MaxValue, new(0, false), out var job, out _), bake.Describe());
+                windows.Add(job);
+                var batch = Assert.IsType<SdfMeshBakeBatch>(job.GetType().GetProperty("Batch")!.GetValue(job));
+                var window = Assert.Single(batch.Lattices);
+                Assert.True(window.Points.Equals(request.Points.Slice(answered, window.Samples)));
+                Assert.True(window.Edges.Equals(request.Edges.Slice(answered, window.Samples)));
+                answered += window.Samples;
+                searched += window.SearchedRows;
+            } while (answered < request.Samples);
+            Assert.True(windows.Count > 1);
+            Assert.Equal(request.Samples, answered);
+            Assert.Equal(request.SearchedRows, searched);
+        } finally {
+            foreach (var job in windows) { client.Abandon(job); }
+        }
+    }
+
     // Use the actual bake client's interface dispatch. The default Defer abandons its
     // job, which would release a parked geometry iterator with no worker to resume it.
     [Theory]

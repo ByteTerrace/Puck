@@ -7,7 +7,8 @@ namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfMeshPathBakeLawTests {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "CanResume")]
-    private static extern bool CanResumeLattice(SdfMeshPathBake bake, SdfMeshBakeBatch batch, SdfProgram field, out bool owed, out bool deferred);
+    private static extern bool CanResumeLattice(SdfMeshPathBake bake, SdfMeshBakeBatch batch, SdfProgram field, ulong glyphAtlas,
+        out (int Handle, SdfSampledSnapshot Snapshot)[] sampled, out bool owed, out bool deferred);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "JoinDemandMeasure")]
     private static extern void JoinPriorities(SdfMeshPathBake bake);
 
@@ -45,7 +46,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         void CheckTurn(bool expected) {
             TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
                 _ = run.Dresser.Dress(frame);
-                var resumes = CanResumeLattice(bake, batch, program, out var owed, out var deferred);
+                var resumes = CanResumeLattice(bake, batch, program, program.GlyphAtlas, out _, out var owed, out var deferred);
                 if (deferred) { return false; }
                 Assert.True(resumes);
                 return owed == expected && bake.OwedGroups == (expected ? 1 : 0);

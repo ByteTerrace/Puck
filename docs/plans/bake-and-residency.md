@@ -89,7 +89,7 @@ Warm RTX 4070 Vulkan official-world title edits take 519/271 ms and allocate 43,
 
 ## Open findings
 
-### RTX 2060 Vulkan surface work
+### Check the RTX 2060 gallery tree surface search on both backends
 
 At 1080p with `rtx2060`, a fresh writable store and a published SPIR-V player, the [official world](../../worlds/official/official.puck) Vulkan bake takes 7,048.158 s against 1,373.6 s and all groups land at 7,221 s. The surface kernel accounts for 1,028.025 s of about 1,113 GPU seconds, against 1.374 s for crossings plus contour and about 58.5 s for lighting.
 
@@ -99,7 +99,7 @@ At 1080p with `rtx2060`, a fresh writable store and a published SPIR-V player, t
 | Work | 903,383,030,748 | 54,982,050,612 |
 | ns per thousand units | 1,137.97 | 640.09 |
 
-Vulkan reports 143,837,738 walks, 171,499,200 lane walks and 354,344,064 unpulled rows. Match the Direct3D 12 build and progress before attributing work per row to search, input mix or backend cost.
+Vulkan reports 143,837,738 walks, 171,499,200 lane walks and 354,344,064 unpulled rows. The Direct3D 12 run still had group `-1709/instances1` (gallery-tree, shape `278fa2e7aa2ca1a4`) replacing tier 10 with tier 3 at 3,033 s. A split request now keeps its issued windows across a field rebuild that keeps the group. Repeat on both backends with matched builds. Check that this group lands, record searched rows and discarded samples, and check the 30-minute ceiling.
 
 ### Visibility and host admission during the first landing
 

@@ -10,6 +10,21 @@ public sealed partial class SdfMeshPathBakeLawTests {
     // when neither remains (SdfMeshPathBake.Readback.cs, GroupTally). Each law gives the bake an account of its own, so
     // its owners' reservations read the window and the admissions directly.
 
+    [Fact]
+    public void AReplannedShapeCannotResumeItsPredecessorsWindows() {
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { PlannedTier = MeshBakeTestRun.PlannedTier });
+        var (first, _) = Program([Shapes[2]]);
+        var frame = new SdfFrame(first, true, [], 0f) { FarDistance = 100f };
+        var ticket = run.TakeOffered(frame);
+        var (changed, _) = Program([Shapes[2] with { Half = Shapes[2].Half * 0.75f }]);
+        _ = run.Dresser.Dress(frame with { Program = changed });
+        TestLiveness.Until(reason: run.Bake.Describe, step: () => {
+            var resumes = CanResumeLattice(run.Bake, ticket, changed, changed.GlyphAtlas, out _, out _, out var deferred);
+            Assert.False(resumes);
+            return !deferred;
+        });
+    }
+
     // A restart takes every group out of the list before it puts the kept ones back. An answer given back in that gap
     // (a reader thread's ReleaseReadback; here the plan's tier function, which runs in it) must not read the gap as "no
     // group admitted": the kept group is still admitted once the restart ends, and still needs its window.

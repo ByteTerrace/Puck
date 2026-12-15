@@ -1537,22 +1537,29 @@ public sealed partial class SdfMeshPathBake {
         group.Leader is null && group.Joined is null && (group.InView || group.ProductMinimum) &&
         (NeedsCoverage(group) || group.FirstDetail);
 
-    // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
-    // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
-    // A take never waits: with the gate held (`deferred`) it answers false, and the lattice is neither resumed nor
-    // cancelled; the hold's release offers the take again (TryEnterFrameGate).
-    internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed, out bool deferred) {
+    // A split ticket belongs to the group the plan kept (Keeps requires the same
+    // binding, materials and geometry or posed form). Its selection and saved poses
+    // still apply. AdoptPlanned refreshes the snapshots at the new program's handles.
+    // Defer while the tables catch up, just as a fresh take would wait for them.
+    internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, ulong glyphAtlas,
+        out (int Handle, SdfSampledSnapshot Snapshot)[] sampled, out bool owed, out bool deferred) {
+        sampled = batch.Sampled;
         owed = false;
         deferred = !TryEnterFrameGate(site: BakeGate.Take, scope: out var entered);
         if (deferred) { return false; }
         using (entered) {
-            if (KernelIdentityPending || !field.SharesField(other: m_program)) { return false; }
+            if (KernelIdentityPending) { return false; }
             if (batch.Tickets[0] is Group group) {
+                if (group.Retired || group.Identity != Identity.Value) { return false; }
+                deferred = !field.SharesField(m_program) || (group.Geometry.ContainsGlyph && glyphAtlas != field.GlyphAtlas);
+                if (deferred) { return false; }
+                sampled = group.SampledSnapshots;
                 owed = OwesFrame(group) && !Dormant(group);
-                return !group.Retired && group.Identity == Identity.Value;
+                return true;
             }
+            // A diagnostic spans the field. A restart resets its entire generation.
             var slice = (SliceTicket)batch.Tickets[0];
-            return ReferenceEquals(slice.Slice, m_slice) && slice.Generation == slice.Slice.Generation;
+            return field.SharesField(m_program) && ReferenceEquals(slice.Slice, m_slice) && slice.Generation == slice.Slice.Generation;
         }
     }
 
