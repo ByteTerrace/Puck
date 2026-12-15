@@ -189,7 +189,7 @@ public sealed partial class SdfMeshIrradiance {
         // One round of the upkeep's work for this cache, on the volume's upkeep task: a retention's table and the next
         // head's are allocated outside the gate and published under it, then the drains and releases run StepSlots
         // slots a hold, at most StepsPerRound holds, so a refill owed meanwhile waits no longer than that. What the
-        // round retired is reclaimed outside the gate, so a reader's late exit never lengthens a hold of it.
+        // round retired is reclaimed once for the volume after compaction, outside the gate.
         public void Upkeep(Lock gate) {
             int capacity;
             int entries;
@@ -197,7 +197,10 @@ public sealed partial class SdfMeshIrradiance {
             (int X, int Y, int Z) high;
             bool due;
 
-            lock (gate) { due = RetentionDue(capacity: out capacity, entries: out entries, high: out high, low: out low); }
+            lock (gate) {
+                if (!Owes) { return; }
+                due = RetentionDue(capacity: out capacity, entries: out entries, high: out high, low: out low);
+            }
             if (due) {
                 var table = NewTable(capacity: capacity, entries: entries);
                 var keep = new KeepBox(high: high, low: low);
@@ -220,7 +223,6 @@ public sealed partial class SdfMeshIrradiance {
                 counters.Count(kind: CacheSteps);
             }
             lock (gate) { PublishHead(); }
-            _ = blocks.Reclaim(release: static item => item.Reclaim());
         }
         // Whether the level wants a head other than the one it has, and the least size of it: its first table once room
         // was asked of it, or a growth once the head's room is under a quarter of its arena or under the demand. A growth

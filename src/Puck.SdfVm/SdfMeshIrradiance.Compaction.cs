@@ -4,7 +4,7 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradiance {
     private const int CompactRows = 256;
-    private long m_packedHoles;
+    private (long Capacity, long Payload, long Holes) m_packedCache;
     private long m_packedRows;
     private bool m_packingCache;
     private int m_packingLevel;
@@ -18,6 +18,13 @@ public sealed partial class SdfMeshIrradiance {
         };
     }
 
+    // A short first batch or a partially accepted landing can leave holes without releasing a single row.
+    // A replacement can also fragment the same byte count. Remember both at the start of a scan and after
+    // allocation refusal so a stalled cache stays quiet until something actually changes. Under the gate.
+    private (long Capacity, long Payload, long Holes) CacheShape => (m_cacheCapacity, m_cachePayload, m_cacheHoles);
+    private bool OwesCompaction => m_packingCache ||
+        (m_cacheCapacity - m_cachePayload > m_cachePayload / 6 && CacheShape != m_packedCache);
+
     // A cache row may outlive the rest of its trace batch by many window moves. Gather a
     // bounded slice under the gate. The epoch keeps every source alive while the upkeep
     // worker allocates and copies the slice with the gate open. A newer relight always wins.
@@ -25,11 +32,10 @@ public sealed partial class SdfMeshIrradiance {
         using var hold = m_blocks.Enter();
         ProbeCache cache;
         lock (m_gate) {
-            if (m_disposed) { return; }
+            if (m_disposed || !OwesCompaction) { return; }
             if (!m_packingCache) {
-                if (m_cacheHoles == m_packedHoles || m_cacheCapacity - m_cachePayload <= m_cachePayload / 6) { return; }
                 m_packingCache = true;
-                m_packedHoles = m_cacheHoles;
+                m_packedCache = CacheShape;
                 m_packingLevel = m_packingSlot = 0;
             }
             cache = m_levels[m_packingLevel].Cache;
@@ -42,8 +48,8 @@ public sealed partial class SdfMeshIrradiance {
         try {
             while (m_moves.Count > 0) { PackCompatible(cache, in hold); }
         } catch (HostMemoryRefusedException) {
-            // No publication needs the space. Resume on the next release of a sparse row.
-            lock (m_gate) { m_packingCache = false; m_packedHoles = m_cacheHoles; }
+            // No publication needs the space. Resume when a landing or release changes the cache.
+            lock (m_gate) { m_packingCache = false; m_packedCache = CacheShape; }
         } finally {
             m_moves.Clear();
         }

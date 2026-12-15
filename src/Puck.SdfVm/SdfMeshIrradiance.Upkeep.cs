@@ -65,7 +65,9 @@ public sealed partial class SdfMeshIrradiance {
         foreach (var level in m_levels) {
             if (level.Cache.Owes) { return true; }
         }
-        return m_packingCache || (m_cacheHoles != m_packedHoles && m_cacheCapacity - m_cachePayload > m_cachePayload / 6);
+        // A hold can outlast the final landing. The next staging after it closes can release the retired blocks
+        // even when no cache changed. A pinned bucket on its own never keeps a job running.
+        return OwesCompaction || m_blocks.CanReclaim;
     }
     // Refills until no refill is owed or, `bounded`, until the first round's end past the unit's bound; answers whether a
     // refill is still owed. A refill that faults leaves its refill owed, so Settling holds a converging frame, which
@@ -100,6 +102,8 @@ public sealed partial class SdfMeshIrradiance {
                 }
                 foreach (var level in m_levels) { level.Cache.Upkeep(gate: m_gate); }
                 CompactCache();
+                // One pass per volume, with the compactor's own hold closed and the gate open.
+                _ = m_blocks.Reclaim(release: static item => item.Reclaim());
                 if (unit.Spent) { return true; }
             }
         } catch {
