@@ -74,7 +74,7 @@ The RTX 2060 warm gallery holds a 593 MB large-object heap, zero declined loads,
 - Verify 0 B per settled frame from about 300 B with `puck host allocations`, including `WorldPresentationCopy.Machines`, `SdfMeshIrradiance.WakeTrace` and `SdfGlassRecorder.Record`.
 - Verify that `puck host heap` names every type and holder for the 10 objects totalling 144,108,315 B in loop 3.
 - Reduce the 3.2–3.6 GB of nonresident driver commitment through on-demand storage, budgeted heaps and trim. Report `driver-nonresident`, `private-resident-peak`, `private-commit-peak`, `held-at-commit-peak` and `device-at-commit-peak` at matched positions.
-- Verify reload serialization and deserialization within 50 MiB against 486 MiB for deserialization alone. A local prepared debug title read uses 24,456 B after a cache miss or 21,424 B after a hit and the delta uses 941,248 B. Item 38 includes compilation and installation.
+- Verify reload serialization and deserialization within 50 MiB against 486 MiB for deserialization alone. A local prepared debug title read uses 24,456 B after a cache miss or 21,424 B after a hit and the delta uses 941,248 B.
 
 ### 33. Native allocator slack and arrival-window managed churn (Step 11 closure)
 
@@ -82,10 +82,6 @@ The RTX 2060 warm gallery holds a 593 MB large-object heap, zero declined loads,
 
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
 - **After:** 32.
-
-### 38. Verify incremental compilation and installation in the official world
-
-Warm RTX 4070 Vulkan official-world title edits take 519/271 ms and allocate 43,397,584/36,220,752 B, and computed `bodies.reconnectGraceSeconds` edits take 311/152 ms and 41,714,224/35,918,576 B with one declaration lowered and emitted, one member recomposed and one validation. Repeat on a fully settled world with section and shared binding reuse, checking clean-build output, locations, refusal diagnostics and invalidation on changed, removed or newly available inputs against the <1 s and ≤50 MiB compile-through-install targets (RTX 2060 baseline 2.64 GiB, 19.4 s compile and 4.7 s load).
 
 ## Open findings
 

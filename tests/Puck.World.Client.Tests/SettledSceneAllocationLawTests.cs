@@ -36,10 +36,18 @@ public sealed class SettledSceneAllocationLawTests {
         }
 
         for (var frame = 0; frame < 16; frame++) { Pack(); }
-        Assert.NotEmpty(pool.FormBands);
+        // Other worlds can evict every hot door lookup between two packs of this same definition.
+        // Force that interleaving without relying on which parallel test reaches its own world first.
+        var held = pool.FormBands;
+        Assert.NotEmpty(held);
+        for (var index = 0; index < 32; index++) {
+            _ = WorldPortalStraddle.Doors(client.Definition with { DocumentId = $"other-{index}" });
+        }
+
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var frame = 0; frame < 64; frame++) { Pack(); }
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-        Assert.NotEmpty(pool.FormBands);
+        Assert.Same(held, pool.FormBands);
+        Assert.NotEmpty(held);
     }
 }
