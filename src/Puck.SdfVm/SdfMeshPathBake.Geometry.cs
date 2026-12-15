@@ -8,6 +8,15 @@ public sealed partial class SdfMeshPathBake {
     private readonly Lock m_geometryGate = new();
     private readonly List<GeometryWork> m_geometry = [];
 
+    // Geometry dispatches have one timed span. Each unit is a candidate cell or a local vertex,
+    // separate from the field evaluations in samples-dispatched.
+    internal void NoteGeometry(SdfGeometryKind kind, int rows, double seconds) {
+        var kernel = (int)(kind == SdfGeometryKind.Crossings ? SdfMeshBakeReport.Kernel.Crossings : SdfMeshBakeReport.Kernel.Contour);
+        Interlocked.Add(ref m_accounts.KernelMicroseconds[kernel], (long)(seconds * 1e6));
+        Interlocked.Add(ref m_accounts.KernelRows[kernel], rows);
+        Interlocked.Add(ref m_accounts.KernelWork[kernel], rows);
+    }
+
     internal sealed record GeometryWork(SdfGeometryPackets.Packet Packet, int Selector, Func<bool> Owed, Action Resume, Action Drop);
 
     private void ParkGeometry(Group group, SdfGeometryPackets.Packet packet, Action next, Action? dropped, SdfMeshBakeReport.StageClock clock) {

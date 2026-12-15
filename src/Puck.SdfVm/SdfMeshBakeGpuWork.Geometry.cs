@@ -44,6 +44,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
             if (readback.Measured && readback.GpuSeconds is { } seconds) {
                 m_geometryRates[(int)packet.Kind].Observe(packet.Rows, seconds);
                 m_bake.NoteGpu(seconds);
+                m_bake.NoteGeometry(packet.Kind, packet.Rows, seconds);
             }
             readback.Read(MemoryMarshal.AsBytes(packet.Output.Span));
             if (m_captureArm?.Armed == true && CaptureGeometry(work)) { return; }

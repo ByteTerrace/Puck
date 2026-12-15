@@ -768,9 +768,13 @@ internal static class SdfMeshBakeReport {
         Surface,
         /// <summary>The samples' copy back to the host.</summary>
         Copy,
+        /// <summary>Cell masks and owned edge starts.</summary>
+        Crossings,
+        /// <summary>The local dual solves of a geometry packet.</summary>
+        Contour,
     }
 
-    private static readonly string[] KernelNames = ["mask", "value", "gradient", "surface", "copy"];
+    private static readonly string[] KernelNames = ["mask", "value", "gradient", "surface", "copy", "crossings", "contour"];
 
     /// <summary>Writes the line a restart, resample or promotion that began work opens its bake with, and has the store
     /// explain, off the calling thread, why it missed or record what it now holds.</summary>

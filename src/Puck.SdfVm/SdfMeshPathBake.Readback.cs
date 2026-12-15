@@ -90,7 +90,7 @@ public sealed partial class SdfMeshPathBake {
     // Adds one measured job's parts (Accounts.KernelMicroseconds, KernelRows, KernelWork), indexed by
     // SdfMeshBakeReport.Kernel; on the thread that answers its job.
     internal void NoteKernels(ReadOnlySpan<double> seconds, ReadOnlySpan<long> rows, ReadOnlySpan<long> work) {
-        for (var kernel = 0; (kernel < m_accounts.KernelRows.Length); kernel++) {
+        for (var kernel = 0; kernel < seconds.Length; kernel++) {
             _ = Interlocked.Add(location1: ref m_accounts.KernelMicroseconds[kernel], value: (long)(seconds[kernel] * 1e6));
             _ = Interlocked.Add(location1: ref m_accounts.KernelRows[kernel], value: rows[kernel]);
             _ = Interlocked.Add(location1: ref m_accounts.KernelWork[kernel], value: work[kernel]);
