@@ -88,10 +88,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `VulkanRenderer`, `SdfWorldResidency`, `SdfMeshRegionStore`, `WorldScreenBinder`.
 - **After:** 20.
 
-### 37. Verify cold landing with an unwritable store on the RTX 2060
-
-The original run under the `rtx2060` caps kept 69.8 MB of draw data outstanding for 1,350 seconds. Start the official World with a cold cache and keep the cache volume below its free-space reserve. Record skipped finished writes, elapsed time and peak host and device memory. Check that `world.wait residency` completes and `world.residency` shows `owed=0B`, no missing draws and no holes. Repeat with writes enabled and verify ordinary cache reuse.
-
 ## Stream 5: Allocation and churn
 
 ### 32. Verify memory and reloads on the RTX 2060
@@ -128,6 +124,11 @@ These phases exclude the authority's validation and install. For a one-value edi
 - Count the declarations lowered and emitted again. Reuse those whose syntax and transitive inputs hold. Report allocation and elapsed time against the same warm edits before the change and verify that both fall.
 
 ## Open findings
+
+### Visibility and host admission during the first landing
+
+- On the RTX 2060, the cold run at `fc80c83abb` ended with no holes but recorded `hole-frames=15053`. Cover every visible group without a resident floor with haze, including before the first mesh is ready. Check that `hole-frames=0` throughout the run.
+- Under `rtx2060`, private resident bytes peaked at 7,780,241,408 with writes blocked and 6,852,120,576 with writes enabled. Workspaces and copies of unstored meshes must yield to the account so both peaks stay within 6,144 MiB. Report nonresident driver commitment separately.
 
 ### Meadow navigation stops before the gallery approach
 
