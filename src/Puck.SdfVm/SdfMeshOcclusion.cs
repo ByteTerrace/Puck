@@ -464,7 +464,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         );
         recorder.DrawIndirectCount(
             argumentBufferHandle: m_storage.Draws.Buffer!.BufferHandle,
-            argumentBufferOffset: ((((ulong)m_argumentPhases * m_storage.Capacity) + (((ulong)phase) * m_storage.Commands)) * GpuDrawIndirectCommand.StrideBytes),
+            argumentBufferOffset: (((ulong)CompactFirstWord * sizeof(uint)) + ((ulong)phase * m_storage.Commands * GpuDrawIndirectCommand.StrideBytes)),
             commandBufferHandle: commandBuffer,
             countBufferHandle: m_storage.Counts.Buffer!.BufferHandle,
             countBufferOffset: (((ulong)phase) * sizeof(uint)),
@@ -619,7 +619,10 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     }
     // The first word of each phase's compact list in the draws buffer, past every phase's slots, and of the group counts,
     // past every compact list, each the commands a phase can emit long (sdfOcclusionCompact).
-    private uint CompactFirstWord => checked(m_argumentPhases * m_storage.Capacity * GpuDrawIndirectCommand.StrideBytes / sizeof(uint));
+    // Only the compact lists are indirect commands. A staging slot holds the identity, index count
+    // and first index (SdfOcclusionSlotWords in sdf-mesh-occlusion.comp.hlsl).
+    private const uint SlotWords = 3;
+    private uint CompactFirstWord => checked(m_argumentPhases * m_storage.Capacity * SlotWords);
     private uint GroupFirstWord => checked(CompactFirstWord + (m_argumentPhases * m_storage.Commands * GpuDrawIndirectCommand.StrideBytes / sizeof(uint)));
     private static uint GroupsOf(uint capacity) => capacity.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupSize);
     // Compacts the phases the step just recorded emitted (the early step's, or the late step's second phase) into their

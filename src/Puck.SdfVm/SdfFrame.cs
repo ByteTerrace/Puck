@@ -165,7 +165,11 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
 /// <param name="FirstSlot">The stamp's first dynamic-transform slot.</param>
 /// <param name="SlotCount">The number of slots owned by the stamp; zero disables fading.</param>
 /// <param name="Opacity">The screen coverage, from zero (hidden) to one (solid).</param>
-public readonly record struct SdfStampFade(int FirstSlot, int SlotCount, float Opacity);
+public readonly record struct SdfStampFade(int FirstSlot, int SlotCount, float Opacity) {
+    /// <summary>Whether this fade leaves the stamp partly visible. A fully hidden stamp is omitted
+    /// in mesh selection, so only a partial fade can cut holes in a selected draw.</summary>
+    public bool IsPartial => (SlotCount > 0) && (Opacity > 0f) && (Opacity < 1f);
+}
 /// <summary>The preview copies one view shows: a preview copy (<see cref="SdfMeshInstance.Preview"/>) is drawn only by a
 /// view whose range holds its root slot, so a seat sees what it is about to place and no other view, shadow or
 /// reflection does. Presentation only.</summary>

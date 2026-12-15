@@ -43,6 +43,19 @@ public sealed class SdfFrameBlockLawTests {
         Assert.Equal(41f, BitConverter.ToSingle(startIndex: offset, value: block));
         Assert.Equal(368f, BitConverter.ToSingle(startIndex: (offset + 4), value: block));
         Assert.Equal(0.375f, BitConverter.ToSingle(startIndex: (offset + 8), value: block));
+        Assert.True(seat.StampFade.IsPartial);
+        Assert.False(mirror.StampFade.IsPartial);
+
+        // First person rejects the whole stamp in selection. Its range and zero opacity must
+        // reach the shader even though the remaining geometry can use early depth.
+        var hidden = seat.StampFade with { Opacity = 0f };
+        Assert.False(hidden.IsPartial);
+        Assert.False((hidden with { Opacity = 1f }).IsPartial);
+        frame = frame with { Views = [seat with { StampFade = hidden }, mirror] };
+        SdfFrameBlock.Write(block: block, frame: frame, height: 1, tables: default, view: 0, width: 1);
+        Assert.Equal(41f, BitConverter.ToSingle(startIndex: offset, value: block));
+        Assert.Equal(368f, BitConverter.ToSingle(startIndex: (offset + 4), value: block));
+        Assert.Equal(0f, BitConverter.ToSingle(startIndex: (offset + 8), value: block));
         SdfFrameBlock.Write(block: block, frame: frame, height: 1, tables: default, view: 1, width: 1);
         Assert.Equal(0f, BitConverter.ToSingle(startIndex: (offset + 4), value: block));
     }

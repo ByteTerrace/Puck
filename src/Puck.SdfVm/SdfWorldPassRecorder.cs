@@ -468,12 +468,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private bool IsGlass => (m_part is SdfWorldPackage.Parts.Glass);
     // Whether no fragment the mesh pass draws for a view can be discarded, so it draws with early depth: the frame holds no
     // preview copy (which a view whose preview range leaves it out discards, sdfStampFade) and no form band (whose front
-    // cuts its run's draws, sdfMeshFormBandClip), and the view fades no slot below opaque (sdfStampFade) and clips no
+    // cuts its run's draws, sdfMeshFormBandClip), and no selected draw is partially faded. The view also clips no
     // volume (sdfViewClip), each read from what the pass block writes for the view. A frame that did not count its
     // previews may hold some.
     private static bool SolidMeshes(SdfFrame frame, SdfViewSnapshot view) =>
         ((frame.MeshPreviewCount == 0) && (frame.FormBands.Count == 0) &&
-            ((view.StampFade.SlotCount <= 0) || (view.StampFade.Opacity >= 1f)) && (view.Clip.Depth <= 0f));
+            !view.StampFade.IsPartial && (view.Clip.Depth <= 0f));
     // The interface every compute part's pass set is laid out by.
     private static ShaderInterfaceLayout PassLayout => SdfWorldInterfaces.WorldLayout;
 
