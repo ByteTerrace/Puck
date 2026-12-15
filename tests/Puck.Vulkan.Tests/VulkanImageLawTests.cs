@@ -28,11 +28,11 @@ public sealed class VulkanImageLawTests {
 
         using var image = VulkanGpuImage.Create(
             family: GpuObjectName.UnnamedFamily,
-            device: null!,
+            device: new VulkanDeviceCommands(deviceHandle: 1, procedures: NativeTraps.InertProcedures()),
             format: format,
             framebufferSetApi: views,
             height: 8,
-            instance: null!,
+            instance: new VulkanInstanceCommands(instanceHandle: 2, procedures: NativeTraps.InertProcedures()),
             offscreenImageApi: images,
             physicalDeviceHandle: 1,
             usage: usage,

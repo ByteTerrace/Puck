@@ -215,7 +215,7 @@ public sealed class VulkanBufferLawTests {
 
             return new VulkanBufferHandles(
                 Buffer: m_nextHandle,
-                Device: null!,
+                Device: new VulkanDeviceCommands(deviceHandle: 1, procedures: NativeTraps.InertProcedures()),
                 Memory: (m_nextHandle + 1)
             );
         }
