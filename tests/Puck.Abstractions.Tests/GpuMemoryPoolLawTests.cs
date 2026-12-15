@@ -112,6 +112,74 @@ public sealed class GpuMemoryPoolLawTests {
         Assert.Equal(expected: 8, actual: log.Count);
     }
     [Fact]
+    public void ASharedRangeReusesALiveBlockBeforeOpeningAnEmptyOne() {
+        var (pool, log) = Pool();
+        var first = Place(pool, 0, Block / 2);
+        var second = Place(pool, 0, Block / 2);
+        var live = Place(pool, 0, Block / 2);
+        pool.Return(first);
+        pool.Return(second);
+
+        var next = Place(pool, 0, Block / 2);
+
+        Assert.Equal(live.Native, next.Native);
+        Assert.Equal(Block / 2, next.Offset);
+        pool.Trim();
+        Assert.Equal(1, pool.Blocks);
+        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 1024", "free 1"]);
+        pool.Return(live);
+        pool.Return(next);
+        Assert.Equal(0, pool.Blocks);
+    }
+
+    [Fact]
+    public void AResolutionChangeLeavesTheLargerDedicatedHeapForTheNextLargerImage() {
+        var (pool, log) = Pool();
+        var larger = Place(pool, 0, 1536);
+        var smaller = Place(pool, 0, 1024);
+        pool.Return(larger);
+        pool.Return(smaller);
+
+        var lower = Place(pool, 0, 1024);
+        var higher = Place(pool, 0, 1536);
+
+        Assert.Equal(smaller.Native, lower.Native);
+        Assert.Equal(larger.Native, higher.Native);
+        Assert.Equal(actual: log, expected: ["alloc 1 1536", "alloc 2 1024"]);
+        pool.Return(lower);
+        pool.Return(higher);
+        pool.FreeAll();
+    }
+
+    [Fact]
+    public void ACappedPoolCommitsSlackOnlyWhenASecondEqualResourceCouldFit() {
+        var (pool, log) = Pool();
+        GpuMemoryPlacement<int> Capped(ulong bytes) => pool.Place(key: 0, size: bytes, alignment: 64,
+            sharedBytes: 512, bind: static placement => placement);
+        var larger = Capped(384);
+        var second = Capped(384);
+        var left = Capped(256);
+        var right = Capped(256);
+
+        Assert.Equal(actual: log, expected: ["alloc 1 384", "alloc 2 384", "alloc 3 512"]);
+        Assert.Equal(left.Native, right.Native);
+        pool.Return(larger);
+        pool.Return(second);
+        pool.Return(left);
+        pool.Return(right);
+        pool.FreeAll();
+    }
+
+    [Fact]
+    public void SharedGrowthAccountsForTheNextPlacementsAlignment() {
+        var (pool, log) = Pool();
+        var first = pool.Place(key: 0, size: 240, alignment: 512, sharedBytes: 512, bind: static placement => placement);
+        Assert.Equal(actual: log, expected: ["alloc 1 240"]);
+        pool.Return(first);
+        pool.FreeAll();
+    }
+
+    [Fact]
     public void ADeferringThreadAdmitsItsBlockButNeverMakesIt() {
         var caller = Environment.CurrentManagedThreadId;
         var admittedOn = new List<int>();
