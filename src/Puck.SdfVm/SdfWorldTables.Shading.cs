@@ -36,6 +36,7 @@ public sealed partial class SdfWorldTables {
     private long m_hostDrawRevision;
 
     private int[] m_hostGlassMaterials = [];
+    private readonly HashSet<int> m_hostGlassScratch = [];
 
     private long m_hostGlassRevision;
 
@@ -48,13 +49,13 @@ public sealed partial class SdfWorldTables {
         }
         m_hostDraws = frame.MeshDraws;
         m_hostDrawRevision = frame.MeshDrawsRevision;
-        HashSet<int>? materials = null;
+        var materials = m_hostGlassScratch;
+        materials.Clear();
 
         for (var i = 0; (i < m_hostDraws.Count); i++) {
             var draw = m_hostDraws[i];
 
             if (!draw.Glass) { continue; }
-            materials ??= [];
             if (draw.MaterialIndices is { } indices) {
                 for (var j = 0; (j < indices.Count); j++) { materials.Add(item: indices[j]); }
             } else if (draw.Mesh is { HasTriangleMaterials: true } mesh) {
@@ -65,19 +66,18 @@ public sealed partial class SdfWorldTables {
                 materials.Add(item: draw.Material);
             }
         }
-        int[] next;
-
-        if ((materials is null) || (materials.Count == 0)) {
-            next = [];
+        // Motion changes the draw revision even when every material stays put.
+        // Compare the distinct indices before copying or sorting the palette.
+        if (materials.Count == m_hostGlassMaterials.Length) {
+            var index = 0;
+            while (index < m_hostGlassMaterials.Length && materials.Contains(m_hostGlassMaterials[index])) { index++; }
+            if (index == m_hostGlassMaterials.Length) { return m_hostGlassRevision; }
         } else {
-            next = [.. materials];
-            Array.Sort(array: next);
+            m_hostGlassMaterials = materials.Count == 0 ? [] : new int[materials.Count];
         }
-        if (!m_hostGlassMaterials.AsSpan().SequenceEqual(other: next)) {
-            m_hostGlassMaterials = next;
-            m_hostGlassRevision++;
-        }
-        return m_hostGlassRevision;
+        materials.CopyTo(m_hostGlassMaterials);
+        Array.Sort(m_hostGlassMaterials);
+        return ++m_hostGlassRevision;
     }
 
     // A host draw can use any palette row, including a glass row on an opaque draw. Visit every row of each

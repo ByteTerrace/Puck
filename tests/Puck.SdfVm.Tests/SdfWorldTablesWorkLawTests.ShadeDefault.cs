@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -5,6 +7,32 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfWorldTablesWorkLawTests {
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "HostGlassRevision")]
+    private static extern long GlassRevision(SdfWorldTables tables, SdfFrame frame);
+
+    [Fact]
+    public void MovingGlassReusesTheMaterialSetButRemappingAndRemovalInvalidateIt() {
+        using var rig = new Rig();
+        var pane = new SdfMeshDraw(ResidencyTriangle(), Matrix4x4.Identity, 2, "pane") { Glass = true };
+        var moved = pane.PlacedAt(Matrix4x4.CreateTranslation(Vector3.UnitX));
+        var first = rig.Frame with { MeshDraws = [pane], MeshDrawsRevision = 1 };
+        var next = rig.Frame with { MeshDraws = [moved], MeshDrawsRevision = 2 };
+        var revision = GlassRevision(rig.Engine, first);
+        Assert.Equal(revision, GlassRevision(rig.Engine, next));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var last = 0L;
+        for (var i = 0; i < 64; i++) {
+            last = GlassRevision(rig.Engine, (i & 1) == 0 ? first : next);
+        }
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(revision, last);
+        Assert.Equal(0L, bytes);
+        var remapped = first with { MeshDraws = [pane with { Material = 3 }] };
+        Assert.Equal(revision + 1, GlassRevision(rig.Engine, remapped));
+        Assert.Equal(revision + 2, GlassRevision(rig.Engine, rig.Frame));
+    }
+
     [Fact]
     public void TheFirstFramePacksItsDefaultShadeProgramIntoTheRegionItWasBuiltWith() {
         var gpu = new FakeGpuDevice(countCalls: true);
