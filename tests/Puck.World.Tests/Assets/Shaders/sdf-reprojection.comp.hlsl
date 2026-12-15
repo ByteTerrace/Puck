@@ -42,6 +42,7 @@ static uint sdfMeshDrawStill[1];
 void puckCountRejectedHit() {
 }
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-reprojection.hlsli"
+#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-reflection-answer.hlsli"
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-mesh-still.hlsli"
 
 [numthreads(1, 1, 1)]
@@ -49,6 +50,20 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     passGroup = (MotionPass)0;
     uint first = (7u * id.x);
     float4 samplePoint = motionCases[first];
+    if (samplePoint.w == 2.0) {
+        uint period = (uint)samplePoint.x;
+        uint visited = 0u;
+        uint mismatch = 0u;
+        if (sdfReflectObserved(0xFFFF0000u) || !sdfReflectObserved(1u) || !sdfReflectObserved(0x100u)) { ++mismatch; }
+        [loop] for (uint frame = 0u; frame < period; ++frame) {
+            uint2 offset = sdfReflectCellOffset(frame, period, 2u);
+            visited |= (1u << (offset.x + 2u * offset.y));
+            if (any(offset != sdfReflectCellOffset(frame + period, period, 2u)) ||
+                any(sdfReflectCellOffset(frame, period, 1u) != 0u)) { ++mismatch; }
+        }
+        motionResults[uint2(id.x, 0u)] = float4(float(visited), float(mismatch), 0.0, 1.0);
+        return;
+    }
     if (samplePoint.w != 0.0) {
         float3 normal = float3(0.0, 1.0, 0.0);
         float3 receiver = float3(sqrt(1.0 - (samplePoint.z * samplePoint.z)), samplePoint.z, 0.0);

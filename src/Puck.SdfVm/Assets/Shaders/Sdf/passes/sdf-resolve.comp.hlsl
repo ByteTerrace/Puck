@@ -1054,6 +1054,24 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // until it is whole.
     bool cycle = sdfResolveSumsCycle();
     bool hold = (stationary && held && (cycle ? (storedPhases & SdfCycleComplete) != 0u : sdfHistoryPhasesComplete(storedPhases)));
+    // A long cycle keeps its last published colour until all phases land again.
+    // A rate-held neighbour can extend that across a change of lighting. Only a
+    // fresh centre and two low-contrast, opaque observations of the same surface
+    // may invalidate it early. Keep mixed silhouettes and thin ink on their cycle.
+    [branch] if (stationary && !staleCenter && !ink && oneReceiver && firstIdentity != 0u &&
+        (hold || (cycle && (storedPhases & SdfCycleComplete) != 0u)) &&
+        max(historyDetail, detail) <= sdfHistoryDetailCode(passGroup.viewsRateBounds.y)) {
+        float4 published = historyColor.Load(int3(id.xy, 0));
+        float light = sdfResolveLuma(published.rgb);
+        float edge = clamp(light, boxMin.x, boxMax.x);
+        [branch] if (light != edge) {
+            if (sdfResolveLightChanged(edge, light)) {
+                storedPhases = 0u;
+                hold = false;
+                result.accepted = false;
+            }
+        }
+    }
     if (hold) {
         result.phases = storedPhases;
         result.complete = true;

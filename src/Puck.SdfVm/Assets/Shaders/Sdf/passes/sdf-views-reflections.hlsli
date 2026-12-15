@@ -44,9 +44,7 @@ uint sdfViewsReflectionCell(uint2 cell, uint viewIndex, uint cellEdge) {
 // The pixel of each cell that traces this frame, as its offset within the cell: the four pixels of a 2x2 cell in turn,
 // diagonals first, so the frames a still view averages read every pixel's own ray; a cell of one pixel traces it.
 uint2 sdfViewsReflectionPhase(uint historyFrames, uint cellEdge) {
-    uint turn = (historyFrames & 3u);
-
-    return ((cellEdge > 1u) ? uint2((turn & 1u), ((turn >> 1u) ^ (turn & 1u))) : uint2(0u, 0u));
+    return sdfReflectCellOffset(historyFrames, passGroup.temporal, cellEdge);
 }
 
 uint4 sdfViewsReflectionPack(SdfReflectAnswer answer, uint normalWord, float plane) {
@@ -164,7 +162,11 @@ float sdfViewsReflectionWeigh(SdfViewsReflectionCells about, SdfPixel p, uint co
         return 0.0;
     }
     record = sdfReflectionRecordAt(uint2(cell), p.viewIndex, about.edge);
-    if (record.z == SDF_VISIBILITY_ZERO_NORMAL) {
+    // A compatible tangent is not evidence of reflected light. A ray with zero
+    // hit and sky shares has no observation (for instance at an exhausted march).
+    // Do not count its full weight against the neighbours that reached a surface.
+    // The support bound in sdfViewsReflectionAnswered still limits isolated hits.
+    if (record.z == SDF_VISIBILITY_ZERO_NORMAL || !sdfReflectObserved(record.y)) {
         return 0.0;
     }
 

@@ -13,6 +13,19 @@
 #include "Shared/shared-exponent.hlsli"
 #include "Shared/half-code.hlsli"
 
+// Trace diagonals first in each 2x2 cell, in the same order on every jitter cycle.
+// A 14-frame cycle advances a free-running four-way sequence by two representatives.
+uint2 sdfReflectCellOffset(uint frames, uint period, uint cellEdge) {
+    uint turn = ((frames % max(period, 4u)) & 3u);
+    return ((cellEdge > 1u) ? uint2((turn & 1u), ((turn >> 1u) ^ (turn & 1u))) : uint2(0u, 0u));
+}
+
+// Only the two UNORM8 shares carry evidence. A travel code or motion flag alone
+// cannot stand in for light when normalising compatible neighbours.
+bool sdfReflectObserved(uint sharesAndTravel) {
+    return (sharesAndTravel & 0xFFFFu) != 0u;
+}
+
 static const uint SdfReflectTravelBits = 15u;
 static const uint SdfReflectTravelOpen = ((1u << SdfReflectTravelBits) - 1u);
 static const uint SdfReflectMovedBit = (1u << 31u);

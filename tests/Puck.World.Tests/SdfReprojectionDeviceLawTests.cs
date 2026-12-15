@@ -40,7 +40,7 @@ public sealed class SdfReprojectionDeviceLawTests {
     private static readonly SdfMesh Sliver = new(positions: new Vector3[] { Vector3.Zero, new(64f, 0f, 0f), new(64f, (1f / 4096f), 0f) },
         indices: new uint[] { 0, 1, 2 });
 
-    private readonly record struct MotionCase(Vector3 Current, Vector3 Previous, uint Identity, bool History, bool Valid, bool PlaneDepth = false);
+    private readonly record struct MotionCase(Vector3 Current, Vector3 Previous, uint Identity, bool History, bool Valid, bool PlaneDepth = false, bool Reflection = false);
 
     private static MotionCase[] Cases() {
         var point = new Vector3(x: 0.3f, y: 0.5f, z: 0f);
@@ -61,6 +61,11 @@ public sealed class SdfReprojectionDeviceLawTests {
             // Two jittered rays meet y=1 at t=64 and t=32. The same output ray meets it at t=128; raw t rejects both.
             new(Current: new Vector3(64f, (1f / 64f), (1f / 128f)), Previous: new Vector3(128f, 128f, 64f),
                 Identity: 0, History: false, Valid: true, PlaneDepth: true),
+            // Every representative contributes, and the next cycle repeats each phase's ray.
+            new(Current: new Vector3(8f, 0f, 0f), Previous: new Vector3(15f, 0f, 0f),
+                Identity: 0, History: false, Valid: true, Reflection: true),
+            new(Current: new Vector3(14f, 0f, 0f), Previous: new Vector3(15f, 0f, 0f),
+                Identity: 0, History: false, Valid: true, Reflection: true),
         ];
     }
 
@@ -87,7 +92,7 @@ public sealed class SdfReprojectionDeviceLawTests {
             var item = cases[index];
 
             Assert.Equal(expected: (item.Valid ? 1f : 0f), actual: results[index].W);
-            if (item.PlaneDepth) {
+            if (item.PlaneDepth || item.Reflection) {
                 Assert.Equal(expected: new Vector4(value: item.Previous, w: 1f), actual: results[index]);
                 continue;
             }
@@ -127,7 +132,7 @@ public sealed class SdfReprojectionDeviceLawTests {
 
             // Every mesh has the one triangle, triangle 0.
             records[((index * recordWords) + 1)] = item.Identity;
-            probes[(index * 7)] = new Vector4(value: item.Current, w: (item.PlaneDepth ? 1f : 0f));
+            probes[(index * 7)] = new Vector4(value: item.Current, w: (item.Reflection ? 2f : (item.PlaneDepth ? 1f : 0f)));
             SdfFrameBlock.WritePreviousView(block: block, view: new SdfReprojectionView(Camera: Camera, Height: Height, Jitter: Jitter, Width: Width), valid: item.History);
             var offset = ((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: SdfWorldPackage.PreviousView));
 
