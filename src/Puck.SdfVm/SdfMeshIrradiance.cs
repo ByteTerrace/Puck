@@ -1388,10 +1388,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         if (draining && !AwaitDrain(deadline: deadline, owned: started)) { stage = SdfMeshConvergenceStage.Drain; }
         using (EnterStaging()) {
+            // Install work completed during this staging even when the frame still waits for another slice.
+            LandJobs();
             // A drain that stopped for a change of what it drew from leaves the frame's drain owed, which the next
             // frame starts afresh.
             if (drain && (stage == SdfMeshConvergenceStage.None) && (m_owed || (m_drained != DrainKey()))) { stage = SdfMeshConvergenceStage.Drain; }
-            Publish(layout: layout, write: write);
+            // Keep changed slots through a suspended drain. The completed frame, or the first ordinary
+            // frame if the caller stops converging, publishes everything that landed in the meantime.
+            if (stage == SdfMeshConvergenceStage.None) { Publish(layout, write, converging); }
             SettleGeometry();
             ReportBehind();
             // An arrival ends at the volume's first convergence: from then on its light only trails the lighting.
@@ -1829,13 +1833,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // A level is first published once the device has shown a slot of it changed (NotePublished), so after a publication
     // ends nothing publishes until a publish step of the next one has run on the device.
     // A level the frame's views do not read (Layout.Measures) is withdrawn: its slots stay, and the views stop reading it.
-    // It is the volume's latest install point: what its jobs made while the staging ran lands first (LandJobs), so a result
-    // that settles before the staging publishes installs in this staging, as the staging's first install point lands what
-    // settled before it. Under the gate.
-    private void Publish(Layout layout, Action<ReadOnlyMemory<uint>> write) {
+    // Under the gate, after the staging's final LandJobs.
+    private void Publish(Layout layout, Action<ReadOnlyMemory<uint>> write, bool converging) {
         var copied = false;
-
-        LandJobs();
 
         foreach (var level in m_levels) {
             if (!layout.Measures(level: level.Index)) {
@@ -1862,7 +1862,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         if (copied || flush) {
             if (copied) { m_tracedLanded = false; }
-            m_publishStands = (copied && !m_landedMoved && !flush);
+            // A completed drain is already the final correction. It needs no later idle flush.
+            m_publishStands = (!converging && copied && !m_landedMoved && !flush);
             m_publishHeld = m_publishStands;
             m_landedMoved = false;
             write(obj: GpuTrace is null ? m_volume.Memory[..(layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)] : ReadOnlyMemory<uint>.Empty);
