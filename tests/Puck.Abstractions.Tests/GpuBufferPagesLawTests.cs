@@ -7,6 +7,59 @@ public sealed class GpuBufferPagesLawTests {
     private const int Page = GpuBufferPages.MinimumPageBytes;
 
     [Fact]
+    public void UnrelatedChangesPreserveLongLeasesAndAReboundInteriorNeverRevivesThem() {
+        var count = 3079;
+        var pages = new GpuBufferPages((long)count * Page, Page);
+        var lease = pages.TryLease(3 * Page + 4, (count - 7) * Page)!.Value;
+        for (var i = 0; i < 256; i++) {
+            pages.SetWritable(0, 3, (i & 1) == 0);
+            pages.SetWritable(count - 3, 3, (i & 1) == 0);
+            Assert.True(lease.IsCurrent);
+        }
+        pages.SetWritable(800, 1027, false);
+        pages.SetWritable(800, 1027, true);
+        Assert.False(lease.IsCurrent);
+        Assert.True(pages.TryLease(3 * Page + 4, (count - 7) * Page)!.Value.IsCurrent);
+    }
+
+    [Fact]
+    public void ARemapRestoresOnlyThisTargetsDisjointWordsIncludingThoseBeyondTheFirstGap() {
+        var pages = new GpuBufferPages(4 * Page, Page);
+        var gpu = new UploadModelGpu { DestinationPages = (_, _) => pages };
+        using var module = gpu.Services.ShaderModuleFactory.Create(bytecode: new byte[] { UploadModelGpu.RegionCopyBytecode }, stage: GpuShaderStage.Compute);
+        using var pipeline = gpu.Services.PipelineFactory.Create(computeShaderModule: module, description: GpuRegion.CopyPipeline, name: default);
+        using var target = gpu.Services.BufferFactory.CreateDeviceLocal(4 * Page, GpuBufferUsage.Storage, default);
+        using var region = new GpuRegion(target, 2 * Page, 1, gpu.Services.BufferFactory, gpu.Services.Bindings,
+            gpu.Services.Recorder, pipeline, default);
+        region.Target(Page / 4);
+        var bytes = gpu.DeviceLocal(4 * Page);
+        Array.Fill(bytes, (byte)0xcc);
+        region.Write(0, [1, 2, 3, 4]);
+        region.Write(8, [5, 6, 7, 8]);
+        region.Write(Page + 20, [9, 10, 11, 12]);
+        Copy(gpu, region);
+        Assert.Equal(0xcc, bytes[Page + 4]);
+        pages.SetWritable(1, 2, false);
+        Array.Fill(bytes, (byte)0xa5);
+        pages.SetWritable(2, 1, true);
+        Copy(gpu, region);
+        Assert.Equal(9, bytes[2 * Page + 20]);
+        Assert.Equal(0xa5, bytes[Page]);
+        Assert.True(region.OwesCopy);
+        pages.SetWritable(1, 1, true);
+        Copy(gpu, region);
+        Assert.False(region.OwesCopy);
+        Assert.Equal(1, bytes[Page]);
+        Assert.Equal(5, bytes[Page + 8]);
+        Assert.Equal(0xa5, bytes[Page + 4]);
+        Assert.Equal(0xa5, bytes[Page + 12]);
+        region.Target(0);
+        pages.SetWritable(0, 2, true);
+        Copy(gpu, region);
+        Assert.Equal(0L, region.LastFlushedBytes);
+    }
+
+    [Fact]
     public void EveryPagedReplacementUsesItsOwnAuthorityAndExternalLeasesUseTheTargetOffset() {
         var authorities = new List<GpuBufferPages>();
         var gpu = new UploadModelGpu {

@@ -661,6 +661,18 @@ public sealed class MemoryAccount {
             return new DeviceReservation(account: this, entry: entry);
         }
     }
+    private long m_deviceChild;
+
+    /// <summary>Reserves an independent share of a device family. Its placements use the returned
+    /// reservation's owner. Shared blocks consume only that child's requested bytes, and the
+    /// account reports the sum of the children's individual promises under the family name.</summary>
+    public DeviceReservation ReserveDeviceChild(string family, PhysicalMemory pool, MemoryClass memoryClass) {
+        var owner = $"{family}:{Interlocked.Increment(ref m_deviceChild)}";
+        var reservation = ReserveDevice(owner, pool, memoryClass);
+        lock (m_gate) { FamilyOf(pool, owner).Parent = family; }
+        return reservation;
+    }
+
     /// <summary>Returns what a backend's device memory ledger (<see cref="GpuDeviceMemoryWork"/>) reports to and asks:
     /// the admission door (<see cref="IGpuMemoryOwners.Admit"/>), for each segment the owner that is its physical row
     /// of device blocks, named <c>gpu.&lt;backend&gt;.&lt;segment&gt;</c>, and for each family and segment an owner that
@@ -849,7 +861,19 @@ public sealed class MemoryAccount {
 
             foreach (var entry in m_families.Values) {
                 if (!entry.Classified || (entry.Peak == 0L)) { continue; }
-                readings.Add(item: new MemoryReservationReading(Class: entry.Class, Floor: entry.Floor, Held: entry.Held, Owner: entry.Family, Peak: entry.Peak, Pool: entry.Pool, Promised: entry.Promise) { Stepped = entry.Stepped, StepDowns = entry.StepDowns });
+                if (entry.Parent is { } parent) {
+                    var index = readings.FindIndex(row => row.Owner == parent && row.Pool == entry.Pool && row.Class == entry.Class);
+                    if (index >= 0) {
+                        var prior = readings[index];
+                        readings[index] = prior with {
+                            Held = prior.Held + entry.Held, Floor = prior.Floor + entry.Floor,
+                            Peak = prior.Peak + entry.Peak, Promised = prior.Promised + entry.Promise,
+                            Stepped = prior.Stepped + entry.Stepped, StepDowns = prior.StepDowns + entry.StepDowns,
+                        };
+                        continue;
+                    }
+                }
+                readings.Add(item: new MemoryReservationReading(Class: entry.Class, Floor: entry.Floor, Held: entry.Held, Owner: entry.Parent ?? entry.Family, Peak: entry.Peak, Pool: entry.Pool, Promised: entry.Promise) { Stepped = entry.Stepped, StepDowns = entry.StepDowns });
             }
             readings.Sort(comparison: static (left, right) => ((right.Promised != left.Promised) ? right.Promised.CompareTo(value: left.Promised) : string.CompareOrdinal(strA: left.Owner, strB: right.Owner)));
             return readings;
@@ -1411,6 +1435,11 @@ public sealed class MemoryAccount {
         entry.Held += held;
         entry.Peak += peak;
         entry.Pending = Math.Max(val1: 0L, val2: ((entry.Pending + pending) - Math.Max(val1: 0L, val2: held)));
+        // A deferred block can land after its child cancelled. It then belongs to
+        // the pool, and cannot stand in for a later page request of that child.
+        if (entry.Parent is not null && peak < 0L) {
+            entry.Pending = Math.Min(entry.Pending, Math.Max(0L, entry.Peak - entry.Held));
+        }
 
         var promise = (entry.Promise - before);
 
@@ -1558,12 +1587,10 @@ public sealed class MemoryAccount {
         lock (m_gate) {
             var pool = segment.Pool;
             var entry = (((payer is not null) && m_families.TryGetValue(key: (pool, GpuObjectName.MemoryOwnerOf(family: payer)), value: out var found)) ? found : null);
-            // What the payer's reservation already promised is not promised again, and is drawn from it here, under
-            // the lock, so no other grant is given the same credit. The credit covers the whole allocation the promise
-            // reaches, not only the resource that prompted it: a shared block placed for one resource holds the room the
-            // payer's next resources take (a mapped region's next chunks), so the block's room stands once, in the
-            // block, and the pool never counts it both as held and as the payer's promise.
-            var credit = Math.Min(val1: bytes, val2: (entry?.Promise ?? 0L));
+            // A child pays only for its own placement. The rest of a shared block
+            // is admitted here as pool slack. Independent siblings cannot borrow
+            // one another's credits, even while provisioning is deferred.
+            var credit = Math.Min(entry?.Parent is null ? bytes : payerBytes, entry?.Promise ?? 0L);
             var net = (bytes - credit);
             var state = m_pools[((int)pool)];
             var segmentState = (m_segments.TryGetValue(key: (backend, segment.Index, pool), value: out var known) ? known : null);
@@ -1689,6 +1716,7 @@ public sealed class MemoryAccount {
     // One owner's device memory in one pool, across its families, segments and backends: what its resources hold, the
     // peak its reservations promise together, and its class once a reservation states one.
     internal sealed class FamilyEntry(PhysicalMemory pool, string family) {
+        public string? Parent;
         public MemoryClass Class;
         public bool Classified;
 

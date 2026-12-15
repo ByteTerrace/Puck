@@ -195,7 +195,7 @@ public sealed partial class SdfMeshRegionStore {
     // that holds a placed mesh's words is backed, and one that holds none is given back behind its readers, so a
     // forgotten mesh's device bytes leave the pool wherever it lay, not only at the region's end.
     // Invariant: every word a draw or a landing may name lies in a backed chunk. The arena places a mesh only inside the
-    // region's size, which EnsureCapacity backs as it grows; this restores the backing of an interior chunk an earlier
+    // region's virtual size. This supplies backing for new placements and restores an interior chunk an earlier
     // fit gave back before any landing leases its words (a landing leases only backed pages, GpuRegion.TryLease). A chunk
     // the device refuses to back leaves the meshes there owed, their rows absent: the fit then forgets the meshes no
     // name holds, whose chunks go back, and is tried again at every service until it backs them, since the chunks it
@@ -233,12 +233,22 @@ public sealed partial class SdfMeshRegionStore {
         } else {
             candidates.AddRange(collection: m_refusedChunks);
             // A new size changes only the chunks past the shorter size, and the last chunk of either, which may turn
-            // whole or partial: a growth backs its new chunks whether a placement covers them or not.
+            // whole or partial. Growth alone has not backed any of them.
             if (m_coveredBytes != size) {
                 var held = ((int)m_coveredBytes.CeilingDivide(divisor: chunk));
 
                 for (var index = Math.Max(val1: 0, val2: (Math.Min(val1: held, val2: chunks) - 1)); (index < chunks); index++) { candidates.Add(item: index); }
             }
+        }
+        // A page may be crossed by several placements, retried after refusal and
+        // also lie on the old size boundary. Reserve and map it exactly once.
+        if (!whole && candidates.Count > 1) {
+            candidates.Sort();
+            var kept = 1;
+            for (var at = 1; at < candidates.Count; at++) {
+                if (candidates[at] != candidates[kept - 1]) { candidates[kept++] = candidates[at]; }
+            }
+            candidates.RemoveRange(kept, candidates.Count - kept);
         }
         m_refusedChunks.Clear();
         m_coveredBytes = size;
@@ -265,11 +275,12 @@ public sealed partial class SdfMeshRegionStore {
             if (!m_region.IsBacked(bytes: bytes, offset: offset)) { backing += chunk; }
         }
         // Once the room is refused, or a chunk's backing waits for a block, the chunks left wait for the next service.
-        var waiting = false;
+        var waiting = backing > 0 && !m_grant.ReservePages(backing, m_region.MappedSpareBytes);
+        refused = waiting;
 
         m_backingDeferred = false;
         try {
-            m_region.EnsureMappedRoom(bytes: backing);
+            if (!waiting) { m_region.EnsureMappedRoom(bytes: backing); }
         } catch (GpuMemoryRefusedException refusal) {
             m_grant.Kept(refused: !refusal.Deferred);
             m_backingDeferred = refusal.Deferred;
@@ -288,14 +299,17 @@ public sealed partial class SdfMeshRegionStore {
             try {
                 m_region.MapRange(bytes: bytes, offset: offset);
             } catch (GpuMemoryRefusedException refusal) {
-                m_grant.Kept(refused: !refusal.Deferred);
                 refused = true;
                 m_refusedChunks.Add(item: index);
-                if (refusal.Deferred) { m_backingDeferred = waiting = true; }
+                if (!refusal.Deferred) { m_grant.Selector.CountGrowthRefusal(); }
+                m_backingDeferred = refusal.Deferred;
+                waiting = true;
                 continue;
             }
-            Replaced(newBytes: ((ulong)size), replaced: GpuMappedRelease.None);
         }
+        // One promise covers the whole batch. An interrupted placement keeps
+        // the successful prefix and releases the rest of that promise.
+        if (backing != 0) { m_grant.Grown(oldBytes: 0L, newBytes: (long)m_region.DestinationBytes); }
         if (refused) { m_coveredVersion = -1L; }
         m_backingRefused = refused;
         return !refused;
@@ -339,6 +353,12 @@ public sealed partial class SdfMeshRegionStore {
         }
 
         var grown = GrownBytes(mappedChunkBytes: m_region.MappedChunkBytes, mostBytes: Math.Max(val1: bytes, val2: ((ulong)(m_arena.LimitWords * sizeof(uint)))), needBytes: bytes);
+        if (m_region.Mapped) {
+            m_region.ExtendMappedAddress((long)grown);
+            m_coveredVersion = -1L;
+            Volatile.Write(ref m_bytes, (long)grown);
+            return;
+        }
         IDisposable replaced;
 
         try {

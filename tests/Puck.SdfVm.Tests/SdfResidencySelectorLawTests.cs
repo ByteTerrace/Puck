@@ -101,6 +101,63 @@ public sealed class SdfResidencySelectorLawTests {
     }
 
     [Fact]
+    public void RegionPagesSpendOnlyTheirOwnPromiseAndANewBlockPaysForItsSlackOnce() {
+        var (account, ledger, segments) = Discrete();
+        Budget(account: account, segments: segments, localBudget: 8L * Gibibyte, serial: 1UL);
+        account.SetBudget(bytes: 5L * Mebibyte, pool: PhysicalMemory.Device);
+        using var first = new SdfResidencySelector(account, PhysicalMemory.Device).RegisterRegion();
+        using var second = new SdfResidencySelector(account, PhysicalMemory.Device).RegisterRegion();
+        first.Mapped = second.Mapped = true;
+        var a = first.RegionPayer + "/mesh-region";
+        var b = second.RegionPayer + "/mesh-region";
+        Assert.NotEqual(a, b);
+        first.ReserveGrowth(0, 2 * Gibibyte);
+        second.ReserveGrowth(0, 2 * Gibibyte);
+        Check(0, 0);
+        Assert.True(first.ReservePages(Mebibyte, 0));
+        Assert.True(second.ReservePages(Mebibyte, 0));
+        Check(0, 2);
+        Assert.True(Admit(a, out var block));
+        Check(0, 5);
+        ledger.CountAllocated(block!, 0x21);
+        var left = ledger.CountPlaced(Device, 0x21, Mebibyte, a);
+        first.Grown(0, Mebibyte);
+        Check(4, 1);
+        // Reuse is already held by the pool. Cancel the pending new-page request
+        // and take a page out of the first block at zero additional physical cost.
+        second.Kept();
+        Check(4, 0);
+        Assert.True(second.ReservePages(Mebibyte, 3 * Mebibyte));
+        var right = ledger.CountPlaced(Device, 0x21, Mebibyte, b);
+        second.Grown(0, Mebibyte);
+        var regions = Assert.Single(account.ReadReservations(), row => row.Owner == SdfResidencySelector.RegionOwner);
+        Assert.Equal(2 * Mebibyte, regions.Held);
+        Assert.Equal(2 * Mebibyte, regions.Peak);
+        Check(4, 0);
+        Assert.True(second.ReservePages(Mebibyte, 0));
+        Assert.False(Admit(b, out _));
+        Check(4, 1);
+        second.Kept(refused: true);
+        Check(4, 0);
+        first.Grown(Mebibyte, 0);
+        Assert.True(ledger.CountUnplaced(left));
+        first.Released(Mebibyte);
+        Assert.True(ledger.CountUnplaced(right));
+        second.Grown(0, 0);
+        Check(4, 0);
+        Assert.True(ledger.CountReleased(Device, 0x21));
+        Check(0, 0);
+
+        bool Admit(string payer, out GpuMemoryGrant? grant) => ledger.TryAdmit(Device, 4 * Mebibyte,
+            GpuMemoryRole.DeviceLocal, GpuMemorySegments.DirectXLocal, null, payer, Mebibyte, out grant);
+
+        void Check(long held, long promised) {
+            var reading = account.ReadAdmission(PhysicalMemory.Device);
+            Assert.Equal((held * Mebibyte, promised * Mebibyte), (reading.Held, reading.Promised));
+        }
+    }
+
+    [Fact]
     public void FourResidenciesGrantsSumUnderTheLimitAtEveryStepOfAFallingBudget() {
         var (account, ledger, segments) = Discrete();
         var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device);
@@ -276,7 +333,7 @@ public sealed class SdfResidencySelectorLawTests {
         var limit = account.ReadAdmission(pool: PhysicalMemory.Device).Limit!.Value;
 
         grant.Created(capacityBytes: (16L * Mebibyte));
-        Assert.True(condition: ledger.TryAdmit(bytes: (16L * Mebibyte), device: Device, family: "sdf.mesh-region/mesh-region", grant: out var first, payer: "sdf.mesh-region/mesh-region", payerBytes: (16L * Mebibyte), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
+        Assert.True(condition: ledger.TryAdmit(bytes: (16L * Mebibyte), device: Device, family: grant.RegionPayer + "/mesh-region", grant: out var first, payer: grant.RegionPayer + "/mesh-region", payerBytes: (16L * Mebibyte), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
         ledger.CountAllocated(allocation: 0x10, grant: first);
 
         // The region may grow into the room the pool has, and the reservation that says so covers the standing buffer
@@ -288,7 +345,7 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.True(condition: ((reserved.Held + reserved.Promised) <= limit));
         Assert.True(condition: (reserved.Promised >= most));
         // The replacement is admitted against the reservation with nothing promised twice.
-        Assert.True(condition: ledger.TryAdmit(bytes: (512L * Mebibyte), device: Device, family: "sdf.mesh-region/mesh-region", grant: out var second, payer: "sdf.mesh-region/mesh-region", payerBytes: (512L * Mebibyte), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
+        Assert.True(condition: ledger.TryAdmit(bytes: (512L * Mebibyte), device: Device, family: grant.RegionPayer + "/mesh-region", grant: out var second, payer: grant.RegionPayer + "/mesh-region", payerBytes: (512L * Mebibyte), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
         ledger.CountAllocated(allocation: 0x11, grant: second);
         grant.Grown(newBytes: (512L * Mebibyte), oldBytes: (16L * Mebibyte));
         Assert.Equal(expected: (16L * Mebibyte), actual: account.ReadAdmission(pool: PhysicalMemory.Device).Retired);
@@ -375,7 +432,7 @@ public sealed class SdfResidencySelectorLawTests {
         Budget(account: account, localBudget: (4L * Gibibyte), segments: segments, serial: 1UL);
         region.Mapped = true;
         region.Created(capacityBytes: (16L * Mebibyte));
-        Assert.True(condition: ledger.TryAdmit(bytes: (16L * Mebibyte), device: Device, family: "sdf.mesh-region/mesh-region", grant: out var held, payer: "sdf.mesh-region/mesh-region", payerBytes: (16L * Mebibyte), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
+        Assert.True(condition: ledger.TryAdmit(bytes: (16L * Mebibyte), device: Device, family: region.RegionPayer + "/mesh-region", grant: out var held, payer: region.RegionPayer + "/mesh-region", payerBytes: (16L * Mebibyte), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
         ledger.CountAllocated(allocation: 0x10, grant: held);
         // Before any limit is known the selector's share alone bounds the budget.
         Assert.Equal(expected: long.MaxValue, actual: region.LimitBytes);
@@ -944,7 +1001,7 @@ public sealed class SdfResidencySelectorLawTests {
         var segments = GpuMemorySegments.FromDirectX(profile: new GpuMemoryProfile(CoherentUnifiedMemory: true, DeviceLocalBytes: (16UL << 30), HostVisibleDeviceLocalBytes: (16UL << 30), LargestDeviceLocalHeapBytes: (16UL << 30), UnifiedMemory: true));
         var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Host);
         using var grant = selector.RegisterRegion();
-        const string RegionFamily = (SdfResidencySelector.RegionOwner + "/mesh-region");
+        var regionFamily = grant.RegionPayer + "/mesh-region";
         const string StagingFamily = (SdfResidencySelector.RegionStagingOwner + "/mesh-region");
 
         bool Allocate(nint allocation, long bytes, string family, out bool overLimit) {
@@ -959,14 +1016,14 @@ public sealed class SdfResidencySelectorLawTests {
         ledger.BeginDevice(device: Device, segments: segments);
         account.SetBudget(bytes: (account.Headroom + (256L * Mebibyte)));
         grant.Created(capacityBytes: (64L * Mebibyte));
-        Assert.True(condition: Allocate(allocation: 0x10, bytes: (64L * Mebibyte), family: RegionFamily, overLimit: out _));
+        Assert.True(condition: Allocate(allocation: 0x10, bytes: (64L * Mebibyte), family: regionFamily, overLimit: out _));
         // The pool is filled to its limit by the views.
         Assert.True(condition: Allocate(allocation: 0x11, bytes: (192L * Mebibyte), family: "view/targets", overLimit: out var first));
         Assert.False(condition: first);
         Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Host).Room);
         // The region cannot grow: its limit is what it holds, and an allocation past it is refused.
         Assert.Equal(expected: (64L * Mebibyte), actual: grant.ReserveGrowth(capacityBytes: (64L * Mebibyte), mostBytes: (64L * Gibibyte)));
-        Assert.False(condition: Allocate(allocation: 0x12, bytes: (128L * Mebibyte), family: RegionFamily, overLimit: out _));
+        Assert.False(condition: Allocate(allocation: 0x12, bytes: (128L * Mebibyte), family: regionFamily, overLimit: out _));
         using var staging = selector.ReserveStaging();
         Assert.Equal(MemoryClass.Workspace, staging.Class);
         Assert.Equal(PhysicalMemory.Host, staging.Pool);

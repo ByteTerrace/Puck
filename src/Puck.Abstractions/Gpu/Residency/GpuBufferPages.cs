@@ -15,6 +15,9 @@ public sealed class GpuBufferPages {
     /// <summary>The smallest supported mapping page, in bytes.</summary>
     public const int MinimumPageBytes = 4096;
 
+    // The leaves at [page count, 2 * page count) hold page revisions. Each parent
+    // records its newest descendant, so a lease spanning a large mesh can test
+    // the exact range in logarithmic time even when other regions churn.
     private ulong[] m_generations;
     private bool[] m_writable;
     private ulong m_generation = 1;
@@ -30,8 +33,8 @@ public sealed class GpuBufferPages {
         if (((bytes % 4) != 0) || ((pageBytes % 4) != 0)) { throw new ArgumentException(message: "Page extents use whole words."); }
         PageBytes = pageBytes;
         m_bytes = bytes;
-        m_generations = new ulong[checked((int)bytes.CeilingDivide(divisor: pageBytes))];
-        m_writable = new bool[m_generations.Length];
+        m_writable = new bool[checked((int)bytes.CeilingDivide(divisor: pageBytes))];
+        m_generations = new ulong[checked(2 * m_writable.Length)];
         Array.Fill(array: m_generations, value: m_generation);
         Array.Fill(array: m_writable, value: writable);
     }
@@ -43,17 +46,17 @@ public sealed class GpuBufferPages {
 
     // The host shadow remains authoritative after remapping. Source-owned ranges are re-owed by their
     // publication owner, which knows which meshes remain live.
-    internal void OweChanged(ulong after, long offset, long bytes, GpuUploadRuns owed) {
+    internal void OweChanged(ulong after, long offset, long bytes, GpuUploadRuns owed, int startWord = 0) {
         if ((after == m_generation) || (bytes == 0)) { return; }
         var end = (offset + bytes);
         var last = ((int)offset.LastUnitOf(bytes: bytes, unit: (long)PageBytes));
 
         for (var page = ((int)(offset / PageBytes)); (page <= last); page++) {
-            if (m_generations[page] <= after) { continue; }
+            if (m_generations[m_writable.Length + page] <= after) { continue; }
             var first = Math.Max(val1: offset, val2: (((long)page) * PageBytes));
             var stop = Math.Min(val1: end, val2: (((long)(page + 1)) * PageBytes));
 
-            owed.Add(length: ((int)((stop - first) / 4)), start: ((int)((first - offset) / 4)));
+            owed.Add(length: ((int)((stop - first) / 4)), start: startWord + (int)((first - offset) / 4));
         }
     }
 
@@ -79,12 +82,28 @@ public sealed class GpuBufferPages {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(firstPage, m_writable.Length);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, (m_writable.Length - firstPage));
+        if (count == 0) { return; }
         var generation = checked(++m_generation);
-
-        for (var page = firstPage; (page < (firstPage + count)); page++) {
-            m_writable[page] = writable;
-            m_generations[page] = generation;
+        Array.Fill(m_writable, writable, firstPage, count);
+        var first = m_writable.Length + firstPage;
+        var last = first + count - 1;
+        while (first > 0) {
+            Array.Fill(m_generations, generation, first, last - first + 1);
+            first >>= 1;
+            last >>= 1;
         }
+    }
+
+    private bool Unchanged(int first, int stop, ulong since) {
+        first += m_writable.Length;
+        stop += m_writable.Length;
+        while (first < stop) {
+            if ((first & 1) != 0 && m_generations[first++] > since) { return false; }
+            if ((stop & 1) != 0 && m_generations[--stop] > since) { return false; }
+            first >>= 1;
+            stop >>= 1;
+        }
+        return true;
     }
 
     // Contiguous replacement preserves the words both sizes hold through an ordered carry: a grown tail is newly
@@ -94,10 +113,17 @@ public sealed class GpuBufferPages {
         var count = checked((int)bytes.CeilingDivide(divisor: PageBytes));
 
         Array.Resize(array: ref m_writable, newSize: count);
-        Array.Resize(array: ref m_generations, newSize: count);
-        if (count > old) {
-            Array.Fill(array: m_writable, count: (count - old), startIndex: old, value: true);
-            Array.Fill(array: m_generations, count: (count - old), startIndex: old, value: m_generation);
+        if (count != old) {
+            var revisions = new ulong[checked(2 * count)];
+            Array.Copy(m_generations, old, revisions, count, Math.Min(old, count));
+            if (count > old) {
+                Array.Fill(m_writable, true, old, count - old);
+                Array.Fill(revisions, checked(++m_generation), count + old, count - old);
+            }
+            for (var i = count - 1; i > 0; i--) {
+                revisions[i] = Math.Max(revisions[2 * i], revisions[2 * i + 1]);
+            }
+            m_generations = revisions;
         }
         m_bytes = bytes;
     }
@@ -146,10 +172,7 @@ public sealed class GpuBufferPages {
                 if (m_owner.m_generation == m_generation) { return true; }
                 var last = ((int)m_offset.LastUnitOf(bytes: m_bytes, unit: (long)m_owner.PageBytes));
 
-                for (var page = ((int)(m_offset / m_owner.PageBytes)); (page <= last); page++) {
-                    if (!m_owner.m_writable[page] || (m_owner.m_generations[page] > m_generation)) { return false; }
-                }
-                return true;
+                return m_owner.Unchanged((int)(m_offset / m_owner.PageBytes), last + 1, m_generation);
             }
         }
     }

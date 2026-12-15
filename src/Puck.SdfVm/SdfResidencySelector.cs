@@ -220,7 +220,7 @@ public sealed partial class SdfResidencySelector {
     /// the selector's region.</summary>
     /// <returns>The region's grant; disposing it releases the reservation.</returns>
     public SdfResidencyGrant RegisterRegion() {
-        var grant = new SdfResidencyGrant(name: "mesh-store", reservation: m_account.ReserveDevice(memoryClass: MemoryClass.Elastic, owner: RegionOwner, pool: Pool), selector: this);
+        var grant = new SdfResidencyGrant(name: "mesh-store", reservation: m_account.ReserveDeviceChild(memoryClass: MemoryClass.Elastic, family: RegionOwner, pool: Pool), selector: this);
 
         lock (m_gate) { m_region = grant; }
 
@@ -720,6 +720,9 @@ public sealed partial class SdfResidencyGrant : IDisposable {
     /// beside it. Set once the region exists, before its first growth.</summary>
     public bool Mapped { get; set; }
 
+    /// <summary>Gets the distinct device owner charged for the region's allocations and placements.</summary>
+    public string RegionPayer => m_reservation?.Owner ?? throw new InvalidOperationException("Only a region grant owns device placements.");
+
     // The bytes the region's standing buffer holds, those of replaced buffers waiting on their readers, and the peak
     // reserved for both and the staging. Read by the selector under its gate.
     internal long Capacity => Volatile.Read(location: ref m_capacity);
@@ -758,7 +761,9 @@ public sealed partial class SdfResidencyGrant : IDisposable {
         Volatile.Write(location: ref m_floor, value: bytes);
         m_selector.PublishFloors();
     }
-    /// <summary>Reserves room for the region to grow before a list is planned into it, and returns the most bytes the
+    /// <summary>Computes the address limit before placement. A contiguous region reserves a replacement now.
+    /// A mapped region reserves its pages when the arena knows their exact coverage (<see cref="ReservePages"/>).
+    /// Returns the most bytes the
     /// region may place once it has (<see cref="LimitBytes"/>): the standing buffer's bytes when the pool has no room for
     /// a replacement beside it, and otherwise as much as the pool has room for, at most <paramref name="mostBytes"/>,
     /// with the mapped region's unbacked interior beside either. It also sets what the region may hold beyond the meshes
@@ -784,10 +789,9 @@ public sealed partial class SdfResidencyGrant : IDisposable {
         // A mapped region grows by the room and the spare chunk memory alone; any other region's replacement takes the
         // room beside what stands.
         var limit = Math.Min(val1: grown, val2: ((room == long.MaxValue) ? grown : (Mapped ? ((capacityBytes + room) + spareBytes) : room)));
-        // Growth into the spare chunk memory allocates nothing, so only the growth past it is promised.
-        var promised = Math.Max(val1: capacityBytes, val2: (limit - (Mapped ? spareBytes : 0L)));
-
-        if (!((limit > capacityBytes) && Reserve(floor: Standing, peak: Beside(bytes: promised)))) {
+        if (Mapped) {
+            ReserveStanding();
+        } else if (!((limit > capacityBytes) && Reserve(floor: Standing, peak: Beside(bytes: limit)))) {
             ReserveStanding();
             limit = capacityBytes;
         }
@@ -798,6 +802,18 @@ public sealed partial class SdfResidencyGrant : IDisposable {
         Volatile.Write(location: ref m_limit, value: limit);
 
         return limit;
+    }
+
+    /// <summary>Admits the distinct missing pages of a proposed placement. Reusable pages
+    /// already count against the physical budget. A stale free-space reading cannot bypass
+    /// the pool's admission for every new block. Finish with <see cref="Grown"/> or <see cref="Kept"/>.</summary>
+    public bool ReservePages(long requiredBytes, long spareBytes) {
+        ArgumentOutOfRangeException.ThrowIfNegative(requiredBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(spareBytes);
+        if (!Mapped) { throw new InvalidOperationException("Only a mapped region admits pages."); }
+        if (Reserve(floor: Standing, peak: checked(Standing + Math.Max(0L, requiredBytes - spareBytes)))) { return true; }
+        Kept(refused: true);
+        return false;
     }
     /// <summary>Holds the region to what it holds after a growth was refused, in place of <see cref="ReserveGrowth"/>:
     /// the reservation is lowered to what stands, <see cref="LimitBytes"/> becomes <paramref name="limitBytes"/> and
