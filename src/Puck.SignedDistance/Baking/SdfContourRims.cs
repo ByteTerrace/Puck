@@ -36,18 +36,21 @@ public sealed partial record SdfContour {
     /// <param name="allocator">The group's allocator.</param>
     /// <param name="workspace">The group's native charge.</param>
     /// <param name="moved">Set to true if a welded position changes.</param>
+    /// <param name="probes">The indexed field's completed centre checks, or null for the full CPU walk.</param>
     /// <returns>Work resumed between fan and triangle checks.</returns>
     public SdfLatticeSteps BeginSettleFans(Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
         ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell,
-        IAllocator? allocator, IAllocationObserver? workspace, StrongBox<bool>? moved = null) =>
-        new(SdfContourRims.SettleFans(this, vertices, indices, sites, field, cell, allocator, workspace, moved));
+        IAllocator? allocator, IAllocationObserver? workspace, StrongBox<bool>? moved = null, SdfFanProbes? probes = null) =>
+        new(SdfContourRims.SettleFans(this, vertices, indices, sites, field, cell, allocator, workspace, moved, probes));
 }
 
 internal static class SdfContourRims {
+    internal static FixedQ4816 Spacing(float cell) =>
+        FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
     public static IEnumerable<bool> Settle(SdfContour contour, Memory<int> quads, Memory<sbyte> axes,
         OwnedBuffer<int> starts, OwnedBuffer<int> around, SdfFieldEvaluator field, float cell) {
         if (!(cell > 0f)) { yield break; }
-        var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
+        var spacing = Spacing(cell);
         var fan = new Fan(contour, quads, axes, starts, around, field, spacing, cell);
         for (var quad = 0; quad < quads.Length / 4; quad++) {
             if ((quad & 31) == 31) { yield return false; }
@@ -66,7 +69,7 @@ internal static class SdfContourRims {
     public static IEnumerable<bool> SettleCut(SdfContour contour, Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
         ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) {
         if (!(cell > 0f) || contour.VertexCount >= vertices.Length) { yield break; }
-        var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
+        var spacing = Spacing(cell);
         using var starts = new OwnedBuffer<int>(allocator, workspace);
         using var around = new OwnedBuffer<int>(allocator, workspace);
         var fan = new Fan(contour, default, default, starts, around, field, spacing, cell, vertices, indices, sites);
@@ -85,14 +88,16 @@ internal static class SdfContourRims {
 
     public static IEnumerable<bool> SettleFans(SdfContour contour, Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
         ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell,
-        IAllocator? allocator, IAllocationObserver? workspace, StrongBox<bool>? moved) {
+        IAllocator? allocator, IAllocationObserver? workspace, StrongBox<bool>? moved, SdfFanProbes? probes) {
         if (!(cell > 0f) || indices.IsEmpty) { yield break; }
-        var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
+        var spacing = Spacing(cell);
         using var starts = new OwnedBuffer<int>(allocator, workspace);
         using var around = new OwnedBuffer<int>(allocator, workspace);
         var fan = new Fan(contour, default, default, starts, around, field, spacing, cell, vertices, indices, sites);
         var indexed = field.IndexesRegions;
-        using var turns = OwnedBuffer<int>.OfLength(allocator, indices.Length / 3, clear: !indexed, workspace);
+        if (!indexed && probes is not null) { throw new ArgumentException("Direct fields use the opposed fan pass.", nameof(probes)); }
+        using var turns = probes?.Take(vertices, indices, sites, cell) ??
+            OwnedBuffer<int>.OfLength(allocator, indices.Length / 3, clear: !indexed, workspace);
         if (!indexed) {
             foreach (var _ in Index(starts, around, vertices.Length, indices, sites)) { yield return false; }
             foreach (var _ in Opposed(fan, starts, around, turns)) { yield return false; }
@@ -100,11 +105,13 @@ internal static class SdfContourRims {
 
         // Indexed fields skipped the field walk at the weld. A complete fan, including all
         // its shading copies, can point the same way on the wrong side of a narrow sheet.
-        // Check every centre once in mesh order, building adjacency only for a repair.
+        // Every centre is probed. The device returns uncertain faces in mesh order.
+        // Confirm them before moving any site, building adjacency only for a repair.
         var kept = 0;
         for (var i = 0; i < turns.Length; i++) {
             if ((i & 31) == 0) { yield return false; }
-            if ((indexed || turns[i] != 0) && fan.Reversed(fan.Cut(i), out _)) { turns[kept++] = i; }
+            var face = probes is null ? i : turns[i];
+            if ((indexed || turns[i] != 0) && fan.Reversed(fan.Cut(face), out _)) { turns[kept++] = face; }
         }
         if (kept == 0) { yield break; }
         turns.Resize(kept);
@@ -166,6 +173,7 @@ internal static class SdfContourRims {
             for (var i = 0; i < turns.Length; i++) {
                 if ((i & 31) == 31) { yield return false; }
                 var t = fan.Cut(turns[i]);
+                if (pass != 0 && !fan.Affected(t)) { continue; }
                 if (!fan.Reversed(t, out var normal)) { continue; }
                 var moves = fan.Moves;
                 foreach (var _ in fan.Place(t, normal)) { yield return false; }
@@ -205,7 +213,41 @@ internal static class SdfContourRims {
         }
 
         private Vector3 Point(int vertex) => vertices.IsEmpty ? contour.PositionOf(vertex) : vertices.Span[vertex];
-        private static FixedPosition Fixed(Vector3 point) => FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+
+        // A fan has one field and spacing. Corner trials, their incident faces and later
+        // corrections often ask for the same fixed point, even when the float positions
+        // differ. Keep the field readings only: area, axis and orientation still use
+        // each trial's actual vertices. No table is needed until a face needs repair.
+        private const int ProbeBits = 7;
+        private Probe[]? m_probes;
+        private SdfFieldEvaluator.RegionCursor m_region;
+
+        private struct Probe {
+            public FixedVector3 Point;
+            public FixedQ4816 Distance;
+            public Vector3 Slope;
+            public bool HasDistance;
+            public bool HasSlope;
+        }
+
+        private ref Probe ProbeAt(FixedVector3 point) {
+            // Spread the grid's aligned coordinates across the table. A collision
+            // evicts a reading but can never reuse one at another point.
+            var hash = unchecked((uint)point.GetHashCode() * 0x9e3779b9u);
+            ref var probe = ref m_probes![hash >> (32 - ProbeBits)];
+            if (probe.Point != point) { probe = new Probe { Point = point }; }
+            return ref probe;
+        }
+
+        private bool TryDistance(Vector3 point, out FixedQ4816 value) {
+            var at = FixedVector3.FromVector3(point);
+            ref var probe = ref ProbeAt(at);
+            if (!probe.HasDistance) {
+                probe.HasDistance = field.TryDistance(FixedPosition.FromLocal(at), ref m_region, out probe.Distance, out _);
+            }
+            value = probe.Distance;
+            return probe.HasDistance;
+        }
 
         public int Moves { get; private set; }
 
@@ -225,8 +267,18 @@ internal static class SdfContourRims {
             }
         }
 
-        private Vector3 Slope(Vector3 point) => field.TryGradient(Fixed(point), out var slope, spacing)
-            ? slope.ToVector3() : Vector3.Zero;
+        private Vector3 Slope(Vector3 point) {
+            var at = FixedVector3.FromVector3(point);
+            if (m_probes is null) {
+                return field.TryGradient(FixedPosition.FromLocal(at), out var first, spacing) ? first.ToVector3() : Vector3.Zero;
+            }
+            ref var probe = ref ProbeAt(at);
+            if (!probe.HasSlope && field.TryGradient(FixedPosition.FromLocal(at), out var slope, spacing)) {
+                probe.Slope = slope.ToVector3();
+                probe.HasSlope = true;
+            }
+            return probe.Slope;
+        }
 
         // At a closing edge the three probes can all see the same wall even though
         // the corners include both walls. Opposite sign changes along one lattice
@@ -260,6 +312,7 @@ internal static class SdfContourRims {
         }
 
         public IEnumerable<bool> Place(Triangle t, Vector3 normal) {
+            m_probes ??= new Probe[1 << ProbeBits];
             var a = Point(t.A);
             var b = Point(t.B);
             var c = Point(t.C);
@@ -283,7 +336,7 @@ internal static class SdfContourRims {
                 // A surface branch can curve back over the tangent intersection.
                 // Try its own nearest point before moving the corner along the rim.
                 var local = Slope(start);
-                if (local.LengthSquared() > 0f && field.TryDistance(Fixed(start), out var value, out _)) {
+                if (local.LengthSquared() > 0f && TryDistance(start, out var value)) {
                     var foot = -local * ((float)(double)value / local.LengthSquared());
                     Try(foot);
                     Try(0.5f * foot);
@@ -374,11 +427,27 @@ internal static class SdfContourRims {
             }
         }
 
+        // Every candidate for a cut face reads just its three corners and the triangles incident
+        // to them. A blocked face with none of those positions changed cannot succeed on retry.
+        // The first incident entry at each welded site has a spare sign bit (all triangle indices
+        // are nonnegative). Mark all corners of a changed face, including on the second pass, so
+        // an earlier retry can release a later one. The uncut quad walk never uses these marks.
+        public bool Affected(Triangle t) =>
+            around[starts[t.A]] < 0 || around[starts[t.B]] < 0 || around[starts[t.C]] < 0;
+
+        private int Incident(int at) => around[at] & int.MaxValue;
+
         private void Put(int vertex, Vector3 point) {
             if (point == Point(vertex)) { return; }
             Moves++;
             if (!vertices.IsEmpty) {
                 vertices.Span[vertex] = point;
+                for (var at = starts[vertex]; at < starts[vertex + 1]; at++) {
+                    var t = Cut(Incident(at));
+                    around[starts[t.A]] |= int.MinValue;
+                    around[starts[t.B]] |= int.MinValue;
+                    around[starts[t.C]] |= int.MinValue;
+                }
                 return;
             }
             var position = contour.Positions.Span.Slice(3 * vertex, 3);
@@ -386,12 +455,12 @@ internal static class SdfContourRims {
         }
 
         private bool Fits(int vertex, Vector3 point, Triangle? shifted = null, Vector3 delta = default) {
-            if (!field.TryDistance(Fixed(point), out var value, out _)) { return false; }
+            if (!TryDistance(point, out var value)) { return false; }
             if (Math.Abs((double)value) > 0.15 * cell &&
-                (!field.TryDistance(Fixed(Point(vertex)), out var before, out _) ||
+                (!TryDistance(Point(vertex), out var before) ||
                 Math.Abs((double)value) >= Math.Abs((double)before))) { return false; }
             for (var at = starts[vertex]; at < starts[vertex + 1]; at++) {
-                var quad = around[at];
+                var quad = Incident(at);
                 if (!vertices.IsEmpty) {
                     if (!Outward(Cut(quad), vertex, point, 0, neighbour: true, shifted, delta)) { return false; }
                     continue;

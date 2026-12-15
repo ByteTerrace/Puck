@@ -32,9 +32,14 @@ public sealed partial class SdfMeshPathBake {
     // The original weld table and the shared edge index are already charged to the group's holdings.
     // Seam, topology and final fan lists reuse this peak in sequence. Each is released before the next
     // one starts and before the cut copies the position, normal, site, index and material planes.
-    private static long CutBytes(SdfContour contour, SdfMeshMaterialCut cut) =>
+    // An indexed fan pass reuses its ordered list for CPU corrections. Only the
+    // bounded point window is additional, with three float4 rows per triangle.
+    private long CutBytes(SdfContour contour, SdfMeshMaterialCut cut) =>
         96L * contour.VertexCount + 192L * contour.QuadCount + 232L * cut.Edges +
-        128L * cut.QuarterEdges + 224L * cut.QuarterFaces;
+        128L * cut.QuarterEdges + 224L * cut.QuarterFaces +
+        (SamplesOnGpu && cut.SeamField is { Field.IndexesRegions: true }
+            ? 16L * SdfFanProbes.RowsPerFace * Math.Min(SdfFanProbes.Window, (long)SdfMeshMaterialCut.MaxTrianglesPerQuad * contour.QuadCount)
+            : 0L);
 
     // The merge holds corner keys, their sorted copy and adjacency. Collapse holds per-site quadrics, samples,
     // candidates and fan lists. Include the feature-distance heap and rejection maps alongside the fixed planes.
