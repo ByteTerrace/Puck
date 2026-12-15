@@ -100,6 +100,8 @@ GPU services share wall-clock credit. A busy service can bank one display period
 
 The irradiance scene borrows positions and level indices directly from mesh storage. Once upload chunks own the GPU data, the last reader releases the CPU traversal nodes and triangle ordinals. Placement descriptors and braid bounds remain available for reuse. A later CPU query or replacement device reconstructs the tables it reads. `trace-scene-cpu-array-bytes` reports traversal storage and `trace-scene-descriptor-bytes` reports the retained descriptors.
 
+Probe placement writes directly into each batch's native result rows. Relighting consumes those rows in place. Each in-flight stage owns its input words, origins, ray counts and answer buffers through the last device call. The memory account reports these under `sdf.mesh-gi.batch-results` and `sdf.mesh-gi.probe-staging`. A completed listing releases their capacity. If the volume closes first, the probe service holds the buffers that outstanding calls can still reach.
+
 ### Which cells the surface can enter
 
 The coarse search narrows a group's box to the samples the surface can lie within half the finest spacing of (`SdfMeshPathBake.Refine`), and a final lattice refines the region cells the surface can enter, those whose nearest corner lies within half the cell's diagonal $R$ of it (`SdfSampledLattice.Plan`). A corner within $R$ of the surface reads no more than the field's **local modulus** over the cell at $R$: the most the field can change between two points of the cell $R$ apart. A unit-Lipschitz field's is $R$, but a creation scope that applies a trailing relief or smooth blends across warped shapes is clamped at its pop by its worst bound $L_{\text{scope}}$, so its field changes by far less than $R$ across most cells.
@@ -210,6 +212,8 @@ Missing coverage takes priority over refining a usable surface. A waiting copy p
 `world.wait residency` waits for admitted geometry and its device publication across all held residencies, including arrivals without scheduled views. It lists unloaded worlds separately. `world.residency` shows the outstanding minimum, the quiet trim polls in `upkeep-quiet`, serviced requests in `upkeep-trims` and polls that deferred a cold follower's kernel update in `reload-deferred`. `world.nesting` reports filmed and registered boot sessions separately.
 
 ### Measuring residency under pressure
+
+With a profile active, `host.memory names` shows the sampled peaks of resident holdings and private commitment in bytes as `private-resident-peak` and `private-commit-peak`. Private commitment is available on Windows. The player subtracts the larger footprint's excess over named owners and host device blocks from its admission budget. Reservations also leave room for allocator overhead and fixed storage. A source build that budgets authoring separately uses resident excess to trigger cache trims.
 
 [The lakeside gallery](../../../worlds/debug/residency-pressure.puck) boots at `meadow`. The `gallery-approach` route follows the nave line into the gallery. `debug.go glacier` faces the lake from the near bank.
 

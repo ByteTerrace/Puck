@@ -155,6 +155,7 @@ public static partial class WorldDefinitionFileSource {
     // null; otherwise `composed` is the tree and `composedJson` is null.
     private static bool TryComposeGraph(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, bool parse, out JsonObject? composed, out byte[]? composedJson, out IReadOnlyList<WorldComposedLink>? chain, out string reason, string catalogFingerprint, IMachineValidationCatalog? catalog, WorldDocumentOrigins? origins, bool retainRoot) {
         ArgumentNullException.ThrowIfNull(argument: source);
+        using var pass = source.ScopeProductsToPass ? Puck.Assets.CompileInputs.Pass() : default;
 
         composed = null;
         composedJson = null;

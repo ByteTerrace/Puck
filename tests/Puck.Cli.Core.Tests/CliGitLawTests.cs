@@ -14,6 +14,8 @@ public sealed class CliGitLawTests {
     // ordinary test runner can start with stdin already closed, which would let the inherited-input defect pass.
     [Fact]
     public async Task GitReadsAnEmptyClosedInputWhenTheCallSuppliesNone() {
+        // Keep the checkout's git init and config calls outside the child's input and timeout checks.
+        using var checkout = new GitScratchCheckout();
         using var child = ChildProcess.StartRedirected(fileName: "dotnet", arguments: [
             typeof(CliGitLawTests).Assembly.Location,
             .. CliTestRun.Containing(name: $"{typeof(CliGitLawTests).FullName}.{nameof(OpenInputChildAsync)}"),
@@ -30,6 +32,7 @@ public sealed class CliGitLawTests {
         lifetime.CancelAfter(delay: TimeSpan.FromSeconds(seconds: 30));
         try {
             await input.WriteLineAsync(buffer: OpenInput.AsMemory(), cancellationToken: lifetime.Token);
+            await input.WriteLineAsync(buffer: checkout.Root.AsMemory(), cancellationToken: lifetime.Token);
             await input.FlushAsync(cancellationToken: lifetime.Token);
             await child.WaitForExitAsync(cancellationToken: lifetime.Token);
             completed = true;
@@ -53,17 +56,18 @@ public sealed class CliGitLawTests {
         lifetime.CancelAfter(delay: TimeSpan.FromSeconds(seconds: 10));
         Assert.True(condition: Console.IsInputRedirected);
         Assert.Equal(expected: OpenInput, actual: await Console.In.ReadLineAsync(cancellationToken: lifetime.Token));
-        using var checkout = new GitScratchCheckout();
+        var repository = await Console.In.ReadLineAsync(cancellationToken: lifetime.Token);
+        Assert.NotNull(@object: repository);
 
-        var run = await CliGit.RunAsync(arguments: ["hash-object", "--stdin"], repository: checkout.Root,
+        var run = await CliGit.RunAsync(arguments: ["hash-object", "--stdin"], repository: repository,
             cancellationToken: lifetime.Token, timeout: TimeSpan.FromSeconds(seconds: 5));
 
         Assert.Equal(expected: 0, actual: run.ExitCode);
         Assert.Equal(expected: EmptyBlob, actual: run.Stdout.Trim());
         Assert.Equal(expected: EmptyBlob, actual: (await CliGit.CaptureAsync(arguments: ["hash-object", "--stdin"],
-            repository: checkout.Root, cancellationToken: lifetime.Token)).Trim());
+            repository: repository, cancellationToken: lifetime.Token)).Trim());
         Assert.Equal(expected: "8ab686eafeb1f44702738c8b0f24f2567c36da6d", actual: (await CliGit.RunAsync(
-            arguments: ["hash-object", "--stdin"], input: "Hello, World!\n", repository: checkout.Root, cancellationToken: lifetime.Token)).Stdout.Trim());
+            arguments: ["hash-object", "--stdin"], input: "Hello, World!\n", repository: repository, cancellationToken: lifetime.Token)).Stdout.Trim());
     }
     [Fact]
     public async Task AGitCallThatOutlivesItsBoundIsKilledAndRefusedWithItsCommand() {

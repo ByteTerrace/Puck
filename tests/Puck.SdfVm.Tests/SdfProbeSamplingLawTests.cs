@@ -23,12 +23,13 @@ public sealed class SdfProbeSamplingLawTests : SdfMeshIrradianceTestBase {
         uint[] after = [];
 
         _ = Converge(frame: frame, tier: SdfIndirectTier.Medium, volume: volume, write: words => before = words.ToArray());
-        Assert.True(condition: (volume.DiagnosticScene(frame: frame)!.TriangleCount > 0));
+        using var original = Assert.IsType<SdfMeshIrradianceScene>(@object: volume.DiagnosticScene(frame: frame));
+        Assert.True(condition: (original.TriangleCount > 0));
         // Dynamic and glass surfaces receive light but contribute no opaque static occluder.
         var empty = frame with { MeshDraws = [frame.MeshDraws[0] with { IsDynamic = true }, frame.MeshDraws[1] with { Glass = true }] };
 
         _ = Converge(frame: empty, tier: SdfIndirectTier.Medium, volume: volume, write: words => after = words.ToArray());
-        var scene = Assert.IsType<SdfMeshIrradianceScene>(@object: volume.DiagnosticScene(frame: empty));
+        using var scene = Assert.IsType<SdfMeshIrradianceScene>(@object: volume.DiagnosticScene(frame: empty));
 
         Assert.Equal(expected: 0, actual: scene.TriangleCount);
         Assert.True(condition: scene.Unblocked(origin: new Vector3(x: 0, y: 2, z: 0), direction: Vector3.UnitY, maximum: 20));
@@ -152,7 +153,7 @@ public sealed class SdfProbeSamplingLawTests : SdfMeshIrradianceTestBase {
     /// stands in, before the face of the solid it sees, and nowhere within the clearance of either.</summary>
     [Fact]
     public void ATracesOwnHitsAnswerClearanceAndWhichTrialsStandInTheOpen() {
-        using var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Box(low: Vector3.Zero, high: new Vector3(value: 2f)))])!;
+        using var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Box(low: Vector3.Zero, high: new Vector3(value: 2f)))], account: Account);
         var clearance = SdfMeshIrradianceProbe.Clearance;
         var hits = new uint[SdfMeshProbeDepth.HitWords];
         var trialHits = new uint[SdfMeshProbeDepth.HitWords];

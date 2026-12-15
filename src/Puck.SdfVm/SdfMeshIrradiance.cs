@@ -160,24 +160,27 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // their reads take while the account holds its sample gate.
     private readonly IDisposable m_cacheOwner;
     private readonly IDisposable m_blockOwner;
-    private readonly Puck.Hosting.Jobs.MemoryAccount.Owner m_volumeOwner = Puck.Hosting.Jobs.MemoryAccount.Shared.CreateOwner(
-        name: "sdf.mesh-gi.volume", memoryClass: MemoryClass.Elastic);
+    private readonly MemoryAccount.Owner m_volumeOwner;
     // The allocator the volume's slot words, the batches' hit and light blocks and the hit words a batch passes through
     // take their storage from, so none of them lives on the large object heap; null (offline callers) takes the
     // process's (ProcessAllocator).
     private readonly IAllocator? m_allocator;
 
-    /// <summary>Registers the probe cache's sampled storage in the process account.</summary>
+    /// <summary>Registers the volume and its probe cache in their host account.</summary>
     /// <param name="allocator">The native allocator the volume's large storage comes from (the residency's mesh library's),
     /// or null for the process's.</param>
     /// <param name="eraBits">The bits of a lighting epoch below its era (<see cref="DefaultEraBits"/> when null); a law that drives the
     /// epoch past an era's end without millions of lighting jumps passes a smaller one.</param>
-    public SdfMeshIrradiance(IAllocator? allocator = null, int? eraBits = null) {
+    /// <param name="account">The host account for the volume, its probes and their trace scenes. Defaults to the process account.</param>
+    public SdfMeshIrradiance(IAllocator? allocator = null, int? eraBits = null, MemoryAccount? account = null) {
         m_eraBits = (eraBits ?? DefaultEraBits);
         m_allocator = allocator;
         m_levels = CreateLevels(allocator: (allocator ?? ProcessAllocator.Current), blocks: m_blocks, counters: Counters);
-        m_cacheOwner = Puck.Hosting.Jobs.MemoryAccount.Shared.CreateSampledOwner(backing: MemoryBacking.NativeAllocator, memoryClass: MemoryClass.Cached, name: "sdf.mesh-gi.probe-cache", read: CacheTableBytes);
-        m_blockOwner = Puck.Hosting.Jobs.MemoryAccount.Shared.CreateSampledOwner(backing: MemoryBacking.NativeAllocator, memoryClass: MemoryClass.Cached, name: "sdf.mesh-gi.probe-blocks", read: () => Interlocked.Read(location: ref m_blockBytes));
+        account ??= MemoryAccount.Shared;
+        m_volumeOwner = account.CreateOwner(name: "sdf.mesh-gi.volume", memoryClass: MemoryClass.Elastic);
+        m_batchOwner = account.CreateOwner(name: "sdf.mesh-gi.batch-results");
+        m_cacheOwner = account.CreateSampledOwner(backing: MemoryBacking.NativeAllocator, memoryClass: MemoryClass.Cached, name: "sdf.mesh-gi.probe-cache", read: CacheTableBytes);
+        m_blockOwner = account.CreateSampledOwner(backing: MemoryBacking.NativeAllocator, memoryClass: MemoryClass.Cached, name: "sdf.mesh-gi.probe-blocks", read: () => Interlocked.Read(location: ref m_blockBytes));
     }
 
     // Drops the geometry the scene retained for a later build. The GPU client still holds the untrimmed scene it uploaded,
@@ -214,7 +217,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         lock (m_gate) {
             if (m_disposed) { return; }
             m_disposed = true;
-            if (m_trimListening) { Puck.Hosting.Jobs.MemoryAccount.Shared.TrimRequested -= TrimRetained; m_trimListening = false; }
+            if (m_trimListening) { m_volumeOwner.Account.TrimRequested -= TrimRetained; m_trimListening = false; }
             m_owed = m_traceOwed = m_refillOwed = m_captureWaiting = false;
             // A scene waiting for a trace unit to end is dropped.
             if (m_pendingInstall is { } install) {
@@ -260,6 +263,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_preparedVolume?.Reclaim();
             m_preparedVolume = null;
             m_volumeOwner.Dispose();
+            foreach (var batch in m_freeBatches) { batch.Results.Dispose(); }
+            m_batchOwner.Dispose();
             m_gpuAnswer?.Dispose();
             m_gpuAnswer = null;
         }
@@ -604,6 +609,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private const int RelightsAhead = (SdfMeshProbeGpuWork.Stages - 1);
     private readonly Queue<BatchState> m_ahead = new(capacity: SdfMeshProbeGpuWork.Stages);
     private readonly Stack<BatchState> m_freeBatches = new(capacity: SdfMeshProbeGpuWork.Stages);
+    private readonly MemoryAccount.Owner m_batchOwner;
     private int m_batchesMade;
     // The publish steps the run submitted whose completion it has not waited out, oldest first. The run's alone.
     private readonly Queue<(SdfMeshProbeGpuWork Service, SdfMeshProbeGpuWork.Call Call)> m_publishing = new();
@@ -2617,7 +2623,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Under the gate.
     private SceneBuildJob? StartSceneBuild(SdfFrame frame, MultisetDigest key, int draws, bool inline) {
         if (m_disposed) { return null; }
-        if (!m_trimListening) { Puck.Hosting.Jobs.MemoryAccount.Shared.TrimRequested += TrimRetained; m_trimListening = true; }
+        if (!m_trimListening) { m_volumeOwner.Account.TrimRequested += TrimRetained; m_trimListening = true; }
 
         // What the scene holds for the frame's static draws, its whole input, into the spare array (indexed: an interface
         // list's enumerator is an allocation). Its tail past them is cleared, so the pooled array keeps no earlier draw's
@@ -2675,7 +2681,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private SdfMeshIrradianceScene? TryBuildScene(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous, JobClass jobClass, SdfAppearance? appearance = null, WorkCounterSet? counters = null) {
         Func<int, bool>? emits = ((appearance is null) ? null : material => SdfMeshIrradianceScene.Emits(appearance: appearance, material: material));
 
-        try { return SdfMeshIrradianceScene.Build(draws, previous, counters, traceError: TraceError, allocator: m_allocator, emits: emits, jobs: Pool, jobClass: jobClass); }
+        try { return SdfMeshIrradianceScene.Build(draws, previous, counters, traceError: TraceError, allocator: m_allocator, emits: emits, jobs: Pool, jobClass: jobClass, account: m_volumeOwner.Account); }
         catch (Exception exception) when (HostMemoryRefusedException.Of(exception: exception) is not null) { return null; }
     }
     // A built scene waiting to replace the installed one: its input, its key, the meshes it left out for not standing
@@ -3477,8 +3483,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // One batch's storage, from its listing to its end (Batch, EndBatch): the batch, its reader hold and the blocks it
     // rented, its results, and on the device the rows its relight reads and the call that answers it, which stay unchanged
     // until the call is waited out. Kept across batches (m_freeBatches); `Index` names the answer rows it reads its relight
-    // into (SdfMeshProbeGpuWork.Answers.BatchRows) and the device stage its relight fills (SdfMeshProbeGpuWork.Stages).
-    private sealed class BatchState(int index) {
+    // into (SdfMeshProbeGpuWork.Answers.BeginStage) and the device stage its relight fills (SdfMeshProbeGpuWork.Stages).
+    private sealed class BatchState(int index, IAllocator? allocator, IAllocationObserver observer) {
         public readonly int Index = index;
         public List<Candidate>? Candidates;
         public int First;
@@ -3498,10 +3504,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public ReaderEpochs<Reclaimable>.Hold Hold;
         public ProbeBlock? Hits;
         public LightBlock? Lights;
-        public ProbeData[] Results = [];
-        public Vector4[] Origins = [];
-        public uint[] Input = [];
-        public long[] Rays = [];
+        public readonly OwnedBuffer<ProbeData> Results = new(allocator, observer);
         public Vector4[]? LightingRows;
         public SdfMeshProbeGpuWork? Service;
         public SdfMeshProbeGpuWork.Call? Call;
@@ -3557,7 +3560,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // (Dirty). A volume traced on the host has no device to trail and shows a generation once its records are in its
     // words (StoreLanded).
     private void Accept(BatchState batch) {
-        var (count, results) = (batch.Count, batch.Results);
+        var count = batch.Count;
         var step = ((batch.Service is not null) ? StepOf(batch: batch) : null);
         var accepted = 0;
         var refusedDeadline = long.MaxValue;
@@ -3567,7 +3570,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             lock (m_gate) { AcceptRows(accepted: ref accepted, batch: batch, refusedDeadline: ref refusedDeadline, step: step); }
         } finally {
             NoteRefused(deadline: refusedDeadline, rows: (count - accepted));
-            Array.Clear(array: results, index: 0, length: count);
             if ((step is not null) && (accepted > 0)) { PublishAccepted(batch: batch, step: step); }
         }
         StoreLanded();

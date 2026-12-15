@@ -505,7 +505,18 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // The footprints a screen-rendering instance, or a view whose screens show something, shows its reads through: a
     // source renders at its producer's negotiated extent, so any fraction demands it without sizing it, and a view a
     // screen shows at the fraction of the display its declared extent covers.
-    private static List<RenderGraphFootprint> ScreenFootprints(RenderGraphInstanceSet set, WorldViewInstances rendered) {
+    private readonly List<(int Edge, int View)> m_skyFootprints = [];
+    private readonly HashSet<int> m_hiddenSkyEdges = [];
+
+    private void UpdateSkySight(WorldViewInstances rendered) {
+        m_hiddenSkyEdges.Clear();
+        foreach (var (edge, view) in m_skyFootprints) {
+            if (!rendered.Views[view].Demand.HasFlag(WorldViewDemand.SkySeen)) { m_hiddenSkyEdges.Add(edge); }
+        }
+    }
+
+    private List<RenderGraphFootprint> ScreenFootprints(RenderGraphInstanceSet set, WorldViewInstances rendered) {
+        m_skyFootprints.Clear();
         var footprints = new List<RenderGraphFootprint>();
 
         foreach (var instance in set.Instances) {
@@ -532,15 +543,17 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                     ));
                 }
 
-                foreach (var view in rendered.Views) {
+                for (var viewIndex = 0; viewIndex < rendered.Views.Count; viewIndex++) {
+                    var view = rendered.Views[viewIndex];
                     if (
-                        (view.Demand.HasFlag(flag: WorldViewDemand.Screen) || view.Demand.HasFlag(flag: WorldViewDemand.SkySeen)) &&
+                        (view.Demand.HasFlag(flag: WorldViewDemand.Screen) || view.Demand.HasFlag(flag: WorldViewDemand.Sky)) &&
                         string.Equals(
                             a: view.Name,
                             b: read.Producer,
                             comparisonType: StringComparison.Ordinal
                         )
                     ) {
+                        if (!view.Demand.HasFlag(WorldViewDemand.Screen)) { m_skyFootprints.Add((footprints.Count, viewIndex)); }
                         footprints.Add(item: new RenderGraphFootprint(
                             Consumer: instance.Name,
                             Height: view.Height,
@@ -587,6 +600,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         // The first Reconcile composes the set again and derives the screens' footprints and the views' roots from it; until
         // then the display's own reads over the scene hold.
         m_screenFootprints = DisplayFootprints(scene: scene);
+        m_skyFootprints.Clear();
+        m_hiddenSkyEdges.Clear();
         m_viewRoots.Clear();
         m_filmedViews.Clear();
         m_roots.Clear();
@@ -1232,10 +1247,11 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             var rendered = Screens?.Views;
 
             if (ReferenceEquals(m_lastRendered, rendered)) { return; }
-            if (m_lastRendered is { } previous && rendered is not null && m_comparisonLiveRoot is { } scene &&
+            if (m_lastRendered is { } previous && rendered is not null &&
                 rendered.OnlySkySightChanged(previous)) {
-                // A hidden layer is still read at its last image. Only its demand edge changes.
-                RebuildScreenFootprints(runtime.Instances, rendered, scene);
+                // Keep the graph, the indexed footprint edges and their traversal scratch. A hidden
+                // layer still supplies its last image but neither demands a render nor wakes a world.
+                UpdateSkySight(rendered);
                 m_lastRendered = rendered;
                 return;
             }
@@ -1557,6 +1573,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             rendered: rendered,
             set: set
         );
+        UpdateSkySight(rendered);
         m_screenFootprints.AddRange(collection: DisplayFootprints(scene: scene));
         if (m_synthesized is { Overlays: true }) {
             var beneath = ((Comparison is { Active: true }) ? WorldComparisonGraph.Root : scene);
@@ -1740,6 +1757,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         while (m_sightFrontier.Count > 0) {
             LevelEdges(frontier: m_sightFrontier, level: m_levelEdges, topology: topology);
             foreach (var edge in m_levelEdges) {
+                if (m_hiddenSkyEdges.Contains(edge)) { continue; }
                 var producer = topology.Producer[edge];
 
                 // A screen footprint passes the walk on only through a session window; a filming camera's view through any.
@@ -1816,6 +1834,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
         m_screenEdges.Clear();
         for (var edge = 0; (edge < topology.ScreenCount); edge++) {
+            if (m_hiddenSkyEdges.Contains(edge)) { continue; }
             var footprint = m_screenFootprints[edge];
             var producer = topology.Producer[edge];
 

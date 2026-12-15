@@ -329,7 +329,7 @@ public static partial class WorldDefinitionFileSource {
         // Layers are held only for a composition that carries no provenance and yields no pre-own-body stack, over a
         // source whose images are held: the image this composition replaces holds the layers it composed from.
         var byLayer = (retainImage && serveHeldImage && (origins is null) && source.ResolvesFiles);
-        var previous = ((byLayer && ComposedDocuments.TryGetValue(key: CacheKey(fingerprint: catalogFingerprint, path: resolvedPath, source: source), value: out var stale)) ? stale : null);
+        var previous = (byLayer && ImagesOf(source)?.TryGetValue(key: CacheKey(fingerprint: catalogFingerprint, path: resolvedPath, source: source), value: out var stale) == true) ? stale : null;
         var recordsInputs = (source.ResolvesFiles && source.RecordInputs(content: bytes, resolvedName: resolvedPath));
         var store = (byLayer && recordsInputs) ? source.Compositions : null;
         var held = previous?.Layers;

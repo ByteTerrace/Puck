@@ -39,7 +39,8 @@ public sealed class SdfIrradianceExposureLawTests : SdfMeshIrradianceTestBase {
             return !volume.Settling;
         }, building: () => volume.HostWorking, reason: volume.Describe);
 
-        Assert.NotNull(@object: volume.DiagnosticScene(frame: frame));
+        using var scene = volume.DiagnosticScene(frame: frame);
+        Assert.NotNull(@object: scene);
         Assert.True(condition: volume.SampleLuminance(forward: Vector3.UnitX, luminance: out var luminance, position: frame.Views[0].Camera.Position, skyVisibility: out _, source: out var source));
         Assert.Equal(expected: SdfCameraSampleSource.Probes, actual: source);
         Assert.True(condition: (luminance > 0f));
@@ -47,13 +48,15 @@ public sealed class SdfIrradianceExposureLawTests : SdfMeshIrradianceTestBase {
         var bare = Volume();
 
         _ = bare.Stage(bakePending: true, frame: (frame with { MeshDraws = [] }), tier: SdfIndirectTier.Medium, write: static _ => { });
-        Assert.Null(@object: bare.DiagnosticScene(frame: (frame with { MeshDraws = [] })));
+        using var bareScene = bare.DiagnosticScene(frame: (frame with { MeshDraws = [] }));
+        Assert.Null(@object: bareScene);
         Assert.False(condition: bare.SampleLuminance(forward: Vector3.UnitX, luminance: out _, position: frame.Views[0].Camera.Position, skyVisibility: out _, source: out _));
 
         var locked = Volume();
 
         _ = locked.Stage(bakePending: true, frame: (frame with { ConvergesLighting = true }), tier: SdfIndirectTier.Medium, write: static _ => { });
-        Assert.Null(@object: locked.DiagnosticScene(frame: frame));
+        using var lockedScene = locked.DiagnosticScene(frame: frame);
+        Assert.Null(@object: lockedScene);
     }
     /// <summary>THE LAW: the image meter holds within its band and adapts after a cut. A view's first image reading sets
     /// its exposure at once; a reading within the band leaves it; a reading past the band moves it toward the new target;

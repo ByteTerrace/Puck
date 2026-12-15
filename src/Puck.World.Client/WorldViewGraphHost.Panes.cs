@@ -11,6 +11,12 @@ namespace Puck.World.Client;
 /// each last rendered from, which the hit continues through (a camera view's, and a session's in its destination's
 /// space), and the surface a ray meets in the world a view renders.</summary>
 public interface IWorldViewScenes {
+    /// <summary>Returns the existing shared environment a registered view reads even while no camera
+    /// is being filmed for it. This declares a dependency only and does not resolve the view.</summary>
+    /// <param name="view">The view's instance name.</param>
+    /// <returns>The shared residency, or null for an unavailable or independently bound view.</returns>
+    SdfVm.SdfWorldResidency? SharedEnvironment(string view) => null;
+
     /// <summary>Returns whether a view's current content may be rendered, and the epoch of the pictures it may still show
     /// (<see cref="WorldViewerAccess"/>). An unavailable view renders nothing and publishes nothing; a view whose epoch
     /// moved has every picture it published before withdrawn.</summary>

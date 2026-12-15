@@ -66,14 +66,12 @@ public sealed partial class SdfMeshIrradiance {
     // and kept across its batches; a relight's rows are its batch's own (BatchState), since a relight may wait on the device
     // while later batches build theirs. Only the run touches it, one thread at a time (m_traceHolder), and a run starts
     // only once the last one ended, so it takes no gate.
-    private Vector4[] m_gpuOrigins = [];
-    private uint[] m_gpuInput = [];
     private SdfMeshProbeGpuWork.Answers? m_gpuAnswer;
     // The native buffers a batch's selections, traces and relights answer into, and the ring the probe service's parts
     // answer into: sized at a listing's first call, freed as the run leaves the listing (TryFinishAhead) and disposed only
     // once the run has stopped (ReleaseScene), so no client's retirement frees a buffer the run reads; a run the volume's
     // disposal stops with parts in flight hands them to the probe service (AbandonTrace).
-    private SdfMeshProbeGpuWork.Answers GpuAnswer => (m_gpuAnswer ??= new SdfMeshProbeGpuWork.Answers(allocator: m_allocator));
+    private SdfMeshProbeGpuWork.Answers GpuAnswer => (m_gpuAnswer ??= new SdfMeshProbeGpuWork.Answers(allocator: m_allocator, account: m_volumeOwner.Account));
     private uint[] m_gpuFresh = [];
     // The candidate each row of a selection answers for (BeginSelectBatch), and the rows the selection in flight asked.
     private int[] m_gpuSelectRows = [];
@@ -166,8 +164,8 @@ public sealed partial class SdfMeshIrradiance {
         var (candidates, first, count) = (batch.Candidates!, batch.First, batch.Count);
         ref readonly var snapshot = ref batch.Snapshot;
         ref readonly var hold = ref batch.Hold;
-        var origins = ArrayCapacity.EnsureScratch(ref m_gpuOrigins, count);
-        var input = ArrayCapacity.EnsureScratch(ref m_gpuInput, count * SdfMeshProbeRelight.SelectionInputWords);
+        var stage = GpuAnswer.BeginStage(batch.Index, count, relight: false);
+        var (origins, input) = (stage.Origins, stage.Input);
         var indices = ArrayCapacity.EnsureScratch(ref m_gpuSelectRows, count);
         var selections = 0;
 
@@ -205,8 +203,8 @@ public sealed partial class SdfMeshIrradiance {
             m_packedLayout = snapshot.Layout;
             m_packedGeometry = snapshot.Geometry;
         }
-        return GpuTrace!.BeginSelect(snapshot.Scene, origins.AsMemory(0, selections),
-            input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity,
+        return GpuTrace!.BeginSelect(snapshot.Scene, origins.Memory[..selections],
+            input.Memory[..(selections * SdfMeshProbeRelight.SelectionInputWords)], m_gpuSelectionRows, GpuHitCapacity,
             publication: snapshot.Publication, answer: GpuAnswer);
     }
     // Takes a selection BeginSelectBatch began, once it has finished: each check entry it asked about becomes a trace or a
@@ -314,18 +312,9 @@ public sealed partial class SdfMeshIrradiance {
         ref readonly var snapshot = ref batch.Snapshot;
         ref readonly var hold = ref batch.Hold;
         var lightingRows = LightingRows(lighting, in snapshot, feedback, rows: ref batch.LightingRows);
-        var inputWords = (count * SdfMeshProbeRelight.InputWords);
-        var origins = ArrayCapacity.EnsureScratch(ref batch.Origins, count);
-        // Each in-flight batch owns its input until the device consumes it.
-        // Retain only the high-water row count of this stage.
-        if (batch.Input.Length < inputWords) { batch.Input = GC.AllocateUninitializedArray<uint>(inputWords); }
-        var input = batch.Input;
-        var relightRays = ArrayCapacity.EnsureScratch(ref batch.Rays, count);
+        var stage = GpuAnswer.BeginStage(batch.Index, count, relight: true);
+        var (origins, input, relightRays) = (stage.Origins, stage.Input, stage.Rays);
         var revision = unchecked(++m_relightRevision);
-        // A probe without hits leaves its row and origin untouched, and Compose and the row writes below skip words, so
-        // the batch starts from zeros as a new array would.
-        Array.Clear(array: origins, index: 0, length: count);
-        Array.Clear(array: input, index: 0, length: inputWords);
         for (var i = 0; i < count; i++) {
             relightRays[i] = 0;
             var candidate = candidates[first + i];
@@ -388,9 +377,9 @@ public sealed partial class SdfMeshIrradiance {
 
         var service = (batch.Service = GpuTrace!);
 
-        batch.Call = service.Relight(snapshot.Scene, origins.AsMemory(0, count), input.AsMemory(0, inputWords), lightingRows,
-            batch.VolumeWords, batch.HitCapacity, rays: relightRays.AsMemory(0, count), publication: snapshot.Publication, stage: batch.Index,
-            rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer);
+        batch.Call = service.Relight(snapshot.Scene, origins.Memory, input.Memory, lightingRows,
+            batch.VolumeWords, batch.HitCapacity, rays: relightRays.Memory, publication: snapshot.Publication, stage: batch.Index,
+            rows: stage.Rows, answer: GpuAnswer);
         return true;
     }
     // Takes a batch's relight (BeginRelightGpu) once the run has waited it out (TryCall): each probe's answer; throws where
