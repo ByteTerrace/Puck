@@ -375,7 +375,7 @@ public sealed partial class RenderGraphRuntime {
     }
     // Collects each active upload's and source producer's cadence and extent by ordinal. Host declarations in
     // frame.Sources take precedence inside RenderGraphScheduler.SourceStates without string comparisons here.
-    private ReadOnlySpan<RenderGraphOrdinalSource> CollectSourceStates() {
+    private ReadOnlySpan<RenderGraphOrdinalSource> CollectSourceStates(in RenderGraphFrame frame, int captured) {
         if (
             (m_activeUploadSourceIndices.Length == 0) &&
             (m_sourceProducerIndices.Length == 0)
@@ -390,6 +390,11 @@ public sealed partial class RenderGraphRuntime {
             var source = m_sources[index]!;
             // A producer that knows whether it has a new image says so for this frame, before the frame schedules.
             var state = (source.State!.Value with { HasNewImage = source.Upload.HasNewImage });
+            // A name-sampled reader can use the recorded publication when the
+            // source would hold. Use the very same decision and image flag as
+            // the scheduler. A host override is resolved by the scheduler alone.
+            source.Stands = index != captured && frame.Sources is not { Count: > 0 } &&
+                m_stale[index] is null && !RenderGraphScheduler.SourceDue(state, frame, m_history, index, out _);
 
             m_ordinalSources.Add(item: new RenderGraphOrdinalSource(
                 Index: index,
@@ -433,6 +438,8 @@ public sealed partial class RenderGraphRuntime {
         private readonly ImageSourceDescriptor? m_built = upload.Descriptor;
         private readonly RenderGraphSourceRegion m_region = new(header: header);
 
+        // Whether this frame's readers can rely on the last upload.
+        public bool Stands { get; set; }
         // Whether the upload declares another descriptor now than the graph was made for, so the source is rebuilt.
         public bool Drifted => !Equals(
             objA: Upload.Descriptor,

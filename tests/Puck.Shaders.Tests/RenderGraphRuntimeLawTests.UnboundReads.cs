@@ -203,6 +203,8 @@ public sealed partial class RenderGraphRuntimeLawTests {
     /// <summary>A camera package whose recorder samples its instance's unbound reads when it says so: it records the
     /// image view of the first read each frame and, when told to, takes its lease into the frame's lease list.</summary>
     private sealed class ReadingPackage(bool samples) : IRenderGraphPackageFactory {
+        public bool WatchUpload { get; init; }
+        private Puck.Abstractions.Collections.ReferenceRevision m_sampled;
         public List<nint?> Seen { get; } = [];
         public bool SamplesReads { get; } = samples;
 
@@ -210,7 +212,8 @@ public sealed partial class RenderGraphRuntimeLawTests {
         public bool Unchanged { get; set; }
         public string? Waiting { get; set; }
         public string? WaitingOf(string instance) => Waiting;
-        public bool IsUnchanged(string instance, long unreadFrames, in FrameContext context, in RenderGraphReadStands reads) => Unchanged;
+        public bool IsUnchanged(string instance, long unreadFrames, in FrameContext context, in RenderGraphReadStands reads) =>
+            WatchUpload ? reads.TryStanding(ReadSource, out var publication) && publication == m_sampled : Unchanged;
 
         public ValueTask<IDisposable?> BuildAsync(RenderGraphPackageRecorderContext context, CancellationToken cancellationToken) => ValueTask.FromResult<IDisposable?>(result: null);
         public IRenderGraphPackageRecorder Create(RenderGraphPackageRecorderContext context, IDisposable? built, RenderGraphPackageGroups groups) => new Recorder(owner: this);
@@ -231,6 +234,7 @@ public sealed partial class RenderGraphRuntimeLawTests {
                     resolved.Image.IsSameDeviceImage
                 ) {
                     owner.Seen.Add(item: resolved.Image.ImageViewHandle);
+                    owner.m_sampled = resolved.Publication;
 
                     if (owner.Takes && reads.TryTake(index: index, latch: recording.Latch, lease: out var lease, read: out _)) {
                         recording.Leases.Hold(lease: in lease);

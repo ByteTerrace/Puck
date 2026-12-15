@@ -573,7 +573,14 @@ public static class RenderGraphScheduler {
     // Whether a source is due this frame, and its frame divisor: a static source until it has rendered once, a tick
     // source whenever the frame's tick differs from the one it last rendered at, and a rate source as a refresh at its
     // rate is. A source whose producer declares no extent is never due.
-    private static bool SourceDue(RenderGraphSourceState state, RenderGraphFrame frame, RenderGraphHistory history, int index, out int divisor) {
+    /// <summary>Whether the source owes an image before its readers may stand on the last publication.</summary>
+    /// <param name="state">The source state sampled for this frame.</param>
+    /// <param name="frame">The frame being scheduled.</param>
+    /// <param name="history">The graph's publication history.</param>
+    /// <param name="index">The source ordinal.</param>
+    /// <param name="divisor">The frame divisor of a rate-based source.</param>
+    /// <returns>Whether the source is due.</returns>
+    public static bool SourceDue(RenderGraphSourceState state, RenderGraphFrame frame, RenderGraphHistory history, int index, out int divisor) {
         var rendered = history.LatestFrame(index: index);
 
         divisor = 1;

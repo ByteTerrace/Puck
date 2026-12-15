@@ -223,7 +223,8 @@ public sealed partial class RenderGraphRuntime {
 
         var index = m_set.IndexOf(name: producer);
 
-        if ((index < 0) || (m_producers[index] is not null) || !m_unchangedIndices.Contains(index: index)) { return false; }
+        if (index < 0 || m_producers[index] is not null ||
+            (!m_unchangedIndices.Contains(index) && m_sources[index] is not { Stands: true })) { return false; }
 
         var read = false;
 
