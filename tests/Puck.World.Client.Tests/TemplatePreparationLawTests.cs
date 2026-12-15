@@ -28,6 +28,28 @@ public sealed class TemplatePreparationLawTests {
     }
 
     [Fact]
+    public void OnlyOverlappingSiblingBoxesOfferClosingFaces() {
+        var (world, _) = World(Ground("tile-closures"));
+        var builder = new SdfProgramBuilder();
+        WorldPlacementStamper.EmitStatic(builder, world, world.Creations, world.Placements);
+        var program = builder.Build();
+        var tiles = program.Instances.Where(static instance => instance.HasClosingBox).ToArray();
+        Assert.True(tiles.Length > 1);
+        Assert.Contains(tiles, static tile => !tile.SiblingFaces.IsEmpty);
+        foreach (var tile in tiles) {
+            var (low, high) = tile.Box!.Value;
+            foreach (var (first, last) in tile.SiblingFaces.Span) {
+                var axis = first.X == last.X ? 0 : first.Y == last.Y ? 1 : 2;
+                Assert.True(first[axis] == low[axis] || first[axis] == high[axis]);
+                Assert.Equal(first[axis], last[axis]);
+                Assert.Contains(tiles, other => other.Box is { } box &&
+                    box.Low[axis] < first[axis] && box.High[axis] > last[axis] &&
+                    Vector3.Min(box.High, last) == last && Vector3.Max(box.Low, first) == first);
+            }
+        }
+    }
+
+    [Fact]
     public void ARelievedTemplateIsPreparedByAJobBeforeItsEmissionAndOnceAProcess() {
         var (world, row) = World(ground: Ground(name: "prepared-ground"));
         var assets = new WorldRigidAssets();

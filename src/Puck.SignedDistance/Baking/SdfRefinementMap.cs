@@ -69,6 +69,10 @@ public sealed class SdfRefinementMap {
     public int GapRequests { get; internal init; }
     /// <summary>Gets the count of gap regions admitted at their requested sample spacing.</summary>
     public int GapPlans { get; internal init; }
+    /// <summary>Gets the cells certified solid behind a closing plane and grouped into coarsest-tier patches.</summary>
+    public int ClosingCells { get; internal init; }
+    /// <summary>Gets the vertices the contour produced, before welding and planar simplification.</summary>
+    public int ContourVertices { get; internal set; }
     /// <summary>Gets the discarded contours that enclosed air, in bake-frame coordinates, three vertices per triangle.</summary>
     public ReadOnlyMemory<Vector3> ClosedAir { get; internal set; }
 

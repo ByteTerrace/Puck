@@ -67,9 +67,9 @@ Large static terrain with procedural relief does not bake as one giant group or 
 
 Each terrain source tile (`WorldPlacementStamper.SourceTilesOf`) is an ordinary bake group with its own tier, demand box, floor, and content identity—never assuming a height field, so overhangs and caves follow the same rule:
 
-- **Overlap margin:** A tile's box is its tiling cell grown on every shared face by one cell of its coarsest tier (`SdfMeshTier.Coarsest`).
-- **Closed solid faces:** Every tier of a tile is a closed surface whose closing face lies inside its neighbor's solid and inherits the terrain's rim normal and material, so neighbors at any two tiers overlap without cracks or holes.
-- **Neighbor-independent identity:** A tile hashes its field, box, and tier alone—never a neighbor's tier—so retiering touches only the retiered tile.
+- **Overlap margin**. Each tile's surface hull grows by one thirty-second of the grid edge, clipped to the creation. Only the parts of a cut inside an adjacent tile's box are eligible for coarser closing faces.
+- **Buried faces**. The bake checks the tile's own field before intersection with its box. The interval must stay solid across the complete slab, padded for gradient taps and rounding. A certified patch with consistent crossing signs shares one contour block up to the tile's coarsest tier spacing. The same contour keeps the exterior, uncertain cells and a band around the rim at their ordinary resolution. The CPU audit reports the certified cell count.
+- **Independent tiers**. The overlapping face rectangles are part of the tile's geometry key. Changing a neighbor's current tier or visibility leaves the key unchanged.
 
 ### Planar merging, LOD chains, and content-addressed caching
 

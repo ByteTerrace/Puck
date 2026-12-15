@@ -36,7 +36,9 @@ public static partial class WorldPlacementStamper {
     /// <param name="Hidden">The shapes the tile emits nothing of, indexed like <see cref="CreationDocument.Shapes"/>.</param>
     /// <param name="Parts">The tile's parts (<see cref="SdfInstanceRange.Parts"/>), each held to the tile's box.</param>
     /// <param name="Material">The palette slot of the first shape that adds solid to the tile.</param>
-    internal readonly record struct SourceTile(Vector3 Low, Vector3 High, bool[] Hidden, List<SdfInstancePart> Parts, int Material);
+    internal readonly record struct SourceTile(Vector3 Low, Vector3 High, bool[] Hidden, List<SdfInstancePart> Parts, int Material) {
+        public ReadOnlyMemory<(Vector3 Low, Vector3 High)> SiblingFaces { get; init; }
+    }
 
     /// <summary>Returns the source tiles a static relieved creation bakes as, or <see langword="null"/> when it bakes as
     /// one instance: no relief, or a relieved surface no larger than one tile.</summary>
@@ -172,14 +174,39 @@ public static partial class WorldPlacementStamper {
         var overlap = (edge / TileOverlapShare);
         var surface = SurfaceOf(cancellation: cancellation, document: document, hidden: hidden, jobs: jobs, transform: transform, region: (region.Low, region.High), edge: edge, overlap: overlap);
         var tiles = new List<SourceTile>();
+        var cells = new Dictionary<(int X, int Y, int Z), int>();
 
-        foreach (var (low, high) in surface.Boxes) {
+        foreach (var (cell, low, high) in surface.Boxes) {
             if (SourceTileOf(document: document, hidden: hidden, low: low, high: high, parts: parts, shown: shown) is { } tile) {
+                cells.Add(cell, tiles.Count);
                 tiles.Add(item: tile);
             }
         }
 
-        return ((tiles.Count > 1) ? new SourceTiling(Tiles: tiles, Core: surface.Core) : null);
+        if (tiles.Count < 2) { return null; }
+        // Only mark the overlap inside the clipped neighbour. This describes the layout once,
+        // independent of the neighbours' visibility, bake order, selected tiers and contents.
+        var faces = new (Vector3 Low, Vector3 High)[6];
+        foreach (var ((x, y, z), index) in cells) {
+            var tile = tiles[index];
+            var count = 0;
+            for (var axis = 0; axis < 3; axis++) {
+                for (var side = -1; side <= 1; side += 2) {
+                    var adjacent = axis switch { 0 => (x + side, y, z), 1 => (x, y + side, z), _ => (x, y, z + side) };
+                    if (!cells.TryGetValue(adjacent, out var sibling)) { continue; }
+                    var other = tiles[sibling];
+                    var plane = (side < 0 ? tile.Low : tile.High)[axis];
+                    if (!(other.Low[axis] < plane && plane < other.High[axis])) { continue; }
+                    var low = Vector3.Max(tile.Low, other.Low);
+                    var high = Vector3.Min(tile.High, other.High);
+                    if (!(low.X < high.X && low.Y < high.Y && low.Z < high.Z)) { continue; }
+                    low[axis] = high[axis] = plane;
+                    faces[count++] = (low, high);
+                }
+            }
+            if (count > 0) { tiles[index] = tile with { SiblingFaces = faces[..count] }; }
+        }
+        return new SourceTiling(Tiles: tiles, Core: surface.Core);
     }
 
     /// <summary>The source tiles a static relieved creation bakes as, and the solid core its copy holds about its origin,
@@ -203,7 +230,7 @@ public static partial class WorldPlacementStamper {
     // the solid are no larger than the surface's own span in the cell. The core is the ball about the copy's origin that
     // reaches no cell that may hold surface or is air (nor past the region): every point of it lies in a cell proved solid.
     // A cancelled derivation stops at its next cell, its forks' items skipping what is left, and throws once they join.
-    private static (List<(Vector3 Low, Vector3 High)> Boxes, SdfSolidCore? Core) SurfaceOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform, (Vector3 Low, Vector3 High) region, float edge, float overlap, Puck.Hosting.Jobs.JobPool? jobs, CancellationToken cancellation) {
+    private static (List<((int X, int Y, int Z) Cell, Vector3 Low, Vector3 High)> Boxes, SdfSolidCore? Core) SurfaceOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform, (Vector3 Low, Vector3 High) region, float edge, float overlap, Puck.Hosting.Jobs.JobPool? jobs, CancellationToken cancellation) {
         var field = DrawnField(document: document, hidden: hidden, transform: transform);
         var origin = transform.Origin;
         var fine = (edge / (1 << FineShift));
@@ -247,7 +274,7 @@ public static partial class WorldPlacementStamper {
         cancellation.ThrowIfCancellationRequested();
         foreach (var local in nearest) { near.Join(other: local); }
 
-        var boxes = new List<(Vector3 Low, Vector3 High)>(capacity: tileCells.Count);
+        var boxes = new List<((int X, int Y, int Z) Cell, Vector3 Low, Vector3 High)>(capacity: tileCells.Count);
 
         for (var index = 0; (index < tileCells.Count); index++) {
             if (hulls[index] is not { } hull) { continue; }
@@ -259,7 +286,7 @@ public static partial class WorldPlacementStamper {
 
             low = Vector3.Max(value1: region.Low, value2: low);
             high = Vector3.Min(value1: region.High, value2: high);
-            if ((low.X <= high.X) && (low.Y <= high.Y) && (low.Z <= high.Z)) { boxes.Add(item: (low, high)); }
+            if ((low.X <= high.X) && (low.Y <= high.Y) && (low.Z <= high.Z)) { boxes.Add(item: (tileCells[index], low, high)); }
         }
 
         return (boxes, Core(cancellation: cancellation, edge: edge, field: field, jobs: jobs, near: near, origin: origin));

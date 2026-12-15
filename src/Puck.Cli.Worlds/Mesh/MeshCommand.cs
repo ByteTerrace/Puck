@@ -559,6 +559,9 @@ public static class MeshCommand {
             if (refinement.GapRequests > 0) {
                 output.Append(CultureInfo.InvariantCulture, $"  gap regions admitted at requested spacing: {refinement.GapPlans}/{refinement.GapRequests}\n");
             }
+            if (refinement.ClosingCells > 0) {
+                output.Append(CultureInfo.InvariantCulture, $"  buried closing cells: {refinement.ClosingCells}\n");
+            }
         }
         // A sample whose exact walk met an op without a dual took taps, which straddle a crease where the kernel's walk
         // reads one face, and those the evaluator could not place where the kernel does straddle more; the crease normals

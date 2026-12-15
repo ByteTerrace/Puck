@@ -91,6 +91,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     internal SdfMeshBakeSurface? Surface { get; private set; }
     internal Vector3? ChartSphereCenter { get; private set; }
     internal (Vector3 Low, Vector3 High)? ClosingBox { get; private set; }
+    internal ReadOnlyMemory<(Vector3 Low, Vector3 High)> SiblingFaces { get; private set; }
 
     /// <summary>Gets the finest feature, in world units, any of the group's instances declares
     /// (<see cref="SdfInstanceRange.Detail"/>); zero for none.</summary>
@@ -399,6 +400,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         replanned.Surface = group.Surface;
         replanned.ChartSphereCenter = group.ChartSphereCenter;
         replanned.ClosingBox = group.ClosingBox;
+        replanned.SiblingFaces = group.SiblingFaces;
 
         foreach (var index in group.m_instances) {
             replanned.m_instances.Add(item: index);
@@ -543,6 +545,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             group.Clamped |= (radius != instance.Radius);
             if (group.m_instances.Count == 0) { group.Part = instance.Part; }
             group.ClosingBox = ((group.m_instances.Count == 0) && instance.HasClosingBox) ? instance.Box : null;
+            group.SiblingFaces = group.ClosingBox.HasValue ? instance.SiblingFaces : default;
             group.m_instances.Add(item: index);
             group.Geometry.AppendInstance(instance: index, program: program, sampled: sampled, transforms: transforms);
             if (instance.IsDynamic) {

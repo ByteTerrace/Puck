@@ -536,6 +536,64 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
     // A slot's group refines toward the finest detail its instances declare, over their bounds, as a static instance's
     // does: two boxes riding one slot, each its own instance, bake into more triangles and refined cells when they
     // declare a detail finer than the slot's lattice (a pooled creation's embossed text), and the detail keys the mesh.
+    [Theory]
+    [InlineData(0.004f)]
+    [InlineData(0f)]
+    public void SharedClosingPlanesMergeOnlyBuriedCellsAndLeaveTheExteriorClosed(float detail) {
+        var half = new Vector3(0.12f, 0.18f, 0.18f);
+        var plane = new Vector3(half.X, -half.Y, -half.Z);
+
+        (SdfMeshGeometry Key, int Caps, int ContourVertices, int Triangles, int Exterior) Bake(bool shared) {
+            var builder = new SdfProgramBuilder();
+            var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+            var program = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 0.4f,
+                    box: (-half, half), detail: detail)
+                .PushField(compose: SdfBlendOp.Union)
+                .ResetPoint().Box(halfExtents: new Vector3(0.3f, 0.15f, 0.15f), material: material, round: 0f)
+                .EndBoxedInstance(material, shared ? [(plane, half)] : []).Build();
+            var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f,
+                static (selector, dynamic) => new SdfMeshBakeGroup(selector: selector, dynamic: dynamic)));
+            var caps = 0;
+            var contours = 0;
+            using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+                PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "closing",
+                RefinementObserver = (_, map) => (caps, contours) = (map.ClosingCells, map.ContourVertices),
+            });
+            var field = new SdfMeshCpuField(SdfMeshAudit.Field(program, group));
+            var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+            TestLiveness.Until(reason: run.Bake.Describe, step: () => {
+                _ = run.Dresser.Dress(frame);
+                if (run.Bake.TryTake(run.Bake.Program, out var batch)) {
+                    var bytes = new byte[batch.OutputBytes];
+                    var offset = 0;
+                    foreach (var lattice in batch.Lattices) {
+                        _ = field.Answer(lattice, bytes, offset);
+                        offset += lattice.OutputBytes;
+                    }
+                    run.Bake.Complete(batch, bytes);
+                }
+                return !run.Bake.Pending;
+            });
+            var mesh = Assert.Single(run.Dresser.Dress(frame).DressedDraws()).Mesh;
+            var (open, nonManifold, _) = SdfMeshAudit.EdgeCounts(mesh);
+            Assert.Equal(0, open);
+            Assert.Equal(0, nonManifold);
+            var positions = mesh.Positions.ToArray();
+            // The downstream planar simplifier also removes flat interiors on the untiled
+            // mesh. Compare the actual contours, then the final untouched exterior.
+            return (group.Sealed, caps, contours, mesh.TriangleCount,
+                positions.Count(p => Math.Abs(p.X + half.X) < 0.0001f));
+        }
+        var plain = Bake(false);
+        var tiled = Bake(true);
+        Assert.NotEqual(plain.Key, tiled.Key);
+        Assert.Equal(0, plain.Caps);
+        Assert.True(tiled.Caps > 0);
+        Assert.True(tiled.ContourVertices < plain.ContourVertices, $"shared {tiled}, separate {plain}");
+        Assert.True(tiled.Triangles <= plain.Triangles, $"shared {tiled}, separate {plain}");
+        Assert.Equal(plain.Exterior, tiled.Exterior);
+    }
+
     [Fact]
     public void ADynamicSlotRefinesTowardTheDetailItsInstancesDeclare() {
         Shape[] pair = [

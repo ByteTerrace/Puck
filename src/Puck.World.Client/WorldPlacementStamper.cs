@@ -746,7 +746,8 @@ public static partial class WorldPlacementStamper {
                 reflectionNormal: stampTransform.ReflectionNormal
             );
             CreationStampEmitter.EmitNoise(builder: builder, noise: relief, transform: stampTransform);
-            _ = builder.EndBoxedInstance(material: paletteIds[Math.Clamp(value: tile.Material, max: (paletteIds.Length - 1), min: 0)]);
+            _ = builder.EndBoxedInstance(material: paletteIds[Math.Clamp(value: tile.Material, max: (paletteIds.Length - 1), min: 0)],
+                siblingFaces: tile.SiblingFaces.Span);
         }
 
         // Every instance of one stamped copy is one object (SdfInstanceRange.JoinsPreviousObject), however its shapes, tiles,

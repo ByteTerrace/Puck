@@ -509,6 +509,100 @@ public sealed partial class SdfMeshPathBake {
         });
     }
 
+    // Siblings describe only which cuts overlap. The proof reads this tile's own field before
+    // intersection, padded past the cell corners and gradient taps. A patch may merge only when
+    // the whole slab is solid. Subdivide uncertain patches so a groove leaves a fine strip at the
+    // rim without forcing the rest of a long face to the exterior's tier.
+    private static IEnumerable<bool> ClosingFaces(Group group, FinalLattice final, SdfFieldEvaluator field) {
+        if (group.ClosingBox is not { } box || !((double)field.StepScale > 0d)) { yield break; }
+        var lattice = final.Lattice;
+        var cell = lattice.Cell;
+        var numeric = BoundsPad(lattice, cell.Length());
+        var taps = SdfMeshBakeTaps.Offsets[0].Length() * SdfMeshCpuField.TapSpacing(SdfMeshBakeTaps.Spacing(cell));
+        var pad = numeric + new Vector3(float.BitIncrement((float)(taps / (double)field.StepScale)));
+        if (!float.IsFinite(pad.LengthSquared())) { yield break; }
+
+        var coarsest = SdfMeshTier.Cell(group.CoarsestTier);
+        var walk = new SdfFieldEvaluator.DistanceWalk(field);
+        var pending = new Stack<BoundBox>();
+        int[] cells = [lattice.Dims.X - 1, lattice.Dims.Y - 1, lattice.Dims.Z - 1];
+        var low = new int[3];
+        var high = new int[3];
+        using var mask = new Puck.Abstractions.Memory.OwnedBuffer<byte>(group.Allocator, group.Memory);
+        static int At((int X, int Y, int Z) point, int axis) => axis switch { 0 => point.X, 1 => point.Y, _ => point.Z };
+        for (var face = 0; face < group.SiblingFaces.Length; face++) {
+            var (first, last) = group.SiblingFaces.Span[face];
+            var axis = first.X == last.X ? 0 : first.Y == last.Y ? 1 : 2;
+            var positive = first[axis] == box.High[axis];
+            if (last[axis] != first[axis] || (!positive && first[axis] != box.Low[axis])) { continue; }
+
+            for (var a = 0; a < 3; a++) {
+                var start = (first[a] - lattice.Origin[a]) / cell[a];
+                if (a == axis) {
+                    low[a] = positive ? (int)MathF.Ceiling(start) - 1 : (int)MathF.Floor(start);
+                    high[a] = low[a] + 1;
+                } else {
+                    // Leave a complete band at every edge for the ordinary crease solver.
+                    low[a] = Math.Max(0, (int)MathF.Ceiling(start) + 1);
+                    high[a] = Math.Min(cells[a], (int)MathF.Floor((last[a] - lattice.Origin[a]) / cell[a]) - 1);
+                }
+            }
+            if (low[axis] < 0 || high[axis] > cells[axis] || low[0] >= high[0] || low[1] >= high[1] || low[2] >= high[2]) { continue; }
+            var u = (axis + 1) % 3;
+            var v = (axis + 2) % 3;
+            var width = high[u] - low[u];
+            var height = high[v] - low[v];
+            mask.Resize(width * height, clear: false, preserve: false);
+            mask.GetSpan().Clear();
+            pending.Push(new((low[0], low[1], low[2]), (high[0], high[1], high[2])));
+            while (pending.TryPop(out var patch)) {
+                yield return false;
+                var lower = lattice.Origin + new Vector3(patch.Low.X, patch.Low.Y, patch.Low.Z) * cell;
+                var upper = lattice.Origin + new Vector3(patch.High.X, patch.High.Y, patch.High.Z) * cell;
+                walk.BeginBeforeClosingBox(SdfMeshAudit.Fixed(lower - pad), SdfMeshAudit.Fixed(upper + pad));
+                while (!walk.Advance(StageJob.Budget)) { yield return false; }
+                if (!walk.Answered) { continue; }
+                var sign = SignOf(walk.Distance, numeric.Length());
+                if (sign is SdfBakeBoxSign.Empty or SdfBakeBoxSign.Unknown) { continue; }
+                if (sign == SdfBakeBoxSign.Solid) {
+                    var x = At(patch.Low, u) - low[u];
+                    var span = At(patch.High, u) - At(patch.Low, u);
+                    for (var y = At(patch.Low, v); y < At(patch.High, v); y++) {
+                        mask.AsSpan(x + width * (y - low[v]), span).Fill(1);
+                    }
+                    continue;
+                }
+                if (patch.Single) { continue; }
+                var halves = patch.Halves();
+                pending.Push(halves.High);
+                pending.Push(halves.Low);
+            }
+
+            // Interval subdivision follows the terrain. Retile its certified mask independently
+            // so a failed test near a rim never leaves a staircase of tiny blocks across a plane.
+            var stepU = Math.Max(1, (int)MathF.Floor(coarsest / cell[u]));
+            var stepV = Math.Max(1, (int)MathF.Floor(coarsest / cell[v]));
+            (int X, int Y, int Z) Point(int i, int j, int depth) => axis switch {
+                0 => (depth, low[u] + i, low[v] + j),
+                1 => (low[v] + j, depth, low[u] + i),
+                _ => (low[u] + i, low[v] + j, depth),
+            };
+            for (var y = 0; y < height; y++) {
+                yield return false;
+                for (var x = 0; x < width; x++) {
+                    if (mask[x + width * y] == 0) { continue; }
+                    var end = x + 1;
+                    while (end < width && end - x < stepU && mask[end + width * y] != 0) { end++; }
+                    var top = y + 1;
+                    while (top < height && top - y < stepV && !mask.AsSpan(x + width * top, end - x).Contains((byte)0)) { top++; }
+                    for (var row = y; row < top; row++) { mask.AsSpan(x + width * row, end - x).Clear(); }
+                    _ = final.Sampled!.TryCloseFace(Point(x, y, low[axis]), Point(end, top, high[axis]), axis, positive);
+                    x = end - 1;
+                }
+            }
+        }
+    }
+
     private static SdfBakeBoxSign SignOf(FixedInterval bounds, float margin) {
         if (bounds.IsUnbounded) { return SdfBakeBoxSign.Unknown; }
         if ((double)bounds.Lower > margin) { return SdfBakeBoxSign.Empty; }

@@ -485,6 +485,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         }
         // So does a box fitted to the surface, which the bake contours over without searching it.
         if (range.Fitted) { Hash(fact: Fact.Fitted, source: [1]); }
+        if (!range.SiblingFaces.IsEmpty) { Hash(Fact.SiblingFaces, MemoryMarshal.AsBytes(range.SiblingFaces.Span)); }
         // So do a static instance's glyphs, every cell of whose box the bake refines at their detail.
         if (!range.IsDynamic && (range.Glyphs is { } glyphs)) {
             Hash(fact: Fact.Glyphs, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfGlyphSpan>(reference: in glyphs)));
@@ -787,6 +788,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         MaterialVariant,
         StagedPoses,
         Head,
+        SiblingFaces,
     }
     // An operand's key as the bytes the geometry hashes: its slot's offset from the group's own, the steps its pose
     // rounds to, and that pose rounded.

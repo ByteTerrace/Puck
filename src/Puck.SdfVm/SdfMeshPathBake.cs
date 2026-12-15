@@ -3522,6 +3522,17 @@ public sealed partial class SdfMeshPathBake {
 
     private void PlanRefinement(Group group, FinalLattice final, Action then) {
         var started = SdfMeshBakeReport.StageStart.Now();
+        if (!group.SiblingFaces.IsEmpty && !final.PastFloor && group.Tier < group.CoarsestTier &&
+            group.TryGetProjectedEvaluator(group.FieldCount, out var field) && field is not null) {
+            final.Sampled ??= SampledLattice(group, final);
+            var closing = new SdfLatticeSteps(ClosingFaces(group, final, field));
+            Advance(closing, () => PlanRegions(group, final, then, started), closing.Dispose);
+            return;
+        }
+        PlanRegions(group, final, then, started);
+    }
+
+    private void PlanRegions(Group group, FinalLattice final, Action then, SdfMeshBakeReport.StageStart started) {
         SdfLatticeSteps? steps = null;
         try {
             final.Sampled ??= SampledLattice(group, final);

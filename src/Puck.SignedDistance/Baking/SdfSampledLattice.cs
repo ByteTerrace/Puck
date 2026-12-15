@@ -869,6 +869,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // The axes of a cell's edges that caught a sheet or gap thinner than the cell. CloseSheets reads the marked cells.
     private readonly OwnedBuffer<byte> m_thin;
     private readonly OwnedBuffer<bool> m_refined;
+    // A certified rectangular patch of a closing plane is a single coarse contour block.
+    // Store just its crossed cells, in the same sparse indexing as the refinement flags.
+    private OwnedLongMap<(int X, int Y, int Z, SdfLatticeAxes Size)>? m_closingBlocks;
     // A cell names a block only when it measures samples. The block keeps its first grid and the position of its mask.
     private readonly OwnedBuffer<int> m_cellBlocks;
     private readonly OwnedBuffer<SlotBlock> m_blocks;
@@ -1056,6 +1059,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public void Dispose() {
         if (m_ownsSamples) { m_samples.Dispose(); }
         m_measured.Dispose(); m_thin.Dispose(); m_refined.Dispose(); m_fineKeys.Dispose();
+        m_closingBlocks?.Dispose();
         m_roundSlots.Dispose();
         m_crossingData.Dispose(); m_gradientAnswered.Dispose(); m_fineGradients.Dispose();
         m_gradientKeys.Dispose(); m_points.Dispose(); m_surfaceEdges.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose(); m_crossedCoarseCells.Dispose();
@@ -1092,6 +1096,49 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public long CertifiedSamples { get; private set; }
     /// <summary>Refined cells with no gradient request because every sample certifies the same sign.</summary>
     public long CertifiedGradientCells { get; private set; }
+
+    /// <summary>Gets the coarse cells covered by buried rectangular closing patches.</summary>
+    public int ClosingCells { get; private set; }
+
+    /// <summary>Registers a patch of an axis-aligned closing face after the field before the cut
+    /// proved solid over its padded box. Every cell must cross only that plane, in the same
+    /// direction. An uncertain patch stays at the exterior's resolution.</summary>
+    /// <param name="low">First coarse cell of the patch.</param>
+    /// <param name="high">Exclusive high cell on each axis.</param>
+    /// <param name="axis">Normal axis, along which the patch is one cell deep.</param>
+    /// <param name="positive">Whether the outward normal points along the positive axis.</param>
+    /// <returns>Whether the patch was registered.</returns>
+    public bool TryCloseFace((int X, int Y, int Z) low, (int X, int Y, int Z) high, int axis, bool positive) {
+        if (m_planned || m_factors != SdfLatticeAxes.One || m_crossingsPrepared) {
+            throw new InvalidOperationException("A closing face must be certified before refinement.");
+        }
+        var size = new SdfLatticeAxes(high.X - low.X, high.Y - low.Y, high.Z - low.Z);
+        if ((uint)axis >= 3 || size[axis] != 1 || low.X < 0 || low.Y < 0 || low.Z < 0 ||
+            high.X >= m_samplesX || high.Y >= m_samplesY || high.Z >= m_samplesZ ||
+            size.X <= 0 || size.Y <= 0 || size.Z <= 0) { return false; }
+        for (var z = low.Z; z <= high.Z; z++) {
+            for (var y = low.Y; y <= high.Y; y++) {
+                for (var x = low.X; x <= high.X; x++) {
+                    var first = axis switch { 0 => x == low.X, 1 => y == low.Y, _ => z == low.Z };
+                    var value = ValueAt(x, y, z);
+                    if (!float.IsFinite(value) || (value < 0f) != (first == positive)) { return false; }
+                    if (x == high.X || y == high.Y || z == high.Z) { continue; }
+                    var cell = CellIndex(x, y, z);
+                    if (cell < 0 || (m_closingBlocks?.TryGetValue(cell, out _) ?? false)) { return false; }
+                }
+            }
+        }
+        m_closingBlocks ??= new(m_allocator, m_observer);
+        for (var z = low.Z; z < high.Z; z++) {
+            for (var y = low.Y; y < high.Y; y++) {
+                for (var x = low.X; x < high.X; x++) {
+                    m_closingBlocks.Add(CellIndex(x, y, z), (low.X, low.Y, low.Z, size));
+                }
+            }
+        }
+        ClosingCells += size.Product;
+        return true;
+    }
     /// <summary>Gets the coarse cells <see cref="Refine"/> measured at the fine spacing.</summary>
     public int MeasuredCells { get; private set; }
     /// <summary>Gets the coarse cells contoured at the fine spacing: the measured cells and every cell touching one.</summary>
@@ -1169,6 +1216,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     ) {
         GapRequests = m_gapRequests,
         GapPlans = m_gapPlans,
+        ClosingCells = ClosingCells,
     };
 
     /// <summary>
@@ -1588,6 +1636,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                             if (nearest > ((region.Bound || (admitted is null)) ? reach : admitted.At(x: x, y: y, z: z))) { continue; }
 
                             var cell = CellIndex(x: x, y: y, z: z);
+                            if (m_closingBlocks?.TryGetValue(cell, out _) == true) { continue; }
                             var split = asked;
                             if (!gap.HasValue && !region.Bound) {
                                 // Reuse the stencil where two authored regions meet this cell.
@@ -4848,14 +4897,16 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         foreach (var _ in PrepareCrossingsSteps(helpersIdle: helpersIdle)) { yield return false; }
 
         var extracted = new StrongBox<SdfSurface?>();
-        var extraction = ((m_factors != SdfLatticeAxes.One)
+        var mixedResolution = m_factors != SdfLatticeAxes.One || m_closingBlocks is not null;
+        var extraction = (mixedResolution
             ? SdfDualContouring.ExtractRefined(extracted: extracted, helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this))
             : SdfDualContouring.Extract(extracted: extracted, helpersIdle: helpersIdle, products: products, grid: new Lattice(owner: this)));
 
-        m_contourPhase = ((m_factors != SdfLatticeAxes.One) ? "extract-refined" : "extract");
+        m_contourPhase = (mixedResolution ? "extract-refined" : "extract");
         foreach (var _ in extraction) { yield return false; }
 
         var surface = extracted.Value!;
+        if (diagnostic is not null) { diagnostic.ContourVertices = surface.VertexCount; }
         var materials = RentedScope.Allocate<int>(products, surface.QuadCount);
 
         m_contourPhase = "materials";
@@ -5750,7 +5801,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         public (int X, int Y, int Z) Coordinates(long corner) => owner.FineCoordinates(corner);
 
         // A cell the band keeps no state for is neither refined nor measured, and has stride one.
-        public bool Refined(int x, int y, int z) => (owner.CellIndex(x, y, z) is var cell and >= 0) && owner.m_refined[cell];
+        public bool Refined(int x, int y, int z) => owner.m_refined.Length > 0 && (owner.CellIndex(x, y, z) is var cell and >= 0) && owner.m_refined[cell];
+        public bool HasClosingBlocks => owner.m_closingBlocks is not null;
+        public bool TryClosingBlock(int x, int y, int z, out (int X, int Y, int Z, SdfLatticeAxes Size) block) =>
+            owner.m_closingBlocks!.TryGetValue(owner.CellIndex(x, y, z), out block);
         public bool Measured(int x, int y, int z) => (owner.CellIndex(x, y, z) is var cell and >= 0) && owner.m_measured[cell];
         public SdfLatticeAxes Stride(int x, int y, int z) => ((owner.CellIndex(x, y, z) is var cell and >= 0) ? owner.StrideOf(cell) : SdfLatticeAxes.One);
         public bool CoarseInside(int x, int y, int z) => (owner.ValueAt(x: x, y: y, z: z) < 0f);

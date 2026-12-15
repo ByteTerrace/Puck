@@ -45,6 +45,10 @@ public readonly record struct SdfInstanceRange(
 ) {
     /// <summary>Gets whether the field is intersected with its declared box inside the instance's outer scope.</summary>
     public bool HasClosingBox { get; internal init; }
+    /// <summary>The rectangular parts of the closing box that reach into adjacent pieces of the
+    /// same field. A zero extent names the face axis. The tile's field still has to prove each
+    /// patch solid before its box clips it.</summary>
+    public ReadOnlyMemory<(Vector3 Low, Vector3 High)> SiblingFaces { get; internal init; }
     /// <summary>Gets whether every referenced slot is a rigid delta from authored rest. The mesh bakes those deltas at identity.</summary>
     public bool RestPoseSkin { get; init; }
     /// <summary>Gets whether this instance has its own bake while sharing its motion owner's transform.</summary>

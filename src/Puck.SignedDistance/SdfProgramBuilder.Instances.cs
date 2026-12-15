@@ -222,8 +222,9 @@ public sealed partial class SdfProgramBuilder {
 
     /// <summary>Intersects a static instance's open field scope with its declared box, then closes both.</summary>
     /// <param name="material">The material of the box's faces.</param>
+    /// <param name="siblingFaces">Regions of this box's faces inside adjacent pieces of the same field.</param>
     /// <returns>This builder.</returns>
-    public SdfProgramBuilder EndBoxedInstance(int material) {
+    public SdfProgramBuilder EndBoxedInstance(int material, ReadOnlySpan<(Vector3 Low, Vector3 High)> siblingFaces = default) {
         if (m_openInstanceIsDynamic || m_openInstanceBox is not { } box ||
             m_fieldScopes is not { Count: 1 } || m_fieldScopes.Peek().Blend != SdfBlendOp.Union) {
             throw new InvalidOperationException(message: "A boxed instance needs a static box and one open union scope.");
@@ -231,10 +232,10 @@ public sealed partial class SdfProgramBuilder {
         _ = ResetPoint().Translate(offset: ((box.Low + box.High) * 0.5f)).Box(
             blend: SdfBlendOp.Intersection, halfExtents: ((box.High - box.Low) * 0.5f), material: material, round: 0f
         ).PopField();
-        return CloseInstance(hasClosingBox: true);
+        return CloseInstance(hasClosingBox: true, siblingFaces);
     }
 
-    private SdfProgramBuilder CloseInstance(bool hasClosingBox) {
+    private SdfProgramBuilder CloseInstance(bool hasClosingBox, ReadOnlySpan<(Vector3 Low, Vector3 High)> siblingFaces = default) {
         if (m_openInstanceFirst < 0) {
             throw new InvalidOperationException(message: "EndInstance was called with no open instance (unbalanced Begin/EndInstance).");
         }
@@ -279,7 +280,7 @@ public sealed partial class SdfProgramBuilder {
             Active: m_openInstanceActive,
             BakeUnion: m_openInstanceBakeUnion,
             Detail: m_openInstanceDetail
-        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, HasClosingBox = hasClosingBox, JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Part = PartKey(objectKey: m_objectKey, ordinal: m_objectInstances), Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin, Core = m_openInstanceCore });
+        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, HasClosingBox = hasClosingBox, SiblingFaces = siblingFaces.IsEmpty ? default : siblingFaces.ToArray(), JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Part = PartKey(objectKey: m_objectKey, ordinal: m_objectInstances), Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin, Core = m_openInstanceCore });
 
         if (m_objectInstances >= 0) {
             m_objectInstances++;

@@ -116,6 +116,8 @@ internal interface ISdfRefinedContourLattice : ISdfContourLattice {
     // connected piece of its surface inside each of its own cells into one, as an unmeasured refined cell merges its whole
     // cell's.
     SdfLatticeAxes Stride(int x, int y, int z);
+    bool HasClosingBlocks { get; }
+    bool TryClosingBlock(int x, int y, int z, out (int X, int Y, int Z, SdfLatticeAxes Size) block);
     // Whether the coarse sample at coarse coordinates (x, y, z) lies inside: Inside of its corner, read without the
     // fine corner's coordinates.
     bool CoarseInside(int x, int y, int z);
@@ -506,7 +508,7 @@ internal static class SdfDualContouring {
                     var topology = TopologyAt(grid: grid, mask: mask, neighbours: SameResolution(stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z)), stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
 
                     coarseCells.Add(key: index, value: (((ushort)topology), vertexCount));
-                    AddVertices(owner: -1, stride: factor, topology: topology, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
+                    AddVertices(owner: ClosingOwner(cx, cy, cz), stride: factor, topology: topology, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
                     continue;
                 }
 
@@ -543,6 +545,8 @@ internal static class SdfDualContouring {
         // measured cell of stride one, its stride cell in a measured cell of a larger stride, the whole coarse cell in an
         // unmeasured one.
         int OwnerOf(int cx, int cy, int cz, int fx, int fy, int fz, int index) {
+            var cap = ClosingOwner(cx, cy, cz);
+            if (cap >= 0) { return cap; }
             if (!grid.Measured(x: cx, y: cy, z: cz)) { return index; }
 
             var size = grid.Stride(x: cx, y: cy, z: cz);
@@ -550,6 +554,16 @@ internal static class SdfDualContouring {
             if (size == SdfLatticeAxes.One) { return -1; }
 
             var (bx, by, bz) = (((fx / size.X) * size.X), ((fy / size.Y) * size.Y), ((fz / size.Z) * size.Z));
+            return BlockOwner(bx, by, bz, size);
+        }
+        // The same owner spans whole coarse cells and refined transition cells. Pieces
+        // unions connected patches only, so the detailed rim keeps all its original edges.
+        int ClosingOwner(int x, int y, int z) {
+            if (!grid.HasClosingBlocks || !grid.TryClosingBlock(x, y, z, out var block)) { return -1; }
+            return BlockOwner(block.X * factor.X, block.Y * factor.Y, block.Z * factor.Z,
+                new SdfLatticeAxes(block.Size.X * factor.X, block.Size.Y * factor.Y, block.Size.Z * factor.Z));
+        }
+        int BlockOwner(int bx, int by, int bz, SdfLatticeAxes size) {
             var key = FineKey(x: bx, y: by, z: bz);
 
             if (!strideBlocks.TryGetValue(key: key, value: out var owner)) {
