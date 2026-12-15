@@ -7,10 +7,42 @@ import "water-chain" defaults
 import "water-arc-probes"
 import "../standard/water"
 import "../standard/camera"
+import "../standard/skies"
+import "../standard/stars"
 
 metadata {
   title: "Glacier melt"
   description: "Watch the glacier retreat over the water chain's three-hour melt."
+}
+
+host {
+  presentation: Windowed
+  surfaceFormat: r8g8b8a8
+  fullscreen: false
+  presentMode: Vsync
+  width: 1280
+  height: 720
+  targetHertz: 60
+  exitAfterSeconds: 0
+}
+
+render {
+  lighting {
+    lights [sunlight()]
+  }
+  sky {
+    clearDay()
+  }
+  exposure {
+    mode: Auto
+    minimum: 7
+    maximum: 16
+    compensation: 1.25
+  }
+}
+
+views {
+  cameraLayout("front")
 }
 
 prototypes {
