@@ -5,8 +5,8 @@ using Puck.SignedDistance;
 
 namespace Puck.World;
 
-/// <summary>The rows that moved in a definition a stream already holds: creations replaced in its roster, edits to its
-/// shade table, placement rows replaced at their ordinals and placement holdings. A replica stream whose frame moved
+/// <summary>The rows that moved in a definition a stream already holds: creations replaced in its roster, changes to its
+/// metadata and shade table, placement rows replaced at their ordinals and placement holdings. A replica stream whose frame moved
 /// with values alone is handed its moved placement rows here rather than its whole document
 /// (<see cref="WorldDeliveryCursor.TryDeliverPlacements"/>).</summary>
 public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations, WorldPresentationShade[] Shades, bool HasCreations, bool HasShades) {
@@ -14,7 +14,11 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool ChangesProjectionDependencies { get; init; }
     /// <summary>The document parts a presentation-row delivery can carry.</summary>
-    public static WorldDocumentInputs Parts { get; } = WorldDocumentInputs.Of(WorldDocumentInput.Prototypes, WorldDocumentInput.Shades);
+    public static WorldDocumentInputs Parts { get; } = WorldDocumentInputs.Of(WorldDocumentInput.Prototypes, WorldDocumentInput.Shades, WorldDocumentInput.Metadata);
+    /// <summary>Gets the replica's replacement metadata. An absent edit keeps the old section.
+    /// A present edit with a null section removes it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorldPresentationMetadata? Metadata { get; init; }
     /// <summary>Gets the placement rows replaced at their ordinals, in ascending ordinal order, each keeping the id the
     /// held row has there.</summary>
     public WorldPresentationPlacement[] Placements { get; init; } = [];
@@ -24,13 +28,13 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
     public WorldPresentationHolding[] Holdings { get; init; } = [];
     /// <summary>Gets the number of rows the delivery carries.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public int Count => (Creations.Length + Shades.Length + Placements.Length + Holdings.Length);
+    public int Count => Creations.Length + Shades.Length + Placements.Length + Holdings.Length + (Metadata is null ? 0 : 1);
     /// <summary>Gets whether the delivery moves a placement row.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool MovesPlacements => ((Placements.Length + Holdings.Length) != 0);
     /// <summary>Gets whether the delivery moves placement holdings and nothing else.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool MovesHoldingsOnly => ((Holdings.Length != 0) && (Creations.Length == 0) && (Shades.Length == 0) && (Placements.Length == 0));
+    public bool MovesHoldingsOnly => Holdings.Length != 0 && Count == Holdings.Length;
 
     /// <summary>Extracts the moved rows from two documents that share a creation roster.</summary>
     public static WorldPresentationRows Between(WorldDefinition before, WorldDefinition after) {
@@ -62,6 +66,7 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
         }
         shades.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Name, right.Name));
         return new([.. creations], [.. shades], after.CreationsRaw is not null, after.ShadesRaw is not null) {
+            Metadata = ReferenceEquals(before.Metadata, after.Metadata) ? null : new(after.Metadata),
             ChangesProjectionDependencies = projectionDependencies
         };
     }
@@ -89,7 +94,10 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
             }
             creations = next;
         }
-        changed = held with { CreationsRaw = HasCreations ? creations ?? [] : null };
+        changed = held with {
+            CreationsRaw = HasCreations ? creations ?? [] : null,
+            Metadata = Metadata is { } edit ? edit.Section : held.Metadata
+        };
         // ShadesRaw reads the table the uses derive, so it is set only when the delivery moves it: setting it back
         // would replace the recipient's stored table with another instance, which reads as a shade change.
         var shades = held.ShadesRaw;
@@ -140,7 +148,7 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
     [System.Text.Json.Serialization.JsonIgnore]
     public ReadOnlyMemory<byte> Payload => m_payload ??= CanonicalJsonDocument.SerializeCompact(this, WorldJsonContext.Default.For<WorldPresentationRows>());
 
-    /// <summary>Reads a replica's row payload at the wire boundary. The wire carries creations and shades alone: a
+    /// <summary>Reads a replica's row payload at the wire boundary. The wire carries creations, shades and metadata. A
     /// payload naming a placement row or holding is refused, since a placement crossing a process boundary arrives
     /// in a whole document, whose door resolves its state references.</summary>
     public static bool TryDeserialize(ReadOnlySpan<byte> payload, [NotNullWhen(true)] out WorldPresentationRows? rows) {
@@ -155,6 +163,9 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
         }
     }
 }
+
+/// <summary>A replica metadata replacement or removal.</summary>
+public sealed record WorldPresentationMetadata(WorldMetadataSection? Section);
 
 /// <summary>A creation replaced at its existing roster ordinal.</summary>
 public sealed record WorldPresentationCreation(int Ordinal, WorldPrototype Row);

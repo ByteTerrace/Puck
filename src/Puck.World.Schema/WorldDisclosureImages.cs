@@ -158,10 +158,10 @@ public sealed partial class WorldDisclosureImages {
             BeforeAppearance = before;
             BeforeAppearanceIdentity = Identity;
             Source = next;
-            Composed = Composed with { CreationsRaw = next.CreationsRaw, ShadesRaw = next.ShadesRaw };
+            Composed = Composed with { CreationsRaw = next.CreationsRaw, ShadesRaw = next.ShadesRaw, Metadata = next.Metadata };
             FrameDocument = Composed with { StateRaw = FrameState };
             if (Disclosed is { } held) {
-                Disclosed = held with { CreationsRaw = next.CreationsRaw, ShadesRaw = next.ShadesRaw };
+                Disclosed = held with { CreationsRaw = next.CreationsRaw, ShadesRaw = next.ShadesRaw, Metadata = next.Metadata };
             }
         }
         public void AdoptValues(WorldDefinition next) => Source = next;

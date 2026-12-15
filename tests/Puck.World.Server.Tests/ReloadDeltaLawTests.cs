@@ -61,6 +61,57 @@ public sealed class ReloadDeltaLawTests {
         Assert.Equal(WorldDefinitionMembers.Of(candidate).Pin, WorldDefinitionMembers.Of(replayed!).Pin);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AReplicaInstallsOrRemovesMetadataWithoutRebuildingItsSimulation(bool remove) {
+        var metadata = new WorldMetadataSection(Title: "Spring", Tags: ["first"]);
+        var world = Fixtures.BuildGradientUpDocument(gradientUp: false) with { Metadata = remove ? metadata : null };
+        var target = world with { Metadata = remove ? null : metadata };
+        var rows = WorldPresentationRows.Between(world, target);
+        Assert.Equal(1, rows.Count);
+        Assert.True(WorldPresentationRows.TryDeserialize(rows.Payload.Span, out var received));
+        Assert.True(received.TryApply(world, out var applied));
+        Assert.Equal(target.Metadata?.Title, applied.Metadata?.Title);
+        Assert.Same(world.StateRaw, applied.StateRaw);
+
+        using var instance = Fixtures.FreshServer(world);
+        var mirror = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed);
+        using var subscription = instance.Server.AttachSink(mirror);
+        instance.Step();
+        var delta = WorldReloadDelta.Between(instance.Server.SourceRevision.Definition, target);
+        var hash = WorldDefinitionFileSource.ComputeContentHash(WorldDefinitionSerialization.Serialize(target));
+        var request = new WorldRebuildRequest(WorldRebuildKind.Reload, null, new WorldRebuildOrigin.File("metadata.world.json"), false, hash, delta);
+        var work = new WorldBootWork();
+        using var count = WorldBootWork.Attribute(work);
+        new LoopbackTransport(instance.Server).SubmitRebuild(request, Principal.Console);
+        instance.Step();
+        Assert.Equal(1L, work.Read(WorldBootWork.PresentationInstalls));
+        Assert.Equal(1L, work.Read(WorldBootWork.PresentationRowsDelivered));
+        Assert.Equal(target.Metadata?.Title, instance.Server.Definition.Metadata?.Title);
+        Assert.Equal(target.Metadata?.Title, mirror.Document.Definition.Metadata?.Title);
+        Assert.Equal(target.Metadata?.Tags, mirror.Document.Definition.Metadata?.Tags);
+    }
+
+    [Fact]
+    public void AProjectionOnlyReceivesPublicMetadataWhenTheReplicaReplacesTheSection() {
+        var world = Fixtures.BuildDocument();
+        using var instance = Fixtures.FreshServer(world);
+        var document = instance.Server.Definition;
+        var view = new WorldRecipientView(() => document, () => instance.Server.Arena, null,
+            WorldDisclosureTier.Presentation, () => true, new WorldDisclosureImages(), "boot", () => instance.Server.DeliveryTime);
+        var cursor = new WorldDeliveryCursor();
+        var feed = new WorldProjectionFeed(recipient: null);
+        _ = feed.Compose(view, cursor);
+        var before = document;
+        document = document with { Metadata = new WorldMetadataSection(Title: "Hills", Tags: ["private-tag"]) };
+        var rows = WorldPresentationRows.Between(before, document);
+        var delivery = feed.ComposeAppearance(view, cursor, rows);
+        var payload = System.Text.Encoding.UTF8.GetString(delivery.Payload);
+        Assert.Contains("Hills", payload);
+        Assert.DoesNotContain("private-tag", payload);
+    }
+
     [Fact]
     public void APaletteDeltaCrossesTheWireAndMatchesWholeDocumentReloadState() {
         var world = Fixtures.BuildGradientUpDocument(gradientUp: false);
