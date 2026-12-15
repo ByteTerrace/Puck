@@ -5662,6 +5662,8 @@ public sealed partial class SdfMeshPathBake {
         public bool FirstDetailOwed { get; set; }
         public bool FirstDetail { get; set; }
         public bool Evicted { get; set; }
+        public bool Speculative { get; set; }
+        public SdfSpeculativeDetail DetailHistory;
         // Whether the group is a rung a ladder bake fills (SdfMeshPathBake.FillLadders): its product is its store entry
         // alone, so it never takes the draws, and the group it stands in for takes its place back when it is done.
         public Ladder? Filling { get; set; }

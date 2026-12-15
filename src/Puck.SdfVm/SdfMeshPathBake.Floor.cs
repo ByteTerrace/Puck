@@ -91,7 +91,8 @@ public sealed partial class SdfMeshPathBake {
         var grant = tables.Grant;
         var selector = grant.Selector;
         var host = selector.HostShortfall;
-        var needed = host > 0 ? host : selector.DetailShortfall - tables.PendingRetiredBytes;
+        var device = selector.DetailShortfall - tables.PendingRetiredBytes;
+        var needed = host > 0 ? host : Math.Max(device, selector.SpeculativeShortfall);
         if (needed <= 0) { selector.EndPressure(); return; }
         var weight = Weight;
         m_detailOffers.Clear();
@@ -100,7 +101,13 @@ public sealed partial class SdfMeshPathBake {
             if (!CanEvict(group) || group.SharedMinimum || group.Live || !group.DrawsOwn ||
                 ReferenceEquals(group.Mesh, group.KeptFloor)) { continue; }
             if (host > 0 && group.Mesh!.UnstoredBytes == 0) { continue; }
-            m_detailOffers.Add((group, (DisplayRankOf(group, weight), -group.Index)));
+            var unused = UnusedDetail(group, tables);
+            if (host == 0 && device <= 0 && !unused) { continue; }
+            var rank = DisplayRankOf(group, weight);
+            // Normal ranks start at -1. Keep both the offscreen and visible order within
+            // the lower range so another world's observed offer always wins protection.
+            if (unused) { rank = rank < 0f ? rank - 3f : -2f - 1f / (1f + rank); }
+            m_detailOffers.Add((group, (rank, -group.Index)));
         }
         m_lowest.EnqueueRange(m_detailOffers);
         m_detailOffers.Clear();
@@ -114,7 +121,9 @@ public sealed partial class SdfMeshPathBake {
                 offered = true;
                 if (!selector.Offer(grant, priority.Rank, out next)) { break; }
             }
+            if (host == 0 && device <= 0 && priority.Rank >= -1f) { break; }
             m_evictions.Add(group);
+            device -= group.PlacedBytes;
             needed -= host > 0 ? group.Mesh!.UnstoredBytes : group.PlacedBytes;
         }
         m_lowest.Clear();
@@ -179,6 +188,10 @@ public sealed partial class SdfMeshPathBake {
             if (ReferenceEquals(objA: floor, objB: group)) { continue; }
 
             var bytes = SdfMeshRegion.PlacedBytesOf(mesh: detail);
+            if (m_observedTables is { } tables && UnusedDetail(group, tables)) {
+                group.DetailHistory.Reclaim(bytes, tables.SelectionSerial, tables.Grant.Demand.CameraRevision);
+                m_speculativeEvictions++;
+            }
 
             floor.Evicted = true;
             floor.DeclinedTier = TierDecline.Evicted;

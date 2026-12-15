@@ -352,7 +352,8 @@ public sealed partial class SdfMeshPathBake {
 
         m_decideFrames = 0;
 
-        var named = m_regionNamedBytes;
+        var speculative = Math.Min(m_regionNamedBytes, PriceSelection(frame));
+        var named = m_regionNamedBytes - speculative;
         var recovery = m_detail?.Selector.RecoveryRevision ?? 0L;
         var recovered = m_recoveryRevision != recovery;
         m_recoveryRevision = recovery;
@@ -394,7 +395,7 @@ public sealed partial class SdfMeshPathBake {
             }
         }
 
-        var budget = (m_detail?.Budget(filled: filled, named: named, wanted: m_regionWantedBytes) ?? long.MaxValue);
+        var budget = m_detail?.Budget(m_regionNamedBytes, filled.AddSaturating(speculative), m_regionWantedBytes, speculative) ?? long.MaxValue;
         var replacement = (budget / SdfMeshTier.ReplacementShare);
         var target = (budget - (2L * replacement));
 
@@ -523,6 +524,12 @@ public sealed partial class SdfMeshPathBake {
 
             // A terminal attempt leaves its predecessor drawing. This demand has an answer until it asks another
             // tier, so it contributes to the declined count instead of keeping the debt clock running.
+            if (group.DeclinedTier is TierDecline.None or TierDecline.Evicted && drawing.Done &&
+                OptionalUpgrade(group) && (group.DeclinedTier == TierDecline.None || group.DetailHistory.Waiting)) {
+                group.OwedFrames = 0;
+                m_optionalCandidates.Add((pixel, index, demanded));
+                return;
+            }
             var declined = group.DeclinedTier;
             if (declined != TierDecline.None) { m_tiersDropped[(int)declined]++; }
             if (!drawing.Done || declined != TierDecline.None) {
@@ -574,7 +581,7 @@ public sealed partial class SdfMeshPathBake {
 
             // A finer tier the budget has no room for waits, the finest demand first in line for what is freed, and what
             // it would add is asked of the room the other residencies leave.
-            if ((heldBack > 0) || (delta > (budget - filled))) {
+            if ((heldBack > 0) || (delta > (budget - filled - speculative))) {
                 old.FarHeldBack = true;
                 heldBack++;
                 wanted = wanted.AddSaturating(right: delta);
@@ -650,6 +657,15 @@ public sealed partial class SdfMeshPathBake {
         }
         // The selector moves the one bias on every residency's report; this bake coarsens its demand by what it answers.
         if (m_detail is { } detail) {
+            var spareAfterDemand = detail.Selector.SpareForDetail(detail, filled.AddSaturating(speculative), wanted);
+            if (m_optionalCandidates.Count != 0) {
+                var room = !over && !reclaiming && heldBack == 0 && firstsInFlight == 0 && firstsOwed == 0 &&
+                    owedWaiting == 0 && inFlight == 0 && landing == 0 && !replaced && detail.Selector.HostShortfall == 0
+                    ? Math.Min(spareAfterDemand, budget - filled - speculative) : -1L;
+                var before = filled;
+                AdmitOptional(frame, elapsed, room, ref inFlight, ref replaced, ref filled);
+                if (before != filled) { _ = detail.Selector.SpareForDetail(detail, filled.AddSaturating(speculative), wanted); }
+            }
             Volatile.Write(location: ref m_bias, value: detail.Decide(report: new SdfDetailReport(
                 AnySpare: anySpare,
                 // The finer tiers in flight are counted at what they are expected to add, so a residency in motion, which
@@ -781,7 +797,7 @@ public sealed partial class SdfMeshPathBake {
 
             var drawn = (group.Replaces ?? group);
 
-            if (!drawn.Done || drawn.PlacementRefused || (drawn.Mesh is null)) { continue; }
+            if (!drawn.Done || drawn.PlacementRefused || drawn.Speculative || (drawn.Mesh is null)) { continue; }
             var now = CanonicalTier(group, ViewTierOf(group, group.DemandPixel, bias));
             var moved = CanonicalTier(group, ViewTierOf(group, group.DemandPixel, rise ? bias + 1 : bias - 1));
 
@@ -839,6 +855,10 @@ public sealed partial class SdfMeshPathBake {
             var shown = (group.Replaces ?? group);
 
             if (shown.Mesh is null) { continue; }
+            if (shown.Speculative || shown.DetailHistory.Waiting) {
+                finer = finer.AddSaturating(shown.DrawableFloor is { } floor ? SdfMeshRegion.PlacedBytesOf(floor) : shown.PlacedBytes);
+                continue;
+            }
             finer = finer.AddSaturating(right: SdfMeshTier.BytesAt(bytes: shown.PlacedBytes, from: shown.Tier, to: FinerTierOf(bias: bias, group: group, pixel: pixel)));
         }
         m_finer = (m_productRevision, m_finerDemandRevision, bias, finer);
@@ -994,6 +1014,7 @@ public sealed partial class SdfMeshPathBake {
             if (outside) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand); }
         }
         group.TakeDemandBox();
+        group.DetailHistory = old.DetailHistory;
         group.Replaces = retry ? old.Replaces : old;
         if (retry) { old.Replaces = null; }
         Replace(group: group, index: index);

@@ -288,6 +288,7 @@ public sealed partial class SdfWorldTables {
 
         NotePosedRow(draw: in now, live: shows, record: record, recordChanged: true, row: row);
         if (!lookChanged) { return; }
+        if (before[SdfMeshRecord.EntryGenerationWord] != after[SdfMeshRecord.EntryGenerationWord]) { ForgetRowSelection(row); }
         if (now.Glass && shows) { _ = m_glassIndices.Add(item: row); } else { _ = m_glassIndices.Remove(item: row); }
         m_glassDrawCount = ((uint)m_glassIndices.Count);
         NoteCaster(index: row, known: true, now: in now, previous: in was, stands: shows);

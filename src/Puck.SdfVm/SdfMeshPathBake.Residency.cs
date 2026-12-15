@@ -90,6 +90,8 @@ public sealed partial class SdfMeshPathBake {
         m_observedTables = tables;
         m_allResident = false;
         m_regionNamedBytes = 0;
+        m_pricedSelection = default;
+        m_speculativeBytes = 0;
         m_regionRefused = 0;
         m_refusedAhead = 0;
         m_evictions.Clear();
@@ -715,7 +717,6 @@ public sealed partial class SdfMeshPathBake {
             }
             // The region's account is read every frame: the next frame's tiers are budgeted by it (Retier).
             m_regionNamedBytes = ((long)tables.MeshRegionNamedBytes);
-            ObserveCopies(tables.Grant);
             ServeAhead(tables: tables);
             var refused = tables.MeshRegionRefused;
             m_regionRefused = refused + m_refusedAhead;
@@ -851,6 +852,7 @@ public sealed partial class SdfMeshPathBake {
 
     private void RetryDraws(SdfFrame frame) {
         if (!LandsAhead) { return; }
+        if (m_detail is { } grant) { ObserveCopies(grant); }
         var started = 0;
         for (var at = m_drawRetries.Count - 1; at >= 0 && started < SdfMeshTier.FirstsPerFrame; at--) {
             var (group, due) = m_drawRetries[at];
@@ -926,15 +928,18 @@ public sealed partial class SdfMeshPathBake {
 
     // A shared template can have copies on both sides of the haze.
     // Hold its floor if any copy can still be drawn by a rendered eye.
-    private bool BeyondReach(Group group, SdfResidencyGrant grant) {
-        if (!float.IsFinite(grant.ResidentReach) || !group.HasDemandBox || HeldForm(group)) { return false; }
+    private bool BeyondReach(Group group, SdfResidencyGrant grant) =>
+        float.IsFinite(grant.ResidentReach) && !HeldForm(group) && Beyond(group, grant.Demand, grant.ResidentReach);
+
+    private bool Beyond(Group group, SdfDisplayDemand demand, float reach) {
+        if (!group.HasDemandBox) { return false; }
         if (CopiesOf(group) is not { } copies) {
             var (center, half) = WorldBox(group);
-            return grant.Demand.DistanceTo(center, half) > grant.ResidentReach;
+            return demand.DistanceTo(center, half) > reach;
         }
         for (var i = 0; i < copies.Count; i++) {
             var (center, half, _) = CopyBox(group.DemandCenter, group.DemandHalf, copies[i]);
-            if (grant.Demand.DistanceTo(center, half) <= grant.ResidentReach) { return false; }
+            if (demand.DistanceTo(center, half) <= reach) { return false; }
         }
         return true;
     }
@@ -1303,7 +1308,7 @@ public sealed partial class SdfMeshPathBake {
 
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-stale-coarser={coarser} demand-stale-finer={finer}");
             DescribeWaits(line: line);
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} spare-bytes={m_spareBytes}B/{m_decidedNamedBytes}B tiers-held-back={m_tiersHeldBack} coarsened={m_coarsened} spares-given={m_sparesGiven} retiers-after-settle=[moved:{m_retiersAfterSettle.Moved},bias:{m_retiersAfterSettle.Bias},still-finer:{m_retiersAfterSettle.StillFiner},still-coarser:{m_retiersAfterSettle.StillCoarser}] detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B speculative-bytes={m_speculativeBytes}B speculative-evictions={m_speculativeEvictions} speculative-starts={m_speculativeStarts} speculative-returns={m_speculativeReturns} region-refused={m_regionRefused} tiers-spare={m_tiersSpare} spare-bytes={m_spareBytes}B/{m_decidedNamedBytes}B tiers-held-back={m_tiersHeldBack} coarsened={m_coarsened} spares-given={m_sparesGiven} retiers-after-settle=[moved:{m_retiersAfterSettle.Moved},bias:{m_retiersAfterSettle.Bias},still-finer:{m_retiersAfterSettle.StillFiner},still-coarser:{m_retiersAfterSettle.StillCoarser}] detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
             for (var tier = 0; (tier < tierTriangles.Length); tier++) {
                 if (tierTriangles[tier] > 0) { _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tier{tier}={tierTriangles[tier]}tri@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm"); }
             }

@@ -508,6 +508,21 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     // budgets by (SdfResidencyGrant.RegionNamed) and the store's line prints. A residency's own share of it is the tables'
     // (SdfWorldTables.MeshRegionNamedBytes), which `world.residency` prints as `region-named`.
     private long NamedBytes => (m_arena.NamedWords * sizeof(uint));
+
+    // Only a last name can return physical bytes. A floor or another client can still need
+    // the same geometry when this observer's fine rows have all gone unused.
+    internal long ReclaimableBytes(SdfWorldTables client, HashSet<SdfMesh> detail) {
+        long bytes = 0;
+        lock (Gate) {
+            foreach (var piece in detail) {
+                if (m_uses.TryGetValue(piece, out var use) && use.Count == 1 && use.Clients[0] == client &&
+                    use.Names[0].Floors == 0 && StandsOne(piece)) {
+                    bytes += (long)SdfMeshRegion.PlacedWordsOf(piece) * sizeof(uint);
+                }
+            }
+        }
+        return bytes;
+    }
     // Brings the store's own state to the arena's latest plan, clip or trim.
     private void Apply(SdfWorldTables? planner) {
         Span<long> marks = stackalloc long[ApplySteps.Length + 1];

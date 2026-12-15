@@ -140,6 +140,7 @@ public sealed partial class SdfResidencySelector {
     public int Bias => Volatile.Read(location: ref m_bias);
     /// <summary>Gets the pool the mesh regions lie in.</summary>
     public PhysicalMemory Pool { get; }
+    public long? DeviceLimitBytes => m_account.TryReadTotals(Pool, out var limit, out _, out _) ? limit : null;
     /// <summary>Gets the bytes the pool the mesh regions lie in holds and has promised past its limit, which follows the
     /// system's budget for the process less the usage the ledgers do not hold (<see cref="MemoryAccount.Record"/>), and a
     /// profile's bar; zero while the pool fits its limit or nothing bounds it. Past it, storage the account admitted
@@ -290,7 +291,7 @@ public sealed partial class SdfResidencySelector {
                 var share = Whole(budget: budget);
 
                 if (share != long.MaxValue) { granted += share; }
-                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | grant {grant.Name}={((share == long.MaxValue) ? "unbounded" : $"{share}B")} named={grant.Named}B filled={grant.Filled}B wanted={WantedOf(grant: grant, now: Time.GetTimestamp())}B");
+                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | grant {grant.Name}={((share == long.MaxValue) ? "unbounded" : $"{share}B")} named={grant.Named}B filled={grant.Filled}B wanted={WantedOf(grant: grant, now: Time.GetTimestamp())}B speculative={grant.Speculative}B");
             }
             if (m_region is { } region) {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | region-limit={Bytes(bytes: ((region.LimitBytes == long.MaxValue) ? null : region.LimitBytes))} region-held-limit={Bytes(bytes: ((region.HeldLimitBytes == long.MaxValue) ? null : region.HeldLimitBytes))} region-held={region.Capacity}B region-reserved={region.Reserved}B region-retiring={region.Retiring}B region-spare={m_spare}B");
@@ -343,6 +344,40 @@ public sealed partial class SdfResidencySelector {
         }
     }
 
+    // The bias prices observed work. Optional admissions must also fit the actual store, after
+    // every observer's in-flight and waiting work. Debit each admission before the next observer
+    // can spend the same spare bytes, even if the product takes many frames to arrive.
+    private long SpeculativeRoom(long? usable, out long speculative) {
+        var capacity = Math.Min(usable ?? long.MaxValue, m_region?.LimitBytes ?? long.MaxValue);
+        var room = capacity == long.MaxValue ? capacity : capacity / 8L * SdfMeshTier.BudgetEighths;
+        var now = Time.GetTimestamp();
+        speculative = 0;
+        foreach (var peer in m_grants) {
+            speculative += peer.Speculative;
+            room = room.AddSaturating(-peer.Filled).AddSaturating(-WantedOf(peer, now));
+        }
+        return room;
+    }
+
+    internal long SpeculativeShortfall {
+        get {
+            var bounded = m_account.TryReadTotals(Pool, out var limit, out var held, out var promised);
+            lock (m_gate) {
+                var room = SpeculativeRoom(bounded ? UsableOf(limit, held, promised) : null, out var speculative);
+                return room < 0 ? -Math.Max(-speculative, room) : 0;
+            }
+        }
+    }
+
+    internal long SpareForDetail(SdfResidencyGrant grant, long filled, long wanted) {
+        var bounded = m_account.TryReadTotals(Pool, out var limit, out var held, out var promised);
+        lock (m_gate) {
+            grant.Filled = Math.Max(grant.Named, filled);
+            grant.Wanted = wanted;
+            return SpeculativeRoom(bounded ? UsableOf(limit, held, promised) : null, out _);
+        }
+    }
+
     private long m_pressureSince;
     private int m_offers;
     private long m_lastOffer;
@@ -389,6 +424,7 @@ public sealed partial class SdfResidencySelector {
         lock (m_gate) {
             grant.ReportedAt = 0;
             grant.OfferedAt = 0;
+            grant.Speculative = 0;
             if (grant.BounceRevision >= 0) { m_fallLevel = m_bounceLevel = -1; }
         }
     }
@@ -438,11 +474,12 @@ public sealed partial class SdfResidencySelector {
         }
     }
     // The bytes a bake may fill, for a residency that names, expects and asks for the given bytes.
-    internal long Budget(SdfResidencyGrant grant, long named, long filled, long wanted) {
+    internal long Budget(SdfResidencyGrant grant, long named, long filled, long wanted, long speculative) {
         var bounded = m_account.TryReadTotals(held: out var held, limit: out var limit, pool: Pool, promised: out var promised);
 
         lock (m_gate) {
             grant.Named = named;
+            grant.Speculative = Math.Clamp(speculative, 0L, named);
             grant.Filled = Math.Max(val1: named, val2: filled);
             grant.Wanted = Math.Max(val1: 0L, val2: wanted);
 
@@ -477,19 +514,20 @@ public sealed partial class SdfResidencySelector {
         var now = Time.GetTimestamp();
 
         foreach (var other in m_grants) {
-            filled += other.Filled;
+            filled += other.Filled - other.Speculative;
             wanted = wanted.AddSaturating(right: WantedOf(grant: other, now: now));
         }
 
+        var observed = grant.Filled - grant.Speculative;
         var room = (budget - filled);
 
         if (room >= 0L) {
-            return (grant.Filled + ((wanted > 0L)
+            return (observed + ((wanted > 0L)
                 ? ((long)((((Int128)room) * WantedOf(grant: grant, now: now)) / wanted))
                 : (room / Math.Max(val1: 1, val2: m_grants.Count))));
         }
 
-        return Math.Max(val1: 0L, val2: (grant.Filled + ((long)((((double)room) * grant.Filled) / Math.Max(val1: 1L, val2: filled)))));
+        return Math.Max(val1: 0L, val2: (observed + ((long)((((double)room) * observed) / Math.Max(val1: 1L, val2: filled)))));
     }
     // Under m_gate: the bytes a residency asked the room for, while its last report counts (FreshSeconds); a residency no
     // frame decides any more asks for nothing, so its last ask does not hold room another could fill.
@@ -528,7 +566,7 @@ public sealed partial class SdfResidencySelector {
             var named = 0L;
 
             foreach (var other in m_grants) {
-                named += other.Named;
+                named += other.Named - other.Speculative;
                 if ((other.ReportedAt == 0) || ((now - other.ReportedAt) > fresh)) { continue; }
                 if (other.Named > primary.Named) { primary = other; }
                 if ((other.ReportSerial > m_decidedSerial) && (other.ReportLimit >= limitNow)) { over |= other.Report.Over; }
@@ -683,6 +721,7 @@ public sealed partial class SdfResidencyGrant : IDisposable {
     // What the residency's draws name and what they are expected to name once its finer tiers land; written under the
     // selector's gate.
     internal long Named;
+    internal long Speculative;
     internal long Filled;
     // The bytes the finer tiers its budget held back at its last decision would add: what it asks of the room.
     internal long Wanted;
@@ -832,8 +871,9 @@ public sealed partial class SdfResidencyGrant : IDisposable {
     /// <param name="wanted">The bytes the finer tiers the budget held back at the residency's last decision would add;
     /// zero when it held none back. Negative reads as zero.</param>
     /// <returns>The budget, in bytes.</returns>
-    public long Budget(long named, long filled, long wanted = 0L) {
-        var budget = m_selector.Budget(filled: filled, grant: this, named: named, wanted: wanted);
+    /// <param name="speculative">Named bytes held solely for optional detail beyond the selection grace period.</param>
+    public long Budget(long named, long filled, long wanted = 0L, long speculative = 0L) {
+        var budget = m_selector.Budget(filled: filled, grant: this, named: named, wanted: wanted, speculative: speculative);
         var limit = m_selector.RegionLimitBytes;
 
         return ((limit == long.MaxValue) ? budget : Math.Min(val1: budget, val2: ((limit / 8L) * SdfMeshTier.BudgetEighths)));

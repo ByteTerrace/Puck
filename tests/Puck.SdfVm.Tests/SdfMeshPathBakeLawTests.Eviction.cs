@@ -12,8 +12,13 @@ public sealed partial class SdfMeshPathBakeLawTests {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_MissingVisibleMeshes")]
     private static extern bool MissingVisibleMeshes(SdfMeshPathBake bake);
 
-    [Fact]
-    public void EvictingVisibleDetailToAStandingFloorNeverHoldsTheCoveredFrame() {
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Demand")]
+    private static extern void SetGrantDemand(SdfResidencyGrant grant, SdfDisplayDemand demand);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EvictingVisibleDetailToAStandingFloorNeverHoldsTheCoveredFrame(bool unused) {
         var account = SdfTestMemory.Account();
         var clock = VirtualClock.ForDevice();
         var selector = new SdfResidencySelector(account, PhysicalMemory.Device, time: clock);
@@ -49,6 +54,10 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.True(rig.Engine.MeshStands(floor.Mesh));
         Assert.False(MissingVisibleMeshes(bake));
         var retiers = Retiers();
+        if (unused) {
+            SetGrantDemand(rig.Engine.Grant, SdfDisplayDemand.Capture(frame, 1080));
+            SdfSelectionFeedbackLawTests.ObserveUnused(rig);
+        }
 
         var memory = account.ReadAdmission(PhysicalMemory.Device);
         account.SetBudget(PhysicalMemory.Device, memory.Held + memory.Promised - 1);
@@ -86,6 +95,17 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Contains(" evicted=1 ", report);
         Assert.Contains("holes=0 hole-frames=0 ", report);
         Assert.Equal(retiers, Retiers());
+        if (unused) {
+            Assert.Contains(" speculative-evictions=1 ", bake.DescribeResidency(100f));
+            for (var i = 0; i < 2 * SdfMeshTier.BiasQuietFrames; i++) {
+                var covered = run.Dresser.Dress(frame);
+                SdfWorldTablesUploadLawTests.RenderRootCut(rig, covered);
+                bake.ObserveResidency(rig.Engine);
+                Assert.False(MissingVisibleMeshes(bake));
+            }
+            Assert.Equal(retiers, Retiers());
+            Assert.Contains(" speculative-returns=0 ", bake.DescribeResidency(100f));
+        }
 
         string Retiers() => bake.DescribeResidency(radius: 100f).Split(' ').Single(word => word.StartsWith("retiers=", StringComparison.Ordinal));
 

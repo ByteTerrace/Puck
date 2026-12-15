@@ -18,6 +18,54 @@ public sealed class SdfResidencySelectorLawTests {
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "Offer")]
     private static extern bool Offer(SdfResidencySelector selector, SdfResidencyGrant grant, float priority, out float next);
 
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "get_SpeculativeShortfall")]
+    private static extern long Shortfall(SdfResidencySelector selector);
+
+    [Fact]
+    public void UnseenDetailYieldsToAnotherWorldBeforeBiasCanRise() {
+        var account = Account();
+        account.SetBudget(PhysicalMemory.Device, 80 * Mebibyte);
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device);
+        using var seen = selector.Register("seat");
+        using var window = selector.Register("window");
+        _ = window.Budget(50 * Mebibyte, 50 * Mebibyte, speculative: 40 * Mebibyte);
+        _ = seen.Budget(30 * Mebibyte, 30 * Mebibyte, wanted: 12 * Mebibyte);
+        for (var i = 0; i < 4; i++) {
+            _ = seen.Decide(new(false, false, true, SdfMeshTier.HoldFrames));
+            _ = window.Decide(new(false, false, true, SdfMeshTier.HoldFrames));
+        }
+        Assert.Equal(0, selector.Bias);
+        Assert.Equal(22 * Mebibyte, Shortfall(selector));
+        Assert.Equal(60 * Mebibyte, seen.Budget(30 * Mebibyte, 30 * Mebibyte, wanted: 12 * Mebibyte));
+        _ = window.Budget(28 * Mebibyte, 28 * Mebibyte, speculative: 18 * Mebibyte);
+        Assert.Equal(0, Shortfall(selector));
+    }
+
+    [Fact]
+    public void ReturningAnEvictedTierNeedsContinuousRoomForItsActualFootprintAndDoublesAfterEachReturn() {
+        var history = new SdfSpeculativeDetail();
+        for (var i = 1; i <= 4; i++) {
+            history.Reclaim(512, serial: 30, camera: 1);
+            Assert.False(history.Observe(false, SdfSelectionUse.Unknown, 31, 2));
+            Assert.False(history.Observe(false, SdfSelectionUse.Used, 30, 2));
+            Assert.False(history.Observe(false, SdfSelectionUse.Used, 31, 1));
+            var delay = SdfMeshTier.BiasQuietFrames << i;
+            Assert.Equal(delay, history.RequiredQuietFrames);
+            Assert.False(history.Fits(512, 128, delay - 1));
+            Assert.False(history.Fits(511, 128, 1));
+            Assert.False(history.Fits(512, 128, delay - 1));
+            Assert.True(history.Fits(512, 128, 1));
+            history.Admitted();
+            Assert.False(history.Waiting);
+        }
+        history.Reclaim(512, serial: 30, camera: 1);
+        Assert.True(history.Observe(false, SdfSelectionUse.Used, 31, 2));
+        Assert.False(history.Waiting);
+        history.Reclaim(512, serial: 30, camera: 1);
+        Assert.True(history.Observe(true, SdfSelectionUse.Unknown, 0, 1));
+        Assert.False(history.Waiting);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

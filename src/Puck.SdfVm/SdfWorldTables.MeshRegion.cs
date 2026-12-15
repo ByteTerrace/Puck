@@ -621,6 +621,7 @@ public sealed partial class SdfWorldTables {
                     m_meshPublicationOwed |= (m_stagedDraws[index].Entry != row.Entry) || (index >= m_stagedCount);
                     MoveRowEntry(now: entry, row: index, was: ((index < m_stagedCount) && m_stagedDraws[index].NamesEntry) ? m_stagedDraws[index].Entry : -1);
                     if (!ReferenceEquals(objA: previous.Mesh, objB: draw.Mesh) || !sameRoster) { RowChanged(row: index); }
+                    else if ((mask & (1UL << SdfMeshRecord.GenerationWord)) != 0) { ForgetRowSelection(index); }
                     if (draw.Glass && shows) { _ = m_glassIndices.Add(item: index); } else { _ = m_glassIndices.Remove(item: index); }
                     NoteStagedRow(row: index, wasLive: wasLive, before: in before, wasGlass: wasGlass, wasCaster: wasCaster, draw: in draw, previous: in previous, record: record,
                         after: EntryWordsOf(entry: entry));
