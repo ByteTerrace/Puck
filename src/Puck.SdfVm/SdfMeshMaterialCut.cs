@@ -537,6 +537,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             Quads,
             Splits,
             Seams,
+            Topology,
             Copy,
             Mesh,
             Ended,
@@ -643,6 +644,16 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                         m_seams = null;
                         worked = true;
                     }
+                    m_phase = Phase.Topology;
+                    return true;
+                case Phase.Topology:
+                    m_seams ??= SdfMeshShell.Begin(m_positions, m_sites, m_indices, m_triangleMaterials,
+                        m_normals, m_triangleLimit, m_vertexLimit, m_scope.Allocator, m_scope.Owner);
+                    if (!m_seams.Advance(budget)) { return false; }
+                    m_seams.Dispose();
+                    m_seams = null;
+                    Within();
+                    worked = true;
                     (m_phase, m_next) = (Phase.Copy, 0);
                     return true;
                 case Phase.Copy:

@@ -1,0 +1,205 @@
+using System.Numerics;
+using Puck.Abstractions.Memory;
+
+namespace Puck.SdfVm;
+
+/// <summary>Closes shared triangle sides on welded sites before the planar merge or a spatial cut.</summary>
+public static class SdfMeshShell {
+    /// <summary>Begins a resumable pass over the triangles of a material cut. The pass preserves
+    /// their exterior edges and separates coincident diagonals. It splits a straight T at the
+    /// existing site and leaves a missing surface open. All buffers stay owned by the caller.</summary>
+    /// <param name="positions">The mesh vertices, extended in place as needed.</param>
+    /// <param name="sites">The first vertex at each vertex's position.</param>
+    /// <param name="indices">Three vertices per triangle, in winding order.</param>
+    /// <param name="materials">One material per triangle.</param>
+    /// <param name="normals">One shading normal per vertex.</param>
+    /// <param name="triangleLimit">The caller's bound on the triangle count.</param>
+    /// <param name="vertexLimit">The caller's bound on the vertex count.</param>
+    /// <param name="allocator">The allocator for the incident lists.</param>
+    /// <param name="owner">The owner of the working storage.</param>
+    public static Puck.SignedDistance.Baking.SdfLatticeSteps Begin(OwnedBuffer<Vector3> positions, OwnedBuffer<int> sites,
+        OwnedBuffer<uint> indices, OwnedBuffer<uint> materials, OwnedBuffer<Vector3> normals, long triangleLimit, long vertexLimit,
+        IAllocator? allocator, IAllocationObserver? owner) =>
+        new(Close(positions, sites, indices, materials, normals, triangleLimit, vertexLimit, allocator, owner));
+
+    private static IEnumerable<bool> Close(OwnedBuffer<Vector3> positions, OwnedBuffer<int> sites,
+        OwnedBuffer<uint> indices, OwnedBuffer<uint> materials, OwnedBuffer<Vector3> normals, long triangleLimit, long vertexLimit,
+        IAllocator? allocator, IAllocationObserver? owner) {
+        using var heads = new OwnedBuffer<int>(allocator, owner);
+        using var links = new OwnedBuffer<int>(allocator, owner);
+        using var seen = new OwnedBuffer<int>(allocator, owner);
+        using var repeats = new OwnedBuffer<(int A, int B)>(allocator, owner);
+        using var boundary = new OwnedBuffer<int>(allocator, owner);
+        heads.Resize(positions.Length);
+        seen.Resize(positions.Length);
+        links.Resize(indices.Length, clear: false);
+
+        for (var half = 0; half < indices.Length; half++) {
+            if ((half & 8191) == 0) { yield return false; }
+            Link(half);
+        }
+        for (var site = 0; site < heads.Length; site++) {
+            if ((site & 1023) == 0) { yield return false; }
+            var odd = 0;
+            for (var h = heads[site] - 1; h >= 0; h = links[h] - 1) {
+                var to = Site(Next(h));
+                if (site < to && seen[to] == site + 1) { repeats.Add((site, to)); }
+                seen[to] = site + 1;
+                // Every side of a closed fan appears once incoming and once outgoing.
+                odd ^= to ^ Site(Previous(h));
+            }
+            if (odd != 0) { boundary.Add(site); }
+        }
+        seen.Free();
+
+        for (var i = 0; i < repeats.Length; i++) {
+            if ((i & 63) == 0) { yield return false; }
+            Separate(repeats[i].A, repeats[i].B);
+        }
+        for (var i = 0; i < boundary.Length; i++) {
+            if ((i & 63) == 0) { yield return false; }
+            var a = boundary[i];
+            for (var ab = heads[a] - 1; ab >= 0; ab = links[ab] - 1) {
+                var b = Site(Next(ab));
+                if (Single(ab)) { Stitch(ab, a, b); }
+            }
+        }
+
+        static int Next(int h) => h % 3 == 2 ? h - 2 : h + 1;
+        static int Previous(int h) => h % 3 == 0 ? h + 2 : h - 1;
+        int Site(int half) => sites[(int)indices[half]];
+        void Link(int h) {
+            ref var first = ref heads[Site(h)];
+            links[h] = first;
+            first = h + 1;
+        }
+        void Replace(int h, uint vertex) {
+            var site = Site(h);
+            ref var link = ref heads[site];
+            while (link != h + 1) { link = ref links[link - 1]; }
+            link = links[h];
+            indices[h] = vertex;
+            Link(h);
+        }
+        bool Has(int from, int to, int except = -1) {
+            for (var h = heads[from] - 1; h >= 0; h = links[h] - 1) {
+                if (h != except && Site(Next(h)) == to) { return true; }
+            }
+            return false;
+        }
+        bool Single(int h) {
+            var a = Site(h);
+            var b = Site(Next(h));
+            return a != b && !Has(a, b, h) && !Has(b, a);
+        }
+        void Separate(int a, int b) {
+            var best = float.NegativeInfinity;
+            var left = -1;
+            var right = -1;
+            var u = positions[a];
+            var v = positions[b];
+            var edge = v - u;
+            var count = 0;
+            var reverse = 0;
+            for (var ba = heads[b] - 1; ba >= 0; ba = links[ba] - 1) {
+                if (Site(Next(ba)) == a) { reverse++; }
+            }
+            if (reverse < 2 || edge.LengthSquared() == 0f) { return; }
+            var bestTurn = float.NegativeInfinity;
+            var firstHalf = -1;
+            var secondHalf = -1;
+            var wedge = Vector3.Zero;
+            var axis = Vector3.Normalize(edge);
+            for (var ab = heads[a] - 1; ab >= 0; ab = links[ab] - 1) {
+                if (Site(Next(ab)) != b) { continue; }
+                count++;
+                var c = Site(Previous(ab));
+                var x = positions[c];
+                for (var ba = heads[b] - 1; ba >= 0; ba = links[ba] - 1) {
+                    if (Site(Next(ba)) != a) { continue; }
+                    var d = Site(Previous(ba));
+                    if (c == d) { continue; }
+                    var y = positions[d];
+
+                    // Two distinct sheets can touch along a whole edge. The two adjacent
+                    // half-planes bound a wedge in the plane normal to the edge.
+                    var p = x - u - Vector3.Dot(x - u, axis) * axis;
+                    var q = y - u - Vector3.Dot(y - u, axis) * axis;
+                    var radius = MathF.Min(p.Length(), q.Length());
+                    if (!(radius > 0)) { continue; }
+                    var px = Vector3.Normalize(p);
+                    var qx = Vector3.Normalize(q);
+                    var turn = Vector3.Dot(px, qx);
+                    if (turn > bestTurn && turn > -0.99999f) {
+                        (bestTurn, firstHalf, secondHalf) = (turn, ab, ba);
+                        wedge = Vector3.Normalize(px + qx) * MathF.Min(0.00008f, 0.03125f * MathF.Min(radius, edge.Length()));
+                    }
+                    if (materials[ba / 3] != materials[ab / 3] || Has(c, d) || Has(d, c)) { continue; }
+                    // ABC, BAD become ADC, BCD. Prefer the flattest, most local pair.
+                    var normal = Vector3.Cross(edge, x - y);
+                    var first = Vector3.Cross(y - u, x - u);
+                    var second = Vector3.Cross(x - v, y - v);
+                    if (Vector3.Dot(normal, first) <= 0 || Vector3.Dot(normal, second) <= 0) { continue; }
+                    if (!(normal.LengthSquared() > 0f)) { continue; }
+                    var distortion = Vector3.Cross(edge, x - u);
+                    var distance = MathF.Abs(Vector3.Dot(distortion, y - u));
+                    var score = -distance / normal.Length();
+                    if (score < -0.00008f) { continue; }
+                    if (score > best) { (best, left, right) = (score, ab, ba); }
+                }
+            }
+            if (count < 2) { return; }
+            if (left >= 0) {
+                Replace(Next(left), indices[Previous(right)]);
+                Replace(Next(right), indices[Previous(left)]);
+                return;
+            }
+            if (firstHalf < 0 || indices.Length / 3 + 2 > triangleLimit || positions.Length + 2 > vertexLimit) { return; }
+            var middle = (u + v) * 0.5f;
+            var point = middle + wedge;
+            if (point == middle || point == u || point == v) { return; }
+            var shared = positions.Length;
+            // Bound the separation to 80 micrometres and keep each face's material and
+            // interpolated corner normal. Both halves use the same new geometric site.
+            Split(firstHalf, Add(firstHalf));
+            Split(secondHalf, Add(secondHalf));
+
+            uint Add(int h) {
+                var normal = normals[(int)indices[h]] + normals[(int)indices[Next(h)]];
+                normals.Add(normal.LengthSquared() > 0 ? Vector3.Normalize(normal) : normals[(int)indices[h]]);
+                positions.Add(point);
+                sites.Add(shared);
+                heads.Add(0);
+                return (uint)(positions.Length - 1);
+            }
+        }
+        void Stitch(int ab, int a, int b) {
+            var u = positions[a];
+            var v = positions[b];
+            var e = v - u;
+            var length = e.LengthSquared();
+            if (length == 0 || indices.Length / 3 >= triangleLimit) { return; }
+            for (var bm = heads[b] - 1; bm >= 0; bm = links[bm] - 1) {
+                if (!Single(bm)) { continue; }
+                var m = Site(Next(bm));
+                var c = Site(Previous(ab));
+                if (m == c || !Has(m, a) || Has(a, m) || Has(m, c) || Has(c, m)) { continue; }
+                var relative = positions[m] - u;
+                var along = Vector3.Dot(e, relative) / length;
+                if (along <= 0 || along >= 1 || (relative - e * along).LengthSquared() > length * 1e-8f) { continue; }
+                Split(ab, indices[Next(bm)]);
+                return;
+            }
+        }
+        void Split(int ab, uint vertex) {
+            var old = indices.Length;
+            indices.Add(vertex);
+            indices.Add(indices[Next(ab)]);
+            indices.Add(indices[Previous(ab)]);
+            materials.Add(materials[ab / 3]);
+            links.Resize(indices.Length, clear: false);
+            Replace(Next(ab), vertex);
+            for (var h = old; h < indices.Length; h++) { Link(h); }
+        }
+    }
+}
