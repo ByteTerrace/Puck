@@ -1733,21 +1733,18 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var thinSplit = m_planThinSplit;
 
         foreach (var _ in Initialize(thinSplit, cellCount)) { yield return false; }
-        if (hasThin) {
+        if (thinFinest > ordinary) {
             foreach (var (cell, x, y, z) in m_band.Cells()) {
                 if ((++progress & 63) == 0) { yield return false; }
                 var axes = m_thin[cell];
                 if (axes == 0) { continue; }
 
-                foreach (var (i, j, k) in CellsAround(cell)) {
-                    if ((i != x && j != y && k != z) || m_band.SkippedAt(i, j, k)) { continue; }
-                    var neighbour = CellIndex(i, j, k);
-                    if (thinFinest > ordinary) { thinSplit[neighbour] |= axes; }
-                    // A thin wall can close into a single patch where it thickens.
-                    // Measure the crossed patch, leaving clear neighbours to the ring.
-                    if (!essential[neighbour] && SdfDualContouring.PatchesAt(coarseSigns, i, j, k) != 0) {
-                        essential[neighbour] = true;
-                        held[neighbour] |= HeldByPatches;
+                for (var dz = Math.Max(val1: 0, val2: (z - 1)); (dz <= Math.Min(val1: (cellsZ - 1), val2: (z + 1))); dz++) {
+                    for (var dy = Math.Max(val1: 0, val2: (y - 1)); (dy <= Math.Min(val1: (cellsY - 1), val2: (y + 1))); dy++) {
+                        for (var dx = Math.Max(val1: 0, val2: (x - 1)); (dx <= Math.Min(val1: (cellsX - 1), val2: (x + 1))); dx++) {
+                            // A cell meeting this one at a corner alone shares only a coarse sample.
+                            if ((((dx != x) ? 1 : 0) + ((dy != y) ? 1 : 0) + ((dz != z) ? 1 : 0)) < 3) { thinSplit[CellIndex(x: dx, y: dy, z: dz)] |= axes; }
+                        }
                     }
                 }
             }

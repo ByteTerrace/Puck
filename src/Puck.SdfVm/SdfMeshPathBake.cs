@@ -4073,7 +4073,12 @@ public sealed partial class SdfMeshPathBake {
     private void Split(Group group) {
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        var field = group.CreaseIso == 0f && group.TryGetProjectedEvaluator(group.FieldCount, out var projected) ? projected : null;
+        // Repeated CPU point walks are affordable only for the small, direct programs.
+        // An indexed projection can still visit every branch of a large instance at a
+        // crease. Its surface rows have already sampled the field and its contour uses
+        // those normals and lattice signs throughout the solve, weld and diagonal pass.
+        var field = group.CreaseIso == 0f && group.TryGetProjectedEvaluator(group.FieldCount, out var projected) &&
+            projected is { IndexesRegions: false } ? projected : null;
         var finishing = group.Contour!.BeginFinish(group.DiagnosticCell, group.Memory, group.Allocator, field);
         Advance(finishing, () => Materials(group, finishing.Take(), started), finishing.Dispose);
     }

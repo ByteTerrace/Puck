@@ -45,7 +45,7 @@ Each group goes through five stages on the engine's job pool, as background `Bak
 
 An air gap can narrow to a line inside a cell. A thin solid can also end in a crease there. The two sharpest opposing tangent planes determine a common line. The contour joins the sides of a thin solid only if that line enters the cell.
 
-After welding, `SdfContourRims` checks suspect faces against the projected field at their centres. It tries moving one corner at a time, including along the tangent that increases signed area. Every proposed placement checks the triangles sharing that vertex against the lattice and the field before the contour splits the shading normals.
+After welding a small field program, `SdfContourRims` checks suspect faces against the projected field at their centres. It tries moving one corner at a time, including along the tangent that increases signed area. Every proposed placement checks the triangles sharing that vertex against the lattice and the field before the contour splits the shading normals. Larger programs with regional indexes use their measured crossing normals throughout placement, welding and the choice of diagonal. This avoids a separate walk through a large instruction set at each trial point.
 
 ### Work across bake units
 
@@ -136,7 +136,7 @@ The unmeasured ring around a finer region contours on the same grid. Its outer f
 Three invariants keep two-round refinement crack-free:
 
 1. Sheet-closing passes never read or modify interpolated samples; thin-sheet cells always refine densely.
-2. Glyph bounds, thin cells, multi-patch cells and single-round splits always measure their full grids. Multi-patch cells also measure their face and edge neighbours so both patches retain their crossings before the transition ring starts. A thin sheet measures the crossed neighbours at its rim even where the surface thickens into a single patch.
+2. Glyph bounds, thin cells, multi-patch cells and single-round splits always measure their full grids. Multi-patch cells also measure their face and edge neighbours so both patches retain their crossings before the transition ring starts. A thin sheet keeps its direct measurements and any measured neighbour at the rim takes its full grid.
 3. Every fine cell the surface can enter has all eight corners measured within the sub-cell bound, and sign-block marking stays a strict superset aligned to whole sub-cells.
 
 The main bake and the field-level oracle share `SdfFieldCertificate`. A coarse sample can answer a fine vertex when the field's reciprocal Lipschitz bound, after rounding allowance, proves its sign through every incident edge. The planner keeps exact queries for thin sheets, multiple patches, glyphs, interpolation grids and first-round stencils. A compact list maps the remaining GPU replies back to shared sample slots. At crossing selection, a refined cell with the same certified sign throughout its interpolation support needs no gradient rows of its own. The bake report's `certified` counts the omitted fine queries and uniform cells separately.

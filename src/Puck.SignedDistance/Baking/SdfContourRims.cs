@@ -80,6 +80,14 @@ internal static class SdfContourRims {
                 var across = contour.PositionOf(current.B) - contour.PositionOf(current.C);
                 var direction = Vector3.Cross(across, normal);
                 var magnitude = direction.LengthSquared();
+                // A surface branch can curve back over the tangent intersection.
+                // Try its own nearest point before moving the corner along the rim.
+                var local = Slope(start);
+                if (local.LengthSquared() > 0f && field.TryDistance(Fixed(start), out var value, out _)) {
+                    var foot = -local * ((float)(double)value / local.LengthSquared());
+                    Try(foot);
+                    Try(0.5f * foot);
+                }
                 if (magnitude > 0f) {
                     var amount = (0.1f * area.Length() - Vector3.Dot(normal, area)) / magnitude;
                     Try(direction * amount);
@@ -88,8 +96,9 @@ internal static class SdfContourRims {
                 // triangle on that face with a smaller shift than turning the face.
                 var unit = Vector3.Normalize(area);
                 var tangent = Vector3.Normalize(Vector3.Cross(across, unit));
-                for (var step = 1; step <= 4; step++) {
-                    var distance = limit * (step * step / 16f);
+                var edge = Vector3.Normalize(across);
+                for (var step = 1; step <= 7; step++) {
+                    var distance = limit * (step * step / 64f);
                     if (distance * distance >= best) { break; }
                     Try(distance * unit);
                     Try(-distance * unit);
@@ -97,6 +106,12 @@ internal static class SdfContourRims {
                     Try(-distance * normal);
                     Try(distance * tangent);
                     Try(-distance * tangent);
+                    Try(distance * edge);
+                    Try(-distance * edge);
+                    Try(distance * (tangent + unit) * 0.70710678f);
+                    Try(distance * (tangent - unit) * 0.70710678f);
+                    Try(distance * (-tangent + unit) * 0.70710678f);
+                    Try(distance * (-tangent - unit) * 0.70710678f);
                     yield return false;
                 }
                 current = new(current.B, current.C, current.A);
