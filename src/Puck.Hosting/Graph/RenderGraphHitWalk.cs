@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Abstractions.Cameras;
 using Puck.Commands;
 using Puck.Maths;
@@ -16,6 +17,16 @@ public interface IRenderGraphHitScene {
     /// <param name="camera">The camera when this returns <see langword="true"/>.</param>
     /// <returns><see langword="true"/> when the instance renders from a camera.</returns>
     bool TryCamera(int instance, out CameraSnapshot camera);
+    /// <summary>Finds the camera and the glass rectangle its image spans for a surface hit.
+    /// Display panes show an image directly and use <see cref="TryCamera"/>.</summary>
+    /// <param name="instance">The producer instance.</param>
+    /// <param name="camera">The camera that rendered this image.</param>
+    /// <param name="window">Normalized left, top, right and bottom. A mirror reverses left and right.</param>
+    /// <returns>Whether the image has a camera.</returns>
+    bool TrySurfaceCamera(int instance, out CameraSnapshot camera, out Vector4 window) {
+        window = new(0f, 0f, 1f, 1f);
+        return TryCamera(instance, out camera);
+    }
     /// <summary>Finds the surface a ray meets in an instance's own world: the nearest point of what the instance
     /// renders along the ray.</summary>
     /// <param name="instance">The instance's index in its <see cref="RenderGraphInstanceSet"/>.</param>
@@ -146,6 +157,7 @@ public static class RenderGraphHitWalk {
 
             var end = Continue(
                 camera: out var camera,
+                window: out var window,
                 current: current,
                 depth: (steps.Count - 1),
                 hit: nearestHit,
@@ -164,14 +176,22 @@ public static class RenderGraphHitWalk {
                 );
             }
 
+            // A screen hit names the full glass. The fitted frustum projects just
+            // the rendered part of it. Apply the inverse before starting at Near.
+            var x = nearestHit.Coordinate.X / FixedQ4816.FromInteger(mapping.SourceWidth);
+            var y = nearestHit.Coordinate.Y / FixedQ4816.FromInteger(mapping.SourceHeight);
+            var width = FixedQ4816.FromDouble(window.Z - window.X);
+            var height = FixedQ4816.FromDouble(window.W - window.Y);
+            if (width == FixedQ4816.Zero || height <= FixedQ4816.Zero) {
+                return new RenderGraphHitPath(steps, RenderGraphHitEnd.OffSource, current);
+            }
+            x = (x - FixedQ4816.FromDouble(window.X)) / width;
+            y = (y - FixedQ4816.FromDouble(window.Y)) / height;
+            if (x < FixedQ4816.Zero || x > FixedQ4816.One || y < FixedQ4816.Zero || y > FixedQ4816.One) {
+                return new RenderGraphHitPath(steps, RenderGraphHitEnd.OffSource, current);
+            }
             current = producer;
-            currentRay = SourceRay.Through(
-                camera: camera,
-                image: new FixedVector2(
-                    X: (nearestHit.Coordinate.X / FixedQ4816.FromInteger(value: mapping.SourceWidth)),
-                    Y: (nearestHit.Coordinate.Y / FixedQ4816.FromInteger(value: mapping.SourceHeight))
-                )
-            );
+            currentRay = SourceRay.Through(camera, new FixedVector2(x, y));
         }
     }
     /// <summary>Walks a point on the display: the topmost pane under it (<see cref="SourcePanes.Topmost"/>, the last in
@@ -232,6 +252,7 @@ public static class RenderGraphHitWalk {
             // The pane is no screen: entering its instance spends no level of the limit.
             var end = Continue(
                 camera: out var camera,
+                window: out _,
                 current: -1,
                 depth: 0,
                 hit: hit,
@@ -276,8 +297,9 @@ public static class RenderGraphHitWalk {
 
     // Decides whether a hit continues into another instance. `current` is -1 for the display, which reads every
     // instance it shows directly.
-    private static RenderGraphHitEnd? Continue(RenderGraphInstanceSet set, IRenderGraphHitScene scene, int current, int depth, int maxDepth, SourceMapping mapping, SourceHit hit, out int producer, out CameraSnapshot camera) {
+    private static RenderGraphHitEnd? Continue(RenderGraphInstanceSet set, IRenderGraphHitScene scene, int current, int depth, int maxDepth, SourceMapping mapping, SourceHit hit, out int producer, out CameraSnapshot camera, out Vector4 window) {
         producer = -1;
+        window = default;
         camera = default;
 
         if (!hit.IsOnSource) {
@@ -302,10 +324,7 @@ public static class RenderGraphHitWalk {
         if (depth >= maxDepth) {
             return RenderGraphHitEnd.DepthLimit;
         }
-        if (!scene.TryCamera(
-            camera: out camera,
-            instance: producer
-        )) {
+        if (!(current < 0 ? scene.TryCamera(producer, out camera) : scene.TrySurfaceCamera(producer, out camera, out window))) {
             return RenderGraphHitEnd.NoCamera;
         }
 

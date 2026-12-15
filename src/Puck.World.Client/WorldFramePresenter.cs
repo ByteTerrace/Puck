@@ -2194,6 +2194,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 height: height,
                 region: region,
                 renderInstance: ViewProducerName(view: m_views.Count),
+                routedAuthority: m_seatRoutes[slot].Scene?.Authority,
                 slot: slot,
                 source: source,
                 target: target,

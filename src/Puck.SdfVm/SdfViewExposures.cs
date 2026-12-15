@@ -47,6 +47,7 @@ public sealed class SdfViewExposures {
         internal ReferenceRevision Cut;
         internal byte Audience;
         internal long Generation;
+        internal int ProbeLevels;
         internal bool SampleOwed;
         internal bool MeterOwed;
         internal float Multiplier;
@@ -272,6 +273,13 @@ public sealed class SdfViewExposures {
             m_views[index].Multiplier = exposure.GainAt(ev100: (float.IsFinite(f: m_views[index].Ev100) ? m_views[index].Ev100 : exposure.Ev100));
             m_views[index].LightScale = SdfPhotometry.StoredLightScale(held: m_views[index].LightScale, multiplier: m_views[index].Multiplier);
             return;
+        }
+        // A quality step changes the set of probes under the same eye. Ask
+        // for the new sample while retaining the old light as the start of
+        // the adaptation curve, just as when a trace hands off to probes.
+        if (m_views[index].ProbeLevels != frame.IndirectLevels) {
+            m_views[index].ProbeLevels = frame.IndirectLevels;
+            m_views[index].SampleOwed = true;
         }
         SampleCamera(index: index, irradiance: irradiance, view: view, cut: cut);
 

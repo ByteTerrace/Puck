@@ -123,13 +123,29 @@ public static class WorldPortalVisibility {
     /// <param name="glass">The screen row whose face is the glass.</param>
     /// <returns>The rectangle: its left, top, right and bottom.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="glass"/> is <see langword="null"/>.</exception>
-    public static Vector4 Window(in CameraSnapshot camera, WorldScreen glass) {
+    /// <param name="shared">Other seat cameras that may read this same producer.</param>
+    public static Vector4 Window(in CameraSnapshot camera, WorldScreen glass, WorldWindowViewers shared = default) {
+        var combined = VisibleWindow(in camera, glass);
+        if (shared.Seats is { } viewports) {
+            foreach (ref readonly var seat in viewports.Seats) {
+                if (!seat.Present || seat.RoutedAuthority != shared.Authority || seat.Camera == camera ||
+                    VisibleWindow(seat.Camera, glass) is not { } part) { continue; }
+                combined = combined is { } held
+                    ? new Vector4(MathF.Min(held.X, part.X), MathF.Min(held.Y, part.Y), MathF.Max(held.Z, part.Z), MathF.Max(held.W, part.W))
+                    : part;
+            }
+        }
+        return combined ?? WholeWindow;
+    }
+    // An unseen seat contributes no area. Only the final union falls back to the
+    // whole glass when nobody sees it and the graph requests a standing picture.
+    private static Vector4? VisibleWindow(in CameraSnapshot camera, WorldScreen glass) {
         ArgumentNullException.ThrowIfNull(argument: glass);
 
         Span<Vector3> visible = stackalloc Vector3[VisibleCapacity];
         var count = Visible(camera: in camera, glass: glass, visible: visible);
 
-        if (count == 0) { return WholeWindow; }
+        if (count == 0) { return null; }
 
         var right = Vector3.Normalize(value: glass.Right);
         var up = Vector3.Normalize(value: glass.Up);

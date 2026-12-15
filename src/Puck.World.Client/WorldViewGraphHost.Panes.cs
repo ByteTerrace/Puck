@@ -437,6 +437,14 @@ public sealed partial class WorldViewGraphHost : IRenderGraphHitScene {
         return false;
     }
     /// <inheritdoc/>
+    bool IRenderGraphHitScene.TrySurfaceCamera(int instance, out CameraSnapshot camera, out Vector4 window) {
+        camera = default;
+        window = WorldPortalVisibility.WholeWindow;
+        if (InstanceName(index: instance) is not { } name || ViewScenes?.AccessOf(name).Available == false) { return false; }
+        if (Pickers is { } passes && passes.TryWindowImage(name, out camera, out window)) { return true; }
+        return ((IRenderGraphHitScene)this).TryCamera(instance, out camera);
+    }
+    /// <inheritdoc/>
     /// <remarks>A view answers through <see cref="ViewScenes"/>: a session finds the surface in its destination's
     /// world, which is where a pick through a portal lands.</remarks>
     bool IRenderGraphHitScene.TrySurface(int instance, SourceRay ray, out FixedVector3 point) {

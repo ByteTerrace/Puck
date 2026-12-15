@@ -6,7 +6,7 @@ namespace Puck.World;
 public sealed partial class WorldRenderSettings {
     /// <summary>The share of a row's bound a view held in a row past it must fall below before it takes the row again
     /// (<see cref="NestedRowIndex"/>).</summary>
-    public const double NestedHysteresis = 0.9;
+    public const double NestedHysteresis = Puck.Hosting.RenderGraphExtent.ShrinkThreshold;
 
     // The row each named nested view holds, by its index in m_heldTable (its count past every row). A view's row moves its
     // graph's shadow resolution, which rebuilds the graph and redraws every cascade cold, so a view near a bound holds its
@@ -125,8 +125,13 @@ public sealed partial class WorldRenderSettings {
     private static int FirstRowOf(IReadOnlyList<WorldNestedViewQuality>? table, double share, double bound) {
         var count = (table?.Count ?? 0);
 
-        for (var index = 0; (index < count); index++) {
-            if (share <= (table![index].Share * bound)) { return index; }
+        // Compare held allocations, including their shrink band. Metering a
+        // continuous fraction here used to rebuild the shadow and probe tiers
+        // while the graph itself was still in the very same extent step.
+        if (count == 0 || !double.IsFinite(share)) { return count; }
+        var needed = Puck.Hosting.RenderGraphExtent.Quantize(Math.Max(0d, share));
+        for (var index = 0; index < count; index++) {
+            if (needed <= Puck.Hosting.RenderGraphExtent.Quantize(table![index].Share) * bound) { return index; }
         }
         return count;
     }

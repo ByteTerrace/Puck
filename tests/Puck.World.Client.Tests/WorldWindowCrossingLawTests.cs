@@ -15,6 +15,61 @@ namespace Puck.World.Client.Tests;
 /// traveler.</summary>
 public sealed class WorldWindowCrossingLawTests {
     [Fact]
+    public void SharedSeatsRenderTheUnionOfSnappedSliversAndAnUnseenSeatAddsNothing() {
+        var screen = new WorldScreen(0, Vector3.Zero, Vector3.UnitX, Vector3.UnitY, 5f, 2f, 0.01f, 0f,
+            new WorldScreenSource.View("glass"), default);
+        var source = WorldWindowFrustumFit.Glass(screen);
+        static Puck.Abstractions.Cameras.CameraSnapshot Eye(float x) =>
+            new(new Vector3(x, 0f, 1f), Vector3.UnitX, Vector3.UnitY, -Vector3.UnitZ, 0.25f, 1f);
+        var first = Eye(-3f);
+        var second = Eye(1f);
+        var seats = new WorldSeatViewports();
+        seats.Publish(0, default, first, 800, 600);
+        seats.Publish(1, default, second, 800, 600);
+        seats.Publish(2, default, Eye(20f), 800, 600);
+        seats.Publish(3, default, Eye(4f), 800, 600, routedAuthority: "other");
+        var viewers = new WorldWindowViewers(seats);
+        var left = WorldPortalVisibility.Window(first, screen);
+        var right = WorldPortalVisibility.Window(second, screen);
+        Assert.True(WorldWindowFrustumFit.TryFitWindow(in first, screen, source, source, out var fit, viewers));
+        Assert.Equal(new Vector4(left.X, left.Y, right.Z, right.W), fit.Window);
+        Assert.InRange(fit.Window.Z - fit.Window.X, 0.44f, 0.5f);
+        Assert.Equal(MathF.Floor(left.X / WorldPortalVisibility.WindowStep), left.X / WorldPortalVisibility.WindowStep);
+        Assert.Equal(MathF.Ceiling(right.Z / WorldPortalVisibility.WindowStep), right.Z / WorldPortalVisibility.WindowStep);
+        var part = WorldWindowFrustumFit.Part(source, fit.Window);
+        Assert.Equal(part.HalfWidth / part.HalfHeight, fit.Camera.AspectRatio, 4);
+        Assert.Equal(1f, fit.Camera.Near, 4);
+        Assert.True(WorldWindowFrustumFit.TryFitWindow(in first, screen, source, source, out var mirror, viewers, reflects: true));
+        Assert.Equal(new Vector4(right.Z, left.Y, left.X, right.W), mirror.Window);
+
+        var other = Eye(4f);
+        var routed = new WorldWindowViewers(seats, "other");
+        Assert.Equal(WorldPortalVisibility.Window(other, screen), WorldPortalVisibility.Window(other, screen, routed));
+        seats.BeginFrame();
+        var region = new Puck.Abstractions.Presentation.NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f);
+        seats.Publish(0, region, other, 800, 600, routedAuthority: "other");
+        Assert.Null(seats.Viewer);
+        Assert.Equal(0f, seats.ViewerPixelsPerMetre);
+        Assert.Equal(1200f, seats.PixelsPerMetreOf("other"));
+        seats.Publish(1, region, first, 800, 400);
+        Assert.Equal(first, seats.Viewer);
+        Assert.Equal(800f, seats.ViewerPixelsPerMetre);
+    }
+
+    [Fact]
+    public void NestedQualityChangesOnlyAtAnExtentStepAndHoldsThroughTheShrinkBand() {
+        WorldNestedViewQuality[] table = [new(0.3f, IndirectLevels: 1), new(0.5f, IndirectLevels: 2)];
+        static double Step(double share) => Puck.Hosting.RenderGraphExtent.Quantize(share);
+        var step = Step(table[0].Share);
+        Assert.Equal(0, WorldRenderSettings.NestedRowIndex(table, 0.299, -1));
+        Assert.Equal(0, WorldRenderSettings.NestedRowIndex(table, step, 0));
+        Assert.Equal(1, WorldRenderSettings.NestedRowIndex(table, double.BitIncrement(step), 0));
+        Assert.Equal(1, WorldRenderSettings.NestedRowIndex(table, 0.299, 1));
+        Assert.Equal(0, WorldRenderSettings.NestedRowIndex(table, 0.25, 1));
+        Assert.Equal(2, WorldRenderSettings.NestedRowIndex(table, 1d, 1));
+    }
+
+    [Fact]
     public void AWindowDemandsOnlyTheHeightItsViewerCanRead() {
         var camera = new Puck.Abstractions.Cameras.CameraSnapshot(AspectRatio: 1f, Forward: -Vector3.UnitZ,
             Position: Vector3.Zero, Right: Vector3.UnitX, TanHalfFieldOfView: 0.25f, Up: Vector3.UnitY);

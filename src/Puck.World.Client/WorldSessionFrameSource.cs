@@ -8,7 +8,7 @@ namespace Puck.World.Client;
 /// (<see cref="WorldSessionMirror.PresentationSeconds"/>, read by <see cref="WorldSessionSceneEmitter"/>), never the host's
 /// frame interval, so it stops while the destination is paused as the destination's own view does. Before each capture
 /// it has the world capture its own frame (the <c>captureHostFirst</c> action), so a window session fits against the
-/// seat camera of the frame it renders in (<see cref="WorldWindowFrustumFit.FitFrom(Func{Puck.Abstractions.Cameras.CameraSnapshot?}, Func{WorldDefinition?}, Func{WorldDefinition}, Func{WorldScreen?}, string?)"/>), whatever order the frame's
+/// seat camera of the frame it renders in (<see cref="WorldWindowFrustumFit.FitFrom"/>), whatever order the frame's
 /// residencies prepare in.
 /// </summary>
 /// <param name="inner">The session's composition, whose dresser is its <see cref="WorldSessionSceneEmitter"/>.</param>

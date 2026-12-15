@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Jobs;
 using System.Numerics;
 using Puck.Abstractions.Gpu;
@@ -526,6 +527,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             entry.RenderedScope = PosesOf(entry: entry, tables: tables);
             entry.RenderedBindings = entry.Bindings;
             entry.RenderedScale = entry.CurrentScale;
+            lock (m_imageWindowsGate) { entry.RenderedWindow = m_imageWindows.GetValueOrDefault(instance); }
             if (entry.SampleRenderedFrame == m_frame) { entry.Temporal.Rendered(); }
         }
     }
@@ -564,6 +566,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // instance's for the generation it is stamped with, and nothing of it survives into another.
     private static void ForgetRetained(Entry entry) {
         entry.PortalSight.Forget();
+        entry.RenderedWindow = default;
         entry.Picker.Clear();
         entry.DiagnosticPicker.Clear();
         entry.Temporal.Reset();
@@ -1049,8 +1052,10 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         residency.Observe(reader: instance);
         // The sight walk decides which worlds are wanted, including rate-held windows.
         var staged = residency.Stage(context: in context);
-        NoteImageWindow(instance: instance, residency: residency);
-        if (staged) { PrepareGlass(context: in context, instance: instance); }
+        if (staged) {
+            NoteImageWindow(instance: instance, residency: residency);
+            PrepareGlass(context: in context, instance: instance);
+        }
     }
 
     // The part of its glass each instance's latest scheduled render spans (SdfViewSnapshot.ImageWindow), by instance.
@@ -1058,15 +1063,39 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // noted here, on the frame thread, as each render is prepared, before any node of the frame records, and read as the
     // sampling view records (ScreenWindowsOf), so a sampled image rendered this frame carries this frame's window and one
     // held from an earlier frame keeps the window it was rendered at, whatever the window has moved to since.
-    private readonly Dictionary<string, Vector4> m_imageWindows = new(comparer: StringComparer.Ordinal);
+    private readonly record struct WindowImage(CameraSnapshot Camera, Vector4 Window, RenderGraphGeneration? Generation, long Stamp) {
+        internal bool Current => Generation is null || Generation.Current == Stamp;
+    }
+    private readonly Dictionary<string, WindowImage> m_imageWindows = new(comparer: StringComparer.Ordinal);
     private readonly Lock m_imageWindowsGate = new();
 
     private void NoteImageWindow(string instance, SdfWorldResidency residency) {
-        if ((Refresh(instance: instance).View is not { } view) || (residency.Frame is not { Views.Count: > 0 } frame)) { return; }
+        var entry = Refresh(instance);
+        if (entry.View is not { } view || residency.Frame is not { Views.Count: > 0 } frame) { return; }
+        ref readonly var snapshot = ref view.SnapshotIn(frame);
+        var window = snapshot.ImageWindow;
+        if (window.Z == window.X || window.W <= window.Y) { window = new(0f, 0f, 1f, 1f); }
+        lock (m_imageWindowsGate) {
+            m_imageWindows[instance] = new(snapshot.Camera, window, entry.Generation, entry.Stamp);
+        }
+    }
 
-        var window = view.SnapshotIn(frame: frame).ImageWindow;
-
-        lock (m_imageWindowsGate) { m_imageWindows[instance] = window; }
+    /// <summary>Reads a held image's camera and crop together, without resolving or waking its producer.</summary>
+    /// <param name="instance">The producer name.</param>
+    /// <param name="camera">The camera used for this image.</param>
+    /// <param name="window">The glass rectangle the image covers, or the unit rectangle.</param>
+    /// <returns>Whether the current generation has a recorded image.</returns>
+    public bool TryWindowImage(string instance, out CameraSnapshot camera, out Vector4 window) {
+        lock (m_imageWindowsGate) {
+            if (m_entries.TryGetValue(instance, out var entry) && entry.RenderedWindow is { Current: true } image) {
+                camera = image.Camera;
+                window = image.Window;
+                return true;
+            }
+        }
+        camera = default;
+        window = new(0f, 0f, 1f, 1f);
+        return false;
     }
     // Writes, for each slot a view of a residency samples, the window its screen's source's latest scheduled render spans
     // (NoteImageWindow), the unit rectangle for a slot whose screen shows no view's image or a free slot.
@@ -1074,7 +1103,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         windows.Fill(value: new Vector4(x: 0f, y: 0f, z: 1f, w: 1f));
         lock (m_imageWindowsGate) {
             foreach (var slot in BitWords.Members(mask: tables.ResidentScreens)) {
-                var window = (((residency.ScreenProducerOf(screen: tables.ScreenOfSlot(slot: slot), view: view) is { } producer) && m_imageWindows.TryGetValue(key: producer, value: out var noted)) ? noted : default);
+                var window = (((residency.ScreenProducerOf(screen: tables.ScreenOfSlot(slot: slot), view: view) is { } producer) && m_imageWindows.TryGetValue(key: producer, value: out var noted) && noted.Current) ? noted.Window : default);
 
                 // A window whose left lies past its right is a mirror's, whose image runs the other way across.
                 if ((window.Z != window.X) && (window.W > window.Y)) { windows[slot] = window; }
@@ -1343,6 +1372,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         public SdfWorldPicker Picker { get; } = new();
         public SdfWorldPicker DiagnosticPicker { get; } = new();
         public SdfPortalSight PortalSight { get; } = new();
+        public WindowImage? RenderedWindow { get; set; }
 
         private readonly Lock m_gate = new();
 

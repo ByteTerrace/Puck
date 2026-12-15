@@ -144,10 +144,11 @@ public static class WorldWindowFrustumFit {
     /// <param name="screen">Reads the screen row the window shows on, or <see langword="null"/>.</param>
     /// <param name="observed">The destination the window's session observes, which names the route a face that carries
     /// routes shows (<see cref="WorldFaceRouting.To"/>), or <see langword="null"/> for the face's own portal.</param>
+    /// <param name="shared">The seat views that read this same window in its source world.</param>
     /// <returns>The fit.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="viewer"/>, <paramref name="local"/>,
     /// <paramref name="destination"/> or <paramref name="screen"/> is <see langword="null"/>.</exception>
-    public static Func<WorldWindowFit?> FitFrom(Func<CameraSnapshot?> viewer, Func<WorldDefinition?> local, Func<WorldDefinition> destination, Func<WorldScreen?> screen, string? observed = null) {
+    public static Func<WorldWindowFit?> FitFrom(Func<CameraSnapshot?> viewer, Func<WorldDefinition?> local, Func<WorldDefinition> destination, Func<WorldScreen?> screen, string? observed = null, Func<WorldWindowViewers>? shared = null) {
         ArgumentNullException.ThrowIfNull(argument: viewer);
         ArgumentNullException.ThrowIfNull(argument: local);
         ArgumentNullException.ThrowIfNull(argument: destination);
@@ -174,9 +175,11 @@ public static class WorldWindowFrustumFit {
             }
 
             var target = destination();
+            var seats = shared?.Invoke() ?? default;
+            var revision = seats.Seats?.Revision ?? 0;
 
             lock (gate) {
-                if ((fitted is { } held) && held.Matches(destination: target, local: document, screen: row, viewer: in seen)) {
+                if ((fitted is { } held) && held.Matches(destination: target, local: document, screen: row, viewer: in seen, seats: seats, revision: revision)) {
                     return held.Fit;
                 }
             }
@@ -188,75 +191,38 @@ public static class WorldWindowFrustumFit {
                 Volatile.Write(location: ref last, value: apertures);
             }
 
-            var window = WorldPortalVisibility.Window(camera: in seen, glass: row);
-            var fit = (apertures.Reflects
-                ? FitMirror(apertures: apertures, eye: seen.Position, screen: row, window: window)
-                : (TryFitFromApertures(apertures: apertures, camera: out var camera, eye: seen.Position, screen: row, window: window)
-                    ? new WorldWindowFit(Camera: camera, Window: window)
-                    : null));
+            var fit = FitFromApertures(apertures, in seen, row, seats);
 
-            lock (gate) { fitted = new FittedWindow(Destination: target, Fit: fit, Local: document, Screen: row, Viewer: seen); }
+            lock (gate) { fitted = new FittedWindow(document, target, row, seen, seats, revision, fit); }
             return fit;
         };
     }
     // One fit FitFrom made, with the inputs it was made from: the documents and the row by reference (a revised one is a
     // new object), the viewer's camera by value.
-    private readonly record struct FittedWindow(WorldDefinition Local, WorldDefinition Destination, WorldScreen Screen, CameraSnapshot Viewer, WorldWindowFit? Fit) {
-        public bool Matches(WorldDefinition local, WorldDefinition destination, WorldScreen screen, in CameraSnapshot viewer) => (
+    private readonly record struct FittedWindow(WorldDefinition Local, WorldDefinition Destination, WorldScreen Screen, CameraSnapshot Viewer, WorldWindowViewers Seats, long Revision, WorldWindowFit? Fit) {
+        public bool Matches(WorldDefinition local, WorldDefinition destination, WorldScreen screen, in CameraSnapshot viewer, WorldWindowViewers seats, long revision) => (
+            Seats == seats && Revision == revision &&
             ReferenceEquals(objA: Local, objB: local) &&
             ReferenceEquals(objA: Destination, objB: destination) &&
             ReferenceEquals(objA: Screen, objB: screen) &&
             Viewer.Equals(other: viewer)
         );
     }
-    // A mirror's fit: the reflection of the world through the glass's plane, rendered with a proper camera. Reflecting
-    // through the plane is the face's self pair (a half turn about the glass's up, WorldFrameIsometry.MapVector with the
-    // face as both its frames) after a mirror across the plane through the glass's centre that holds its up and normal,
-    // so the reflected image at a glass point is the self pair's image at that point mirrored across the glass, seen from
-    // the eye mirrored the same way. The fit therefore runs the ordinary window fit from the mirrored eye over the
-    // mirrored part of the glass, and hands back the part's window reversed across (left past right), which a screen
-    // samples mirrored (SdfWorldPackage.ScreenWindows): no handedness reaches the renderer, so winding and culling stand
-    // as they are, and the view is one more view of the world's own residency at the share of the screen the glass covers.
-    private static WorldWindowFit? FitMirror(ResolvedApertures apertures, Vector3 eye, WorldScreen screen, Vector4 window) {
-        var glass = Glass(screen: screen);
-        var across = Vector3.Normalize(value: glass.Right);
-        var mirroredEye = (eye - (across * (2f * Vector3.Dot(vector1: (eye - glass.Origin), vector2: across))));
-        var mirroredWindow = new Vector4(x: (1f - window.Z), y: window.Y, z: (1f - window.X), w: window.W);
-
-        return (TryFitFromApertures(apertures: apertures, camera: out var camera, eye: mirroredEye, screen: screen, window: mirroredWindow)
-            ? new WorldWindowFit(Camera: camera, Window: new Vector4(x: window.Z, y: window.Y, z: window.X, w: window.W))
-            : null);
-    }
-    // Fits a window screen's camera against an eye: the local face the screen shows on and its counterpart in the
-    // destination, and the part of the glass its row draws (Glass) that the window names (WorldPortalVisibility.Window).
-    // When the counterpart seats a screen, the camera's rays start past its glass (WorldPrototypeFacets.GlassSpan), so the
-    // window never shows the destination's own glass it looks through, which shows a window of its own when the
-    // counterpart is a return portal. False when a part does not resolve or the eye stands too near the glass's plane.
-    private static bool TryFitFromApertures(ResolvedApertures apertures, Vector3 eye, WorldScreen screen, Vector4 window, out CameraSnapshot camera) {
-        camera = default;
-
-        if (!apertures.Resolved) {
-            return false;
-        }
+    // A counterpart can carry its own glass. Keep the crop and camera together
+    // while moving the pick and render origin just past that return surface.
+    private static WorldWindowFit? FitFromApertures(ResolvedApertures apertures, in CameraSnapshot viewer, WorldScreen screen, WorldWindowViewers seats) {
+        if (!apertures.Resolved) { return null; }
 
         var counterpartFrame = apertures.Counterpart;
         var counterpartGlass = apertures.CounterpartGlass;
-        var source = WorldFaceGeometry.FromFrame(frame: apertures.Source);
-        var counterpart = WorldFaceGeometry.FromFrame(frame: counterpartFrame);
-        var glass = Part(glass: Glass(screen: screen), window: window);
-
-        if (!TryFitWindow(
-            camera: out camera,
-            destination: counterpart,
-            glass: glass,
-            localEye: eye,
-            source: source
-        )) {
-            return false;
-        }
+        var source = WorldFaceGeometry.FromFrame(apertures.Source);
+        var counterpart = WorldFaceGeometry.FromFrame(counterpartFrame);
+        if (!TryFitWindow(in viewer, screen, source, counterpart, out var fit, seats, apertures.Reflects)) { return null; }
+        var camera = fit.Camera;
+        var glass = Glass(screen);
 
         if (counterpartGlass is null) {
-            return true;
+            return fit;
         }
 
         // The camera's rays start on the mapped glass, this far in front of the counterpart's frame along its normal, and
@@ -287,7 +253,7 @@ public static class WorldWindowFrustumFit {
             camera = (camera with { Near = (camera.Near + past) });
         }
 
-        return true;
+        return fit with { Camera = camera };
     }
 
     /// <summary>Returns the part of a glass a window names, as an aperture: the rectangle whose glass image coordinates
@@ -349,19 +315,31 @@ public static class WorldWindowFrustumFit {
         }
     }
 
-    /// <summary>Maps the viewer's eye and the glass through the border pair's isometry and fits an off-axis frustum
-    /// against the mapped glass from the mapped eye — the one call a window projection needs per produced frame.</summary>
-    /// <param name="localEye">The viewer's eye, in the source world's space.</param>
-    /// <param name="glass">The glass the window's screen draws (<see cref="Glass"/>), in the source world's space.</param>
-    /// <param name="source">The source (local) face's own aperture geometry, one frame of the isometry.</param>
-    /// <param name="destination">The destination counterpart face's own aperture geometry, the other frame.</param>
-    /// <param name="camera">The fitted camera, apexed at the mapped eye, its
-    /// <see cref="CameraSnapshot.FrustumOffset"/> the frustum's shear and its <see cref="CameraSnapshot.Near"/> the
-    /// mapped glass's plane, so it sees only what lies beyond the aperture, on success.</param>
-    /// <returns><see langword="true"/> when the eye stands far enough in front of the glass for a sound frustum to
-    /// exist (see <see cref="SdfAsymmetricFrustum.MinEyeDepth"/>); <see langword="false"/> otherwise — the caller falls
-    /// back to its ordinary default projection for this frame.</returns>
-    public static bool TryFitWindow(Vector3 localEye, WorldFaceGeometry glass, WorldFaceGeometry source, WorldFaceGeometry destination, out CameraSnapshot camera) {
+    /// <summary>Fits one off-axis camera to the union of the visible slivers. The
+    /// primary eye supplies the perspective. All readers sample the same snapped rectangle.</summary>
+    /// <param name="viewer">The primary viewer in the source world.</param>
+    /// <param name="screen">The whole glass, in the source world.</param>
+    /// <param name="source">The local aperture.</param>
+    /// <param name="destination">The counterpart aperture.</param>
+    /// <param name="fit">The projection and the glass rectangle its image spans.</param>
+    /// <param name="shared">All seats reading this producer, if shared.</param>
+    /// <param name="reflects">Whether the aperture reflects into its own world.</param>
+    /// <returns>Whether the eye is sufficiently far from the glass to fit a frustum.</returns>
+    public static bool TryFitWindow(in CameraSnapshot viewer, WorldScreen screen, WorldFaceGeometry source, WorldFaceGeometry destination,
+        out WorldWindowFit fit, WorldWindowViewers shared = default, bool reflects = false) {
+        var window = WorldPortalVisibility.Window(in viewer, screen, shared);
+        var aperture = window;
+        var localEye = viewer.Position;
+        var whole = Glass(screen);
+        if (reflects) {
+            // Reflect the eye and aperture together. Reversing the image mapping
+            // keeps the renderer's winding and its camera basis unchanged.
+            var across = Vector3.Normalize(whole.Right);
+            localEye -= across * (2f * Vector3.Dot(localEye - whole.Origin, across));
+            aperture = new(1f - window.Z, window.Y, 1f - window.X, window.W);
+            window = new(window.Z, window.Y, window.X, window.W);
+        }
+        var glass = Part(whole, aperture);
         var scale = WorldWindowProjectionMath.Scale(
             destination: destination,
             source: source
@@ -397,17 +375,17 @@ public static class WorldWindowFrustumFit {
             apertureHalfHeight: (glass.HalfHeight * scale),
             frustum: out var frustum
         )) {
-            camera = default;
-
+            fit = default;
             return false;
         }
 
-        camera = frustum.ToCameraSnapshot(eye: WorldWindowProjectionMath.MapPoint(
+        var camera = frustum.ToCameraSnapshot(eye: WorldWindowProjectionMath.MapPoint(
             destination: destination,
             point: localEye,
             source: source
         ));
 
+        fit = new(camera, window);
         return true;
     }
 }
