@@ -17,39 +17,56 @@ public sealed partial class SdfMeshPathBake {
         Interlocked.Add(ref m_accounts.KernelWork[kernel], rows);
     }
 
-    internal sealed record GeometryWork(SdfGeometryPackets.Packet Packet, int Selector, Func<bool> Owed, Action Resume, Action Drop);
+    internal sealed record GeometryWork(SdfGeometryPackets.Packet Packet, int Selector, Func<bool> Owed, Func<bool> Retired,
+        Action Resume, Action Drop);
 
     private void ParkGeometry(Group group, SdfGeometryPackets.Packet packet, Action next, Action? dropped, SdfMeshBakeReport.StageClock clock) {
         void Drop() {
             try { dropped?.Invoke(); }
             finally { group.EndWork(); }
         }
-        var work = new GeometryWork(packet, group.Selector, () => OwesFrame(group),
+        var work = new GeometryWork(packet, group.Selector, () => OwesFrame(group), () => group.Retired,
             () => EnqueueStage(group, next, urgent: true, dropped: dropped, clock: clock), Drop);
+        OfferGeometry(work, retry: false);
+    }
+
+    // A larger packet may need the service to provision its slot asynchronously. Keep the
+    // original packet and work reference. Retry first so the new slot serves the same job.
+    internal void OfferGeometry(GeometryWork work, bool retry) {
         var accepted = false;
         lock (m_geometryGate) {
-            if (!group.Retired && Volatile.Read(ref m_jobsClosed) == 0) {
-                m_geometry.Add(work);
+            if (!work.Retired() && Volatile.Read(ref m_jobsClosed) == 0) {
+                if (retry) { m_geometry.Insert(0, work); }
+                else { m_geometry.Add(work); }
                 accepted = true;
             }
         }
-        if (accepted) { Offer(); }
-        else { Drop(); }
+        if (!accepted) { work.Drop(); }
+        else if (!retry) { Offer(); } // The service already owns the retry deadline.
     }
 
     internal GeometryWork? TakeGeometry(bool owed, SdfGpuWorkAllowance allowance, SdfGpuWorkRate[] rates, out double estimate) {
         estimate = 0.0;
-        lock (m_geometryGate) {
-            for (var i = 0; i < m_geometry.Count; i++) {
-                var work = m_geometry[i];
-                if (owed && !work.Owed()) { continue; }
-                estimate = rates[(int)work.Packet.Kind].SecondsOf(work.Packet.Rows);
-                if (!allowance.Admits(estimate)) { return null; }
-                m_geometry.RemoveAt(i);
-                return work;
+        while (true) {
+            GeometryWork? retired = null;
+            lock (m_geometryGate) {
+                for (var i = 0; i < m_geometry.Count; i++) {
+                    var work = m_geometry[i];
+                    if (work.Retired()) {
+                        m_geometry.RemoveAt(i);
+                        retired = work;
+                        break;
+                    }
+                    if (owed && !work.Owed()) { continue; }
+                    estimate = rates[(int)work.Packet.Kind].SecondsOf(work.Packet.Rows);
+                    if (!allowance.Admits(estimate)) { return null; }
+                    m_geometry.RemoveAt(i);
+                    return work;
+                }
             }
+            if (retired is null) { return null; }
+            retired.Drop();
         }
-        return null;
     }
 
     private void DropGeometry() {

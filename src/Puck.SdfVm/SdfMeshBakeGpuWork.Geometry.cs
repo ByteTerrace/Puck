@@ -38,23 +38,24 @@ internal sealed partial class SdfMeshBakeGpuWork {
         recording.CopyToReadback(bytes: bytes, source: samples);
     }
 
+    /// <inheritdoc/>
+    public void Defer(object job) {
+        if (job is SdfMeshPathBake.GeometryWork work) { m_bake.OfferGeometry(work, retry: true); }
+        else { Abandon(job); }
+    }
+
     private void CompleteGeometry(SdfMeshPathBake.GeometryWork work, SdfGpuWorkReadback readback) {
         var packet = work.Packet;
-        try {
-            if (readback.Measured && readback.GpuSeconds is { } seconds) {
-                m_geometryRates[(int)packet.Kind].Observe(packet.Rows, seconds);
-                m_bake.NoteGpu(seconds);
-                m_bake.NoteGeometry(packet.Kind, packet.Rows, seconds);
-            }
-            readback.Read(MemoryMarshal.AsBytes(packet.Output.Span));
-            if (m_captureArm?.Armed == true && CaptureGeometry(work)) { return; }
-            packet.Answer();
-        } catch {
-            work.Drop();
-            throw;
-        } finally {
-            readback.Release();
+        if (readback.Measured && readback.GpuSeconds is { } seconds) {
+            m_geometryRates[(int)packet.Kind].Observe(packet.Rows, seconds);
+            m_bake.NoteGpu(seconds);
+            m_bake.NoteGeometry(packet.Kind, packet.Rows, seconds);
         }
+        // The service revokes the lease and abandons a failed completion once.
+        readback.Read(MemoryMarshal.AsBytes(packet.Output.Span));
+        readback.Release();
+        if (m_captureArm?.Armed == true && CaptureGeometry(work)) { return; }
+        packet.Answer();
         work.Resume();
     }
 }
