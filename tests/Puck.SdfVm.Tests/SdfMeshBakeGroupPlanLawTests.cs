@@ -1,5 +1,7 @@
 using System.Numerics;
 using Puck.SignedDistance;
+using Puck.SignedDistance.Queries;
+using Puck.Testing;
 using Puck.Text;
 using Xunit;
 
@@ -16,6 +18,58 @@ public sealed class SdfMeshBakeGroupPlanLawTests {
 
     private static (int Selector, SdfMeshGeometry Geometry, int Instances, int First, bool Glass, Vector3 Low, Vector3 High, string Poses) Shape(SdfMeshBakeGroup group) =>
         (group.Selector, group.Sealed, group.Instances, group.FirstInstance, group.Glass, group.Low, group.High, string.Join(separator: ',', values: group.PoseRows));
+
+    [Fact]
+    public void ACoarseFoldedGroupDoesNotInflatePastTheExterior() {
+        // A jittered field carries a conservative step scale. A tier too coarse to hit
+        // any stone has no crossing to measure it from, but still needs a closed mesh.
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        var parts = new List<SdfInstancePart>();
+        for (var z = -2; z <= 2; z++) {
+            for (var x = -2; x <= 2; x++) {
+                var centre = new Vector3(x * 2.3f, 0, z * 2.3f);
+                var bound = new Vector3(0.92f);
+                parts.Add(new(SdfInstancePart.StaticSlot, centre - bound, centre + bound, 0.12f));
+            }
+        }
+        var program = builder.BeginInstance(Vector3.Zero, 8.03f, parts: parts)
+            .ResetPoint().CellJitter(new(2.3f, 100f, 2.3f), 0.3f, seed: 41, tumble: 0.12f, flavor: SdfNoiseFlavor.Blue)
+            .PushField().Box(new(0.5f, 0.35f, 0.45f), 0.12f, material)
+            .ResetPoint().Box(new(5.75f, 50f, 5.75f), 0f, material, SdfBlendOp.Intersection)
+            .PopField().EndInstance().Build();
+        var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 520f, Create, tier: static _ => 12));
+        var field = new SdfFieldEvaluator(SdfMeshAudit.Field(program, group), SdfFieldReading.Render);
+        float Distance(Vector3 p) => SdfMeshAudit.Distance(field, p);
+
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { PlannedTier = static _ => 12 });
+        var frame = new SdfFrame(program, true, [], 0f) { FarDistance = 520f };
+        TestLiveness.Until(reason: run.Bake.Describe, step: () => {
+            _ = run.Dresser.Dress(frame);
+            if (run.Bake.TryTake(run.Bake.Program, out var batch)) {
+                var lattice = Assert.Single(batch.Lattices);
+                var bytes = new byte[batch.OutputBytes];
+                var step = lattice.TapSpacing;
+                if (lattice.Searches) {
+                    _ = lattice.Search(bytes, SdfMeshBakeTaps.Probe(Distance, step));
+                } else {
+                    for (var i = 0; i < lattice.Samples; i++) {
+                        var p = lattice.SampleAt(i);
+                        var gradient = lattice.Gradients ? SdfMeshBakeTaps.Gradient(Distance, p, step) : Vector3.Zero;
+                        lattice.WriteSample(bytes, i, Distance(p), material, gradient);
+                    }
+                }
+                run.Bake.Complete(batch, bytes);
+            }
+            return !run.Bake.Pending;
+        });
+        var mesh = Assert.Single(run.Dresser.Dress(frame).DressedDraws()).Mesh;
+        var audit = SdfMeshAudit.Audit(mesh, field, [], new());
+        Assert.Equal(0, audit.OpenEdges);
+        Assert.Equal(0, audit.NonManifoldEdges);
+        Assert.Equal(0, audit.Flipped);
+        Assert.True(mesh.PositionHigh.Y < 5f && mesh.PositionLow.Y > -5f, $"{mesh.PositionLow}..{mesh.PositionHigh}");
+    }
 
     [Theory]
     [InlineData(true)]

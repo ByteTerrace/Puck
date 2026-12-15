@@ -3475,11 +3475,10 @@ public sealed partial class SdfMeshPathBake {
         // lattice. The bounds exclude three diagonals around the surface, so the
         // constant fill of a skipped block keeps its certified sign.
         IEnumerable<bool> OffsetFloor() {
-            var lattice = final.Lattice;
             var sampled = final.Sampled = SampledLattice(group, final);
-            using var slope = sampled.BeginSurfaceSlope();
-            while (!slope.Advance(StageJob.Budget)) { yield return false; }
-            var iso = final.Iso = 0.5f * lattice.Cell.Length() * sampled.SurfaceSlope();
+            using var offset = sampled.BeginFloorOffset();
+            while (!offset.Advance(StageJob.Budget)) { yield return false; }
+            var iso = final.Iso = sampled.FloorOffset;
             for (var block = 0; block < final.Band.BlockCount; block++) {
                 if ((block & 15) == 15) { yield return false; }
                 if (final.Band.Skipped(block)) { continue; }

@@ -8,6 +8,41 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
+    [Theory]
+    [InlineData(false, false, 0.5f)]
+    [InlineData(false, true, 1f)]
+    [InlineData(true, false, 1f)]
+    public void ACloserFloorOffsetMustKeepEveryComponent(bool allOutside, bool detached, float share) {
+        // A resolved ball can move its outer shell inward. A detached component
+        // with no surviving neighbour needs the full shift.
+        var values = new float[9 * 5 * 5];
+        for (var i = 0; i < values.Length; i++) {
+            var point = new Vector3(i % 9, i / 9 % 5, i / 45);
+            values[i] = Vector3.Distance(point, new Vector3(2f)) + (allOutside ? 0.3f : -0.3f);
+            if (detached) { values[i] = MathF.Min(values[i], Vector3.Distance(point, new Vector3(7, 2, 2)) + 0.6f); }
+        }
+        using var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, 9, 5, 5, values, new int[values.Length]);
+        using var scan = grid.BeginFloorOffset();
+        while (!scan.Advance(WorkBudget.Until(1))) { }
+        Assert.Equal(share * 0.5f * Vector3.One.Length(), grid.FloorOffset, precision: 5);
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(0.05f)]
+    public void ASubcellSolidUsesItsMeasuredFieldScaleAndKeepsTheOuterRing(float gain) {
+        var values = new float[8 * 8 * 8];
+        for (var i = 0; i < values.Length; i++) {
+            var q = Vector3.Abs(new Vector3(i % 8, i / 8 % 8, i / 64) - new Vector3(3.5f));
+            values[i] = gain * (MathF.Max(q.X, MathF.Max(q.Y, q.Z)) - 0.2f);
+        }
+        using var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, 8, 8, 8, values, new int[values.Length]);
+        using var scan = grid.BeginFloorOffset();
+        while (!scan.Advance(WorkBudget.Until(1))) { }
+        Assert.Equal(0.5f * Vector3.One.Length(), grid.FloorOffset / gain, precision: 5);
+        Assert.InRange(grid.FloorOffset, float.BitIncrement(values.Min()), float.BitDecrement(values[0]));
+    }
+
     // A neighbouring film flattens one slope approaching the outer film. The coarse Z rows
     // at 27.6 and 47.2 mm both miss it. A fine row between them passes through its middle.
     [Theory]

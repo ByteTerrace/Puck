@@ -3283,6 +3283,73 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         }
     }
 
+    /// <summary>Measures a coarse rung's outward field offset before its samples are shifted.
+    /// A half-diagonal protects features lying between samples. Halve it on a resolved
+    /// lattice only if every sample it admitted remains inside or beside one that does.</summary>
+    public SdfLatticeSteps BeginFloorOffset() => new(ChooseFloorOffset());
+
+    /// <summary>Gets the field offset after <see cref="BeginFloorOffset"/> completes.</summary>
+    public float FloorOffset { get; private set; }
+
+    private IEnumerable<bool> ChooseFloorOffset() {
+        foreach (var _ in BandSurfaceSlope()) { yield return false; }
+        var reach = 0.5f * m_cell.Length();
+        var full = reach * SurfaceSlope();
+        var half = 0.5f * full;
+        var supported = true;
+        var nearest = float.PositiveInfinity;
+        var exterior = float.PositiveInfinity;
+        (int X, int Y, int Z) at = default;
+        var (nx, ny, nz) = m_band.Blocks;
+        const int Edge = SdfLatticeBand.Edge;
+        for (var bz = 0; bz < nz; bz++) {
+            for (var by = 0; by < ny; by++) {
+                for (var bx = 0; bx < nx; bx++) {
+                    var block = m_band.Block(bx, by, bz);
+                    if ((block & 15) == 15) { yield return false; }
+                    if (m_band.Skipped(block)) { continue; }
+                    for (var z = bz * Edge; z < Math.Min(m_samplesZ, (bz + 1) * Edge); z++) {
+                        for (var y = by * Edge; y < Math.Min(m_samplesY, (by + 1) * Edge); y++) {
+                            for (var x = bx * Edge; x < Math.Min(m_samplesX, (bx + 1) * Edge); x++) {
+                                var value = ValueAt(x, y, z);
+                                if (value < nearest) {
+                                    nearest = value;
+                                    at = (x, y, z);
+                                }
+                                if (x == 0 || y == 0 || z == 0 || x + 1 == m_samplesX || y + 1 == m_samplesY || z + 1 == m_samplesZ) {
+                                    exterior = MathF.Min(exterior, value);
+                                }
+                                if (!supported || value < half || value >= full) { continue; }
+                                // A surviving face neighbour is in the same component of the larger
+                                // offset's inside samples. Losing a whole detached feature is impossible.
+                                if (!(x > 0 && ValueAt(x - 1, y, z) < half ||
+                                    x + 1 < m_samplesX && ValueAt(x + 1, y, z) < half ||
+                                    y > 0 && ValueAt(x, y - 1, z) < half ||
+                                    y + 1 < m_samplesY && ValueAt(x, y + 1, z) < half ||
+                                    z > 0 && ValueAt(x, y, z - 1) < half ||
+                                    z + 1 < m_samplesZ && ValueAt(x, y, z + 1) < half)) { supported = false; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        var offset = nearest < 0f && supported ? half : full;
+        // Without a crossing SurfaceSlope has no evidence for the field's gain. Read it near
+        // the first possible component. A fold can scale metres down by an order of magnitude.
+        if (nearest >= 0f && nearest < full) {
+            var local = reach * Slope(at.X, at.Y, at.Z);
+            if (local > nearest) { offset = MathF.Min(offset, local); }
+        }
+        // Keep an exterior ring. If there is no open interval admitting even the closest
+        // sample without swallowing the boundary, leave the unshifted field for recovery.
+        if (offset >= exterior) {
+            var entry = MathF.Max(0f, nearest);
+            offset = exterior > entry ? entry + 0.5f * (exterior - entry) : 0f;
+        }
+        FloorOffset = offset;
+    }
+
     /// <summary>Measures a coarse field before a caller applies its contour offset.</summary>
     public static float SurfaceSlope(ReadOnlySpan<float> values, int samplesX, int samplesY, int samplesZ, Vector3 cell) {
         int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: samplesX, height: samplesY);
@@ -4165,7 +4232,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // its steps share. Lattice.TryCrossingNormal keeps the crossings beside a closed sample where the values put them.
     // As steps: a resume point every CloseVisitsPerStep samples visited or closed.
     private IEnumerable<bool> CloseSheetsSteps() {
-        if (m_factors == SdfLatticeAxes.One) {
+        // The offset has already closed an outward floor. Applying the unshifted sheet
+        // heuristic again can turn interpolated approaches to a clip plane into false solids.
+        if (m_factors == SdfLatticeAxes.One || FloorOffset > 0f) {
             yield break;
         }
 
