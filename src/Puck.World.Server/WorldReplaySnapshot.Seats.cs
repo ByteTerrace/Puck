@@ -1,5 +1,4 @@
 using Puck.Commands;
-using Puck.Networking;
 using Puck.World.Protocol;
 using Puck.World.Server;
 
@@ -39,6 +38,4 @@ public sealed partial class WorldReplaySnapshot {
             );
         }
     }
-
-    private static WorldIdentityProjection? ReadProfilePin(ref WireReader reader) => WorldIdentityProjectionWire.ReadOptional(reader: ref reader);
 }

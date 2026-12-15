@@ -7,6 +7,29 @@ using Puck.World.Server;
 namespace Puck.World;
 
 public sealed partial class WorldReplaySnapshot {
+    // Check the format before a different layout can supply any collection counts.
+    [WireRecord]
+    private readonly partial record struct TapeFormat([WireSent] uint MagicWord, [WireSent] uint Layout);
+
+    // A local tape may exceed the size of one network packet. Its enclosing stream and each element's minimum
+    // encoded size bound every allocation. In particular, a rich world's definition is read as a full local block.
+    [WireRecord]
+    private readonly partial record struct TapePreamble(
+        [WireSent] uint Rate,
+        [WireSent] WorldReplayForkProvenance? Fork,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string? PipelineDirectory,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string Instance,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string Authority,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string? DocumentDirectory,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string? DocumentPath,
+        [WireSent(Cap = int.MaxValue)] byte[]? Checkpoint,
+        [WireSent(Cap = int.MaxValue / sizeof(ulong))] ulong[] PoseHashes,
+        [WireSent(Cap = int.MaxValue / sizeof(ulong))] ulong[] AuthorityHashes,
+        [WireSent(Cap = int.MaxValue / sizeof(int), ElementCap = int.MaxValue / sizeof(ulong))] IReadOnlyList<ulong[]> Components,
+        [WireSent(Cap = int.MaxValue / 10)] IReadOnlyList<WorldReplayMachineDigest> Machines,
+        [WireSent(Cap = int.MaxValue)] byte[] Definition,
+        [WireSent(Cap = int.MaxValue / 12)] WorldAddonReceipt[] Addons,
+        [WireSent(Cap = int.MaxValue / 5)] WorldReplaySeat[] Seats);
     /// <summary>Reads a recording from a stream, consuming the stream to its end.</summary>
     /// <param name="stream">The source stream.</param>
     /// <returns>The deserialized recording.</returns>
@@ -26,8 +49,7 @@ public sealed partial class WorldReplaySnapshot {
         }
 
         var reader = new WireReader(bytes: bytes);
-        var magic = reader.ReadUInt32();
-        var version = reader.ReadUInt32();
+        var (magic, version) = TapeFormat.Read(ref reader);
 
         if (reader.Failed) {
             throw Corrupt(failure: reader.Failure);
@@ -40,30 +62,18 @@ public sealed partial class WorldReplaySnapshot {
             throw ReplayRefusal.ShapeMismatch.Raise(message: $"Not a Puck replay tape, or an older shape this build does not read — re-record it. (found magic 0x{magic:x8}, version {version}; this build reads magic 0x{Magic:x8}, version {Version} only)");
         }
 
-        var simulationRate = reader.ReadUInt32();
-        var forkedFrom = reader.ReadOptional(readValue: static (ref WireReader r) => {
-            var parentName = r.ReadString(field: "fork provenance parent");
-            var forkTick = r.ReadInt32();
+        var header = TapePreamble.Read(ref reader);
+        if (reader.Failed) { throw Corrupt(reader.Failure); }
+        var simulationRate = header.Rate;
+        var forkedFrom = header.Fork;
+        var pipelineSourceDirectory = header.PipelineDirectory;
+        var instance = header.Instance;
+        var authority = header.Authority;
+        var documentDirectory = header.DocumentDirectory;
+        var documentPath = header.DocumentPath;
+        var startCheckpointBytes = header.Checkpoint;
 
-            return new WorldReplayForkProvenance(
-                ParentName: parentName,
-                Tick: forkTick
-            );
-        });
-        var pipelineSourceDirectory = reader.ReadNullableString(field: "pipeline source directory");
-        var instance = reader.ReadString(field: "tape instance");
-        var authority = reader.ReadString(field: "tape authority");
-        var documentDirectory = reader.ReadNullableString(field: "tape document directory");
-        var documentPath = reader.ReadNullableString(field: "tape document path");
-        var startCheckpointBytes = reader.ReadOptionalClass(readValue: static (ref WireReader r) => r.ReadBlock(
-            field: "start checkpoint",
-            maxBytes: int.MaxValue
-        ));
-
-        if (
-            !reader.Failed &&
-            (forkedFrom is { } fork)
-        ) {
+        if (forkedFrom is { } fork) {
             if (string.IsNullOrWhiteSpace(value: fork.ParentName)) {
                 throw new InvalidDataException(message: "Corrupt .puckreplay recording: the fork provenance names an empty parent tape.");
             }
@@ -73,78 +83,16 @@ public sealed partial class WorldReplaySnapshot {
             }
         }
 
-        var recordedHashes = ReadTapeArray(
-            minimumBytesEach: sizeof(ulong),
-            readItem: static (ref WireReader r) => r.ReadUInt64(),
-            reader: ref reader,
-            what: "hash"
-        );
-        var recordedAuthoritativeHashes = ReadTapeArray(
-            minimumBytesEach: sizeof(ulong),
-            readItem: static (ref WireReader r) => r.ReadUInt64(),
-            reader: ref reader,
-            what: "authoritative hash"
-        );
-        // 4 = an empty row's count prefix; a real row is one digest per authoritative component.
-        var recordedComponentHashes = ReadTapeArray(
-            minimumBytesEach: 4,
-            readItem: static (ref WireReader r) => ReadTapeArray(
-                minimumBytesEach: sizeof(ulong),
-                readItem: static (ref WireReader r2) => r2.ReadUInt64(),
-                reader: ref r,
-                what: "component hash"
-            ),
-            reader: ref reader,
-            what: "component hash row"
-        );
-        // 10 = a one-character name's length prefix and byte plus the digest.
-        var recordedMachineDigests = ReadTapeArray(
-            minimumBytesEach: 10,
-            readItem: static (ref WireReader r) => new WorldReplayMachineDigest(
-                Name: r.ReadRequiredString(field: "machine digest name"),
-                Digest: r.ReadUInt64()
-            ),
-            reader: ref reader,
-            what: "machine digest"
-        );
-        // A local tape carries the writer's complete definition, not one bounded network document packet.
-        // ReadBlock checks the declared length against the remaining tape before allocating/copying this block,
-        // just as for checkpoint and companion blocks. A rich admitted world can exceed the packet limit.
-        var definitionJson = reader.ReadBlock(
-            field: "definition",
-            maxBytes: int.MaxValue
-        );
-        // 12 = the smallest possible receipt: two empty strings' 16-bit length prefixes and the u64 fuel.
-        var mountedAddons = ReadTapeArray(
-            minimumBytesEach: 12,
-            readItem: static (ref WireReader r) => {
-                var name = r.ReadString(field: "mounted addon name");
-                var hash = r.ReadString(field: "mounted addon hash");
-                var fuel = r.ReadUInt64();
-
-                return new WorldAddonReceipt(
-                    Fuel: fuel,
-                    Hash: hash,
-                    Name: name
-                );
-            },
-            reader: ref reader,
-            what: "mounted addon"
-        );
-        var seats = ReadTapeArray(
-            minimumBytesEach: 5,
-            readItem: static (ref WireReader r) => {
-                var slot = r.ReadInt32();
-                var profile = ReadProfilePin(reader: ref r);
-
-                return new WorldReplaySeat(
-                    Profile: profile,
-                    Slot: slot
-                );
-            },
-            reader: ref reader,
-            what: "seat"
-        );
+        var recordedHashes = header.PoseHashes;
+        var recordedAuthoritativeHashes = header.AuthorityHashes;
+        var recordedComponentHashes = header.Components;
+        var recordedMachineDigests = header.Machines;
+        if (recordedMachineDigests.Any(static item => string.IsNullOrWhiteSpace(item.Name))) {
+            throw new InvalidDataException("Corrupt .puckreplay recording: machine digest name is required.");
+        }
+        var definitionJson = header.Definition;
+        var mountedAddons = header.Addons;
+        var seats = header.Seats;
         var ticks = ReadTapeArray(
             minimumBytesEach: 8,
             readItem: static (ref WireReader r) => {
@@ -250,12 +198,12 @@ public sealed partial class WorldReplaySnapshot {
             throw new InvalidDataException(message: $"Corrupt .puckreplay recording: {recordedAuthoritativeHashes.Length} recorded authoritative hashes for {ticks.Length} ticks.");
         }
         if (
-            (recordedComponentHashes.Length != 0) &&
-            ((recordedComponentHashes.Length != ticks.Length) || recordedComponentHashes.Any(predicate: static row => (row.Length != WorldStateHashComposition.Authoritative.Count)))
+            (recordedComponentHashes.Count != 0) &&
+            ((recordedComponentHashes.Count != ticks.Length) || recordedComponentHashes.Any(predicate: static row => (row.Length != WorldStateHashComposition.Authoritative.Count)))
         ) {
-            throw new InvalidDataException(message: $"Corrupt .puckreplay recording: {recordedComponentHashes.Length} per-component hash rows for {ticks.Length} ticks, or a row not {WorldStateHashComposition.Authoritative.Count} components wide.");
+            throw new InvalidDataException(message: $"Corrupt .puckreplay recording: {recordedComponentHashes.Count} per-component hash rows for {ticks.Length} ticks, or a row not {WorldStateHashComposition.Authoritative.Count} components wide.");
         }
-        if (recordedMachineDigests.Select(selector: static digest => digest.Name).Distinct(comparer: StringComparer.Ordinal).Count() != recordedMachineDigests.Length) {
+        if (recordedMachineDigests.Select(selector: static digest => digest.Name).Distinct(comparer: StringComparer.Ordinal).Count() != recordedMachineDigests.Count) {
             throw new InvalidDataException(message: "Corrupt .puckreplay recording: a machine is digested twice at the tape's end.");
         }
 
@@ -370,11 +318,7 @@ public sealed partial class WorldReplaySnapshot {
 
         var writer = new WireWriter(capacity: (recording.DefinitionJson.Length + 4096));
 
-        writer.WriteUInt32(value: Magic);
-        writer.WriteUInt32(value: Version);
-        // Right after the version header, before anything else: the rate is simulation INPUT the same way the
-        // definition and seats are, and Drive needs it before it can honestly derive a step size.
-        writer.WriteUInt32(value: recording.SimulationRate);
+        TapeFormat.Write(writer, new TapeFormat(Magic, Version));
 
         if (
             (recording.ForkedFrom is { } forkedFrom) &&
@@ -385,55 +329,12 @@ public sealed partial class WorldReplaySnapshot {
             throw new WorldReplayCodecException(message: $"a .puckreplay recording's fork provenance is inconsistent (parent '{forkedFrom.ParentName}', {forkedFrom.Tick} copied tick(s) of {recording.Ticks.Count}) — a host bug, not tape data.");
         }
 
-        // (present, parent, int32 tick) — the fork provenance slot, right behind the rate it shares a header with;
-        // absent for a tape recorded from boot.
-        writer.WriteOptional(
-            value: recording.ForkedFrom,
-            writeValue: static (w, fork) => {
-                w.WriteString(value: fork.ParentName);
-                w.WriteInt32(value: fork.Tick);
-            }
-        );
-        writer.WriteNullableString(value: recording.PipelineSourceDirectory);
-        writer.WriteString(value: recording.Instance);
-        writer.WriteString(value: recording.Authority);
-        writer.WriteNullableString(value: recording.DocumentDirectory);
-        writer.WriteNullableString(value: recording.DocumentPath);
-        writer.WriteOptionalClass(
-            value: ((recording.StartCheckpoint is { } start)
-                ? EncodeStartCheckpoint(checkpoint: start, definitionJson: recording.DefinitionJson)
-                : null),
-            writeValue: static (w, bytes) => w.WriteBlock(value: bytes)
-        );
-        writer.WriteArray(
-            items: recording.RecordedHashes,
-            writeItem: static (w, hash) => w.WriteUInt64(value: hash)
-        );
-        writer.WriteArray(
-            items: recording.RecordedAuthoritativeHashes,
-            writeItem: static (w, hash) => w.WriteUInt64(value: hash)
-        );
         if (
             (recording.RecordedComponentHashes.Count != 0) &&
             ((recording.RecordedComponentHashes.Count != recording.Ticks.Count) || recording.RecordedComponentHashes.Any(predicate: static row => (row.Length != WorldStateHashComposition.Authoritative.Count)))
         ) {
             throw new WorldReplayCodecException(message: $"a .puckreplay recording's per-component trace holds {recording.RecordedComponentHashes.Count} row(s) for {recording.Ticks.Count} tick(s), or a row of the wrong width — a host bug, not tape data.");
         }
-        writer.WriteArray(
-            items: recording.RecordedComponentHashes,
-            writeItem: static (w, row) => w.WriteArray(
-                items: row,
-                writeItem: static (w2, hash) => w2.WriteUInt64(value: hash)
-            )
-        );
-        writer.WriteArray(
-            items: recording.RecordedMachineDigests,
-            writeItem: static (w, digest) => {
-                w.WriteString(value: digest.Name);
-                w.WriteUInt64(value: digest.Digest);
-            }
-        );
-        writer.WriteBlock(value: recording.DefinitionJson);
 
         // Read refuses a duplicate mounted-addon NAME (a name identifies exactly one mounted guest); the same
         // ambiguity is reachable HERE too, straight from the live server's OWN receipts (WorldReplayTape.StopRecording
@@ -451,31 +352,24 @@ public sealed partial class WorldReplaySnapshot {
             }
         }
 
-        // Immediately after the definition and before the seats: the definition says which addons a world DECLARES, the
-        // receipt set says which ones actually mounted and from which bytes. The second is the one a re-drive is pinned
-        // against, and it reads next to the document it qualifies.
-        writer.WriteArray(
-            items: recording.MountedAddons,
-            writeItem: static (w, receipt) => {
-                w.WriteString(value: receipt.Name);
-                w.WriteString(value: receipt.Hash);
-                w.WriteUInt64(value: receipt.Fuel);
-            }
-        );
-        // The seat's profile pin rides a presence bit: a profileless seat writes the bit and nothing else, and its
-        // body falls back to the seat kit's own tuning on the re-drive exactly as it did live. The two rates cross as
-        // their RAW fixed-point lanes — the simulation's own currency, never a float — so a recorded rate re-enters
-        // WorldBody.Advance bit-identical.
-        writer.WriteArray(
-            items: recording.Seats,
-            writeItem: static (w, seat) => {
-                w.WriteInt32(value: seat.Slot);
-                WorldIdentityProjectionWire.WriteOptional(
-                    projection: seat.Profile,
-                    writer: w
-                );
-            }
-        );
+        TapePreamble.Write(writer, new TapePreamble(
+            Rate: recording.SimulationRate,
+            Fork: recording.ForkedFrom,
+            PipelineDirectory: recording.PipelineSourceDirectory,
+            Instance: recording.Instance,
+            Authority: recording.Authority,
+            DocumentDirectory: recording.DocumentDirectory,
+            DocumentPath: recording.DocumentPath,
+            Checkpoint: recording.StartCheckpoint is { } start
+                ? EncodeStartCheckpoint(checkpoint: start, definitionJson: recording.DefinitionJson)
+                : null,
+            PoseHashes: recording.RecordedHashes,
+            AuthorityHashes: recording.RecordedAuthoritativeHashes,
+            Components: recording.RecordedComponentHashes,
+            Machines: recording.RecordedMachineDigests,
+            Definition: recording.DefinitionJson,
+            Addons: recording.MountedAddons as WorldAddonReceipt[] ?? [.. recording.MountedAddons],
+            Seats: recording.Seats as WorldReplaySeat[] ?? [.. recording.Seats]));
         writer.WriteArray(
             items: recording.Ticks,
             writeItem: static (w, input) => {
