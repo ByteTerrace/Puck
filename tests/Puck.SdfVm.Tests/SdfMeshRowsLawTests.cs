@@ -138,6 +138,43 @@ public sealed class SdfMeshRowsLawTests(ITestOutputHelper output) {
         } finally { SdfRowChecks.Enabled = false; SdfRowChecks.DressFaultAfter = 0; }
     }
     [Fact]
+    public void TurningACopyKeepsItsScaleAndAgreesWithAFreshDress() {
+        var saved = SdfRowChecks.Enabled;
+
+        SdfRowChecks.Enabled = true;
+        try {
+            using var producer = new RootCutProducer(skinned: false);
+            const float Scale = 2.5f;
+            var origin = new DynamicTransform(Vector3.Zero, Quaternion.Identity);
+            var copy = new SdfMeshInstance(0, "turntable", origin, Scale, true);
+
+            SdfFrame Dress() => producer.Dress(frame: Frame(producer.Program, 0, [copy.Transform]) with {
+                MeshAssetSlots = [0], MeshInstances = [copy],
+            });
+
+            var first = Dress().MeshRows!;
+            var serial = first.Serial;
+
+            for (var step = 1; step <= 16; step++) {
+                var pose = new DynamicTransform(Vector3.UnitX, Quaternion.CreateFromAxisAngle(Vector3.UnitY, step * (MathF.PI / 16)));
+
+                Assert.True(copy.Update(0, "turntable", null, pose, Scale, true, null, null, 0, []));
+                var frame = Dress();
+                var draw = Assert.Single(frame.DressedDraws());
+
+                Assert.True(draw.PlacedBySlot);
+                Assert.Equal(Scale, draw.SlotScale);
+                Assert.Equal(pose.ToMatrix(Scale), draw.PlacementIn(frame.DynamicTransforms));
+                Assert.Equal(serial, frame.MeshRows!.Serial);
+            }
+            Assert.True(copy.Update(0, "turntable", null, copy.Transform, 3f, true, null, null, 0, []));
+            var resized = Dress();
+
+            Assert.Equal(3f, Assert.Single(resized.DressedDraws()).SlotScale);
+            Assert.True(resized.MeshRows!.Serial > serial);
+        } finally { SdfRowChecks.Enabled = saved; }
+    }
+    [Fact]
     public void RandomProductsCopiesProgramsAndClipsAgreeWithTheRebuildAfterEveryPublication() {
         SdfRowChecks.Enabled = true;
         try {
