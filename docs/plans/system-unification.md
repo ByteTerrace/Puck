@@ -1,6 +1,6 @@
 # System unification work list
 
-This finite work list consolidates the remaining unbuilt unification work for residency-driven scatter streaming, single labelled seed derivation, unified GPU work-rate estimation, and `DisplayShare` naming disambiguation. Dependencies refer to the numbers assigned to each item. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
+The remaining work covers residency-driven scatter streaming and labelled seed derivation. Keep the item numbers stable when removing completed sections. Delete this file when the last item lands.
 
 ## Settled
 
@@ -13,7 +13,7 @@ This finite work list consolidates the remaining unbuilt unification work for re
 - `SdfProgram.Of`, `SdfProgram.SharesField`, `SdfProgram.Project` (`SdfFieldProjection`), lazy GPU packing (`SdfProgram.AppearanceSection`), and `WorldDocumentInputs` exist.
 - `WorldFramePresenter` still feeds only boot-presentation host viewer positions via `NoteScatterViewers` to `WorldSceneEmitter` (`WorldSessionSceneEmitter` streams no scatter). `WorldScatterGenerator`, `Pcg3dLatticeNoise`, `ProgressiveBlueNoise`, `DigitalNetSampler`, `WorldFormPieces`, `FixedFlockSteering.IndexPhase`, and `worlds/standard/scatter.puck` derive seeds with separate constants (`Pcg3dLatticeNoise.NoiseSeedStreamZ` still exists). `SdfGpuWorkRate` now fits fixed overhead and per-unit costs for bake, probe and upload jobs. `WorldRenderSettings.DisplayHeightShare` sets nested quality and `SdfFrame.DisplayAreaShare` weighs the background budget.
 
-## Shared demand, seeding, and cost fits
+## Shared demand and seeding
 
 ### 4. Scatter streams around residency demand points
 - **Delivers:** Scatter streaming reads mapped viewer points from the residency demand (`SdfMeshDemand.Display`) through whichever scene emitter draws a world, fixing the confirmed defect where session-scene portals and screens draw no scatter and deleting `WorldFramePresenter`'s separate scatter viewer list (`NoteScatterViewers`).
@@ -25,12 +25,6 @@ This finite work list consolidates the remaining unbuilt unification work for re
 - **Delivers:** A stateless labelled seed-derivation helper joins `InvertibleBitMix` in `Puck.Maths` alongside a generated HLSL twin and `.puck` op for `scatterRandom`; `WorldScatterGenerator`, `Pcg3dLatticeNoise`, `ProgressiveBlueNoise`, `DigitalNetSampler`, `WorldFormPieces`, and `FixedFlockSteering` consume it while deleting the ad-hoc `0x11111111..0x55555555` constants, `WorldScatterGenerator`'s duplicate `scatter.Seed` XOR fold, and `Pcg3dLatticeNoise.NoiseSeedStreamZ` (re-recording affected replay hashes).
 - **Done when:** Collision and determinism laws pass for the derive primitive across C# and HLSL, affected world replay hashes are updated and reproducible under `puck test --reproduce`, and zero duplicate derivation constants remain.
 - **Touches:** `InvertibleBitMix`, `Pcg3dLatticeNoise`, `ProgressiveBlueNoise`, `DigitalNetSampler`, `WorldScatterGenerator`, `WorldFormPieces`, `FixedFlockSteering`, `worlds/standard/scatter.puck`.
-- **After:** none.
-
-### 6. Unified GPU cost fits on `SdfGpuWorkRate` and unambiguous `DisplayShare` names
-- **Delivers:** Probe Trace/RecordRead/Structures and mesh/buffer uploads (`SdfWorldTables`) observe `GpuSeconds` through `SdfGpuWorkRate` (`RobustDecayedRegression` with fixed per-job intercept) removing `SdfGpuWork.UploadCopyBytesPerSecond`, and the confirmed naming conflict between height share (`WorldRenderSettings.DisplayShare`) and pixel area share (`SdfFrame.DisplayShare`) is resolved into distinct unambiguous names.
-- **Done when:** Upload and probe estimators converge below 2x median estimate error on `world.residency` during cold gallery runs on the RTX 4070, `UploadCopyBytesPerSecond` is deleted, and `WorldRenderSettings` / `SdfFrame` compile and test cleanly with matching height/area terminology.
-- **Touches:** `SdfGpuWorkRate`, `SdfMeshProbeGpuWork`, `SdfGpuWork`, `SdfWorldTables`, `WorldRenderSettings`, `SdfFrame`, `WorldFramePresenter`.
 - **After:** none.
 
 ---
