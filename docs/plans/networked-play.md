@@ -16,48 +16,42 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 
 ## What exists
 
-- `WireRecordGenerator`, `[WireRecord]`, `WorldAuthorityCheckpointCodec` (11 structured `[WireRecord]` sections), and `WorldOwnBodyStream`/`WorldOwnBodyReceiver` (`[WireRecord(Deltas = true)] WorldOwnBodyImage` over `WorldPopulationEntryCheckpoint.Walk`) are built, while entity deltas still use `WorldFederationCodec.WriteEntity`/`ReadEntity` and the 8-slot `WorldBodyHistory` ring. `WorldSiloHost.CaptureRowsArmedByCadence` already staggers rows (one ready row per step) and encodes off-tick with quiescent-row reuse (`TryQueueCheckpoint`).
+- `WireRecordGenerator`, `[WireRecord]`, `WorldAuthorityCheckpointCodec` (11 structured `[WireRecord]` sections), and `WorldOwnBodyStream`/`WorldOwnBodyReceiver` (`[WireRecord(Deltas = true)] WorldOwnBodyImage` over `WorldPopulationEntryCheckpoint.Walk`) are built. `WorldBodySample` carries exact changes against the last queued image of an ordered stream. `WorldProjectionSamples` checks the reconstructed table and one-shot events before delivery. `WorldSiloHost.CaptureRowsArmedByCadence` already staggers rows (one ready row per step) and encodes off-tick with quiescent-row reuse (`TryQueueCheckpoint`).
 - `WorldPresentationRows`, `WorldDeliveryCursor.TryDeliverPresentation`/`TryDeliverPlacements`, `WorldDocumentManifest`, and `WorldDefinitionValidator.TryValidateDelivered` exist; non-presentation shape changes still deliver whole root-member manifests via `WorldDocument.DeliverPending`/`WorldOutputHub.DeliverDefinition`.
 - `ContentResolver`, `WorldContentIndex`, `WorldProjectionContent`, `TextFontCatalogLimits.Delivered`, `FontAtlasGenerationLimits`, `WorldSeatInput.HoldsUnpublished`, `WorldMachineRelay` (`WorldMachineTape`/`WorldMachineReplica`), and self-world `WorldSessionRelay`/`WorldFederationProjectionSink` exist (`EmbedAudio` is deleted). `WorldSeatAuthorityRouter.CompareExchangeEntity`, `WorldPackageDocuments`, `WorldSeatPrediction`, `WorldStateDisclosure.Disclose`, `WorldPlacementDeal`, `WorldAdmissionDoor.NewChallenge`, and `galleryVisitorControls` exist.
 
 ## Stream 1: Wire codecs, body replication, and checkpoints
-
-### 1. Generated exact body samples against a held stream image and gallery checkpoint round-trip
-- **Delivers:** A generated `[WireRecord]` sample record replaces `WriteEntity`, `ReadEntity`, `WorldBodyImage`, `WorldBodyHistory`, and `WorldSnapshotReceiver` with one held image per reliable stream, derived change masks, digest verification, split state/event records, numbered repeated strings, sample-age stall counters, verified `WorldTravelerProjection` relay ordering, and `WorldAuthorityCheckpointCodec` gallery round-trip proof (establishing the measured replication bar on a 200-body crowd).
-- **Done when:** On a 200-body moving debug-world crowd, `world.tick.interest-bytes` per `world.tick.interest-bodies` falls `>= 5x` with exact digests across stalled/delayed readers, `WorldFederationCodec` removes the 8-slot ring ack, disclosure laws stay green, and gallery-root checkpoint capture/restore produces an identical state hash.
-- **Touches:** `WireRecordGenerator`, `WorldFederationCodec`, `WorldBodyHistory`, `WorldSnapshotReceiver`, `WorldOwnBodyStream`, `WorldTravelerProjection`, `WorldAuthorityCheckpointCodec`.
-- **After:** none.
 
 ### 2. Row-level document manifest delivery
 - **Finding:** A live `world.load worlds/gallery/gallery.puck force` from a small World sends a 36,083,705-byte rebuild. The 16 MiB limit in `WorldFrameCodec.MaxPayloadBytes` rejects it with `PayloadTooLarge`. The original World keeps running. A direct gallery boot succeeds.
 - **Delivers:** Shape and definition changes travel as row records encoded once per audience and audio/assets resolve strictly by content pins instead of sending whole root-member `WorldDocumentManifest` payloads per sink.
 - **Done when:** On a debug-world loopback pair booting matching packages, initial delivery bytes equal the manifest size, a single-row `world.row.set` edit sends bytes proportional to that row per sink with no record exceeding one row.
 - **Touches:** `WorldDocument`, `WorldOutputHub`, `WorldDeliveryCursor`, `WorldDocumentManifest`, `WorldDisclosureImages`, `IClientSink`.
-- **After:** 1.
+- **After:** none.
 
 ### 3. Interest priority, unembodied anchors, hysteresis, and per-stream byte budgets
 - **Delivers:** `WorldInterestFrame` adds authority-granted spectator anchors, hysteresis enter/leave radii, authored `ExpressionProgram` priority weights in `worlds/standard/`, priority accumulators, body-tied send cadence, and per-stream byte budgets capped by recipient requests with reserved shares for seats, events, and scope changes.
 - **Done when:** Tests verify boundary-oscillating bodies stop churning, unembodied anchored spectators receive disclosed bodies, send age stays bounded, hidden-state variants produce identical wire bytes and ticks, and seat answers retain reserved bandwidth beside portal views.
 - **Touches:** `WorldInterestFrame`, `WorldRecipientView`, `WorldDisclosureImages`, `worlds/standard/`.
-- **After:** 1.
+- **After:** none.
 
 ### 4. Digest-first own-body continuation, pin-resolved client prediction, and cross-machine/loopback join fixes
 - **Delivers:** `WorldInputAnswer` sends an 8-byte slot digest on match and changed section deltas on mismatch; `WorldSeatPrediction` resolves target world documents by content pin (`WorldProjectionContent`) instead of `WorldPackageDocuments`; and confirmed defects are resolved—fixing cross-machine `gallery-quick` carrier restores and authority clock lag, loopback remote driving shortfall, plain `--connect` default-namespace refusal, and pre-admission filtered mesh composition.
 - **Done when:** Undisturbed remote seats hold zero rollbacks with 8-byte input answers, late inputs converge in one rollback, private continuation bytes never leak to non-owners, `puck benchmark --route gallery-quick --remote local --headless --jitter-ms 250 --seats 4` arrives on every chapter in quiet tick counts across seeds, and loopback/4070-to-Steam-Machine remote play holds clock sync and driving response.
 - **Touches:** `WorldInputAnswer`, `WorldOwnBodyStream`, `WorldOwnBodyReceiver`, `WorldSeatPrediction`, `WorldPackageDocuments`, `WorldClient`, `WorldServer`.
-- **After:** 1.
+- **After:** none.
 
 ### 5. Remaining hand-written wire codecs onto `[WireRecord]`
 - **Delivers:** Hand-written submission, federation, replay, peer-wire, and authority-store codecs (`WorldSubmissionCodec`, `WorldFederationCodec`, `WorldReplaySnapshot`, `WorldWireCodec`, `WorldPeerWireFormat`, `WorldAuthorityStoreWireCodec`) convert to generated `[WireRecord]` definitions outside explicit external-format escapes.
 - **Done when:** All serialization round-trip and protocol fuzz laws pass with zero remaining hand-written binary record encoders outside external formats.
 - **Touches:** `WorldSubmissionCodec`, `WorldFederationCodec`, `WorldReplaySnapshot`, `WorldWireCodec`, `WorldPeerWireFormat`, `WorldAuthorityStoreWireCodec`.
-- **After:** 1.
+- **After:** none.
 
 ### 6. Content-addressed checkpoint chunk manifests
 - **Delivers:** Silo cadence and on-demand checkpoints store unchanged population segments and body sections as deduplicated chunk pins inside `ContentAddressedStore` referenced by an atomic manifest rather than encoding monolithic blobs.
 - **Done when:** Idle silo cadence captures write only changed chunks alongside the manifest, and interrupted checkpoint writes restore the preceding complete manifest with an identical state hash.
 - **Touches:** `WorldSiloHost`, `WorldAuthorityCheckpointCodec`, `ContentAddressedStore`.
-- **After:** 1.
+- **After:** none.
 
 ## Stream 2: Remote content, machines, relayed windows, and leases
 
