@@ -5,18 +5,35 @@ namespace Puck.Platform;
 /// <summary>A completed camera scan. A failure carries no device list and must not retire known devices.</summary>
 /// <param name="Devices">The worker-owned snapshot from a successful scan, or an empty list on failure.</param>
 /// <param name="Failure">The scan failure message, or null on success.</param>
-public readonly record struct CameraDeviceScanResult(IReadOnlyList<CameraDeviceInfo> Devices, string? Failure);
+public readonly record struct CameraDeviceScanResult(IReadOnlyList<CameraDeviceInfo> Devices, string? Failure) {
+    /// <summary>Whether two successful scans list the same devices, in order, with the same names and sensors.</summary>
+    /// <param name="previous">The last adopted snapshot.</param>
+    /// <returns>False for either failed scan or any inventory change.</returns>
+    public bool Matches(in CameraDeviceScanResult previous) {
+        if (Failure is not null || previous.Failure is not null || Devices is null ||
+            previous.Devices is null || Devices.Count != previous.Devices.Count) { return false; }
+        for (var i = 0; i < Devices.Count; i++) {
+            var current = Devices[i];
+            var held = previous.Devices[i];
+            if (current.Id != held.Id || current.Name != held.Name || current.Sensors.Count != held.Sensors.Count) { return false; }
+            for (var sensor = 0; sensor < current.Sensors.Count; sensor++) {
+                if (current.Sensors[sensor] != held.Sensors[sensor]) { return false; }
+            }
+        }
+        return true;
+    }
+}
 /// <summary>Runs at most one physical-camera enumeration off the presentation thread. The caller polls completed
 /// snapshots without waiting; device/roster reconciliation remains on the caller's thread.</summary>
 /// <remarks>Poll and dispose from one owning thread. Disposal neither waits for nor adopts an outstanding scan;
 /// the platform service must outlive that operation. The platform scan has no cancellation door.</remarks>
 public sealed class CameraDeviceScanner : IDisposable {
     private readonly long m_intervalTicks;
-    private readonly ICameraCaptureService m_service;
+    private readonly ScanWork m_work;
 
     private bool m_disposed;
     private long m_nextTimestamp;
-    private Task<CameraDeviceScanResult>? m_pending;
+    private bool m_pending;
 
     /// <summary>Creates a scanner. The interval starts when a completed scan is consumed, so a slow scan cannot
     /// accumulate queued retries.</summary>
@@ -35,14 +52,14 @@ public sealed class CameraDeviceScanner : IDisposable {
         ) {
             throw new ArgumentOutOfRangeException(paramName: nameof(interval));
         }
-        m_service = service;
+        m_work = new ScanWork(service);
         m_intervalTicks = ((long)ticks);
     }
 
     /// <summary>Gets a task that completes when the outstanding scan finishes, or a completed task when no scan is
     /// outstanding or the scanner is disposed. It never faults, and awaiting it consumes nothing: the next
     /// <see cref="TryPoll"/> still returns the result.</summary>
-    public Task ScanCompletion => (m_pending ?? Task.CompletedTask);
+    public Task ScanCompletion => m_pending ? m_work.Completion : Task.CompletedTask;
 
     private static CameraDeviceScanResult Scan(ICameraCaptureService service) {
         try {
@@ -73,15 +90,46 @@ public sealed class CameraDeviceScanner : IDisposable {
             );
         }
     }
-    // Keep the captured service outside TryPoll's scope: C# otherwise allocates its display class on every poll,
-    // including the in-flight and cadence-wait branches. Only a due scan needs a task and its capture.
-    [OffPool(reason: OffPoolReason.Io)]
-    private static Task<CameraDeviceScanResult> StartScan(ICameraCaptureService service) => Task.Run(function: () => Scan(service: service));
+    // TryPoll only reads the handoff. Allocate a task solely for callers that explicitly
+    // await a scan. The worker exchanges the waiter for a ready marker after writing the
+    // snapshot, so completion cannot race past a caller registering its waiter.
+    private sealed class ScanWork(ICameraCaptureService service) : IThreadPoolWorkItem {
+        private static readonly TaskCompletionSource Ready = Completed();
+        private TaskCompletionSource? m_completion;
+        private CameraDeviceScanResult m_result;
+
+        private static TaskCompletionSource Completed() {
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            ready.SetResult();
+            return ready;
+        }
+        public Task Completion {
+            get {
+                if (Volatile.Read(ref m_completion) is { } existing) { return existing.Task; }
+                var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return (Interlocked.CompareExchange(ref m_completion, waiter, null) ?? waiter).Task;
+            }
+        }
+        [OffPool(reason: OffPoolReason.Io)]
+        public void Start() => _ = ThreadPool.UnsafeQueueUserWorkItem(callBack: this, preferLocal: false);
+
+        public void Execute() {
+            m_result = Scan(service);
+            Interlocked.Exchange(ref m_completion, Ready)?.SetResult();
+        }
+        public bool TryTake(out CameraDeviceScanResult result) {
+            if (!ReferenceEquals(Volatile.Read(ref m_completion), Ready)) { result = default; return false; }
+            result = m_result;
+            m_result = default;
+            Volatile.Write(ref m_completion, null);
+            return true;
+        }
+    }
 
     /// <inheritdoc/>
     public void Dispose() {
         m_disposed = true;
-        m_pending = null;
+        m_pending = false;
     }
     /// <summary>Consumes one completed scan, or queues a due scan and returns false immediately.</summary>
     /// <param name="timestamp">The caller's current monotonic <see cref="Stopwatch.GetTimestamp"/> value.</param>
@@ -90,17 +138,18 @@ public sealed class CameraDeviceScanner : IDisposable {
     public bool TryPoll(long timestamp, out CameraDeviceScanResult result) {
         result = default;
         if (m_disposed) { return false; }
-        if (m_pending is { IsCompleted: true } landed) {
-            result = landed.GetAwaiter().GetResult();
-            m_pending = null;
+        if (m_pending) {
+            if (!m_work.TryTake(out result)) { return false; }
+            m_pending = false;
             m_nextTimestamp = ((timestamp > (long.MaxValue - m_intervalTicks))
                 ? long.MaxValue
                 : (timestamp + m_intervalTicks)
             );
             return true;
         }
-        if ((m_pending is not null) || (timestamp < m_nextTimestamp)) { return false; }
-        m_pending = StartScan(service: m_service);
+        if (timestamp < m_nextTimestamp) { return false; }
+        m_work.Start();
+        m_pending = true;
         return false;
     }
 }

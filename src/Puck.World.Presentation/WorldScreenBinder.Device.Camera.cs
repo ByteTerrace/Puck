@@ -86,12 +86,16 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
     // reconnect (the SAME content-addressed id) starts fresh. A scan that FAILS (EnumerateDevices throws) is not
     // read as "every camera unplugged" — the device table is left untouched and removals resume only once a scan
     // completes again; the failure narrates once per episode rather than on every retry.
+    private CameraDeviceScanResult m_lastCameraScan;
+
     private void ServiceCameraDevices() {
         if (!m_cameraDeviceScanner.TryPoll(
             Stopwatch.GetTimestamp(),
             out var scan
         )) { return; }
 
+        if (scan.Matches(in m_lastCameraScan)) { return; }
+        m_lastCameraScan = scan;
         CameraDeviceScanOutcome outcome;
         var infoById = new Dictionary<InputDeviceId, CameraDeviceInfo>();
 

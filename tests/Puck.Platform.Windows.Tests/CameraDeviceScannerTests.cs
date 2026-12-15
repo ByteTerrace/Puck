@@ -231,6 +231,36 @@ public sealed class CameraDeviceScannerTests {
         );
     }
     [Fact]
+    public async Task PollingRepeatedScansAndCheckingStableInventoryDoNotAllocateOnTheFrameThread() {
+        CameraSensor[] sensors = [CameraSensor.Color];
+        var name = "front";
+        var service = new FakeService(() => [new CameraDeviceInfo("a", name, sensors)]);
+        using var scanner = new CameraDeviceScanner(service, TimeSpan.FromSeconds(1));
+        var first = await Complete(scanner, 0);
+        var bytes = 0L;
+        for (var i = 1; i <= 32; i++) {
+            var tick = i * Stopwatch.Frequency;
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            var taken = scanner.TryPoll(tick, out _);
+            var queued = GC.GetAllocatedBytesForCurrentThread() - start;
+            Assert.False(taken);
+            await scanner.ScanCompletion.WaitAsync(TestContext.Current.CancellationToken);
+            start = GC.GetAllocatedBytesForCurrentThread();
+            var same = scanner.TryPoll(tick, out var current) && current.Matches(in first);
+            if (i > 4) { bytes += queued + (GC.GetAllocatedBytesForCurrentThread() - start); }
+            Assert.True(same);
+        }
+        Assert.Equal(0L, bytes);
+        sensors[0] = CameraSensor.Infrared;
+        var changed = await Complete(scanner, 33 * Stopwatch.Frequency);
+        Assert.False(changed.Matches(in first));
+        name = "side";
+        var renamed = await Complete(scanner, 34 * Stopwatch.Frequency);
+        Assert.False(renamed.Matches(in changed));
+        Assert.False(renamed.Matches(new CameraDeviceScanResult([], "scan failed")));
+    }
+
+    [Fact]
     public async Task UnsupportedPlatformCompletesWithoutEnumerating() {
         var service = new FakeService(enumerate: () => throw new InvalidOperationException(message: "must not enumerate")) { IsSupported = false };
         using var scanner = new CameraDeviceScanner(
