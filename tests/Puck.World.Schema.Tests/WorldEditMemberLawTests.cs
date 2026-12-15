@@ -1,5 +1,6 @@
 using System.Text;
 using Puck.Abstractions.Counting;
+using Puck.Commands;
 using Puck.Testing;
 using Puck.World.Protocol;
 using Xunit;
@@ -92,6 +93,25 @@ public sealed class WorldEditMemberLawTests(ITestOutputHelper output) {
             documentDirectory: file.DocumentDirectory, previous: file), reason);
         Assert.False(WorldDefinitionLoader.IsFileAdmission(wire!));
         Assert.Same(file.HostRaw, wire!.HostRaw);
+    }
+
+    [Fact]
+    public void BindingWalksRemainVisibleToObserversAndAnIndependentLabelRetainsTheBoot() {
+        static byte[] Label(string text) => WorldDefinitionSerialization.Serialize(Source(128) with {
+            BindingOverlaysRaw = [new WorldBindingOverlay(Id: "panel", Document: new BindingProfileDocument(
+                Version: BindingProfileDocument.CurrentVersion, Modifiers: [], Chords: [
+                    new BindingChordDefinition(Group: "panel", Page: new BindingPageDefinition(Id: "base", Entries: [], Label: text))
+                ]))]
+        });
+        var initial = Label("Talk");
+        var before = WorldDocumentReads.Record(() => Read(initial), out var reads);
+        Assert.True(reads.Contains(WorldDocumentInput.BindingOverlays));
+        var bytes = Label("Speak");
+        var edit = Read(bytes, before);
+        Assert.Same(before.HostRaw, edit.HostRaw);
+        Assert.Same(before.ChannelsRaw, edit.ChannelsRaw);
+        Assert.NotSame(before.BindingOverlaysRaw, edit.BindingOverlaysRaw);
+        Assert.Equal(WorldDefinitionSerialization.Serialize(Read(bytes)), WorldDefinitionSerialization.Serialize(edit));
     }
 
     [Fact]

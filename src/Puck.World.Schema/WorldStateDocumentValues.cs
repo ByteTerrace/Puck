@@ -752,6 +752,7 @@ public static class WorldStateDocumentValues {
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     public static bool TryResolve(WorldDefinition definition, out WorldDefinition resolved, out string reason, bool deferDrawSites = false) {
         ArgumentNullException.ThrowIfNull(argument: definition);
+        using var walk = WorldDocumentReads.BeginBindingWalk();
 
         if (!WorldShadeTable.TryResolve(graph: definition, reason: out reason, resolved: out var shaded, source: definition)) {
             resolved = definition;

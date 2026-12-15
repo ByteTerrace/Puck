@@ -23,7 +23,7 @@ internal sealed class WorldEditSource(string identity, WorldDefinition? previous
     public WorldDefinition? Previous => previous;
     public WorldDocumentInputs ParseReads { get; set; }
     public bool Reused { get; private set; }
-    public WorldDocumentReads.Recording Trace() => m_members is null ? default : WorldDocumentReads.Begin();
+    public WorldDocumentReads.Recording Trace() => m_members is null ? default : WorldDocumentReads.BeginPreparation();
 
     public void Remember(WorldDefinition prepared, WorldDocumentInputs reads, bool overridden = false) {
         // A host override is local to the boot. A private stream has a different sampler on an
@@ -99,6 +99,7 @@ internal sealed class WorldEditSource(string identity, WorldDefinition? previous
             edited = candidate;
         }
         Prepared.AddOrUpdate(edited, receipt with { Members = current });
+        WorldDocumentReads.Note(receipt.Reads);
         Reused = true;
         return true;
     }
