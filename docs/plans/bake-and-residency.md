@@ -124,18 +124,29 @@ The original run under the `rtx2060` caps kept 69.8 MB of draw data outstanding 
 
 ### 32. Verify memory and reloads on the RTX 2060
 
-Run three `gallery` loops in the warm player with the `rtx2060` profile. Compare the following readings at the same route positions.
+The RTX 2060 perf-8 run found 3.6 GB of nonresident private commitment, 3.3 KB allocated per settled frame and a 2.7 GiB edited reload, including 587 MiB of deserialization. A save followed by `world.reload` reported applied and then unchanged.
 
-- Host memory and peak private commitment stay within 6,144 MiB. Read `private-commit-peak` and `private-resident-peak` together in `host.memory names`.
+For a title edit of the 29,066,115-byte composed debug document, a local Release check measured 24,456 bytes for the first edit after a compiled-world miss and 21,424 after a hit. Cutting the delta allocated 941,248 bytes. Both edits matched the fresh read's content pin. These readings start after source compilation and composition. An edit that changes inputs to a boot draw or placement expansion still needs fresh preparation.
+
+Repeat three `gallery` loops in the warm player with the `rtx2060` profile. Compare the following readings at the same route positions.
+
+- Host memory and peak private commitment stay within 6,144 MiB. Compare `host.memory`'s `driver-nonresident` with `private-commit-peak`, `private-resident-peak`, `held-at-commit-peak` and `device-at-commit-peak` in `host.memory names`.
 - Committed LOH bytes in `puck host heap` do not increase from loop 2 to loop 3. Check probe stages, compiled and composed documents and any unnamed holders.
 - The settled frame thread allocates zero bytes per frame. Check the settled interval with `puck host allocations` and compare it with the allocation law for view preparation and scheduling.
-- `sdf.mesh-cache` reports `loads-declined=0`. Every piped `world.reload` answers and reload serialization allocates at most 50 MiB.
+- `sdf.mesh-cache` reports `loads-declined=0`. Every piped `world.reload` answers once. With `world.watch` on, verify one applied verdict for the saved edit and one unchanged verdict for a second explicit request. Reload serialization and deserialization stay within 50 MiB.
 
 ### 33. Native allocator slack and arrival-window managed churn (Step 11 closure)
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.
 - **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB *(proposed)* per frame.
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
 - **After:** 32.
+
+### 38. Incrementally recompile edited Puck sources (proposed)
+
+The compiler reuses whole sources while their inputs hold. An edit can still rebuild all the work inside a source. The 2.7 GiB perf-8 measurement covers the whole reload. Record compilation, composition, deserialization and delta allocation separately for the same warm edit.
+
+- Compare a root title edit and a leaf module edit with a clean compile of each edited tree. Require identical composed bytes, content pins, source locations and diagnostics, including refusals. Changing or removing a previously read input, or creating a previously absent dependency, must invalidate every affected result.
+- Count the declarations lowered and emitted again. Reuse those whose syntax and transitive inputs hold. Report allocation and elapsed time against the same warm edits before the change and verify that both fall.
 
 ## Open findings
 
