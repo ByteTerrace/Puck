@@ -476,7 +476,7 @@ public sealed partial class WorldPersistence {
 
             var kept = journal.RemoveRange(index: 0, count: fold);
 
-            if (discarded is not null) { kept = kept.RemoveAll(match: entry => (entry.Undone && discarded.Contains(item: entry.Author))); }
+            if (discarded is not null) { kept = DropUndos(kept, discarded); }
             Host.Document.AdoptBase(
                 definition: candidate,
                 origin: new WorldBaseOrigin(
@@ -487,4 +487,8 @@ public sealed partial class WorldPersistence {
             Host.Document.SetJournal(journal: kept);
         }
     }
+
+    // Only an actual fold with discarded undos needs to capture the affected authors.
+    private static ImmutableList<WorldJournalEntry> DropUndos(ImmutableList<WorldJournalEntry> kept, HashSet<Principal> discarded) =>
+        kept.RemoveAll(entry => entry.Undone && discarded.Contains(entry.Author));
 }
