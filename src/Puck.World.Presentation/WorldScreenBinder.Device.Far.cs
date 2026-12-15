@@ -73,9 +73,14 @@ public sealed partial class WorldScreenBinder {
     private WorldClientJobs<FarBuild> FarBuildJobs => (m_farBuildJobs ??= new(discard: static build => build.Drop(), jobClass: Puck.Abstractions.Jobs.JobClass.Bake, kind: "world-far-product", pool: m_stamps.Jobs));
     // The reads and builds in flight, which FarOperations bounds.
     private int FarOperationsInFlight => (m_farOperations.Count + (m_farBuildJobs?.InFlight ?? 0));
-    // Moves whenever any product installs or the store misses one, so a root planned before it replans once
-    // (InfinityInputsMoved).
-    private long m_farVersion;
+    // Only roots that may draw this world's product depend on its state. FarWants includes those
+    // waiting for a store result or a build, even before they have a view. Replanning an unrelated
+    // root would withdraw its fitted outputs and release their residencies between films.
+    private void InvalidateFarReaders(string instance) {
+        foreach (var root in m_infinityRoots.Values) {
+            if (root.FarWants.ContainsKey(instance)) { root.FarInputsMoved = true; }
+        }
+    }
     // The store reads and builds started; of the products kept, how many this process derived and how many the store
     // answered; and how many reads the store missed.
     private long m_farReads;
@@ -254,7 +259,7 @@ public sealed partial class WorldScreenBinder {
             if (m_farWanted.ContainsKey(key: instance)) { continue; }
             ReleaseFarState(state: state);
             _ = m_farProducts.Remove(key: instance);
-            m_farVersion++;
+            InvalidateFarReaders(instance);
         }
         foreach (var (instance, hosted) in m_farWanted) {
             PublishFarProduct(instance: instance, hosted: hosted);
@@ -273,7 +278,7 @@ public sealed partial class WorldScreenBinder {
         // A residency of the world appearing or going changes whether its views wait for the product (FarWaits).
         if (state.Resident != (resident is not null)) {
             state.Resident = (resident is not null);
-            m_farVersion++;
+            InvalidateFarReaders(instance);
             EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.far: '{instance}' {((resident is null) ? "has no residency the presentation holds anyway" : $"is held anyway: {DescribeHolders(hosted: hosted)}")}]");
         }
         if (mirror is not null) { state.Source = mirror; }
@@ -284,7 +289,7 @@ public sealed partial class WorldScreenBinder {
             state.BuiltFor = default;
             state.MissedFor = default;
             state.Fault = null;
-            m_farVersion++;
+            InvalidateFarReaders(instance);
         }
         if (!InstallRead(instance: instance, state: state) || !InstallBuild(instance: instance, state: state)) { return; }
         // One answer a version: a version read or built, whether or not it kept anything, is not asked again until the
@@ -323,7 +328,7 @@ public sealed partial class WorldScreenBinder {
             state.Fault = readiness == SdfProductOutcome.Failed ? "a required far mesh failed" : "a required far mesh was refused";
             state.BuiltFor = version;
             HoldFarTier(options: null, residency: null, state: state);
-            m_farVersion++;
+            InvalidateFarReaders(instance);
             return;
         }
         if (readiness is not (SdfProductOutcome.Ready or SdfProductOutcome.Empty)) { return; }
@@ -401,7 +406,7 @@ public sealed partial class WorldScreenBinder {
             Retire(state: state);
             if (read.Product is { } product) { Install(instance: instance, product: product, revision: state.ReadingRevision, state: state); }
             state.BuiltFor = state.ReadingRevision;
-            m_farVersion++;
+            InvalidateFarReaders(instance);
             return true;
         }
         if (Refused(fault: reading.Exception, instance: instance, state: state)) { return false; }
@@ -429,7 +434,7 @@ public sealed partial class WorldScreenBinder {
         state.BuiltFor = state.BuildingRevision;
         // Every finished build moves the version, so a view waiting on it replans: to the product, or to the world
         // whole when the build kept nothing.
-        m_farVersion++;
+        InvalidateFarReaders(instance);
         return true;
     }
     private void Install(string instance, SdfFarProduct product, WorldDocumentVersion revision, FarProductState state) {
@@ -442,7 +447,7 @@ public sealed partial class WorldScreenBinder {
     private void Missed(string instance, UInt128? key, FarProductState state, WorldDocumentVersion version) {
         state.MissedFor = version;
         m_farMisses++;
-        m_farVersion++;
+        InvalidateFarReaders(instance);
         Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} {((key is { } named) ? $"key={named:x32} " : string.Empty)}missed: derived from its far tier]"));
     }
     // Whether a read or build failed because the account had no room for it: nothing was kept, and it is asked again after

@@ -28,6 +28,75 @@ namespace Puck.World.Tests;
 /// (<c>WorldScreenBinder.Device.*</c>), which the device laws cover.
 /// </summary>
 public sealed class WorldScreenBinderLawTests {
+    [Fact]
+    public void AnUnrelatedFarProductLeavesADisclosedSkyAndItsResidencyInPlace() {
+        using var scene = new BinderScene(new BinderOptions(SkyDisclosure: WorldDisclosureTier.Presentation, GardenDisclosure: WorldDisclosureTier.Presentation, NestingDepth: 3));
+        scene.ConfigureViews();
+        var binder = scene.Binder;
+        var context = scene.Frame(new FakeGpuDevice());
+        var session = WorldViewNames.Session(BinderScene.Session);
+        var planet = WorldViewNames.NestedSky(session, "planet");
+        var garden = scene.Host.ScreenSession(WorldInstanceHost.BootInstanceName, BinderScene.Session)!;
+        var sky = scene.Host.InfinitySession(garden.InstanceName!, "planet")!;
+
+        scene.Present(in context);
+        Assert.Null(sky.Observation!.SceneProof);
+        Assert.True(binder.TryResolveView(session, out var camera));
+        Film(camera.Residency, context);
+        Assert.True(binder.TryResolveView(planet, out var first), scene.RenderProbe.DescribeInfinityBudget());
+
+        // The boot product acquires a source between films. A sky handed less than its full scene
+        // still renders its own delivery, regardless of the unrelated product's readiness.
+        using var world = scene.Residency(name: "world");
+        binder.ViewHost = world;
+        scene.Present(in context);
+        Assert.False(first.Residency.IsReleased);
+        Assert.True(binder.TryResolveView(planet, out var next));
+        Assert.Same(first.Residency, next.Residency);
+
+        Assert.True(scene.Host.TryGet(sky.InstanceName!, out var destination));
+        var grant = Assert.Single(destination!.Server.GrantRows(sky.Observation.Session),
+            row => row.Capability == WorldCapability.Observe && row.Subject == GrantSubject.All);
+        destination.Server.Revoke(grant, Principal.Console);
+        scene.Present(in context);
+        Assert.False(binder.TryResolveView(planet, out _));
+    }
+
+    [Fact]
+    public void AWaitingSkyLearnsItsOwnProductMissBeforeItHasAResidency() {
+        using var scene = new BinderScene(new BinderOptions(SkyDisclosure: WorldDisclosureTier.Replica, GardenDisclosure: WorldDisclosureTier.Presentation, NestingDepth: 3));
+        scene.ConfigureViews();
+        var binder = scene.Binder;
+        var context = scene.Frame(new FakeGpuDevice());
+        var session = WorldViewNames.Session(BinderScene.Session);
+        var planet = WorldViewNames.NestedSky(session, "planet");
+        var garden = scene.Host.ScreenSession(WorldInstanceHost.BootInstanceName, BinderScene.Session)!;
+        var sky = scene.Host.InfinitySession(garden.InstanceName!, "planet")!;
+
+        scene.Present(in context);
+        Assert.True(sky.Observation!.SceneProof!.Share.SharesAuthority);
+        Assert.True(binder.TryResolveView(session, out var camera));
+        Film(camera.Residency, context);
+        Assert.False(binder.TryResolveView(planet, out _));
+
+        // The store has no product. The layer must leave fallback and acquire its own source to derive one.
+        Assert.True(SpinWait.SpinUntil(() => {
+            scene.Present(in context);
+            camera.Residency.BeginFrame();
+            _ = camera.Residency.HostFrame(in context);
+            return binder.TryResolveView(planet, out _);
+        }, TimeSpan.FromSeconds(30)), scene.RenderProbe.DescribeInfinityBudget());
+        Assert.Contains("missed=1", scene.RenderProbe.FarProducts!());
+    }
+
+    private static void Film(SdfWorldResidency residency, FrameContext context) {
+        Assert.True(SpinWait.SpinUntil(() => {
+            residency.BeginFrame();
+            _ = residency.HostFrame(in context);
+            return residency.CapturedFrame is not null;
+        }, TimeSpan.FromSeconds(30)), residency.SourceWaiting);
+    }
+
     [InlineData(WorldDisclosureTier.Presentation)]
     [InlineData(WorldDisclosureTier.Replica)]
     [Theory]
@@ -836,6 +905,7 @@ public sealed class WorldScreenBinderLawTests {
         int? NestingDepth = null,
         bool Window = false,
         bool Cabinet = false,
+        WorldDisclosureTier? SkyDisclosure = null,
         WorldDisclosureTier GardenDisclosure = WorldDisclosureTier.Replica,
         IReadOnlyList<WorldCamera>? Cameras = null,
         IReadOnlyList<IWorldImageProducer>? Producers = null
@@ -892,15 +962,20 @@ public sealed class WorldScreenBinderLawTests {
                 ),
             });
 
-            Write(definition: Admitting(definition: (Fixtures.BuildDocument() with { ScreensRaw = [] })), name: "cellar");
+            Write(definition: Admitting(definition: (Fixtures.BuildDocument() with { ScreensRaw = [] }),
+                tier: options.SkyDisclosure ?? WorldDisclosureTier.Replica), name: "cellar");
             Write(definition: Fixtures.BuildDocument(), name: "closed");
             Write(definition: Observing(definition: (Admitting(definition: Fixtures.BuildDocument(), tier: options.GardenDisclosure) with {
                 CamerasRaw = [Camera],
+                RenderRaw = options.SkyDisclosure is not null ? new WorldRenderDefaults(Sky: new WorldRenderSky(Layers: [
+                    new WorldRenderSkyLayer.View(Name: "planet", Destination: "cellar", FarProduct: true)
+                ])) : null,
                 ScreensRaw = [Template, SessionRow(destination: "cellar", index: GardenSession), (Template with { Index = GardenCamera, Source = new WorldScreenSource.View(CameraName: "cam") })],
             }), destinations: ["cellar"]), name: "garden");
 
             var boot = Observing(definition: (Fixtures.BuildDocument() with {
                 CamerasRaw = [Camera],
+                RenderRaw = options.SkyDisclosure is not null ? new WorldRenderDefaults(FarProduct: new WorldFarProduct()) : null,
                 ScreensRaw = [
                     Template,
                     SessionRow(destination: "garden", index: Session),
