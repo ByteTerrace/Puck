@@ -6027,6 +6027,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     }
 
     private readonly struct Lattice(SdfSampledLattice owner, OwnedBuffer<int>? crossingIndex) : ISdfRefinedContourLattice {
+        // A run uses one refinement. Every crossing and patch reads this same world spacing.
+        private readonly Vector3 m_cell = owner.ContourCell;
         public SdfGeometryPackets? Geometry => owner.Geometry;
         public void Phase(string phase) => owner.m_contourPhase = phase;
         public double Crossing(int x, int y, int z, int axis, int length, out int index) {
@@ -6040,13 +6042,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public int CellsX => ((owner.m_samplesX - 1) * owner.m_factors.X);
         public int CellsY => ((owner.m_samplesY - 1) * owner.m_factors.Y);
         public int CellsZ => ((owner.m_samplesZ - 1) * owner.m_factors.Z);
-        public (double X, double Y, double Z)? CellExtent {
-            get {
-                var cell = owner.ContourCell;
-
-                return (cell.X, cell.Y, cell.Z);
-            }
-        }
+        public (double X, double Y, double Z)? CellExtent => (m_cell.X, m_cell.Y, m_cell.Z);
         public SdfLatticeAxes Refinement => owner.m_factors;
         public ReadOnlySpan<long> CrossingKeys => owner.m_crossingKeys.GetSpan();
         public ReadOnlySpan<SdfCrossedCell> CrossedFineCells => owner.m_crossedFineCells.GetSpan();
@@ -6063,15 +6059,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public long Corner(int x, int y, int z) => owner.FineKey(x, y, z);
         public bool Inside(long corner) => owner.FineInside(key: corner);
         public double Value(int x, int y, int z) => owner.FineValue(x: x, y: y, z: z);
-        public (double X, double Y, double Z) World(double x, double y, double z) {
-            var cell = owner.ContourCell;
-
-            return (
-                (owner.m_origin.X + (x * cell.X)),
-                (owner.m_origin.Y + (y * cell.Y)),
-                (owner.m_origin.Z + (z * cell.Z))
-            );
-        }
+        public (double X, double Y, double Z) World(double x, double y, double z) =>
+            (owner.m_origin.X + x * m_cell.X, owner.m_origin.Y + y * m_cell.Y, owner.m_origin.Z + z * m_cell.Z);
 
         public double FeatureReach => 0.5;
         public bool CrossingNormals => true;
@@ -6092,7 +6081,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             return TryNormal(nx: out nx, ny: out ny, nz: out nz, x: wx, y: wy, z: wz);
         }
         public bool TryNormal(double x, double y, double z, out double nx, out double ny, out double nz) {
-            var cell = owner.ContourCell;
+            var cell = m_cell;
             var cellsX = CellsX;
             var cellsY = CellsY;
             var cellsZ = CellsZ;

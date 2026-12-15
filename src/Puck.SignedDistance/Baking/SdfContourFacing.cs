@@ -114,7 +114,14 @@ public static class SdfContourFacing {
     /// known.</param>
     /// <param name="normals">The vertices' sampled normals, when available.</param>
     /// <returns>Whether each split's triangles all face out (<see cref="FacesOut"/>).</returns>
-    public static (bool First, bool Second) Splits<T>(sbyte axis, ReadOnlySpan<int> quad, ReadOnlySpan<T> positions, ReadOnlySpan<T> patches, ReadOnlySpan<T> normals = default) where T : IBinaryFloatingPointIeee754<T> {
+    public static (bool First, bool Second) Splits<T>(sbyte axis, ReadOnlySpan<int> quad, ReadOnlySpan<T> positions, ReadOnlySpan<T> patches, ReadOnlySpan<T> normals = default) where T : IBinaryFloatingPointIeee754<T> =>
+        TestSplits(axis, quad, positions, patches, normals, both: true);
+
+    // The settle only needs proof that one split faces out. Diagonal selection needs both verdicts.
+    internal static bool HasSplit<T>(sbyte axis, ReadOnlySpan<int> quad, ReadOnlySpan<T> positions, ReadOnlySpan<T> patches, ReadOnlySpan<T> normals) where T : IBinaryFloatingPointIeee754<T> =>
+        TestSplits(axis, quad, positions, patches, normals, both: false) is not (false, false);
+
+    private static (bool First, bool Second) TestSplits<T>(sbyte axis, ReadOnlySpan<int> quad, ReadOnlySpan<T> positions, ReadOnlySpan<T> patches, ReadOnlySpan<T> normals, bool both) where T : IBinaryFloatingPointIeee754<T> {
         Span<(double X, double Y, double Z)> corners = stackalloc (double X, double Y, double Z)[4];
         Span<(double X, double Y, double Z)> facings = stackalloc (double X, double Y, double Z)[4];
 
@@ -130,10 +137,9 @@ public static class SdfContourFacing {
             return (faces, faces);
         }
 
-        return (
-            (Faces(a: 0, axis: axis, b: 1, c: 2, corners: corners, facings: facings, normals: normals, quad: quad) && Faces(a: 0, axis: axis, b: 2, c: 3, corners: corners, facings: facings, normals: normals, quad: quad)),
-            (Faces(a: 0, axis: axis, b: 1, c: 3, corners: corners, facings: facings, normals: normals, quad: quad) && Faces(a: 1, axis: axis, b: 2, c: 3, corners: corners, facings: facings, normals: normals, quad: quad))
-        );
+        var first = Faces(axis, corners, facings, 0, 1, 2, normals, quad) && Faces(axis, corners, facings, 0, 2, 3, normals, quad);
+        var second = (both || !first) && Faces(axis, corners, facings, 0, 1, 3, normals, quad) && Faces(axis, corners, facings, 1, 2, 3, normals, quad);
+        return (first, second);
     }
     private static bool Faces<T>(sbyte axis, ReadOnlySpan<(double X, double Y, double Z)> corners, ReadOnlySpan<(double X, double Y, double Z)> facings,
         int a, int b, int c, ReadOnlySpan<T> normals, ReadOnlySpan<int> quad) where T : IBinaryFloatingPointIeee754<T> {

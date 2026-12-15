@@ -128,10 +128,10 @@ public sealed class SdfLatticeBandLawTests {
         return lattice.Contour();
     }
 
-    public static TheoryData<string> Fields => ["sheet", "region", "whole"];
+    public static TheoryData<string> Fields => ["sheet", "region", "refined", "whole"];
 
     // A sheet thinner than a cell (refined by its thin cells), the carved box under a region asking for detail over half
-    // of it (refined cells beside cells that contour whole), and the carved box unrefined (every cell whole) each bake the
+    // of it (refined cells beside cells that contour whole), a fully refined box, and the unrefined box each bake the
     // same surface from the band as from the whole lattice holding its values, while the band stores fewer samples and
     // keeps fewer cells than the lattice holds.
     [MemberData(nameof(Fields))]
@@ -141,6 +141,7 @@ public sealed class SdfLatticeBandLawTests {
         SdfLatticeRegion[]? regions = name switch {
             "sheet" => [],
             "region" => [new SdfLatticeRegion(High: new Vector3(x: 0.1f, y: 0.1f, z: 0.1f), Low: new Vector3(x: 0.01f, y: -0.1f, z: -0.1f))],
+            "refined" => [new SdfLatticeRegion(Origin, -Origin, Bound: true)],
             _ => null,
         };
         var (whole, banded, samples) = Lattices(field: field);
@@ -168,6 +169,11 @@ public sealed class SdfLatticeBandLawTests {
             Assert.Equal(expected: expected.Normals.ToArray(), actual: actual.Normals.ToArray());
             Assert.Equal(expected: expected.Quads.ToArray(), actual: actual.Quads.ToArray());
             Assert.Equal(expected: expected.QuadMaterials.ToArray(), actual: actual.QuadMaterials.ToArray());
+            Assert.True(expected.QuadAxes.Span.SequenceEqual(actual.QuadAxes.Span));
+            Assert.True(expected.Patches.Span.SequenceEqual(actual.Patches.Span));
+            Assert.True(expected.Features.Span.SequenceEqual(actual.Features.Span));
+            Assert.True(expected.Solved.Span.SequenceEqual(actual.Solved.Span));
+            Assert.True(expected.Beside.Span.SequenceEqual(actual.Beside.Span));
             Assert.Equal(expected: whole.SurfaceSlope(), actual: banded.SurfaceSlope());
         }
     }
