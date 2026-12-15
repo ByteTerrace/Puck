@@ -235,7 +235,8 @@ public static class StartupBenchmarks {
                 // A stalled bake may never reach its final census. Capture both the groups waiting
                 // for work and the GPU service that owns their packets while the World is still live.
                 if (progress.NeedsCensus(answer.Text, Stopwatch.GetElapsedTime(started)) &&
-                    (!world.Send("world.benchmark settled work") || !world.Send("world.residency"))) { break; }
+                    (!world.Send("world.benchmark settled work") || !world.Send("world.residency") ||
+                        !world.Send("world.counters sdf.mesh-gi"))) { break; }
             }
 
             if (!timedOut && !world.HasExited) {
@@ -243,6 +244,7 @@ public static class StartupBenchmarks {
                 var tailSent = world.Send(line: "world.residency")
                     && world.Send(line: "host.memory")
                     && world.Send(line: "world.counters sdf.mesh-cache")
+                    && world.Send(line: "world.counters sdf.mesh-gi")
                     && world.Send(line: "world.counters sdf.collapse")
                     && world.Send(line: "wire.errors");
 
@@ -364,6 +366,13 @@ public static class StartupBenchmarks {
             if (values.Length > 0) { yield return new(key: name, value: BenchMetric.Of(samples: values, unit: unit)); }
         }
 
+        if (rows.Count > 0 && rows[0].BakeGpuMilliseconds is { } gpu) {
+            foreach (var name in gpu.Keys) {
+                var times = rows.Select(row => row.BakeGpuMilliseconds?.TryGetValue(name, out var time) == true ? (double?)time : null)
+                    .OfType<double>().ToArray();
+                if (times.Length == rows.Count) { yield return new($"bake.gpu.{name}", BenchMetric.Of(samples: times, unit: "ms")); }
+            }
+        }
         var stages = new SortedSet<string>(comparer: StringComparer.Ordinal);
 
         foreach (var row in rows) {
@@ -399,6 +408,8 @@ public sealed record StartupSample(string World, int Sample, double? ConsoleMill
     public string? EmptyCacheAtLaunch { get; init; }
     /// <summary>The host's mesh cache counters across all residencies in this sample.</summary>
     public IReadOnlyDictionary<string, long>? BakeCacheCounters { get; init; }
+    /// <summary>GPU milliseconds by bake kernel at completion and by host lighting operation at the settled census.</summary>
+    public IReadOnlyDictionary<string, double>? BakeGpuMilliseconds { get; init; }
     /// <summary>Gets the host memory the bake left and the most it held, or <see langword="null"/> without a bake or
     /// without the World's <c>host.memory</c> answer.</summary>
     public StartupBakeMemory? BakeMemory { get; init; }

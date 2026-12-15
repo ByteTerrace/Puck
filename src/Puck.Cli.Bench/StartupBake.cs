@@ -52,6 +52,7 @@ public static class StartupBake {
         var reported = new Dictionary<string, string>(StringComparer.Ordinal);
         var observed = new Dictionary<string, StartupBakeResidency>(StringComparer.Ordinal);
         var counters = new SortedDictionary<string, long>(StringComparer.Ordinal);
+        var gpu = new StartupBakeGpu();
         var reasons = new List<string>();
         if (row.Error is { } error) { reasons.Add(error); }
         string? release = null;
@@ -62,6 +63,9 @@ public static class StartupBake {
         foreach (var line in result.OutputLines) {
             var text = line.Line;
             if (line.Stream == CliProcessOutputStream.Stdout) {
+                if (release?.StartsWith(Puck.World.WorldReadinessLines.BakesSettledPrefix, StringComparison.Ordinal) == true) {
+                    gpu.ReadLighting(text);
+                }
                 const string Cache = "sdf.mesh-cache.";
                 var counter = text.Trim();
                 if (counter.StartsWith(Cache, StringComparison.Ordinal)) {
@@ -95,7 +99,10 @@ public static class StartupBake {
                 continue;
             }
             if (starting) { firstStart ??= line.ElapsedMilliseconds; }
-            else { lastDone = line.ElapsedMilliseconds; }
+            else {
+                lastDone = line.ElapsedMilliseconds;
+                gpu.ReadKernels(text);
+            }
             observed.TryGetValue(identity, out var prior);
             var current = prior ?? new(identity, CliLineFields.Field(text, "residency") ?? identity, null, null);
             observed[identity] = starting
@@ -121,6 +128,7 @@ public static class StartupBake {
         return row with {
             BakeResidencies = observed.Values.ToArray(),
             BakeCacheCounters = counters.Count == 0 ? null : counters,
+            BakeGpuMilliseconds = gpu.Readings,
             BakeMilliseconds = (reasons.Count == 0 ? lastDone - firstStart : null),
             Error = reasons.Count == 0 ? null : string.Join("; ", reasons),
         };

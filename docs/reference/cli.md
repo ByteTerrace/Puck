@@ -3988,6 +3988,15 @@ and records what the bake cost the host, per sample and as `bake.*` metrics:
   reports CPU seconds. `bake.crossings-contour-cpu-share` divides the CPU seconds of those
   two stages by total stage CPU seconds. An unavailable or unmatched CPU reading leaves
   this fraction absent.
+- `bake.gpu.kernel.<name>` sums timed milliseconds for each kernel across residency
+  completion lines. Compare `crossings` and `contour` with `gradient`, which includes
+  fan probes. A missing or inconsistent kernel set suppresses the sample's kernel totals.
+- `bake.gpu.gi.<operation>` reads the host's cumulative lighting milliseconds at the
+  settled census. Trace and relight already include ray queries. Structure builds,
+  selection and camera samples are separate. During a stall, compare changes in
+  `world.residency` and `world.counters sdf.mesh-gi` over the same interval in the log.
+  The lighting census and bake completion lines can end at different times. GPU work
+  may overlap, so adding those times does not measure elapsed time.
 - the process's managed allocation (`bake.allocated` in
   MiB from `host.memory`'s `allocated-bytes`, falling back to `managed=[allocated:…]`) and
   collector pause (`bake.gc-pause` in seconds);

@@ -38,6 +38,40 @@ public sealed class StartupBenchmarkTests {
         new(ElapsedMilliseconds: elapsed, Line: text, Sequence: (long)elapsed, Stream: stdout ? CliProcessOutputStream.Stdout : CliProcessOutputStream.Stderr);
 
     [Fact]
+    public void BakeGpuTimesSeparateGeometryAndFieldKernelsFromLightingAndIgnoreEarlierCensuses() {
+        static StartupSample Sample(string last) {
+            var transcript = Transcript(extra: [
+                BakeLine(100, "[sdf.mesh-bake] start residency=world residency-id=a groups=2"),
+                BakeLine(120, "  sdf.mesh-gi.gpu-trace-nanoseconds 9000000", true),
+                BakeLine(140, "[sdf.mesh-bake] done residency=world residency-id=a kernels=[crossings:gpu=3.2ms/rows=4;gradient:gpu=2.0ms/rows=5;contour:gpu=8.0ms/rows=6]"),
+                BakeLine(150, "[sdf.mesh-bake] start residency=moon residency-id=b groups=2"),
+                BakeLine(240, $"[sdf.mesh-bake] done residency=moon residency-id=b {last}"),
+                BakeLine(250, "[bakes: settled at tick 0, world.wait released]"),
+                BakeLine(260, "  sdf.mesh-gi.gpu-trace-nanoseconds 5000000000", true),
+                BakeLine(261, "  sdf.mesh-gi.gpu-query-trace-nanoseconds 3000000000", true),
+                BakeLine(262, "  sdf.mesh-gi.gpu-relight-nanoseconds 23000000", true),
+                BakeLine(263, "  sdf.mesh-gi.gpu-structure-nanoseconds 4400000", true),
+            ]);
+            return StartupBake.Assess(StartupBenchmarks.Assess("world", 1, transcript, true, "unused"), transcript);
+        }
+        var full = Sample("kernels=[gradient:gpu=4.5ms/rows=10;crossings:gpu=0.8ms/rows=4;contour:gpu=1.0ms/rows=2]");
+        var metrics = StartupBenchmarks.BakeMetrics([full]).ToDictionary(pair => pair.Key, pair => pair.Value.Median, StringComparer.Ordinal);
+        Assert.Null(full.Error);
+        Assert.Equal(4d, metrics["bake.gpu.kernel.crossings"]);
+        Assert.Equal(9d, metrics["bake.gpu.kernel.contour"]);
+        Assert.Equal(6.5d, metrics["bake.gpu.kernel.gradient"]);
+        Assert.Equal(5000d, metrics["bake.gpu.gi.trace"]);
+        Assert.Equal(23d, metrics["bake.gpu.gi.relight"]);
+        Assert.Equal(4.4d, metrics["bake.gpu.gi.structure"]);
+        Assert.DoesNotContain("bake.gpu.gi.query-trace", metrics.Keys);
+        foreach (var missing in new[] { "", "kernels=[gradient:gpu=1.0ms/rows=2]", "kernels=[contour:gpu=unavailable/rows=2]" }) {
+            var combined = StartupBenchmarks.BakeMetrics([full, Sample(missing)]).Select(pair => pair.Key).ToArray();
+            Assert.DoesNotContain("bake.gpu.kernel.gradient", combined);
+            Assert.Contains("bake.gpu.gi.trace", combined);
+        }
+    }
+
+    [Fact]
     public void ColdBakeAccountsForRetiredProducersAndTheirInRunReuse() {
         var transcript = Transcript(extra: [
             BakeLine(100, "[sdf.mesh-bake] start residency=sky residency-id=a groups=2"),

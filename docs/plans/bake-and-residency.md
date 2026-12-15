@@ -19,9 +19,11 @@ The RTX 4070 at `3e108dd835` meets the Vulkan kernel limits. Water-arc and all t
 ## Stream 3: Bake throughput
 
 ### 11. Coarse-level skipping in the sparse final lattice
-- **Delivers:** `SdfSampledLattice.Plan` applies the sub-cell second-difference surface-crossing test at plan time to coarse region cells within half a diagonal so uncrossed cells skip refinement while thin, multi-patch, and glyph-bound cells stay dense.
-- **Done when:** Laws in `Puck.SignedDistance.Tests` prove 0 missed surface crossings against dense refinement, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts refined fine samples by >= 25% with 0 `puck mesh audit` regressions.
-- **Touches:** `SdfSampledLattice`, `SdfMeshPathBake`.
+
+The dense crossing law passes. In the RTX 4070 Direct3D 12 cold debug bake, the 07:34 control `267b87daac` disables the clear-cell return in `CurvedSplit`. At `3e108dd835` the two residencies refined 3.51% fewer cells, but total fine samples rose from 186,877,798 to 188,072,317, up 0.64%. The counters at bake completion rose from 178,139,755 to 179,948,077. Thin-sheet and gap samples grew by more than the savings in regional detail.
+
+Both audits matched all 1,390 audited groups by geometry and tier. Five groups gained flips even though total flips fell from 11,948 to 11,817 and uncovered crossings fell from 189 to 186. The builds also differ in contour and vertex-grid work. The remaining target is at least 25% fewer fine samples and zero per-group audit regressions, with no missed crossings.
+
 - **After:** none.
 
 ### 13. Certified skipping in the main bake
@@ -30,9 +32,13 @@ The RTX 4070 at `3e108dd835` meets the Vulkan kernel limits. Water-arc and all t
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`.
 - **After:** 11.
 
-### 14. Cold bake time and GPU contour comparison
+### 14. Cold bake time and GPU contour comparison on the RTX 4070 and RTX 2060
 
-The GPU crossing and contour path uses the CPU contour as its replay oracle. At `3e108dd835` the RTX 4070 cold debug bake takes 350.24 s on Direct3D 12 and 512.66 s on Vulkan. Crossings and contour use 27.78% and 28.63% of stage CPU respectively. Both stored audits have zero open and non-manifold edges. Keep the 0.1 mm oracle bound. The remaining timing target is 60 s on both backends under `puck bench startup worlds/debug --bake`.
+The GPU crossing and contour path uses the CPU contour as its replay oracle. Keep the 0.1 mm oracle bound. For each device, measure both Direct3D 12 and Vulkan. The targets are 60 s cold and less than 50% of stage CPU in crossings and contour together.
+
+At `3e108dd835` the RTX 4070 cold debug bake under `puck bench startup worlds/debug --bake` took 350.236 s on Direct3D 12 and 512.656 s on Vulkan. Crossings and contour used 27.78% and 28.63% of stage CPU. Both audits had zero open and non-manifold edges. Timed crossing and contour kernels across the debug and moon completion reports totalled 0.980 s on Direct3D 12 and 1.150 s on Vulkan. GPU field work and indirect lighting have separate counters.
+
+On the RTX 2060, compare the same [official world](../../worlds/official/official.puck) at 1920 × 1080 with the `rtx2060` profile, a writable empty store and a published player with SPIR-V. Vulkan finished in 1,373.6 s at `fc80c83abb`. At `ea892fd500` it was still running at 4,497 s with 1,205 of 1,424 groups landed, 218 baking and three first details owed. Device use was 99% with two jobs in flight. Capture the Direct3D 12 comparison and identify the regression on both backends. Compare GPU time at matched progress for the crossing and contour kernels, field queries including fan checks, GI trace, relight and structure builds, and the remaining frame passes. Admission wait sums across waiting jobs. Lighting overdue measures age. Neither measures GPU service time.
 
 - **After:** 11, 13.
 
@@ -117,6 +123,10 @@ These phases exclude the authority's validation and install. For a one-value edi
 - Under `rtx2060`, private resident bytes peaked at 7,780,241,408 with writes blocked and 6,852,120,576 with writes enabled. Workspaces and copies of unstored meshes must yield to the account so both peaks stay within 6,144 MiB. Report nonresident driver commitment separately.
 
 ### Other stored debug mesh findings
+
+- The [debug](../../worlds/debug/debug.puck) Direct3D 12 audit at `3e108dd835` has 21 flips on each `toybox-television` shape `fe3c531c` at tier 4, up from 7 at `267b87daac`.
+- The same [debug](../../worlds/debug/debug.puck) comparison gives 19 flips on `gallery-bay` shape `04d4aefa` tier 3, up from 18.
+- The same [debug](../../worlds/debug/debug.puck) comparison gives one flip on `gallery-lift-shaft-south` shape `a964e359` tier 5, up from zero.
 
 - `toybox-cabinet-0` shape `e7833810` tier 4 in [debug](../../worlds/debug/debug.puck) has 25 uncovered crossings on each backend at `3e108dd835`. The same shape appears on two further cabinet rows.
 - The chess king foot shape `323c1794` tier 9 in [debug](../../worlds/debug/debug.puck) has 20 uncovered crossings on Direct3D 12 and 19 on Vulkan at `3e108dd835`.
