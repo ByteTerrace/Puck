@@ -57,6 +57,14 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.NotEmpty(faces);
         Assert.Contains(faces, p => p.Y > shapes[0].Center.Y + 0.5f * iso);
         Assert.Contains(faces, p => p.Y < shapes[0].Center.Y - 0.5f * iso);
+        // A resolved face can approach the original sheet after connectivity is
+        // known. The full search offset must not inflate both skins everywhere.
+        foreach (var side in new[] { -1f, 1f }) {
+            Assert.Contains(faces, p => {
+                var distance = Field(shapes[0], p);
+                return (p.Y - shapes[0].Center.Y) * side > 0f && distance > 0f && distance < 0.75f * iso;
+            });
+        }
     }
 
     [Fact]

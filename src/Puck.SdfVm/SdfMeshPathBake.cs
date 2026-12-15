@@ -3970,7 +3970,12 @@ public sealed partial class SdfMeshPathBake {
                 if (contour is not null) { StoreEmpty(group); }
             } else if (contour is not null) {
                 using var found = new OwnedBuffer<int>(allocator: group.Allocator, observer: group.Memory);
-                foreach (var _ in FindCreases(contour, found)) { yield return false; }
+                // If the shift alone puts the shell more than half a cell from the
+                // surface, the sign bracket does not pin ordinary points to the field
+                // either. Give those points the same checked projection as the creases.
+                var shifted = final is { Iso: > 0f } && lattice.Certificate.Enabled &&
+                    final.Iso * lattice.Certificate.StepScale > 0.5f * VectorFunctions.MinComponent(lattice.ContourCell);
+                foreach (var _ in FindCreases(contour, found, shifted)) { yield return false; }
                 creases = RentedScope.Copy<int>(group.ContourProducts, found.GetSpan());
                 if (creases.Length > 0) {
                     group.Projection = new ContourProjection(allocator: group.Allocator, observer: group.Memory);
@@ -4030,13 +4035,15 @@ public sealed partial class SdfMeshPathBake {
         return RentedScope.Copy<int>(products, found.GetSpan());
     }
 
-    private static IEnumerable<bool> FindCreases(SdfContour contour, OwnedBuffer<int> found) {
+    private static IEnumerable<bool> FindCreases(SdfContour contour, OwnedBuffer<int> found, bool shifted = false) {
         for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
             if ((vertex & 1023) == 1023) { yield return false; }
-            if (((vertex < contour.Features.Length) && contour.Features.Span[vertex]) || ((vertex < contour.Solved.Length) && contour.Solved.Span[vertex])) { found.Add(item: vertex); }
+            if (shifted || Solved(contour, vertex)) { found.Add(item: vertex); }
         }
-
     }
+    private static bool Solved(SdfContour contour, int vertex) =>
+        (vertex < contour.Features.Length && contour.Features.Span[vertex]) ||
+        (vertex < contour.Solved.Length && contour.Solved.Span[vertex]);
     // The next chunk of the vertices a group's field check measures (gradients at taps the crease spacing apart) or of its
     // material points (values alone), as many as a frame's share of field evaluations takes.
     private static SdfMeshBakeRequest PointsChunk(Group group, bool gradients) {
@@ -4066,7 +4073,9 @@ public sealed partial class SdfMeshPathBake {
     // triangle reverses its original facing; an incomplete projection keeps its original crease and shading normal.
     private void AnswerCreases(Group group, int samples, Answer answer) {
         var contour = group.Contour!;
-        var fallbackTolerance = (CreaseTolerance * VectorFunctions.MinComponent(value: group.CreaseSpacing));
+        var step = VectorFunctions.MinComponent(group.CreaseSpacing);
+        var fallbackTolerance = CreaseTolerance * step;
+        var support = 0.25f * step;
         var softened = 0;
         Consume(answer, Project(), () => ProjectedCreases(group, samples, softened));
 
@@ -4079,7 +4088,20 @@ public sealed partial class SdfMeshPathBake {
                 var vertex = group.Creases!.Value.Span[at];
                 var tolerance = ((at < tolerances.Length) ? tolerances[at] : fallbackTolerance);
                 var gradient = new Vector3(x: gradients[(3 * index)], y: gradients[((3 * index) + 1)], z: gradients[((3 * index) + 2)]);
-                softened += (ProjectCrease(contour: contour, gradient: gradient, projection: group.Projection!, slope: group.CreaseSlope, tolerance: tolerance, value: answer.Values[index] - group.CreaseIso, vertex: vertex) ? 1 : 0);
+                // A rung beyond the floor needs its full outward offset to find every
+                // component. Once connected, a solved point can return toward the
+                // authored surface within its facing cone. Keep at least a quarter of the
+                // offset. Keep all of it where dividing by a weak local slope would
+                // more than double the move estimated from the lattice as a whole.
+                var iso = group.CreaseIso;
+                if (iso > 0f) {
+                    var slope = gradient.Length();
+                    if (slope >= 0.5f * group.CreaseSlope) {
+                        var minimum = Solved(contour, vertex) ? 0.25f : 0.5f;
+                        iso = Math.Clamp(support * slope, minimum * iso, iso);
+                    }
+                }
+                softened += (ProjectCrease(contour: contour, gradient: gradient, projection: group.Projection!, slope: group.CreaseSlope, tolerance: tolerance, value: answer.Values[index] - iso, vertex: vertex) ? 1 : 0);
             }
         }
     }
