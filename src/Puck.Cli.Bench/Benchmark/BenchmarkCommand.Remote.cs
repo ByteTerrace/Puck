@@ -164,7 +164,8 @@ public static partial class BenchmarkCommand {
                             new WorldAdmissionGrant(Capability: WorldCapability.Observe, Budget: 64),
                         ],
                         Disclosure: WorldDisclosureTier.Presentation,
-                        Admits: WorldAdmissionArrival.Visitor));
+                        Admits: WorldAdmissionArrival.Visitor,
+                        Guests: seats - 1));
                 }
                 if (!issued) {
                     // The one document is read by both processes, each trusting the other's claim: the authority's key is

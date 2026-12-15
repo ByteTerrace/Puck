@@ -6779,6 +6779,10 @@ export type WorldAdmissionEntry = {
    * The host:port at which the authority this row names is reached, on a row that names one authority namespace (SignsDirectly, whose Subject is the namespace, or FederatedAuthority with an exact Domain). It is the one place this world learns where another authority is reached for a traveller's way back (ReachedAt): a way back to a world on another host dials only an endpoint a row vouches for, never one a traveller's record supplies, and the authority answering there must still prove the namespace. Absent, a traveller whose way back leads to that authority takes its door's fallback.
    */
   endpoint?: string | null;
+  /**
+   * Additional seats a federated visitor may bring without independent identity proofs in one transfer. The authenticated visitor is the first seat. A supplied proof must always verify.
+   */
+  guests?: number;
 };
 
 export type WorldAdmissionGrant = {

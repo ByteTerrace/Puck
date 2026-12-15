@@ -174,6 +174,8 @@ public sealed partial record WorldAdmissionVerdict {
 /// <see cref="WorldDisclosureTier.Replica"/> is reachable only by authoring it.</param>
 /// <param name="Admits">Which federated arrival kind this row authorizes (<see cref="WorldAdmissionArrival.Visitor"/>
 /// or <see cref="WorldAdmissionArrival.Session"/>). Absent authorizes both.</param>
+/// <param name="Guests">Additional seats a federated visitor may bring without independent identity proofs in
+/// one transfer. The authenticated visitor is the first seat. A supplied proof must always verify.</param>
 /// <param name="Endpoint">The <c>host:port</c> at which the authority this row names is reached, on a row that names one
 /// authority namespace (<see cref="WorldAdmissionTrustMode.SignsDirectly"/>, whose <see cref="Subject"/> is the
 /// namespace, or <see cref="WorldAdmissionTrustMode.FederatedAuthority"/> with an exact <see cref="Domain"/>). It is the
@@ -194,7 +196,8 @@ public sealed record WorldAdmissionEntry(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldDisclosureTier? Disclosure = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAdmissionArrival? Admits = null,
     [property: DocumentText("a network endpoint")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Endpoint = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Endpoint = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Guests = 0
 ) {
     /// <summary>Gets the authority namespace this row names, or <see langword="null"/> for a row that names none: the
     /// subject of a <see cref="WorldAdmissionTrustMode.SignsDirectly"/> row, or the exact domain of a

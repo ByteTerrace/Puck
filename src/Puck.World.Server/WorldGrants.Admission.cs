@@ -482,7 +482,7 @@ public sealed partial class WorldGrants {
     private WorldAdmissionVerdict? Reauthorized(WorldDefinition candidate, int index) {
         var admission = Host.Population.Admission(bodyIndex: index);
 
-        if (admission.AuthorityTransferred) {
+        if (admission.AuthorityTransferred && admission.Trust?.Mode == WorldAdmissionTrustMode.FederatedAuthority) {
             return ((WorldAdmissionDoor.TryAdmitArrival(entries: candidate.Admission, sourceAuthority: admission.IdentityDomain,
                 verdict: out var arrival, kind: WorldAdmissionArrival.Visitor) is null) ? arrival : null);
         }

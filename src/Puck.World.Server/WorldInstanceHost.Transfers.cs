@@ -971,6 +971,7 @@ public sealed partial class WorldInstanceHost {
             commitMembers.Add(item: new WorldTransferCommitMember(
                 Companion: reservationMembers[index].Companion,
                 MemberId: reservationMembers[index].MemberId,
+                Proof: reservation.ProofFor(reservationMembers[index].MemberId),
                 Profile: profile?.Project(),
                 Arrival: ((transfer.Arrival == WorldPortalArrival.Mapped)
                     ? WorldTransferArrival.Mapped

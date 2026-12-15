@@ -107,7 +107,7 @@ flashlight(torches: debugTorches)
 // every interactive surface the gallery's enabled floors stand (every rental handheld's screen included).
 admission [
   sessionAdmissionRow(domain: "*")
-  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(debugFloors))
+  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(debugFloors), guests: 3)
 ]
 
 // Inspection views: nested portal depth ready for level-3 lab portals, and viewport patrol samples for `world.patrol`.

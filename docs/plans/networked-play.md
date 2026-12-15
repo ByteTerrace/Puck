@@ -87,12 +87,6 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 
 ## Stream 3: Multi-seat client, identity proofs, and guest lifecycle
 
-### 12. Per-member challenge identity proof and authored guest counts
-- **Delivers:** `WorldTransferReservationReply` and `WorldTransferEscrow` store per-member admission nonces; commits carry signed claims (`ChannelBinding.Bind`) or nonce-bound OAuth tokens verified through `WorldAdmissionDoor.TryAdmit` / `WorldGrants.TryAdmitVerifiedParticipant` without demoting failed proofs to guests; and federated admission rows configure guest counts (couch play 3, standard visitor 0).
-- **Done when:** Multi-seat tests land 4 pinned seats under 4 distinct identities, refuse an unpinned key while admitting valid seats, and fail replayed or swapped member claims at the challenge check.
-- **Touches:** `WorldTransferEscrow`, `WorldTransferLeaseCheckpoint`, `WorldAdmissionDoor`, `WorldAdmissionEntry`, `WorldGrants`, `WorldServer`, `WorldConnectionAuthentication`.
-- **After:** none.
-
 ### 13. One observation stream and mirror per client per world, onward handoff, seat-masked panes, per-viewport destinations, and local disclosure
 
 **Finding.** Under concurrent verification and a debug World bake, `ATravelerWalksToAThirdProcessAndBackOnOneObservation` observed three document openings for two handoffs. It reported no stream cut, closure or refusal. All six traveler laws passed in isolation. Record projection queue lapses alongside the stream generation on recurrence to distinguish an overflow re-prime from a duplicate handoff.

@@ -24,9 +24,11 @@ function visitorAdmissionRow(
   observeBudget = 64,
   disclosure = Presentation,
   controls = [],
-  grants = []
+  grants = [],
+  guests = 0
 ) = {
   admits: Visitor
+  guests: guests
   disclosure: disclosure
   domain: domain
   grants: concat(
@@ -54,7 +56,8 @@ template visitorAdmission(
   observeBudget = 64,
   disclosure = Presentation,
   controls = [],
-  grants = []
+  grants = [],
+  guests = 0
 ) {
   admission [
     visitorAdmissionRow(
@@ -63,7 +66,8 @@ template visitorAdmission(
       observeBudget: observeBudget,
       disclosure: disclosure,
       controls: controls,
-      grants: grants
+      grants: grants,
+      guests: guests
     )
   ]
 }

@@ -911,6 +911,8 @@ public static partial class WorldFederationCodec {
             value: reply.CounterpartFrame,
             writeValue: static (w, frame) => WorldFaceFrame.Write(writer: w, value: frame)
         );
+        writer.WriteArray(items: reply.Challenges, writeItem: static (w, challenge) =>
+            WorldTransferMemberChallenge.Write(writer: w, value: challenge));
 
         return writer.ToArray();
     }
@@ -1601,6 +1603,17 @@ public static partial class WorldFederationCodec {
         );
         var counterpartFrame = reader.ReadOptional(readValue: static (ref WireReader r) => WorldFaceFrame.Read(reader: ref r));
 
+        var challenges = reader.ReadArray(
+            field: "transfer member challenges",
+            maximum: count,
+            readItem: static (ref WireReader r) => WorldTransferMemberChallenge.Read(reader: ref r));
+        if (!reader.Failed && challenges.Length > 0) {
+            var allowed = (acceptedMembers ?? [.. Enumerable.Range(0, count)]).ToHashSet();
+            if (!accepted || challenges.Any(c => !allowed.Remove(c.MemberId))) {
+                reader.Fail(WireRefusal.PayloadMalformed, "transfer member challenge does not name one leased member");
+            }
+        }
+
         if (!reader.Failed && (acceptedMembers is { } leased) && (leased.Length != count)) {
             reader.Fail(
                 detail: $"reservation reply binds {count} body index(es) to {leased.Length} accepted member(s)",
@@ -1625,6 +1638,7 @@ public static partial class WorldFederationCodec {
             Reason: reason,
             Refusals: refusals
         ) {
+            Challenges = challenges,
             Transient = transient,
         };
 

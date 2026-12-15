@@ -18,6 +18,7 @@ namespace Puck.World.Server;
 /// <param name="Guest">Whether the destination's door admitted the source as a guest's session of a closed rewind
 /// group. A recovery and a replay land the arrival as that, so the session's rows go when it holds nothing live
 /// whether or not the escrow that lands it has a boundary.</param>
+/// <param name="Identities">The decisions for members who proved a personal identity, keyed by request-local id.</param>
 /// <remarks>Its wire form refuses an arrival no commit could have landed (<see cref="Fault"/>).</remarks>
 [WireRecord(Check = nameof(CheckFault))]
 public sealed partial record WorldCrossingArrival(
@@ -27,7 +28,8 @@ public sealed partial record WorldCrossingArrival(
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldEntityAddress>? Readopted = null,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int>? Generations = null,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int>? Leased = null,
-    [WireSent] bool Guest = false
+    [WireSent] bool Guest = false,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldTransferMemberAdmission>? Identities = null
 ) {
     /// <summary>Returns why no commit could have landed an arrival — a cohort whose body indices and members do not
     /// pair with its travelers, an index outside every world's capacity or named twice, a traveler with no mobility
@@ -43,7 +45,18 @@ public sealed partial record WorldCrossingArrival(
         if ((arrival.Slots.Count != count) || (arrival.Members.Count != count)) {
             return $"arrival binds {count} traveler(s) but carries {arrival.Slots.Count} slot(s) and {arrival.Members.Count} member(s)";
         }
+        if (arrival.Identities is { Count: > 0 } identities) {
+            var human = new HashSet<int>();
+            for (var ordinal = 0; ordinal < count; ordinal++) {
+                var member = arrival.Request.Members[ordinal];
+                if (member.LandsHuman) { _ = human.Add(member.IdAt(ordinal)); }
+            }
+            if (!arrival.Request.PeerAdmission || identities.Any(identity => !human.Remove(identity.MemberId))) {
+                return "arrival binds a personal admission to no unique human member";
+            }
+        }
         for (var index = 0; (index < count); index++) {
+            if (arrival.Members[index].Proof is not null) { return "arrival retains an unverified member proof"; }
             var slot = arrival.Slots[index];
 
             if (((uint)slot) >= WorldBodiesLimits.IndexLimit) {

@@ -205,6 +205,9 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
     private string m_authority = string.Empty;
 
     private readonly string m_peerAuthority;
+    private string? m_verifiedTransport;
+    /// <summary>Gets the source of individual travellers' credentials, when the host provides one.</summary>
+    public IWorldSeatCredentialSource? SeatCredentials { get; init; }
 
     // Frames is the "nothing observed yet" value, so the first delivered document always narrates its tier once.
     private WorldDisclosureTier m_observedTier = WorldDisclosureTier.Frames;
@@ -1488,6 +1491,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
         if (!string.Equals(a: m_peerAuthority, b: peerAuthority, comparisonType: StringComparison.Ordinal)) {
             throw new IOException(message: $"federation destination authority mismatch: expected '{m_peerAuthority}', received '{peerAuthority}'");
         }
+        Volatile.Write(ref m_verifiedTransport, peer.Link.RemoteId.KeyHash);
     }
     /// <summary>Resolves this transfer's commit step.</summary>
     public async Task<(WorldTransferStep Step, WorldTransferStatus Status, string Reason)> CommitAsync(string sourceAuthority, ulong transferId, IReadOnlyList<WorldTransferCommitMember> members) {
@@ -1533,7 +1537,28 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             return WorldTransferReservationReply.Refused(reason: $"remote authority returned an undecodable reservation verdict — {failure}");
         }
 
-        return decoded;
+        if (SeatCredentials is not { } credentials || !decoded.Accepted || !request.PeerAdmission) {
+            return decoded;
+        }
+        var remote = Volatile.Read(ref m_verifiedTransport);
+        if (remote is null) { return WorldTransferReservationReply.Refused("no authenticated peer for member proofs"); }
+
+        var key = new WorldTransferKey(request.SourceAuthority, request.TransferId);
+        var proofs = new Dictionary<int, WorldTransferMemberProof>();
+        var challenges = decoded.Challenges.ToDictionary(static item => item.MemberId);
+        for (var ordinal = 0; ordinal < request.Members.Count; ordinal++) {
+            var member = request.Members[ordinal];
+            if (!member.LandsHuman) { continue; }
+            var id = member.IdAt(ordinal);
+            if (!challenges.Remove(id, out var challenge)) {
+                return WorldTransferReservationReply.Refused($"destination supplied no challenge for member {id}");
+            }
+            var bound = challenge.Bind(key, m_network.Peer.Id.KeyHash, remote);
+            if (await credentials.ProveAsync(member.Principal, bound, m_lifetime.Token).ConfigureAwait(false) is { } proof) {
+                proofs.Add(id, proof);
+            }
+        }
+        return decoded with { Proofs = proofs };
     }
     /// <summary>Resolves this transfer's idempotent status.</summary>
     /// <param name="sourceAuthority">The authenticated source namespace.</param>

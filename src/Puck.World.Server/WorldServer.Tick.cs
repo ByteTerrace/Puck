@@ -75,6 +75,11 @@ public sealed partial class WorldServer {
     public Task<(WorldTransferStatus Status, string Reason)> CommitTransferAsync(string sourceAuthority, ulong transferId,
         IReadOnlyList<WorldTransferCommitMember> members, Action? authorize = null, CancellationToken ct = default, WorldTransferCaller? caller = null) {
         var key = new WorldTransferKey(sourceAuthority, transferId);
+        // Verify signatures and wall-clock validity at ingress. Only the lease-bound verdict enters the tick.
+        if (caller is { IsColocated: false, Verified: null } && members.Any(static member => member.Proof is not null)) {
+            var challenges = ExecuteAuthorityOperation(() => m_transferEscrow.MemberChallenges(key));
+            caller = caller.ForCommit(key, members, challenges, AdmissionPolicy);
+        }
         // A caller the door refuses is answered before any companion's home is asked to confirm a hop for it.
         var tickets = ExecuteAuthorityOperation(() => (m_transferEscrow.Admit(caller: caller, sourceAuthority: sourceAuthority).Refused
             ? []
@@ -173,6 +178,9 @@ public sealed partial class WorldServer {
     public Task<WorldTransferReservationReply> ReserveTransferAsync(WorldTransferReservationRequest request,
         Action? authorize = null, CancellationToken ct = default, WorldTransferCaller? caller = null) {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.PeerAdmission && caller is { IsColocated: false, Issued: null }) {
+            caller = caller.ForReservation(request);
+        }
         var key = new WorldTransferKey(request.SourceAuthority, request.TransferId);
         // A reservation the door refuses, or a guest's that carries a companion, is refused before any companion's
         // home is asked to confirm a hop for it.

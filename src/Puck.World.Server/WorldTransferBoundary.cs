@@ -1,4 +1,5 @@
 using Puck.Networking;
+using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
@@ -11,6 +12,49 @@ public sealed class WorldTransferCaller {
         IsColocated = colocated;
         Session = session;
     }
+
+    private string? ClientKeyHash { get; init; }
+    private string? ServerKeyHash { get; init; }
+    private TimeProvider? Clock { get; init; }
+
+    // This result belongs to one call and cannot be supplied on the wire. The lease and the policy still have to
+    // be the same when the operation is decided, including when a checkpoint was restored in the meantime.
+    internal sealed record MemberDecisions(WorldTransferMemberChallenge[] Challenges, IReadOnlyList<WorldAdmissionEntry>? Policy,
+        WorldTransferMemberAdmission[] Admissions, string? Refusal);
+    internal MemberDecisions? Verified { get; private init; }
+    internal WorldTransferCaller ForCommit(WorldTransferKey key, IReadOnlyList<WorldTransferCommitMember> members,
+        WorldTransferMemberChallenge[] challenges, IReadOnlyList<WorldAdmissionEntry>? policy) {
+        if (ClientKeyHash is null || ServerKeyHash is null || Clock is null || challenges.Length == 0) { return this; }
+
+        var pending = challenges.ToDictionary(static item => item.MemberId);
+        var admitted = new List<WorldTransferMemberAdmission>();
+        var now = Clock.GetUtcNow();
+        string? refusal = null;
+        for (var ordinal = 0; ordinal < members.Count; ordinal++) {
+            var member = members[ordinal];
+            if (member.Proof is not { } proof) { continue; }
+            var id = member.MemberId < 0 ? ordinal : member.MemberId;
+            if (!pending.Remove(id, out var challenge)) {
+                refusal = $"member {id} has no outstanding challenge";
+                break;
+            }
+            var decision = challenge.Verify(key, proof, policy, ClientKeyHash, ServerKeyHash, now);
+            if (!decision.Admitted || decision.Verdict is not { } verdict) {
+                refusal = $"member {id} identity refused ({decision.Refusal})";
+                break;
+            }
+            admitted.Add(new(id, verdict));
+        }
+        return new(Authority, IsColocated, Session) {
+            Verified = new MemberDecisions(challenges, policy, [.. admitted], refusal),
+        };
+    }
+
+    // Each network request gets a copy. The caller that a connection reuses never carries a reservation.
+    internal WorldTransferMemberChallenge[]? Issued { get; private init; }
+    internal WorldTransferCaller ForReservation(WorldTransferReservationRequest request) => new(Authority, IsColocated, Session) {
+        Issued = WorldTransferMemberChallenge.Issue(request),
+    };
 
     /// <summary>Gets the authority namespace the caller acts as.</summary>
     public string Authority { get; }
@@ -31,10 +75,16 @@ public sealed class WorldTransferCaller {
     /// <summary>Returns the caller a federation connection is, from the identity its proof verified.</summary>
     /// <param name="identity">The connection's verified identity.</param>
     /// <returns>The caller.</returns>
+    /// <param name="clientKeyHash">The authenticated remote transport fingerprint, for individual seat proofs.</param>
+    /// <param name="serverKeyHash">This host's transport fingerprint.</param>
+    /// <param name="clock">The host's admission clock.</param>
     /// <exception cref="ArgumentNullException"><paramref name="identity"/> is <see langword="null"/>.</exception>
-    public static WorldTransferCaller Authenticated(VerifiedPeerIdentity identity) {
+    public static WorldTransferCaller Authenticated(VerifiedPeerIdentity identity, string? clientKeyHash = null,
+        string? serverKeyHash = null, TimeProvider? clock = null) {
         ArgumentNullException.ThrowIfNull(argument: identity);
-        return new(authority: identity.Authority, colocated: false, session: identity.Session);
+        return new(authority: identity.Authority, colocated: false, session: identity.Session) {
+            ClientKeyHash = clientKeyHash, ServerKeyHash = serverKeyHash, Clock = clock,
+        };
     }
 }
 /// <summary>What a caller is to a closed rewind group.</summary>
