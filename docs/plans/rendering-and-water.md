@@ -33,6 +33,8 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 Compare a pan across thin geometry at native resolution and at 0.75 render scale. The lower scale uses a 14-sample jitter period and its moving history must saturate over that period. Check for the same temporal stability as at native resolution. Moving inked outlines must keep their authored pixel width without shimmering.
 
+The 2060 Vulkan forecourt reading at `fc80c83abb` remains open. At 1920×1080, 46,720–48,899 pixels changed by more than four luma levels between still frames at 0.75 versus 4,217 at native with temporal off. The pans framed different scenes. Repeat the same camera path with temporal on at both scales, retaining native with temporal off as a control. Read `world.temporal` after each grid settles and `world.counters gpu pass sdf.world$resolve` during the pan. Compare `history-moving` saturated pixels (steps) with eligible pixels (texels) and check the moving outlines.
+
 ### 4. Celestial sky bodies (`render.sky.bodies`) and infinity-view external verification
 - **Delivers:** Authored `render.sky.bodies` simulates discs, crescents, and rings bound to named lights illuminating one another while deleting legacy fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`), and `InfinityViewFrame` qualifies live external sources against capture fills.
 - **Done when:** Two moving debug-world celestial bodies mutually illuminate each other and cast cascade shadows with reorder-stable identities, legacy sun fallbacks are removed, and each external-source infinity view's capture stays within 2% *(proposed)* mean per-channel difference of its reference capture fill.

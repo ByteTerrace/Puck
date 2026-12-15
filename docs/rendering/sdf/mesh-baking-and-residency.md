@@ -77,6 +77,8 @@ Bake groups and irradiance scene builds use the process account's authoring work
 
 The material cut, flattening, merge, chunk split and level builders validate immutable planes in blocks through `SdfMesh.Construction`. Cluster selection partitions centroids at the median, preserving the paired sort's equal-key decisions. A pass over the original ordinals restores each half's triangle order.
 
+Welded sites retain their vertex grid through planar merging, chunking and simplification. Shrinking a level's bounds leaves the grid unchanged, so a surviving site decodes at the same position. When a level grows past that grid, the joined mesh uses the bounds of all pieces to fit a common grid.
+
 Releasing the final lattice reduces the group's reservation to the inputs still held. Each split, material cut, merge and storage step reserves its next peak on that same slot. If growth has to wait, the pool holds the continuation and keeps its input reservation. Material query buffers return before the cut builds the mesh.
 
 `puck bench startup worlds/debug --bake` creates an empty `cold-cache` directory per sample, verifies the private mesh root and selects demand policy. Neither the package nor an installed player's writable store participates. The report records the root and each residency's granted rows, actual GPU field rows and loads, including views that retired before the last census. A load in this sample reuses a mesh produced earlier in the same run. The shared `sdf.mesh-cache` counters `samples-granted`, `field-rows` and `fine-samples` include later fills through the final census. Returned tickets still count as grants. Each completed GPU value, gradient or surface window contributes its rows once to `field-rows`, independently of timestamps.
