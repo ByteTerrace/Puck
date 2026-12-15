@@ -98,6 +98,7 @@ public sealed partial class SdfWorldTables {
             label: DebugLabel
         );
         StampUploadStart(commandBuffer: commandBuffer, slot: slot);
+        m_bufferUploadBytes[slot] = 0;
         // The presentation's mesh region records what it owes that no landing job carries (a compaction's moves, a
         // grown region's carry) ahead of this residency's passes, whichever residency's plan owed it. Invariant: the
         // upload that carries the copies reaches the queue before every pass that reads the moved words, this residency's
@@ -112,7 +113,9 @@ public sealed partial class SdfWorldTables {
         // a root until the upload that carried it has completed (SdfMeshProbeScenes.Upload.Rooted). They take the
         // presentation's upload allowance, as background payload does, so a scene change lands at that rate.
         if (m_meshStore.ProbeScenesIfCreated is { } scenes) {
-            m_probeSceneCopies = scenes.RecordOwed(commandBuffer: commandBuffer, mostBytes: m_gpuWork.UploadAllowance, readers: GpuStage.ComputeShader, recorder: recorder, takenBytes: out var taken);
+            var most = m_gpuWork.Budget.BufferUploads.UnitsWithin(m_gpuWork.FrameAllowanceSeconds, m_gpuWork.UploadAllowance);
+            m_probeSceneCopies = scenes.RecordOwed(commandBuffer: commandBuffer, mostBytes: most, readers: GpuStage.ComputeShader, recorder: recorder, takenBytes: out var taken);
+            m_bufferUploadBytes[slot] = taken;
             m_gpuWork.ChargeUpload(bytes: taken);
         } else {
             m_probeSceneCopies = false;
@@ -160,6 +163,10 @@ public sealed partial class SdfWorldTables {
         PlanPosing(slot: slot);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         RecordRegionCopies();
+        // Device-local mesh moves are unrelated to the host payload and share this timestamp.
+        // Exclude the entire mixed interval instead of charging the move to a small table.
+        if (m_meshStoreCopies) { m_bufferUploadBytes[slot] = 0; }
+        m_bufferUploadPrices[slot] = m_gpuWork.Budget.BufferUploads.SecondsOf(m_bufferUploadBytes[slot]);
         if (!keepsMotion) {
             CompletePreviousTables(commandBuffer: commandBuffer);
         }

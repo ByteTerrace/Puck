@@ -176,7 +176,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
     private void CompletePublish(Job query, SdfMeshProbePublishStep step, SdfGpuWorkReadback readback) {
         readback.Release();
         if ((readback.GpuSeconds is { } seconds) && (query.Rays > 0L)) {
-            m_publishRate.Observe(seconds: seconds, units: query.Rays);
+            if (readback.Measured) { m_publishRate.Observe(seconds: seconds, units: query.Rays); }
             m_volume.Counters.Add(SdfMeshIrradiance.GpuRelightNanoseconds, (long)(seconds * 1e9));
         }
         m_volume.Counters.Add(SdfMeshIrradiance.PublishSteps, 1);

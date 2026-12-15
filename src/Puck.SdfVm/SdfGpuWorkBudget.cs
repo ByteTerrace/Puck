@@ -122,6 +122,11 @@ namespace Puck.SdfVm;
 /// <param name="time">The clock the credit accrues by (<see cref="IGpuDeviceContext.Time"/>); <see langword="null"/> reads
 /// <see cref="TimeProvider.System"/>.</param>
 public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
+    // This budget spans all residencies on one device. Packed mesh jobs and a frame's
+    // buffer copies use different command sequences, so each learns its own fixed cost.
+    internal SdfGpuWorkRate MeshUploads { get; } = new(priorSecondsPerUnit: 1e-10, rise: SdfGpuWorkRate.Fall);
+    internal SdfGpuWorkRate BufferUploads { get; } = new(priorSecondsPerUnit: 1e-10, rise: SdfGpuWorkRate.Fall);
+
     /// <summary>The minimum banking horizon of a busy service. At low refresh the horizon
     /// covers one display period per slot awaiting submission or timing.</summary>
     public const double MostBankSeconds = 0.1;

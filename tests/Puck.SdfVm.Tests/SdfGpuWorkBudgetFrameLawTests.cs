@@ -13,6 +13,26 @@ namespace Puck.SdfVm.Tests;
 public sealed class SdfGpuWorkBudgetFrameLawTests {
     private const double Period = (1.0 / 60.0);
 
+    [Theory]
+    [InlineData(1e-10, 1048576, 1.5e-10)]
+    [InlineData(4e-5, 4, 5e-6)]
+    [InlineData(1e-9, 1024, 1e-9)]
+    [InlineData(4e-7, 100, 5e-8)]
+    public void UploadAndProbeJobsLearnTheirDispatchCostApartFromTheirPayload(double prior, int step, double cost) {
+        const double FixedCost = 15e-6;
+        var rate = new SdfGpuWorkRate(priorSecondsPerUnit: prior, rise: SdfGpuWorkRate.Fall);
+        for (var i = 0; i < 2 * SdfGpuWorkRate.Window; i++) {
+            var units = (1 + i % 7) * step;
+            var seconds = FixedCost + units * cost;
+            rate.Observe(units, i % 31 == 0 ? seconds * 15 : seconds);
+        }
+        Assert.InRange(rate.SecondsPerJob, FixedCost * 0.8, FixedCost * 1.2);
+        foreach (var units in new[] { step, 4 * step, 8 * step }) {
+            var expected = FixedCost + cost * units;
+            Assert.InRange(rate.SecondsOf(units), 0.8 * expected, 1.2 * expected);
+        }
+    }
+
     // A window of frames a period apart on the queue's clock, each with its upload ahead of its passes.
     private static void Frames(SdfGpuWorkBudget budget, double passes, double upload, int windows = 1) {
         for (var frame = 0; (frame < (windows * SdfGpuWorkBudget.FollowFrames)); frame++) {

@@ -17,21 +17,19 @@ public sealed partial class SdfWorldTables {
         public GpuQueueCategory Category => GpuQueueCategory.Upload;
         public GpuMemoryBytes OwnedBytes => default;
 
-        // A landing is cut by its bytes: the most an upload job stages copies in under the least frame allowance at
-        // SdfGpuWork.UploadCopyBytesPerSecond, so a whole allowance never binds it. While work is queued it is cut to
-        // the bytes whose copy fits what is left, and waits when not even the least job's does.
+        // Size the next pack using this device's copy fit and price a ready pack at its actual byte count.
+        // An idle queue may overdraw once by the smallest chunk to guarantee progress.
         public bool TryTake(SdfWorldTables current, int uploadBytes, SdfGpuWorkAllowance allowance, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out double estimatedSeconds) {
             var store = current.m_meshStore;
 
-            if (allowance.Queued) {
-                if (!allowance.Admits(seconds: SdfGpuWork.UploadSecondsOf(bytes: SdfGpuWork.UploadChunkBytes))) {
-                    job = null;
-                    // Owed words ask the service to hold room for the least landing.
-                    estimatedSeconds = ((store.OwedCount > 0) ? SdfGpuWork.UploadSecondsOf(bytes: SdfGpuWork.UploadChunkBytes) : 0d);
-                    return false;
-                }
-                uploadBytes = ((int)Math.Max(val1: SdfGpuWork.UploadChunkBytes, val2: Math.Min(val1: (allowance.Seconds * SdfGpuWork.UploadCopyBytesPerSecond), val2: uploadBytes)));
+            var rate = current.m_gpuWork.Budget.MeshUploads;
+            var least = rate.SecondsOf(SdfGpuWork.UploadChunkBytes);
+            if (!allowance.Admits(least)) {
+                job = null;
+                estimatedSeconds = store.OwedCount > 0 ? least : 0d;
+                return false;
             }
+            uploadBytes = (int)Math.Max(SdfGpuWork.UploadChunkBytes, rate.UnitsWithin(allowance.Seconds, uploadBytes));
             return store.TryTakePackedLanding(allowance: allowance, estimatedSeconds: out estimatedSeconds, job: out job, jobs: current.Jobs, uploadBytes: uploadBytes, wake: current.m_gpuWork);
         }
         // While a staged draw waits for its mesh (DrawsAwaitMeshes) the landing fills a hole the frame shows, so it is
@@ -41,6 +39,9 @@ public sealed partial class SdfWorldTables {
         public void Record(object job, in SdfGpuWorkRecording recording) => SdfMeshRegionStore.StoreOf(job: job).RecordLanding(job: job, recording: in recording);
         public void Complete(object job, SdfGpuWorkReadback readback) {
             readback.Release();
+            if (readback.Measured && readback.GpuSeconds is { } seconds) {
+                tables.m_gpuWork.Budget.MeshUploads.Observe(UploadBytes(job), seconds);
+            }
             SdfMeshRegionStore.StoreOf(job: job).CompleteLanding(job: job);
         }
         // A job handed back may have been submitted, so its buffer waits for the device's timeline.

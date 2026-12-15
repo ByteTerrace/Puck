@@ -447,9 +447,6 @@ public sealed class SdfGpuWork : IDisposable {
     /// <summary>The share of wall time, between steps, one step spends recording jobs at most: two milliseconds of a
     /// 60 Hz frame. A step spends at least <see cref="HostBudget"/> and at most <see cref="MostHostBudget"/>.</summary>
     public const double HostShare = 0.12;
-    /// <summary>The rate, in bytes a second, an upload job's GPU time is estimated at until its timestamps measure it:
-    /// the copy kernel's read of host staging memory across the bus.</summary>
-    public const double UploadCopyBytesPerSecond = 1e10;
     /// <summary>The measured GPU time, in seconds, past which a completed job is written as a <c>[sdf.gpu-work] slow</c>
     /// line: a twentieth of a second, a fortieth of the two seconds after which Windows resets a device whose submission
     /// has not finished (TDR).</summary>
@@ -458,12 +455,6 @@ public sealed class SdfGpuWork : IDisposable {
     /// loop comes round to its console and window as often for each residency a held frame drives. On the host's pump
     /// thread the iteration's wait allowance bounds it too (<see cref="HostWaits"/>).</summary>
     public static readonly TimeSpan DriveSlice = TimeSpan.FromSeconds(value: (1.0 / 60.0));
-
-    /// <summary>Returns the GPU time, in seconds, an upload job of <paramref name="bytes"/> host payload bytes is
-    /// estimated to take (<see cref="UploadCopyBytesPerSecond"/>).</summary>
-    /// <param name="bytes">The job's host payload bytes.</param>
-    /// <returns>The estimate, in seconds.</returns>
-    public static double UploadSecondsOf(long bytes) => (bytes / UploadCopyBytesPerSecond);
 
     /// <summary>The recording time one step spends at least, whatever the wall time since the last; also the time a
     /// step inside the host's wait leaves before the wait's deadline, within which it takes no job.</summary>
@@ -1153,6 +1144,35 @@ public sealed class SdfGpuWork : IDisposable {
     // handed it starts a unit only when the time left holds its kind's longest recent unit, so no unit runs past the time it
     // was given. A kind never run yet is held to HostBudget, the least a step spends. The labels name the unit for an
     // overrun's report (WaitService.Doing).
+    // Retain only the latest window of honest, pre-submission estimates. A 2x overestimate
+    // and a 2x underestimate contribute the same ratio. A queue without timestamps has no median.
+    internal sealed class EstimateErrors {
+        private readonly Lock m_gate = new();
+        private readonly double[] m_errors = new double[SdfGpuWorkRate.Window];
+        private int m_next;
+        private int m_count;
+
+        internal void Note(double measured, double estimate) {
+            if (!(estimate > 0d && measured > 0d && double.IsFinite(estimate) && double.IsFinite(measured))) { return; }
+            lock (m_gate) {
+                m_errors[m_next] = Math.Max(measured / estimate, estimate / measured);
+                m_next = (m_next + 1) % m_errors.Length;
+                m_count = Math.Min(m_count + 1, m_errors.Length);
+            }
+        }
+
+        internal string Median() {
+            Span<double> samples = stackalloc double[SdfGpuWorkRate.Window];
+            lock (m_gate) {
+                if (m_count == 0) { return "none"; }
+                samples = samples[..m_count];
+                m_errors.AsSpan(0, m_count).CopyTo(samples);
+            }
+            samples.Sort();
+            return FormattableString.Invariant($"{Puck.Maths.OrderStatistics.Quantile(samples, 0.5):0.00}x");
+        }
+    }
+
     private sealed class ClientUnits(ISdfGpuWorkClient client) {
         public readonly ISdfGpuWorkClient Client = client;
         public readonly WaitServiceUnit Complete = new(prior: HostBudget);
@@ -1164,6 +1184,7 @@ public sealed class SdfGpuWork : IDisposable {
         // seen. Read and written on the recording thread.
         private readonly Dictionary<string, string> m_submitLabels = new(comparer: StringComparer.Ordinal);
         private long m_estimates;
+        private readonly EstimateErrors m_errors = new();
         private long m_underestimates;
         private double m_logError;
         private double m_mostUnder = 1.0;
@@ -1180,6 +1201,7 @@ public sealed class SdfGpuWork : IDisposable {
             m_gpuSeconds += measured;
             if (!(estimate > 0.0) || !double.IsFinite(estimate) || !(measured > 0.0)) { return; }
             m_estimates++;
+            m_errors.Note(measured, estimate);
             if (measured > estimate) { m_underestimates++; }
             m_logError += Math.Abs(Math.Log(measured / estimate));
             if (estimate < LeastEstimateSeconds) {
@@ -1195,7 +1217,7 @@ public sealed class SdfGpuWork : IDisposable {
         // factor each missed by; the furthest under (measured over estimate) and over (estimate over measured) among jobs
         // estimated at LeastEstimateSeconds or more; and the jobs estimated under it, with the least any of them measured.
         public string DescribeEstimateError() => FormattableString.Invariant(
-            $"{Client.Category} gpu:{(1000.0 * m_gpuSeconds):0}ms,measured:{m_estimates},underestimated:{m_underestimates},geo-error:{Math.Exp(m_logError / Math.Max(1L, m_estimates)):0.00}x,most-under:{m_mostUnder:0.00}x,most-over:{m_mostOver:0.00}x,tiny:{m_tiny}/{(double.IsFinite(m_tinyFloor) ? (1000.0 * m_tinyFloor) : 0.0):0.0000}ms");
+            $"{Client.Category} gpu:{(1000.0 * m_gpuSeconds):0}ms,measured:{m_estimates},underestimated:{m_underestimates},geo-error:{Math.Exp(m_logError / Math.Max(1L, m_estimates)):0.00}x,median-error:{m_errors.Median()},most-under:{m_mostUnder:0.00}x,most-over:{m_mostOver:0.00}x,tiny:{m_tiny}/{(double.IsFinite(m_tinyFloor) ? (1000.0 * m_tinyFloor) : 0.0):0.0000}ms");
 
         public string SubmitLabelOf(object job) {
             if (Client.KindOf(job: job) is not { } kind) { return m_submitLabel; }

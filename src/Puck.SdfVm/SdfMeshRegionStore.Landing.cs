@@ -392,7 +392,7 @@ public sealed partial class SdfMeshRegionStore {
                 if (m_freeLandingSlots.Count == 0) { return false; }
 
                 var bytes = (((long)packing.Words) * sizeof(uint));
-                var price = SdfGpuWork.UploadSecondsOf(bytes: bytes);
+                var price = wake.Budget.MeshUploads.SecondsOf(bytes);
 
                 // The job was cut to the upload bytes its packing began under; the budget's credit carries what it takes
                 // past what is allowed now.

@@ -27,6 +27,11 @@ public sealed partial class SdfWorldTables {
     // whether each slot's latest upload stamped its marks.
     private IGpuTimestampPool? m_uploadTimestamps;
     private readonly bool[] m_uploadTimed = new bool[FrameRingSize];
+    // The commands and their timestamp readback straddle frames. Pair each slot with the
+    // payload and price from the same recording, before any later upload updates the fit.
+    private readonly long[] m_bufferUploadBytes = new long[FrameRingSize];
+    private readonly double[] m_bufferUploadPrices = new double[FrameRingSize];
+    private readonly SdfGpuWork.EstimateErrors m_bufferUploadErrors = new();
     // The shadows' steps each slot's latest upload stamped, and the kind of each, in the order stamped.
     private readonly int[] m_shadowSteps = new int[FrameRingSize];
     private readonly byte[] m_shadowStepKinds = new byte[(FrameRingSize * ShadowStepMarks)];
@@ -85,6 +90,11 @@ public sealed partial class SdfWorldTables {
         var scale = (pool.NanosecondsPerTick * 1e-6);
         var start = (marks[0] * scale);
         var copies = Part(marks: marks, mask: mask, scale: scale, to: CopiesMark);
+        if (m_bufferUploadBytes[slot] > 0L) {
+            var seconds = copies * 1e-3;
+            m_bufferUploadErrors.Note(seconds, m_bufferUploadPrices[slot]);
+            m_gpuWork.Budget.BufferUploads.Observe(m_bufferUploadBytes[slot], seconds);
+        }
         var still = Part(marks: marks, mask: mask, scale: scale, to: StillMark);
         var pose = Part(marks: marks, mask: mask, scale: scale, to: PoseMark);
         var shadows = Part(marks: marks, mask: mask, scale: scale, to: ShadowsMark);

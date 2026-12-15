@@ -1302,7 +1302,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var faults = result[words - 1];
         if (query.RecordSlots is not null) {
             m_volume.Counters.Add(SdfMeshIrradiance.QueryReadbackRecords, query.RecordSlots.Length);
-            if (readback.GpuSeconds is { } readSeconds) { m_recordReadRate.Observe(seconds: readSeconds, units: (long)query.RecordSlots.Length * ReadRecordWords * sizeof(uint)); }
+            if (readback.Measured && readback.GpuSeconds is { } readSeconds) { m_recordReadRate.Observe(seconds: readSeconds, units: (long)query.RecordSlots.Length * ReadRecordWords * sizeof(uint)); }
             lock (m_gate) { Land(query); }
             query.Scene.Dispose();
             query.Answer.SetResult(query.Result);
@@ -1321,7 +1321,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         if (readback.GpuSeconds is { } seconds) {
             var kind = KindOf(query);
-            RateOf(kind: kind, rays: (query.Top is not null)).Observe(seconds: seconds, units: UnitsOf(query));
+            if (readback.Measured) { RateOf(kind: kind, rays: (query.Top is not null)).Observe(seconds: seconds, units: UnitsOf(query)); }
             m_volume.Counters.Add(kind switch {
                 JobKind.CameraSample => SdfMeshIrradiance.GpuCameraSampleNanoseconds,
                 JobKind.Select => SdfMeshIrradiance.GpuSelectNanoseconds,
@@ -1474,7 +1474,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     /// thread.</summary>
     internal sealed class Rates {
         /// <summary>Gets the rate of a record read's unit.</summary>
-        internal SdfGpuWorkRate RecordRead { get; } = new(priorSecondsPerUnit: 1e-9);
+        internal SdfGpuWorkRate RecordRead { get; } = new(priorSecondsPerUnit: 1e-9, rise: SdfGpuWorkRate.Fall);
         /// <summary>Gets the rate of a publish step's unit: a destination it scatters or a slot its keying rebuilds.</summary>
         internal SdfGpuWorkRate Publish { get; } = new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall);
         /// <summary>Gets each job kind's rate a path (<c>RateOf</c>): the software walk's, then the ray-query
@@ -1486,14 +1486,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         /// whole allowance and measured a fraction of it. The two paths cost a unit tens of times apart, and a scene
         /// change runs the walk until its top level stands, so one rate fed by both would price either by the
         /// other.</para>
-        /// <para>A trace's unit is an origin, which no prediction prices: its rays meet as much of the scene as stands
-        /// about it, and the scene grows as a world lands. The trace rates rise at once to a costlier measurement and fall
-        /// back by <see cref="SdfGpuWorkRate.Fall"/>, so one long trace cuts the next ones short. A first measurement
-        /// replaces a prior, so the priors price only a device's first traces, and they sit past the slowest device's
-        /// measurement: the software walk's origin measured 34 µs on the RTX 2060 and 26 µs on RADV's RDNA 3.</para></remarks>
+        /// <para>A trace's unit is an origin. The software and ray-query fits each learn a dispatch cost plus an
+        /// origin cost. The recent peak still limits the next batch while the scene grows.</para></remarks>
         internal SdfGpuWorkRate[] Jobs { get; } = [
-            new(priorSecondsPerUnit: 4e-5),
-            new(priorSecondsPerUnit: 4e-6),
+            new(priorSecondsPerUnit: 4e-5, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 4e-6, rise: SdfGpuWorkRate.Fall),
             new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
             new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
             new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
@@ -1504,9 +1501,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         /// <summary>Gets each structure job's rate by its kind (<c>StructureKind</c>): a triangle of a bottom's build or
         /// of its compaction's copy, or an instance of a top's build.</summary>
         /// <remarks>Each kind is measured apart, since a compaction copies a built structure while a build sorts its
-        /// triangles. Each rises at once, and its prior, which prices a device's first job of the kind, sits past the
-        /// slowest device's measurement: a bottom's triangle measured 380 ns on the RTX 2060.</remarks>
-        internal SdfGpuWorkRate[] Structures { get; } = [new(priorSecondsPerUnit: 4e-7), new(priorSecondsPerUnit: 1e-7), new(priorSecondsPerUnit: 2e-7)];
+        /// triangles. The prior prices a device's first job of the kind.</remarks>
+        internal SdfGpuWorkRate[] Structures { get; } = [
+            new(priorSecondsPerUnit: 4e-7, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 1e-7, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 2e-7, rise: SdfGpuWorkRate.Fall),
+        ];
     }
     public string? KindOf(object job) => job switch {
         StructureJob { Kind: StructureKind.Bottoms } => "structure-bottoms",

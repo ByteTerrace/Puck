@@ -375,7 +375,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
             m_structureInFlight = false;
             m_structureBackoff = TimeSpan.Zero;
             if (readback.GpuSeconds is { } seconds) {
-                m_structureRates[(int)job.Kind].Observe(seconds: seconds, units: Math.Max(val1: 1L, val2: job.Units));
+                if (readback.Measured) { m_structureRates[(int)job.Kind].Observe(seconds: seconds, units: Math.Max(val1: 1L, val2: job.Units)); }
                 m_volume.Counters.Add(SdfMeshIrradiance.GpuStructureNanoseconds, (long)(seconds * 1e9));
             }
             switch (job.Kind) {

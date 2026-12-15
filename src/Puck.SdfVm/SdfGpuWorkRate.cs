@@ -23,9 +23,8 @@ namespace Puck.SdfVm;
 /// apart, the fit keeps the prior's coefficients along that direction.</para>
 /// <para>A job is sized in units of its last feature (<see cref="UnitsWithin"/>): a job's units are that feature plus
 /// each other feature times what one of it costs in units (<see cref="Exchange"/>), so a scalar allowance sizes a job of
-/// several features. The part a unit is never taken below half the measured time a unit over all the measurements
-/// while the fit does not know it, so jobs that happen to measure alike whatever their size are not cut without
-/// bound.</para>
+/// several features. Until a positive slope is identifiable, half the observed mean time per unit bounds job
+/// growth. A trusted fit retains its intercept even when a slow outlier raises the raw mean.</para>
 /// <para>Reads and measurements may come from different threads (a coordinator sizing a job, the recording thread
 /// answering one); both take the rate's gate.</para>
 /// </summary>
@@ -331,7 +330,10 @@ public sealed class SdfGpuWorkRate {
         m_exploring = (m_measured && (!fit.Trusted || (unit < floor)));
         if (!m_exploring) { m_outranUnits = 0L; }
         m_fixed = coefficients[0];
-        if ((m_exploring || !(perUnit > 0.0)) && (floor > perUnit)) {
+        // A flat or underdetermined fit still needs a sizing floor. Once the samples identify
+        // a positive slope the robust estimate must survive a slow outlier in the raw mean.
+        // Exploration and peak-based batch sizing remain conservative independently of price.
+        if ((!fit.Trusted || !(unit > 0.0)) && (floor > perUnit)) {
             perUnit = floor;
             m_fixed = Math.Max(val1: 0.0, val2: ((m_sumSeconds - (perUnit * m_sumUnits)) / m_sumWeight));
         }

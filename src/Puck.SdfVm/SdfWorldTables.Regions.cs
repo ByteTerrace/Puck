@@ -119,6 +119,7 @@ public sealed partial class SdfWorldTables {
                     region: region,
                     slot: m_currentSlot
                 );
+                m_bufferUploadBytes[m_currentSlot] += region.LastFlushedBytes;
             }
         }
 
@@ -237,7 +238,7 @@ public sealed partial class SdfWorldTables {
             _ = builder.Append(value: ((builder.Length == 0) ? string.Empty : ",")).Append(value: RegionRole(region: index)).Append(value: ':').Append(value: region.LastFlushedBytes);
         }
 
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"region-flushes last={last}B [{builder}] total={total}B uploads={m_uploads}");
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"region-flushes last={last}B [{builder}] total={total}B uploads={m_uploads} buffer-median-error={m_bufferUploadErrors.Median()}");
     }
     // Creates the one copy pool of every region the tables may create, each region's sets named as its region: the pool its admission states (RegionCopyPoolSizes).
     private GpuRegionCopyPool ReserveRegionCopyPool(GpuCreationScope scope) {
