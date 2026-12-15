@@ -99,6 +99,8 @@ Emitting a full 3D `Glyph` instruction segment for every letter on a dense termi
 
 World documents author decals as a screen source (`{"$type": "text", ...}` on a `screens[]` entry or a placement's creation-face override). The frame source packs each line into per-cell words against the font catalog and uploads only when content changes (`SdfWorldTables.SetScreenDecal`).
 
+The presenter and each routed scene reconcile decal providers against the delivered screen span. This includes gaps in authored identities and the reserved band for creation faces. A scene attached before disclosure starts with no screens. The first delivery installs the providers even if the scene stays attached. A removed identity releases its slot on the next bind. In `world.residency`, `glyph-atlas` identifies the bound atlas and `text-grids` counts the latest nonempty screen grids. `text-slots` describes surface text paints.
+
 > [!IMPORTANT]
 > Keep the carrier `ScreenSlab` and decal frame aligned, and never try to fake a flat decal by placing coplanar boolean `Glyph` geometry flush against a slab. When two shapes share an exact zero-distance plane, floating-point rounding flips which surface wins by a fraction of an ULP from pixel to pixel, causing severe speckling across the face.
 

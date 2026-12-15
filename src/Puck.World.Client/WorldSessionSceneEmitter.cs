@@ -247,7 +247,14 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     }
     /// <inheritdoc/>
     /// <remarks>The destination's text screens', drawn through its own font catalog.</remarks>
-    public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals => m_decals.Providers;
+    public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals {
+        get {
+            // An initially undisclosed scene has no providers to call
+            // TextAt until the first delivered span has been installed.
+            FollowText();
+            return m_decals.Providers;
+        }
+    }
 
     /// <inheritdoc/>
     public ISdfSurfaceTexts SurfaceTexts {
@@ -296,7 +303,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             .. definition.Screens,
             .. WorldPrototypeFacets.Seated(definition: definition),
         ];
-        m_decals.Invalidate();
+        m_decals.Reconcile(WorldPlacementPolicy.ScreenSpan(definition));
         m_surfaceTexts?.Invalidate();
 
         try {

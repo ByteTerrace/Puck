@@ -783,7 +783,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             PrewarmNamedCameraRigs(definition: definition);
             m_audio.ReconcileSpeakers(definition: definition);
             m_text.Reconcile(definition: definition);
-            m_decals.Invalidate();
+            m_decals.Reconcile(WorldPlacementPolicy.ScreenSpan(definition));
             m_surfaceTexts.Invalidate();
         }
         // The SAME facets.Faces the binder just reconciled its sources against, threaded to the emitter so the
