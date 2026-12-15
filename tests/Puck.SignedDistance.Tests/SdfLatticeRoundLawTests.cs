@@ -8,6 +8,24 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
+    [Theory]
+    [InlineData(0.05f)]
+    [InlineData(1f)]
+    public void AWideningSheetDoesNotEndAtItsFirstPairOfInsideRows(float gain) {
+        // The x=2 line lies just outside at y=1 and y=2. The same rows are both
+        // inside at x=3. The field crosses twice on both lines and all the way between.
+        const int Width = 6, Height = 4, Depth = 5;
+        var values = new float[Width * Height * Depth];
+        for (var i = 0; i < values.Length; i++) {
+            var half = 0.45f + 0.1f * (i % Width - 2);
+            values[i] = gain * (MathF.Abs(i / Width % Height - 1.5f) - half);
+        }
+        using var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, Width, Height, Depth, values, new int[values.Length]);
+        var points = grid.Refine(4);
+        Assert.Equal(SdfCellFlag.Measured, grid.RefinementMap().Flag(new Vector3(2.5f, 1.5f, 2.5f)));
+        Assert.Contains(points.ToArray(), p => p.X == 2.5f && p.Y == 1.5f && p.Z == 2.5f);
+    }
+
     // Two adjacent lines see a thin plate. Its taper continues along one line alone,
     // beyond the two-line sheet test. The centred derivative weakens at that taper.
     [Fact]

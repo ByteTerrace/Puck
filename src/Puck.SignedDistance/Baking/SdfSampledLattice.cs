@@ -1575,7 +1575,10 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         var tolerance = (inside ? (-0.5f / factor) : 0.1f);
 
                         // Three pure tests, the cheapest first.
-                        if (MeasureBetween(before, value, after, further, h * slope, tolerance) && !Thickens(at: at, axis: axis, first: (i - 1), inside: !inside, last: (i + 2)) && ThinBeside(at: at, axis: axis, first: (i - 1), last: (i + 2), sheetInside: !inside)) {
+                        if (!MeasureBetween(before, value, after, further, h * slope, tolerance)) { continue; }
+                        if (Thickens(at, axis, !inside, i - 1, i + 2)
+                            ? JoinsSheet(at, axis, before, value, after, further)
+                            : ThinBeside(at: at, axis: axis, first: (i - 1), last: (i + 2), sheetInside: !inside)) {
                             MarkEdge(at: at, axis: axis);
                         }
                     }
@@ -3095,6 +3098,37 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             }
         }
         complete(false);
+    }
+
+    // A slowly widening sheet can pass between two outside rows on one line and
+    // contain both on the next. Interpolating the first line would cap the sheet
+    // at the common face. The inward slopes must predict more depth than either
+    // row gains across the line, excluding a line grazing a solid's corner.
+    private bool JoinsSheet(ReadOnlySpan<int> at, int axis, float before, float value, float after, float further) {
+        if (value < 0f) { return false; }
+        var depth = 0.5f * (MathF.Min(before - value, further - after) - value - after);
+        if (!(depth > MathF.Max(value, after))) { return false; }
+
+        Span<int> p = stackalloc int[3];
+        for (var across = 0; across < 3; across++) {
+            if (across == axis) { continue; }
+            var count = across == 0 ? m_samplesX : across == 1 ? m_samplesY : m_samplesZ;
+            for (var direction = -1; direction <= 1; direction += 2) {
+                at.CopyTo(p);
+                p[across] += direction;
+                if ((uint)p[across] >= (uint)count) { continue; }
+                var low = ValueAt(p[0], p[1], p[2]);
+                if (!(low < 0f && value - low < depth)) { continue; }
+                p[axis]++;
+                var high = ValueAt(p[0], p[1], p[2]);
+                if (!(high < 0f && after - high < depth)) { continue; }
+                p[axis]++;
+                if (ValueAt(p[0], p[1], p[2]) < 0f) { continue; }
+                p[axis] -= 3;
+                if (ValueAt(p[0], p[1], p[2]) >= 0f) { return true; }
+            }
+        }
+        return false;
     }
 
     // A second sheet can flatten one approach to a thin first sheet. When the other side falls
