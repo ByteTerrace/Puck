@@ -2611,7 +2611,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var stride = header.Stride;
         if (!header.InterpolatesNear) { return stride; }
 
-        var shape = NearShape.Of(m_factors, stride);
+        var shape = NearGrid(header);
         var near = m_nearWords.AsSpan(start: header.NearWord, length: shape.Words);
         return shape.FirstMeasured(lx, ly, lz, near) >= 0 ? stride : shape.Step;
     }
@@ -4862,7 +4862,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // A sign read between rows is stable from CloseSheets until the crossing walk
     // finishes. Store its complete fine key so disjoint visits, packet suspensions
     // and wrapping a large row can only evict a sign, never alias it.
-    private int WindowFace(OwnedBuffer<long> window, long key, int fx, int fy, int fz, int localX, int localY, int localZ) {
+    private int WindowFace(OwnedBuffer<long> window, long key, int fx, int fy, int fz, int localX, int localY, int localZ, int block) {
         var width = m_factors.X + 1;
         var plane = width * (m_factors.Y + 1);
         var at = localX + width * localY;
@@ -4878,10 +4878,43 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             var stamp = corner + 1;
             if (saved == stamp) { return 0; }
             if (saved == -stamp) { return 1; }
-            var inside = FineValue(fx, y, z) < 0;
+            var ly = localY + (y - fy);
+            var lz = localZ + (z - fz);
+            var interior = localX > 0 && localX < m_factors.X && ly > 0 && ly < m_factors.Y && lz > 0 && lz < m_factors.Z;
+            var inside = (interior ? InteriorValue(block, fx, y, z, localX, ly, lz) : FineValue(fx, y, z)) < 0;
             saved = inside ? -stamp : stamp;
             return inside ? 1 : 0;
         }
+    }
+
+    // Only this cell can hold a strictly interior point. Use its grid directly,
+    // preserving StrideCorners' order and the shared-face lookup for missing corners.
+    private float InteriorValue(int block, int x, int y, int z, int lx, int ly, int lz) {
+        if (block < 0) { return CoarseValue(x, y, z); }
+        var slot = ReadSlot(block, lx, ly, lz);
+        if (slot >= 0) { return MeasuredValue(slot); }
+        var stride = StrideAt(block, lx, ly, lz);
+        if (stride == SdfLatticeAxes.One) { return CoarseValue(x, y, z); }
+
+        var (bx, by, bz) = (lx & -stride.X, ly & -stride.Y, lz & -stride.Z);
+        var u = (float)(lx - bx) / stride.X;
+        var v = (float)(ly - by) / stride.Y;
+        var w = (float)(lz - bz) / stride.Z;
+        var sum = 0f;
+        for (var i = 0; i < 8; i++) {
+            var weight = CornerWeight(i, u, v, w);
+            if (weight == 0f) { continue; }
+            var ix = bx + ((i & 1) == 0 ? 0 : stride.X);
+            var iy = by + ((i & 2) == 0 ? 0 : stride.Y);
+            var iz = bz + ((i & 4) == 0 ? 0 : stride.Z);
+            var at = ReadSlot(block, ix, iy, iz);
+            if (at >= 0) { sum += weight * MeasuredValue(at); }
+            else {
+                var (gx, gy, gz) = (x - lx + ix, y - ly + iy, z - lz + iz);
+                sum += weight * (TrySampleValue(gx, gy, gz, out var measured) ? measured : CoarseValue(gx, gy, gz));
+            }
+        }
+        return sum;
     }
 
     // An unrefined cell retains the outer edges on all three axes. Its face signs are
@@ -4922,6 +4955,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var first = x * factor.X;
         var end = first + factor.X;
         var localZ = fz - z * factor.Z;
+        var block = window is null || m_cellBlocks.Length == 0 ? -1 : m_cellBlocks[blocks.Index];
         // On an outer face another holder may supply arbitrary fine values. Only the interior rows
         // of an unmeasured cell have four strictly affine X lines between their end faces.
         var ring = !m_measured[blocks.Index] && m_finiteValues && factor.X >= 8 && localZ > 0 && localZ + 1 < factor.Z;
@@ -4944,11 +4978,11 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 if (start >= stop) { return; }
                 var key = FineKey(start, fy, fz);
                 if (start != leftAt) {
-                    left = window is null ? CrossingFace(key) : WindowFace(window, key, start, fy, fz, start - first, localY, localZ);
+                    left = window is null ? CrossingFace(key) : WindowFace(window, key, start, fy, fz, start - first, localY, localZ, block);
                 }
                 for (var fx = start; fx < stop; fx++, key++) {
                     var right = window is null ? CrossingFace(key + 1) :
-                        WindowFace(window, key + 1, fx + 1, fy, fz, fx + 1 - first, localY, localZ);
+                        WindowFace(window, key + 1, fx + 1, fy, fz, fx + 1 - first, localY, localZ, block);
                     var outer = (fx + 1 == end ? 1 : 0) | (localY + 1 == factor.Y ? 2 : 0) | (localZ + 1 == factor.Z ? 4 : 0);
                     var input = CrossingInput(left, right, outer);
                     left = right;
@@ -5660,6 +5694,10 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         return ref NearSlot(header, lx, ly, lz);
     }
 
+    // The stored grid already gives the first-round step and extents of a two-round block.
+    private NearShape NearGrid(in SlotBlock block) => new(UnpackStride(block.GridShifts),
+        new(block.Width - 1, block.Height - 1, m_factors.Z >> (block.GridShifts >> 10)), block.Stride);
+
     private ref int NearSlot(in SlotBlock block, int lx, int ly, int lz) {
         if (block.NearWord < 0 || m_nearTables.Length == 0) { return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>(); }
 
@@ -5669,8 +5707,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         if (((lx & (stride.X - 1)) | (ly & (stride.Y - 1)) | (lz & (stride.Z - 1))) != 0) {
             return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>();
         }
-        var step = UnpackStride(block.GridShifts);
-        var shape = new NearShape(step, new(block.Width - 1, block.Height - 1, m_factors.Z >> (block.GridShifts >> 10)), stride);
+        var shape = NearGrid(block);
         var mask = m_nearWords.AsSpan(start: block.NearWord, length: shape.Words);
         var bit = shape.FirstMeasured(lx, ly, lz, mask);
         if (bit < 0) { return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>(); }
