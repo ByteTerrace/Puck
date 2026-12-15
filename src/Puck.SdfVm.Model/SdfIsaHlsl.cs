@@ -510,6 +510,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_PREVIEW_FLAG", value: SdfMeshRecord.PreviewFlag);
         declarations.Count(name: "SDF_MESH_SKIN_BOUND_FLAG", value: SdfMeshRecord.SkinBoundFlag);
         declarations.Count(name: "SDF_MESH_FAR_OVERLAY_FLAG", value: SdfMeshRecord.FarOverlayFlag);
+        declarations.Count(name: "SDF_MESH_AFFINE_ONLY_FLAG", value: SdfMeshRecord.AffineOnlyFlag);
         declarations.Count(name: "SDF_MESH_AUDIENCE_SHIFT", value: SdfMeshRecord.AudienceShift);
         declarations.Count(name: "SDF_MESH_AUDIENCE_CONTROL_SHIFT", value: SdfMeshAudience.ControlShift);
         declarations.Count(name: "SDF_MESH_VERTEX_WORDS", value: SdfMeshRecord.VertexWords);

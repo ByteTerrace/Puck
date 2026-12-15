@@ -128,7 +128,14 @@ public static partial class SdfMeshRegion {
             WriteVector(writer: writer, word: SdfMeshRecord.JoinLowWord, value: growth.JoinLow);
             WriteVector(writer: writer, word: SdfMeshRecord.JoinHighWord, value: growth.JoinHigh);
         }
+        // A pose-only staging can change the matrix but none of the conditions below. Classify
+        // once per draw so both camera and shadow rasterization can bypass the general vertex path.
+        var affineOnly = draw.FrameSlot is null && !skinned && draw.Displacement is null &&
+            draw.Bend.Distance == 0f && !draw.Thin.Thins && clip == default &&
+            carry == System.Numerics.Quaternion.Identity && draw.CarryScale == 1f && shift == default;
+
         writer[SdfMeshRecord.SelectionFlagsWord] =
+            (affineOnly ? SdfMeshRecord.AffineOnlyFlag : 0u) |
             (skinned ? ((keepsBound ? (held & SdfMeshRecord.UnboxedFlag) : SdfMeshRecord.UnboxedFlag) | SdfMeshRecord.SkinBoundFlag) : 0u) |
             (draw.Glass ? SdfMeshRecord.GlassFlag : 0u) | (draw.KeepsWinding ? SdfMeshRecord.WindingFlag : 0u) |
             (draw.StaticWith(mesh: mesh) ? 0u : SdfMeshRecord.DynamicFlag) | ((rides && !skinned) ? SdfMeshRecord.SlotBoxFlag : 0u) |

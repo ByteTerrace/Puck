@@ -24,6 +24,23 @@ struct MeshRasterVertex {
 // GpuDrawIndirectCommand.Words: the words of one counted indirect draw's record, the identity first.
 static const uint SdfMeshRasterCommandWords = 6u;
 
+// The fixed case is common to main, glass and shadow rasterization. Its matrix rows
+// are already in the record, so a vertex needs no pose table, bend, carry or clip reads.
+float3 sdfMeshRasterPosition(uint record, uint vertex, out float clip) {
+    [branch]
+    if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_FLAGS_WORD) & SDF_MESH_AFFINE_ONLY_FLAG) != 0u) {
+        float3 p = sdfMeshVertexPosition(sdfMeshVertexSection(record), vertex);
+        float3x3 basis = float3x3(sdfMeshPoseRow(record), sdfMeshPoseRow(record + 3u), sdfMeshPoseRow(record + 6u));
+
+        clip = 0.0;
+        return mul(p, basis) + sdfMeshPoseRow(record + 9u);
+    }
+    float3 world = sdfMeshWorldPositionOf(record, vertex);
+
+    clip = sdfMeshClipDistance(record, world);
+    return world;
+}
+
 // The identity a vertex draws: the draw, with its level of detail from bit SDF_MESH_LEVEL_SHIFT up. Direct3D 12
 // ExecuteIndirect pushes the command's identity word. Vulkan pushes a word base and reads the same word through DrawIndex,
 // including the fixed multi-draw and single-slot fallbacks when native counting is unavailable. An instanced command's word
