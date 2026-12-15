@@ -1,47 +1,64 @@
-// The probes of the water's arc, imported by the two scenarios that assert it (`water-arc-tests.puck` on the debug world,
-// `water-chain-tests.puck` on the chain alone; a scenario's `test` block must be in its own document, so the claims stand
-// in each). The arc: the glacier melts over three hours of simulated time as (1 - t/T)^3 (324 000 ticks at 30 Hz); the lake
-// rests at its sill; the falls carry the melt as it melts and run dry within a quarter hour of T; the confined aquifer
-// fills by 3T/4 and then backs the river up; and the river is settled within half an hour of T (water.puck, the standard's
-// hydrology). Every gauge is latched into a probe table at each milestone, and `--reproduce` shows the run replays bit for
-// bit.
+// The glacier retreats towards the back of the valley as the water chain's
+// glacierLength falls. The outlet stays smooth where meltwater scours the ice.
+schema: "puck.world.definition.v1"
+documentId: "water-chain"
 
-// The probe rows a scenario's claims read.
-exports {
-  reads [glacierAt, lakeAt, fallsAt, riverAt, aquiferAt, poolAt, totalAt]
+import "water-chain" defaults
+import "water-arc-probes"
+import "../standard/water"
+import "../standard/camera"
+
+metadata {
+  title: "Glacier melt"
+  description: "Watch the glacier retreat over the water chain's three-hour melt."
 }
 
-// Ticks of the melt, T, and the milestones probed: every eighth of the melt, then the settling tail at T + 15, 30 and
-// 45 minutes.
-let arcMeltTicks = 324000
-let arcTail = 27000
-let arcMilestones = concat(
-  map(range(0, 9), i => i * arcMeltTicks / 8),
-  map(range(1, 5), j => arcMeltTicks + j * arcTail)
-)
-
-let arcProbes = ["glacierAt", "lakeAt", "fallsAt", "riverAt", "aquiferAt", "poolAt"]
-state {
-  world {
-    for name in arcProbes {
-      table $"{name}": Fixed capacity(length(arcMilestones)) bounds(0..4) = map(range(0, length(arcMilestones)), i => 0)
+prototypes {
+  glacierMass(
+    "glacier",
+    [
+      {
+        type: "Superellipsoid"
+        name: "toe"
+        material: 0
+        position [0, 0.24, 0.68]
+        scale [0.72, 0.38, 0.92]
+        exponent: 3
+      },
+      {
+        type: "Superellipsoid"
+        name: "serac"
+        material: 3
+        position [-0.15, 0.49, 0.25]
+        scale [0.48, 0.56, 0.47]
+        exponent: 3
+        blend: "SmoothUnion"
+        smooth: 0.12
+      }
+    ],
+    gauge: "glacierLength",
+    relief: {
+      frequency: 2
+      amplitude: 0.04
+      octaves: 2
+      seed: 31
+      masks [
+        {
+          fade: 0.2
+          shapes [{ type: "Box", name: "outlet", position [0, 0, -1.4], scale [0.25, 0.18, 0.35] }]
+        }
+      ]
     }
-    table totalAt: Fixed capacity(length(arcMilestones)) bounds(0..1000) = map(range(0, length(arcMilestones)), i => 0)
+  )
+}
+
+placements {
+  placement "glacier" {
+    prototype: "glacier"
+    position [0, 0, 0]
   }
 }
 
-// Each probe fires once, on the first tick at or past its milestone (the first probe at tick 30, once the chain has
-// stepped), and copies the gauges of that tick.
-for (m, i) in arcMilestones {
-  rule $"water-arc-probe-{i}" {
-    when $tick >= maximum(30, m)
-    mode: Edge
-    glacierAt[i] = glacier
-    lakeAt[i] = lakeLevel
-    fallsAt[i] = fallsFlow
-    riverAt[i] = riverDepth
-    aquiferAt[i] = aquiferFill
-    poolAt[i] = poolLevel
-    totalAt[i] = hydroTotal
-  }
-}
+cameras [
+  lookCamera("front", [-1.2, 1.5, -3.9], [0, 0.4, -0.65], 0.68)
+]

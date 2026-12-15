@@ -1,0 +1,44 @@
+// Water-arc and the water-chain replay share these probes. The glacier melts over three hours of simulated
+// time as (1 - t/T)^3 (324 000 ticks at 30 Hz). The lake rests at its sill. The falls carry the melt
+// and run dry within a quarter hour of T. The confined aquifer fills by 3T/4 and then backs the river up.
+// The river settles within half an hour of T. Each milestone records the gauges for replay.
+
+// The probe rows a scenario's claims read.
+exports {
+  reads [glacierAt, lakeAt, fallsAt, riverAt, aquiferAt, poolAt, totalAt]
+}
+
+// Ticks of the melt, T, and the milestones probed: every eighth of the melt, then the settling tail at T + 15, 30 and
+// 45 minutes.
+let arcMeltTicks = 324000
+let arcTail = 27000
+let arcMilestones = concat(
+  map(range(0, 9), i => i * arcMeltTicks / 8),
+  map(range(1, 5), j => arcMeltTicks + j * arcTail)
+)
+
+let arcProbes = ["glacierAt", "lakeAt", "fallsAt", "riverAt", "aquiferAt", "poolAt"]
+state {
+  world {
+    for name in arcProbes {
+      table $"{name}": Fixed capacity(length(arcMilestones)) bounds(0..4) = map(range(0, length(arcMilestones)), i => 0)
+    }
+    table totalAt: Fixed capacity(length(arcMilestones)) bounds(0..1000) = map(range(0, length(arcMilestones)), i => 0)
+  }
+}
+
+// Each probe fires once, on the first tick at or past its milestone (the first probe at tick 30, once the chain has
+// stepped), and copies the gauges of that tick.
+for (m, i) in arcMilestones {
+  rule $"water-arc-probe-{i}" {
+    when $tick >= maximum(30, m)
+    mode: Edge
+    glacierAt[i] = glacier
+    lakeAt[i] = lakeLevel
+    fallsAt[i] = fallsFlow
+    riverAt[i] = riverDepth
+    aquiferAt[i] = aquiferFill
+    poolAt[i] = poolLevel
+    totalAt[i] = hydroTotal
+  }
+}

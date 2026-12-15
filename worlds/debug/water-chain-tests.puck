@@ -1,9 +1,7 @@
-// The water's whole arc over the chain alone, the inner loop of the scenario in `water-arc.puck`: the debug world's
-// numbers (`water-chain.puck`) with nothing around them, so the 3 h run takes seconds. `water-arc-tests.puck` runs the same
-// scenario on the debug world.
+// Run the three-hour melt with the same chain and probes as water-arc.puck.
 schema: "puck.world.definition.v1"
 documentId: "water-chain"
 import "water-chain" defaults
-import "water-arc"
+import "water-arc-probes"
 import "water-arc-claims"
 waterArcClaims()

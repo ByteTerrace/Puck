@@ -1,6 +1,5 @@
-// The water's whole arc, stated once for the two worlds that run it: the debug world with its machines stopped
-// (`water-arc-tests.puck`) and the chain alone (`water-chain-tests.puck`). Each readings array holds twelve samples, one
-// per eighth of the melt's length T and then every quarter hour after it (see `water-arc.puck`).
+// The twelve readings in water-arc-probes.puck cover every eighth of the melt
+// and each quarter hour over the following hour.
 template waterArcClaims() {
   test "the water arc: glacier, lake at its sill, falls, aquifer, river" {
     when {
