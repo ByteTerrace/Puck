@@ -142,6 +142,13 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `VulkanRenderer`, `SdfWorldResidency`, `SdfMeshRegionStore`, `WorldScreenBinder`.
 - **After:** 20.
 
+### 37. Finish mesh landing when the store cannot write
+- **Finding:** Under the RTX 2060 memory caps, the store could not write and 69.8 MB of draw data remained owed for 1,350 s. Reporting a skipped write does not resolve this wait.
+- **Delivers:** A world can finish landing its admitted draws with a cold cache and no writable mesh store. It keeps the data needed for the handoff within the memory caps and makes progress without waiting for free disk space.
+- **Done when:** A regression test holds the cache volume below its free-space reserve throughout a cold boot. On the RTX 2060 with the same memory caps, `world.wait residency` succeeds, `world.residency` shows `owed=0B` with no missing draws or holes, and the store reports skipped finished writes. Record elapsed time and peak host and device memory. Repeat with writes enabled to verify ordinary reuse.
+- **Touches:** `SdfMeshStore`, `SdfMeshLibrary`, `SdfMeshPathBake`, `SdfMeshRegionStore`.
+- **After:** none.
+
 ## Stream 5: Allocation and churn
 
 ### 32. LOH elimination, owned native storage for derived products, and streaming JSON serialization
