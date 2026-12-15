@@ -61,6 +61,8 @@ namespace Puck.World;
 /// input, which a route run yields its seats from for its span; <see langword="null"/>, or a resolver answering
 /// <see langword="null"/>, on a host that presents nothing.</param>
 public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, Func<InputRouter> router, WorldDefinitionSource source, HostFrameTimeline? timeline = null, PresentPacingControl? pacing = null, WorldStateRoot? stateRoot = null, PresentationReadings? readings = null, WorldGpuTiming? gpuTiming = null, WorldServer? server = null, Puck.World.Client.WorldSeatAuthorityRouter? seatRouter = null, Puck.World.Client.WorldSeatSenses? senses = null, WorldDeviceProfileState? deviceProfile = null, WorldHostSettings? host = null, Puck.Abstractions.Gpu.IGpuWorkRegistry? gpuWork = null, WorldMeasurementState? measurement = null, Func<WorldPointerRayCapture?>? pointer = null) : ICommandModule {
+    internal Func<Audio.WorldMixReading?>? ReadMix { get; init; }
+
     /// <summary>The host work, in milliseconds, past which an iteration is over by default: one 60 Hz period.</summary>
     public const double DefaultBudgetMilliseconds = (1000.0 / 60.0);
     /// <summary>The wall time, in seconds, after which a run that has not finished is ended by default.</summary>
@@ -179,6 +181,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         public WorldTickScript.Line? Components { get; set; }
         public int BeginIndex { get; set; } = -1;
         public int EndIndex { get; set; } = -1;
+        public Audio.WorldMixReading? MixBegin { get; set; }
+        public Audio.WorldMixReading? MixEnd { get; set; }
         // The adapter's state across the chapter: the timestamps its span is read between and the summary of the readings in it.
         public long BeginStamp { get; set; }
         public long EndStamp { get; set; }
@@ -1115,6 +1119,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             // A read that settles in a later iteration opens the window past that one (OnAnswered).
             chapter.BeginIndex = ((m_recording?.Count ?? 0) + 1);
             chapter.BeginStamp = Stopwatch.GetTimestamp();
+            chapter.MixBegin = ReadMix?.Invoke();
             chapter.SettledAtBegin = stamp;
             chapter.ShedAtBegin = (timeline?.ShedSteps ?? 0L);
             chapter.DevicePeakAtBegin = DeviceLedger().Peak;
@@ -1127,6 +1132,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
         chapter.EndIndex = (m_recording?.Count ?? 0);
         chapter.EndStamp = Stopwatch.GetTimestamp();
+        chapter.MixEnd = ReadMix?.Invoke();
         chapter.SettledAtEnd = MeasurementState.Stamp(state: measurement);
         chapter.Shed = ((timeline?.ShedSteps ?? 0L) - chapter.ShedAtBegin);
         chapter.Device = DeviceLedger();

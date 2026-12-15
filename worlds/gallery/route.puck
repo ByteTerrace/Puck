@@ -5,6 +5,7 @@ import "building/shell"
 import "building/lift-route"
 import "building/rentals"
 import "../standard/cinematic"
+import "../standard/seat-programs"
 
 let westBridge = bayX(1)
 let westRest = bayX(2)
@@ -101,7 +102,38 @@ grants [
   { grantee: "seat1", capability: Edit, subject: $"state:{wonderPassRequest}" }
 ]
 
+// Each measured threshold starts from the same pose. The crossing itself uses
+// the seat's controls in continuous play. The lift returns from any storey.
+flightSeatProgram(name: "gallery-flier", brake: 30, band: 0.12, riseSource: "gamepad.rightStickPress")
+function gallerySeams(pace) = {
+  name: $"gallery-seams-{pace}"
+  program: ((pace == "flight") ? "gallery-flier" : "walker")
+  chapters [
+    {
+      name: "forecourt to gallery"
+      steps: concat(
+        [spawnAt("forecourt"), firstPerson, stand(1)],
+        galleryThreshold(galleryWorld(entranceInside[0], 0, naveMid), pace, 0.35),
+        [stand(2)]
+      )
+    }
+    {
+      name: "north lift"
+      steps: concat(
+        [spawnAt("gallery-level-0"), firstPerson, stand(1)],
+        rideLift(northLift, 0, 1, "walk", callSeconds: (((3 * liftCells) / 30) + 0.75), doorsSeconds: 0.8,
+          aisle: 1.6, thresholdPace: pace),
+        [stand(2)]
+      )
+    }
+  ]
+}
+
 routes [
+  gallerySeams("walk")
+  gallerySeams("run")
+  gallerySeams("dash")
+  gallerySeams("flight")
   {
     name: "gallery"
     program: "walker"

@@ -1207,7 +1207,7 @@ public static class WorldBootComposition {
             measurement: sp.GetService<WorldMeasurementState>(),
             // Resolved when a route arms, as the router is: the capture holds the router.
             pointer: () => sp.GetService<WorldPointerRayCapture>()
-        ));
+        ) { ReadMix = () => sp.GetService<WorldAudioRenderService>()?.ReadMix() });
         services.AddSingleton<WorldDiagnostics>();
         services.AddSingleton<WorldDiagnosticOverlay>();
         services.AddSingleton<ICommandModule, WorldDebugViewCommandModule>();
