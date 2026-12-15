@@ -248,6 +248,13 @@ merged, sources compiled or answered from the cache, parses, validations,
 neighbour resolutions and more) is the `world.boot` work source every counters
 report reads.
 
+An edited reload compares the composed root members with the authority's last
+source revision. It can reuse unchanged sections and keep the results of
+placement expansion, first fills and boot settlement when the edit changes
+none of their inputs. Changed input sections, private draws and boot
+overrides require fresh preparation. The authority still merges the delta
+over its live document and validates the result before installing it.
+
 A boot takes its drawn definition from a
 [compiled world](../../docs/overview.md) when one
 holds for the document: the `<name>.puckb` beside it, which `puck compile` writes

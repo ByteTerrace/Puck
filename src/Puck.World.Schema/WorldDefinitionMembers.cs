@@ -355,7 +355,7 @@ public sealed class WorldDefinitionMembers {
         patchOf ??= static (_, basisTree, target) => ((basisTree is null) ? target : WorldDocumentBasis.DiffValue(basis: basisTree, target: target));
 
         var before = Of(definition: basis);
-        var after = Of(definition: next);
+        var after = Of(next, basis, out _);
         var shared = new Dictionary<string, object?>(comparer: StringComparer.Ordinal);
 
         foreach (var member in after.Members) {
@@ -377,7 +377,9 @@ public sealed class WorldDefinitionMembers {
                 shared[member.Name] = null;
             }
         }
-        return With(basis: basis, documentDirectory: next.DocumentDirectory, slices: after, values: shared);
+        var revision = With(basis: basis, documentDirectory: next.DocumentDirectory, slices: after, values: shared);
+        if (keyedReload) { WorldEditSource.Carry(next, revision); }
+        return revision;
     }
 
     /// <summary>Shares the unchanged children of a single decoded root member with the installed member.</summary>

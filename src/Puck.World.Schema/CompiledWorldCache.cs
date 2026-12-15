@@ -233,7 +233,11 @@ public sealed class CompiledWorldRequest {
                     return false;
                 }
             }
-            header = CompiledWorld.HeaderFor(authored: authored, catalogFingerprint: CatalogFingerprint, instanceIdentity: instanceIdentity, sourceHash: sourceHash, chunks: m_cache.Chunks);
+            // The cache key covers every member. Hashing it does not make every member an input
+            // of the draw and settlement that a later edit may keep.
+            using (WorldDocumentReads.Unrecorded()) {
+                header = CompiledWorld.HeaderFor(authored: authored, catalogFingerprint: CatalogFingerprint, instanceIdentity: instanceIdentity, sourceHash: sourceHash, chunks: m_cache.Chunks);
+            }
             match = candidates.FindIndex(match: entry => (entry.Header.DefinitionHash == header.DefinitionHash));
         }
 

@@ -264,6 +264,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
     // validates what it installs once) and resolves its text assets.
     private WorldSourceRead Read(string path, WorldSourceWatch.Reads? reads, WorldSourceRevision revision, IWorldDocumentSource? documents, string instanceIdentity, Phases phases) {
         bool Load(out WorldDefinition? loaded, out string contentHash, out string reason) => WorldDefinitionLoader.TryLoadFileForEdit(
+            previous: revision.Definition,
             keys: WorldPrivateDrawKeys.Preview,
             catalog: machineCatalog,
             contentHash: out contentHash,

@@ -109,6 +109,7 @@ public static partial class WorldDefinitionFileSource {
                 reader.Skip();
                 members.Add(item: new Member(KeyStart: keyStart, Length: (((int)reader.BytesConsumed) - start), Name: name, Start: start));
             }
+            if (reader.TokenType != JsonTokenType.EndObject || reader.Read()) { return null; }
         } catch (JsonException) {
             return null;
         }
