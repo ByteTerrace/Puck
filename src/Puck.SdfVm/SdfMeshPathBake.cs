@@ -3065,7 +3065,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // The lattice over a group's box: `longest` samples along its longest axis and the same spacing along the others,
     // never fewer than `minimum` samples along any. MinimumCell limits the density at the group's metre, except where
-    // those minimum counts would leave a compact detailed shape with long narrow cells.
+    // those minimum counts would leave a compact detailed shape with too few rows or long narrow cells.
     private static SdfMeshBakeRequest Lattice(Group group, int longest, int minimum, bool gradients) =>
         Lattice(group, longest, minimum, gradients, (group.Low, group.High));
 
@@ -3075,14 +3075,17 @@ public sealed partial class SdfMeshPathBake {
 
         if (gradients) {
             var least = MinimumCell * group.Metre;
-            // A compact detailed shape can hit the minimum sample count on all
-            // three axes. Keep the long axes within half a step of the shortest
-            // one, until the declared detail is resolved. Larger grids keep the
-            // spacing selected by their tier.
-            if (longest == FinalSamples && minimum == FinalMinimum && group.Detail > 0f &&
-                VectorFunctions.MaxComponent(extent) <= (minimum - 1) * least) {
-                var narrow = VectorFunctions.MinComponent(extent) / (minimum - 1);
-                least = MathF.Min(least, MathF.Max(group.Detail, 1.5f * narrow));
+            // On a compact body a tier can suppress all regional refinement. A whole band of relief
+            // then fits between two rows of the minimum grid. Allow one more split of the long axis,
+            // up to the declared detail, and keep the aspect bound for narrow sweeps.
+            if (longest == FinalSamples && minimum == FinalMinimum && group.Detail > 0f) {
+                var wide = VectorFunctions.MaxComponent(extent) / (minimum - 1);
+                var step = 0.5f * wide;
+                if (wide <= least) {
+                    var narrow = VectorFunctions.MinComponent(extent) / (minimum - 1);
+                    step = MathF.Min(step, 1.5f * narrow);
+                }
+                least = MathF.Min(least, MathF.Max(group.Detail, step));
             }
             target = MathF.Max(target, least);
         }

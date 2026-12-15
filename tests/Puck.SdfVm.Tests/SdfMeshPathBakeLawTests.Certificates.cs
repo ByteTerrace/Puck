@@ -75,6 +75,27 @@ public sealed partial class SdfMeshPathBakeLawTests {
             .ResetPoint().Sweep(new Vector3(-0.038f, 0f, 0f), new Vector3(0f, -0.0512f, -0.020f),
                 new Vector3(0.038f, 0.0032f, 0f), 0.00144f, 0.00144f, 0f, 1, 0f, 0f, material)
             .EndInstance().Build();
+        var cell = CompactCell(program);
+        Assert.InRange(cell.X, 0.0001f, MathF.Max(Detail, 1.5f * cell.Z));
+        Assert.InRange(cell.Y, 0.0001f, MathF.Max(Detail, 1.5f * cell.Z));
+    }
+
+    [Fact]
+    public void ACompactTurnedShapeSamplesTheBandAroundItsStemAtTheFloor() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        var program = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 0.08f, detail: 0.004f)
+            .ResetPoint().Cylinder(radius: 0.009f, halfHeight: 0.05f, material: material)
+            .ResetPoint().Translate(new Vector3(0f, -0.044f, 0f)).Cylinder(radius: 0.03f, halfHeight: 0.006f, material: material)
+            .ResetPoint().Translate(new Vector3(0f, 0.018f, 0f)).Cylinder(radius: 0.02f, halfHeight: 0.0025f, material: material)
+            .EndInstance().Build();
+
+        var cell = CompactCell(program, mesh => Assert.Contains(mesh.Positions.ToArray(), point =>
+            MathF.Abs(point.Y - 0.018f) < 0.004f && new Vector2(point.X, point.Z).Length() > 0.017f));
+        Assert.InRange(cell.Y, 0.0001f, 2f * 0.005f);
+    }
+
+    private static Vector3 CompactCell(SdfProgram program, Action<SdfMesh>? inspect = null) {
         var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f,
             static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)));
         var cell = Vector3.Zero;
@@ -101,8 +122,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var (open, nonManifold, _) = SdfMeshAudit.EdgeCounts(mesh);
         Assert.Equal(0, open);
         Assert.Equal(0, nonManifold);
-        Assert.InRange(cell.X, 0.0001f, MathF.Max(Detail, 1.5f * cell.Z));
-        Assert.InRange(cell.Y, 0.0001f, MathF.Max(Detail, 1.5f * cell.Z));
+        inspect?.Invoke(mesh);
+        return cell;
     }
 
     [Theory]
