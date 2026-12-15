@@ -264,6 +264,10 @@ public sealed class WorldTextAuthoringLawTests {
             ScreensRaw = [TextScreen(new WorldScreenSource.Text(Lines: ["NORTH HALL"], Columns: 10, Rows: 1))],
         };
         var catalog = new WorldTextCatalog();
+        Assert.Null(WorldTextCatalog.Unheld(local));
+        Assert.NotNull(WorldTextCatalog.Unheld(local with {
+            Text = new TextFontCatalogDefinition("body", [font with { Hash = new string('0', 64) }]),
+        }));
         catalog.Reconcile(local);
         Assert.NotNull(catalog.GlyphAtlas);
         var source = catalog.GlyphAtlas;
