@@ -1,6 +1,6 @@
 // The mesh pass's early-depth fragment stage: the mesh stage's output (sdf-mesh.frag.hlsl) for a view no fragment of which
 // can be discarded, which the recorder decides from what the pass block writes (SdfWorldPassRecorder.SolidMeshes: no
-// preview copy, no form band, no fade below opaque, no view clip). With nothing to discard, the depth test runs before the
+// preview copy, no form band, no partial fade, no view clip). With nothing to discard, the depth test runs before the
 // stage, so a hidden fragment neither shades nor counts its work, which the fragment work counter's write would otherwise
 // forbid the hardware to assume.
 #include "../isa/sdf-mesh.interface.hlsli"

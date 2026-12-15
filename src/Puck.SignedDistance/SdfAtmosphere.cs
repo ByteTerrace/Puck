@@ -103,7 +103,15 @@ public readonly record struct SdfAirRay(SdfSkyBlock Block, Vector3 Origin, Vecto
     /// <c>sdfAirBeforeSkyAlong</c> in <c>shade/sdf-atmosphere.hlsli</c>.</summary>
     /// <param name="farDistance">The far distance, in world units.</param>
     /// <returns>The span.</returns>
-    public SdfAirSpan BeforeSky(float farDistance) => Along(distance: farDistance, fog: (Direction.Y < 0f));
+    public SdfAirSpan BeforeSky(float farDistance) {
+        // Fade the distant ground's fog over the last six degrees below the horizon. The haze and water
+        // persist across it. Matching the density before integration keeps the three weights complementary.
+        var drop = Math.Clamp(value: (-Direction.Y / 0.1f), min: 0f, max: 1f);
+        var block = Block;
+        block.FogExtinction *= (drop * drop * (3f - (2f * drop)));
+
+        return SdfAir.Along(block: in block, origin: Origin, direction: Direction, distance: farDistance, fog: (block.FogExtinction > 0f));
+    }
 }
 /// <summary>
 /// The CPU reference for the atmosphere's closed forms, which <c>shade/sdf-atmosphere.hlsli</c> evaluates in the views,

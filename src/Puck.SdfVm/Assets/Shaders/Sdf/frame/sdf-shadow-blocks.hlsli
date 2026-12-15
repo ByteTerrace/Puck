@@ -33,6 +33,17 @@ static const uint SdfShadowBlockGlass = 2u;
 // plane's evaluation on either side.
 static const float SdfShadowBlockSlack = 4.0e-6;
 
+// Each corner of a receiver's bilinear footprint lies within one texel along each axis.
+// Bound its lead over the caster using the block's residual range and the difference
+// between the two planes. Return -1 when the four depths must still be gathered.
+float sdfShadowPlaneShare(float lead, float2 difference, float2 residual, float allowance, float epsilon) {
+    float spread = abs(difference.x) + abs(difference.y) + epsilon;
+
+    if (lead + residual.y + spread <= allowance) { return 1.0; }
+    if (lead + residual.x - spread >= 2.0 * allowance) { return 0.0; }
+    return -1.0;
+}
+
 // The blocks along each side of a layer `side` texels wide.
 uint sdfShadowBlocksAcross(uint side) {
     return ((side + (SDF_SHADOW_BLOCK_EDGE - 1u)) / SDF_SHADOW_BLOCK_EDGE);

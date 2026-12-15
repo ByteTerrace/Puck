@@ -12,6 +12,7 @@ import "../standard/visitors"
 import "../standard/foliage"
 import "../standard/scatter"
 import "../standard/water"
+import "../standard/terrain"
 import "../gallery/shapes"
 import "../gallery/building/layout"
 import "../gallery/building/root"
@@ -25,6 +26,11 @@ metadata {
 
 host {
   authorityNamespace: "residency-pressure"
+}
+
+// Both ends of the walk see the opposite hills beyond the gallery, including through its doors.
+render {
+  farDistance: 340
 }
 
 let pressureSeats = 4
@@ -54,7 +60,26 @@ let lakeAt = [0, 0, -15]
 let lakeBowl = [10, 3, 9]
 function meadowPoint(x, z) = galleryWorld((meadowX + x), 0, (naveMid + z))
 
+// One low, asymmetric ridge repeated about the grounds. Vary the height and azimuth of the copies
+// so the skyline rolls across the saddles. Four banks complete the turf without filling the lake.
+let valleyCentre = meadowPoint(84, 0)
+let ridges = 12
+let bankScale = 2.5
+let bankX = (84 - ((bankScale * (galleryGrounds.x0 + galleryGrounds.x1)) / 2))
+let bankZ = (0 - ((bankScale * (galleryGrounds.z0 + galleryGrounds.z1)) / 2))
 prototypes {
+  prototype "lakeside-ridge" {
+    document {
+      schema: "puck.creation.v2"
+      name: "lakeside-ridge"
+      palette [
+        { color: "#648661", roughness: 0.94 }
+        { color: "#56716C", roughness: 0.9 }
+      ]
+      terrainMass("crest", 126, 14, 36, 78, offset: -19, material: 1)
+      terrainMass("shoulder", 117, 9, 30, 68, offset: 22)
+    }
+  }
   grassTuft("lakeside-grass")
   flowerCluster("lakeside-flowers")
   prototype "lakeside-meadow" {
@@ -119,6 +144,29 @@ prototypes {
 }
 
 placements {
+  // The same lawn as the gallery, lowered a hand's breadth at the join. The opening between
+  // the four banks lies inside the meadow, leaving the bed of the lake uncovered.
+  for (bank, index) in [
+    { x: (-18 - (bankScale * galleryGrounds.x1)), z: bankZ, y: -0.08 }
+    { x: (18 - (bankScale * galleryGrounds.x0)), z: bankZ, y: -0.08 }
+    { x: bankX, z: (-28 - (bankScale * galleryGrounds.z1)), y: -0.16 }
+    { x: bankX, z: (12 - (bankScale * galleryGrounds.z0)), y: -0.16 }
+  ] {
+    placement $"lakeside-bank-{index}" {
+      prototype: "gallery-grounds"
+      position: (meadowPoint(bank.x, bank.z) + [0, bank.y, 0])
+      scale: bankScale
+      solid
+    }
+  }
+  for i in range(0, ridges) {
+    placement $"lakeside-ridge-{i}" {
+      prototype: "lakeside-ridge"
+      position: (valleyCentre + [0, (-3 - (3 * sine(((2.4 * i) + 1) * 1rad))), 0])
+      yawDegrees: sectorYaw(((360 * i) / ridges) + (3 * sine((1.9 * i) * 1rad)))
+      solid
+    }
+  }
   placement "meadow-ground" {
     prototype: "lakeside-meadow"
     position: meadowPoint(0, 0)

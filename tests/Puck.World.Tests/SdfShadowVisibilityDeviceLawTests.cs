@@ -23,7 +23,7 @@ public sealed class SdfShadowVisibilityDeviceLawTests {
     private const string Kernel = "sdf-shadow-visibility.comp";
     private const uint Unqueried = SdfVisibility.ShadowMask;
     private const uint Scale = (Unqueried - 1u);
-    private const int Rows = 3;
+    private const int Rows = 4;
 
     private readonly record struct VisibilityCase(Vector4 Visibility, uint Word);
 
@@ -74,6 +74,7 @@ public sealed class SdfShadowVisibilityDeviceLawTests {
     private static void Verify(GpuDeviceServices services, string extension) {
         var cases = Cases();
         var results = Run(cases: cases, extension: extension, services: services);
+        var planeShares = new HashSet<float>();
 
         for (var index = 0; (index < cases.Length); index++) {
             var word = cases[index].Word;
@@ -100,7 +101,22 @@ public sealed class SdfShadowVisibilityDeviceLawTests {
             Assert.Equal(actual: packed.Y, expected: ((float)(word >> 16)));
             Assert.Equal(actual: packed.Z, expected: ((float)(repacked & 0xFFFFu)));
             Assert.Equal(actual: packed.W, expected: ((float)(repacked >> 16)));
+
+            var share = results[((3 * cases.Length) + index)].X;
+            _ = planeShares.Add(item: share);
+            if (share < 0f) { continue; }
+
+            // Every extremum of the lead over the texel footprint and block residual interval
+            // occurs at a corner. The shortcut is safe only if every corner gives that answer.
+            var sample = cases[index].Visibility;
+            for (var corner = 0; corner < 8; corner++) {
+                var lead = (3f * sample.X) + (((corner & 1) != 0 ? 0.25f : -0.25f) * sample.Y)
+                    + (((corner & 2) != 0 ? 0.25f : -0.25f) * sample.Z) + (((corner & 4) != 0 ? 0.25f : -0.25f) * sample.W);
+
+                Assert.Equal(expected: Math.Clamp(value: 2f - lead, min: 0f, max: 1f), actual: share);
+            }
         }
+        Assert.True(condition: planeShares.SetEquals(other: [-1f, 0f, 1f]));
     }
     private static Vector4[] Run(GpuDeviceServices services, string extension, VisibilityCase[] cases) {
         var values = cases.Select(selector: item => item.Visibility).ToArray();

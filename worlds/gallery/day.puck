@@ -74,6 +74,8 @@ dayCycle(
   heading: gallerySunHeading,
   cloudiness: 0.3,
   daystar: sunStar,
+  // Both suns cast penumbrae from their visible discs, changing with distance on the climb.
+  softness: null,
   illuminance: sunByHeight,
   moonPeak: 6,
   moonColor: "#7088E8",

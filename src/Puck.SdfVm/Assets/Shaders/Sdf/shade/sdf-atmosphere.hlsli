@@ -50,7 +50,7 @@ float sdfAirDepth(float extinction, float baseHeight, float falloff, float origi
     return depth;
 }
 // One segment of a ray, all air or all water, after everything nearer (SdfAir's Segment).
-void sdfAirSegment(SdfSkyBlock sky, float originY, float directionY, float nearDistance, float farDistance, bool fog, bool water, inout SdfAir air) {
+void sdfAirSegment(SdfSkyBlock sky, float originY, float directionY, float nearDistance, float farDistance, bool water, inout SdfAir air) {
     if (farDistance <= nearDistance) {
         return;
     }
@@ -63,7 +63,7 @@ void sdfAirSegment(SdfSkyBlock sky, float originY, float directionY, float nearD
         return;
     }
 
-    float fogDepth = (fog ? sdfAirDepth(sky.FogExtinction, sky.FogBase, sky.FogFalloff, originY, directionY, nearDistance, farDistance) : 0.0);
+    float fogDepth = sdfAirDepth(sky.FogExtinction, sky.FogBase, sky.FogFalloff, originY, directionY, nearDistance, farDistance);
     float hazeDepth = sdfAirDepth(sky.HazeExtinction, sky.HazeBase, sky.HazeFalloff, originY, directionY, nearDistance, farDistance);
     precise float through = exp(-(fogDepth + hazeDepth));
     precise float scattered = (air.transmittance * (1.0 - through));
@@ -82,12 +82,13 @@ void sdfAirSegment(SdfSkyBlock sky, float originY, float directionY, float nearD
     air.transmittance *= through;
 }
 // The atmosphere along a ray from the eye at `origin` along the unit `direction` to the ray distance `distance`: the air
-// above the medium's surface and the water below it, in the order the ray crosses them. `fog` includes the fog: a
-// surface's ray, and the sky's only below the horizon (sdfAirBeforeSkyAlong).
-SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, bool fog) {
+// above the medium's surface and the water below it, in the order the ray crosses them. A surface sees the
+// full fog density. The sky's ground share falls to zero at the horizon (sdfAirBeforeSkyAlong).
+SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, float fogShare) {
     SdfSkyBlock sky = sdfSky[0];
     SdfAir air;
 
+    sky.FogExtinction *= fogShare;
     air.transmittance = 1.0;
     air.weights = float3(0.0, 0.0, 0.0);
     if (distance <= 0.0) {
@@ -104,10 +105,10 @@ SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, bool fog) {
                 crossing = at;
             }
         }
-        sdfAirSegment(sky, origin.y, direction.y, 0.0, crossing, fog, below, air);
-        sdfAirSegment(sky, origin.y, direction.y, crossing, distance, fog, !below, air);
+        sdfAirSegment(sky, origin.y, direction.y, 0.0, crossing, below, air);
+        sdfAirSegment(sky, origin.y, direction.y, crossing, distance, !below, air);
     } else {
-        sdfAirSegment(sky, origin.y, direction.y, 0.0, distance, fog, false, air);
+        sdfAirSegment(sky, origin.y, direction.y, 0.0, distance, false, air);
     }
 
     return air;
@@ -120,7 +121,7 @@ bool sdfAirScatters() {
 // Whether the sky share of a pixel along unit `direction` passes through any of the atmosphere: the haze and the medium
 // lie before the sky everywhere, and the fog below the horizon (sdfAirBeforeSkyAlong).
 bool sdfAirBeforeSky(float3 direction) {
-    return ((sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0) || (direction.y < 0.0));
+    return ((sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0) || ((sdfSky[0].FogExtinction > 0.0) && (direction.y < 0.0)));
 }
 // The atmosphere before the sky along a ray from the eye at `origin` along unit `direction`, out to `farDistance`: the
 // haze and the medium, which lie before the sky everywhere, and below the horizon the fog too, where the sky stands for
@@ -128,7 +129,9 @@ bool sdfAirBeforeSky(float3 direction) {
 // ground and the sky under its horizon fade alike into the horizon (sdfAirSkyDirection). KEEP IN SYNC with
 // SdfAirRay.BeforeSky.
 SdfAir sdfAirBeforeSkyAlong(float3 origin, float3 direction, float farDistance) {
-    return sdfAirAlong(origin, direction, farDistance, (direction.y < 0.0));
+    // The lower sky stands for distant ground. Ease its fog density out over the last six degrees
+    // below the horizon so crossing the horizontal ray never switches a whole column of fog.
+    return sdfAirAlong(origin, direction, farDistance, smoothstep(0.0, 0.1, -direction.y));
 }
 // The Henyey-Greenstein phase times 4 pi (SdfAir.Phase), one for an isotropic medium.
 float sdfAirPhase(float cosine, float anisotropy) {

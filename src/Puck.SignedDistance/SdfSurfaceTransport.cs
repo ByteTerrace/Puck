@@ -76,8 +76,8 @@ public readonly record struct SdfMediumSpan(float Begin, float End, float Extinc
 /// share, of the resolved coverage, and its sky share, the rest, and clips the bounded media of each at its own end: the
 /// sky share at the far distance and the surface share at <see cref="SurfaceDistance"/>, the harmonic mean of its
 /// samples' distances, which is each sample's own where the footprint holds one surface, so a medium behind an edge
-/// never paints over it. The sky share passes through the haze and the medium to the far distance, never the fog, whose
-/// colour at infinity the sky is. Across a depth step inside one footprint the harmonic mean lies at or before the
+/// never paints over it. The sky share passes through haze and medium to the far distance, and the lower sky's
+/// fog fades at the horizon. Across a depth step inside one footprint the harmonic mean lies at or before the
 /// arithmetic one, toward the nearer surface; a bounded medium lying between the two surfaces is the one case the clip
 /// does not reproduce sample by sample. The kernels are <c>shade/sdf-atmosphere.hlsli</c>,
 /// <c>shade/sdf-transport.hlsli</c>, <c>passes/sdf-resolve.comp.hlsl</c>, <c>passes/sdf-composite.comp.hlsl</c> and

@@ -498,7 +498,7 @@ SdfShadowReceiver sdfMeshShadowReceiver(SdfShadowProjection projection, float3 f
 
     return r;
 }
-float sdfMeshShadowMeasurePlane(SdfShadowReceiver r) {
+float sdfMeshShadowMeasurePlane(SdfShadowReceiver r, SdfShadowBlock block) {
     // The plane and the clearance stand for the receiver's own surface about it as the light sees it, so they hold only
     // while the light sees that surface there. Where the layer at the receiver's own texels holds a caster in front of the
     // plane by more than the clearance grants at the near band, the receiver lies under a separate surface (a wall under
@@ -507,8 +507,20 @@ float sdfMeshShadowMeasurePlane(SdfShadowReceiver r) {
     // allowance and is read bilinearly over the 2x2 texels about the receiver, each against the plane at its centre, so it
     // moves continuously with the receiver. The block class, the blocker search and the filter all take the receiver from
     // here, which keeps the class's bounds exact for the taps.
-    SdfShadowBilinearQuad ownQuad = sdfMeshShadowBilinearQuad(r.cascade, (r.texel - 0.5), (1.0 / float(r.side)), r.exit);
     float allowance = ((SdfMeshShadowSlopeBias * SdfMeshShadowNearTexels) * r.texelWorld);
+#if !defined(SDF_SURFACE_OMIT_SHADOW_CLASSES)
+    if ((block.flags & SdfShadowBlockReduced) != 0u) {
+        float span = (r.c.far - r.c.near);
+        uint2 at = (uint2(r.texel) / SDF_SHADOW_BLOCK_EDGE);
+        float2 offset = (r.texel - ((float2(at) + 0.5) * float(SDF_SHADOW_BLOCK_EDGE)));
+        float lead = r.receiver - (r.c.far - ((block.plane.x + dot(block.plane.yz, offset)) * span));
+        float share = sdfShadowPlaneShare(lead, r.gradient + (span * block.plane.yz), span * float2(block.low, block.high),
+            allowance, (1.0e-5 * span) + (1.0e-3 * r.texelWorld));
+
+        if (share >= 0.0) { return share; }
+    }
+#endif
+    SdfShadowBilinearQuad ownQuad = sdfMeshShadowBilinearQuad(r.cascade, (r.texel - 0.5), (1.0 / float(r.side)), r.exit);
     float own = 0.0;
 
     [unroll]
@@ -707,7 +719,7 @@ void sdfMeshShadowSpiralGather(SdfShadowReceiver r, float invSide, uint first, u
 // of the receiver. The harmonic mean leans toward the nearest blockers, as contact hardening asks, and moves continuously
 // as a tap's blockers come and go, where the nearest single texel jumps from texel to texel and draws the lattice into
 // a wide penumbra's edge.
-float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, uint searchTaps) {
+float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, uint searchTaps, float contactTexels) {
     float2 pattern = sdfMeshPattern(patternPixel);
     float rotation = (pattern.x * 6.2831853);
     float invSide = (1.0 / float(r.side));
@@ -726,11 +738,13 @@ float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, 
         if ((first + 3u) < searchTaps) { sdfMeshShadowSearchTap(r, offset3, raw3, blockers); }
         sdfWorkSteps += min(SdfSurfaceTapBatch, searchTaps - first);
 
-        // A tap contributes at most one unit of weight, and the reciprocal sum can only grow.
-        // Even allowing twice the total weight for rounding, the finished width below this
-        // bound uses only the spline. Keep the same minimum world width for very fine maps.
-        if ((first + SdfSurfaceTapBatch < searchTaps) && (blockers.y > 0.0) &&
-            (blockers.y * r.texelWorld > (2.0 * float(searchTaps)) * r.slope)) {
+        // Each remaining bilinear tap contributes at most one to the weight while the
+        // reciprocal sum can only grow. Once even that width reaches only the contact
+        // floor or spline, further taps cannot change the filter. The 1% margin covers
+        // rounding in at most 32 four-texel taps.
+        float remaining = float(searchTaps - min(first + SdfSurfaceTapBatch, searchTaps));
+        if ((remaining > 0.0) && (blockers.y > 0.0) &&
+            (blockers.y * r.texelWorld * max(1.0, contactTexels) > (1.01 * (blockers.x + remaining)) * r.slope)) {
             return 1.0e-5;
         }
     }
@@ -845,7 +859,7 @@ uint sdfSurfaceClassifyShadow(float3 surfacePoint, float3 face, uint role, float
         : (sdfShadowOpticalHoldsColor(opticalWords, side) ? SdfShadowOpticalColor : SdfShadowOpticalGrey);
     r = sdfMeshShadowReceiver(projection, face, optical);
     SdfShadowBlock block = sdfMeshShadowBlockAt(cascade, side, r.texel, r.exit);
-    float own = sdfMeshShadowMeasurePlane(r);
+    float own = sdfMeshShadowMeasurePlane(r, block);
     r.gradient *= own;
     r.clearance *= own;
 
@@ -1235,7 +1249,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                         // A width at or below one texel always uses the entire spline. A bound
                         // at the contact floor fixes the radius even for wider authored contacts.
                         if (filterTexels > max(shadowContactTexels, 1.0)) {
-                            filterTexels = clamp(sdfMeshShadowSearchPenumbraWorld(atPixel, receiver, shadowSearchTaps) / receiver.texelWorld,
+                            filterTexels = clamp(sdfMeshShadowSearchPenumbraWorld(atPixel, receiver, shadowSearchTaps, shadowContactTexels) / receiver.texelWorld,
                                 shadowContactTexels, filterTexels);
                         }
                         visibility = sdfMeshShadowFilter(atPixel, receiver, filterTexels, shadowContactTexels, shadowFilterTaps, transmitted, texels);
