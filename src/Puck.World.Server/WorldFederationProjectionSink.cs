@@ -524,7 +524,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         if (!Current()) { return; }
         // A body policy that moved with the edit owes a cut, which the row path refuses so the document door primes it.
         _ = ObserveBodies();
-        // The wire carries creation and shade rows alone (WorldPresentationRows.TryDeserialize refuses placement rows),
+        // The wire carries creations, shades, metadata and reconnect grace (WorldPresentationRows.TryDeserialize refuses placement rows),
         // so rows that move placements travel as the whole document.
         if (rows.MovesPlacements || tier != WorldDisclosureTier.Replica || m_view is null || !m_cursor.TryDeliverPresentation(m_view, rows, out var moved)) {
             DeliverDocument(replaced: true, rows: rows);

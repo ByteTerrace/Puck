@@ -92,6 +92,21 @@ public sealed record WorldValidationFinding(string Path, string Message) {
 /// frames, bounded extents, non-degenerate bases).</para>
 /// </remarks>
 public static partial class WorldDefinitionValidator {
+    /// <summary>Checks a reconnect grace period using the same bound as whole-document admission.</summary>
+    /// <param name="seconds">Duration authored for future disconnects, in simulation seconds.</param>
+    /// <param name="reason">The admission refusal, or empty on success.</param>
+    /// <returns>Whether the duration is valid.</returns>
+    public static bool TryValidateReconnectGrace(float seconds, out string reason) {
+        WorldBootWork.Count(WorldBootWork.Validations);
+        var errors = new List<string>();
+        ValidateReconnectGrace(seconds, errors);
+        reason = DescribeRefusal(errors);
+        return errors.Count == 0;
+    }
+
+    private static void ValidateReconnectGrace(float seconds, List<string> errors) =>
+        RequireRange(value: seconds, min: 0f, max: WorldBodiesDefaults.MaximumReconnectGraceSeconds, name: "bodies.reconnectGraceSeconds", errors: errors);
+
     /// <summary>The per-action fact-trigger ceiling — one <see cref="ActionTriggerMode.Edge"/> latch bit each in the
     /// runtime's 64-bit lane word.</summary>
     private const int MaxFactTriggersPerAction = 64;
@@ -1074,13 +1089,7 @@ public static partial class WorldDefinitionValidator {
         // 0 disables the reconnect grace window (immediate teardown); the 600s ceiling mirrors world.wait's own
         // ten-minute bound. Validated in authored seconds, not derived ticks — at rate 0 a positive value means
         // NEVER, not a tick count (see CompiledTickDuration).
-        RequireRange(
-            value: definition.Population.ReconnectGraceSeconds,
-            min: 0f,
-            max: 600f,
-            name: "bodies.reconnectGraceSeconds",
-            errors: errors
-        );
+        ValidateReconnectGrace(definition.Population.ReconnectGraceSeconds, errors);
 
         if (!FixedTickConversion.TryDurationEngineTicksExact(
             seconds: definition.Population.SleepAfterSeconds,

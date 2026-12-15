@@ -1,16 +1,14 @@
 namespace Puck.World.Server;
 
 public sealed partial class WorldDocument {
-    // What a presentation install may change: creations, in what shading reads, and the shade programs.
-
     /// <summary>Returns what installing a reload's candidate over the live document rebuilds, decided by which parts of
     /// the document the candidate holds as another instance than the live document
     /// (<see cref="WorldDocumentInputs.Changed"/>): nothing, when it holds every part as the live document's own; a
-    /// value install, when only state rows' values moved; a presentation install, when only creations changed, each in
-    /// what shading reads, and shade programs; a full install otherwise.</summary>
+    /// value install when only state rows' values moved, a reconnect install for a grace period,
+    /// a presentation install for shading or metadata, and a full install otherwise.</summary>
     /// <remarks>A reload's candidate holds the live document's own instance of every member and keyed row its change
     /// leaves equal (<see cref="Protocol.WorldReloadDelta.TryMergeOver"/>), so an instance that differs is a change. The
-    /// value and presentation installs are named by the members they may change, and every other member's change takes
+    /// narrow installs are named by the members they may change, and every other member's change takes
     /// the full install, so a product the narrower installs keep never stands stale for a member they did not
     /// list.</remarks>
     /// <param name="candidate">The reload's candidate.</param>
@@ -23,6 +21,11 @@ public sealed partial class WorldDocument {
         var changed = WorldDocumentInputs.Changed(after: candidate, before: live);
 
         if (changed.IsEmpty) { return WorldInstallKind.Nothing; }
+        if (changed == WorldDocumentInputs.Of(WorldDocumentInput.Bodies) &&
+            live.PopulationRaw is { } before && candidate.PopulationRaw is { } after &&
+            before.ReconnectGraceSeconds != after.ReconnectGraceSeconds && before.SameExceptReconnectGrace(after)) {
+            return WorldInstallKind.ReconnectGrace;
+        }
         if (changed.Except(other: WorldDocumentInputs.State).IsEmpty && TryNameValueRows(candidate: candidate, live: live, rows: out var valueRows)) {
             rows = valueRows;
             return WorldInstallKind.Value;

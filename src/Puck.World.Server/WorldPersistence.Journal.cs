@@ -308,7 +308,14 @@ public sealed partial class WorldPersistence {
 
         var changed = WorldDocumentInputs.Changed(after: to, before: from);
 
-        if (WorldDocument.ReloadInstallKindOf(candidate: to, live: from, rows: out var valueRows) is not (WorldInstallKind.Nothing or WorldInstallKind.Presentation or WorldInstallKind.Value)) {
+        var kind = WorldDocument.ReloadInstallKindOf(candidate: to, live: from, rows: out var valueRows);
+        if (kind == WorldInstallKind.ReconnectGrace) {
+            if (live.PopulationRaw is { } population && candidate.PopulationRaw is { } target) {
+                restored = live with { PopulationRaw = population with { ReconnectGraceSeconds = target.ReconnectGraceSeconds } };
+            }
+            return changed;
+        }
+        if (kind is not (WorldInstallKind.Nothing or WorldInstallKind.Presentation or WorldInstallKind.Value)) {
             return changed;
         }
 

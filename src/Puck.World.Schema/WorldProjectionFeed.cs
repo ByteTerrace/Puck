@@ -686,7 +686,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         if (!view.Observes) { return WorldProjectionDelivery.Nothing; }
         // Replicas receive the authored metadata. A projection must derive its public title and
         // description from the document, withholding authors, tags and custom fields as at boot.
-        if (rows.Metadata is not null || rows.ChangesProjectionDependencies || m_held is not { } held ||
+        if (rows.Metadata is not null || rows.ReconnectGraceSeconds.HasValue || rows.ChangesProjectionDependencies || m_held is not { } held ||
             !view.Images.TryAdvanceAppearance(view, m_recipientFrame, m_recipientIdentity, out var frame, out _, out var identity)) {
             return Compose(view, cursor);
         }
