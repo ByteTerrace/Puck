@@ -5,6 +5,16 @@
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-shadow-visibility.hlsli"
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-shadow-blocks.hlsli"
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-mesh-pyramid.hlsli"
+#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-output-tiles.hlsli"
+
+// One invocation per render pixel and frame for the surface pass's survey of the output.
+void testSurvey(uint index, uint row, uint2 render, uint2 extent) {
+    uint2 pixel = uint2(index % render.x, (index / render.x) % render.y);
+    uint frame = index / (render.x * render.y);
+
+    visibilityResults[uint2(index, row)] = float4(sdfOutputSurveyPixel(pixel, render, extent, frame, true),
+        sdfOutputSurveyPixel(pixel, render, extent, frame, false));
+}
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
@@ -23,4 +33,9 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
 
     visibilityResults[uint2(id.x, 3u)] = float4(share, sdfMeshSamplePhase(id.x, 14u),
         sdfMeshCellTurn(id.x, 14u, 4u), sdfMeshCellTurn(id.x, 8u, 16u));
+
+    testSurvey(id.x, 4u, uint2(12, 9), uint2(16, 12));
+    testSurvey(id.x, 5u, uint2(11, 7), uint2(25, 17));
+    testSurvey(id.x, 6u, uint2(6, 5), uint2(24, 20));
+    testSurvey(id.x, 7u, uint2(13, 8), uint2(13, 8));
 }
