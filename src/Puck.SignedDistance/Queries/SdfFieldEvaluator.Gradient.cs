@@ -110,6 +110,35 @@ public sealed partial class SdfFieldEvaluator {
         return weight;
     }
 
+    // The trapezoid's slanted side is a segment in profile space. Close to that side,
+    // rounding the projection parameter can leave the residual with zero X and an
+    // oppositely signed Y. Differentiating its signed length then reverses the normal.
+    // Along the open segment the derivative is the outward unit perpendicular. Use
+    // that direction through the point Jacobian, retaining the point reader's value,
+    // its cap and endpoint choices, and the extrusion's chamfer where present.
+    private static FixedGradient TrapezoidRenderSlope(in CompiledInstruction instruction, FixedGradient3 p, FixedGradient shape) {
+        var extruded = instruction.Data1Y > Half;
+        var profile = extruded ? new FixedGradient2(p.X, p.Y) : DualRevolve2D(p, instruction.Data0W);
+        var q = new FixedGradient2(FixedGradients.Abs(profile.X), profile.Y);
+        var (bottom, top, height) = (instruction.Data0X, instruction.Data0Y, instruction.Data0Z);
+        var side = new FixedVector2(top - bottom, height + height);
+        var corner = new FixedVector2(top, height);
+        var projection = FixedVector2.SegmentParameter(corner - q.Value, side);
+        if (projection <= FixedQ4816.Zero || projection >= FixedQ4816.One) { return shape; }
+        var cap = new FixedVector2(FixedQ4816.Max(q.X.Value - (q.Y.Value < FixedQ4816.Zero ? bottom : top), FixedQ4816.Zero),
+            FixedQ4816.Abs(q.Y.Value) - height);
+        var residual = q.Value - corner + side * projection;
+        var distance = residual.Length;
+        if (distance >= cap.Length) { return shape; }
+        var outward = new FixedVector2(side.Y, -side.X) / side.Length;
+        var slope = FixedGradients.Dot(q, outward).Gradient;
+        if (extruded) {
+            var signed = residual.X < FixedQ4816.Zero && cap.Y < FixedQ4816.Zero ? -distance : distance;
+            slope = DualExtrudeChamfer2D(new FixedGradient(signed, slope), p.Z, instruction.Data0W, instruction.Data1Z).Gradient;
+        }
+        return new FixedGradient(shape.Value, slope);
+    }
+
     // Walks a tape at one point in forward mode and answers the distance with its gradient, or refuses a tape that holds an
     // op or formula the reader has no dual of.
     private bool TryWalkGradient(ReadOnlySpan<int> tape, FixedVector3 world, ReadOnlySpan<FixedQ4816> reaches, FixedQ4816 spacing, out FixedGradient distance) {
@@ -229,7 +258,11 @@ public sealed partial class SdfFieldEvaluator {
                                 break;
                             }
 
-                            var candidate = FixedGradients.Add(a: FixedGradients.Multiply(a: EvaluateShape(instruction: in instruction, p: local, spacing: spacing, powerWork: ref powerWork), b: distanceScale), b: erosion);
+                            var shape = EvaluateShape(instruction: in instruction, p: local, spacing: spacing, powerWork: ref powerWork);
+                            if (m_reading == SdfFieldReading.Render && instruction.Shape == (uint)SdfShapeType.Trapezoid) {
+                                shape = TrapezoidRenderSlope(in instruction, local, shape);
+                            }
+                            var candidate = FixedGradients.Add(a: FixedGradients.Multiply(a: shape, b: distanceScale), b: erosion);
 
                             if (instruction.ScopeScale > 0L) { candidate = ScaleScope(candidate: candidate, scale: instruction.ScopeScale); }
                             // A union is the point walk's strict less-than: an equal candidate leaves the running answer.

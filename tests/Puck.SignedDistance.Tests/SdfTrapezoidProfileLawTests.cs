@@ -16,6 +16,47 @@ namespace Puck.SignedDistance.Tests;
 /// <para>Each arm pairs a denial with a control differing in one authored dimension.</para>
 /// </summary>
 public sealed class SdfTrapezoidProfileLawTests {
+    [Fact]
+    public void AStretchedConeKeepsItsOutwardSideGradientNearTheSurface() {
+        var scale = new Vector3(0.13f, 0.2f, 0.05f);
+        var field = new SdfFieldEvaluator(ScaledCone(scale), SdfFieldReading.Render);
+        for (var i = 1; i < 32; ++i) {
+            var height = i / 32f;
+            for (var j = 0; j < 64; ++j) {
+                var angle = MathF.Tau * j / 64f;
+                var outward = Vector3.Normalize(new Vector3(MathF.Cos(angle), 0.5f, MathF.Sin(angle)) / scale);
+                var point = scale * new Vector3((1 - height) * MathF.Cos(angle), 2 * height - 1, (1 - height) * MathF.Sin(angle));
+                var fixedPoint = FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+                Assert.True(field.TryGradient(fixedPoint, out var gradient));
+                Assert.True(Vector3.Dot(Vector3.Normalize(gradient.ToVector3()), outward) > 0.999f,
+                    $"Cone at {point} faces {gradient.ToVector3()} against {outward}");
+            }
+        }
+    }
+    [Fact]
+    public void TheSideNormalDoesNotReplaceTheCapEndpointOrExtrusionNormal() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        var program = builder.Trapezoid(0.4f, 0.1f, 0.5f, SdfLift.Extrude, 0.4f, material).Build();
+        var field = new SdfFieldEvaluator(program, SdfFieldReading.Render);
+        var contact = new SdfFieldEvaluator(program);
+
+        Check(new Vector3(0.25f, 0, 0), new Vector3(1, 0.3f, 0));
+        Check(new Vector3(-0.25f, 0, 0), new Vector3(-1, 0.3f, 0));
+        Check(new Vector3(0, 0.52f, 0), Vector3.UnitY);
+        Check(new Vector3(0.14f, 0.55f, 0), new Vector3(4, 5, 0));
+        Check(new Vector3(0, 0, 0.42f), Vector3.UnitZ);
+
+        void Check(Vector3 p, Vector3 outward) {
+            var point = FixedPosition.FromLocal(FixedVector3.FromVector3(p));
+            Assert.True(field.TryGradient(point, out var normal));
+            Assert.True(Vector3.Dot(Vector3.Normalize(normal.ToVector3()), Vector3.Normalize(outward)) > 0.999f);
+            Assert.True(field.TryDistance(point, out var rendered, out _));
+            Assert.True(contact.TryDistance(point, out var simulated, out _));
+            Assert.Equal(simulated, rendered);
+        }
+    }
+
     // Every point a query could land on around a sliver: inside, on each face, and out along each axis.
     private static void AssertAnswersEverywhere(SdfProgram program) {
         var evaluator = new SdfFieldEvaluator(program: program);
