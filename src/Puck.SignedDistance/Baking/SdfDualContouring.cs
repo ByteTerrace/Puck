@@ -247,7 +247,8 @@ internal static partial class SdfDualContouring {
         var cellCount = grid.CrossedCoarseCells.Length;
         // Per crossed cell, by its index, its topology (TopologyAt) and its first vertex: its patches' vertices follow
         // one another in patch order.
-        using var cellVertices = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: cellCount, observer: grid.Workspace);
+        using var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace);
+        var cellVertices = new CellIndex(scope, cellCount);
         using var positions = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var normals = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var features = new OwnedBuffer<bool>(allocator: grid.Allocator, observer: grid.Workspace);
@@ -264,8 +265,7 @@ internal static partial class SdfDualContouring {
         using (var cells = new OwnedBuffer<VertexCell>(grid.Allocator, grid.Workspace))
         using (var owners = new OwnedBuffer<int>(grid.Allocator, grid.Workspace))
         using (var starts = new OwnedBuffer<int>(grid.Allocator, grid.Workspace))
-        using (var ends = new OwnedBuffer<int>(grid.Allocator, grid.Workspace))
-        using (var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace)) {
+        using (var ends = new OwnedBuffer<int>(grid.Allocator, grid.Workspace)) {
             var planes = new CrossingPlanes(scope, 0, 0);
             var vertices = 0;
             for (var at = 0; at < cellCount; at++) {
@@ -274,7 +274,7 @@ internal static partial class SdfDualContouring {
                 var (x, y, z) = (cell % cellsX, (cell / cellsX) % cellsY, cell / (cellsX * cellsY));
                 var topology = DoubledFaces[mask] == 0 ? (ushort)mask :
                     (ushort)TopologyAt(grid, mask, x, y, z, SdfLatticeAxes.One, Inward(x, y, z, cellsX, cellsY, cellsZ));
-                cellVertices.Add(cell, (topology, vertices));
+                cellVertices.Add(cell, topology, vertices);
                 cells.Add(new(topology, 0, -1, x, y, z, SdfLatticeAxes.One, vertices));
                 vertices += EdgesOfPatch[topology].Length;
             }
@@ -298,6 +298,7 @@ internal static partial class SdfDualContouring {
 
         foreach (var _ in Connect(cellVertices: cellVertices, connected: connected, grid: grid, products: products)) { yield return false; }
 
+        cellVertices.Free();
         var (quads, quadCorners, quadAxes) = connected.Value;
 
         foreach (var _ in Finish(grid, products, positions, normals, anchors, patches, features, solveds, besides,
@@ -3777,7 +3778,7 @@ internal static partial class SdfDualContouring {
     // belongs to (`cellVertices`, its crossed cells' topologies and first vertices). The edges are the lattice's crossing
     // edges in the order a walk over every edge meets them (CoarseEdges). It runs as steps, a few thousand edges a step,
     // and leaves the quads, copied to `products`, in `connected` once it ends.
-    private static IEnumerable<bool> Connect<TLattice>(TLattice grid, RentedScope? products, OwnedLongMap<(ushort Topology, int Vertex)> cellVertices, StrongBox<(Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes)> connected) where TLattice : ISdfContourLattice {
+    private static IEnumerable<bool> Connect<TLattice>(TLattice grid, RentedScope? products, CellIndex cellVertices, StrongBox<(Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes)> connected) where TLattice : ISdfContourLattice {
         var cells = new SdfLatticeAxes(X: grid.CellsX, Y: grid.CellsY, Z: grid.CellsZ);
         using var edges = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
 

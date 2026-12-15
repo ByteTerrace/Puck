@@ -5320,7 +5320,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var kept = new StrongBox<(Memory<int> Quads, Memory<int> Materials, Memory<sbyte> Axes)>();
 
         m_contourPhase = "specks";
-        foreach (var _ in WithoutSpecks(axes: surface.QuadAxes, diagnostic: diagnostic, kept: kept, materials: materials, positions: positions, products: products, quads: surface.Quads)) { yield return false; }
+        foreach (var _ in WithoutSpecks(axes: surface.QuadAxes, diagnostic: diagnostic, kept: kept, materials: materials, positions: positions, quads: surface.Quads)) { yield return false; }
 
         var (quads, keptMaterials, axes) = kept.Value;
         var built = new SdfContour(
@@ -5594,46 +5594,55 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // where its inside meets its outside): pieces of the surface apart from the rest, each smaller than two lattice cells
     // across and holding under a hundredth of the largest piece's quads. A whole surface that small, a part's own, stays.
     // It runs as steps, a few thousand quads a step, and leaves the kept quads, materials and axes in `kept` once it ends.
-    private IEnumerable<bool> WithoutSpecks(Memory<int> quads, Memory<int> materials, Memory<sbyte> axes, Memory<float> positions, RentedScope? products, SdfRefinementMap? diagnostic, StrongBox<(Memory<int> Quads, Memory<int> Materials, Memory<sbyte> Axes)> kept) {
+    private IEnumerable<bool> WithoutSpecks(Memory<int> quads, Memory<int> materials, Memory<sbyte> axes, Memory<float> positions, SdfRefinementMap? diagnostic, StrongBox<(Memory<int> Quads, Memory<int> Materials, Memory<sbyte> Axes)> kept) {
         var quadCount = materials.Length;
+        kept.Value = (quads, materials, axes);
+        // Dropping a one-quad piece would require a second piece of at least 101 quads.
+        if (quadCount < 102) { yield break; }
         var vertexCount = (positions.Length / 3);
         using var pieceSets = new DisjointSet(count: vertexCount, owner: m_observer);
 
         int Root(int vertex) => pieceSets.Find(element: vertex);
 
-        kept.Value = (quads, materials, axes);
-        for (var start = 0; (start < quadCount); start += ResumeQuads) {
-            var end = Math.Min(val1: quadCount, val2: (start + ResumeQuads));
-
-            for (var quad = start; (quad < end); quad++) {
-                for (var corner = 1; (corner < 4); corner++) {
-                    pieceSets.Union(first: quads.Span[(4 * quad)], second: quads.Span[((4 * quad) + corner)]);
-                }
+        for (var start = 0; start < quadCount; start += ResumeQuads) {
+            var end = Math.Min(quadCount, start + ResumeQuads);
+            var indices = quads.Span;
+            for (var at = 4 * start; at < 4 * end; at += 4) {
+                var first = indices[at];
+                pieceSets.Union(first, indices[at + 1]);
+                pieceSets.Union(first, indices[at + 2]);
+                pieceSets.Union(first, indices[at + 3]);
             }
             yield return false;
         }
 
-        // Each piece's quads and bounds.
-        using var pieceOf = new OwnedLongMap<int>(m_allocator, m_observer);
+        // A root is a vertex index. Its one-based piece number becomes negative
+        // if that piece is to be discarded. No second lookup table is needed.
+        using var pieceOf = OwnedBuffer<int>.OfLength(m_allocator, vertexCount, true, m_observer);
         using var pieces = new OwnedBuffer<(int Root, int Quads, Vector3 Low, Vector3 High)>(m_allocator, m_observer);
         var largest = 0;
 
         void Bound(int start, int end) {
-            for (var quad = start; (quad < end); quad++) {
-                var root = Root(vertex: quads.Span[(4 * quad)]);
-                var number = pieceOf.NumberOf(root);
-                if (number == pieces.Length) { pieces.Add((root, 0, new Vector3(float.PositiveInfinity), new Vector3(float.NegativeInfinity))); }
-                ref var piece = ref pieces[number];
-
-                for (var corner = 0; (corner < 4); corner++) {
-                    var vertex = quads.Span[((4 * quad) + corner)];
-                    var point = new Vector3(x: positions.Span[(3 * vertex)], y: positions.Span[((3 * vertex) + 1)], z: positions.Span[((3 * vertex) + 2)]);
-
-                    piece.Low = Vector3.Min(value1: piece.Low, value2: point);
-                    piece.High = Vector3.Max(value1: piece.High, value2: point);
+            var indices = quads.Span;
+            var points = MemoryMarshal.Cast<float, Vector3>(positions.Span);
+            for (var at = 4 * start; at < 4 * end; at += 4) {
+                var root = Root(indices[at]);
+                ref var number = ref pieceOf[root];
+                if (number == 0) {
+                    pieces.Add((root, 0, new Vector3(float.PositiveInfinity), new Vector3(float.NegativeInfinity)));
+                    number = pieces.Length;
                 }
+                ref var piece = ref pieces[number - 1];
                 piece.Quads++;
                 largest = Math.Max(largest, piece.Quads);
+                // From one percent of the entire mesh on, no possible largest
+                // component can make this piece small enough to discard.
+                if (100L * piece.Quads >= quadCount) { continue; }
+                for (var corner = 0; corner < 4; corner++) {
+                    var point = points[indices[at + corner]];
+                    piece.Low = Vector3.Min(piece.Low, point);
+                    piece.High = Vector3.Max(piece.High, point);
+                }
             }
         }
 
@@ -5646,38 +5655,44 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         }
 
         var reach = (2f * ContourCell.Length());
-        using var specks = new OwnedLongMap<byte>(m_allocator, m_observer);
+        var specks = 0;
 
         for (var at = 0; (at < pieces.Length); at++) {
             var piece = pieces[at];
 
-            if (((100 * piece.Quads) < largest) && ((piece.High - piece.Low).Length() < reach)) { _ = specks.TryAdd(key: piece.Root, value: 0); }
+            if (100L * piece.Quads < largest && (piece.High - piece.Low).Length() < reach) {
+                pieceOf[piece.Root] = -(at + 1);
+                specks++;
+            }
         }
-        if (specks.Count == 0) {
+        if (specks == 0) {
             yield break;
         }
 
         // A hole's faces point into enclosed air, so its signed volume is negative. Keep diagnostic evidence only for
         // those discarded pieces. A dropped island of solid must still count as missing in the audit.
-        var volumes = (diagnostic is null) ? null : new Dictionary<int, double>(specks.Count);
+        var volumes = (diagnostic is null) ? null : new Dictionary<int, double>(specks);
         var removed = (diagnostic is null) ? null : new List<(int Root, Vector3 A, Vector3 B, Vector3 C, Vector3 D)>();
 
-        using var keptQuads = new OwnedBuffer<int>(m_allocator, m_observer, capacity: quads.Length);
-        using var keptMaterials = new OwnedBuffer<int>(m_allocator, m_observer, capacity: quadCount);
-        using var keptAxes = new OwnedBuffer<sbyte>(m_allocator, m_observer, capacity: quadCount);
+        // Extraction owns all three output planes. Compact in source order so
+        // the write cursor never overtakes the next unread quad.
+        var written = 0;
 
         void Drop(int start, int end) {
-            for (var quad = start; (quad < end); quad++) {
-                var at = (4 * quad);
-                var root = Root(vertex: quads.Span[at]);
-
-                if (specks.TryGetValue(key: root, value: out _)) {
+            var indices = quads.Span;
+            var colors = materials.Span;
+            var directions = axes.Span;
+            for (var quad = start; quad < end; quad++) {
+                var at = 4 * quad;
+                var root = Root(indices[at]);
+                var number = pieceOf[root];
+                if (number < 0) {
                     if (removed is not null && volumes is not null) {
                         var a = SdfContour.At(values: positions.Span, vertex: quads.Span[at]);
                         var b = SdfContour.At(values: positions.Span, vertex: quads.Span[(at + 1)]);
                         var c = SdfContour.At(values: positions.Span, vertex: quads.Span[(at + 2)]);
                         var d = SdfContour.At(values: positions.Span, vertex: quads.Span[(at + 3)]);
-                        var origin = pieces[pieceOf.NumberOf(root)].Low;
+                        var origin = pieces[-number - 1].Low;
                         var volume = Vector3.Dot(a - origin, Vector3.Cross(b - origin, c - origin) + Vector3.Cross(c - origin, d - origin));
 
                         volumes[root] = (volumes.GetValueOrDefault(root) + volume);
@@ -5685,11 +5700,12 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     }
                     continue;
                 }
-                for (var corner = 0; (corner < 4); corner++) {
-                    keptQuads.Add(item: quads.Span[((4 * quad) + corner)]);
+                if (written != quad) {
+                    indices.Slice(at, 4).CopyTo(indices[(written * 4)..]);
+                    colors[written] = colors[quad];
+                    directions[written] = directions[quad];
                 }
-                keptMaterials.Add(item: materials.Span[quad]);
-                keptAxes.Add(item: axes.Span[quad]);
+                written++;
             }
         }
 
@@ -5714,7 +5730,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             }
             diagnostic.ClosedAir = air.ToArray();
         }
-        kept.Value = (RentedScope.Copy<int>(products, keptQuads.GetSpan()), RentedScope.Copy<int>(products, keptMaterials.GetSpan()), RentedScope.Copy<sbyte>(products, keptAxes.GetSpan()));
+        kept.Value = (quads[..(written * 4)], materials[..written], axes[..written]);
     }
     // A cell's index in every per-cell table, as the band numbers the cells it keeps, or -1 for a cell it keeps no state
     // for, which no walk marks and a read through -1 refuses (SdfLatticeBand's invariant).

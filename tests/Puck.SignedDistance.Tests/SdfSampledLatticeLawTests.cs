@@ -624,6 +624,21 @@ public sealed class SdfSampledLatticeLawTests {
     }
 
     [Fact]
+    public void DroppingAnEarlierIslandKeepsTheRemainingFacesAndMaterialsInOrder() {
+        static float Main(Vector3 point) => point.Length() - 0.12f;
+        static int Color(Vector3 point) => point.Z < -0.15f ? 3 : point.X < 0 ? 1 : 2;
+        var expected = Bake(Main, Color, false, []);
+        var actual = Bake(static p => MathF.Min(Main(p), (p + new Vector3(0.17f)).Length() - 0.8f * Cell), Color, false, []);
+        Assert.True(actual.VertexCount > expected.VertexCount);
+        Assert.Equal(expected.QuadCount, actual.QuadCount);
+        Assert.True(expected.QuadMaterials.Span.SequenceEqual(actual.QuadMaterials.Span));
+        Assert.True(expected.QuadAxes.Span.SequenceEqual(actual.QuadAxes.Span));
+        for (var i = 0; i < expected.Quads.Length; i++) {
+            Assert.Equal(expected.PositionOf(expected.Quads.Span[i]), actual.PositionOf(actual.Quads.Span[i]));
+        }
+    }
+
+    [Fact]
     public void ASeparateComponentResolvedByFineSamplesIsNotACoarseSpeck() {
         // The central body has over a hundred times as many faces as the satellite.
         // The satellite spans almost four fine cells, but fewer than two coarse ones.
