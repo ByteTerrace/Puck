@@ -149,16 +149,20 @@ public sealed partial record SdfContour(Memory<float> Positions, Memory<float> N
         using var candidateList = new OwnedBuffer<(float Length, int A, int B)>(allocator: allocator, observer: workspace);
         var raw = new int[4];
 
-        for (var quad = 0; (quad < quadCount); quad++) {
-            if ((quad & 255) == 0) { yield return false; }
-            var count = RawCorners(quad: quad, corners: raw);
-
-            for (var corner = 0; (corner < count); corner++) {
-                var (a, b) = (raw[corner], raw[((corner + 1) % count)]);
-                var length = Vector3.DistanceSquared(value1: At(values: Positions.Span, vertex: a), value2: At(values: Positions.Span, vertex: b));
-
-                if ((a != b) && (length < limit)) {
-                    candidateList.Add(item: (length, Math.Min(val1: a, val2: b), Math.Max(val1: a, val2: b)));
+        for (var first = 0; first < quadCount; first += 256) {
+            yield return false;
+            var cornersOf = Quads.Span;
+            var points = MemoryMarshal.Cast<float, Vector3>(Positions.Span);
+            var end = Math.Min(quadCount, first + 256);
+            for (var quad = first; quad < end; quad++) {
+                var face = cornersOf.Slice(4 * quad, 4);
+                var count = face[2] == face[3] ? 3 : 4;
+                var a = face[0];
+                for (var corner = 1; corner <= count; corner++) {
+                    var b = face[corner == count ? 0 : corner];
+                    var length = Vector3.DistanceSquared(points[a], points[b]);
+                    if (a != b && length < limit) { candidateList.Add((length, Math.Min(a, b), Math.Max(a, b))); }
+                    a = b;
                 }
             }
         }
@@ -490,6 +494,32 @@ public sealed partial record SdfContour(Memory<float> Positions, Memory<float> N
         return result.Value!;
     }
 
+    private const int LocalFan = 8;
+
+    // A lattice vertex usually has four neighbours. Normalize each area normal once here, keeping the
+    // original magnitude for the later weighted split. A smooth fan can still split at a narrow rounding
+    // where one of its faces turns too far from the field normal.
+    private static bool CheckFan(ReadOnlySpan<int> fan, ReadOnlySpan<Vector3> facings, ReadOnlySpan<float> normals,
+        ReadOnlySpan<bool> features, int vertex, double cosine, ref bool maySplit) {
+        Span<Vector3> units = stackalloc Vector3[LocalFan];
+        var count = 0;
+        foreach (var face in fan) {
+            var facing = facings[face];
+            if (!(facing.LengthSquared() > 0f)) { continue; }
+            var next = Vector3.Normalize(facing);
+            for (var previous = 0; previous < count; previous++) {
+                if (Vector3.Dot(units[previous], next) < cosine) {
+                    maySplit = true;
+                    return true;
+                }
+            }
+            if (!maySplit && !(vertex < features.Length && features[vertex]) &&
+                !(Vector3.Dot(next, At(normals, vertex)) >= cosine)) { maySplit = true; }
+            units[count++] = next;
+        }
+        return false;
+    }
+
     private IEnumerable<bool> CreaseSteps(IAllocationObserver? workspace, IAllocator? allocator, StrongBox<SdfContour?> output,
         SdfFieldEvaluator? field = null, float cell = 0f) {
         var positions = Positions;
@@ -505,16 +535,20 @@ public sealed partial record SdfContour(Memory<float> Positions, Memory<float> N
         using var folds = OwnedBuffer<bool>.OfLength(allocator: allocator, clear: false, length: QuadCount, observer: workspace);
         var quadCount = QuadCount;
         var axes = Math.Min(QuadAxes.Length, QuadCount);
-        for (var quad = 0; (quad < QuadCount); quad++) {
-            if ((quad & 255) == 0) { yield return false; }
-            var (ia, ib, ic, id) = (Quads.Span[(4 * quad)], Quads.Span[((4 * quad) + 1)], Quads.Span[((4 * quad) + 2)], Quads.Span[((4 * quad) + 3)]);
-            folds[quad] = false;
-            if (ic != id) {
-                var a = At(values: positions.Span, vertex: ia);
-                var first = Vector3.Cross(vector1: (At(values: positions.Span, vertex: ib) - a), vector2: (At(values: positions.Span, vertex: ic) - a));
-                var second = Vector3.Cross(vector1: (At(values: positions.Span, vertex: ic) - a), vector2: (At(values: positions.Span, vertex: id) - a));
-
-                if ((first.LengthSquared() > 0f) && (second.LengthSquared() > 0f) && (Vector3.Dot(vector1: Vector3.Normalize(value: first), vector2: Vector3.Normalize(value: second)) < cosine)) {
+        for (var start = 0; start < QuadCount; start += 256) {
+            yield return false;
+            var points = MemoryMarshal.Cast<float, Vector3>(positions.Span);
+            var faces = Quads.Span;
+            var end = Math.Min(QuadCount, start + 256);
+            for (var quad = start; quad < end; quad++) {
+                var face = faces.Slice(4 * quad, 4);
+                folds[quad] = false;
+                if (face[2] == face[3]) { continue; }
+                var a = points[face[0]];
+                var ac = points[face[2]] - a;
+                var first = Vector3.Cross(points[face[1]] - a, ac);
+                var second = Vector3.Cross(ac, points[face[3]] - a);
+                if ((first.LengthSquared() > 0f) && (second.LengthSquared() > 0f) && (Vector3.Dot(Vector3.Normalize(first), Vector3.Normalize(second)) < cosine)) {
                     folds[quad] = true;
                     quadCount++;
                     if (quad < QuadAxes.Length) { axes++; }
@@ -522,29 +556,31 @@ public sealed partial record SdfContour(Memory<float> Positions, Memory<float> N
             }
         }
 
+        // Without a fold, keep the original plane for the fan. A smooth surface can leave it in place.
         var folded = quadCount != QuadCount;
-        var quads = Plane<int>(4 * quadCount);
+        var quads = folded ? Plane<int>(4 * quadCount) : Quads;
         var materials = folded ? Plane<int>(quadCount) : QuadMaterials;
-        var writeAxes = folded || axes != QuadAxes.Length;
-        var axisList = writeAxes ? Plane<sbyte>(axes) : QuadAxes;
-        var next = 0;
-        for (var quad = 0; quad < QuadCount; quad++) {
-            if ((quad & 255) == 255) { yield return false; }
-            var source = Quads.Span.Slice(4 * quad, 4);
-            var offset = 4 * next;
-            source.CopyTo(quads.Span[offset..]);
-            if (folded) { materials.Span[next] = QuadMaterials.Span[quad]; }
-            if (writeAxes && quad < QuadAxes.Length) { axisList.Span[next] = QuadAxes.Span[quad]; }
-            next++;
-            if (!folds[quad]) { continue; }
-            quads.Span[offset + 3] = source[2];
-            quads.Span[offset + 4] = source[0];
-            quads.Span[offset + 5] = source[2];
-            quads.Span[offset + 6] = source[3];
-            quads.Span[offset + 7] = source[3];
-            materials.Span[next] = QuadMaterials.Span[quad];
-            if (quad < QuadAxes.Length) { axisList.Span[next] = QuadAxes.Span[quad]; }
-            next++;
+        var axisList = folded ? Plane<sbyte>(axes) : QuadAxes[..axes];
+        if (folded) {
+            var next = 0;
+            for (var quad = 0; quad < QuadCount; quad++) {
+                if ((quad & 255) == 255) { yield return false; }
+                var source = Quads.Span.Slice(4 * quad, 4);
+                var offset = 4 * next;
+                source.CopyTo(quads.Span[offset..]);
+                materials.Span[next] = QuadMaterials.Span[quad];
+                if (quad < QuadAxes.Length) { axisList.Span[next] = QuadAxes.Span[quad]; }
+                next++;
+                if (!folds[quad]) { continue; }
+                quads.Span[offset + 3] = source[2];
+                quads.Span[offset + 4] = source[0];
+                quads.Span[offset + 5] = source[2];
+                quads.Span[offset + 6] = source[3];
+                quads.Span[offset + 7] = source[3];
+                materials.Span[next] = QuadMaterials.Span[quad];
+                if (quad < QuadAxes.Length) { axisList.Span[next] = QuadAxes.Span[quad]; }
+                next++;
+            }
         }
 
         // The quads around each vertex, as compressed rows.
@@ -554,29 +590,44 @@ public sealed partial record SdfContour(Memory<float> Positions, Memory<float> N
             starts.AsSpan(at, Math.Min(4096, vertexCount + 1 - at)).Clear();
             yield return false;
         }
-        for (var corner = 0; (corner < quads.Length); corner++) {
-            if ((corner & 255) == 0) { yield return false; }
-            if (((corner & 3) == 3) && (quads.Span[corner] == quads.Span[(corner - 1)])) { continue; }
-            starts[(quads.Span[corner] + 1)]++;
+        for (var start = 0; start < quadCount; start += 128) {
+            yield return false;
+            var offsets = starts.GetSpan();
+            var faces = quads.Span;
+            var end = Math.Min(quadCount, start + 128);
+            for (var quad = start; quad < end; quad++) {
+                var face = faces.Slice(4 * quad, 4);
+                offsets[face[0] + 1]++;
+                offsets[face[1] + 1]++;
+                offsets[face[2] + 1]++;
+                if (face[3] != face[2]) { offsets[face[3] + 1]++; }
+            }
         }
-        for (var vertex = 0; (vertex < vertexCount); vertex++) {
+        for (var vertex = 0; vertex < vertexCount; vertex++) {
             if ((vertex & 255) == 0) { yield return false; }
-            starts[(vertex + 1)] += starts[vertex];
+            starts[vertex + 1] += starts[vertex];
         }
 
         using var around = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: starts[vertexCount], observer: workspace);
         using var filled = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: vertexCount, observer: workspace);
 
         for (var at = 0; at < vertexCount; at += 4096) {
-            filled.AsSpan(at, Math.Min(4096, vertexCount - at)).Clear();
+            starts.AsSpan(at, Math.Min(4096, vertexCount - at)).CopyTo(filled.AsSpan(at));
             yield return false;
         }
-        for (var corner = 0; (corner < quads.Length); corner++) {
-            if ((corner & 255) == 0) { yield return false; }
-            if (((corner & 3) == 3) && (quads.Span[corner] == quads.Span[(corner - 1)])) { continue; }
-            var vertex = quads.Span[corner];
-
-            around[(starts[vertex] + filled[vertex]++)] = (corner >> 2);
+        for (var start = 0; start < quadCount; start += 128) {
+            yield return false;
+            var cursor = filled.GetSpan();
+            var faces = quads.Span;
+            var fan = around.GetSpan();
+            var end = Math.Min(quadCount, start + 128);
+            for (var quad = start; quad < end; quad++) {
+                var face = faces.Slice(4 * quad, 4);
+                fan[cursor[face[0]]++] = quad;
+                fan[cursor[face[1]]++] = quad;
+                fan[cursor[face[2]]++] = quad;
+                if (face[3] != face[2]) { fan[cursor[face[3]]++] = quad; }
+            }
         }
 
         // Incident faces define the shading crease even when field correction cleared the QEF's feature flag. A normal
@@ -587,56 +638,70 @@ public sealed partial record SdfContour(Memory<float> Positions, Memory<float> N
 
         using var facings = OwnedBuffer<Vector3>.OfLength(allocator: allocator, clear: false, length: quadCount, observer: workspace);
 
-        for (var quad = 0; (quad < quadCount); quad++) {
-            if ((quad & 255) == 0) { yield return false; }
-            var a = At(values: positions.Span, vertex: quads.Span[(4 * quad)]);
-            var b = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 1)]);
-            var c = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 2)]);
-            var d = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 3)]);
-
-            var facing = (Vector3.Cross(vector1: (b - a), vector2: (c - a)) + Vector3.Cross(vector1: (c - a), vector2: (d - a)));
-            var outward = (((At(values: normals.Span, vertex: quads.Span[(4 * quad)]) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 1)])) +
-                At(values: normals.Span, vertex: quads.Span[((4 * quad) + 2)])) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 3)]));
-
-            var facesOut = (Vector3.Dot(vector1: facing, vector2: outward) > 0f);
-
-            if (!facesOut && HasBeside && (quad < axisList.Length)) {
-                var corners = quads.Span.Slice(start: (4 * quad), length: 4);
-
-                foreach (var vertex in corners) {
-                    if (Beside.Span[vertex] != ClosingSeam) { continue; }
-
-                    // A closing-line vertex represents both walls. Use the lattice orientation to decide whether
-                    // a face that meets it can supply a shading normal for its side of the line.
-                    facesOut = SdfContourFacing.Splits(axis: axisList.Span[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
-                    break;
+        for (var start = 0; start < quadCount; start += 256) {
+            yield return false;
+            var points = MemoryMarshal.Cast<float, Vector3>(positions.Span);
+            var directions = MemoryMarshal.Cast<float, Vector3>(normals.Span);
+            var faces = quads.Span;
+            var end = Math.Min(quadCount, start + 256);
+            for (var quad = start; quad < end; quad++) {
+                var corners = faces.Slice(4 * quad, 4);
+                var (ia, ib, ic, id) = (corners[0], corners[1], corners[2], corners[3]);
+                var a = points[ia];
+                var ac = points[ic] - a;
+                var facing = Vector3.Cross(points[ib] - a, ac) + Vector3.Cross(ac, points[id] - a);
+                var outward = directions[ia] + directions[ib] + directions[ic] + directions[id];
+                var facesOut = Vector3.Dot(facing, outward) > 0f;
+                if (!facesOut && HasBeside && quad < axisList.Length) {
+                    foreach (var vertex in corners) {
+                        if (Beside.Span[vertex] != ClosingSeam) { continue; }
+                        // A closing-line vertex represents both walls. Use the lattice orientation to decide whether
+                        // a face that meets it can supply a shading normal for its side of the line.
+                        facesOut = SdfContourFacing.Splits(axis: axisList.Span[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
+                        break;
+                    }
                 }
+                facings[quad] = facesOut ? facing : Vector3.Zero;
             }
-
-            facings[quad] = (facesOut ? facing : Vector3.Zero);
         }
 
         using var creased = OwnedBuffer<bool>.OfLength(allocator: allocator, clear: false, length: vertexCount, observer: workspace);
-
         var visits = 0;
-
-        for (var vertex = 0; (vertex < vertexCount); vertex++) {
-            if ((vertex & 255) == 0) { yield return false; }
-            // The incidence offsets are complete. Reuse their fill counts as the heads of per-vertex
-            // split chains. An identical ordered list of incident faces necessarily has the same first face.
+        var maySplit = false;
+        for (var vertex = 0; vertex < vertexCount; vertex++) {
+            if ((vertex & 63) == 0) { yield return false; }
+            // The incidence offsets are complete. Reuse their cursors as the heads of per-vertex split chains.
             filled[vertex] = -1;
-            creased[vertex] = false;
-            for (var first = starts[vertex]; ((first < starts[(vertex + 1)]) && !creased[vertex]); first++) {
-                if (!(facings[around[first]].LengthSquared() > 0f)) { continue; }
-                var one = Vector3.Normalize(value: facings[around[first]]);
+            var from = starts[vertex];
+            var to = starts[vertex + 1];
+            if (to - from <= LocalFan) {
+                creased[vertex] = CheckFan(around.AsSpan(from, to - from), facings.GetSpan(), normals.Span, Features.Span,
+                    vertex, cosine, ref maySplit);
+                continue;
+            }
 
-                for (var second = (first + 1); (second < starts[(vertex + 1)]); second++) {
+            // A merged vertex can have an arbitrarily large fan. Keep its pair walk resumable.
+            maySplit = true;
+            creased[vertex] = false;
+            for (var first = from; first < to && !creased[vertex]; first++) {
+                if (!(facings[around[first]].LengthSquared() > 0f)) { continue; }
+                var one = Vector3.Normalize(facings[around[first]]);
+                for (var second = first + 1; second < to; second++) {
                     if ((++visits & 255) == 0) { yield return false; }
-                    if ((facings[around[second]].LengthSquared() > 0f) && (Vector3.Dot(vector1: one, vector2: Vector3.Normalize(value: facings[around[second]])) < cosine)) {
+                    var two = facings[around[second]];
+                    if (two.LengthSquared() > 0f && Vector3.Dot(one, Vector3.Normalize(two)) < cosine) {
                         creased[vertex] = true;
                         break;
                     }
                 }
+            }
+        }
+        if (!folded) {
+            if (!maySplit) { output.Value = this; yield break; }
+            quads = Plane<int>(4 * quadCount);
+            for (var at = 0; at < quads.Length; at += 4096) {
+                Quads.Span.Slice(at, Math.Min(4096, quads.Length - at)).CopyTo(quads.Span[at..]);
+                yield return false;
             }
         }
 

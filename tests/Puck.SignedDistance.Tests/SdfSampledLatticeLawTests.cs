@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.SignedDistance.Baking;
 using Xunit;
 
@@ -368,6 +369,60 @@ public sealed class SdfSampledLatticeLawTests {
         var sphere = Bake(field: static point => (point.Length() - 0.15f), refine: false);
 
         Assert.Equal(expected: sphere.VertexCount, actual: sphere.SplitAtCreases().VertexCount);
+    }
+
+    // The two faces' average agrees with each side within 25 degrees. Only comparing the incident faces
+    // with one another finds this crease, whether the entire fan fits in local scratch or needs to resume.
+    [Theory]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(128)]
+    public void ACreaseNearTheEndOfAFanKeepsBothOfItsNormalsAcrossResumes(int faces) {
+        var count = 1 + 2 * faces;
+        var points = new float[3 * count];
+        var normals = new float[3 * count];
+        var quads = new int[4 * faces];
+        var plain = Vector3.UnitZ;
+        var tilted = new Vector3(0, 0.6f, 0.8f);
+        Vector3.Normalize(plain + tilted).CopyTo(normals, 0);
+        for (var index = 0; index < faces; index++) {
+            var b = 1 + 2 * index;
+            var normal = index == faces - 1 ? tilted : plain;
+            Vector3.UnitX.CopyTo(points, 3 * b);
+            Vector3.Cross(normal, Vector3.UnitX).CopyTo(points, 3 * (b + 1));
+            normal.CopyTo(normals, 3 * b);
+            normal.CopyTo(normals, 3 * (b + 1));
+            quads[4 * index + 1] = b;
+            quads[4 * index + 2] = quads[4 * index + 3] = b + 1;
+        }
+        var contour = new SdfContour(points, normals, quads, new int[faces]) { Features = new[] { true } };
+        using var pass = contour.BeginFinish(Vector3.One);
+        while (!pass.Advance(WorkBudget.Until(1))) { }
+        var split = pass.Take();
+        Assert.Equal(count + 2, split.VertexCount);
+        Assert.Equal(plain, split.NormalOf(count));
+        Assert.Equal(tilted, split.NormalOf(count + 1));
+        for (var i = 0; i < faces; i++) {
+            Assert.Equal(0, contour.Quads.Span[4 * i]);
+            Assert.Equal(i == faces - 1 ? count + 1 : count, split.Quads.Span[4 * i]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUncreasedFanStillSplitsWhereTheFieldRoundsOnlyItsCorner(bool feature) {
+        var contour = new SdfContour(
+            new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 },
+            new float[] { 0, 0.6f, 0.8f, 0, 0, 1, 0, 0, 1 },
+            new int[] { 0, 1, 2, 2 }, new int[] { 0 }) { Features = new[] { feature } };
+        var split = contour.SplitAtCreases();
+        if (feature) { Assert.Same(contour, split); }
+        else {
+            Assert.Equal(3, split.Quads.Span[0]);
+            Assert.Equal(Vector3.UnitZ, split.NormalOf(3));
+        }
+        Assert.Equal(0, contour.Quads.Span[0]);
     }
 
     // The area of the turned box's triangles, two cells or more from its corners, whose vertices' normals shade more than
