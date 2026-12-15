@@ -480,8 +480,8 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     // body is read (ReadPersisted's `stands`), and recorded as the facts the serve rests on (CompileInputs.Stand).
     private bool TryReadPersisted(string key, out WorldCompiledSource? compiled, bool forEdit = false) {
         WaitForWrites();
-        // An edit needs the previous output only when it indexed one or more directly authored
-        // values. The old entry must still pass the integrity check before any byte can be used.
+        // An edit can use an indexed declaration or a directly authored literal. The
+        // old entry must still pass the integrity check before any byte can be used.
         bool Eligible(BinaryReader reader) {
             var facts = ReadInputs(reader);
             return forEdit ? reader.ReadBoolean() || reader.ReadInt32() > 0 : CompileInputs.Stand(facts);
@@ -494,11 +494,15 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
                 var imports = reader.ReadBoolean();
                 var work = reader.ReadInt64();
                 var bindings = BinaryCacheEntry.ReadTexts(reader);
+                var sections = new WorldCompiledDeclarations.Section[BinaryCacheEntry.ReadCount(reader)];
+                for (var i = 0; i < sections.Length; i++) {
+                    sections[i] = new(reader.ReadString(), reader.ReadInt32(), reader.ReadInt32());
+                }
                 var sites = new WorldCompiledDeclarations.Site[BinaryCacheEntry.ReadCount(reader)];
                 for (var i = 0; i < sites.Length; i++) {
-                    sites[i] = new(reader.ReadInt32(), reader.ReadInt32(), reader.ReadString());
+                    sites[i] = new(reader.ReadString(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadString());
                 }
-                declarations = new(shape, imports, work, bindings, sites);
+                declarations = new(shape, imports, work, bindings, sections, sites);
             }
             var literals = new WorldCompiledLiteral[BinaryCacheEntry.ReadCount(reader)];
             for (var i = 0; i < literals.Length; i++) {
@@ -557,8 +561,15 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             writer.Write(declarations.Work);
             writer.Write(declarations.Bindings.Length);
             foreach (var binding in declarations.Bindings) { writer.Write(binding); }
+            writer.Write(declarations.Sections.Length);
+            foreach (var section in declarations.Sections) {
+                writer.Write(section.Name);
+                writer.Write(section.Output);
+                writer.Write(section.Length);
+            }
             writer.Write(declarations.Sites.Length);
             foreach (var site in declarations.Sites) {
+                writer.Write(site.Key);
                 writer.Write(site.Output);
                 writer.Write(site.Length);
                 writer.Write(site.Digest);
