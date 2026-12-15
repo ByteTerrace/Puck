@@ -139,6 +139,11 @@
           "null"
         ],
         "default": null
+      },
+      "guests": {
+        "description": "Additional seats a federated visitor may bring without independent identity proofs in one transfer. The authenticated visitor is the first seat. A supplied proof must always verify.",
+        "type": "integer",
+        "default": 0
       }
     },
     "required": [

@@ -2142,16 +2142,28 @@ matches that identity, including the key, rather than trying other proof modes
 with the same domain and subject. Peer events and checkpoints retain it.
 
 A federated or colocated transfer crosses the same door. `WorldTransferEscrow`
-runs `TryAdmitArrival` once at reserve against `request.SourceAuthority` (the
-namespace `Puck.Networking.IAuthenticator`'s signed-claim handshake derived from the
-verified proof—never a label the connection merely claimed—or the
-in-process host's own for a colocated authority), carries the verdict on
-the lease, and commits it through `WorldGrants.AdmitTransferredPeer`. Reserve
-and commit therefore cannot disagree: the reservation's per-slot authorization
-asks the verdict's templates whether they confer `Drive` over the body it is
-about to bind, which is the question the mint answers again. An arrival's
-identity columns name the authenticated authority, never the traveller's
-carried profile—`world.peers`'s `arrivals:` group echoes them.
+runs `TryAdmitArrival` at reserve against the authenticated source authority.
+Its verdict must grant `Drive` over each human body being reserved. The
+destination remembers that verdict and the source's lease until commit.
+
+For a network transfer each leased human also receives an individual
+`WorldTransferMemberChallenge`. A reservation retry returns the same random
+nonce for the same member, including after a checkpoint restore. The host can
+supply `WorldRemoteAuthority.SeatCredentials` to sign the challenge for a
+seat. The payload binds the nonce, source, transfer id and stable member id
+to both authenticated transport fingerprints. At commit the destination
+verifies each offered attestation through `WorldAdmissionDoor.TryAdmit` and
+requires `Drive` over the reserved body. A failed proof refuses the commit.
+The source's admission covers the first traveller without a personal proof.
+Additional unproved travellers require guest places on the federated visitor
+row. Its `guests` count defaults to zero and can be at most three.
+
+`WorldGrants.AdmitTransferredPeer` installs the selected verdict for each
+traveller. The identity columns record the verified personal identity or the
+authenticated authority, independently of the profile the traveller carries.
+A destination's replay and crossing log keep the personal verdicts by member
+id. Replaying the arrival uses these decisions without a credential or a
+wall clock.
 
 An `admission` row in `federatedAuthority` mode carries no key: its `domain` is
 the authenticated authority namespace, or `*` for any authority that completes
@@ -2349,20 +2361,28 @@ the local client and authority simulation remain full-rate. For large remote
 crowds, combine cadence with `radius` or `selfOnly` disclosure rather than
 shipping every visible body unnecessarily.
 
-The server queries the tick's spatial index when a sample is due. A receiver
-acknowledges the stream stamp after applying the body image. Later frames
-name a retained baseline and carry the slots that left the view and the
-entries that changed. A missing baseline starts a full image. The body bytes
-are shared among peers with the same projected entries and baseline. Each
-peer's input, cues, cell writes and stamp travel separately from those bytes.
+The server queries the tick's spatial index when a sample is due. Each
+reliable stream holds the body table in its last queued sample. The first
+sample supplies a full table. Later samples name changed slots by ascending
+gaps, marking departures separately. Generated field masks preserve the
+exact words of the published pose and registers. Placement names are numbered
+in visible slot order. One-shot continuity events travel separately and never
+become a baseline. The reader checks a digest of the complete reconstructed
+table and its events before delivery. A missed write forces a new generation
+and primer before more changes can flow. Peers with the same projected entries
+and baseline share body bytes. Inputs, cues, cell writes and stamps remain
+specific to the recipient.
+
 A creation or shade edit reaches a primed replica stream as a
-`PresentationRows` record of the changed rows. It takes a stamp but retains no
-body image, so the next delta still names the snapshot the peer acknowledged.
+`PresentationRows` record of the changed rows. Its stamp advances the stream
+without replacing the held body table.
 A body policy that moves with the edit owes a cut, and the stream primes
 through its definition instead.
 The `world.tick.interest-bodies`, `world.tick.interest-bytes` and
 `world.tick.interest-candidates` counters measure body encoding and spatial
-queries. Body interest and acknowledgements.
+queries. `world.projection.samples-sent` counts completed sample writes.
+`world.projection.stalled-samples` counts writes overtaken by later ticks,
+and `world.projection.sample-age-ticks` sums how far they fell behind.
 
 A transferred seat instead opens `ObserveTraveler` with its source-scoped mobility
 credential. Its authenticated entry authority relays the current owner's

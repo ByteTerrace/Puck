@@ -6,6 +6,16 @@ using Puck.World.Transpiler;
 namespace Puck.World.Testing;
 
 internal static partial class CompiledWorldFixtures {
+    internal static WorldFixture BootAuthored(string relative) {
+        var path = RepositoryPaths.Resolve(relative);
+        var catalog = TestMachines.Catalog();
+        Assert.True(WorldDefinitionLoader.TryLoadFileForAdmission(path, out var admission, out _, out var reason,
+            catalog: catalog, catalogFingerprint: catalog.CompositionFingerprint,
+            neighbours: new WorldFileNeighbourResolver(() => Path.GetDirectoryName(path)!, catalog: catalog,
+                catalogFingerprint: catalog.CompositionFingerprint)), reason);
+        return Fixtures.FreshServer(admission!.Definition, machineCatalog: catalog, documentPath: path);
+    }
+
     internal static (WorldDefinitionAdmission Admission, CompiledWorldResolution Resolution, long Hits, long Derivations, WorldBootWork Work) Boot(string path, CompiledWorldCache cache) {
         var work = new WorldBootWork();
         var request = cache.For(

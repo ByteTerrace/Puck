@@ -253,6 +253,38 @@ public sealed class WorldTextAuthoringLawTests {
     );
 
     [Fact]
+    public void DeliveredTextUsesTheIndexedPackageWithoutAPathOrFetch() {
+        var directory = RepositoryPaths.Resolve("worlds/standard");
+        const string FontFile = "fonts/inter-regular.ttf";
+        var pin = Puck.Assets.ContentPin.OfFile(Path.Combine(directory, FontFile));
+        var font = new TextFontDefinition("body", FontFile, pin.ToString(), ["U+0020-U+007E"]);
+        var local = Fixtures.BuildDocument() with {
+            DocumentDirectory = directory,
+            Text = new TextFontCatalogDefinition("body", [font]),
+            ScreensRaw = [TextScreen(new WorldScreenSource.Text(Lines: ["NORTH HALL"], Columns: 10, Rows: 1))],
+        };
+        var catalog = new WorldTextCatalog();
+        Assert.Null(WorldTextCatalog.Unheld(local));
+        Assert.NotNull(WorldTextCatalog.Unheld(local with {
+            Text = new TextFontCatalogDefinition("body", [font with { Hash = new string('0', 64) }]),
+        }));
+        catalog.Reconcile(local);
+        Assert.NotNull(catalog.GlyphAtlas);
+        var source = catalog.GlyphAtlas;
+        var delivered = local with {
+            DocumentDirectory = null,
+            Text = new TextFontCatalogDefinition("body", [font with { Source = "absent.ttf" }]),
+        };
+        var fetched = 0;
+        WorldContentIndex.Fetch(delivered, null, _ => { fetched++; return null; });
+        Assert.Equal(0, fetched);
+        Assert.Null(WorldTextCatalog.Unheld(delivered));
+        catalog.Reconcile(delivered);
+        Assert.NotNull(catalog.GlyphAtlas);
+        Assert.Equal(source.Content, catalog.GlyphAtlas.Content);
+    }
+
+    [Fact]
     public void RoutedTextFollowsSparseScreensDeliveredAfterTheSceneWasAttached() {
         var mirror = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed);
         using var scene = new WorldRoutedScene(mirror, "hall", "window", static () => null, new WorldValueDomainGuard());

@@ -267,6 +267,13 @@ public readonly partial record struct WorldContinuumTrajectory(
 /// arrival maps the travellers onto; <see langword="null"/> for a request that names none. A source needs no copy of the
 /// destination's document to set a traveller down out of one of its doors.</param>
 public sealed record WorldTransferReservationReply(bool Accepted, string Reason, ulong DeadlineDestinationTick, IReadOnlyList<int> BodyIndices, WorldDefinition? DestinationDefinition, IReadOnlyList<int>? AcceptedMembers = null, IReadOnlyList<WorldMemberRefusal>? Refusals = null, WorldFaceFrame? CounterpartFrame = null) {
+    /// <summary>Gets the challenges issued by the destination for leased remote human members.</summary>
+    public IReadOnlyList<WorldTransferMemberChallenge> Challenges { get; init; } = [];
+    internal IReadOnlyDictionary<int, WorldTransferMemberProof>? Proofs { get; init; }
+    /// <summary>Returns the personal attestation prepared by the source for one leased member, if any.</summary>
+    /// <param name="memberId">The request-local id of the traveller.</param>
+    public WorldTransferMemberProof? ProofFor(int memberId) => Proofs?.GetValueOrDefault(memberId);
+
     /// <summary>Gets each companion the destination refused while it leased the rest.</summary>
     public IReadOnlyList<WorldMemberRefusal> Refusals { get; init; } = (Refusals ?? []);
     /// <summary>Gets a value indicating whether the refusal decided nothing: the request or its answer was lost on the
@@ -325,7 +332,8 @@ public sealed partial record WorldTransferCommitMember(
     [WireSent, WireCheck(typeof(WorldTransferReservationMember), nameof(WorldTransferReservationMember.IsMemberId))] int MemberId = -1,
     [WireSent] WorldTransferCompanion? Companion = null,
     [WireSent] WorldEntityAddress? Drives = null,
-    [WireSent] bool CrossedDoor = false
+    [WireSent] bool CrossedDoor = false,
+    [WireSent] WorldTransferMemberProof? Proof = null
 ) {
     /// <summary>Gets the action registers the traveller carries. Carrying none is the empty continuity: an
     /// absent one reads as <see cref="WorldTransferActionContinuity.Empty"/>, so a commit means the same whichever
@@ -335,7 +343,10 @@ public sealed partial record WorldTransferCommitMember(
 /// <summary>The transfer escrow table shared by colocated and QUIC authority transports. It owns destination capacity
 /// from reserve until commit, explicit abort, or deterministic deadline expiry; it never queues a full request.</summary>
 public sealed partial class WorldTransferEscrow {
-    private sealed record Lease(WorldTransferReservationRequest Request, ulong DeadlineTick, int[] Slots, WorldDefinition DestinationDefinition, WorldAdmissionVerdict? Arrival);
+    internal WorldTransferMemberChallenge[] MemberChallenges(WorldTransferKey key) =>
+        m_leases.TryGetValue(key, out var lease) ? lease.Challenges : [];
+
+    private sealed record Lease(WorldTransferReservationRequest Request, ulong DeadlineTick, int[] Slots, WorldDefinition DestinationDefinition, WorldAdmissionVerdict? Arrival, WorldTransferMemberChallenge[] Challenges);
 
     // A general-purpose deep copy of the reservation's traveler list — no per-member content beyond an ordinary
     // value-type array needs cloning, so this is a straight array copy rather than a per-field walk.
@@ -468,7 +479,8 @@ public sealed partial class WorldTransferEscrow {
                 DeadlineTick: lease.DeadlineTick,
                 Slots: [.. lease.Slots],
                 DestinationDefinitionJson: WorldDefinitionSerialization.SerializeCompact(definition: lease.DestinationDefinition),
-                Arrival: lease.Arrival
+                Arrival: lease.Arrival,
+                Challenges: WorldTransferMemberChallenge.Copy(lease.Challenges)
             ));
         }
 
@@ -590,7 +602,8 @@ public sealed partial class WorldTransferEscrow {
                 DeadlineTick: lease.DeadlineTick,
                 Slots: [.. lease.Slots],
                 DestinationDefinition: destinationDefinition,
-                Arrival: lease.Arrival
+                Arrival: lease.Arrival,
+                Challenges: WorldTransferMemberChallenge.Copy(lease.Challenges)
             );
             m_deadlines.Add(
                 dueTick: unchecked((long)lease.DeadlineTick),
@@ -702,6 +715,7 @@ public sealed partial class WorldTransferEscrow {
     // IReadOnlyList does not imply immutable storage. Retain a value image of continuity, including at checkpoint
     // capture/restore, so caller edits cannot rewrite which commit this idempotency receipt accepted.
     private static WorldTransferCommitMember CopyCommitMember(WorldTransferCommitMember member) => member with {
+        Proof = null,
         ActionContinuity = new WorldTransferActionContinuity(
             Registers: [.. member.ActionContinuity.Registers], LocalTimeFraction: member.ActionContinuity.LocalTimeFraction
         ),
@@ -1028,6 +1042,7 @@ public sealed partial class WorldTransferEscrow {
             return CommitAdmitted(
                 confirmed: confirmed,
                 guestRefusal: guestRefusal,
+                verified: caller?.Verified,
                 members: members,
                 reason: out reason,
                 sourceAuthority: sourceAuthority,
@@ -1039,7 +1054,8 @@ public sealed partial class WorldTransferEscrow {
     }
     // The commit behind the door: a live one decided by Admit, or a recorded one redone as it was admitted.
     // `guestRefusal` is why a live guest's commit has no shape the group lands, or null.
-    private WorldTransferStatus CommitAdmitted(string sourceAuthority, ulong transferId, IReadOnlyList<WorldTransferCommitMember> members, out string reason, IReadOnlyDictionary<(WorldTransferKey Key, WorldEntityAddress Incarnation), ulong>? confirmed = null, string? guestRefusal = null) {
+    private WorldTransferStatus CommitAdmitted(string sourceAuthority, ulong transferId, IReadOnlyList<WorldTransferCommitMember> members, out string reason, IReadOnlyDictionary<(WorldTransferKey Key, WorldEntityAddress Incarnation), ulong>? confirmed = null, string? guestRefusal = null,
+        WorldTransferCaller.MemberDecisions? verified = null, IReadOnlyList<WorldTransferMemberAdmission>? recordedIdentities = null) {
         var key = new WorldTransferKey(
             SourceAuthority: sourceAuthority,
             TransferId: transferId
@@ -1053,6 +1069,8 @@ public sealed partial class WorldTransferEscrow {
         try {
             status = CommitUnder(
                 guestRefusal: guestRefusal,
+                verified: verified,
+                recordedIdentities: recordedIdentities,
                 key: key,
                 members: members,
                 reason: out reason
@@ -1090,7 +1108,8 @@ public sealed partial class WorldTransferEscrow {
             reason: ref reason
         );
     }
-    private WorldTransferStatus CommitUnder(WorldTransferKey key, IReadOnlyList<WorldTransferCommitMember> members, string? guestRefusal, out string reason) {
+    private WorldTransferStatus CommitUnder(WorldTransferKey key, IReadOnlyList<WorldTransferCommitMember> members, string? guestRefusal,
+        WorldTransferCaller.MemberDecisions? verified, IReadOnlyList<WorldTransferMemberAdmission>? recordedIdentities, out string reason) {
         var transferId = key.TransferId;
 
         if (IsUncertain(
@@ -1161,12 +1180,8 @@ public sealed partial class WorldTransferEscrow {
         }
 
         try {
-            return CommitLease(
-            key: key,
-            lease: lease,
-            members: members,
-            reason: out reason
-        );
+            return CommitLease(key: key, lease: lease, members: members, verified: verified,
+                recordedIdentities: recordedIdentities, reason: out reason);
         } finally {
             if (m_keepLease) {
                 m_keepLease = false;
@@ -1176,7 +1191,47 @@ public sealed partial class WorldTransferEscrow {
         }
     }
 
-    private WorldTransferStatus CommitLease(WorldTransferKey key, Lease lease, IReadOnlyList<WorldTransferCommitMember> members, out string reason) {
+    // A travelling party has one authenticated source. Its first human may use that admission. Each additional
+    // human either proves an identity or consumes one authored guest place. An offered proof must stand on its
+    // own, including its grants, even when the source has guest places left.
+    private static string? MemberRefusal(Lease lease, IReadOnlyList<WorldTransferCommitMember> members,
+        WorldTransferCaller.MemberDecisions? verified) {
+        if (verified?.Refusal is { } refusal) { return refusal; }
+        if (verified is not null && (!ReferenceEquals(verified.Challenges, lease.Challenges) ||
+                !ReferenceEquals(verified.Policy, lease.DestinationDefinition.Admission))) {
+            return "member proof was verified against a different lease or admission policy";
+        }
+        var humans = 0;
+        var guests = 0;
+        var personal = 0;
+        for (var index = 0; index < members.Count; index++) {
+            var member = lease.Request.Members[index];
+            if (members[index].Proof is not null) {
+                var id = member.IdAt(index);
+                if (!member.LandsHuman || verified is null || personal >= verified.Admissions.Length ||
+                    verified.Admissions[personal].MemberId != id) {
+                    return $"member {id} has no verified admission for this challenge";
+                }
+                if (!ArrivalDrives(verified.Admissions[personal++].Verdict, lease.Slots[index])) {
+                    return $"member {id} has no Drive grant over its leased body";
+                }
+            } else if (member.LandsHuman && humans > 0) {
+                guests++;
+            }
+            if (member.LandsHuman) { humans++; }
+        }
+        if (personal != (verified?.Admissions.Length ?? 0)) { return "verified member missing at commit"; }
+        if (guests > 0 && lease.Challenges.Length > 0) {
+            var limit = lease.Arrival?.TrustIdentity is { } trust
+                ? WorldAdmissionDoor.AdmittingArrivalRow(lease.DestinationDefinition.Admission, trust, WorldAdmissionArrival.Visitor)?.Guests ?? 0
+                : 0;
+            if (guests > limit) { return $"this arrival requests {guests} guest seat(s), admission allows {limit}"; }
+        }
+        return null;
+    }
+
+    private WorldTransferStatus CommitLease(WorldTransferKey key, Lease lease, IReadOnlyList<WorldTransferCommitMember> members,
+        WorldTransferCaller.MemberDecisions? verified, IReadOnlyList<WorldTransferMemberAdmission>? recordedIdentities, out string reason) {
         var transferId = key.TransferId;
 
         // A durable arrival lands whatever its lease's deadline: the record already decided the key.
@@ -1229,6 +1284,10 @@ public sealed partial class WorldTransferEscrow {
             reason = $"transfer {transferId} carries invalid action continuity collections";
             return WorldTransferStatus.Missing;
         }
+        if (!m_relanding && MemberRefusal(lease, members, verified) is { } refusal) {
+            reason = $"transfer {transferId} {refusal}";
+            return WorldTransferStatus.Missing;
+        }
         members = members.Select(selector: CopyCommitMember).ToArray();
 
         for (var index = 0; (index < members.Count); index++) {
@@ -1259,7 +1318,10 @@ public sealed partial class WorldTransferEscrow {
             return WorldTransferStatus.Uncertain;
         }
 
+        var identities = m_relanding ? recordedIdentities : verified?.Admissions;
+        var personal = identities?.ToDictionary(static item => item.MemberId, static item => item.Verdict);
         var offered = new WorldCrossingArrival(
+            Identities: identities,
             Members: [.. members],
             Request: lease.Request,
             Slots: [.. lease.Slots]
@@ -1321,7 +1383,7 @@ public sealed partial class WorldTransferEscrow {
             var reply = LandMember(
                 arrival: offered,
                 index: index,
-                verdict: lease.Arrival
+                verdict: personal?.GetValueOrDefault(lease.Request.Members[index].IdAt(index)) ?? lease.Arrival
             );
 
             if (!reply.Accepted) {
@@ -1954,6 +2016,7 @@ public sealed partial class WorldTransferEscrow {
         try {
             return ReserveAdmitted(
                 admission: in admission,
+                issued: caller?.Issued,
                 confirmed: confirmed,
                 request: request
             );
@@ -1963,7 +2026,7 @@ public sealed partial class WorldTransferEscrow {
         }
     }
     // The reservation behind the door: a live one decided by Admit, or a recorded one redone as it was admitted.
-    private WorldTransferReservationReply ReserveAdmitted(in WorldTransferAdmission admission, WorldTransferReservationRequest request, IReadOnlyDictionary<(WorldTransferKey Key, WorldEntityAddress Incarnation), ulong>? confirmed = null) {
+    private WorldTransferReservationReply ReserveAdmitted(in WorldTransferAdmission admission, WorldTransferReservationRequest request, IReadOnlyDictionary<(WorldTransferKey Key, WorldEntityAddress Incarnation), ulong>? confirmed = null, WorldTransferMemberChallenge[]? issued = null) {
         if (admission.Refused) {
             return WorldTransferReservationReply.Refused(reason: WorldTransferBoundary.Refusal);
         }
@@ -2044,7 +2107,7 @@ public sealed partial class WorldTransferEscrow {
                     Reason: WorldCompanionRefusal.Unverified
                 ))],
                 CounterpartFrame: AnsweredFrame(definition: existing.DestinationDefinition, request: existing.Request)
-            );
+            ) { Challenges = WorldTransferMemberChallenge.Copy(existing.Challenges) };
         }
 
         if (IsBelowFloor(key: key)) {
@@ -2274,6 +2337,7 @@ public sealed partial class WorldTransferEscrow {
         if (opened is not null) {
             OpenLease(key: key);
             _ = InstallLease(
+                issued: issued,
                 arrival: arrival,
                 deadline: deadline,
                 key: key,
@@ -2290,6 +2354,7 @@ public sealed partial class WorldTransferEscrow {
             sourceAuthority: request.SourceAuthority
         );
         return InstallLease(
+            issued: issued,
             arrival: arrival,
             deadline: deadline,
             key: key,
@@ -2458,6 +2523,8 @@ public sealed partial class WorldTransferEscrow {
     );
     // The arrival narrowed to the members at `ordinals`, in order, each carrying its id explicitly.
     private static WorldCrossingArrival Narrowed(WorldCrossingArrival arrival, IReadOnlyList<int> ordinals) => new(
+        Identities: arrival.Identities?.Where(identity =>
+            ordinals.Any(ordinal => arrival.Request.Members[ordinal].IdAt(ordinal) == identity.MemberId)).ToArray(),
         Members: [.. ordinals.Select(selector: ordinal => arrival.Members[ordinal] with { MemberId = arrival.Request.Members[ordinal].IdAt(ordinal: ordinal) })],
         Request: arrival.Request with {
             Members = [.. ordinals.Select(selector: ordinal => arrival.Request.Members[ordinal] with { MemberId = arrival.Request.Members[ordinal].IdAt(ordinal: ordinal) })],
@@ -2730,13 +2797,15 @@ public sealed partial class WorldTransferEscrow {
     // deadline. A reservation installs it once its decision admits the cohort; a reland installs the one the recorded
     // arrival bound. The key takes its row here: a reservation admitted it before writing its lease, and a reland
     // reproduces a lease that was admitted when it was made.
-    private WorldTransferReservationReply InstallLease(WorldTransferKey key, WorldTransferReservationRequest request, int[] slots, ulong deadline, WorldAdmissionVerdict? arrival) {
+    private WorldTransferReservationReply InstallLease(WorldTransferKey key, WorldTransferReservationRequest request, int[] slots, ulong deadline, WorldAdmissionVerdict? arrival, WorldTransferMemberChallenge[]? issued = null) {
+        var challenges = issued ?? [];
         var destinationDefinition = m_server.Definition;
 
         EnterRow(key: key);
         m_leases.Add(
             key: key,
             value: new Lease(
+                Challenges: challenges,
                 Arrival: arrival,
                 DeadlineTick: deadline,
                 DestinationDefinition: destinationDefinition,
@@ -2768,7 +2837,7 @@ public sealed partial class WorldTransferEscrow {
             DeadlineDestinationTick: deadline,
             DestinationDefinition: destinationDefinition,
             Reason: string.Empty
-        );
+        ) { Challenges = WorldTransferMemberChallenge.Copy(challenges) };
     }
     // The frame of the face a reservation's counterpart names in the document its lease is bound to, which the reply
     // answers so the source maps its travellers onto this world's own door.
@@ -2867,6 +2936,7 @@ public sealed partial class WorldTransferEscrow {
 
         try {
             var status = CommitAdmitted(
+                recordedIdentities: arrival.Identities,
                 members: arrival.Members,
                 reason: out reason,
                 sourceAuthority: request.SourceAuthority,

@@ -242,7 +242,7 @@ public sealed partial class WorldScreenBinder {
     /// <c>none</c>; then <c>text-fault</c> and why, when the world's font catalog does not resolve. A host that draws
     /// nothing builds no scene for a world a seat is routed to on another authority, and lists it as
     /// <c>routed$&lt;digest&gt; depth 0 world &lt;authority&gt; unread fonts &lt;n&gt; machines &lt;n&gt;</c>, the fonts and
-    /// machines its delivered document carries, with <c>text-fault</c> when it does not hold one of those fonts.</summary>
+    /// machines its delivered document carries, with <c>text-resolved</c> when every font pin is held or <c>text-fault</c> and the reason.</summary>
     /// <returns>The description.</returns>
     public string DescribeNesting() {
         EnsureFeeds();
@@ -306,6 +306,8 @@ public sealed partial class WorldScreenBinder {
             );
             if (WorldTextCatalog.Unheld(definition: definition) is { } fault) {
                 _ = builder.Append(value: $" text-fault {fault}");
+            } else if (definition.Text?.Fonts is { Count: > 0 }) {
+                _ = builder.Append(value: " text-resolved");
             }
             // The world a routed scene of this endpoint resolves its machines in (WorldRoutedScene.Authority, the
             // endpoint's identity), so this listing reads what a windowed host's screens would sample.

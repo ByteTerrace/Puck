@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Maths;
+using Puck.Networking;
 using Puck.Physics;
 using Puck.World.Protocol;
 
@@ -20,8 +21,8 @@ internal sealed class WorldInterestFrame {
     private readonly Dictionary<int, int> m_ordinals = [];
     private readonly List<EntitySnapshot> m_events = [];
     private readonly Dictionary<(Vector3 Origin, float Radius), EntitySnapshot[]> m_spheres = [];
-    private readonly Dictionary<ReadOnlyMemory<EntitySnapshot>, WorldBodyImage> m_images = [];
-    private readonly Dictionary<(WorldBodyImage Current, WorldBodyImage? Baseline), WorldBodyChanges> m_changes = [];
+    private readonly Dictionary<ReadOnlyMemory<EntitySnapshot>, (WorldBodySamples State, WorldBodyEvents Events)> m_images = [];
+    private readonly Dictionary<(WorldBodySamples Current, WorldBodySamples? Baseline), ReadOnlyMemory<byte>> m_changes = [];
     private Dictionary<WorldSinkDisclosure, WorldDeclaredRoster.Declared[]> m_rosters = [];
     private Dictionary<WorldSinkDisclosure, WorldDeclaredRoster.Declared[]> m_priorRosters = [];
     private sealed record ContinuityImage(Dictionary<int, (int Generation, EntityContinuity Hint)> Events, ReadOnlyMemory<EntitySnapshot> Result);
@@ -144,21 +145,23 @@ internal sealed class WorldInterestFrame {
         return result;
     }
 
-    public WorldBodyChanges Changes(WorldBodyImage image, WorldBodyImage? baseline) {
-        var key = (image, baseline);
+    public ReadOnlyMemory<byte> Changes(ReadOnlyMemory<EntitySnapshot> entries, WorldBodySamples? baseline, out WorldBodySamples next) {
+        if (!m_images.TryGetValue(entries, out var captured)) {
+            next = WorldBodySamples.Capture(entries.Span, out var events, retain: true);
+            captured = (next, events);
+            m_images.Add(entries, captured);
+        }
+        next = captured.State;
+        var key = (next, baseline);
         if (!m_changes.TryGetValue(key, out var changes)) {
-            changes = image.Encode(baseline);
-            Encoded = (Encoded.Bodies + changes.Count, Encoded.Bytes + changes.Bytes.Length);
+            var writer = new WireWriter();
+            var count = next.Write(writer, baseline, captured.Events);
+            changes = writer.WrittenMemory;
+            WorldTickWork.Process.Add(WorldTickWork.InterestBodies, count);
+            WorldTickWork.Process.Add(WorldTickWork.InterestBytes, changes.Length);
+            Encoded = (Encoded.Bodies + count, Encoded.Bytes + changes.Length);
             m_changes.Add(key, changes);
         }
         return changes;
-    }
-
-    public WorldBodyImage Capture(ReadOnlyMemory<EntitySnapshot> entries) {
-        if (!m_images.TryGetValue(entries, out var image)) {
-            image = WorldBodyImage.Capture(entries);
-            m_images.Add(entries, image);
-        }
-        return image;
     }
 }

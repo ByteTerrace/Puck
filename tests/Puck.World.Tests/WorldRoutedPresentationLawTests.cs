@@ -249,7 +249,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
             animator: new WorldCreationInstances(),
             client: client,
             continuum: new WorldContinuum(adjacencies: new NoNeighbours(), client: client, routes: routes),
-            text: new WorldTextCatalog(source: new(Definition: home, SourcePath: "unused.world.json"))
+            text: new WorldTextCatalog()
         );
         var dresser = new WorldSessionSceneEmitter(domains: new WorldValueDomainGuard(), effectiveCameraName: null, mirror: new WorldSessionMirror(placeholder: home));
         var source = new SdfCompositionFrameSource(dresser: dresser, emitters: [emitter]);

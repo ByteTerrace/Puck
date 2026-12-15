@@ -37,8 +37,13 @@ public sealed class WorldSeatPredictionSpanLawTests {
             payload: WorldLocalForwardedAuthority.StampPrincipal(payload: payload, principal: traveller),
             principal: traveller
         );
-        public void SubmitIntent(in IntentSubmission submission) =>
+        public int Published { get; private set; }
+        public IntentSubmission Last { get; private set; }
+        public void SubmitIntent(in IntentSubmission submission) {
+            Published++;
+            Last = submission;
             server.PublishFederatedIntent(leaseId: Lease, submission: (submission with { EntityIndex = traveller.Index, Principal = traveller }));
+        }
         public void SubmitSession(SessionRequest request, Action<SessionReply> completion) => m_inner.SubmitSession(completion: completion, request: request);
     }
 
@@ -54,6 +59,7 @@ public sealed class WorldSeatPredictionSpanLawTests {
             m_fixture = fixture;
             m_bindings = new WorldSeatBindings(definition: definition);
             m_step = (1f / definition.SimulationRateHz);
+            Link = new TravellerLink(server: fixture.Server, traveller: traveller);
             Endpoint = new WorldAuthorityEndpoint(
                 adjacencies: static () => null,
                 clockOwnedHere: false,
@@ -61,7 +67,7 @@ public sealed class WorldSeatPredictionSpanLawTests {
                 identity: "north",
                 nextInputTick: () => fixture.Server.NextInputTick,
                 observe: fixture.Server.AttachSink,
-                submissions: new TravellerLink(server: fixture.Server, traveller: traveller)
+                submissions: Link
             );
             Client = new WorldClient(
                 composition: new WorldCompositionState(),
@@ -74,6 +80,7 @@ public sealed class WorldSeatPredictionSpanLawTests {
             Prediction = new WorldSeatPrediction(client: Client, packageDocument: static _ => null);
         }
 
+        public TravellerLink Link { get; }
         public WorldAuthorityEndpoint Endpoint { get; }
         public WorldClient Client { get; }
         public WorldSeatPrediction Prediction { get; }
@@ -84,9 +91,7 @@ public sealed class WorldSeatPredictionSpanLawTests {
         // One host step: the seat follows its route and walks, its clock advances, it sends to its authority, the
         // authority steps and delivers, and the seat predicts. The stick turns on and off, so the seat's input carries
         // events the authority answers.
-        public void Step() {
-            var walking = (((m_ticks++ / 6) % 2) == 0);
-
+        public void Observe(bool walking) {
             m_bindings.SyncRoute(client: Client, routes: m_routes, slot: Slot);
             var move = new FixedVector2(X: FixedQ4816.Zero, Y: (walking ? FixedQ4816.One : FixedQ4816.Zero));
 
@@ -94,8 +99,13 @@ public sealed class WorldSeatPredictionSpanLawTests {
             // it for the authority.
             Client.Roster.RouteMove(actingPrincipal: Principal.Seat(slot: Slot), behavior: SeatMoveBehavior.LiveCamera, slot: Slot, value: move);
             Client.Roster.Seat(slot: Slot)?.Input?.ObserveMove(context: default, tick: Endpoint.NextInputTick, value: move);
+        }
+        public void Send() => Client.SubmitAuthorityIntents(endpoint: Endpoint, tick: Endpoint.NextInputTick);
+
+        public void Step() {
+            Observe(walking: ((m_ticks++ / 6) % 2) == 0);
             Client.AdvanceSeatViews(carried: static _ => false, deltaSeconds: m_step);
-            Client.SubmitAuthorityIntents(endpoint: Endpoint, tick: Endpoint.NextInputTick);
+            Send();
             m_fixture.Step();
             Predicted = Prediction.TryPredict(body: out Last, slot: Slot);
         }
@@ -114,10 +124,7 @@ public sealed class WorldSeatPredictionSpanLawTests {
         }
     }
 
-    [Fact]
-    public void ARestoreThatReplacesTheSpanUnderAPredictingSeatResetsItsPredictionAtBind() {
-        var definition = Fixtures.PeerPopulationDocument(networkPlayers: 1);
-        using var fixture = Fixtures.FreshServer(definition: definition);
+    private static RemoteSeat Admit(WorldFixture fixture) {
 
         fixture.Server.Population.ApplyPeerAdmitted(grantTemplates: [], peer: new WorldPeerEventEntry(
             Admission: (WorldAdmissionFacts.Empty with { Generation = 1, IdentityDomain = "test", IdentitySubject = "traveller", RemoteHuman = true }),
@@ -128,7 +135,58 @@ public sealed class WorldSeatPredictionSpanLawTests {
 
         fixture.Server.Grant(actor: Principal.Console, grant: new WorldGrant(traveller, WorldCapability.Drive, GrantSubject.Body(index: Body), false, Budget: 64));
         fixture.Step();
-        using var seat = new RemoteSeat(definition: definition, fixture: fixture, traveller: traveller);
+        return new RemoteSeat(definition: fixture.Server.Definition, fixture: fixture, traveller: traveller);
+    }
+
+    [Fact]
+    public void HeldStickDoesNotQueueOnAPausedAuthorityAndChangesAreSentImmediately() {
+        using var fixture = Fixtures.FreshServer(Fixtures.PeerPopulationDocument(networkPlayers: 1));
+        using var seat = Admit(fixture);
+        for (var i = 0; i < 8 && !seat.Client.IsSeatInputAdmitted(Slot); i++) {
+            seat.Observe(walking: false);
+            seat.Send();
+            fixture.Step();
+        }
+        Assert.True(seat.Client.IsSeatInputAdmitted(Slot));
+        seat.Observe(walking: false);
+        seat.Send();
+        var neutral = seat.Link.Published;
+        var tick = fixture.Server.NextInputTick;
+        seat.Observe(walking: true);
+        seat.Send();
+        Assert.Equal(neutral + 1, seat.Link.Published);
+        Assert.Equal(tick, seat.Link.Last.Tick);
+        Assert.False(seat.Link.Last.Input.Events.IsEmpty);
+        fixture.Step();
+        Assert.True(seat.Client.IsSeatMoveAnswered(Slot, tick));
+        Assert.Equal(1UL, seat.Client.SeatMoveLagTicks(Slot, tick));
+
+        // Stop the authority clock while the remote seat keeps sampling its device.
+        seat.Observe(walking: true);
+        seat.Send();
+        var held = seat.Link.Published;
+        for (var i = 0; i < 240; i++) {
+            seat.Observe(walking: true);
+            seat.Send();
+        }
+        Assert.Equal(held, seat.Link.Published);
+        Assert.Equal(tick, fixture.Server.CompletedTick);
+        // A release and re-press leave the motion request identical. Only the unpublished events force a send.
+        seat.Observe(walking: false);
+        seat.Observe(walking: true);
+        seat.Send();
+        Assert.Equal(held + 1, seat.Link.Published);
+        Assert.True(seat.Link.Last.Input.Events.Length >= 2);
+        seat.Send();
+        Assert.Equal(held + 1, seat.Link.Published);
+        fixture.Step();
+        Assert.True(seat.Client.IsSeatMoveAnswered(Slot, tick + 1));
+    }
+
+    [Fact]
+    public void ARestoreThatReplacesTheSpanUnderAPredictingSeatResetsItsPredictionAtBind() {
+        using var fixture = Fixtures.FreshServer(Fixtures.PeerPopulationDocument(networkPlayers: 1));
+        using var seat = Admit(fixture);
 
         seat.StepUntilPredicted(ticks: 600);
         // The checkpoint the authority restores keeps the traveller's body; the seat predicts on past it, so the trail

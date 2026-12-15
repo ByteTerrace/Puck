@@ -117,7 +117,7 @@ internal static class WorldBenchmarks {
         MeasureCellBurst(rows: rows, server: server, stepTicks: stepTicks);
         MeasureShadingEdit(rows: rows, server: server, stepTicks: stepTicks);
         MeasureResponseChange(rows: rows, server: server, stepTicks: stepTicks);
-        MeasureSceneEmission(path: path, rows: rows, server: server, stepTicks: stepTicks);
+        MeasureSceneEmission(rows: rows, server: server, stepTicks: stepTicks);
         MeasureMachines(
             bench: bench,
             definition: definition,
@@ -300,7 +300,7 @@ internal static class WorldBenchmarks {
     // The program a client composes on the frame thread (WorldSceneEmitter.Emit, the work SdfCompositionFrameSource
     // hands its background build): composed again with nothing changed, and after each hall light change delivers the
     // rows holding their new masks.
-    private static void MeasureSceneEmission(string path, Puck.World.Server.WorldServer server, ulong stepTicks, BenchRows rows) {
+    private static void MeasureSceneEmission(Puck.World.Server.WorldServer server, ulong stepTicks, BenchRows rows) {
         if (WorldDefinitionRows.FindStateRow(server.Definition.State, "hallLights") is not { Cells: { Count: > 0 } cells }) {
             rows.Add(item: ("world: scene emission", "no hallLights row"));
 
@@ -319,7 +319,7 @@ internal static class WorldBenchmarks {
             animator: new Puck.World.Client.WorldCreationInstances(),
             client: client,
             continuum: new Puck.World.Client.WorldContinuum(adjacencies: inert, client: client, routes: routes),
-            text: new Puck.World.Client.WorldTextCatalog(source: new WorldDefinitionSource(Definition: server.Definition, SourcePath: path))
+            text: new Puck.World.Client.WorldTextCatalog()
         );
         var context = new Puck.SdfVm.SdfEmitContext(Probe: false, RenderOrigin: System.Numerics.Vector3.Zero, ParkPosition: System.Numerics.Vector3.Zero, InterpolationAlpha: 1f);
         const int Samples = 16;

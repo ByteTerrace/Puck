@@ -23,13 +23,11 @@ namespace Puck.World;
 /// <param name="instances">The rows a reload reaches: every running row, or the one a trailing <c>instance:</c> token
 /// names.</param>
 /// <param name="echoes">The pending-verb table each row's verdict answers through.</param>
-/// <param name="definitionSource">The boot world's source, whose directory the reader's text catalog resolves
-/// against.</param>
 /// <param name="machineCatalog">The machine catalog every row's source composes against.</param>
 /// <param name="sourceWatch">The source watch that follows each row's compiler inputs.</param>
 /// <param name="iterations">The edit-loop clock each reload begins a loop on.</param>
 /// <param name="authority">The console's resolver of the trailing <c>instance:</c> token.</param>
-internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldMachineCatalog machineCatalog, WorldSourceWatch sourceWatch, WorldIterationClock iterations, IWorldConsoleAuthority authority) {
+internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerbEchoes echoes, WorldMachineCatalog machineCatalog, WorldSourceWatch sourceWatch, WorldIterationClock iterations, IWorldConsoleAuthority authority) {
     private const string Verb = "world.reload";
     // Every reload's reads through the compile input door, counted in the boot ledger as they are made.
     private static readonly CompileReadMeter ReloadReads = new(
@@ -41,7 +39,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
     private readonly Dictionary<WorldInstance, WorldReloadDoor> m_doors = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly List<WorldInstance> m_retired = [];
     // The reader's text catalog: its font cache is not thread-safe, so readings take turns on it.
-    private readonly Client.WorldTextCatalog m_textCatalog = new(source: definitionSource);
+    private readonly Client.WorldTextCatalog m_textCatalog = new();
     private readonly Lock m_textGate = new();
 
     // Where one reading's time went, in milliseconds: compiling the source, composing, drawing and settling the

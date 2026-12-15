@@ -98,7 +98,7 @@ public static class WorldTickWork {
     public static WorkKind DealRedeals { get; } = new(name: "world.tick.deal-redeals", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Body candidates inspected by the recipient spatial grid.</summary>
     public static WorkKind InterestCandidates { get; } = new("world.tick.interest-candidates", "count", WorkClass.Deterministic);
-    /// <summary>Body records serialized for distinct projected audiences and acknowledged baselines.</summary>
+    /// <summary>Body records serialized for distinct projected audiences and held stream images.</summary>
     public static WorkKind InterestBodies { get; } = new("world.tick.interest-bodies", "count", WorkClass.Deterministic);
     /// <summary>Bytes of body records serialized before sharing across streams.</summary>
     public static WorkKind InterestBytes { get; } = new("world.tick.interest-bytes", "bytes", WorkClass.Deterministic);

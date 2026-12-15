@@ -7,7 +7,6 @@ using System.Text.Json;
 using Puck.Attestation;
 using Puck.Networking;
 using Puck.World.Protocol;
-using Puck.Physics.Motion;
 
 namespace Puck.World.Server;
 
@@ -126,7 +125,7 @@ public enum WorldFederationResponse : byte {
     /// (<see cref="WorldFederationCodec.EncodeCut"/>). A generation that opens with its whole document is cut by that
     /// <see cref="Definition"/> record itself; this record opens only a generation no document carries.</summary>
     Cut = 19,
-    /// <summary>Body changes relative to an acknowledged snapshot in this stream generation.</summary>
+    /// <summary>Body changes relative to the preceding queued sample in this stream generation.</summary>
     SnapshotDelta = 20,
     /// <summary>Changed creation and shade rows over the replica definition already held.</summary>
     PresentationRows = 21,
@@ -228,14 +227,6 @@ public static partial class WorldFederationCodec {
     /// 8-byte little-endian count.</summary>
     public const int ProjectionDeltaHeaderBytes = (DocumentHeaderBytes + 16);
 
-    // An entity's continuity head byte holds its kind in the low bits and, in this flag, whether the 32-byte carried
-    // motion follows the smoothing window. The writer sets the flag from the data it holds and the reader decides from
-    // the same byte through CarriesPose, so the two cannot disagree about which records hold a carry.
-    private const byte CarryFlag = 0x80;
-
-    private static bool CarriesPose(byte head) => ((head & CarryFlag) != 0);
-    private static EntityContinuityKind ContinuityKindOf(byte head) => ((EntityContinuityKind)(head & ~CarryFlag));
-    private static byte ContinuityHead(EntityContinuity continuity) => ((byte)(((byte)continuity.Kind) | ((continuity.Carried is null) ? 0 : CarryFlag)));
     // A cell delta names a state cell image exactly when both its row and cell address a real cell; every other delta
     // (a lattice cell, a row observation, a physical-region count) rides on its address alone.
     private static bool CarriesCellImage(int row, int cell) => ((row >= 0) && (cell >= 0));
@@ -337,125 +328,6 @@ public static partial class WorldFederationCodec {
             : new WorldFieldChanges(Catalog: catalog, Cells: cells.AsMemory(start: 0, length: cellCount), Full: ((flags & FieldsFullFlag) != 0), Runs: runs, Values: values.AsMemory(start: 0, length: valueCount));
     }
     private static bool Finish(ref WireReader reader, out WireFailure failure) => reader.TryFinish(failure: out failure);
-    private static EntitySnapshot ReadEntity(ref WireReader reader, int ordinal) {
-        var index = reader.ReadInt32();
-        var position = reader.ReadFiniteVector(field: $"snapshot entity {ordinal} position");
-        var orientation = reader.ReadFiniteQuaternion(field: $"snapshot entity {ordinal} orientation");
-        var heading = reader.ReadSingle();
-        var bodyColor = reader.ReadFiniteVector(field: $"snapshot entity {ordinal} body color");
-        var active = reader.ReadBoolean();
-        var kit = reader.ReadByte();
-        var look = reader.ReadUInt16();
-        var continuityHead = reader.ReadByte();
-        var continuityKind = ContinuityKindOf(head: continuityHead);
-
-        if (!Enum.IsDefined(value: continuityKind)) {
-            reader.Fail(
-                detail: $"snapshot entity {ordinal} continuity kind {((byte)continuityKind)} is not declared",
-                refusal: WireRefusal.EnumValueUnknown
-            );
-        } else if ((continuityKind == EntityContinuityKind.Carry) && !CarriesPose(head: continuityHead)) {
-            reader.Fail(
-                detail: $"snapshot entity {ordinal} reports a carry continuity without its carried motion",
-                refusal: WireRefusal.PayloadMalformed
-            );
-        }
-
-        var seconds = reader.ReadSingle();
-        WorldPoseCarry? carried = (CarriesPose(head: continuityHead)
-            ? new WorldPoseCarry(
-                Rotation: reader.ReadFiniteQuaternion(field: $"snapshot entity {ordinal} carry rotation"),
-                Translation: reader.ReadFiniteVector(field: $"snapshot entity {ordinal} carry translation"),
-                Scale: reader.ReadSingle()
-            )
-            : null
-        );
-
-        if (
-            (carried is { Scale: var carriedScale }) &&
-            !(float.IsFinite(f: carriedScale) && (carriedScale > 0f))
-        ) {
-            reader.Fail(
-                detail: $"snapshot entity {ordinal} carry scale {carriedScale} is not a positive finite multiplier",
-                refusal: WireRefusal.PayloadMalformed
-            );
-        }
-        var generation = reader.ReadInt32();
-        var mount = reader.ReadInt32();
-
-        // A body rides another body of the same table or nothing; an index outside it would be read as a slot.
-        if ((mount < -1) || (mount >= WorldBodiesLimits.IndexLimit) || (mount == index)) {
-            reader.Fail(
-                detail: $"snapshot entity {ordinal} rides body {mount}, which is neither -1 nor another body's index",
-                refusal: WireRefusal.PayloadMalformed
-            );
-        }
-
-        var placementId = reader.ReadNullableString(field: $"snapshot entity {ordinal} placement id");
-        // Read wide and test wide: narrowing to the enum first would drop the very bits the admission test exists to
-        // catch.
-        var factBits = reader.ReadUInt32();
-
-        if ((factBits & ~((uint)BodyFacts.All)) != 0U) {
-            reader.Fail(
-                detail: $"snapshot entity {ordinal} facts 0x{factBits:x8} carries bits outside the declared set",
-                refusal: WireRefusal.EnumValueUnknown
-            );
-        }
-
-        var facts = ((BodyFacts)((ushort)(factBits & ((uint)BodyFacts.All))));
-        var stateCount = reader.ReadCount(
-            field: $"snapshot entity {ordinal} body-state slot count",
-            maximum: StateCapacity.MaxBodySlots,
-            minimum: 0
-        );
-        var state = new long[(reader.Failed
-            ? 0
-            : stateCount)];
-
-        for (var slot = 0; (slot < state.Length); slot++) {
-            state[slot] = reader.ReadInt64();
-        }
-
-        var wearCount = reader.ReadCount(
-            field: $"snapshot entity {ordinal} attachment case count",
-            maximum: WorldLookAttachments.MaxChoices,
-            minimum: 0
-        );
-        var wears = ((reader.Failed || (wearCount == 0)) ? [] : new short[wearCount]);
-
-        for (var choice = 0; (choice < wears.Length); choice++) {
-            wears[choice] = unchecked((short)reader.ReadUInt16());
-            if (wears[choice] < -1) {
-                reader.Fail(
-                    detail: $"snapshot entity {ordinal} attachment choice {choice} names case {wears[choice]}, which is neither -1 nor a case index",
-                    refusal: WireRefusal.PayloadMalformed
-                );
-            }
-        }
-
-        return new EntitySnapshot(
-            index,
-            position,
-            orientation,
-            bodyColor,
-            active,
-            kit,
-            look,
-            new EntityContinuity(
-                Carried: carried,
-                Kind: continuityKind,
-                Seconds: seconds
-            ),
-            generation,
-            placementId,
-            heading,
-            facts,
-            state,
-            mount,
-            ((wears.Length == 0) ? default : wears)
-        );
-    }
     // A replica's document crosses as a manifest and is a delivery: assembled over the document its recipient holds,
     // every member read as untrusted input, the content it names by pin fetched before its rows are checked, and
     // validated as what a recipient presents.
@@ -1039,6 +911,8 @@ public static partial class WorldFederationCodec {
             value: reply.CounterpartFrame,
             writeValue: static (w, frame) => WorldFaceFrame.Write(writer: w, value: frame)
         );
+        writer.WriteArray(items: reply.Challenges, writeItem: static (w, challenge) =>
+            WorldTransferMemberChallenge.Write(writer: w, value: challenge));
 
         return writer.ToArray();
     }
@@ -1117,7 +991,8 @@ public static partial class WorldFederationCodec {
         var writer = new WireWriter(capacity: (256 + (snapshot.Entries.Length * 64)));
 
         WriteSnapshotHeader(writer, snapshot, snapshot.Entries.Length);
-        foreach (ref readonly var entry in snapshot.Entries.Span) { WriteEntity(writer, entry); }
+        var samples = WorldBodySamples.Capture(snapshot.Entries.Span, out var events, retain: false);
+        samples.Write(writer, null, events);
         WriteSnapshotTail(writer, snapshot);
 
         return writer;
@@ -1148,41 +1023,6 @@ public static partial class WorldFederationCodec {
         writer.WriteUInt64(value: snapshot.StepTicks);
         writer.WriteString(value: snapshot.Authority);
         writer.WriteInt32(value: count);
-    }
-
-    internal static void WriteEntity(WireWriter writer, in EntitySnapshot entry) {
-        writer.WriteInt32(value: entry.Index);
-        writer.WriteVector(value: entry.Position);
-        writer.WriteQuaternion(value: entry.Orientation);
-        writer.WriteSingle(value: entry.Heading);
-        writer.WriteVector(value: entry.BodyColor);
-        writer.WriteBoolean(value: entry.Active);
-        writer.WriteByte(value: entry.Kit);
-        writer.WriteUInt16(value: entry.Look);
-        var continuityHead = ContinuityHead(continuity: entry.Continuity);
-
-        writer.WriteByte(value: continuityHead);
-        writer.WriteSingle(value: entry.Continuity.Seconds);
-        if (CarriesPose(head: continuityHead)) {
-            var carried = entry.Continuity.Carried!.Value;
-
-            writer.WriteQuaternion(value: carried.Rotation);
-            writer.WriteVector(value: carried.Translation);
-            writer.WriteSingle(value: carried.Scale);
-        }
-        writer.WriteInt32(value: entry.Generation);
-        writer.WriteInt32(value: entry.Mount);
-        writer.WriteNullableString(value: entry.PlacementId);
-        writer.WriteUInt32(value: ((uint)entry.Facts));
-        writer.WriteInt32(value: entry.State.Length);
-
-        foreach (var value in entry.State.Span) {
-            writer.WriteInt64(value: value);
-        }
-        writer.WriteInt32(value: entry.Wears.Length);
-        foreach (var worn in entry.Wears.Span) {
-            writer.WriteUInt16(value: unchecked((ushort)worn));
-        }
     }
 
     internal static void WriteSnapshotTail(WireWriter writer, in WorldSnapshot snapshot) {
@@ -1763,6 +1603,17 @@ public static partial class WorldFederationCodec {
         );
         var counterpartFrame = reader.ReadOptional(readValue: static (ref WireReader r) => WorldFaceFrame.Read(reader: ref r));
 
+        var challenges = reader.ReadArray(
+            field: "transfer member challenges",
+            maximum: count,
+            readItem: static (ref WireReader r) => WorldTransferMemberChallenge.Read(reader: ref r));
+        if (!reader.Failed && challenges.Length > 0) {
+            var allowed = (acceptedMembers ?? [.. Enumerable.Range(0, count)]).ToHashSet();
+            if (!accepted || challenges.Any(c => !allowed.Remove(c.MemberId))) {
+                reader.Fail(WireRefusal.PayloadMalformed, "transfer member challenge does not name one leased member");
+            }
+        }
+
         if (!reader.Failed && (acceptedMembers is { } leased) && (leased.Length != count)) {
             reader.Fail(
                 detail: $"reservation reply binds {count} body index(es) to {leased.Length} accepted member(s)",
@@ -1787,6 +1638,7 @@ public static partial class WorldFederationCodec {
             Reason: reason,
             Refusals: refusals
         ) {
+            Challenges = challenges,
             Transient = transient,
         };
 
@@ -1935,7 +1787,12 @@ public static partial class WorldFederationCodec {
     /// <param name="snapshot">The snapshot on success.</param>
     /// <param name="failure">The named refusal on failure.</param>
     /// <returns><see langword="true"/> when the leaf decoded exactly.</returns>
-    public static bool TryDecodeSnapshot(ReadOnlySpan<byte> body, out WorldSnapshot snapshot, out WireFailure failure) {
+    public static bool TryDecodeSnapshot(ReadOnlySpan<byte> body, out WorldSnapshot snapshot, out WireFailure failure) =>
+        TryDecodeSnapshot(body, null, out _, out snapshot, out failure);
+
+    internal static bool TryDecodeSnapshot(ReadOnlySpan<byte> body, WorldBodySamples? baseline, out WorldBodySamples? next,
+        out WorldSnapshot snapshot, out WireFailure failure) {
+        next = null;
         var reader = new WireReader(bytes: body);
 
         var tick = reader.ReadUInt64();
@@ -1957,15 +1814,11 @@ public static partial class WorldFederationCodec {
             );
         }
 
-        var entries = new EntitySnapshot[count];
-
-        for (var index = 0; (index < count); index++) {
-            entries[index] = ReadEntity(
-                ordinal: index,
-                reader: ref reader
-            );
+        next = WorldBodySamples.Read(ref reader, count, baseline, out var entries);
+        if (reader.Failed) {
+            snapshot = default;
+            return Finish(ref reader, out failure);
         }
-
         var fields = ReadFieldChanges(reader: ref reader);
         var deltaCount = reader.ReadCount(
             field: "snapshot document cell count",

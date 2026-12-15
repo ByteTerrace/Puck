@@ -208,6 +208,7 @@ public sealed class TravelerObservationHandoffLawTests {
         private readonly List<(WorldFederationResponse Kind, WorldStreamStamp Stamp, string? Authority)> m_records = [];
 
         public Relayed(Stream input, CancellationToken ct) => Reading = Task.Run(function: async () => {
+            var samples = new WorldProjectionSamples();
             while (true) {
                 var frame = await WorldFederationCodec.ReadResponseAsync(ct: ct, stream: input);
 
@@ -220,9 +221,10 @@ public sealed class TravelerObservationHandoffLawTests {
                     _ = WorldFederationCodec.TryDecodeCut(body: frame.Body.Span, stream: out stamp, terminal: out _);
                 } else if (
                     WorldFederationCodec.TryReadStamped(record: frame.Body.Span, stream: out stamp, body: out var body, failure: out _) &&
-                    (kind == WorldFederationResponse.Snapshot) &&
-                    WorldFederationCodec.TryDecodeSnapshot(body: body, snapshot: out var snapshot, failure: out _)
+                    kind is WorldFederationResponse.Snapshot or WorldFederationResponse.SnapshotDelta
                 ) {
+                    Assert.True(samples.TryReceive(stamp, kind == WorldFederationResponse.SnapshotDelta, body,
+                        out var snapshot, out var failure), failure.ToString());
                     authority = snapshot.Authority;
                 }
                 lock (m_gate) { m_records.Add(item: (kind, stamp, authority)); }

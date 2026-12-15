@@ -94,7 +94,12 @@ public static partial class BenchmarkCommand {
             var localSeats = Math.Max(val1: basisDefinition.Population.LocalSeats, val2: seats);
             var networkPlayers = (pair ? Math.Max(val1: basisDefinition.Population.NetworkPlayers, val2: seats) : basisDefinition.Population.NetworkPlayers);
             var delta = new JsonObject {
-                ["basis"] = basis,
+                [WorldDocumentBasis.ImportsMemberName] = new JsonArray {
+                    new JsonObject {
+                        [WorldImport.DocumentMemberName] = basis,
+                        [WorldImport.DefaultsMemberName] = true,
+                    },
+                },
             };
             var bodies = new JsonObject();
             var authoredNamespace = ((basisDefinition.Host.AuthorityNamespace is { Length: > 0 } declared) ? declared : null);
@@ -159,7 +164,8 @@ public static partial class BenchmarkCommand {
                             new WorldAdmissionGrant(Capability: WorldCapability.Observe, Budget: 64),
                         ],
                         Disclosure: WorldDisclosureTier.Presentation,
-                        Admits: WorldAdmissionArrival.Visitor));
+                        Admits: WorldAdmissionArrival.Visitor,
+                        Guests: seats - 1));
                 }
                 if (!issued) {
                     // The one document is read by both processes, each trusting the other's claim: the authority's key is

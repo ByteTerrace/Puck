@@ -51,7 +51,7 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
                 Assert.True(frame.Ok);
                 var body = frame.Body.ToArray();
                 // A stream's identity is random per stream; its generation and ordinals stay.
-                if (frame.Kind is (byte)WorldFederationResponse.Definition or (byte)WorldFederationResponse.ProjectionDelta or (byte)WorldFederationResponse.Snapshot) {
+                if (frame.Kind is (byte)WorldFederationResponse.Definition or (byte)WorldFederationResponse.ProjectionDelta or (byte)WorldFederationResponse.Snapshot or (byte)WorldFederationResponse.SnapshotDelta) {
                     body.AsSpan(0, 8).Clear();
                 }
                 if (frame.Kind is (byte)WorldFederationResponse.Definition or (byte)WorldFederationResponse.ProjectionDelta) {
@@ -406,7 +406,60 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
     }
 
     [Fact]
-    public async Task SharedRadiusDeltasUseTheImageEachPeerAcknowledged() {
+    public async Task SampleDeltasDoNotRepeatEventsAndCheckEveryRebuiltLane() {
+        var ct = TestContext.Current.CancellationToken;
+        var sink = new WorldFederationProjectionSink(WorldDisclosureTier.Replica,
+            static () => new WorldSinkDisclosure(new WorldObserverDisclosure(UpdateSeconds: 0), -1));
+        var hub = new WorldOutputHub();
+        using var lease = hub.Subscribe(sink);
+        using var wire = new InterestWire();
+        var pump = sink.StreamAsync(wire, ct);
+        var state = new long[] { long.MaxValue };
+        var wears = new short[] { -1 };
+        var rows = new[] {
+            new EntitySnapshot(1, Vector3.Zero, Quaternion.Identity, Vector3.One, true, 0, 1,
+                EntityContinuity.Teleport, Generation: 3, PlacementId: "group", State: state, Wears: wears),
+            new EntitySnapshot(7, Vector3.One, Quaternion.Identity, Vector3.Zero, true, 1, 2,
+                EntityContinuity.Continuous, PlacementId: "group"),
+        };
+        try {
+            hub.DeliverSnapshot(new WorldSnapshot(1, 0, 1, rows));
+            state[0] = long.MinValue;
+            wears[0] = short.MaxValue;
+            rows[0] = rows[0] with { Continuity = default, Position = new Vector3(-0f, 0f, 0f) };
+            hub.DeliverSnapshot(new WorldSnapshot(2, 0, 1, rows));
+            hub.DeliverSnapshot(new WorldSnapshot(3, 0, 1, rows));
+            Assert.Equal(0, hub.EncodedBodies.Bodies);
+            var reader = new WorldProjectionSamples();
+            var skipped = new WorldProjectionSamples();
+            for (var tick = 1; tick <= 3; tick++) {
+                using var frame = new MemoryStream(await wire.Frames.Reader.ReadAsync(ct));
+                var record = await WorldFederationCodec.ReadResponseAsync(frame, ct);
+                Assert.True(WorldFederationCodec.TryReadStamped(record.Body.Span, out var stamp, out var body, out _));
+                var delta = tick != 1;
+                Assert.True(reader.TryReceive(stamp, delta, body, out var snapshot, out var reason), reason.ToString());
+                var first = snapshot.Entries.Span[0];
+                Assert.Equal(tick == 1 ? EntityContinuity.Teleport : EntityContinuity.Continuous, first.Continuity);
+                Assert.Equal(tick == 1 ? long.MaxValue : long.MinValue, first.State.Span[0]);
+                Assert.Equal(tick == 1 ? -1 : short.MaxValue, first.Wears.Span[0]);
+                Assert.Equal(tick == 1 ? 0 : int.MinValue, BitConverter.SingleToInt32Bits(first.Position.X));
+                Assert.Same(first.PlacementId, snapshot.Entries.Span[1].PlacementId);
+                if (tick == 1) {
+                    Assert.True(skipped.TryReceive(stamp, delta, body, out _, out _));
+                } else if (tick == 3) {
+                    Assert.False(skipped.TryReceive(stamp, delta, body, out _, out var failure));
+                    Assert.Contains("digest", failure.Detail, StringComparison.Ordinal);
+                    Assert.False(skipped.TryReceive(stamp with { Generation = stamp.Generation + 1 }, delta, body, out _, out _));
+                }
+            }
+        } finally {
+            wire.CloseInput();
+            await pump;
+        }
+    }
+
+    [Fact]
+    public async Task SharedRadiusDeltasUseTheLastQueuedImageWithoutAcknowledgements() {
         const int Sessions = 8;
         var ct = TestContext.Current.CancellationToken;
         var hub = new WorldOutputHub();
@@ -414,7 +467,7 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
         var wires = new InterestWire[Sessions];
         var pumps = new Task[Sessions];
         var leases = new IDisposable[Sessions];
-        var receivers = new WorldSnapshotReceiver[Sessions];
+        var receivers = new WorldProjectionSamples[Sessions];
         var rows = Enumerable.Range(0, 64).Select(i => new EntitySnapshot(i, new Vector3(i, 0, 0),
             Quaternion.Identity, Vector3.One, true, 0, 0, EntityContinuity.Continuous)).ToArray();
         var state = new long[] { 1 };
@@ -449,14 +502,12 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
                     var delta = record.Kind == (byte)WorldFederationResponse.SnapshotDelta;
                     Assert.Equal(tick > 1, delta);
                     Assert.True(WorldFederationCodec.TryReadStamped(record.Body.Span, out var stamp, out var body, out _));
-                    Assert.True(receivers[i].TryReceive(stamp, delta, body, out var received));
+                    Assert.True(receivers[i].TryReceive(stamp, delta, body, out var received, out var failure), failure.ToString());
                     Assert.Equal(expected.Select(e => e.Index), received.Entries.ToArray().Select(e => e.Index));
                     Assert.Equal(state[0], received.Entries.Span[1].State.Span[0]);
-                    // Half the peers stay on the first baseline for the third tick.
-                    if (tick == 1 || (tick == 2 && i % 2 == 0)) { await wires[i].Ack(stamp, ct); }
                 }
                 output.WriteLine($"tick {tick}, {Sessions} sessions: body encodes {Sessions * expected.Length} -> {hub.EncodedBodies.Bodies}, body bytes {Sessions * (before - overhead)} -> {hub.EncodedBodies.Bytes}, wire bytes {Sessions * (before + WorldFederationCodec.StreamStampBytes + FrameCodec.PrefixBytes)} -> {wireBytes}");
-                Assert.Equal(tick == 1 ? 16 : 2, hub.EncodedBodies.Bodies);
+                Assert.Equal(tick == 1 ? 16 : tick == 2 ? 2 : 0, hub.EncodedBodies.Bodies);
             }
         } finally {
             foreach (var wire in wires) { wire.CloseInput(); }
@@ -467,24 +518,12 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
     }
 
     private sealed class InterestWire : MemoryStream {
-        private readonly Channel<(byte[] Bytes, TaskCompletionSource? Done)> m_input =
-            Channel.CreateUnbounded<(byte[], TaskCompletionSource?)>();
-        private TaskCompletionSource? m_processed;
+        private readonly TaskCompletionSource<int> m_closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Channel<byte[]> Frames { get; } = Channel.CreateUnbounded<byte[]>();
 
-        public async Task Ack(WorldStreamStamp stamp, CancellationToken ct) {
-            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            await m_input.Writer.WriteAsync((WorldFederationCodec.Stamped(stamp, []), done), ct);
-            await done.Task.WaitAsync(ct);
-        }
-        public void CloseInput() => m_input.Writer.TryWrite(([], null));
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
-            m_processed?.TrySetResult();
-            var (bytes, done) = await m_input.Reader.ReadAsync(cancellationToken);
-            bytes.CopyTo(buffer);
-            m_processed = done;
-            return bytes.Length;
-        }
+        public void CloseInput() => m_closed.TrySetResult(0);
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            await m_closed.Task.WaitAsync(cancellationToken);
         public override Task FlushAsync(CancellationToken cancellationToken) {
             var bytes = ToArray();
             SetLength(0);
@@ -494,8 +533,7 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
     }
 }
 
-/// <summary>A projection stream that keeps every record written to it and never acknowledges one, so a sink's
-/// records stay whole snapshots rather than deltas against an acknowledged baseline.</summary>
+/// <summary>A projection stream that keeps every record written to it until cancellation.</summary>
 internal sealed class ProjectionWire : MemoryStream {
     private int m_flushes;
 

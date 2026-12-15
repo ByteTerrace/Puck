@@ -222,6 +222,12 @@ public static partial class WorldDefinitionValidator {
                 }
             }
 
+            if (row.Guests is < 0 or >= WorldBodiesLimits.LocalSeatCount) {
+                errors.Add($"{path}.guests must be in 0..{WorldBodiesLimits.LocalSeatCount - 1}.");
+            } else if (row.Guests != 0 && (row.Mode != WorldAdmissionTrustMode.FederatedAuthority || row.Admits == WorldAdmissionArrival.Session)) {
+                errors.Add($"{path}.guests requires a federated visitor row.");
+            }
+
             var seenKey = (row.Domain, row.Subject, row.Mode);
             var priorMask = seen.GetValueOrDefault(key: seenKey);
 

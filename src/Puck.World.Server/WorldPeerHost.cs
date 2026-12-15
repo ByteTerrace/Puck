@@ -552,7 +552,7 @@ public sealed class WorldPeerHost : IDisposable {
                     Volatile.Write(ref currentProof, next);
                     return next;
                 }
-                using var credential = new Credential(this, verifiedPolicy, identityProof, ReverifyAsync, ct);
+                using var credential = new Credential(this, verifiedPolicy, identityProof, ReverifyAsync, ct, client.Link.RemoteId.KeyHash);
 
                 if (!m_federationSlots.Wait(millisecondsTimeout: 0)) {
                     await WriteFederationRefusal(
@@ -1211,8 +1211,17 @@ public sealed class WorldPeerHost : IDisposable {
             return true;
         }
 
+        var caller = credential.Caller;
+        if (members.Any(static member => member.Proof is not null)) {
+            // Snapshot the outstanding challenges through the mailbox, then perform signature and time checks
+            // off the tick thread. Commit rechecks the exact lease and policy before installing any verdict.
+            var key = new WorldTransferKey(sourceAuthority, transferId);
+            var challenges = await ExecuteAuthenticatedAsync(credential, () => m_server.TransferEscrow.MemberChallenges(key))
+                .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            caller = caller.ForCommit(key, members, challenges, m_server.AdmissionPolicy);
+        }
         var commit = await ExecuteAuthenticatedAsync(credential, () => m_server.CommitTransferAsync(sourceAuthority,
-            transferId, members, credential.RequireValid, ct, credential.Caller)).ConfigureAwait(false);
+            transferId, members, credential.RequireValid, ct, caller)).ConfigureAwait(false);
         var (status, commitReason) = await commit.ConfigureAwait(false);
 
         await WorldFederationCodec.WriteResponseAsync(
@@ -1511,7 +1520,8 @@ public sealed class WorldPeerHost : IDisposable {
             return true;
         }
 
-        var reserve = await ExecuteAuthenticatedAsync(credential, () => m_server.ReserveTransferAsync(request, credential.RequireValid, ct, credential.Caller)).ConfigureAwait(false);
+        var caller = request.PeerAdmission ? credential.Caller.ForReservation(request) : credential.Caller;
+        var reserve = await ExecuteAuthenticatedAsync(credential, () => m_server.ReserveTransferAsync(request, credential.RequireValid, ct, caller)).ConfigureAwait(false);
         var reply = await reserve.ConfigureAwait(false);
 
         await WorldFederationCodec.WriteResponseAsync(
@@ -2327,12 +2337,13 @@ public sealed class WorldPeerHost : IDisposable {
         private Verdict? m_verdict;
 
         public Credential(WorldPeerHost host, IReadOnlyList<WorldAdmissionEntry>? policy, VerifiedPeerIdentity proof,
-            Func<IReadOnlyList<WorldAdmissionEntry>?, CancellationToken, ValueTask<VerifiedPeerIdentity?>> verify, CancellationToken ct) {
+            Func<IReadOnlyList<WorldAdmissionEntry>?, CancellationToken, ValueTask<VerifiedPeerIdentity?>> verify, CancellationToken ct, string? clientKeyHash = null) {
             m_host = host;
             m_verify = verify;
             m_lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Authority = proof.Authority;
-            Caller = WorldTransferCaller.Authenticated(identity: proof);
+            Caller = WorldTransferCaller.Authenticated(identity: proof, clientKeyHash: clientKeyHash,
+                serverKeyHash: host.m_network.Peer.Id.KeyHash, clock: host.m_timeProvider);
             Token = m_lifetime.Token;
             m_verdict = new(policy, proof, host.m_timeProvider.GetUtcNow().ToUnixTimeSeconds());
         }

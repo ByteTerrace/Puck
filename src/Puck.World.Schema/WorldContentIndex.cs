@@ -25,12 +25,8 @@ public static class WorldContentIndex {
 
         var moved = !string.Equals(a: directory, b: previous?.DocumentDirectory, comparisonType: StringComparison.Ordinal);
 
-        if ((definition.Text is { Fonts: { } fonts } text) && (moved || !ReferenceEquals(objA: text, objB: previous?.Text))) {
-            foreach (var font in fonts) {
-                if (font is not null) {
-                    RegisterFile(directory: directory, hash: font.Hash, source: font.Source);
-                }
-            }
+        if (definition.Text is { } text && (moved || !ReferenceEquals(text, previous?.Text))) {
+            RegisterFonts(text, directory);
         }
         // An asset row's pin names its family's canonical document, not the file as written, so its entry carries the
         // family's canonicalizer and a read answers the canonical bytes.
@@ -78,6 +74,16 @@ public static class WorldContentIndex {
             }
         }
     }
+    /// <summary>Indexes fonts from a local document, including candidates checked before an install.</summary>
+    /// <param name="text">The local catalog.</param>
+    /// <param name="directory">The directory of its carrying document.</param>
+    public static void RegisterFonts(Puck.Text.TextFontCatalogDefinition text, string directory) {
+        ArgumentNullException.ThrowIfNull(text);
+        foreach (var font in text.Fonts) {
+            if (font is not null) { RegisterFile(directory, font.Source, font.Hash); }
+        }
+    }
+
     /// <summary>Fetches the content a delivered document names by pin that this process does not hold, so the
     /// presentation's later reads by pin find it without touching the network. It runs where a delivery is decoded, on
     /// the stream's own thread. Content already held is not read, and content that cannot be fetched is left
