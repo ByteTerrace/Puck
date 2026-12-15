@@ -52,15 +52,18 @@ public sealed partial class WorldAudioDirector {
             var definition = mirror.Definition;
             if (!ReferenceEquals(definition, m_routedAudioDefinition)) {
                 m_routedAudioDefinition = definition;
-                // A routed world's rows are read by pin, so only the rows whose content this process holds are played.
-                ReconcileDefinition(definition with {
-                    PatchesRaw = [.. definition.Patches.Where(patch => Playable(definition, patch.Hash))],
-                    TunesRaw = [.. definition.Tunes.Where(tune => Playable(definition, tune.Hash))],
-                });
+                ReconcileRoutedDefinition(definition);
             }
             while (mirror.AudioCueFrames.TryTake(out var tick)) { PresentDeliveredCues(definition, tick); }
         }
     }
+
+    // Only a changed delivery filters by pin. Keep the captured definition out of the frame poll.
+    private void ReconcileRoutedDefinition(WorldDefinition definition) =>
+        ReconcileDefinition(definition with {
+            PatchesRaw = [.. definition.Patches.Where(patch => Playable(definition, patch.Hash))],
+            TunesRaw = [.. definition.Tunes.Where(tune => Playable(definition, tune.Hash))],
+        });
 
     // Whether a row of a delivered world can be loaded: a document with a directory reads its own files, and one with
     // none reads by pin.

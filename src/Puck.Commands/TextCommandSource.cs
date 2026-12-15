@@ -69,7 +69,22 @@ public sealed class TextCommandSource : ITextCommandSink {
         PollHolds();
 
         var scanBudget = m_pending.Count;
-        HashSet<TextCommandSession>? blockedSessions = null;
+        if (scanBudget == 0) { return; }
+        var blocked = m_blockedSessions ?? [];
+        m_blockedSessions = null;
+        try {
+            Drain(scanBudget, blocked);
+        } finally {
+            blocked.Clear();
+            m_blockedSessions = blocked;
+        }
+    }
+
+    // Cleared after each poll so a long wait neither allocates per frame nor retains closed
+    // sessions. A nested drain uses its own set while the outer poll owns this one.
+    private HashSet<TextCommandSession>? m_blockedSessions;
+
+    private void Drain(int scanBudget, HashSet<TextCommandSession> blockedSessions) {
 
         while (
             (scanBudget-- > 0) &&
@@ -95,7 +110,7 @@ public sealed class TextCommandSource : ITextCommandSink {
             var content = line.AsSpan().TrimStart();
             var isComment = ((line is not null) && (content.IsEmpty || (content[0] == '#')));
 
-            if (blockedSessions?.Contains(item: session) ?? false) {
+            if (blockedSessions.Contains(item: session)) {
                 m_pending.Enqueue(item: session);
                 continue;
             }
@@ -104,7 +119,7 @@ public sealed class TextCommandSource : ITextCommandSink {
             // read-after-write-blocked session below: nothing of THIS session's drains (comments included) while its
             // own hold stands, but every other session keeps draining independently.
             if (session.IsHolding()) {
-                (blockedSessions ??= []).Add(item: session);
+                blockedSessions.Add(item: session);
                 m_pending.Enqueue(item: session);
                 continue;
             }
@@ -118,7 +133,7 @@ public sealed class TextCommandSource : ITextCommandSink {
                 session.HasPendingSimulationSubmission &&
                 (session.SettlesResults || (line is null) || !m_registry.RoutesToSimulation(line: line, slot: session.Slot))
             ) {
-                (blockedSessions ??= []).Add(item: session);
+                blockedSessions.Add(item: session);
                 m_pending.Enqueue(item: session);
                 continue;
             }

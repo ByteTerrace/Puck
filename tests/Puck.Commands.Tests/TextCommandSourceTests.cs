@@ -185,6 +185,26 @@ public sealed class TextCommandSourceTests {
         source.Collect();
         Assert.True(condition: await operation);
     }
+    [Fact]
+    public void AHeldSessionWithQueuedLinesAllocatesNothingBetweenPolls() {
+        var held = true;
+        var exits = 0;
+        var registry = new CommandRegistry(modules: [new HoldModule(() => held), new ExitModule(() => exits++)]);
+        var source = new TextCommandSource(registry);
+        source.Enqueue("hold plain");
+        source.Enqueue("# held comment");
+        source.Enqueue("exit.host");
+        source.Collect();
+
+        Assert.Equal(0L, Puck.Abstractions.Counting.AllocationWindow.Least(() => {
+            for (var frame = 0; frame < 128; frame++) { source.Collect(); }
+        }));
+        Assert.Equal(0, exits);
+        held = false;
+        source.Collect();
+        Assert.Equal(1, exits);
+    }
+
     // THE LAW: a line that ends the host, queued on the administrative session behind a mutation only a step applies
     // (with other lines between), waits for that step alone (AdministrativeExitAwaitsStep), which a host holding its tick
     // for a frame then takes; the lines run at the drain after the step, the exit last. Lines that do not end the host,
