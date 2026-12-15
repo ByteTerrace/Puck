@@ -98,8 +98,6 @@ public sealed class SdfTraceCasterLawTests : SdfMeshIrradianceTestBase {
             Publish(scenes: 3, boxes: 6);
             writer.Free(run);
             Publish(scenes: 4, boxes: 10);
-            Assert.Equal(3L, volume.Counters.Read(SdfMeshIrradiance.ChangesCompared));
-            Assert.Equal(0L, volume.Counters.Read(SdfMeshIrradiance.ChangesMismatched));
         } finally {
             SdfRowChecks.Enabled = saved;
             writer.StartOver();

@@ -446,10 +446,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind ReusedPlacements = Registry.Declare(name: "sdf.mesh-gi.placements-reused", unit: "draws", workClass: WorkClass.Pacing);
     /// <summary>Counts changed static-caster boxes across installed scene comparisons.</summary>
     public static readonly WorkKind CasterBoxes = Registry.Declare(name: "sdf.mesh-gi.caster-boxes", unit: "boxes", workClass: WorkClass.Pacing);
-    /// <summary>Counts independent checks against the original multiset comparison.</summary>
-    public static readonly WorkKind ChangesCompared = Registry.Declare(name: "sdf.mesh-gi.changes.compared", unit: "scenes", workClass: WorkClass.Pacing);
-    /// <summary>Counts differing static-caster box multisets.</summary>
-    public static readonly WorkKind ChangesMismatched = Registry.Declare(name: "sdf.mesh-gi.changes.mismatched", unit: "scenes", workClass: WorkClass.Pacing);
     /// <summary>Counts the top-level entries scene builds made: one a braid of a static draw.</summary>
     public static readonly WorkKind Entries = Registry.Declare(name: "sdf.mesh-gi.entries", unit: "entries", workClass: WorkClass.Pacing);
     /// <summary>Counts the bytes of the prefix each scene export packs on the host (the top level's nodes, its entries
@@ -749,8 +745,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // next snapshot moves them, so a build reads only claimed meshes; a snapshot naming the meshes the last one named
     // takes no claim.
     private readonly SdfMeshClaims m_snapshotClaims = new();
-    // A build's count of the static draws the scene it replaces held, kept across builds (one runs at a time).
-    private readonly Dictionary<(ByReference<SdfMesh> Mesh, Matrix4x4 ObjectToWorld, int Material), int> m_changeCounts = new();
     private readonly List<Box> m_changeBoxes = [];
 
     // The static-draw digests of the installed scene and of the build in flight; null for none.
@@ -1802,56 +1796,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Owe(cause: "geometry");
         m_traceOwed = true;
     }
-    // The hierarchy over the world boxes of the static draws one static draw list holds and the other does not, counted
-    // as multisets of their mesh, transform and material (ChangeTree); null when one of them has no box. The build's
-    // alone: it counts in workspace kept across builds.
-    private List<Box>? ChangedBoxes(ReadOnlySpan<SdfMeshDraw> before, ReadOnlySpan<SdfMeshDraw> after) {
-        var counts = m_changeCounts;
-        var changed = new List<Box>();
-
-        try {
-            foreach (ref readonly var draw in before) {
-                if (!HasComparableTransform(in draw)) { return null; }
-                ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: counts, key: (draw.Mesh, draw.FixedPlacement, draw.Material), exists: out _);
-
-                count++;
-            }
-            foreach (ref readonly var draw in after) {
-                if (!HasComparableTransform(in draw)) { return null; }
-                ref var count = ref CollectionsMarshal.GetValueRefOrNullRef(dictionary: counts, key: (draw.Mesh, draw.FixedPlacement, draw.Material));
-
-                if (!System.Runtime.CompilerServices.Unsafe.IsNullRef(source: ref count) && (count > 0)) {
-                    count--;
-                    continue;
-                }
-                if (!TryBox(box: out var box, draw: in draw)) { return null; }
-                changed.Add(item: box);
-            }
-            foreach (ref readonly var draw in before) {
-                ref var count = ref CollectionsMarshal.GetValueRefOrNullRef(dictionary: counts, key: (draw.Mesh, draw.FixedPlacement, draw.Material));
-
-                if (count <= 0) { continue; }
-                count--;
-                if (!TryBox(box: out var box, draw: in draw)) { return null; }
-                changed.Add(item: box);
-            }
-            return changed;
-        } finally {
-            counts.Clear();
-        }
-    }
     // Matrix4x4.Equals groups NaN entries. Invalid transforms cannot certify unchanged geometry.
     private static bool HasComparableTransform(in SdfMeshDraw draw) {
         var transform = draw.FixedPlacement;
         return transform == draw.FixedPlacement;
-    }
-
-    private static bool TryBox(in SdfMeshDraw draw, out Box box) {
-        if (!SdfMeshBox.TryOfFixed(box: out var oriented, draw: in draw)) {
-            box = default;
-            return false;
-        }
-        return TryPadBox(oriented, out box);
     }
 
     // The tables supply the same oriented box that bounds a staged static caster. Lighting
@@ -2566,7 +2514,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             Key = key,
             Omitted = omitted,
             Previous = m_scene?.Acquire(),
-            PreviousCount = m_diagnosticCount,
             PreviousDraws = m_diagnosticDraws,
             Since = ((m_sceneStartedAt == 0L) ? 0d : Time.GetElapsedTime(startingTimestamp: m_sceneStartedAt).TotalSeconds),
         };

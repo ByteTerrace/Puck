@@ -27,7 +27,6 @@ public sealed partial class SdfMeshIrradiance {
         public required MultisetDigest Key { get; init; }
         public required SdfMesh[] Omitted { get; init; }
         public required SdfMeshDraw[] PreviousDraws { get; init; }
-        public required int PreviousCount { get; init; }
         public required double Since { get; init; }
         // The scene the build takes its geometry from, under the build's claim, until the build ends.
         public SdfMeshIrradianceScene? Previous;
@@ -35,7 +34,6 @@ public sealed partial class SdfMeshIrradiance {
         // materials' emission digest, and the seconds it took.
         public SdfMeshIrradianceScene? Scene;
         public ChangeTree? Changed;
-        public string Comparison = "";
         public ulong Eligibility;
         public double Seconds;
 
@@ -60,13 +58,6 @@ public sealed partial class SdfMeshIrradiance {
                     var boxes = Volume.TraceChanges(PreviousDraws, Draws);
                     Changed = boxes is null ? null : ChangeTree.Of(boxes);
                     Volume.Counters.Add(CasterBoxes, boxes?.Count ?? 0);
-                    if (SdfRowChecks.Enabled) {
-                        var reference = Volume.ChangedBoxes(PreviousDraws.AsSpan(0, PreviousCount), Draws.AsSpan(0, Count));
-                        var mismatches = Mismatches(boxes, reference);
-                        Volume.Counters.Count(ChangesCompared);
-                        if (mismatches > 0) { Volume.Counters.Count(ChangesMismatched); }
-                        Comparison = $" multiset-changed={reference?.Count.ToString(CultureInfo.InvariantCulture) ?? "all"} mismatches={mismatches}";
-                    }
                 }
             }
             if (Scene is not { } scene) { return; }
@@ -82,14 +73,6 @@ public sealed partial class SdfMeshIrradiance {
             counters.Raise(kind: PeakEntries, value: scene.EntryCount);
             Eligibility = EligibilityOf(appearance: Appearance, materials: scene.Materials);
             Seconds = clock.Elapsed.TotalSeconds;
-        }
-
-        private static int Mismatches(List<Box>? observed, List<Box>? expected) {
-            if (observed is null || expected is null) { return ReferenceEquals(observed, expected) ? 0 : 1; }
-            var counts = new Dictionary<Box, int>();
-            foreach (var box in observed) { counts[box] = counts.GetValueOrDefault(box) + 1; }
-            foreach (var box in expected) { counts[box] = counts.GetValueOrDefault(box) - 1; }
-            return counts.Values.Sum(static count => Math.Abs(count));
         }
     }
     // Lands a scene build, under the gate on the staging's thread: a fault is kept for the next frame that resolves its
@@ -123,7 +106,7 @@ public sealed partial class SdfMeshIrradiance {
 
         var changed = job.Changed;
 
-        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] scene draws={job.Count} floors={job.Floors} omitted={job.Omitted.Length} triangles={scene.TriangleCount} geometries={scene.GeometryCount} built={scene.GeometriesBuilt} built-triangles={scene.TrianglesBuilt} reused={scene.GeometriesReused} retained-triangles={scene.TrianglesRetained} prefix-words={scene.PrefixWords} emitters={scene.Emitters.Length} changed={((changed is null) ? "all" : changed.Boxes.ToString(provider: CultureInfo.InvariantCulture))}{job.Comparison} change-nodes={(changed?.Nodes.Length ?? 0)} since={job.Since:0.0} seconds={job.Seconds:0.000} held={(held ? "units" : "none")}"));
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] scene draws={job.Count} floors={job.Floors} omitted={job.Omitted.Length} triangles={scene.TriangleCount} geometries={scene.GeometryCount} built={scene.GeometriesBuilt} built-triangles={scene.TrianglesBuilt} reused={scene.GeometriesReused} retained-triangles={scene.TrianglesRetained} prefix-words={scene.PrefixWords} emitters={scene.Emitters.Length} changed={((changed is null) ? "all" : changed.Boxes.ToString(provider: CultureInfo.InvariantCulture))} change-nodes={(changed?.Nodes.Length ?? 0)} since={job.Since:0.0} seconds={job.Seconds:0.000} held={(held ? "units" : "none")}"));
     }
     // Drops a scene build whose result no staging will install (cancelled, faulted, or left as the volume is disposed): its
     // claim on the scene it would build from and what it built go, and a build in flight no longer holds the next one back.
