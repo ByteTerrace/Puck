@@ -9,6 +9,7 @@ public sealed partial class SdfPassCaptureLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void CapturingOneResidencyDoesNotFreezeAnUnrelatedHeldOrLaterResolvedSource() {
         var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
         var pipelines = SdfTestPipelines.Cache();
         var source = Frame();
         var ownCaptures = 0;

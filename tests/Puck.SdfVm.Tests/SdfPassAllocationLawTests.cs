@@ -46,9 +46,8 @@ public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
             reason: () => view.NotReadyReason
         );
 
-        for (var frame = 0; (frame < 4); frame++) {
-            _ = view.Produce(context: in context);
-        }
+        // A view can already render while its lighting and mesh publications are still landing.
+        view.SettleToRest(context: in context);
 
         var buffers = naming.Applied
             .Where(predicate: static entry => (entry.Kind == GpuObjectKind.Buffer))

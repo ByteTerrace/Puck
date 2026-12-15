@@ -12,6 +12,9 @@ internal sealed class MeshBakeTestRun(SdfMeshPathBake bake, bool ownsLibrary = t
     public SdfMeshDresser Dresser { get; } = new(bake);
 
     private bool m_disposed;
+    // The driver owns each take it offers for inspection. Unanswered tickets still hold a readback
+    // reservation after retirement, since a real dispatch can arrive after its bake retires.
+    private readonly List<SdfMeshBakeBatch> m_taken = [];
 
     // Dresses the frame and takes once no group holds a stage on the pool, returning the first batch taken. A take bounds
     // a grid lattice on the pool before it samples it (SdfMeshPathBake.Bounds.cs) and takes nothing for a group it hands
@@ -31,12 +34,15 @@ internal sealed class MeshBakeTestRun(SdfMeshPathBake bake, bool ownsLibrary = t
             return Bake.TryTake(batch: out taken, field: Bake.Program);
         });
 
+        m_taken.Add(taken!);
         return taken!;
     }
 
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
+        foreach (var batch in m_taken) { Bake.Abandon(batch); }
+        m_taken.Clear();
         Dresser.Dispose();
         Bake.Retire();
         if (ownsLibrary) { Bake.Library.Dispose(); }

@@ -22,7 +22,9 @@ public sealed class SdfWorldResidencyShaderReloadLawTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-test-");
         var root = scratch.RootPath;
 
-        var context = Context(gpu: new FakeGpuDevice());
+        var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
+        var context = Context(gpu);
         var changed = SdfTestPipelines.Kernels(mask: 2);
         using var node = Node();
 
@@ -89,7 +91,9 @@ public sealed class SdfWorldResidencyShaderReloadLawTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-test-");
         var root = scratch.RootPath;
 
-        var context = Context(gpu: new FakeGpuDevice());
+        var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
+        var context = Context(gpu);
         var passes = SdfKernelSet.PassesDirectory(tree: root);
         var mask = Path.Combine(
             path1: passes,
@@ -189,7 +193,9 @@ public sealed class SdfWorldResidencyShaderReloadLawTests {
         Assert.NotEqual(actual: retuned, expected: SdfRenderHlsl.Generate());
         File.WriteAllText(contents: retuned, path: render);
 
-        var context = Context(gpu: new FakeGpuDevice());
+        var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
+        var context = Context(gpu);
         using var node = Node();
 
         node.ProduceFirstFrame(context: in context);

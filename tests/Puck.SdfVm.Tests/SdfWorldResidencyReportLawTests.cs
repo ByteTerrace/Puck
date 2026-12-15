@@ -1,5 +1,4 @@
 using System.Numerics;
-using Puck.Hosting;
 using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -74,7 +73,6 @@ public sealed class SdfWorldResidencyReportLawTests {
         pipelines: SdfTestPipelines.Cache(),
         width: Extent
     );
-    private static FrameContext Context() => SdfTestFrames.Context(device: new FakeGpuDevice(), extent: Extent);
     // The debug view mode a pass block of the residency's latest frame carries, as a view's pass writes it.
     private static int BlockDebugMode(SdfWorldResidency residency, SdfFrame frame) {
         var block = new byte[SdfFrameBlock.SizeBytes];
@@ -98,6 +96,9 @@ public sealed class SdfWorldResidencyReportLawTests {
     public void TheLiveProgramReportIsTheResidentProgramsAndTheFramesVolumes() {
         var program = Program();
         var frame = Frame(program: program);
+        var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
         using var residency = Residency(frame: frame);
 
         // The program exercises every clause of the report.
@@ -110,7 +111,7 @@ public sealed class SdfWorldResidencyReportLawTests {
         Assert.Empty(collection: residency.LiveProgramFieldScopeClamps);
         Assert.Equal(expected: 0, actual: residency.LiveProgramSegments);
 
-        residency.ProduceFirstFrame(context: Context());
+        residency.ProduceFirstFrame(context: in context);
 
         Assert.Equal(
             actual: (residency.LiveProgramWords, residency.LiveProgramInstances, residency.LiveProgramStepScale, residency.LiveProgramStepScaleBinder, residency.LiveVolumes),
@@ -131,7 +132,9 @@ public sealed class SdfWorldResidencyReportLawTests {
         Assert.True(condition: DebugViewModes.TryParse(mode: out var depth, name: "depth"));
 
         var frame = Frame(program: Program());
-        var context = Context();
+        var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
         using var residency = Residency(frame: frame);
 
         // Set before the tables exist, the mode reaches the first frame's blocks.

@@ -9,6 +9,7 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void AFailedSynchronousLeaseAcquireReleasesEveryLeaseItTook() {
         var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
         var pipelines = SdfTestPipelines.Cache();
         using var residency = new SdfWorldResidency(
             frameSource: new FixedFrameSource(frame: Frame()),

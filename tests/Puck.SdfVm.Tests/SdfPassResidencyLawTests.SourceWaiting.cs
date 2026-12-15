@@ -9,12 +9,14 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     public void APredictedArrivalStagesWithoutRenderingAndAnUnreadNeighbourCostsNoCapture() {
         var source = new WaitingFrameSource(Frame());
         var idle = new WaitingFrameSource(Frame());
+        var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
         using var approaching = new SdfWorldResidency(frameSource: source, height: Extent, width: Extent,
             name: "approaching", kernels: SdfTestPipelines.Kernels(), pipelines: SdfTestPipelines.Cache());
         using var unread = new SdfWorldResidency(frameSource: idle, height: Extent, width: Extent,
             name: "unread", kernels: SdfTestPipelines.Kernels(), pipelines: SdfTestPipelines.Cache());
         var passes = new SdfWorldPasses(resolve: name => new SdfWorldView(name == "lead" ? approaching : unread, 0));
-        var context = SdfTestFrames.Context(device: new FakeGpuDevice(), extent: Extent);
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
         _ = passes.CounterOf("lead");
         _ = passes.CounterOf("other");
         approaching.Want("root", "lead", 4f);

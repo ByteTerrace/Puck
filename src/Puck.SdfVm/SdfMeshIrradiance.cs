@@ -959,7 +959,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Term(holds: ((m_traceFault is not null) || (TraceActive && (m_owed || !m_filling))), term: SdfMeshSettling.Worker, name: (((names is not null) && (m_traceFault is { } traceFault))
             ? $"worker-faulted:{traceFault.GetBaseException().GetType().Name}:{traceFault.GetBaseException().Message}"
             : ((names is not null) ? DescribeWorker() : "worker")));
-        Term(holds: (SceneBuilding || (m_buildFault is not null)), term: SdfMeshSettling.Build, name: (((names is not null) && (m_buildFault is { } buildFault)) ? $"build-faulted:{buildFault.GetBaseException().GetType().Name}:{buildFault.GetBaseException().Message}" : "build"));
+        Term(holds: SceneOwed, term: SdfMeshSettling.Build, name: (((names is not null) && (m_buildFault is { } buildFault)) ? $"build-faulted:{buildFault.GetBaseException().GetType().Name}:{buildFault.GetBaseException().Message}" : "build"));
         Term(holds: RecoveringFromFault, term: SdfMeshSettling.Recovering, name: ((names is null) ? "recovering" : $"recovering-from-{m_fault}"));
         Term(holds: ((m_scene is not null) && m_owed), term: SdfMeshSettling.Owed, name: "owed");
         Term(holds: m_refillOwed, term: SdfMeshSettling.Refill, name: "refill");
@@ -1062,7 +1062,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         Term(holds: m_volumeReplacementOwed, name: "volume-allocation");
         Term(holds: (m_traceFault is not null), name: "worker-faulted");
-        Term(holds: (SceneBuilding || (m_buildFault is not null)), name: "scene-build");
+        Term(holds: SceneOwed, name: "scene-build");
         Term(holds: ((m_scene is not null) && m_traceOwed), name: "trace-owed");
         Term(holds: m_refillOwed, name: "refill");
         Term(holds: (!m_readersFilled && Unwritten), name: "unwritten");
@@ -1208,7 +1208,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 EndPublication();
             }
             // With no observer, keep the windows and publication for the next reader.
-            if (demand.Observers.IsEmpty) { return m_published; }
+            if (demand.Observers.IsEmpty) { m_sceneRefusedAt = null; return m_published; }
         }
 
         // A lighting-converged frame builds its own scene, prepares its own volume, refills its own windows, and drives the
@@ -2440,6 +2440,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         ((m_sceneStartedAt == 0L) || !bakePending || (Time.GetElapsedTime(startingTimestamp: m_sceneStartedAt) >= PendingSceneInterval))));
     // The probes traced since the installed scene was (Install, Batch).
     private long m_tracedSinceScene;
+    // A refused scene is still owed until its retry lands, the previous scene stands again, or its observer leaves.
+    // The retry interval keeps another build from starting. It cannot make the volume ready.
+    private bool SceneOwed => SceneBuilding || m_buildFault is not null || m_sceneRefusedAt is not null;
     // Whether a scene build is under way: its job not yet landed, or a scene it built waiting for the trace units to end
     // (m_pendingInstall). Under the gate.
     private bool SceneBuilding => ((m_build is not null) || (m_pendingInstall is not null));

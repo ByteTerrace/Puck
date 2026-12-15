@@ -109,7 +109,7 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
     public void AConvergingFramesSceneBuildThatFaultsAfterItsSliceKeepsTheFrameWithheldAndReportsTheFault() {
         const BindingFlags Private = (BindingFlags.Instance | BindingFlags.NonPublic);
         var plinth = Box(low: new Vector3(x: 1f, y: 0f, z: 1f), high: new Vector3(x: 2f, y: 1f, z: 2f));
-        var trap = new FaultingIndices(indices: plinth.Indices.ToArray(), owner: Environment.CurrentManagedThreadId);
+        using var trap = new FaultingIndices(indices: plinth.Indices.ToArray(), owner: Environment.CurrentManagedThreadId);
         var frame = Frame();
 
         frame = frame with { ConvergesLighting = true, MeshDraws = [.. frame.MeshDraws, Draw(mesh: new SdfMesh(indices: trap.Memory, positions: plinth.Positions))] };
@@ -144,20 +144,51 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
             trap.Release();
         }
     }
+    [Fact]
+    public void ARefusedSceneStillOwesItsBuildUntilTheRetryPublishes() {
+        var box = Box(new Vector3(-1f), new Vector3(1f));
+        using var trap = new FaultingIndices(box.Indices.ToArray(), Environment.CurrentManagedThreadId, refuse: true);
+        var frame = Frame() with { MeshDraws = [Draw(new SdfMesh(indices: trap.Memory, positions: box.Positions))] };
+        var volume = Volume();
+
+        // Freeze the retry clock. The worker loses its workspace just as it starts to read the mesh.
+        trap.Release();
+        TestLiveness.Until(reason: volume.Describe, step: () => {
+            _ = volume.Stage(frame, SdfIndirectTier.Medium, bakePending: false, write: static _ => { });
+            return trap.Refused && !volume.HostWorking;
+        });
+        // Land the refusal with a staging even if the job finished as the loop tested HostWorking.
+        _ = volume.Stage(frame, SdfIndirectTier.Medium, bakePending: false, write: static _ => { });
+        Assert.False(volume.Readiness.Settled, volume.Describe());
+        Assert.True(volume.SettlingNow.HasFlag(SdfMeshSettling.Build));
+        Step(volume, TimeSpan.FromSeconds(5));
+        trap.Resume();
+        _ = Trace(volume, frame, SdfIndirectTier.Medium);
+        Assert.True(volume.Readiness.Settled);
+    }
+
     // Indices a mesh reads freely on the thread that made it and that fault anywhere else once released, so a scene
     // build on the pool is held until the law lets it fail.
-    private sealed class FaultingIndices(uint[] indices, int owner) : System.Buffers.MemoryManager<uint> {
+    private sealed class FaultingIndices(uint[] indices, int owner, bool refuse = false) : System.Buffers.MemoryManager<uint> {
+        private volatile bool m_resumed;
+        public volatile bool Refused;
+        public void Resume() => m_resumed = true;
         private readonly ManualResetEventSlim m_released = new();
 
         public void Release() => m_released.Set();
         public override Span<uint> GetSpan() {
             if (Environment.CurrentManagedThreadId == owner) { return indices; }
             _ = m_released.Wait(millisecondsTimeout: 30_000);
+            if (m_resumed) { return indices; }
+            if (refuse) {
+                Refused = true;
+                throw new Puck.Abstractions.Memory.HostMemoryRefusedException("sdf.mesh-gi.scene-build", 1200);
+            }
             throw new InvalidOperationException(message: "The trapped mesh's indices fault its scene build.");
         }
         public override System.Buffers.MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
         public override void Unpin() { }
-        protected override void Dispose(bool disposing) { }
+        protected override void Dispose(bool disposing) { if (disposing) { m_released.Dispose(); } }
     }
     /// <summary>THE LAW: on the host loop's pump a lighting-converged frame drives its drain on its own thread only within
     /// its iteration's allowance, and waits on no background job. With no allowance its drain spans iterations, a control
@@ -195,6 +226,7 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
                 HostWaits.BeginPumpIteration(allowance: TimeSpan.Zero);
                 var dimming = interrupted is not null;
 
+                Step(volume);
                 phases++;
                 parameters = volume.Stage(bakePending: false, frame: (dimming ? dimmed : frame), tier: SdfIndirectTier.High, write: memory => words = memory.ToArray());
 

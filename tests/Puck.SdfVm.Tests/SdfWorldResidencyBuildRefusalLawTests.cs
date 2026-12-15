@@ -307,8 +307,11 @@ public sealed class SdfWorldResidencyBuildRefusalLawTests {
         rig.AssertOnlyThePipelineSetIsHeld();
 
         rig.Faults.Disarm();
+        // A successful table build can precede the last of the view pipelines.
+        // Count attempts across the wait and the unchanged frames that follow it.
+        rig.Node.ProduceFirstFrame(context: in rig.Context);
         rig.ProduceUnchanged(frames: Frames);
-        Assert.True(condition: rig.Node.IsReady);
+        Assert.True(condition: rig.Node.IsReady, userMessage: rig.Node.NotReadyReason);
         Assert.Null(@object: rig.Node.NotReadyReason);
         Assert.Equal(
             actual: rig.EngineAttempts,
@@ -398,7 +401,10 @@ public sealed class SdfWorldResidencyBuildRefusalLawTests {
         }
         // Replaces the frame's program with an equal one built again: a new program is a changed build input.
         public void ChangeProgram() => m_source.Frame = (m_source.Frame with { Program = SdfTestFrames.UnitSphere() });
-        public void Dispose() => Node.Dispose();
+        public void Dispose() {
+            Node.Dispose();
+            Gpu.Services.Retirement.Drain();
+        }
         // Produces frames that change no build input, each presenting nothing new unless the node is ready.
         public void ProduceUnchanged(int frames) {
             for (var frame = 0; (frame < frames); frame++) {

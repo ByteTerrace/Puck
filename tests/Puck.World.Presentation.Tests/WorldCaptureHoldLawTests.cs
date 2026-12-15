@@ -601,7 +601,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
             run.Iterate();
         }
 
-        Assert.True(condition: run.View.IsReady);
+        Assert.True(condition: run.View.IsReady, userMessage: run.View.NotReadyReason);
         Assert.False(condition: request.Completion.IsCompleted);
         Assert.Equal(
             expected: armed,

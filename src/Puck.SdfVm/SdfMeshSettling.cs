@@ -10,7 +10,7 @@ public enum SdfMeshSettling {
     CameraSample = (1 << 0),
     /// <summary>The worker is tracing or relighting probes, or faulted.</summary>
     Worker = (1 << 1),
-    /// <summary>A trace scene is building, or its build faulted.</summary>
+    /// <summary>A trace scene is building, awaiting a retry after refusal, or faulted.</summary>
     Build = (1 << 2),
     /// <summary>The volume waits out a fault before it rebuilds.</summary>
     Recovering = (1 << 3),

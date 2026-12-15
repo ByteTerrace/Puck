@@ -109,7 +109,7 @@ public sealed class SdfWorldResidencyWorkLawTests {
         private readonly FrameContext m_context;
 
         public Rig() {
-            var gpu = new FakeGpuDevice(clock: m_clock);
+            m_gpu = new FakeGpuDevice(clock: m_clock);
             var frame = SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent) with {
                 // A source supplies its lights and sky; a frame left without them builds the defaults again in each copy
                 // the dresser takes, which is no cost of counting.
@@ -125,12 +125,17 @@ public sealed class SdfWorldResidencyWorkLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
-            m_context = SdfTestFrames.Context(device: gpu, extent: Extent);
+            m_context = SdfTestFrames.Context(device: m_gpu, extent: Extent);
         }
 
         public SdfWorldResidency Node { get; }
 
-        public void Dispose() => Node.Dispose();
+        private readonly FakeGpuDevice m_gpu;
+
+        public void Dispose() {
+            Node.Dispose();
+            m_gpu.Services.Retirement.Drain();
+        }
         public void Produce() {
             m_clock.Advance(by: VirtualClock.Frame);
             Node.ProduceFrame(context: in m_context);

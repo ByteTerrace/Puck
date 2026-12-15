@@ -25,6 +25,7 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     [Theory]
     public void AViewFollowsAnotherResidencyInPlaceWhenItsPassesCanRecordIt(int otherInstances, bool followsInPlace, bool capture) {
         var gpu = new FakeGpuDevice();
+        using var retirement = new SdfTestRetirement(gpu);
         var pipelines = SdfTestPipelines.Cache();
         var first = new SdfWorldResidency(
             frameSource: new FixedFrameSource(frame: Frame()),

@@ -1,6 +1,8 @@
 using Puck.Abstractions.Gpu;
 using Puck.Hosting.Jobs;
 
+[assembly: Xunit.AssemblyFixture(typeof(Puck.SdfVm.Tests.SdfReadbackLifetime))]
+
 namespace Puck.SdfVm.Tests;
 
 // A discrete DirectX device's memory as the residency laws stand it: a 64 GiB machine whose device-local segment's budget a
@@ -23,4 +25,24 @@ internal static class SdfTestMemory {
             segments: segments,
             serial: serial
         ));
+}
+
+// A released residency queues its tables for device retirement. A fixture that drives a
+// residency directly must finish retirement after the last residency on the device,
+// just as SdfTestView does, or a submitted readback keeps its reservation.
+internal readonly struct SdfTestRetirement(IGpuDeviceContext device) : IDisposable {
+    public void Dispose() => device.Services.Retirement.Drain();
+}
+
+// Individual classes may share the host account while running in parallel. Once the last
+// class has retired its devices, only workers finishing a read can still hold a window.
+public sealed class SdfReadbackLifetime : IDisposable {
+    public void Dispose() {
+        static long Reserved() => MemoryAccount.Shared.ReadOwners().Owners
+            .Where(owner => owner.Name == "mesh-bake-readback")
+            .Sum(owner => owner.ReservationPeak);
+
+        Puck.Testing.TestLiveness.Until(step: () => Reserved() == 0L,
+            reason: () => $"Retired mesh bakes still reserve {Reserved()} bytes for readback.");
+    }
 }

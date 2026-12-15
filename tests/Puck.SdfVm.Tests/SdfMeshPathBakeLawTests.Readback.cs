@@ -62,6 +62,17 @@ public sealed partial class SdfMeshPathBakeLawTests {
         DriveWithoutTakingWhileWorking(bake: bake, dresser: run.Dresser, frame: secondFrame, materials: secondMaterials, shapes: after);
         Assert.Equal(expected: 0L, actual: ReadbackReserved(account: account));
     }
+    [Fact]
+    public void InspectingABatchWithoutDispatchingItReturnsTheReadbackOnDisposal() {
+        var account = SdfTestMemory.Account();
+        var (program, _) = Program([Shapes[0]]);
+        using (var run = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "inspection" })) {
+            _ = run.TakeOffered(new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f });
+            Assert.Equal(SdfMeshPathBake.ReadbackBytes, ReadbackReserved(account));
+        }
+        Assert.Equal(0L, ReadbackReserved(account));
+    }
+
     // The last group to land lets the window go as it lands, with no take after it: a bake that settles holds nothing
     // for answers it will never ask.
     [Fact]

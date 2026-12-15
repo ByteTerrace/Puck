@@ -135,7 +135,7 @@ public sealed class SdfFrameDressingAllocationLawTests {
 
         public Rig() {
             var emitter = new SphereEmitter();
-            var gpu = new FakeGpuDevice();
+            m_gpu = new FakeGpuDevice();
 
             m_source = new SdfCompositionFrameSource(dresser: m_dresser, emitters: [emitter]);
             Residency = new SdfWorldResidency(
@@ -146,7 +146,7 @@ public sealed class SdfFrameDressingAllocationLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
-            Context = SdfTestFrames.Context(device: gpu, extent: Extent);
+            Context = SdfTestFrames.Context(device: m_gpu, extent: Extent);
         }
 
         public SdfWorldResidency Residency { get; }
@@ -159,6 +159,11 @@ public sealed class SdfFrameDressingAllocationLawTests {
             m_dresser.Prime();
             for (var warm = 0; (warm < 8); warm++) { _ = Capture(); }
         }
-        public void Dispose() => Residency.Dispose();
+        private readonly FakeGpuDevice m_gpu;
+
+        public void Dispose() {
+            Residency.Dispose();
+            m_gpu.Services.Retirement.Drain();
+        }
     }
 }

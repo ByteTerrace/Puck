@@ -240,6 +240,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         ) with {
             MovedTransforms = moved,
         };
+        using var retirement = new SdfTestRetirement(gpu);
         using var node = new SdfWorldResidency(
             frameSource: new FixedFrameSource(frame: frame),
             height: Extent,

@@ -156,7 +156,7 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
         private volatile bool m_fails = true;
 
         public Rig(Action<GpuComputePipelineDescription>? beforeComputePipeline = null) {
-            var gpu = new FakeGpuDevice() {
+            m_gpu = new FakeGpuDevice() {
                 BeforeComputePipeline = description => {
                     lock (m_gate) {
                         m_attempts[description.Name] = (Attempts(name: description.Name) + 1);
@@ -179,7 +179,7 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
-            Context = SdfTestFrames.Context(device: gpu, extent: Extent);
+            Context = SdfTestFrames.Context(device: m_gpu, extent: Extent);
         }
 
         public FrameContext Context;
@@ -216,7 +216,12 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
                 return m_attempts.GetValueOrDefault(key: name);
             }
         }
-        public void Dispose() => Residency.Dispose();
+        private readonly FakeGpuDevice m_gpu;
+
+        public void Dispose() {
+            Residency.Dispose();
+            m_gpu.Services.Retirement.Drain();
+        }
         // Produces a run of frames, waiting out the residency's builds between them.
         public void ProduceFrames() {
             for (var frame = 0; (frame < Frames); frame++) {
