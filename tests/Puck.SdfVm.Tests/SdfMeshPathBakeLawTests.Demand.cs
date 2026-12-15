@@ -28,6 +28,39 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Contains("floor-evicted=0 ", floors);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AResolvedSolidKeepsItsZeroSurfaceAtTheCoarsestRung(bool union) {
+        var box = Shapes[2];
+        Shape[] shapes = union ? [box, box with { Center = box.Center + 0.2f * Vector3.UnitX }] : [box];
+        var (program, materials) = Program(shapes);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            PlannedTier = group => group.CoarsestTier,
+            Residency = "solid",
+        });
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+        var searches = new List<(float SurfaceIso, float Cell)>();
+        TestLiveness.Until(reason: run.Bake.Describe, step: () => {
+            _ = run.Dresser.Dress(frame);
+            if (run.Bake.TryTake(run.Bake.Program, out var batch)) {
+                foreach (var lattice in batch.Lattices) {
+                    if (lattice.Searches) { searches.Add((lattice.SurfaceIso, lattice.Cell.X)); }
+                }
+                run.Bake.Complete(batch: batch, samples: Answer(batch, materials, shapes));
+            }
+            return !run.Bake.Pending;
+        });
+        Assert.NotEmpty(searches);
+        Assert.All(searches, lattice => {
+            Assert.Equal(0f, lattice.SurfaceIso);
+            Assert.InRange(lattice.Cell, float.Epsilon, 0.2f);
+        });
+        var points = run.Dresser.Dress(frame).DressedDraws().SelectMany(d => d.Mesh.Positions.ToArray()).ToArray();
+        Assert.NotEmpty(points);
+        Assert.All(points, p => Assert.InRange(Nearest(p, shapes.Length, 0, shapes).Value, -0.01f, 0.01f));
+    }
+
     [Fact]
     public void AThinSheetPastItsFloorUsesTheOutwardSurfaceThroughoutTheSearch() {
         Shape[] shapes = [Shapes[2] with { Half = new Vector3(1f, 0.001f, 1f) }];

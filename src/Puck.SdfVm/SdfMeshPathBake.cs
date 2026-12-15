@@ -3326,7 +3326,6 @@ public sealed partial class SdfMeshPathBake {
         // Every cell of text the surface can enter refines (its glyph region is a bound's), so the slab's thin axis needs
         // only a sample through its middle; FinalMinimum there would have the refinement split cells already finer than
         // the stroke detail as many times again, spending the fine-sample budget across the slab's depth.
-        // A tier past the group's floor coarsens the lattice itself, and its thin axes with it.
         var longest = FinalLongest(group, tier, bounds);
         var minimum = Math.Min(val1: (text ? TextMinimum : FinalMinimum), val2: longest);
         var lattice = Lattice(group, longest, minimum, true, bounds) with { Gradients = false };
@@ -3389,10 +3388,22 @@ public sealed partial class SdfMeshPathBake {
     // splitting each cell further; one scaled down splits as at its own size, its coarser metre already asking less.
     private static int MostRefinementOf(Group group) =>
         Math.Clamp(value: ((int)MathF.Ceiling(x: (MaxRefinement / group.Metre))), min: MaxRefinement, max: MaxDetailRefinement);
-    // The samples a group's final lattice takes along the longest axis of its box as it stands: FinalSamples at or under
-    // its floor tier, and past it the corners of the cells its tier's cell fits there (SdfMeshTier.LatticeSamples).
-    private static int FinalLongest(Group group, int tier, (Vector3 Low, Vector3 High) box) =>
-        SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (box.High - box.Low)), most: FinalSamples, tier: tier);
+    // A two-cell span can lose the original interior of a single body or an
+    // overlapping blend. Keep the minimum span before adding its exterior
+    // ring. Widely spaced members can still coarsen together at the requested
+    // tier, where a denser grid across the gaps need not resolve any member.
+    private static int FinalLongest(Group group, int tier, (Vector3 Low, Vector3 High) box) {
+        var samples = SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (box.High - box.Low)), most: FinalSamples, tier: tier);
+        if (samples >= FinalMinimum) { return samples; }
+
+        var (low, high) = box;
+        foreach (var member in group.Members) {
+            low = Vector3.Max(low, member.Low);
+            high = Vector3.Min(high, member.High);
+            if (low.X >= high.X || low.Y >= high.Y || low.Z >= high.Z) { return samples; }
+        }
+        return FinalMinimum;
+    }
     // The fine cells along each axis a region whose own spacing is `spacing` asks a final lattice of `coarse` spacing to
     // split a coarse cell into: the fewest that reach it, from two to `most`. The lattice splits each region cell the
     // fewest times the finest region's factor divides into by a power of two that still reach its own
