@@ -312,7 +312,7 @@ public sealed class VulkanImportedWritableImage : IGpuExportableImage {
     /// <summary>Releases the command buffers, the view, the imported image and its memory, and the imported semaphore.
     /// Safe to call more than once.</summary>
     public void Dispose() {
-        if (m_disposed) {
+        if (m_disposed || m_logicalDevice.Commands.IsKept) {
             return;
         }
 

@@ -260,7 +260,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     /// <exception cref="InvalidOperationException">An allocation the device's memory counts still hold was never
     /// released by its owner; the device is destroyed first, and the message names each leaked allocation.</exception>
     public void Dispose() {
-        if (m_disposed) {
+        if (m_disposed || Commands.IsKept) {
             return;
         }
 
@@ -287,7 +287,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     /// TEARDOWN just means "there is nothing left to drain". For use in Dispose / device-loss paths only — the frame loop
     /// calls the throwing <see cref="WaitIdle"/> so a genuine loss surfaces and triggers recovery. A no-op once disposed.</summary>
     public void TryWaitIdle() {
-        if (m_disposed) {
+        if (m_disposed || Commands.IsKept) {
             return;
         }
 
@@ -305,8 +305,9 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     /// <exception cref="DeviceLostException">The driver reported the device lost.</exception>
     /// <exception cref="VulkanException">A submit or fence call failed.</exception>
     public void WaitIdle() {
+        // The drain fence can still be armed when the deadline expires. Never submit that fence again.
         ObjectDisposedException.ThrowIf(
-            condition: m_disposed,
+            condition: m_disposed || Commands.IsKept,
             instance: this
         );
 

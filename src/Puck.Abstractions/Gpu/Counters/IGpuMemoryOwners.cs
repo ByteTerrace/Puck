@@ -15,6 +15,12 @@ public interface IGpuMemoryOwners {
     /// their pool and report physical releases back to the account. Owners unregister at device teardown.</summary>
     event Action? TrimRequested;
 
+    /// <summary>Reads the pool's current play limit for sizing new shared heaps. Admission still checks the
+    /// request against the room left at the time of creation.</summary>
+    /// <param name="pool">The physical pool where the resource is expected to land.</param>
+    /// <returns>The limit in bytes, or null for an unbounded pool.</returns>
+    long? Limit(PhysicalMemory pool);
+
     /// <summary>Answers whether an allocation may be made in a segment, before the device is asked: the segment's pool
     /// has room for it beside everything held and promised there, and the segment has room under its own limit. A grant
     /// promises its bytes until <see cref="Settle"/> is called for it, which happens exactly once. Called outside the

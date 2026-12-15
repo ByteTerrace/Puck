@@ -229,6 +229,12 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
             return SegmentsOfLocked(device: device);
         }
     }
+    /// <summary>Reads the current limit of the pool a placement will spend from, without making a grant.</summary>
+    /// <param name="device">The registered device.</param>
+    /// <param name="role">The new resource's role.</param>
+    /// <returns>The pool limit in bytes or null when no budget is available.</returns>
+    public long? PlacementLimit(nint device, GpuMemoryRole role) =>
+        m_owners?.Limit(pool: SegmentsOf(device: device).ExpectedPool(role: role));
     /// <summary>Reads every segment row: its held, peak, allocated and released bytes, the part of its held bytes the
     /// families name, and its placement disagreements, under the ledger's lock.</summary>
     /// <returns>The rows, by segment index then pool.</returns>

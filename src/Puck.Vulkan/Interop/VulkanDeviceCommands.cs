@@ -13,6 +13,19 @@ namespace Puck.Vulkan.Interop;
 /// again or reused for another device.
 /// </summary>
 public sealed unsafe class VulkanDeviceCommands {
+    // Every child carries the command table of the device that made it. Remember the actual drain owner
+    // here so even a late release through a buffer API sees the decision made by the launcher or presenter.
+    private IGpuDeviceContext? m_teardownOwner;
+
+    /// <summary>Associates this command table with the context that drains its queue, before publication.</summary>
+    /// <param name="owner">The renderer or headless device.</param>
+    public void TrackTeardown(IGpuDeviceContext owner) {
+        ArgumentNullException.ThrowIfNull(owner);
+        m_teardownOwner = owner;
+    }
+    /// <summary>Gets whether the queue may still reference this device's resources after teardown.</summary>
+    public bool IsKept => GpuTeardown.IsKept(closure: m_teardownOwner);
+
     /// <summary>Gets the memory this device sub-allocates its buffers and offscreen images from.</summary>
     public VulkanMemoryArena Arena => (m_arena ??= new VulkanMemoryArena(device: this));
     /// <summary>Gets the creations gate of the logical device that owns this table (<see cref="VulkanLogicalDevice.Hold"/>),
@@ -659,7 +672,7 @@ public sealed unsafe class VulkanDeviceCommands {
     /// <param name="destroy">The entry point from this table: <see cref="DestroyPipeline"/>, <see cref="FreeMemory"/>, and so on.</param>
     /// <param name="handle">The native handle to release, or zero.</param>
     public void Destroy(delegate* unmanaged[Cdecl]<nint, nint, nint, void> destroy, nint handle) {
-        if ((0 != handle) && !IsDestroyed) {
+        if ((0 != handle) && !IsDestroyed && !IsKept) {
             // The same field value this table resolved, so an address comparison identifies vkFreeMemory.
             if (((nint)destroy) == ((nint)FreeMemory)) {
                 _ = Memory?.CountReleased(
@@ -748,6 +761,7 @@ public sealed unsafe class VulkanDeviceCommands {
     /// <param name="handle">The native handle to destroy, or zero.</param>
     /// <param name="memoryHandle">The native <c>VkDeviceMemory</c> handle bound to it, or zero.</param>
     public void Destroy(delegate* unmanaged[Cdecl]<nint, nint, nint, void> destroy, nint handle, nint memoryHandle) {
+        if (IsKept) { return; }
         // A block of the arena is the arena's alone to free: the resource's range goes back to it, and no destroy, late or
         // repeated, frees the block itself. The range goes back BEFORE the handle is destroyed: once destroyed, a creation
         // on another thread may be handed the same handle value, and must find no range still standing under it. A range

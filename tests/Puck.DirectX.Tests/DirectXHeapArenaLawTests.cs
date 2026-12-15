@@ -22,6 +22,14 @@ public sealed class HeapArenaCollection;
 public sealed unsafe class DirectXHeapArenaLawTests {
     private const ulong Heap = DirectXHeapArena.HeapBytes;
 
+    [Fact]
+    public void SharedGrowthReflectsThePoolAndTheKindOfMapping() {
+        Assert.Equal(18UL << 20, GpuMemoryBlocks.SharedBytes(GpuMemoryRole.DeviceLocal, 4608L << 20));
+        Assert.Equal(4UL << 20, GpuMemoryBlocks.SharedBytes(GpuMemoryRole.HostVisible, 6144L << 20));
+        Assert.Equal(1UL << 20, GpuMemoryBlocks.SharedBytes(GpuMemoryRole.HostVisibleDeviceLocal, 1024L << 20));
+        Assert.Equal(65536UL, GpuMemoryBlocks.SharedBytes(GpuMemoryRole.HostVisible, 0));
+    }
+
     private static readonly HRESULT Ok = new(value: 0);
     private static readonly HRESULT OutOfMemory = new(value: unchecked((int)0x8007000E));
 
@@ -66,7 +74,7 @@ public sealed unsafe class DirectXHeapArenaLawTests {
         Assert.Equal(expected: 4, actual: arena.Heaps);
         Assert.Equal(
             expected: [
-                $"heap 1 {Heap} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
+                $"heap 1 {GpuMemoryBlocks.StagingBytes} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
                 $"place {first} heap 1 at 0",
                 $"place {second} heap 1 at 65536",
                 $"heap 2 {Heap} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES}",
@@ -168,7 +176,7 @@ public sealed unsafe class DirectXHeapArenaLawTests {
                 $"place {sibling} heap 1 at 65536",
                 $"heap 2 {Heap} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
                 $"place {plain} heap 2 at 0",
-                $"heap 3 {Heap} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
+                $"heap 3 {GpuMemoryBlocks.StagingBytes} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}",
                 $"place {upload} heap 3 at 0",
             ],
             actual: calls.Log

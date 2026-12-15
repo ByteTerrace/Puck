@@ -10,7 +10,7 @@ namespace Puck.DirectX;
 
 /// <summary>
 /// The heaps one device places its buffers and images in, in place of a committed resource each: a
-/// <see cref="GpuMemoryPool{TKey, TBlock}"/> of heaps of <see cref="HeapBytes"/> per heap type, resource category (buffers,
+/// <see cref="GpuMemoryPool{TKey, TBlock}"/> of heaps up to <see cref="HeapBytes"/> per heap type, resource category (buffers,
 /// render-target or depth textures, other textures, kept apart as resource heap tier 1 asks; a texture on a shared or
 /// flagged heap stays committed, see <see cref="DirectXTextures.Create"/>) and role, each resource placed at an offset aligned
 /// as the device reports for it. The pool's policy decides which heap a resource takes and when a heap goes. The device's
@@ -26,8 +26,8 @@ namespace Puck.DirectX;
 /// </summary>
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe class DirectXHeapArena {
-    /// <summary>The bytes of a shared heap.</summary>
-    public const ulong HeapBytes = (64UL << 20);
+    /// <summary>The ceiling for shared heaps.</summary>
+    public const ulong HeapBytes = GpuMemoryBlocks.MaximumBytes;
     /// <summary>The bytes of a heap kept for tiles (<see cref="PlaceTiles"/>): a few of a mapped buffer's chunks, so a heap
     /// empties, and is freed once idle, once those few are unmapped. A buffer gives chunks back scattered across the heaps that
     /// backed them, and a heap holding many chunks strands most of what a shrink returns.</summary>
@@ -113,7 +113,8 @@ public sealed unsafe class DirectXHeapArena {
 
         // The resource is created and registered under the pool's lock, so FreeAll, which takes it too, never releases its
         // heap between the placement and the creation, and its sweep of Placed sees every resource the arena created.
-        return ((ID3D12Resource*)m_pool.Place(alignment: info.Alignment, key: new HeapKey(Type: heapType, Category: category, Role: role, Tiles: false, Priority: ((role == GpuMemoryRole.DeviceLocal) ? PriorityOf(family: family) : GpuResidencyPriority.Normal)), payer: family, size: info.SizeInBytes, bind: placement => {
+        var growth = GpuMemoryBlocks.SharedBytes(role: role, limit: m_memory?.PlacementLimit(device: m_device, role: role));
+        return ((ID3D12Resource*)m_pool.Place(alignment: info.Alignment, key: new HeapKey(Type: heapType, Category: category, Role: role, Tiles: false, Priority: ((role == GpuMemoryRole.DeviceLocal) ? PriorityOf(family: family) : GpuResidencyPriority.Normal)), payer: family, size: info.SizeInBytes, sharedBytes: growth, bind: placement => {
             var placedDescription = resourceDescription;
             var placedClear = clear;
             ID3D12Resource* resource = null;

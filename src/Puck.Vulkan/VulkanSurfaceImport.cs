@@ -136,7 +136,7 @@ public sealed class VulkanSurfaceImport : IDisposable {
     /// <exception cref="InvalidOperationException">The device was destroyed first, so these resources can no longer be
     /// destroyed and the owner's teardown order is wrong; the import stays undisposed.</exception>
     public void Dispose() {
-        if (m_disposed) {
+        if (m_disposed || m_device?.Commands.IsKept == true) {
             return;
         }
 

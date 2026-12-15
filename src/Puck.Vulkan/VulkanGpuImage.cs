@@ -130,7 +130,7 @@ public sealed class VulkanGpuImage : IGpuImage {
     }
     /// <inheritdoc/>
     public void Dispose() {
-        if (m_disposed) {
+        if (m_disposed || m_device.IsKept) {
             return;
         }
 

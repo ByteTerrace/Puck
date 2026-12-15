@@ -5,7 +5,7 @@ namespace Puck.Vulkan;
 
 /// <summary>
 /// The device memory one device sub-allocates its buffers and offscreen images from: a
-/// <see cref="GpuMemoryPool{TKey, TBlock}"/> of blocks of <see cref="BlockBytes"/> per memory type, role and resource kind
+/// <see cref="GpuMemoryPool{TKey, TBlock}"/> of blocks up to <see cref="BlockBytes"/> per memory type, role and resource kind
 /// (buffers and images apart, so no block mixes linear and optimal resources within the buffer-image granularity), each
 /// resource bound at an offset aligned as its requirements ask. The pool's policy decides which block a resource takes and
 /// when a block goes. A block holding host-visible memory is mapped once for its life, and a resource's mapping is the
@@ -22,7 +22,7 @@ namespace Puck.Vulkan;
 /// </summary>
 public sealed unsafe class VulkanMemoryArena {
     /// <summary>The bytes of a shared block.</summary>
-    public const ulong BlockBytes = (64UL << 20);
+    public const ulong BlockBytes = GpuMemoryBlocks.MaximumBytes;
     /// <summary>The name a host-visible block's view is listed under in <see cref="HostMappedViews"/>.</summary>
     public const string MappedBlockName = "vulkan-arena-block";
     /// <summary>The bytes of a block kept for a sparse buffer's pages (<see cref="PlacePages"/>): a few of a mapped
@@ -145,7 +145,8 @@ public sealed unsafe class VulkanMemoryArena {
         var key = new BlockKey(Type: memoryTypeIndex, Role: role, Image: image, Priority: ((m_device.MemoryPriorityEnabled && (role == GpuMemoryRole.DeviceLocal)) ? (m_device.Memory?.Priorities.Of(family: family) ?? GpuResidencyPriority.Normal) : GpuResidencyPriority.Normal));
 
         // The bind and its record run inside the pool's lock: a throw from either gives the range back.
-        return m_pool.Place(alignment: alignment, key: key, payer: family, size: size, bind: placement => {
+        var growth = GpuMemoryBlocks.SharedBytes(role: role, limit: m_device.Memory?.PlacementLimit(device: m_device.Handle, role: role));
+        return m_pool.Place(alignment: alignment, key: key, payer: family, size: size, sharedBytes: growth, bind: placement => {
             lock (m_gate) {
                 // A handle still recorded is one whose release never came; binding over it would orphan its range.
                 if (m_slices.ContainsKey(key: (resource, image))) {
@@ -207,6 +208,7 @@ public sealed unsafe class VulkanMemoryArena {
     /// <summary>Unmaps and frees every block once, as the device is torn down, and retires the arena. A second call
     /// does nothing.</summary>
     public void FreeAll() {
+        if (m_device.IsKept) { return; }
         // Retired before any block is freed, so TryMapped hands out no pointer into a block being freed.
         lock (m_gate) { m_retired = true; }
         _ = m_pages.FreeAll();
@@ -217,6 +219,7 @@ public sealed unsafe class VulkanMemoryArena {
     }
     /// <summary>Releases empty blocks and marks held blocks for release after their last fenced placement returns.</summary>
     public void Trim() {
+        if (m_device.IsKept) { return; }
         m_pool.Trim();
         m_pages.Trim();
     }
@@ -282,6 +285,7 @@ public sealed unsafe class VulkanMemoryArena {
     // Unmaps and frees a block, counting its release; a block a release frees is forgotten, since a later allocation may
     // reuse its handle, while one the arena's retirement frees stays owned.
     private void Free((nint Memory, nint Mapped) block, bool retiring) {
+        if (m_device.IsKept) { return; }
         if (!retiring) {
             lock (m_gate) { _ = m_blocks.Remove(item: block.Memory); }
         }

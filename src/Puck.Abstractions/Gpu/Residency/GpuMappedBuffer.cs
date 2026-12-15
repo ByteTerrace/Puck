@@ -116,10 +116,14 @@ public abstract class GpuMappedBuffer<TPlacement, TBinding> : IGpuMappedBuffer w
         }
     }
 
+    /// <summary>Gets whether a teardown kept the device with queue work still outstanding. In that case
+    /// the mappings and the physical pages must remain in place.</summary>
+    protected virtual bool KeepMappings => false;
+
     /// <inheritdoc/>
     public void Dispose() {
         lock (m_gate) {
-            if (BufferHandle == 0) { return; }
+            if (BufferHandle == 0 || KeepMappings) { return; }
             var buffer = BufferHandle;
             BufferHandle = 0;
             m_mapped = 0;

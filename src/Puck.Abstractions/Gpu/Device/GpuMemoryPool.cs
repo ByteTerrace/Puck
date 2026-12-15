@@ -3,9 +3,32 @@ using Puck.Abstractions.Waiting;
 
 namespace Puck.Abstractions.Gpu;
 
+/// <summary>Shared growth for placed buffers and images. Sparse backing has its own page policy.</summary>
+public static class GpuMemoryBlocks {
+    /// <summary>The ceiling for shared heaps.</summary>
+    public const ulong MaximumBytes = (64UL << 20);
+    /// <summary>Maximum shared growth for host-mapped upload and readback staging.</summary>
+    public const ulong StagingBytes = (4UL << 20);
+
+    /// <summary>Sizes shared growth in whole 64 KiB pages, limiting the slack a single long-lived placement
+    /// can pin in each heap category. A larger placement asks for its actual allocation size.</summary>
+    /// <param name="role">The resource's memory role.</param>
+    /// <param name="limit">The play limit of its physical pool, in bytes.</param>
+    /// <returns>The growth allowance for a new shared heap.</returns>
+    public static ulong SharedBytes(GpuMemoryRole role, long? limit) {
+        const ulong Page = 64UL << 10;
+        var staging = role != GpuMemoryRole.DeviceLocal;
+        var ceiling = staging ? StagingBytes : MaximumBytes;
+        if (limit is null) { return ceiling; }
+
+        var allowance = (ulong)Math.Max(0L, limit.Value) / (staging ? 1024UL : 256UL);
+        return Math.Clamp(allowance - (allowance % Page), Page, ceiling);
+    }
+}
+
 /// <summary>
 /// The blocks of device memory one device sub-allocates its resources from, with the policy every backend shares: blocks
-/// of <see cref="BlockBytes"/> per key (a backend's memory type, role and resource kind, which never share a block), each
+/// of at most <see cref="BlockBytes"/> per key (a backend's memory type, role and resource kind, which never share a block), each
 /// resource placed first fit across its key's shared blocks at the alignment the device reports for it
 /// (<see cref="GpuRangeAllocator"/>), one that no shared block holds in a new shared block or, larger than half a block,
 /// in a block of its own, and every block freed once by <see cref="FreeAll"/>, which retires the pool. The backend
@@ -157,6 +180,8 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
     /// resource's release, which returns it (<see cref="Return"/>); it must not call back into the pool.</param>
     /// <param name="payer">The family the resource is created under, which a new block's allocation is told
     /// (<see cref="GpuMemoryBlockRequest{TKey}.Payer"/>); <see langword="null"/> for none.</param>
+    /// <param name="sharedBytes">Optional cap on a new shared block. An existing fit still wins and a resource
+    /// exceeding the cap gets its full size. Dedicated placement stays independent of changes to this cap.</param>
     /// <returns>What <paramref name="bind"/> answered.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="bind"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is zero, or <paramref name="alignment"/> is
@@ -165,13 +190,14 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
     /// <exception cref="GpuMemoryRefusedException">A new block was refused, or, on a thread that defers block creation,
     /// is being made on the provisioning thread (<see cref="GpuMemoryRefusedException.Deferred"/>); nothing was
     /// placed.</exception>
-    public TResult Place<TResult>(TKey key, ulong size, ulong alignment, Func<GpuMemoryPlacement<TBlock>, TResult> bind, string? payer = null) {
+    public TResult Place<TResult>(TKey key, ulong size, ulong alignment, Func<GpuMemoryPlacement<TBlock>, TResult> bind, string? payer = null, ulong? sharedBytes = null) {
         ArgumentNullException.ThrowIfNull(argument: bind);
         ArgumentOutOfRangeException.ThrowIfZero(value: size);
         GpuRangeAllocator.ThrowIfNotAlignment(alignment: alignment);
 
         var own = (size > (BlockBytes / 2UL));
-        var request = new GpuMemoryBlockRequest<TKey>(Bytes: (own ? size : BlockBytes), Key: key, Own: own, Payer: payer, PayerBytes: size);
+        var bytes = own ? size : Math.Clamp(sharedBytes ?? BlockBytes, size, BlockBytes);
+        var request = new GpuMemoryBlockRequest<TKey>(Bytes: bytes, Key: key, Own: own, Payer: payer, PayerBytes: size);
 
         lock (m_gate) {
             ObjectDisposedException.ThrowIf(condition: m_retired, instance: this);

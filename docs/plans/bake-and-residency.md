@@ -10,12 +10,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `ParallelTickDeterminismLawTests`, `WorldBoundaryScan`, `WorldSiloHost`.
 - **After:** none.
 
-### 5. Vulkan owners after a teardown past its deadline
-- **Delivers:** On Vulkan, an owner releasing an object after a teardown passed its deadline (`GpuTeardown.Deadline`) keeps it unreleased and says nothing, as Direct3D 12's owners do (`DirectXGpuExportableImage.Dispose`).
-- **Done when:** A Vulkan law in a process of its own, as `DirectXTeardownDeadlineLawTests` is, blocks the queue past the deadline, holds that the device is kept, and releases a buffer and an image with no throw and no validation line.
-- **Touches:** `GpuTeardown`, `VulkanRenderer`, `VulkanHeadlessDevice`, the Vulkan buffer and image types.
-- **After:** none.
-
 ## Stream 2: Field-algebra features
 
 ### 8. Vulkan bake-kernel statistics and mesh-audit device check

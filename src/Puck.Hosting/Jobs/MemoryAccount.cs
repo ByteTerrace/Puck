@@ -2494,6 +2494,9 @@ public sealed class MemoryAccount {
     // What a backend's ledger asks and reports to: the admission door, a segment owner per segment and a family owner
     // per family and segment.
     private sealed class LedgerOwners(MemoryAccount account, string backend) : IGpuMemoryOwners {
+        public long? Limit(PhysicalMemory pool) {
+            lock (account.m_gate) { return account.LimitOf(pool: pool); }
+        }
         public event Action? TrimRequested {
             add => account.TrimRequested += value;
             remove => account.TrimRequested -= value;

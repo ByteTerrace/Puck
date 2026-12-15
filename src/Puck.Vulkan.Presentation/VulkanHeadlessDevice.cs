@@ -22,6 +22,7 @@ public sealed class VulkanHeadlessDevice : IVulkanDeviceContext, IGpuDeviceConte
         AdapterLuid = adapterLuid;
         Instance = instance;
         LogicalDevice = device;
+        device.Commands.TrackTeardown(owner: this);
         Name = name;
         Services = VulkanPresenterServiceRegistration.DeviceServices(serviceProvider: provider)(this);
     }

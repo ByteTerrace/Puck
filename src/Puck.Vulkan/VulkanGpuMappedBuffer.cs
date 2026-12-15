@@ -160,6 +160,9 @@ public sealed unsafe class VulkanGpuMappedBuffer : GpuMappedBuffer<VulkanPagePla
         return binds;
     }
     /// <inheritdoc/>
+    protected override bool KeepMappings => m_device.Commands.IsKept;
+
+    /// <inheritdoc/>
     protected override void Destroy(nint buffer) {
         m_device.Commands.Destroy(destroy: m_device.Commands.DestroyBuffer, handle: buffer);
         m_device.ReleaseSparseAddress(bytes: m_reservedBytes);

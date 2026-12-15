@@ -225,10 +225,12 @@ public sealed class VulkanRenderer(
                 instance: m_instance,
                 surface: m_surface
             );
-            Volatile.Write(location: ref m_device, value: logicalDeviceFactory.Create(
+            var device = logicalDeviceFactory.Create(
                 instance: m_instance,
                 physicalDevice: m_physicalDevice
-            ));
+            );
+            device.Commands.TrackTeardown(owner: this);
+            Volatile.Write(location: ref m_device, value: device);
             Volatile.Write(location: ref m_recovering, value: false);
         } catch {
             DisposeDeviceChain();

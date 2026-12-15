@@ -278,6 +278,8 @@ This means a kernel edit that accidentally introduces an unapproved Vulkan requi
 
 ## Device lifecycle, thread safety, and teardown
 
+The renderer and headless host attach their teardown owner to the logical device's command table before publishing it. If a queue fails to drain by `GpuTeardown.Deadline`, the host keeps the device for the process lifetime. A late release leaves buffer mappings, image views and backing memory intact. A second teardown cannot arm the pending drain fence again. The isolated `VulkanTeardownDeadlineLawTests` holds the queue behind a timeline wait until after the deadline and checks the native handles and validation output.
+
 `VulkanRenderer` (and `VulkanHeadlessDevice` for headless runs) implements `IGpuDeviceContext`. Backend-neutral services (`VulkanGpu*`) hold no raw `VkDevice` handle—they reach the current logical device through `IVulkanDeviceContext` on every call.
 
 Because pipeline builds, buffer allocations, and sparse mappings run on worker threads while the window pump thread drives device recovery (`VulkanRenderer.RecreateDevice`) and shutdown, `VulkanLogicalDevice` guards native lifetime with a lock-free `ReleaseGate`:
@@ -329,7 +331,7 @@ Vulkan implementations impose a strict hardware limit (`maxMemoryAllocationCount
 
 `VulkanMemoryArena` (owned lazily by `VulkanDeviceCommands.Arena`) solves both problems by sub-allocating resources inside pooled `VkDeviceMemory` blocks via `GpuMemoryPool`:
 
-- **Resource pool (`64 MiB` blocks)**: Serves bound buffers and offscreen images, keyed by `(MemoryTypeIndex, MemoryRole, IsImage, ResidencyPriority)`. Separating buffers from images respects Vulkan's `bufferImageGranularity` automatically; any single resource over `32 MiB` gets its own dedicated block.
+- **Resource pool** blocks serve bound buffers and offscreen images, keyed by `(MemoryTypeIndex, MemoryRole, IsImage, ResidencyPriority)`. Separating buffers from images respects `bufferImageGranularity`. New blocks follow the same budget as [Direct3D 12](directx.md), with up to 64 MiB of shared growth for device storage and 4 MiB for mapped staging. A resource exceeding that allowance receives its actual size. Resources over 32 MiB get dedicated blocks.
 - **Sparse page pool (`4 MiB` blocks)**: Serves sparse mapped buffers separately so shrinking sparse buffers can empty and return blocks without being pinned by long-lived textures or static buffers.
 - **Persistent mapping**: Host-visible arena blocks are `vkMapMemory`'d once when created; `TryMapped` simply returns `block.Mapped + offset`.
 - **Automatic `pNext` chaining**: Whenever ray queries are enabled on the device, every arena block automatically chains `VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT`. High-priority device-local blocks chain `VkMemoryPriorityAllocateInfoEXT` (`1.0f`) when `VK_EXT_memory_priority` is enabled.

@@ -110,7 +110,7 @@ public sealed class VulkanBuffer : IGpuStorageBuffer, IGpuReadbackBuffer {
 
     /// <summary>Unmaps the buffer when mapped, then destroys it and frees its memory. Safe to call more than once.</summary>
     public void Dispose() {
-        if (m_disposed) {
+        if (m_disposed || m_handles.Device?.IsKept == true) {
             return;
         }
 

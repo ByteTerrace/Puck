@@ -259,7 +259,7 @@ public sealed unsafe class VulkanGpuAccelerationStructures(IVulkanDeviceContext 
             return m_queryPool;
         }
         public void Dispose() {
-            if (m_handle == 0) { return; }
+            if (m_handle == 0 || device.IsKept) { return; }
             if (m_queryPool != 0) { device.Timestamps.DestroyQueryPool(device.Handle, m_queryPool, 0); m_queryPool = 0; }
             device.Rays!.DestroyAccelerationStructure(device.Handle, m_handle, 0);
             m_handle = 0;
