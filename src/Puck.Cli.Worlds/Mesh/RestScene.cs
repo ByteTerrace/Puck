@@ -136,18 +136,6 @@ public sealed class RestScene {
             roster: new PlayerRoster(definition: definition, link: inert, seatBindings: new WorldSeatBindings(definition: definition)),
             seatRouter: routes
         );
-        var pool = new WorldCreationInstances();
-        var text = new WorldTextCatalog(source: new WorldDefinitionSource(Definition: definition, SourcePath: sourcePath));
-
-        text.Reconcile(definition: definition);
-        var emitter = new WorldSceneEmitter(
-            animator: pool,
-            client: client,
-            continuum: new WorldContinuum(client, routes, inert),
-            text: text
-        );
-        var dresser = new KeptFrame();
-        using var frames = new SdfCompositionFrameSource(dresser: dresser, emitters: [emitter]);
         var looks = definition.Looks;
         var entries = new List<EntitySnapshot>();
         // Each body's register file as a server births it, so a stamp scale the world keeps in a register
@@ -207,18 +195,23 @@ public sealed class RestScene {
         client.DeliverSnapshot(snapshot: new WorldSnapshot(Authority: "rest", Entries: entries.ToArray(), Revision: 1, StepTicks: 1UL, Tick: 1UL), stream: WorldStreamStamp.Unspanned);
         client.UpdateRenderPoses(alpha: 1f);
 
-        // A World composes a body's attachments on a worker and draws it once they land; offline, each stood body's
-        // composition is made here first, and held through the frames, so the census finds it composed.
+        // The emitter's initial census prepares the bodies' looks on this thread. Give it the complete roster and
+        // hold the attachment compositions it will read. A later arrival would wait for a worker to warm its look.
         var composed = Compositions(definition: client.Definition, entries: entries);
-        ISdfPickMap? picks = null;
-        SdfFrame? captured = null;
+        var pool = new WorldCreationInstances();
+        var text = new WorldTextCatalog(source: new WorldDefinitionSource(Definition: definition, SourcePath: sourcePath));
 
-        // Two frames: the first registers the bodies' stamps, the second packs their poses.
-        for (var frame = 0; (frame < 2); frame++) {
-            emitter.Tick(deltaSeconds: 0f);
-            captured = (frames.CaptureOfflineFrame(deltaSeconds: 0f, height: 64, interpolationAlpha: 1f, width: 64) ?? throw new InvalidOperationException(message: $"the rest scene's composition filmed nothing: {frames.Waiting}"));
-            picks = captured.PickMap;
-        }
+        text.Reconcile(definition: definition);
+        var emitter = new WorldSceneEmitter(
+            animator: pool,
+            client: client,
+            continuum: new WorldContinuum(client, routes, inert),
+            text: text
+        );
+        var dresser = new KeptFrame();
+        using var frames = new SdfCompositionFrameSource(dresser: dresser, emitters: [emitter]);
+        var captured = frames.CaptureOfflineFrame(deltaSeconds: 0f, height: 64, interpolationAlpha: 1f, width: 64)
+            ?? throw new InvalidOperationException(message: $"the rest scene's composition filmed nothing: {frames.Waiting}");
 
         var bodies = new List<RestBody>();
 
@@ -245,7 +238,7 @@ public sealed class RestScene {
 
         GC.KeepAlive(obj: composed);
 
-        return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances, registrations: registrations) { GlyphAtlas = text.Catalog?.ImageData };
+        return new RestScene(bodies: bodies, picks: captured.PickMap, program: dresser.Program!, transforms: dresser.Transforms, copies: captured.MeshInstances, registrations: registrations) { GlyphAtlas = text.Catalog?.ImageData };
     }
     // The cases a stood body's look picks from the register file the rest scene births every body with, as an authority
     // delivers them.

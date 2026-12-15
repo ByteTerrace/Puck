@@ -117,11 +117,29 @@ public sealed class MeshCommandTests {
         Assert.Contains("coverage ordinary: 0 audited, 0 unstored, 1 empty, 0 refused", stored);
     }
 
+    private static WorldPrototype Rigid(string id, float height) {
+        var canonical = CreationCanonicalizer.Canonicalize(new CreationDocument(CreationDocument.CurrentSchema, id, null,
+            [new ShapeDocument(0, "tip", SdfSolidPrimitive.Sphere, new Vector3(x: 0, y: height, z: 0), Quaternion.Identity, Vector3.One, 0, SdfBlendOp.Union, 0, 0)], null));
+        return new WorldPrototype(id, canonical.Document, canonical.Hash);
+    }
+
+    [Fact]
+    public void AColdRestScenePacksEveryLookAndItsTemplateOwner() {
+        var creations = Enumerable.Range(0, 8).Select(static i => Rigid($"piece-{i}", 1f + i / 16f)).ToArray();
+        var definition = new WorldDefinition() with {
+            CreationsRaw = creations,
+            LookRowsRaw = [.. creations.Select(static row => new WorldLook(row.Id, new WorldLookSource.Creation(row.Id), 1f, WorldLookMotion.Default))],
+        };
+        var scene = RestScene.Compose(definition, Path.Join(Path.GetTempPath(), "pieces.world.json"));
+
+        Assert.Equal(creations.Select(static row => row.Id), scene.Bodies.Select(static body => body.Creation.Id));
+        Assert.All(scene.Bodies, body => Assert.Equal(body.Origin, scene.Transforms[body.RootSlot].Position));
+        Assert.Equal<RestBody?>(scene.Bodies, scene.Plan(40).Select(scene.Owner).OrderBy(static owner => owner?.BodyIndex));
+    }
+
     [Fact]
     public void ARigidLookNamesItsSharedTemplateAndMapsItsLocalGeometryToTheBody() {
-        var canonical = CreationCanonicalizer.Canonicalize(new CreationDocument(CreationDocument.CurrentSchema, "rigid", null,
-            [new ShapeDocument(0, "tip", SdfSolidPrimitive.Sphere, new Vector3(x: 0, y: 2, z: 0), Quaternion.Identity, Vector3.One, 0, SdfBlendOp.Union, 0, 0)], null));
-        var creation = new WorldPrototype("rigid", canonical.Document, canonical.Hash);
+        var creation = Rigid("rigid", 2f);
         var definition = new WorldDefinition() with { CreationsRaw = [creation], LookRowsRaw = [new WorldLook("rigid", new WorldLookSource.Creation(PrototypeId: "rigid"), 2, WorldLookMotion.Default)] };
         var scene = RestScene.Compose(definition: definition, sourcePath: Path.Combine(path1: Path.GetTempPath(), path2: "rigid.world.json"));
         var group = Assert.Single(SdfMeshBakeGroup.Plan(scene.Program, scene.Transforms, 40, static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)));
