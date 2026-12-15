@@ -233,7 +233,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
         // One host iteration: host time (one step's worth unless given) through the pump, as the offscreen host takes it
         // (one step at most) when the pump holds its clock and as a wall-clock host does (every step the time covers)
         // when it does not, then one produced graph frame.
-        public void Iterate(ulong? hostTicks = null) {
+        public bool Iterate(ulong? hostTicks = null) {
             if (m_holdsClock) {
                 _ = m_pump.TryStep(
                     intervalTicks: (hostTicks ?? m_stepTicks),
@@ -247,7 +247,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
                 );
             }
 
-            _ = View.Produce(context: in m_context);
+            var presented = View.Produce(context: in m_context);
 
             foreach (var request in Target.Requests) {
                 if (
@@ -265,6 +265,8 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
                     ));
                 }
             }
+
+            return presented;
         }
         // Iterates until the scheduler has decided the given number of captures. The hold budgets are spent in host time
         // the iterations hand the pump, so an iteration never races the thread pool's build: once the gate is open each
@@ -299,14 +301,13 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
         );
         public void Release() => m_gate.Set();
         public void ReleaseEncode() => m_encodeGate.Set();
-        // Iterates until the view is ready, its build released; the bound is liveness, and decides nothing.
+        // The first ready pipeline can present while the floor or its first detail is still
+        // arriving. Arm the screenshot on a presented, settled mesh frame so only the display
+        // encoder holds the request during the measured iterations.
         public void IterateUntilReady() => TestLiveness.Until(
-            step: () => {
-                Iterate();
-
-                return View.IsReady;
-            },
-            wait: WaitBuilds
+            step: () => Iterate() && View.IsReady && !View.Residency.MeshesArriving,
+            wait: WaitBuilds,
+            reason: () => $"{View.NotReadyReason} {View.Residency.MeshResidencyPending} {View.Residency.MeshPathBake.DescribeFloors()}"
         );
         // Iterates until the display encode's build is held in the driver, which the first frame serving a capture of the
         // view's float output starts; the bound is liveness, and decides nothing.
