@@ -3134,33 +3134,7 @@ public sealed partial class SdfMeshPathBake {
         low = Vector3.Min(value1: low, value2: sheetLow);
         high = Vector3.Max(value1: high, value2: sheetHigh);
 
-        // A long box can fall between the coarse samples across its thin axis. Keep its known support inside the
-        // next lattice, with one step of room beyond any face the search would otherwise clip.
-        if (!group.Clamped && (group.Boxes.Count > 0)) {
-            var boxLow = new Vector3(float.PositiveInfinity);
-            var boxHigh = new Vector3(float.NegativeInfinity);
-
-            foreach (var (center, half, rotation, _) in group.Boxes) {
-                var extent = SdfMeshBox.Turned(center: Vector3.Zero, half: half, offset: Vector3.Zero, turn: rotation).AxisHalf;
-                boxLow = Vector3.Min(boxLow, center - extent);
-                boxHigh = Vector3.Max(boxHigh, center + extent);
-            }
-
-            for (var axis = 0; axis < 3; axis++) {
-                if ((boxLow[axis] > low[axis]) && (boxHigh[axis] < high[axis])) { continue; }
-
-                var supportLow = boxLow[axis];
-                var supportHigh = boxHigh[axis];
-
-                foreach (var member in group.Members) {
-                    supportLow = MathF.Min(supportLow, member.Low[axis]);
-                    supportHigh = MathF.Max(supportHigh, member.High[axis]);
-                }
-
-                low[axis] = MathF.Min(low[axis], supportLow - request.Cell[axis]);
-                high[axis] = MathF.Max(high[axis], supportHigh + request.Cell[axis]);
-            }
-        }
+        group.KeepBoxSupport(request.Cell, ref low, ref high);
         // A part thin in two axes (a fold's copy of a rope strand or a rail) can pass between the lattice's lines, where
         // neither the distance test nor the sheet test sees it. A part the box does not reach is such a miss: its box
         // joins, with one step of room beyond it. A part the box reaches was seen, and adds nothing.

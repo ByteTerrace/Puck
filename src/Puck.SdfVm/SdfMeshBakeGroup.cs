@@ -562,6 +562,51 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         return groups;
     }
 
+    // A long box can fall between the coarse samples along its thin axis. Keep a cell beyond the
+    // faces the search would clip. A single large radius can clamp the whole union, even where the
+    // boxes and folded copies themselves are in reach. In that case keep just their known support
+    // inside the planned bounds, without expanding the lattice to a loose sphere.
+    internal void KeepBoxSupport(Vector3 cell, ref Vector3 low, ref Vector3 high) {
+        if (Boxes.Count == 0 && (Dynamic || !Clamped || PartBoxes.Count == 0)) { return; }
+
+        var boxLow = new Vector3(float.PositiveInfinity);
+        var boxHigh = new Vector3(float.NegativeInfinity);
+        foreach (var (center, half, rotation, _) in Boxes) {
+            var extent = SdfMeshBox.Turned(Vector3.Zero, half, rotation, Vector3.Zero).AxisHalf;
+
+            boxLow = Vector3.Min(boxLow, center - extent);
+            boxHigh = Vector3.Max(boxHigh, center + extent);
+        }
+
+        if (Clamped) {
+            // AddStaticMembers already intersects these copies with their instance's limited reach.
+            foreach (var (partLow, partHigh) in PartBoxes) {
+                boxLow = Vector3.Min(boxLow, partLow);
+                boxHigh = Vector3.Max(boxHigh, partHigh);
+            }
+            boxLow = Vector3.Max(PlannedLow, boxLow);
+            boxHigh = Vector3.Min(PlannedHigh, boxHigh);
+            if (boxLow.X > boxHigh.X || boxLow.Y > boxHigh.Y || boxLow.Z > boxHigh.Z) { return; }
+        }
+
+        for (var axis = 0; axis < 3; axis++) {
+            if (boxLow[axis] > low[axis] && boxHigh[axis] < high[axis]) { continue; }
+
+            var supportLow = boxLow[axis];
+            var supportHigh = boxHigh[axis];
+            if (!Clamped) {
+                foreach (var member in Members) {
+                    supportLow = MathF.Min(supportLow, member.Low[axis]);
+                    supportHigh = MathF.Max(supportHigh, member.High[axis]);
+                }
+            }
+            var from = supportLow - cell[axis];
+            var to = supportHigh + cell[axis];
+            low[axis] = MathF.Min(low[axis], Clamped ? MathF.Max(PlannedLow[axis], from) : from);
+            high[axis] = MathF.Max(high[axis], Clamped ? MathF.Min(PlannedHigh[axis], to) : to);
+        }
+    }
+
     // A straight box chain has an exact slab between each pair of offset faces. Appends the instance's boxes that stay
     // whole in the union the bake contours, each in world axes. A box is a Box shape that hard-unions into its scope after
     // a pose of translations, rotations and uniform scales alone (the builder's stamp prefix and the shape's own pose), so

@@ -17,6 +17,52 @@ public sealed class SdfMeshBakeGroupPlanLawTests {
     private static (int Selector, SdfMeshGeometry Geometry, int Instances, int First, bool Glass, Vector3 Low, Vector3 High, string Poses) Shape(SdfMeshBakeGroup group) =>
         (group.Selector, group.Sealed, group.Instances, group.FirstInstance, group.Glass, group.Low, group.High, string.Join(separator: ',', values: group.PoseRows));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AClampedUnionKeepsTheThinBeamUnderItsSlab(bool partOnly) {
+        // One member's loose bound exceeds the reach. Its thin beam can still lie between the
+        // slab's coarse rows. Preserve it whether known as a box in the field or a declared part.
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        var slab = new Vector3(2f, 0.1f, 2f);
+        var centre = new Vector3(0f, -0.25f, 0.155f);
+        var beam = new Vector3(1f, 0.35f, 0.003f);
+        _ = builder.BeginBakeUnion();
+        _ = builder.BeginInstance(Vector3.Zero, 3f).ResetPoint().Box(slab, 0f, material).EndInstance();
+        _ = builder.BeginInstance(Vector3.Zero, 6f,
+            parts: partOnly ? [new SdfInstancePart(Low: centre - beam, High: centre + beam, Detail: 0f, Slot: SdfInstancePart.StaticSlot)] : null)
+            .ResetPoint().Translate(centre).Box(beam, 0f, material, detail: partOnly).EndInstance();
+        _ = builder.EndBakeUnion();
+        var program = builder.Build();
+        Assert.True(Assert.Single(SdfMeshBakeGroup.Plan(program, [], 4f, Create)).Clamped);
+
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { PlannedTier = MeshBakeTestRun.PlannedTier });
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 4f };
+        while (true) {
+            var batch = run.TakeOffered(frame);
+            var lattice = Assert.Single(batch.Lattices);
+            Assert.True(lattice.Origin.Y < centre.Y - beam.Y, $"The lattice clips the beam at {lattice.Origin.Y}");
+            if (lattice.Slab >= 0) {
+                Assert.True(lattice.Origin.Y > -1f);
+                break;
+            }
+
+            var bytes = new byte[batch.OutputBytes];
+            for (var i = 0; i < lattice.Samples; i++) {
+                var p = lattice.SampleAt(i);
+                var value = MathF.Min(Box(p, slab), Box(p - centre, beam));
+                lattice.WriteSample(bytes, i, value, material, Vector3.Zero);
+            }
+            run.Bake.Complete(batch, bytes);
+        }
+
+        static float Box(Vector3 point, Vector3 half) {
+            var d = Vector3.Abs(point) - half;
+            return Vector3.Max(d, Vector3.Zero).Length() + MathF.Min(0f, MathF.Max(d.X, MathF.Max(d.Y, d.Z)));
+        }
+    }
+
     [Fact]
     public void CopiesOfOneUnionShareAShapeWhateverTheirPaletteOrEmissionOrder() {
         // One copy of two boxes at x = +-0.45 of one material: emitted left first with the palette's first id, or right
