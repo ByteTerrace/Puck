@@ -129,7 +129,7 @@ public sealed partial class WorldScreenBinder {
         }
     }
     private bool InfinityInputsMoved(InfinityRoot root) {
-        if ((root.FarVersion != m_farVersion) && root.Plan.Views.Any(predicate: static view => view.Spec.FarProduct)) { return true; }
+        if (root.FarInputsMoved) { return true; }
         // A root whose own access moved moves whether its world's far layers may draw the product.
         if (root.PlannedAccess != root.Access) { return true; }
         if (root.PlannedMirrorAccess != root.MirrorAccess ||
@@ -192,6 +192,8 @@ public sealed partial class WorldScreenBinder {
             // A view drawing its world's far product draws the product once it is built. Until then it draws its
             // fallback while the presentation holds a residency of that world anyway, the product's source (FarSourceOf),
             // and only otherwise the world whole, its own residency then the source.
+            // Register before looking for a product. A waiting view and one drawing the full world
+            // after a miss both need to see the eventual product.
             if (whole) { root.FarWants[source.Instance!] = source.Hosted; }
 
             var far = (whole ? FarProductOf(instance: source.Instance!, mirror: source.Mirror!) : null);
@@ -240,7 +242,7 @@ public sealed partial class WorldScreenBinder {
         }
 
         root.Plan = plan;
-        root.FarVersion = m_farVersion;
+        root.FarInputsMoved = false;
         m_renderProbe?.RegisterInfinityPlan(root, root.Name, plan);
         root.NestingDepth = depth;
         root.Subplans.Clear();
@@ -512,8 +514,8 @@ public sealed partial class WorldScreenBinder {
         public object? PlannedAdmission { get; set; }
 
         public int NestingDepth { get; set; } = -1;
-        // The far products' version the plan was made at (m_farVersion).
-        public long FarVersion { get; set; }
+        // A world named by this plan's FarWants changed a source, a store answer or a product.
+        public bool FarInputsMoved { get; set; }
         public WorldInfinityViewPlan Plan { get; set; } = WorldInfinityViewPlan.Empty;
         // The sky section of each mirror the plan was resolved from: the only part of a definition the plan reads.
         public List<(WorldSessionMirror Mirror, WorldRenderSky? Sky)> Skies { get; } = [];
