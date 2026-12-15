@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Launcher;
 using Puck.Maths;
 using Puck.SdfVm;
@@ -90,6 +91,9 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
         private readonly bool m_holdsClock;
         private readonly FixedStepPump m_pump;
         private readonly InputRouter m_router;
+        // Pipeline creation here deliberately blocks workers. The offline pool must remain available to
+        // other worlds composing their first streamed document while this driver is held.
+        private readonly JobPool m_pipelines = new(workers: new JobWorkers(requested: 3));
         private readonly HostRow m_row;
         private readonly ulong m_stepTicks;
 
@@ -142,7 +146,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
                 }),
                 name: "boot"
             );
-            var pipelines = SdfTestPipelines.Cache();
+            var pipelines = SdfTestPipelines.Cache(jobs: m_pipelines);
 
             View = new SdfTestView(
                 device: gpu,
@@ -225,6 +229,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
             View.Dispose();
             m_router.Dispose();
             m_row.Dispose();
+            m_pipelines.Dispose();
             m_gate.Dispose();
             m_entered.Dispose();
             m_encodeGate.Dispose();
