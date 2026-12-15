@@ -3605,6 +3605,7 @@ public sealed partial class SdfMeshPathBake {
         return new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
             cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!) {
             Certificate = CertificateOf(group, lattice),
+            ContactField = !final.PastFloor && group.TryGetProjectedEvaluator(group.FieldCount, out var field) ? field : null,
             Geometry = SamplesOnGpu ? new SdfGeometryPackets(group.Allocator, group.Memory) : null,
         };
     }

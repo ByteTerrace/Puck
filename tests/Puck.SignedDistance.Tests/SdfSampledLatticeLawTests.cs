@@ -1,6 +1,7 @@
 using System.Numerics;
 using Puck.Abstractions.Jobs;
 using Puck.SignedDistance.Baking;
+using Puck.SignedDistance.Queries;
 using Xunit;
 
 namespace Puck.SignedDistance.Tests;
@@ -353,6 +354,65 @@ public sealed class SdfSampledLatticeLawTests {
 
         Assert.True(condition: (worst <= (0.02f * Cell)), userMessage: $"a crease vertex lies {worst} from the field, {(worst / Cell)} cells");
     }
+    // Both openings fall between the ordinary rows. The smaller one also falls between the fine
+    // rows, so its two faces require an actual air witness. A touching pair must stay solid.
+    [Theory]
+    [InlineData(0.21f, false, true)]
+    [InlineData(0.03f, true, true)]
+    [InlineData(0.03f, false, false)]
+    [InlineData(0f, true, false)]
+    public void HiddenAirBetweenASheetAndASolidRequiresARealSample(float gap, bool project, bool open) {
+        const int Width = 5, Height = 4, Depth = 5;
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        _ = builder.Translate(new(0, 0.89f, 0)).Box(new(10, 0.17f, 10), 0, material)
+            .ResetPoint().Translate(new(0, 4.06f + gap, 0)).Box(new(10, 3, 10), 0, material);
+        using var field = new SdfFieldEvaluator(builder.Build(), SdfFieldReading.Render);
+        float Field(float y) => MathF.Min(MathF.Abs(y - 0.89f) - 0.17f, 1.06f + gap - y);
+        var values = new float[Width * Height * Depth];
+        for (var i = 0; i < values.Length; i++) { values[i] = Field(i / Width % Height); }
+        using var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, Width, Height, Depth, values, new int[values.Length]) {
+            ContactField = project ? field : null,
+        };
+        var region = new SdfLatticeRegion(Vector3.Zero, new Vector3(Width, Height, Depth), Factor: 3, Bound: true);
+        var samples = grid.Refine(3, [region], thinFactor: 6);
+        var positive = false;
+        while (!samples.IsEmpty) {
+            var answers = new float[samples.Length];
+            for (var i = 0; i < samples.Length; i++) {
+                var y = samples.Span[i].Y;
+                answers[i] = Field(y);
+                if (y > 1f && y < 2f && answers[i] > 0f) { positive = true; }
+            }
+            grid.AnswerRefinement(0, answers, new int[answers.Length]);
+            samples = grid.RefineNear();
+        }
+        Assert.Equal(gap > 0.2f, positive);
+        var (points, edges) = grid.SurfaceRows();
+        var roots = new float[points.Length];
+        var answersAtRoots = new float[points.Length * (int)SdfEdgeRoot.AnswerWords];
+        _ = SdfEdgeRoot.Search(answers: answersAtRoots, edges: edges.Span, points: points.Span, values: roots,
+            probe: (probes, distances, gradients, _) => {
+                for (var i = 0; i < probes.Length; i++) {
+                    var y = probes[i].Y;
+                    distances[i] = Field(y);
+                    gradients[i] = y > 0.89f && y < 1.06f + 0.5f * gap ? Vector3.UnitY : -Vector3.UnitY;
+                }
+            });
+        grid.AnswerSurface(0, roots, answersAtRoots);
+        var mesh = grid.Contour();
+        var upper = false;
+        var lower = false;
+        for (var i = 0; i < mesh.VertexCount; i++) {
+            var point = mesh.PositionOf(i);
+            if (point.Y < 1f || point.Y > 1.35f || point.X < 1f || point.X > 3f || point.Z < 1f || point.Z > 3f) { continue; }
+            upper |= mesh.NormalOf(i).Y > 0.5f;
+            lower |= mesh.NormalOf(i).Y < -0.5f;
+        }
+        Assert.Equal(open, upper);
+        Assert.Equal(open, lower);
+    }
+
     // A turned box splits at its edges: each face's quads shade with the face's own normal up to the edge, where its
     // vertex normals had blended the two faces across a band a cell wide. A sphere, which has no crease, keeps every vertex.
     [Fact]

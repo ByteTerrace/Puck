@@ -939,6 +939,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
     private readonly OwnedBuffer<bool> m_measured;
     // The axes of a cell's edges that caught a sheet or gap thinner than the cell. CloseSheets reads the marked cells.
+    // Bits 0..2 name the axes to refine. Bits 3..5 identify those where a sheet may hide air.
+    private const int ContactShift = 3;
     private readonly OwnedBuffer<byte> m_thin;
     private bool m_hasThin;
     private readonly OwnedBuffer<bool> m_refined;
@@ -1170,6 +1172,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     public int Refinement => m_factors.Max;
     /// <summary>Field bound used to certify fine samples and omit gradients in uniform-sign cells.</summary>
     public SdfFieldCertificate Certificate { get; init; }
+    /// <summary>Optional render field for confirming an air gap between fine samples of two solids.
+    /// The caller keeps this projection alive through surface preparation.</summary>
+    public SdfFieldEvaluator? ContactField { get; init; }
     /// <summary>Fine vertices whose values did not require a field query, across both rounds.</summary>
     public long CertifiedSamples { get; private set; }
     /// <summary>Refined cells with no gradient request because every sample certifies the same sign.</summary>
@@ -1458,6 +1463,22 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
             return false;
         }
+        // A thin solid can hide one flank of a gap. The line sees an exterior sample, a shallow
+        // interior sample of the sheet and two samples farther inside the second solid (or the reverse).
+        // Extend the second solid's slope toward the sheet. After subtracting both interior depths,
+        // only a projected field can confirm an opening smaller than a fine step. This asks for samples and never changes a sign.
+        bool GapBeyondSheet(float before, float value, float after, float further) {
+            if (value >= 0f || after >= 0f || (before < 0f) == (further < 0f)) { return false; }
+            var fall = before < 0f ? value - before : after - further;
+            var room = fall + value + after;
+            var step = fall / (thinFactor ?? factor);
+            if (room > step) { return true; }
+            // Below one step, limit the extra work to a sheet less than half a coarse
+            // cell thick. Ignore predicted gaps within one sixteenth of a fine step.
+            var sheet = before < 0f ? after : value;
+            return ContactField is not null && MathF.Max(before, further) + sheet > 0.5f * fall && room > step / 16f;
+        }
+
         // Whether one of the four lattice lines beside sample `at`'s line along `axis` crosses the same sheet or gap
         // (whose samples are inside when `sheetInside`) thinly from `first` to `last` along it: a run of one sheet
         // sample between two of the other sign, or two samples of the other sign the field falls toward from both sides
@@ -1506,6 +1527,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                                 return true;
                             }
                         }
+                        if (!sheetInside && i + 2 < n && GapBeyondSheet(before, value, after, Beside(p, i + 2))) { return true; }
                         if (sheetInside && value >= 0f && after >= 0f && i + 2 < n && BehindRim(before, value, after, Beside(p, i + 2))) { return true; }
                         if (((i + 2) < n) && ((before < 0f) != sheetInside) && ((value < 0f) != sheetInside) && ((after < 0f) != sheetInside)) {
                             var further = Beside(i: (i + 2), q: p);
@@ -1529,7 +1551,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             }
         }
         // Marks the cells around the lattice edge from sample `at` along `axis`.
-        void MarkEdge(Span<int> at, int axis) {
+        void MarkEdge(Span<int> at, int axis, bool contact = false) {
             var u = ((axis + 1) % 3);
             var v = ((axis + 2) % 3);
             Span<int> cell = stackalloc int[3];
@@ -1548,6 +1570,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     var index = CellIndex(cell[0], cell[1], cell[2]);
                     measured[index] = true;
                     m_thin[index] |= (byte)(1 << axis);
+                    if (contact) { m_thin[index] |= (byte)(1 << (axis + ContactShift)); }
                     any = true;
                     hasThin = true;
                 }
@@ -1635,17 +1658,19 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         var further = line[(i + 2)];
 
                         if (((before < 0f) != inside) || ((after < 0f) != inside) || ((further < 0f) != inside)) {
-                            // A second solid can occupy the far flank of a thin rim.
-                            // Keep the single steep approach only where the neighbouring
-                            // lines in both transverse directions also show the sheet.
-                            if (BehindRim(before, value, after, further)) {
+                            // A second solid can occupy the far flank of a thin rim or mask a gap.
+                            // Keep a single steep approach only where the lines in both transverse
+                            // directions also show that kind of feature.
+                            var gap = GapBeyondSheet(before, value, after, further);
+                            if (gap || BehindRim(before, value, after, further)) {
                                 at[axis] = i + 1;
                                 if (m_band.SkippedAt(at[0], at[1], at[2])) { continue; }
                                 var steep = Slope(at[0], at[1], at[2]);
                                 at[axis] = i;
                                 steep = MathF.Max(steep, Slope(at[0], at[1], at[2]));
-                                if (MathF.Max(before, further) - MathF.Min(value, after) > 0.5f * h * steep &&
-                                    ThinBeside(at, axis, true, i - 1, i + 2)) { MarkEdge(at, axis); }
+                                var fall = gap ? (before < 0f ? value - before : after - further) :
+                                    MathF.Max(before, further) - MathF.Min(value, after);
+                                if (fall > 0.5f * h * steep && ThinBeside(at, axis, !gap, i - 1, i + 2)) { MarkEdge(at, axis, gap); }
                             }
                             continue;
                         }
@@ -4552,7 +4577,50 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             return false;
         }
 
-        bool SheetsIn(int x, int y, int z) => CellIndex(x, y, z) is var cell and >= 0 && m_thin[cell] != 0;
+        int SheetAxes(int x, int y, int z) => CellIndex(x, y, z) is var cell and >= 0 ? m_thin[cell] : 0;
+
+        // A thin sheet against a solid can leave air between adjacent inside samples. The line
+        // must descend into solid to both sides. Project the steeper descent back across the
+        // interval to find the possible maximum. Only a positive reading of the actual field
+        // above its rounding unit can open a gap. Keep the thin side's sample inside and
+        // represent that narrow opening on the steeper side, as the sheet correction does
+        // for a thin solid. The common edge and normal checks apply to both corrections.
+        void OpenGap(SdfFieldEvaluator field, int axes, int x, int y, int z, long key, float value) {
+            Span<int> at = stackalloc int[3] { x, y, z };
+            for (var axis = 0; axis < 3; axis++) {
+                if ((axes & (1 << axis)) == 0) { continue; }
+                var centre = at[axis];
+                if (centre == 0 || centre + 1 >= fine[axis]) { continue; }
+                at[axis] = centre - 1;
+                var low = Sample(at[0], at[1], at[2]);
+                at[axis] = centre + 1;
+                var high = Sample(at[0], at[1], at[2]);
+                at[axis] = centre;
+                if (!low.Measured || !high.Measured || low.Value >= 0f || high.Value >= 0f) { continue; }
+
+                var direction = low.Value > high.Value ? -1 : 1;
+                var next = MathF.Max(low.Value, high.Value);
+                var reach = value - MathF.Min(low.Value, high.Value);
+                if (!float.IsFinite(reach) || !(reach + value + next > 0f)) { continue; }
+                var beyond = centre + 2 * direction;
+                if (beyond < 0 || beyond >= fine[axis]) { continue; }
+                at[axis] = beyond;
+                var far = Sample(at[0], at[1], at[2]);
+                at[axis] = centre;
+                var other = next - far.Value;
+                if (!far.Measured || !(other > 0f && other <= reach) || (other == reach && direction < 0)) { continue; }
+
+                var point = m_origin + cell * new Vector3(x, y, z);
+                point[axis] += direction * spacing[axis] * (0.5f + 0.5f * (next - value) / reach);
+                var sample = FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+                if (!field.TryDistance(sample, out var distance, out _) || distance.Value <= 1) { continue; }
+                // Interpolating from the sheet's negative sample to this value puts
+                // the near wall at its measured depth. A fixed lift could push that
+                // wall onto the opposite branch of the field and reverse its normal.
+                _ = closing.TryAdd(key, reach + next);
+                return;
+            }
+        }
 
         // The first pass visits the measured fine samples in slot order. Adjacent samples
         // share their pair, but a coarse endpoint or one outside the marked cells never
@@ -4561,7 +4629,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             var key = m_fineKeys[visit];
             var (x, y, z) = FineCoordinates(key);
             var (cx, cy, cz, _, _, _) = FineCell(x, y, z);
-            if (!SheetsIn(cx, cy, cz)) { return; }
+            var axes = SheetAxes(cx, cy, cz);
+            if (axes == 0) { return; }
 
             var value = MeasuredValue(visit);
             if (value < 0f) {
@@ -4570,6 +4639,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 p[2] = z;
                 if (Sheet(p, value, thinner: true, out var slope)) {
                     Close(depth: 0.5f * step * slope, key: key, slope: 0f);
+                } else if ((axes >> ContactShift) != 0 && ContactField is { } field) {
+                    OpenGap(field, axes >> ContactShift, x, y, z, key, value);
                 }
                 return;
             }
@@ -4605,7 +4676,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     if (!Coarse(p)) {
                         var (ox, oy, oz, lx, ly, lz) = FineCell(p[0], p[1], p[2]);
                         var slot = FineSlot(ox, oy, oz, lx, ly, lz);
-                        if (slot >= 0 && slot < visit && SheetsIn(ox, oy, oz)) { continue; }
+                        if (slot >= 0 && slot < visit && SheetAxes(ox, oy, oz) != 0) { continue; }
                         otherKey = Key(p);
                     }
                     var firstKey = forward ? key : otherKey;
