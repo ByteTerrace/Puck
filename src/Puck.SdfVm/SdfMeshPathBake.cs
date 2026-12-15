@@ -3924,6 +3924,9 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             group.Final = null;
             final?.Dispose();
+            // A crease answer needs only the retained contour and projection. The lattice and the extraction's
+            // temporary planes must stop counting against every producer's start window as soon as they are gone.
+            group.Memory.Narrow(group.Memory.Bytes);
             if (empty) {
                 if (contour is null) {
                     CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: "contour refused");
@@ -4037,7 +4040,8 @@ public sealed partial class SdfMeshPathBake {
     private void ScheduleLoad(Group group) => ScheduleStage(group: group, work: () => Load(group: group));
     private void ScheduleChooseSurface(Group group, FinalLattice final) => ScheduleStage(group: group, work: () => ChooseSurface(final: final, group: group));
     private void ScheduleContour(Group group, SdfSampledLattice lattice) => ScheduleStage(group: group, work: () => Contour(group: group, lattice: lattice));
-    private void ScheduleSplit(Group group) => ScheduleStage(group: group, work: () => Split(group: group));
+    private void ScheduleSplit(Group group) => ScheduleStage(group, () =>
+        WithWorkspace(group, FinishBytes(group.Contour!), () => Split(group)));
     private void ScheduleAdvance(Group group) => ScheduleStage(group: group, work: () => Advance(group: group));
     // Moves one vertex no crossing pins onto the field's surface by its value and gradient there, as AnswerCreases
     // describes; whether it moved.
@@ -4314,6 +4318,8 @@ public sealed partial class SdfMeshPathBake {
     }
 
     private void CheckpointContour(Group group, SdfMesh? mesh) {
+        // The optional skin's position weld and influence planes use the cut's reservation until binding ends.
+        group.Memory.Narrow(group.Memory.Bytes);
         if (mesh is not null) {
             mesh = mesh with { BakeCell = group.DiagnosticCell };
             if (CurrentCheckpoints(group) is { } keys) {
@@ -4343,7 +4349,10 @@ public sealed partial class SdfMeshPathBake {
     // their own resume points across the stage's units (Advance). What each carries is the group's state or a mesh no
     // claim holds yet, which the group's release lets go of as it does a stage's; a run the pool drops lets its workspace
     // go.
-    private void ResumeBuild(Group group) => Resume(next: () => Build(group: group));
+    private void ResumeBuild(Group group) => Resume(() => {
+        group.ReleasePoints();
+        WithWorkspace(group, CutBytes(group.Contour!, group.Cut!.Edges), () => Build(group));
+    });
     private void ResumeLand(Group group, SdfMesh? mesh) => Resume(next: () => Land(group: group, mesh: mesh));
     private void ResumeCollapse(Group group, SdfMesh whole, int contoured) => Resume(next: () => {
         var started = SdfMeshBakeReport.StageStart.Now();
@@ -4380,7 +4389,10 @@ public sealed partial class SdfMeshPathBake {
             PublishMesh(group: group, mesh: null, merged: 0);
             return;
         }
+        WithWorkspace(group, SimplifyBytes(mesh), () => Simplify(group, mesh));
+    }
 
+    private void Simplify(Group group, SdfMesh mesh) {
         var contoured = mesh.TriangleCount;
         var started = SdfMeshBakeReport.StageStart.Now();
 
@@ -4517,11 +4529,16 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // Publishes a group's mesh: copies it into the library's storage under the process account and lands it. The group's
-    // final lattice went with its contour, so before the copy its admission gives up the room it no longer holds, which
-    // the copy's own owners then charge. A copy the account still has no room for waits, parked with the bytes refused,
-    // until the group can reserve them again (ResumeParked), and is published then: the group never fails for it.
+    // Price the store's encoding before submitting it to the disk lane, including a checkpoint hit or a parked
+    // copy's retry. The copy into the library has its own owners. A copy refused by play waits until the group can
+    // reserve the bytes again (ResumeParked).
     private void PublishMesh(Group group, SdfMesh? mesh, int merged) {
+        if (mesh is null) { StoreMesh(group, mesh, merged); return; }
+        var extra = Library.Disk is null ? 0L : SdfMeshStoreCodec.PayloadSize(mesh, exact: false).Peak;
+        WithWorkspace(group, extra, () => StoreMesh(group, mesh, merged));
+    }
+
+    private void StoreMesh(Group group, SdfMesh? mesh, int merged) {
         if (Library.Disk is not { } disk || !StageCodeCurrent(group)) {
             SdfMesh? stored;
             try { stored = Store(); }
@@ -4562,7 +4579,6 @@ public sealed partial class SdfMeshPathBake {
             var started = SdfMeshBakeReport.StageStart.Now();
             var baked = mesh;
 
-            group.Memory.Narrow(group.Memory.Bytes + (Library.Disk is null ? 0L : SdfMeshStoreCodec.PayloadSize(baked, exact: false).Peak));
             var stored = StageCodeCurrent(group)
                 ? Library.Store(form: (group.Dynamic ? group.Form : null), geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: baked, workspace: group.Memory)
                 : Library.CopyUnstored(baked);
@@ -5360,6 +5376,13 @@ public sealed partial class SdfMeshPathBake {
         // The material cut's first round as the group's CPU field decided it (DecideMaterials): each point's material, or
         // -1 for one the round samples; empty while no round holds decided points.
         public OwnedBuffer<int> PointDecided => m_pointDecided ??= new(allocator: Allocator, observer: Memory);
+        // No later stage reads a material round's answers once the cut starts building its mesh.
+        public void ReleasePoints() {
+            m_points?.Dispose(); m_points = null;
+            m_creaseTolerances?.Dispose(); m_creaseTolerances = null;
+            m_pointMaterials?.Dispose(); m_pointMaterials = null;
+            m_pointDecided?.Dispose(); m_pointDecided = null;
+        }
         // The final lattice while its slabs and corner gradients are sampled.
         public FinalLattice? Final { get; set; }
         // Why a finished group has no mesh, or null.
@@ -5560,10 +5583,7 @@ public sealed partial class SdfMeshPathBake {
             if ((Volatile.Read(location: ref m_done) || Retired) && (Interlocked.Exchange(location1: ref m_workspaceReleased, value: 1) == 0)) {
                 EndShare();
                 Final?.Dispose(); Final = null;
-                m_points?.Dispose();
-                m_creaseTolerances?.Dispose();
-                m_pointMaterials?.Dispose();
-                m_pointDecided?.Dispose();
+                ReleasePoints();
                 Contour = null; Cut = null; Creases = null; Projection?.Dispose(); Projection = null;
                 ReleaseProjectedField();
                 Next = null; Deferred = null;

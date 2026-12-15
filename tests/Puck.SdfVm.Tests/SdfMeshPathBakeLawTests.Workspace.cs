@@ -1,0 +1,71 @@
+using Puck.Abstractions.Memory;
+using Puck.Hosting.Jobs;
+using Puck.Testing;
+using Xunit;
+
+namespace Puck.SdfVm.Tests;
+
+public sealed partial class SdfMeshPathBakeLawTests {
+    // A crease request comes after extraction and before the split. Keep its ticket outstanding so no
+    // worker can change the group's reservation while another producer attempts to start.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFinishedContourReopensTheStartWindowWhileItsGroupKeepsItsSlot(bool retire) {
+        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: 64L << 30, lowMemorySignaled: static () => false);
+        using var other = account.CreateOwner("other producer", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier });
+        var bake = run.Bake;
+        Shape[] shapes = [Shapes[2]];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(program, true, [], 0f) { FarDistance = 100f };
+        var extraction = 0L;
+        SdfMeshBakeBatch? crease = null;
+
+        MemoryOwnerReading Group() => Assert.Single(account.ReadOwners().Owners, owner => owner.Name == "mesh-bake-group");
+
+        TestLiveness.Until(reason: bake.Describe, step: () => {
+            var seen = SdfMeshPathBake.Progress;
+            _ = run.Dresser.Dress(frame);
+            if (bake.TryTake(bake.Program, out var batch)) {
+                var lattice = Assert.Single(batch.Lattices);
+                if (lattice.Searches) { extraction = Group().ReservationPeak; }
+                if (lattice.Gradients && !lattice.Points.IsEmpty && !lattice.Searches) {
+                    crease = batch;
+                    return true;
+                }
+                bake.Complete(batch, Answer(batch, materials, shapes));
+            } else if (bake.WorkingGroups > 0) {
+                _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250));
+            }
+            return !bake.Pending;
+        });
+        Assert.NotNull(crease);
+        var held = Group();
+        Assert.True(held.Owned > 0);
+        Assert.Equal(held.Owned, held.ReservationPeak);
+        Assert.True(extraction > held.Owned);
+        var answers = Assert.Single(account.ReadOwners().Owners, owner => owner.Name == "mesh-bake-readback");
+        var window = extraction + answers.Owned;
+        Assert.True(other.TryReserveWorkspace(extraction - held.Owned, window));
+        Assert.Equal(SdfMeshPathBake.ReadbackBytes, answers.ReservationPeak);
+
+        if (retire) {
+            bake.Retire();
+            bake.Abandon(crease);
+        } else {
+            // No growth fits while the peer holds a slot. The refused split goes through the pool's
+            // continuation admission and can finish even if no producer returns a byte.
+            account.SetAuthoringOnPlayBar(true);
+            account.SetBudget(0);
+            var before = account.ReadAdmission(PhysicalMemory.Host).AuthoringWaits;
+            bake.Complete(crease, Answer(crease, materials, shapes));
+            DriveWithoutTakingWhileWorking(bake, run.Dresser, frame, materials, shapes);
+            Assert.True(bake.DrawsOwn);
+            Assert.True(account.ReadAdmission(PhysicalMemory.Host).AuthoringWaits > before);
+        }
+        other.ReleaseReservation();
+        var host = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal((0L, 0L), (host.AuthoringHeld, host.AuthoringPromised));
+    }
+}
