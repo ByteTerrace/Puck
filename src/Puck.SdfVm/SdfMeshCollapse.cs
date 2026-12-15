@@ -854,7 +854,6 @@ public static class SdfMeshCollapse {
         private OwnedBuffer<bool> m_hasMaterial = null!;
         private OwnedLongMap<byte>? m_sampleOf;
         private OwnedBuffer<int> m_sampleTriangles = null!;
-        private OwnedBuffer<int> m_sampleVertices = null!;
         // FeatureDistances' tables and walk: its reach and sharpness, each place's nearest turn and its label, the
         // union-find of its turn lines, each place's two sharp neighbours and how many it has, whether its copies part
         // sharply and whether it is a corner, and the walk's heap.
@@ -1154,7 +1153,7 @@ public static class SdfMeshCollapse {
 
                 var vertex = m_cursor++;
 
-                m_point[m_placeOf[vertex]] = new Point { X = positions[vertex].X, Y = positions[vertex].Y, Z = positions[vertex].Z };
+                m_point[m_placeOf[vertex]] = new Point { X = positions[vertex].X, Y = positions[vertex].Y, Z = positions[vertex].Z, OwnCost = double.NaN };
             }
             m_normals = m_scope.Buffer<Vector3>(length: m_ownVertices);
 
@@ -1274,7 +1273,7 @@ public static class SdfMeshCollapse {
             m_hasMaterial = scope.Buffer<bool>(length: vertices);
             m_sampleOf = scope.LongMap<byte>();
             m_sampleTriangles = scope.RentList<int>(capacity: vertices);
-            m_sampleVertices = scope.RentList<int>(capacity: vertices);
+            m_sampleVertex = scope.RentList<int>(capacity: vertices);
 
             return Enter(phase: SetupPhase.Initialize);
         }
@@ -1335,7 +1334,7 @@ public static class SdfMeshCollapse {
                     }
                     if (fresh) {
                         m_sampleTriangles.Add(item: triangle);
-                        m_sampleVertices.Add(item: vertex);
+                        m_sampleVertex.Add(item: vertex);
                     }
                 }
             }
@@ -1343,9 +1342,9 @@ public static class SdfMeshCollapse {
             var samples = m_sampleTriangles.Length;
 
             m_sampleOf = null;
+            m_firstMaterial.Free();
+            m_hasMaterial.Free();
             m_sampleCount = samples;
-            m_sampleVertex = m_scope.Buffer<int>(length: samples);
-            m_sampleVertices.GetSpan().CopyTo(destination: m_sampleVertex.GetSpan());
             m_sampleMaterial = m_scope.Buffer<uint>(length: samples);
             m_sampleDistance = m_scope.Buffer<double>(length: samples, clear: true);
             m_sampleNext = m_scope.Buffer<int>(length: samples);
@@ -1364,6 +1363,7 @@ public static class SdfMeshCollapse {
                 Track(sample: sample, triangle: m_sampleTriangles[sample]);
             }
 
+            m_sampleTriangles.Free();
             return Enter(phase: SetupPhase.Fans);
         }
         private bool SetFans(WorkBudget budget) => (Fans(budget: budget) && Enter(phase: SetupPhase.Kinds));
@@ -2394,9 +2394,9 @@ public static class SdfMeshCollapse {
             // Each side of the collapsed edge keeps its own vertices: a triangle about the place takes, at the neighbour,
             // the vertex the edge's triangle on its side has there.
             var fromFirst = m_corners[m_previous[firstAt].Corner];
-            var toFirst = m_corners[CornerAt(place: to, triangle: first)];
+            var toFirst = m_corners[NextCorner(m_previous[firstAt].Corner)];
             var fromSecond = m_corners[m_previous[secondAt].Corner];
-            var toSecond = m_corners[CornerAt(place: to, triangle: second)];
+            var toSecond = m_corners[PreviousCorner(m_previous[secondAt].Corner)];
 
             if ((fromFirst == fromSecond) && (toFirst != toSecond)) { return Outcome.Refused; }
 
@@ -2486,7 +2486,6 @@ public static class SdfMeshCollapse {
                     Pa = moved == 0 ? to : old.Pa, Pb = moved == 1 ? to : old.Pb, Pc = moved == 2 ? to : old.Pc,
                     Va = moved == 0 ? mapped : old.Va, Vb = moved == 1 ? mapped : old.Vb, Vc = moved == 2 ? mapped : old.Vc,
                     Na = na, Nb = nb, Nc = nc,
-                    Cx = (ax + bx + cx) / 3.0, Cy = (ay + by + cy) / 3.0, Cz = (az + bz + cz) / 3.0,
                 };
                 Bounds(ref candidate);
             }
@@ -2641,11 +2640,14 @@ public static class SdfMeshCollapse {
                 for (var order = 0; (order < 4); order++) {
                     var point = ((order + 1) % 4);
                     var (px, py, pz) = point switch {
-                        0 => (candidate.Cx, candidate.Cy, candidate.Cz),
+                        0 => ((candidate.Ax + candidate.Bx + candidate.Ex) / 3.0,
+                            (candidate.Ay + candidate.By + candidate.Ey) / 3.0,
+                            (candidate.Az + candidate.Bz + candidate.Ez) / 3.0),
                         1 => ((0.5 * (candidate.Ax + candidate.Bx)), (0.5 * (candidate.Ay + candidate.By)), (0.5 * (candidate.Az + candidate.Bz))),
                         2 => ((0.5 * (candidate.Bx + candidate.Ex)), (0.5 * (candidate.By + candidate.Ey)), (0.5 * (candidate.Bz + candidate.Ez))),
                         _ => ((0.5 * (candidate.Ex + candidate.Ax)), (0.5 * (candidate.Ey + candidate.Ay)), (0.5 * (candidate.Ez + candidate.Az))),
                     };
+                    var seed = candidate.Original;
                     ReverseSearch centroid = default;
                     ref var search = ref centroid;
                     if (point != 0) {
@@ -2657,7 +2659,12 @@ public static class SdfMeshCollapse {
                         if (a != to && b != to) {
                             search = ref m_previous[candidate.Original].Rim;
                         } else {
-                            ref var row = ref m_previous[m_fanEdges[a == to ? b : a].Outgoing];
+                            var (outgoing, incoming) = m_fanEdges[a == to ? b : a];
+                            ref var row = ref m_previous[outgoing];
+                            // A spoke shared with the collapsed edge's triangle has its
+                            // midpoint on that old triangle. The seed depends only on the
+                            // spoke, so a second incident face can resume its prefix exactly.
+                            seed = m_previous[incoming].Next == to ? incoming : outgoing;
                             if (row.Target != to || row.Material != candidate.Material) {
                                 row.Target = to;
                                 row.Material = candidate.Material;
@@ -2673,16 +2680,20 @@ public static class SdfMeshCollapse {
                     // Otherwise finish the exact nearest search, resuming in the same order after any cached prefix.
                     for (var oldAt = next; ((nearest > bound) && (oldAt < fan.Length)); oldAt++) {
                         next = (oldAt + 1);
-                        ref readonly var old = ref m_previous[oldAt].Surface;
+                        // Try the old face containing this rim or spoke before distant faces.
+                        // Swapping it with the first still visits the complete fan if needed.
+                        var slot = oldAt == 0 ? seed : oldAt == seed ? 0 : oldAt;
+                        ref readonly var old = ref m_previous[slot].Surface;
 
                         if (old.Material != candidate.Material) { continue; }
                         var stray = m_stray[old.Triangle];
 
-                        if (Beyond(candidate: in old, distance: (nearest - stray), px: px, py: py, pz: pz)) { continue; }
+                        if (stray >= nearest || Beyond(candidate: in old, distance: (nearest - stray), px: px, py: py, pz: pz)) { continue; }
 
-                        var (ax, ay, az, bx, by, bz, cx, cy, cz) = (old.Ax, old.Ay, old.Az, old.Bx, old.By, old.Bz, old.Ex, old.Ey, old.Ez);
-                        var (u, v, w) = Closest(ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, cx: cx, cy: cy, cz: cz, px: px, py: py, pz: pz);
-                        var (dx, dy, dz) = (((((u * ax) + (v * bx)) + (w * cx)) - px), ((((u * ay) + (v * by)) + (w * cy)) - py), ((((u * az) + (v * bz)) + (w * cz)) - pz));
+                        var (u, v, w) = Closest(in old, px, py, pz);
+                        var dx = u * old.Ax + v * old.Bx + w * old.Ex - px;
+                        var dy = u * old.Ay + v * old.By + w * old.Ey - py;
+                        var dz = u * old.Az + v * old.Bz + w * old.Ez - pz;
 
                         nearest = Math.Min(val1: nearest, val2: (Math.Sqrt(d: (((dx * dx) + (dy * dy)) + (dz * dz))) + stray));
                     }
@@ -3042,7 +3053,7 @@ public static class SdfMeshCollapse {
         // A sample's distance to a laid-out triangle, and the cosine between its own normal and the triangle's interpolated
         // normal at the nearest point.
         private static (double Distance, double Cosine) Nearest(in Candidate candidate, double px, double py, double pz, Vector3 own, double ownLength, double limit) {
-            var (u, v, w) = Closest(ax: candidate.Ax, ay: candidate.Ay, az: candidate.Az, bx: candidate.Bx, by: candidate.By, bz: candidate.Bz, cx: candidate.Ex, cy: candidate.Ey, cz: candidate.Ez, px: px, py: py, pz: pz);
+            var (u, v, w) = Closest(in candidate, px, py, pz);
             var dx = ((((u * candidate.Ax) + (v * candidate.Bx)) + (w * candidate.Ex)) - px);
             var dy = ((((u * candidate.Ay) + (v * candidate.By)) + (w * candidate.Ey)) - py);
             var dz = ((((u * candidate.Az) + (v * candidate.Bz)) + (w * candidate.Ez)) - pz);
@@ -3074,13 +3085,17 @@ public static class SdfMeshCollapse {
                     if (run.State == PriceState.Current) { run.State = PriceState.Reprice; }
                 }
             }
-            foreach (var triangle in fan) {
-                for (var corner = (3 * triangle); (corner < ((3 * triangle) + 3)); corner++) {
-                    m_priceRuns[m_cornerPlace[corner]].State = PriceState.Missing;
-                    m_revisions[m_cornerPlace[corner]] = m_revision;
-                    Wake(place: m_cornerPlace[corner]);
-                }
-                m_tracked[triangle] = -1;
+            // PrepareFrom listed a single closed ring. Each neighbour occurs exactly
+            // once as Next, so invalidate its outgoing prices and wake it once.
+            Invalidate(from);
+            for (var at = 0; at < fan.Length; at++) {
+                Invalidate(m_previous[at].Next);
+                m_tracked[fan[at]] = -1;
+            }
+            void Invalidate(int place) {
+                m_priceRuns[place].State = PriceState.Missing;
+                m_revisions[place] = m_revision;
+                Wake(place);
             }
 
             foreach (var normal in m_making) { m_madeVertices.Add(item: (to, normal)); }
@@ -3090,18 +3105,13 @@ public static class SdfMeshCollapse {
             m_aliveTriangles -= 2;
             m_touched[from] = m_pass;
             m_touched[to] = m_pass;
-            foreach (var triangle in fan) {
-                if (!m_alive[triangle]) { continue; }
-
-                var corner = CornerAt(place: from, triangle: triangle);
-
-                m_corners[corner] = Map(vertex: m_corners[corner]);
-                m_cornerPlace[corner] = to;
-
-                var (_, next, after) = Around(place: to, triangle: triangle);
-
-                m_changed[next] = m_pass;
-                m_changed[after] = m_pass;
+            for (var at = 0; at < fan.Length; at++) {
+                if (!m_alive[fan[at]]) { continue; }
+                ref readonly var old = ref m_previous[at];
+                m_corners[old.Corner] = Map(m_corners[old.Corner]);
+                m_cornerPlace[old.Corner] = to;
+                m_changed[old.Next] = m_pass;
+                m_changed[old.After] = m_pass;
             }
             Retarget(m_sources.GetSpan());
             Retarget(m_deferred.GetSpan());
@@ -3109,6 +3119,7 @@ public static class SdfMeshCollapse {
             for (var at = 0; (at < m_strays.Length); at++) {
                 m_stray[m_measured[at].Triangle] = m_strays[at];
             }
+            m_point[to].OwnCost = double.NaN;
             for (var term = 0; (term < 10); term++) {
                 m_quadrics[((10 * to) + term)] += m_quadrics[((10 * from) + term)];
             }
@@ -3138,9 +3149,11 @@ public static class SdfMeshCollapse {
         }
         // The cost of moving a place's planes to a neighbour: the summed squared distances of both places' planes there.
         private double Cost(int from, int to) {
-            var (x, y, z) = (m_point[to].X, m_point[to].Y, m_point[to].Z);
-
-            return (Evaluate(place: from, x: x, y: y, z: z) + Evaluate(place: to, x: x, y: y, z: z));
+            // All incoming edges read the same destination quadric at this fixed point.
+            // It changes only when this place takes a collapse, after the initial plane pass.
+            ref var point = ref m_point[to];
+            if (double.IsNaN(point.OwnCost)) { point.OwnCost = Evaluate(to, point.X, point.Y, point.Z); }
+            return Evaluate(from, point.X, point.Y, point.Z) + point.OwnCost;
         }
         private double Evaluate(int place, double x, double y, double z) {
             var q = m_quadrics.GetSpan().Slice(start: (10 * place), length: 10);
@@ -3189,7 +3202,10 @@ public static class SdfMeshCollapse {
             AddPlane(nx: (nx / length), ny: (ny / length), nz: (nz / length), place: place, px: m_point[place].X, py: m_point[place].Y, pz: m_point[place].Z, weight: (FeatureWeight * (((ex * ex) + (ey * ey)) + (ez * ez))));
         }
         // The barycentric weights of the point of a triangle nearest a point (Ericson, Real-Time Collision Detection 5.1.5).
-        private static (double U, double V, double W) Closest(double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz, double px, double py, double pz) {
+        private static (double U, double V, double W) Closest(in Candidate triangle, double px, double py, double pz) {
+            var (ax, ay, az) = (triangle.Ax, triangle.Ay, triangle.Az);
+            var (bx, by, bz) = (triangle.Bx, triangle.By, triangle.Bz);
+            var (cx, cy, cz) = (triangle.Ex, triangle.Ey, triangle.Ez);
             var (abx, aby, abz) = ((bx - ax), (by - ay), (bz - az));
             var (acx, acy, acz) = ((cx - ax), (cy - ay), (cz - az));
             var (apx, apy, apz) = ((px - ax), (py - ay), (pz - az));
@@ -3242,10 +3258,10 @@ public static class SdfMeshCollapse {
         }
 
         private struct Point {
-            public double X, Y, Z;
+            public double X, Y, Z, OwnCost;
         }
         private struct Candidate {
-            public double Ax, Ay, Az, Bx, By, Bz, Ex, Ey, Ez, Cx, Cy, Cz;
+            public double Ax, Ay, Az, Bx, By, Bz, Ex, Ey, Ez;
             public double LowX, LowY, LowZ, HighX, HighY, HighZ;
             public int Pa, Pb, Pc, Va, Vb, Vc, Original;
             public Vector3 Na, Nb, Nc;

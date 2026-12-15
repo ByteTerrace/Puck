@@ -219,6 +219,28 @@ public sealed class SdfMeshCollapseLawTests {
         }
     }
     [Fact]
+    public void ASpokeKeepsItsTwoSidesWhateverCornerStartsEachTriangle() {
+        // Read the same rings from different starting corners and in the opposite
+        // triangle order. A midpoint can first see either incident face. If its
+        // first witness is too far away, the rest of the old fan must still count.
+        foreach (var source in new[] { Sphere(8), Cube(8), Plane(12) }) {
+            var indices = new uint[source.Indices.Length];
+            var materials = new uint[source.TriangleMaterials.Length];
+            for (var triangle = 0; triangle < source.TriangleCount; triangle++) {
+                var opposite = source.TriangleCount - 1 - triangle;
+                for (var corner = 0; corner < 3; corner++) {
+                    indices[3 * triangle + corner] = source.Indices.Span[3 * opposite + (triangle + corner) % 3];
+                }
+                if (materials.Length > 0) { materials[triangle] = source.TriangleMaterials.Span[opposite]; }
+            }
+            var mesh = new SdfMesh(source.Positions, indices, source.Normals, materials) { BakeCell = source.BakeCell };
+            var levelled = SdfMeshCollapse.Levels(mesh);
+            Assert.NotEmpty(levelled.Levels);
+            HoldsChain(mesh, levelled);
+        }
+    }
+
+    [Fact]
     public void SharedMidpointsKeepSeparateSurfaceBoundsOnBothSidesOfAMaterialEdge() {
         // Bend the edges in three dimensions and give cube faces separate vertices at
         // coincident positions. A midpoint on the colour boundary has two sets of witnesses.
