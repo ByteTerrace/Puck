@@ -289,6 +289,10 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// flattened copy (<see cref="WorldStateDocumentValues"/>), each on a copied path; a value a server already bound
     /// is kept and counts nothing.</summary>
     public static WorkKind DocumentValueCopies { get; } = Registry.Declare(name: "world.boot.document-value-copies", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the number of edited layers whose unchanged namespace walk was proved by comparing the changed root members.</summary>
+    public static WorkKind CompositionWalksShared { get; } = Registry.Declare("world.boot.composition-walks-shared", "count", WorkClass.Pacing);
+    /// <summary>Gets the number of document literals re-emitted from a proved source edit without lowering the surrounding statements.</summary>
+    public static WorkKind CompiledLiterals { get; } = Registry.Declare("world.boot.compiled-literals", "count", WorkClass.Pacing);
 
     /// <summary>Gets the ledger's kinds, in the order a report lists them.</summary>
     public static ReadOnlySpan<WorkKind> Kinds =>

@@ -11,7 +11,7 @@ namespace Puck.World.Transpiler.Tests;
 // over edits to compiler inputs, where a library edit recompiles its reader and keeps the reader's defaults import.
 [Collection(name: nameof(ComposedDocumentsCollection))]
 public sealed class IncrementalCompositionLawTests {
-    private sealed record Composition(bool Composed, string? Json, string Hash, string Reason, long Members);
+    private sealed record Composition(bool Composed, string? Json, string Hash, string Reason, long Members, long SharedWalks);
 
     private static Composition Compose(WorldCompileSession session, string root, byte[] bytes) {
         var work = new WorldBootWork();
@@ -23,6 +23,7 @@ public sealed class IncrementalCompositionLawTests {
             Hash: pin,
             Json: ((json is null) ? null : System.Text.Encoding.UTF8.GetString(bytes: json)),
             Members: work.Read(kind: WorldBootWork.CompositionMembers),
+            SharedWalks: work.Read(WorldBootWork.CompositionWalksShared),
             Reason: reason
         );
     }
@@ -40,6 +41,30 @@ public sealed class IncrementalCompositionLawTests {
         Assert.Equal(expected: clean.Hash, actual: incremental.Hash);
         // The clean composition holds the layers the next edit recomposes from.
         return incremental;
+    }
+
+    [Fact]
+    public void AnIndependentRootEditKeepsTheWalkAndAChangedNameRepeatsIt() {
+        using var files = new TemporaryDirectory();
+        _ = files.WriteText("base.world.json", """{"simulation":{"rateHz":60}}""");
+        var root = files.WriteText("root.world.json", """
+            {"imports":[{"document":"base","defaults":true}],
+             "metadata":{"title":"Small edit"},"prototypes":[{"id":"go"}],
+             "host":{"title":"Additional content independent of the edit"}}
+            """);
+        var session = new WorldCompileSession();
+        _ = Agree(session, root, File.ReadAllBytes(root));
+        Edit(root, "Small edit", "A longer title");
+        var step = Agree(session, root, File.ReadAllBytes(root));
+        Assert.True(step.Composed, step.Reason);
+        Assert.Equal(1, step.SharedWalks);
+        Assert.Equal(1, step.Members);
+
+        Edit(root, "\"go\"", "\"stop\"");
+        var changed = Agree(session, root, File.ReadAllBytes(root));
+        Assert.True(changed.Composed, changed.Reason);
+        Assert.Equal(0, changed.SharedWalks);
+        Assert.Equal(1, changed.Members);
     }
 
     [Fact]

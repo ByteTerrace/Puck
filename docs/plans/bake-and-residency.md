@@ -141,11 +141,18 @@ Repeat three `gallery` loops in the warm player with the `rtx2060` profile. Comp
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
 - **After:** 32.
 
-### 38. Incrementally recompile edited Puck sources (proposed)
+### 38. Extend incremental recompilation beyond direct text edits (proposed)
 
-The compiler reuses whole sources while their inputs hold. An edit can still rebuild all the work inside a source. The 2.7 GiB perf-8 measurement covers the whole reload. Record compilation, composition, deserialization and delta allocation separately for the same warm edit.
+The compiler can re-emit directly authored literal text in a single document and its imported modules. In a local Release check on a copy of the debug world, changing the root title and then a binding label in `worlds/standard/contexts/conversation.puck` each re-emitted one literal and recomposed one member. Compiled bytes, input facts, composed bytes, content pins and the prepared document matched a clean build for each edit.
 
-- Compare a root title edit and a leaf module edit with a clean compile of each edited tree. Require identical composed bytes, content pins, source locations and diagnostics, including refusals. Changing or removing a previously read input, or creating a previously absent dependency, must invalidate every affected result.
+| Edit | Compile | Compose | Read and prepare | Cut delta |
+| --- | ---: | ---: | ---: | ---: |
+| Root title | 53.2 MiB | 154.5 MiB | 24,880 bytes | 5.6 MiB |
+| Imported label | 53.5 MiB | 154.7 MiB | 154,040 bytes | 1.1 MiB |
+
+These phases exclude the authority's validation and install. Repeat the whole edited reload on the RTX 2060 under item 32. The 2.7 GiB perf-8 measurement includes the whole reload.
+
+- Extend reuse to computed values, shared declarations and structural edits. Compare with a clean compile, including source locations and diagnostics on refusals. Changing or removing a previously read input, or creating a previously absent dependency, must invalidate every affected result.
 - Count the declarations lowered and emitted again. Reuse those whose syntax and transitive inputs hold. Report allocation and elapsed time against the same warm edits before the change and verify that both fall.
 
 ## Open findings

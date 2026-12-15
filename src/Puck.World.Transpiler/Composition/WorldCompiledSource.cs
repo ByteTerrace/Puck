@@ -31,10 +31,11 @@ public sealed record WorldCompiledTest(string Name, string Test, string? Subject
 /// <param name="Tests">The worlds the source's <c>test</c> blocks generate, in written order.</param>
 /// <param name="Inputs">Every file fact the compile read, the source first.</param>
 public sealed record WorldCompiledSource(byte[]? Document, bool EmitsDocument, IReadOnlyList<WorldCompiledWorld> Worlds, string? Schema, IReadOnlyList<WorldCompiledTest> Tests, IReadOnlyList<CompileInput> Inputs) {
-    /// <summary>Gets the retained UTF-8 payload across the root, declared worlds and test worlds.</summary>
+    internal WorldCompiledLiteral[] Literals { get; init; } = [];
+    /// <summary>Gets the retained UTF-8 payload and source and output coordinates used by direct literal edits.</summary>
     public long RetainedBytes {
         get {
-            var bytes = Document?.LongLength ?? 0L;
+            var bytes = (Document?.LongLength ?? 0L) + Literals.LongLength * 4 * sizeof(int);
             foreach (var world in Worlds) {
                 if (!ReferenceEquals(world.Json, Document)) { bytes += world.Json.LongLength; }
             }

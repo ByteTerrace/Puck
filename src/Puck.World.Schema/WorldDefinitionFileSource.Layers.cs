@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Documents;
@@ -236,29 +235,7 @@ public static partial class WorldDefinitionFileSource {
             merged++;
         }
 
-        // The members keep the order the held composition wrote them in, and every member no layer moved keeps its
-        // held bytes.
-        var buffer = new ArrayBufferWriter<byte>(initialCapacity: composedJson.Length);
-
-        members = new Member[previous.Composed.Length];
-        buffer.Write(value: "{"u8);
-        for (var index = 0; (index < previous.Composed.Length); index++) {
-            var member = previous.Composed[index];
-
-            if (index > 0) { buffer.Write(value: ","u8); }
-
-            var keyStart = buffer.WrittenCount;
-
-            buffer.Write(value: composedJson.AsSpan(start: member.KeyStart, length: (member.Start - member.KeyStart)));
-
-            var start = buffer.WrittenCount;
-
-            buffer.Write(value: (values.TryGetValue(key: member.Name, value: out var remerged) ? remerged : composedJson.AsSpan(start: member.Start, length: member.Length)));
-            members[index] = new Member(KeyStart: keyStart, Length: (buffer.WrittenCount - start), Name: member.Name, Start: start);
-        }
-        buffer.Write(value: "}"u8);
-
-        return buffer.WrittenSpan.ToArray();
+        return ReplaceValues(composedJson, previous.Composed, values, out members);
     }
 
     // One slot of a composition being composed: the layer held for it (the held layer itself when it was reused, a new
@@ -338,11 +315,19 @@ public static partial class WorldDefinitionFileSource {
             held = indexed.Load(store: store, ownBytes: previous.Chain[0].Bytes!);
         }
         var sameRoot = ((held is not null) && held.OwnBytes.AsSpan().SequenceEqual(other: bytes));
+        var layerCode = (store is null) ? null : LayerCodeIdentity();
+        string? BodyKey(byte[] content) => layerCode is null ? null : LayerKey(
+            code: layerCode, kind: "own", input: ContentPin.Compute(content).Hex, path: resolvedPath,
+            target: resolvedPath, catalog: catalogFingerprint, hasCatalog: catalog is not null,
+            alias: null, description: resolvedPath, walk: true);
+        var edited = !sameRoot && held is { HasImports: true }
+            ? EditOwnLayer(held, bytes, BodyKey(bytes), BodyKey(held.OwnBytes), catalog)
+            : null;
         JsonObject? ownBody = null;
         JsonNode? importsNode = null;
         bool hasImports;
 
-        if (sameRoot) {
+        if (sameRoot || edited is not null) {
             hasImports = held!.HasImports;
         } else {
             JsonObject? root;
@@ -395,7 +380,6 @@ public static partial class WorldDefinitionFileSource {
             ShapeOwn(root: ownBody);
         }
 
-        var layerCode = (store is null) ? null : LayerCodeIdentity();
         string? KeyOf(string kind, string path, string? alias, string description, WorldComposedDocument? input) =>
             (layerCode is null) ? null : LayerKey(code: layerCode, kind: kind, input: (input?.ComposedDigest ?? ContentPin.Compute(content: bytes).Hex),
                 path: path, target: resolvedPath, catalog: catalogFingerprint, hasCatalog: (catalog is not null), alias: alias, description: description, walk: hasImports);
@@ -407,7 +391,7 @@ public static partial class WorldDefinitionFileSource {
         if (hasImports) {
             IReadOnlyList<WorldImport> authored;
 
-            if (sameRoot) {
+            if (sameRoot || edited is not null) {
                 authored = held!.Imports;
             } else {
                 if (importsNode is not JsonArray importsArray) {
@@ -500,9 +484,9 @@ public static partial class WorldDefinitionFileSource {
             }
         }
 
-        var ownKey = KeyOf(kind: "own", path: resolvedPath, alias: null, description: resolvedPath, input: null);
-        var ownLayer = (ownKey is null) ? (sameRoot ? held!.Own : null) : ReuseLayer(
-            held: held?.Own, image: null, path: resolvedPath, key: ownKey, store: store);
+        var ownKey = edited?.Key ?? KeyOf(kind: "own", path: resolvedPath, alias: null, description: resolvedPath, input: null);
+        var ownLayer = edited ?? ((ownKey is null) ? (sameRoot ? held!.Own : null) : ReuseLayer(
+            held: held?.Own, image: null, path: resolvedPath, key: ownKey, store: store));
 
         if ((ownLayer is null) && (ownBody is null)) {
             ownBody = (JsonObject)ParseJson(bytes: bytes)!;
@@ -575,12 +559,12 @@ public static partial class WorldDefinitionFileSource {
 
         // Each layer shaped afresh is held before the merge.
         void Hold(Slot slot) {
-            if (slot.Reused is { } reused) {
+            if (slot.Reused is { } reused && !ReferenceEquals(reused, edited)) {
                 slot.Held = reused;
                 return;
             }
 
-            var layer = HoldLayer(description: slot.Description, exports: slot.Exports, image: slot.Image, key: slot.Key,
+            var layer = slot.Reused ?? HoldLayer(description: slot.Description, exports: slot.Exports, image: slot.Image, key: slot.Key,
                 path: slot.Path, tree: slot.Tree!, walk: slot.Walk);
             slot.Held = layer;
             WorldBootWork.Count(kind: WorldBootWork.CompositionLayersShaped);
