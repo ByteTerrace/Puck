@@ -1485,7 +1485,7 @@ internal static class SdfDualContouring {
         using var settled = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
 
         // A merged vertex can average several surface normals. Its patch's lattice directions still apply.
-        foreach (var _ in Settle(allocator: grid.Allocator, anchors: mergedAnchors.Memory, axes: mergedAxes, besides: mergedBesides, features: mergedFeatures, helpersIdle: helpersIdle, normals: null, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved, workspace: grid.Workspace)) { yield return false; }
+        foreach (var _ in Settle(allocator: grid.Allocator, anchors: mergedAnchors.Memory, axes: mergedAxes, besides: mergedBesides, features: mergedFeatures, helpersIdle: helpersIdle, normals: (grid.CrossingNormals ? mergedNormals : null), patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved, workspace: grid.Workspace)) { yield return false; }
 
         var narrowedNormals = Narrowed(products: products, values: mergedNormals.GetSpan());
 
@@ -2288,16 +2288,23 @@ internal static class SdfDualContouring {
         var cellCrossings = crossingData[..(PlaneStride * planeCount)];
         var result = mean;
         var ownFace = -1;
-        var closes = ClosingWalls(planes: cellPlanes, points: crossingPoints[..(3 * planeCount)], firstWall: out var firstWall, secondWall: out var secondWall);
+        var closes = ClosingWalls(planes: cellPlanes, points: crossingPoints[..(3 * planeCount)], firstWall: out var firstWall, secondWall: out var secondWall, gap: out var gap);
 
         if (closes) {
-            beside = SdfContour.ClosingGap;
             var bounds = Clear(edges: edges, mean: mean);
             var held = cell.Solve(bias: MeanBias, x: out var gx, y: out var gy, z: out var gz)
                 ? cell.Inside(high: bounds.Item2, low: bounds.Item1, planes: cellPlanes, x: gx, y: gy, z: gz) : mean;
 
-            result = ClosingPoint(firstWall, secondWall, held, bounds);
-        } else if (cell.Solve(bias: MeanBias, x: out var sx, y: out var sy, z: out var sz)) {
+            var tip = ClosingPoint(firstWall, secondWall, held, bounds, out var meets);
+            // The two faces of a thin solid can share a crease. Keep the faces separate
+            // unless their actual line of intersection reaches this cell.
+            closes = gap || meets;
+            if (closes) {
+                result = tip;
+                beside = SdfContour.ClosingSeam;
+            }
+        }
+        if (!closes && cell.Solve(bias: MeanBias, x: out var sx, y: out var sy, z: out var sz)) {
             var inside = ((sx >= 0.0) && (sx <= 1.0) && (sy >= 0.0) && (sy <= 1.0) && (sz >= 0.0) && (sz <= 1.0));
             var placed = false;
             var (lowClear, highClear) = Clear(edges: edges, mean: mean);
@@ -2487,14 +2494,13 @@ internal static class SdfDualContouring {
 
         return ((low[0], low[1], low[2]), (high[0], high[1], high[2]));
     }
-    // Whether a patch's crossings all lie on the two walls of a gap thinner than its cell (`planes`: 4 values per
-    // crossing, nx, ny, nz, d; `points`: 3 per crossing, in the cell's unit coordinates): the two crossings whose normals
-    // turn furthest apart turn within thirty degrees of opposite and each lies in front of the other's tangent plane, so
-    // they face each other across air, and every other crossing faces one of them. These are the walls of a gap the
-    // samples catch in this cell and step over beyond it, as where two faces meet at a shallow angle or a ball rests on a
-    // slab, and one vertex stands for both walls.
-    private static bool ClosingWalls(ReadOnlySpan<double> planes, ReadOnlySpan<double> points, out Vector4 firstWall, out Vector4 secondWall) {
+    // A pair of walls closer than one cell can close across air or meet at the tip of a
+    // thin solid. Their most opposed normals turn within thirty degrees of opposite.
+    // Every other crossing must face one of them. The two signed distances to the other
+    // wall's plane distinguish an air gap from the interior of a blade.
+    private static bool ClosingWalls(ReadOnlySpan<double> planes, ReadOnlySpan<double> points, out Vector4 firstWall, out Vector4 secondWall, out bool gap) {
         firstWall = secondWall = Vector4.Zero;
+        gap = false;
         var count = (planes.Length / 4);
         var (first, second, opposed) = (-1, -1, -CreaseCosine);
 
@@ -2510,7 +2516,10 @@ internal static class SdfDualContouring {
         static double Front(ReadOnlySpan<double> planes, ReadOnlySpan<double> points, int plane, int point) =>
             ((((planes[(4 * plane)] * points[(3 * point)]) + (planes[((4 * plane) + 1)] * points[((3 * point) + 1)])) + (planes[((4 * plane) + 2)] * points[((3 * point) + 2)])) - planes[((4 * plane) + 3)]);
 
-        if (!((Front(plane: first, planes: planes, point: second, points: points) + Front(plane: second, planes: planes, point: first, points: points)) > 0.0)) { return false; }
+        var aToB = Front(plane: first, planes: planes, point: second, points: points);
+        var bToA = Front(plane: second, planes: planes, point: first, points: points);
+        gap = aToB + bToA > 0.0;
+        if (!gap && (aToB >= 0.0 || bToA >= 0.0)) { return false; }
 
         // The gap's normal, from the second wall to the first: a crossing on a third face, where the gap meets a face
         // across it, turns more than sixty degrees from it.
@@ -2535,7 +2544,8 @@ internal static class SdfDualContouring {
     // Equal signed distances define the gap's midplane. On it the sum of the wall normals points toward wider air.
     // Take the nearest point on the intersection of the two walls when that line reaches the cell. Otherwise hold
     // the constrained solve's position along the gap and use the parallel line on its midplane through that position.
-    private static (double X, double Y, double Z) ClosingPoint(Vector4 firstWall, Vector4 secondWall, (double X, double Y, double Z) held, ((double X, double Y, double Z) Low, (double X, double Y, double Z) High) bounds) {
+    private static (double X, double Y, double Z) ClosingPoint(Vector4 firstWall, Vector4 secondWall, (double X, double Y, double Z) held, ((double X, double Y, double Z) Low, (double X, double Y, double Z) High) bounds, out bool meets) {
+        meets = false;
         var (across, along) = (firstWall - secondWall, firstWall + secondWall);
         var normal = new Vector3(across.X, across.Y, across.Z);
         var opening = new Vector3(along.X, along.Y, along.Z);
@@ -2552,6 +2562,7 @@ internal static class SdfDualContouring {
             var (first, last) = LineWithin(meeting, tangent, low, high);
 
             if (first <= last) {
+                meets = true;
                 middle = meeting + (tangent * Math.Clamp(0f, first, last));
             }
         }

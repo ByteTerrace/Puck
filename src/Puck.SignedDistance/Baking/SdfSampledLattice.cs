@@ -2,6 +2,7 @@ using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
+using Puck.SignedDistance.Queries;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -63,7 +64,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     public bool HasPatches => !Patches.IsEmpty;
 
     internal RentedScope? Products { get; init; }
-    internal const sbyte ClosingGap = 2;
+    internal const sbyte ClosingSeam = 2;
 
     // A lifted chamfer's corner meets its neighboring bevel at 31.4 degrees, although the bevel meets the main face at
     // 45. Leave room below that smaller turn for sampled triangle normals; using 32 blended the corner across its rim.
@@ -99,7 +100,8 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         return finishing.Take();
     }
 
-    public SdfContourExtraction BeginFinish(Vector3 cell, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
+    public SdfContourExtraction BeginFinish(Vector3 cell, IAllocationObserver? workspace = null, IAllocator? allocator = null,
+        SdfFieldEvaluator? field = null) {
         var result = new StrongBox<SdfContour?>();
         var phase = "weld";
         return new SdfContourExtraction(result, Steps(), () => phase);
@@ -111,7 +113,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             phase = "diagonals";
             foreach (var _ in SdfSampledLattice.DiagonalSteps(welded, workspace, allocator, null, !ReferenceEquals(this, welded))) { yield return false; }
             phase = "creases";
-            foreach (var _ in welded.CreaseSteps(workspace, allocator, interim)) { yield return false; }
+            foreach (var _ in welded.CreaseSteps(workspace, allocator, interim, field, VectorFunctions.MinComponent(cell))) { yield return false; }
             result.Value = interim.Value;
         }
     }
@@ -236,9 +238,9 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             if ((count < 3) || (quad >= QuadAxes.Length)) { return true; }
             if (count == 3) { corners[3] = corners[2]; }
 
-            return (SdfContourFacing.Splits(axis: QuadAxes.Span[quad], patches: patches.GetSpan(), positions: positions.GetSpan(), quad: corners) is not (false, false));
+            return (SdfContourFacing.Splits(axis: QuadAxes.Span[quad], patches: patches.GetSpan(), positions: positions.GetSpan(), quad: corners, normals: normals.GetSpan()) is not (false, false));
         }
-        int Rank(int vertex) => ((beside[vertex] == ClosingGap) || (features[vertex] && (beside[vertex] == 0))) ? 2 : (features[vertex] ? 1 : 0);
+        int Rank(int vertex) => ((beside[vertex] == ClosingSeam) || (features[vertex] && (beside[vertex] == 0))) ? 2 : (features[vertex] ? 1 : 0);
         // A quad's area normal about its corners as the welds so far place them (Newell's sum), zero for one closed to
         // fewer than three corners.
         Vector3 Facing(int quad) {
@@ -488,7 +490,8 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         return result.Value!;
     }
 
-    private IEnumerable<bool> CreaseSteps(IAllocationObserver? workspace, IAllocator? allocator, StrongBox<SdfContour?> output) {
+    private IEnumerable<bool> CreaseSteps(IAllocationObserver? workspace, IAllocator? allocator, StrongBox<SdfContour?> output,
+        SdfFieldEvaluator? field = null, float cell = 0f) {
         var positions = Positions;
         var normals = Normals;
         var vertexCount = VertexCount;
@@ -544,37 +547,6 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             next++;
         }
 
-        using var facings = OwnedBuffer<Vector3>.OfLength(allocator: allocator, clear: false, length: quadCount, observer: workspace);
-
-        for (var quad = 0; (quad < quadCount); quad++) {
-            if ((quad & 255) == 0) { yield return false; }
-            var a = At(values: positions.Span, vertex: quads.Span[(4 * quad)]);
-            var b = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 1)]);
-            var c = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 2)]);
-            var d = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 3)]);
-
-            var facing = (Vector3.Cross(vector1: (b - a), vector2: (c - a)) + Vector3.Cross(vector1: (c - a), vector2: (d - a)));
-            var outward = (((At(values: normals.Span, vertex: quads.Span[(4 * quad)]) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 1)])) +
-                At(values: normals.Span, vertex: quads.Span[((4 * quad) + 2)])) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 3)]));
-
-            var facesOut = (Vector3.Dot(vector1: facing, vector2: outward) > 0f);
-
-            if (!facesOut && HasBeside && (quad < axisList.Length)) {
-                var corners = quads.Span.Slice(start: (4 * quad), length: 4);
-
-                foreach (var vertex in corners) {
-                    if (Beside.Span[vertex] != ClosingGap) { continue; }
-
-                    // A closing-line vertex represents both walls. Use the lattice orientation to decide whether
-                    // a face that meets it can supply a shading normal for its side of the line.
-                    facesOut = SdfContourFacing.Splits(axis: axisList.Span[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
-                    break;
-                }
-            }
-
-            facings[quad] = (facesOut ? facing : Vector3.Zero);
-        }
-
         // The quads around each vertex, as compressed rows.
         using var starts = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: (vertexCount + 1), observer: workspace);
 
@@ -609,6 +581,41 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 
         // Incident faces define the shading crease even when field correction cleared the QEF's feature flag. A normal
         // halfway between a chamfer's faces is less than the split angle from either face and cannot detect that crease.
+        if (field is not null) {
+            foreach (var _ in SdfContourRims.Settle(this, quads, axisList, starts, around, field, cell)) { yield return false; }
+        }
+
+        using var facings = OwnedBuffer<Vector3>.OfLength(allocator: allocator, clear: false, length: quadCount, observer: workspace);
+
+        for (var quad = 0; (quad < quadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
+            var a = At(values: positions.Span, vertex: quads.Span[(4 * quad)]);
+            var b = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 1)]);
+            var c = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 2)]);
+            var d = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 3)]);
+
+            var facing = (Vector3.Cross(vector1: (b - a), vector2: (c - a)) + Vector3.Cross(vector1: (c - a), vector2: (d - a)));
+            var outward = (((At(values: normals.Span, vertex: quads.Span[(4 * quad)]) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 1)])) +
+                At(values: normals.Span, vertex: quads.Span[((4 * quad) + 2)])) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 3)]));
+
+            var facesOut = (Vector3.Dot(vector1: facing, vector2: outward) > 0f);
+
+            if (!facesOut && HasBeside && (quad < axisList.Length)) {
+                var corners = quads.Span.Slice(start: (4 * quad), length: 4);
+
+                foreach (var vertex in corners) {
+                    if (Beside.Span[vertex] != ClosingSeam) { continue; }
+
+                    // A closing-line vertex represents both walls. Use the lattice orientation to decide whether
+                    // a face that meets it can supply a shading normal for its side of the line.
+                    facesOut = SdfContourFacing.Splits(axis: axisList.Span[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
+                    break;
+                }
+            }
+
+            facings[quad] = (facesOut ? facing : Vector3.Zero);
+        }
+
         using var creased = OwnedBuffer<bool>.OfLength(allocator: allocator, clear: false, length: vertexCount, observer: workspace);
 
         var visits = 0;
@@ -928,6 +935,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         public bool Searched;
         public bool Bracketed;
         public bool Measured;
+        public bool Reversed;
         public float Position;
         public Vector4 Gradient;
     }
@@ -1468,8 +1476,16 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         foreach (var (cell, x, y, z) in m_band.Cells()) {
             if ((++progress & 63) == 0) { yield return false; }
             if (!m_band.SkippedAt(x: x, y: y, z: z) && (SdfDualContouring.PatchesAt(grid: coarseSigns, x: x, y: y, z: z) > 1)) {
-                measured[cell] = true;
-                held[cell] |= HeldByPatches;
+                // A transition ring interpolates between the coarse corners. A face
+                // crossing two patches cannot rely on that interpolation. Measure the
+                // adjacent cells sharing a face or edge so each crossing can keep both
+                // sides through their common boundary.
+                foreach (var (i, j, k) in CellsAround(cell)) {
+                    if ((i != x && j != y && k != z) || m_band.SkippedAt(i, j, k)) { continue; }
+                    var neighbour = CellIndex(i, j, k);
+                    measured[neighbour] = true;
+                    held[neighbour] |= HeldByPatches;
+                }
                 any = true;
             }
         }
@@ -1717,18 +1733,21 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var thinSplit = m_planThinSplit;
 
         foreach (var _ in Initialize(thinSplit, cellCount)) { yield return false; }
-        if (thinFinest > ordinary) {
+        if (hasThin) {
             foreach (var (cell, x, y, z) in m_band.Cells()) {
                 if ((++progress & 63) == 0) { yield return false; }
                 var axes = m_thin[cell];
                 if (axes == 0) { continue; }
 
-                for (var dz = Math.Max(val1: 0, val2: (z - 1)); (dz <= Math.Min(val1: (cellsZ - 1), val2: (z + 1))); dz++) {
-                    for (var dy = Math.Max(val1: 0, val2: (y - 1)); (dy <= Math.Min(val1: (cellsY - 1), val2: (y + 1))); dy++) {
-                        for (var dx = Math.Max(val1: 0, val2: (x - 1)); (dx <= Math.Min(val1: (cellsX - 1), val2: (x + 1))); dx++) {
-                            // A cell meeting this one at a corner alone shares only a coarse sample.
-                            if ((((dx != x) ? 1 : 0) + ((dy != y) ? 1 : 0) + ((dz != z) ? 1 : 0)) < 3) { thinSplit[CellIndex(x: dx, y: dy, z: dz)] |= axes; }
-                        }
+                foreach (var (i, j, k) in CellsAround(cell)) {
+                    if ((i != x && j != y && k != z) || m_band.SkippedAt(i, j, k)) { continue; }
+                    var neighbour = CellIndex(i, j, k);
+                    if (thinFinest > ordinary) { thinSplit[neighbour] |= axes; }
+                    // A thin wall can close into a single patch where it thickens.
+                    // Measure the crossed patch, leaving clear neighbours to the ring.
+                    if (!essential[neighbour] && SdfDualContouring.PatchesAt(coarseSigns, i, j, k) != 0) {
+                        essential[neighbour] = true;
+                        held[neighbour] |= HeldByPatches;
                     }
                 }
             }
@@ -4001,6 +4020,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 data.Position = position;
                 data.Bracketed = ((((int)flags) & ((int)SdfEdgeRoot.BracketedFlag)) != 0);
                 data.Measured = ((((int)flags) & ((int)SdfEdgeRoot.MeasuredFlag)) != 0);
+                // At the junction of two branches a blended gradient can belong to the
+                // other wall. The bracket still locates the root, but its outside direction
+                // cannot point against this edge's sign change.
+                var axis = CrossingEdge(m_crossingKeys[row - listed]).Axis;
+                data.Reversed = m_surfaceEdges[row].X < 0f ? gradient[axis] < 0f : gradient[axis] > 0f;
                 continue;
             }
 
@@ -5049,7 +5073,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var at = (4 * quad);
             var corners = quads.Span.Slice(start: at, length: 4);
 
-            if ((quad < contour.QuadAxes.Length) && !SdfContourFacing.Splits(axis: contour.QuadAxes.Span[quad], patches: contour.Patches.Span, positions: contour.Positions.Span, quad: corners).Second) { return false; }
+            if ((quad < contour.QuadAxes.Length) && !SdfContourFacing.Splits(axis: contour.QuadAxes.Span[quad], patches: contour.Patches.Span, positions: contour.Positions.Span, quad: corners, normals: contour.Normals.Span).Second) { return false; }
             if (!(welded ? reserved! : claims).Take(corners[1], corners[3], quad, out _)) { return false; }
 
             (corners[0], corners[1], corners[2], corners[3]) = (corners[1], corners[2], corners[3], corners[0]);
@@ -5106,7 +5130,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var (v0, v1, v2, v3) = (SdfContour.At(values: positions, vertex: quad[0]), SdfContour.At(values: positions, vertex: quad[1]), SdfContour.At(values: positions, vertex: quad[2]), SdfContour.At(values: positions, vertex: quad[3]));
 
         if (axis != 0) {
-            var (first, second) = SdfContourFacing.Splits(axis: axis, patches: patches, positions: positions, quad: quad);
+            var (first, second) = SdfContourFacing.Splits(axis: axis, patches: patches, positions: positions, quad: quad, normals: normals);
 
             if (first != second) { return first; }
         }
@@ -5828,6 +5852,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         public bool TryCrossingNormal(int index, int length, double wx, double wy, double wz, out double nx, out double ny, out double nz, out double offset) {
             if (index >= 0) {
                 ref readonly var crossing = ref owner.m_crossingData[index];
+                if (crossing.Reversed) {
+                    nx = ny = nz = offset = 0.0;
+                    return false;
+                }
                 var measured = crossing.Gradient;
                 var gradient = new Vector3(x: measured.X, y: measured.Y, z: measured.Z);
                 var magnitude = gradient.Length();

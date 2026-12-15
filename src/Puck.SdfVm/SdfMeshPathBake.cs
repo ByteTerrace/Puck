@@ -4073,7 +4073,8 @@ public sealed partial class SdfMeshPathBake {
     private void Split(Group group) {
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        var finishing = group.Contour!.BeginFinish(group.DiagnosticCell, group.Memory, group.Allocator);
+        var field = group.CreaseIso == 0f && group.TryGetProjectedEvaluator(group.FieldCount, out var projected) ? projected : null;
+        var finishing = group.Contour!.BeginFinish(group.DiagnosticCell, group.Memory, group.Allocator, field);
         Advance(finishing, () => Materials(group, finishing.Take(), started), finishing.Dispose);
     }
 

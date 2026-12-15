@@ -2,11 +2,97 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Jobs;
 using Puck.SignedDistance.Baking;
+using Puck.SignedDistance.Queries;
 using Xunit;
 
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
+    [Fact]
+    public void AReversedRimCanMoveItsTipWithoutTurningTheAdjacentFace() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        var field = new SdfFieldEvaluator(builder.Plane(Vector3.UnitZ, 0f, material).Build());
+        var rim = new SdfContour(
+            Positions: new float[] { 0, 0, 0, 0.01f, 0, 0, 0.003f, -0.0005f, 0, 0.003f, -0.01f, 0 },
+            Normals: new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 },
+            Quads: new int[] { 0, 1, 2, 2, 1, 0, 3, 3 },
+            QuadMaterials: new[] { material, material });
+
+        using var pass = rim.BeginFinish(new Vector3(0.005f), field: field);
+        while (!pass.Advance(WorkBudget.Unbounded)) { }
+        var settled = pass.Take();
+        Assert.Equal(2, settled.QuadCount);
+        for (var quad = 0; quad < settled.QuadCount; quad++) {
+            var corners = settled.Quads.Span.Slice(4 * quad, 4);
+            var a = settled.PositionOf(corners[0]);
+            var b = settled.PositionOf(corners[1]);
+            var c = settled.PositionOf(corners[2]);
+            Assert.True(Vector3.Cross(b - a, c - a).Z > 0f);
+            Assert.Equal(0f, c.Z);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void AnOpposingGradientAtABlendKeepsTheRootButCannotTiltItsNeighbours(int factor) {
+        const int Side = 9;
+        var origin = new Vector3(-0.4f);
+        var cell = new Vector3(0.1f);
+        var values = new float[Side * Side * Side];
+        static float Field(Vector3 p) => p.X - 0.023f;
+        for (var i = 0; i < values.Length; i++) {
+            values[i] = Field(origin + cell * new Vector3(i % Side, i / Side % Side, i / (Side * Side)));
+        }
+
+        SdfContour Bake(bool blended) {
+            using var grid = new SdfSampledLattice(origin, cell, Side, Side, Side, values, new int[values.Length]);
+            if (factor > 1) {
+                var points = grid.Refine(factor, [new(origin, -origin, Bound: true)]);
+                var fine = new float[points.Length];
+                for (var i = 0; i < fine.Length; i++) {
+                    var p = points.Span[i];
+                    fine[i] = Field(new Vector3(p.X, p.Y, p.Z));
+                }
+                grid.AnswerRefinement(0, fine, new int[fine.Length]);
+            }
+            var (rows, edges) = grid.SurfaceRows();
+            var roots = new float[rows.Length];
+            var planes = new float[rows.Length * (int)SdfEdgeRoot.AnswerWords];
+            _ = SdfEdgeRoot.Search(rows.Span, edges.Span, (points, probed, gradients, _) => {
+                for (var i = 0; i < points.Length; i++) {
+                    probed[i] = Field(points[i]);
+                    gradients[i] = Vector3.UnitX;
+                }
+            }, roots, planes, default, 1f);
+            if (blended) {
+                // Give every fifth root the other branch's normal at the same location.
+                // No neighbouring patch loses all four of its supporting planes.
+                var changed = 0;
+                for (var i = 0; i < rows.Length; i++) {
+                    if (edges.Span[i].Z <= 0f || i % 5 != 0) { continue; }
+                    var at = i * (int)SdfEdgeRoot.AnswerWords;
+                    planes[at] = -0.25f;
+                    planes[at + 1] = 0.8f;
+                    changed++;
+                }
+                Assert.True(changed > 0);
+            }
+            grid.AnswerSurface(0, roots, planes);
+            return grid.Contour();
+        }
+        var clean = Bake(false);
+        var other = Bake(true);
+        Assert.True(clean.QuadCount > 0);
+        Assert.Equal(clean.Quads.ToArray(), other.Quads.ToArray());
+        Assert.Equal(clean.VertexCount, other.VertexCount);
+        for (var i = 0; i < clean.VertexCount; i++) {
+            Assert.InRange(Vector3.Distance(clean.PositionOf(i), other.PositionOf(i)), 0f, 0.000001f);
+            Assert.True(Vector3.Dot(Vector3.UnitX, other.NormalOf(i)) > 0.999f);
+        }
+    }
+
     // Exercise both a single dense round and a measured second round, with replies split in
     // reverse order to catch a compacted GPU range accidentally treated as consecutive slots.
     [Theory]
@@ -157,6 +243,23 @@ public sealed class SdfLatticeRoundLawTests {
 
         SdfSampledLattice Make() => new(cell: cell, origin: origin, samplesX: Side, samplesY: Side, samplesZ: Side,
             values: values, materials: new int[values.Length]);
+    }
+
+    [Fact]
+    public void DisconnectedPatchesMeasureTheirSharedFacesAndEdgesBeforeTheRing() {
+        const int Side = 6;
+        var values = new float[Side * Side * Side];
+        Array.Fill(values, 0.4f);
+        values[2 + Side * (2 + Side * 2)] = -0.2f;
+        values[3 + Side * (3 + Side * 3)] = -0.2f;
+        using var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, Side, Side, Side, values, new int[values.Length]);
+        _ = grid.Refine(4);
+        var map = grid.RefinementMap();
+        Assert.Equal(SdfCellFlag.Measured, map.Flag(new Vector3(2.5f)));
+        Assert.Equal(SdfCellFlag.Measured, map.Flag(new Vector3(1.5f, 2.5f, 2.5f)));
+        Assert.Equal(SdfCellFlag.Measured, map.Flag(new Vector3(1.5f, 1.5f, 2.5f)));
+        Assert.Equal(SdfCellFlag.Ring, map.Flag(new Vector3(1.5f)));
+        Assert.False(grid.NearPending);
     }
 
     [Fact]

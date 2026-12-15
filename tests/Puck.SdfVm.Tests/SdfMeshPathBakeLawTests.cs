@@ -533,9 +533,6 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         Assert.Equal(expected: mesh.Members.ToArray(), actual: reloaded.Members.ToArray());
         Assert.Equal(expected: vertexMembers, actual: reloaded.VertexMembers.ToArray());
     }
-    // A slot's group refines toward the finest detail its instances declare, over their bounds, as a static instance's
-    // does: two boxes riding one slot, each its own instance, bake into more triangles and refined cells when they
-    // declare a detail finer than the slot's lattice (a pooled creation's embossed text), and the detail keys the mesh.
     [Theory]
     [InlineData(0.004f)]
     [InlineData(0f)]
@@ -594,6 +591,9 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         Assert.Equal(plain.Exterior, tiled.Exterior);
     }
 
+    // A slot's group refines toward the finest detail its instances declare, over their bounds, as a static instance's
+    // does: two boxes riding one slot, each its own instance, bake into more triangles and refined cells when they
+    // declare a detail finer than the slot's lattice (a pooled creation's embossed text), and the detail keys the mesh.
     [Fact]
     public void ADynamicSlotRefinesTowardTheDetailItsInstancesDeclare() {
         Shape[] pair = [
