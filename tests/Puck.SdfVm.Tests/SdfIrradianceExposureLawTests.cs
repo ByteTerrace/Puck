@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Cameras;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -7,6 +9,31 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed class SdfIrradianceExposureLawTests : SdfMeshIrradianceTestBase {
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_lightLabel")]
+    private static extern ref DeliveryLabelUnion CapturedLight(SdfMeshIrradiance volume);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "CanInstallLight")]
+    private static extern bool CanInstallLight(SdfMeshIrradiance volume, int withdrawals);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SettleLight")]
+    private static extern void SettleLight(SdfMeshIrradiance volume, in DeliveryLatch latch);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CameraSamplesAndRelightsLoseAdmissionBeforeAndAfterTheFrameSettles(bool revoke) {
+        var volume = Volume();
+        var route = new DeliverySpanSource();
+        CapturedLight(volume).Add(DeliveryLabel.Of(route.Span));
+        Assert.True(CanInstallLight(volume, 0));
+        if (revoke) { route.Close(); }
+        else { _ = route.Advance(); }
+        Assert.False(CanInstallLight(volume, 0));
+        SettleLight(volume, DeliveryLatch.Capture());
+        Assert.False(CanInstallLight(volume, 0));
+        Assert.True(CanInstallLight(volume, 1));
+    }
+
     [Fact]
     public void PortalEvidenceDuringPlacementNeverResolvesACameraOrCapturesAResidency() {
         var resolves = 0;

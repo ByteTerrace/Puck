@@ -153,7 +153,7 @@ public sealed partial class SdfWorldTables {
     // Reads a completed copy of a projection's map, its first plane (the layers the lighting sees, panels included), into
     // the reading the volume lights by. On the frame thread.
     internal void ReadSkyEnvironment(ReadOnlySpan<byte> bytes, DeliveryLabel label, long sequence) {
-        if (sequence <= m_skyReadingFloor) { return; }
+        if (sequence <= m_skyReadingFloor || !label.Allows(DeliveryLatch.Capture())) { return; }
         m_skyReadingFloor = sequence;
         SdfSkyEnvironment.Unpack(map: m_skyReadingMap, plane: bytes);
         m_skyReading = SdfSkyReading.FromMap(label: label, map: m_skyReadingMap, publication: new ReferenceRevision(Owner: this, Revision: sequence));

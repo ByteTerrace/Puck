@@ -88,6 +88,15 @@ public sealed partial class SdfMeshIrradiance {
         if (!latch.IsLatched || m_lightLabel.Build().Allows(latch: in latch)) { return; }
         Withdraw();
     }
+    // A completion can land between a route closing and the next frame's settle.
+    // Check currency now, then use the withdrawal count to distinguish a later
+    // public capture from work dispatched under the retired route. Under m_gate.
+    private bool CanInstallLight(int withdrawals) {
+        if (withdrawals != m_withdrawals) { return false; }
+        var label = m_lightLabel.Build();
+        return label.SpanCount == 0 ? label.IsClassified : label.Allows(DeliveryLatch.Capture());
+    }
+
     // Withdraws the volume's light, under the gate: owes a capture that starts a lighting epoch and replaces the local
     // part of every probe (the lights' and the local versions move), takes that epoch as the views' floor, steps the
     // geometry serial and drops the camera samples.

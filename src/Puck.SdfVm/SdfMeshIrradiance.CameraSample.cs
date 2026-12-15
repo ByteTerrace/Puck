@@ -173,7 +173,7 @@ public sealed partial class SdfMeshIrradiance {
                 if (m_disposed || !ReferenceEquals(GpuTrace, gpu)) { return; }
                 // A sample lit under a capture a withdrawal has since refused, or read from a publication since ended
                 // (EndPublication), is discarded, and asked again.
-                if ((snapshot.Withdrawals != m_withdrawals) || !PublicationStands(publication: snapshot.Publication, era: snapshot.Era)
+                if (!CanInstallLight(snapshot.Withdrawals) || !PublicationStands(publication: snapshot.Publication, era: snapshot.Era)
                     || !views.AsSpan().SequenceEqual(m_gpuCameraSampleViews)) {
                     m_gpuCameraSampleAskedOf = null;
                     return;
