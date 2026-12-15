@@ -178,9 +178,11 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     }
     /// <summary>Starts building the mesh once every round is answered (<see cref="Build"/>) as resumable work.</summary>
     /// <param name="products">The transient planes' owner, or null for managed planes, as <see cref="Build"/> takes it.</param>
+    /// <param name="sampleFans">Whether the caller can submit and answer indexed fan checks between stages.</param>
     /// <returns>The build, which the caller advances until it ends, takes the mesh from (<see cref="Building.Take"/>) and
     /// disposes.</returns>
-    public Building BeginBuild(RentedScope? products = null) => new(cut: this, products: products);
+    public Building BeginBuild(RentedScope? products = null, bool sampleFans = false) =>
+        new(cut: this, products: products, sampleFans: sampleFans);
 
     // Welds the contour's vertices into sites (m_site, m_siteAt) from where the weld stands, in vertex order, until every
     // vertex has its site or the budget is spent at a resume point; returns whether every vertex has its site. Every
@@ -548,6 +550,11 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         private SdfMesh.Construction? m_check;
         private SdfLatticeSteps? m_seams;
         private StrongBox<bool>? m_moved;
+        private readonly bool m_sampleFans;
+
+        // A successful advance with an unfinished probe means the next batch of centres is ready.
+        // The group retains this build until the field answers or the group retires.
+        internal SdfFanProbes? FanProbes { get; private set; }
 
         // The phases in order; a build past them has ended, its mesh taken or not, and one failed or disposed unfinished
         // runs no more.
@@ -558,6 +565,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             Splits,
             Seams,
             Topology,
+            Probe,
             Fans,
             Codes,
             Copy,
@@ -567,7 +575,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             Failed,
         }
 
-        internal Building(SdfMeshMaterialCut cut, RentedScope? products) {
+        internal Building(SdfMeshMaterialCut cut, RentedScope? products, bool sampleFans) {
+            m_sampleFans = sampleFans;
             var contour = cut.m_contour;
             var sites = checked(cut.Edges + cut.QuarterEdges + cut.QuarterFaces);
 
@@ -594,7 +603,9 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             if (contour.QuadCount == 0) { End(mesh: null); }
         }
 
-        /// <inheritdoc/>
+        /// <summary>Runs until a fan window is ready for sampling or the mesh has ended.</summary>
+        /// <param name="budget">The worker's current unit.</param>
+        /// <returns>True at the next window or the end, false if the worker must resume this stage.</returns>
         /// <exception cref="InvalidOperationException">The mesh grows past its bound (<see cref="Build"/>), or the build
         /// failed or was disposed before it ended.</exception>
         /// <exception cref="ArgumentException">The mesh is malformed (<see cref="SdfMesh"/>), as one of no triangle is.</exception>
@@ -607,6 +618,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                 while (m_phase < Phase.Ended) {
                     // A resume point between phases, once the call has done some work.
                     if ((worked && budget.Spent) || !Step(budget: budget, worked: ref worked)) { return false; }
+                    if (m_phase == Phase.Probe && FanProbes is { Complete: false, Points.IsEmpty: false }) { return true; }
                 }
             } catch {
                 Fail();
@@ -675,6 +687,17 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                     m_seams = null;
                     Within();
                     worked = true;
+                    // Keep small indexed meshes on the worker to avoid a dispatch for a few faces.
+                    if (m_sampleFans && m_cut.SeamField is { Field.IndexesRegions: true, Cell: > 0f } indexed &&
+                        m_indices.Length >= 3 * 256) {
+                        FanProbes = new SdfFanProbes(m_positions.Memory, m_indices.Memory, m_sites.Memory, indexed.Cell, m_scope);
+                        m_phase = Phase.Probe;
+                    } else {
+                        m_phase = Phase.Fans;
+                    }
+                    return true;
+                case Phase.Probe:
+                    if (!FanProbes!.Complete) { return FanProbes.Prepare(budget); }
                     m_phase = Phase.Fans;
                     return true;
                 case Phase.Fans:
@@ -683,7 +706,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                     if (m_cut.SeamField is { } final) {
                         m_moved ??= new StrongBox<bool>();
                         m_seams ??= m_cut.m_contour.BeginSettleFans(m_positions.Memory, m_indices.Memory,
-                            m_sites.Memory, final.Field, final.Cell, m_scope.Allocator, m_scope.Owner, m_moved);
+                            m_sites.Memory, final.Field, final.Cell, m_scope.Allocator, m_scope.Owner, m_moved, FanProbes);
                         if (!m_seams.Advance(budget)) { return false; }
                         m_seams.Dispose();
                         m_seams = null;

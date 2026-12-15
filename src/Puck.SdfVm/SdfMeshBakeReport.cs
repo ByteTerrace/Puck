@@ -753,10 +753,12 @@ internal static class SdfMeshBakeReport {
         Crease,
         /// <summary>The material cut's points.</summary>
         Material,
+        /// <summary>The final welded fan's field probes, including the two sides of each centre.</summary>
+        Fan,
     }
 
     // Each kind's name on the done line, in Kind's order.
-    private static readonly string[] KindNames = ["refine", "slab", "fine", "surface", "crease", "material"];
+    private static readonly string[] KindNames = ["refine", "slab", "fine", "surface", "crease", "material", "fan"];
 
     /// <summary>The parts of a bake job whose GPU time the done line reports apart (<see cref="Accounts.KernelMicroseconds"/>),
     /// in the order a job runs them.</summary>

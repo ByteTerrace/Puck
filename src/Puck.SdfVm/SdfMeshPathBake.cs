@@ -2141,6 +2141,8 @@ public sealed partial class SdfMeshPathBake {
                 AnswerFinal(group, final, request.Samples, answer);
             } else if (group.Creases is not null) {
                 AnswerCreases(group, request.Samples, answer);
+            } else if (group.CutBuild?.FanProbes is { Complete: false } probes) {
+                AnswerFans(group, probes, request.Samples, answer);
             } else {
                 AnswerPoints(group: group, materials: materials, request: in request);
             }
@@ -4425,7 +4427,7 @@ public sealed partial class SdfMeshPathBake {
         SdfMeshMaterialCut.Building building;
 
         try {
-            building = group.Cut!.BeginBuild(products: group.MeshProducts);
+            building = group.CutBuild ??= group.Cut!.BeginBuild(products: group.MeshProducts, sampleFans: SamplesOnGpu);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
             Built(group: group, mesh: null, started: started);
@@ -4439,12 +4441,45 @@ public sealed partial class SdfMeshPathBake {
 
             if (cut.Refusal is { } refusal) {
                 SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector);
+            } else if (building.FanProbes is { Complete: false } probes) {
+                Account(group: group, since: started, stage: BakeStage.Cut);
+                var points = probes.Points;
+                var request = RequestOf(group, new Vector3(probes.TapSpacing / SdfMeshBakeTaps.SpacingShare),
+                    (points.Length, 1, 1), gradients: true, origin: Vector3.Zero) with { Points = points };
+                Publish(group: group, site: BakeGate.Advance, apply: () => {
+                    group.Contouring = false;
+                    if (GroupList.Holds(group)) { group.Next = request; }
+                });
+                return;
             } else {
                 mesh = building.Take();
             }
+            group.CutBuild = null;
             building.Dispose();
             Built(group: group, mesh: mesh, started: started);
         });
+    }
+    // The ticket keeps the cut and its points alive, exactly as for material rounds. Finish
+    // reading the answer before resuming the build, which reuses the same window.
+    private void AnswerFans(Group group, SdfFanProbes probes, int samples, Answer answer) {
+        Consume(answer, Read(), () => Publish(group: group, site: BakeGate.Points, apply: () => {
+            group.InFlight = false;
+            if (!GroupList.Holds(group)) { return; }
+            m_accounts.KindSamples[(int)BakeKind.Fan] += samples;
+            group.Next = null;
+            group.Contouring = true;
+            ScheduleStage(group, () => Build(group));
+        }));
+
+        IEnumerable<bool> Read() {
+            const int Step = 256 * SdfFanProbes.RowsPerFace;
+            for (var first = 0; first < samples; first += Step) {
+                var count = Math.Min(Step, samples - first);
+                probes.Answer(answer.Values.Slice(first, count),
+                    MemoryMarshal.Cast<float, Vector3>(answer.Gradients).Slice(first, count));
+                yield return false;
+            }
+        }
     }
     // Ends a group's material cut once its build has ended: lets the contour and the cut go, skins the mesh, keeps its
     // checkpoint and lands it from a resume point.
@@ -5505,10 +5540,15 @@ public sealed partial class SdfMeshPathBake {
                 var old = m_cut;
 
                 m_cut = value;
-                if (!ReferenceEquals(objA: old, objB: value)) { old?.Dispose(); }
+                if (!ReferenceEquals(objA: old, objB: value)) {
+                    CutBuild?.Dispose();
+                    CutBuild = null;
+                    old?.Dispose();
+                }
             }
         }
 
+        public SdfMeshMaterialCut.Building? CutBuild { get; set; }
         private SdfMeshMaterialCut? m_cut;
         // While the contour's unpinned vertices are checked against the field, the vertices, the spacing their
         // gradient taps scale by, and the field's typical slope across its surface (SdfSampledLattice.SurfaceSlope).
