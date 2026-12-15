@@ -2523,6 +2523,14 @@ public sealed class MemoryAccount {
         public long? Limit(PhysicalMemory pool) {
             lock (account.m_gate) { return account.LimitOf(pool: pool); }
         }
+
+        public IDisposable? ReserveSparseWorkspace(PhysicalMemory pool, long bytes) {
+            var hold = account.ReserveDeviceChild($"gpu.{backend}.page-tables", pool, MemoryClass.Workspace);
+            if (hold.TryReserve(bytes)) { return hold; }
+            hold.Dispose();
+            return null;
+        }
+
         public event Action? TrimRequested {
             add => account.TrimRequested += value;
             remove => account.TrimRequested -= value;

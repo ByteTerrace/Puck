@@ -15,6 +15,9 @@ public abstract class GpuMappedBuffer<TPlacement, TBinding> : IGpuMappedBuffer w
     private readonly Lock m_gate = new();
     private readonly TPlacement?[] m_chunks;
     private readonly GpuBufferMappings<TBinding> m_mappings;
+    /// <summary>The address-space workspace follows the native buffer through
+    /// deferred release, including a failed generation's teardown.</summary>
+    protected IDisposable? AddressWorkspace { get; init; }
     private ulong m_mapped;
     private readonly List<GpuPageMove<TPlacement>> m_moves = [];
     private TPlacement? m_retiring;
@@ -199,7 +202,8 @@ public abstract class GpuMappedBuffer<TPlacement, TBinding> : IGpuMappedBuffer w
             m_mapped = 0;
             Pages.Revoke();
             m_mappings.Enqueue(buffer, null, release: () => {
-                Destroy(buffer);
+                try { Destroy(buffer); }
+                finally { AddressWorkspace?.Dispose(); }
                 foreach (var move in m_moves) { Return(move.Destination); }
                 if (m_retiring is { } old) { Return(old); }
                 foreach (var chunk in m_chunks) {

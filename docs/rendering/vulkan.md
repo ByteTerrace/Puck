@@ -345,6 +345,7 @@ When the GPU supports `sparseBinding`, `sparseResidencyBuffer`, and a sparse que
 - Reserves a contiguous virtual address range (counted against the device's `SparseAddressSpaceBytes` budget and rounded to `1 MiB` mapping chunks, provided the device's sparse alignment divides `1 MiB`).
 - `Map(offset, bytes)` holds the device, places backing ranges from the arena's `4 MiB` page pool, and queues `VkSparseMemoryBind` operations into `VulkanLogicalDevice.SparseBindings`.
 - Before submitting subsequent graphics work, `VulkanQueueTimeline.BindSparse` executes `vkQueueBindSparse` in strict timeline order.
+- The normal device prefers graphics for sparse binding. The [device law](sdf/mesh-baking-and-residency.md#sparse-memory-checks) requests a separate sparse-capable queue family where available, reports both family indices and checks page alignment against the buffer's own memory requirements.
 - The graphics queue joins the last bind at the first stage accessing each new mapping. Staged writes, including a new region's host prefix, use compute. Restoring a [packed page](sdf/mesh-baking-and-residency.md) uses transfer. A group containing both waits at both stages. An unbind alone joins at transfer.
 
 > [!NOTE]

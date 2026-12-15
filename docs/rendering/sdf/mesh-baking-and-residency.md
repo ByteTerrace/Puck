@@ -361,7 +361,22 @@ The store admits one scratch page and two command lists at creation. Each move s
 
 The mesh-store report separates the virtual extent (`region-held`), backing (`region-mapped`), retiring bytes (`region-retiring`) and reusable pool space (`page-slack`). `pages-copied` counts submitted moves. `page-packing=Waiting` means a reader or copy still holds the work. `NoWorkspace` means the scratch page was unavailable at admission. `LiveTails` means other live placements or a shortage of compatible holes prevented a complete block release.
 
-For sparse-backing qualification, see [Bake and residency](../../plans/bake-and-residency.md#stream-4-residency), [Direct3D 12](../directx.md), and [Vulkan](../vulkan.md).
+### Sparse memory checks
+
+The native ledger holds a separate workspace promise for each sparse virtual buffer through its final queue retirement. The `gpu.directx.page-tables` and `gpu.vulkan.page-tables` owner rows cover the whole virtual extent, including empty pages. A refused promise leaves the contiguous path available. The promise never increments the native allocation counter.
+
+`SparseBackingDeviceLawTests` in `Puck.World.Tests` runs against a discrete adapter with ray queries and native validation. It measures DXGI local usage or `VK_EXT_memory_budget` device-local heap usage for one and three empty and fully mapped buffers at 64 and 256 MiB each. On the RTX 4070 both APIs reported **zero additional bytes** beyond the tracked blocks in all four configurations. In a control sweep, increasing a 33 MiB allocation by 256, 4096 or 65536 bytes increased reported usage by 65536 bytes in each case on both APIs. Vulkan's native ledger recorded the exact small increases. Direct3D 12 rounded the allocations up to a tile. The **86** bytes reserved per 1 MiB of virtual space are a rounding allowance of one observed reporting step across the largest 768 MiB sample, rounded up per mapping. Driver costs outside those readings remain unknown.
+
+The pressure test fills two 4 MiB blocks and lowers the device budget by one block. With 6 MiB live, two 1 MiB holes strand the remaining 2 MiB. With 4 MiB live, two page moves release one whole block after the copy-back fence. The test checks the allocation counter, every live word at its original address and a bottom-level acceleration structure built from the sparse region before and after the moves.
+
+The RTX 4070 validation run used 64 KiB native pages. Vulkan bound on queue family 1 and rendered on family 0. Both backends copied 2 MiB, verified 4 MiB at the original addresses, reported a compacted acceleration structure size of 1024 bytes before and after, and created zero new device allocations during relief.
+
+| RTX 4070 backend | Held before | Held after retirement | Pinned by other allocations | Empty blocks kept |
+| --- | ---: | ---: | ---: | ---: |
+| Direct3D 12, 32.0.16.2147 | 107563008 B | 103368704 B | 99174400 B | 0 |
+| Vulkan, 621.47 | 75497472 B | 71303168 B | 67108864 B | 0 |
+
+Run the two device methods individually under an exclusive GPU lease with matching Release outputs. Inspect `[sparse.calibration]`, `[sparse.l2]`, `[sparse.obstructed]` and `[sparse.released]`. A skipped feature or unavailable validation layer gives no hardware result. In the player enable `world.rows check on`, wait for `world.wait residency`, and check `world.rows status`, `world.residency` and a presented frame for missing surfaces. See [Direct3D 12](../directx.md) and [Vulkan](../vulkan.md).
 
 ## Gradients and normals
 

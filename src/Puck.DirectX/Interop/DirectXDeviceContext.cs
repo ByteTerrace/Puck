@@ -221,13 +221,19 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// passed or the device refused an allocation since the last refresh; a device not brought up is not brought up by
     /// it.</remarks>
     public void RefreshMemoryReading() {
+        RefreshMemoryReading(force: false);
+    }
+    /// <summary>Refreshes a diagnostic sample after a controlled allocation or release.
+    /// Ordinary frame polling uses the adapter's notification and refresh interval.</summary>
+    /// <param name="force">Whether to query the adapter immediately.</param>
+    public void RefreshMemoryReading(bool force) {
         if (!m_created) {
             return;
         }
 
         var refusals = (Memory?.DeviceRefusals ?? 0L);
 
-        _ = m_videoMemory?.Refresh(stale: (refusals != m_seenRefusals));
+        _ = m_videoMemory?.Refresh(stale: force || refusals != m_seenRefusals);
         m_seenRefusals = refusals;
     }
     /// <inheritdoc />

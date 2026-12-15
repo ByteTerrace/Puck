@@ -62,14 +62,19 @@ internal sealed partial class HeadlessVulkanDevice : IVulkanDeviceContext, IGpuD
     /// <param name="validation">Whether the instance runs under the validation layer.</param>
     /// <returns>The device, owned by the caller.</returns>
     [OpensGpuDevice]
-    public static HeadlessVulkanDevice Create(string applicationName, bool validation = Validation) {
-        var provider = new ServiceCollection()
+    public static HeadlessVulkanDevice Create(string applicationName, bool validation = Validation) =>
+        Create(applicationName, validation, null);
+
+    [OpensGpuDevice]
+    public static HeadlessVulkanDevice Create(string applicationName, bool validation, Action<IServiceCollection>? configure) {
+        var services = new ServiceCollection()
             .AddPuckAllocator()
             .AddVulkanNativeApis()
             .AddVulkanFactories()
             .AddSingleton(implementationInstance: new VulkanRendererOptions { ApplicationName = applicationName, NameObjects = validation, Validation = (validation ? GpuValidation.Basic : GpuValidation.Off) })
-            .AddSingleton(implementationInstance: new VulkanQueueSubmitter())
-            .BuildServiceProvider();
+            .AddSingleton(implementationInstance: new VulkanQueueSubmitter());
+        configure?.Invoke(services);
+        var provider = services.BuildServiceProvider();
         var debugOutput = new ValidationOutput(writer: new StringWriter());
         VulkanHeadlessDevice device;
 
