@@ -12,6 +12,10 @@ namespace Puck.Cli.Bench;
 // Measures the real host in fresh processes. Builds and shutdown are outside the readiness interval; PNG readback
 // and pipe delivery are inside the capture interval, making it a conservative bound on visible-frame readiness.
 public static class StartupBenchmarks {
+    // "cache" beside a completed player record opens both a package and a writable install. A bake has neither,
+    // including when the named artifact itself runs as a player.
+    public static string ColdCache(string sampleDirectory) => Path.GetFullPath(Path.Join(sampleDirectory, "cold-cache"));
+
     /// <summary>Default per-sample limit for ordinary startup measurements, in seconds.</summary>
     public const int DefaultStartupTimeoutSeconds = 120;
     /// <summary>Default per-sample limit for <c>--bake</c> cold-bake measurements, in seconds (sized so a cold bake on
@@ -81,7 +85,7 @@ public static class StartupBenchmarks {
             ["bake"] = (bake ? "true" : "false"),
             ["backend"] = (backend?.ToString() ?? "document"),
             ["size"] = $"{width}x{height}",
-            ["cacheDir"] = ((cache is null) ? "(per sample)" : PuckPaths.Normalize(path: Path.GetFullPath(path: cache))),
+            ["cacheDir"] = bake ? "(empty cold-cache per sample, demand only)" : ((cache is null) ? "(per sample)" : PuckPaths.Normalize(path: Path.GetFullPath(path: cache))),
         }, verb: "bench startup");
         var progress = (json ? Console.Error : Console.Out);
         using var host = new BenchHostRecorder(entryAssembly: artifact, sample: sampleHost);
@@ -100,8 +104,12 @@ public static class StartupBenchmarks {
 
                 Directory.CreateDirectory(path: directory);
                 var capture = $"{directory}/frame.png";
+                var cacheRoot = bake ? ColdCache(directory) : Path.GetFullPath(cache ?? $"{directory}/cache");
+                if (bake && Path.Exists(cacheRoot)) {
+                    return CliExit.Refuse("bench startup", "--bake", $"the cold cache already exists at {cacheRoot}");
+                }
                 var request = new WorldLaunchRequest(Artifact: artifact, Step: "bench startup") {
-                    Arguments = ["--width", width.ToString(provider: CultureInfo.InvariantCulture), "--height", height.ToString(provider: CultureInfo.InvariantCulture), "--capture-dir", $"{directory}/captures", "--cache-dir", Path.GetFullPath(cache ?? $"{directory}/cache"), .. (bake ? new[] { "--paused", "--lockstep" } : [])],
+                    Arguments = ["--width", width.ToString(provider: CultureInfo.InvariantCulture), "--height", height.ToString(provider: CultureInfo.InvariantCulture), "--capture-dir", $"{directory}/captures", "--cache-dir", cacheRoot, .. (bake ? new[] { "--paused", "--lockstep", "--mesh-cache", "demand" } : [])],
                     Backend = backend,
                     ExitAfterSeconds = 0,
                     Shape = (headless ? WorldShape.Headless : WorldShape.Windowed),
@@ -224,6 +232,7 @@ public static class StartupBenchmarks {
                 var finishMark = world.LineCount;
                 var tailSent = world.Send(line: "world.residency")
                     && world.Send(line: "host.memory")
+                    && world.Send(line: "world.counters sdf.mesh-cache")
                     && world.Send(line: "world.counters sdf.collapse")
                     && world.Send(line: "wire.errors");
 

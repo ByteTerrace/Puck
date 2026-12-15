@@ -4,6 +4,21 @@ using Xunit;
 namespace Puck.Cli.Bench.Tests;
 
 public sealed class StartupBenchmarkTests {
+    [Fact]
+    public void ColdBakeBypassesBothPlayerStores() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-startup-benchmark-");
+        var package = scratch.PathOf("cache");
+        File.WriteAllText(scratch.PathOf("player.json"), """{"complete":true}""");
+        var player = WorldDevices.MeshStore(package);
+        Assert.NotNull(player.Package);
+        var root = StartupBenchmarks.ColdCache(Path.GetDirectoryName(package)!);
+        var cold = WorldDevices.MeshStore(root);
+        Assert.Null(cold.Package);
+        Assert.NotEqual(player.Writable, cold.Writable);
+        Assert.Equal(Path.Join(root, "meshes"), cold.Writable);
+        Assert.False(Path.Exists(root));
+    }
+
     private static CliProcessOutputLine BakeLine(double elapsed, string text, bool stdout = false) =>
         new(ElapsedMilliseconds: elapsed, Line: text, Sequence: (long)elapsed, Stream: stdout ? CliProcessOutputStream.Stdout : CliProcessOutputStream.Stderr);
 
