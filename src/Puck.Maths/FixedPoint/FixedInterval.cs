@@ -164,12 +164,15 @@ public readonly record struct FixedInterval :
         (IsUnbounded || (!other.IsUnbounded && (Lower <= other.Lower) && (other.Upper <= Upper)));
 
     /// <summary>Returns the interval of every sum.</summary>
-    public static FixedInterval operator +(FixedInterval left, FixedInterval right) => ((left.IsUnbounded || right.IsUnbounded)
-        ? Entire
-        : Exact(
-            lower: (((Int128)left.Lower.Value) + right.Lower.Value),
-            upper: (((Int128)left.Upper.Value) + right.Upper.Value)
-        ));
+    public static FixedInterval operator +(FixedInterval left, FixedInterval right) {
+        if (left.IsUnbounded || right.IsUnbounded) { return Entire; }
+        var (a, b) = (left.Lower.Value, left.Upper.Value);
+        var (c, d) = (right.Lower.Value, right.Upper.Value);
+        var (low, high) = (unchecked(a + c), unchecked(b + d));
+        // Signed overflow puts the result's sign opposite both input signs.
+        if ((((low ^ a) & (low ^ c)) | ((high ^ b) & (high ^ d))) < 0) { return Entire; }
+        return new(FixedQ4816.FromRawBits(low), FixedQ4816.FromRawBits(high));
+    }
     /// <summary>Returns the interval of every negation; <see cref="Entire"/> when the operand reaches the carrier's
     /// minimum, whose negation the carrier does not hold.</summary>
     public static FixedInterval operator -(FixedInterval value) => (value.IsUnbounded
@@ -179,12 +182,15 @@ public readonly record struct FixedInterval :
             upper: -((Int128)value.Lower.Value)
         ));
     /// <summary>Returns the interval of every difference.</summary>
-    public static FixedInterval operator -(FixedInterval left, FixedInterval right) => ((left.IsUnbounded || right.IsUnbounded)
-        ? Entire
-        : Exact(
-            lower: (((Int128)left.Lower.Value) - right.Upper.Value),
-            upper: (((Int128)left.Upper.Value) - right.Lower.Value)
-        ));
+    public static FixedInterval operator -(FixedInterval left, FixedInterval right) {
+        if (left.IsUnbounded || right.IsUnbounded) { return Entire; }
+        var (a, b) = (left.Lower.Value, left.Upper.Value);
+        var (c, d) = (right.Lower.Value, right.Upper.Value);
+        var (low, high) = (unchecked(a - d), unchecked(b - c));
+        // Overflow requires opposite input signs and a sign change from the minuend.
+        if ((((low ^ a) & (a ^ d)) | ((high ^ b) & (b ^ c))) < 0) { return Entire; }
+        return new(FixedQ4816.FromRawBits(low), FixedQ4816.FromRawBits(high));
+    }
     /// <summary>Returns the interval of every product: the floor of the least exact endpoint product and the ceiling
     /// of the greatest.</summary>
     public static FixedInterval operator *(FixedInterval left, FixedInterval right) {
@@ -192,25 +198,32 @@ public readonly record struct FixedInterval :
             return Entire;
         }
 
-        // A point factor makes the four corners two, and two points one: the same extremes, fewer products.
-        if (right.Lower == right.Upper) {
-            var low = Math.BigMul(a: left.Lower.Value, b: right.Lower.Value);
-            var high = Math.BigMul(a: left.Upper.Value, b: right.Lower.Value);
-
-            return ((low <= high)
-                ? Exact(lower: (low >> FractionBitCount), upper: FixedDirectedRounding.CeilingShift(shift: FractionBitCount, value: high))
-                : Exact(lower: (high >> FractionBitCount), upper: FixedDirectedRounding.CeilingShift(shift: FractionBitCount, value: low)));
+        // For one factor of fixed sign, monotonicity selects the two extreme
+        // corners. Only when both straddle zero do both pairs compete.
+        var (a, b) = (left.Lower.Value, left.Upper.Value);
+        var (c, d) = (right.Lower.Value, right.Upper.Value);
+        if (c == d) {
+            if (c == RawOne) { return left; }
+            if (c == 0L) { return default; }
+            if (c == -RawOne) { return -left; }
         }
+        if (c >= 0) { return Product(a, a < 0 ? d : c, b, b < 0 ? c : d); }
+        if (d <= 0) { return Product(b, b < 0 ? d : c, a, a < 0 ? c : d); }
+        if (a >= 0) { return Product(b, c, b, d); }
+        if (b <= 0) { return Product(a, d, a, c); }
+        var low = Int128.Min(Math.BigMul(a, d), Math.BigMul(b, c));
+        var high = Int128.Max(Math.BigMul(a, c), Math.BigMul(b, d));
+        return Exact(low >> FractionBitCount, FixedDirectedRounding.CeilingShift(high, FractionBitCount));
+    }
 
-        var a = Math.BigMul(a: left.Lower.Value, b: right.Lower.Value);
-        var b = Math.BigMul(a: left.Lower.Value, b: right.Upper.Value);
-        var c = Math.BigMul(a: left.Upper.Value, b: right.Lower.Value);
-        var d = Math.BigMul(a: left.Upper.Value, b: right.Upper.Value);
-
-        return Exact(
-            lower: (Int128.Min(x: Int128.Min(x: a, y: b), y: Int128.Min(x: c, y: d)) >> FractionBitCount),
-            upper: FixedDirectedRounding.CeilingShift(value: Int128.Max(x: Int128.Max(x: a, y: b), y: Int128.Max(x: c, y: d)), shift: FractionBitCount)
-        );
+    private static FixedInterval Product(long a, long b, long c, long d) {
+        // Two signed 32-bit raws have a product of magnitude at most 2^62.
+        // The ceiling's low-bit adjustment also fits at the positive extreme.
+        if (a == unchecked((int)a) && b == unchecked((int)b) && c == unchecked((int)c) && d == unchecked((int)d)) {
+            return new(FixedQ4816.FromRawBits((a * b) >> FractionBitCount),
+                FixedQ4816.FromRawBits((c * d + (RawOne - 1)) >> FractionBitCount));
+        }
+        return Exact(Math.BigMul(a, b) >> FractionBitCount, FixedDirectedRounding.CeilingShift(Math.BigMul(c, d), FractionBitCount));
     }
 
     /// <summary>Returns the interval of every product <see cref="FixedQ4816"/> multiplication answers for a representable
@@ -231,40 +244,18 @@ public readonly record struct FixedInterval :
             return Entire;
         }
 
-        // A point divisor makes the four corners two, and a point dividend one: the same extremes, fewer quotients.
-        if (right.Lower == right.Upper) {
-            var denominator = right.Lower.Value;
-
-            var (lowFloor, lowCeiling) = FixedDirectedRounding.DirectedQuotients(denominator: denominator, numerator: (((Int128)left.Lower.Value) << FractionBitCount));
-
-            if (left.Lower == left.Upper) {
-                return Exact(lower: lowFloor, upper: lowCeiling);
-            }
-
-            var (highFloor, highCeiling) = FixedDirectedRounding.DirectedQuotients(denominator: denominator, numerator: (((Int128)left.Upper.Value) << FractionBitCount));
-
-            return Exact(lower: Int128.Min(x: lowFloor, y: highFloor), upper: Int128.Max(x: lowCeiling, y: highCeiling));
-        }
-
-        Span<long> numerators = [left.Lower.Value, left.Upper.Value];
-        Span<long> denominators = [right.Lower.Value, right.Upper.Value];
-        var lower = Int128.MaxValue;
-        var upper = Int128.MinValue;
-
-        // A quotient is monotone in each operand over a divisor of one sign, so its extremes sit at the four corners.
-        foreach (var numerator in numerators) {
-            foreach (var denominator in denominators) {
-                var (floor, ceiling) = FixedDirectedRounding.DirectedQuotients(
-                    denominator: denominator,
-                    numerator: (((Int128)numerator) << FractionBitCount)
-                );
-
-                lower = Int128.Min(x: lower, y: floor);
-                upper = Int128.Max(x: upper, y: ceiling);
-            }
-        }
-
-        return Exact(lower: lower, upper: upper);
+        // Fix the numerator by the divisor's sign. For that numerator the
+        // quotient decreases with the divisor when nonnegative, increases otherwise.
+        // Select before scaling to keep both carrier extrema representable.
+        var increasing = right.Lower.Value > 0L;
+        var low = increasing ? left.Lower.Value : left.Upper.Value;
+        var high = increasing ? left.Upper.Value : left.Lower.Value;
+        var first = low < 0 ? right.Lower.Value : right.Upper.Value;
+        var last = high < 0 ? right.Upper.Value : right.Lower.Value;
+        var lower = FixedDirectedRounding.DirectedQuotients((Int128)low << FractionBitCount, first);
+        var upper = low == high && first == last ? lower :
+            FixedDirectedRounding.DirectedQuotients((Int128)high << FractionBitCount, last);
+        return Exact(lower.Floor, upper.Ceiling);
     }
 
     /// <summary>Returns the interval of every absolute value.</summary>

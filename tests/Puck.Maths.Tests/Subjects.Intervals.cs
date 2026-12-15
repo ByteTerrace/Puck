@@ -382,6 +382,43 @@ internal static partial class Subjects {
     /// reversed interval.</summary>
     /// <returns>The counterexample, or <see langword="null"/>.</returns>
     public static string? FixedIntervalEdges() {
+        // Cross every sign combination, including zero at either bound, both extrema,
+        // exact factors of one and immediate neighbours of directed rounding boundaries.
+        ReadOnlySpan<long> edges = [
+            long.MinValue, long.MinValue + 1, -(1L << 47), int.MinValue - 1L, int.MinValue, -65537, -65536, -65535, -1, 0,
+            1, 65535, 65536, 65537, int.MaxValue, int.MaxValue + 1L, 1L << 47, long.MaxValue - 1, long.MaxValue,
+        ];
+        for (var i = 0; i < edges.Length; i++) {
+            foreach (var b in edges[i..]) {
+                var a = edges[i];
+                var left = IntervalOf(a, b);
+                if (!(left + FixedInterval.Entire).IsUnbounded || !(FixedInterval.Entire + left).IsUnbounded ||
+                    !(left - FixedInterval.Entire).IsUnbounded || !(FixedInterval.Entire - left).IsUnbounded ||
+                    !(left / FixedInterval.Entire).IsUnbounded || !(FixedInterval.Entire / left).IsUnbounded ||
+                    !(left * FixedInterval.Entire).IsUnbounded || !(FixedInterval.Entire * left).IsUnbounded) {
+                    return $"the unbounded interval failed to absorb {left}";
+                }
+                for (var j = 0; j < edges.Length; j++) {
+                    foreach (var d in edges[j..]) {
+                        var c = edges[j];
+                        var right = IntervalOf(c, d);
+                        if (Mismatch("sum", left + right, Oracles.ExactHull((BigInteger)a + c, (BigInteger)b + d)) is { } sum) {
+                            return $"{left} + {right}: {sum}";
+                        }
+                        if (Mismatch("difference", left - right, Oracles.ExactHull((BigInteger)a - d, (BigInteger)b - c)) is { } difference) {
+                            return $"{left} − {right}: {difference}";
+                        }
+                        if (Mismatch("product", left * right, Oracles.IntervalProduct(a, b, c, d)) is { } product) {
+                            return $"{left} × {right}: {product}";
+                        }
+                        if (Mismatch("quotient", left / right, Oracles.IntervalQuotient(a, b, c, d)) is { } quotient) {
+                            return $"{left} ÷ {right}: {quotient}";
+                        }
+                    }
+                }
+            }
+        }
+
         var quarter = FixedQ4816.FromRawBits(value: 102944L);
 
         if (FixedInterval.Sin(angle: new(lower: FixedQ4816.FromRawBits(value: 102943L), upper: quarter)).Upper != FixedQ4816.One) { return "sin over the raws either side of π/2 does not reach one"; }
