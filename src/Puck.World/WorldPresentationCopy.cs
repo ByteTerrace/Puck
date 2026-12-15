@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Puck.World.Client;
 using Puck.World.Protocol;
 using Puck.World.Server;
@@ -60,7 +61,8 @@ public static class WorldPresentationCopy {
         foreach (var (presented, table) in scratch.Relays) {
             // A table relayed in another span than the one the endpoint's mirror holds says nothing of what it shows.
             if (!table.Holds(span: presented.Mirror.Span)) { continue; }
-            foreach (var session in table.Sessions) {
+            for (var index = 0; index < table.Sessions.Count; index++) {
+                var session = table.Sessions[index];
                 if (Relayed(endpoint: presented, held: held, session: session, table: table.Stamp) is { } relayed) {
                     scratch.Relayed.Add(item: new(key: (presented.Identity, session.Screen), value: relayed));
                 }
@@ -74,7 +76,8 @@ public static class WorldPresentationCopy {
         if (running.Count != names.Count) {
             changed = true;
         } else {
-            foreach (var name in names) {
+            for (var index = 0; index < names.Count; index++) {
+                var name = names[index];
                 if (!running.TryGetValue(key: name, value: out var envelope) || !instances.TryGet(instance: out var instance, name: name) ||
                     (instance is null) || !ReferenceEquals(objA: envelope, objB: instance.Server.Envelope)) {
                     changed = true;
@@ -85,7 +88,8 @@ public static class WorldPresentationCopy {
         if (changed) {
             var fresh = new Dictionary<string, WorldRenderEnvelope>(comparer: StringComparer.Ordinal);
 
-            foreach (var name in names) {
+            for (var index = 0; index < names.Count; index++) {
+                var name = names[index];
                 if (instances.TryGet(instance: out var instance, name: name) && (instance is not null)) {
                     fresh[name] = instance.Server.Envelope;
                 }
@@ -97,7 +101,7 @@ public static class WorldPresentationCopy {
 
         changed |= !ReferenceEquals(objA: boot, objB: held.BootEndpoint);
 
-        var screens = CopySessions(changed: ref changed, held: held.Screens, instances: instances, published: instances.ScreenSessions, relayed: scratch.Relayed);
+        var screens = CopySessions(changed: ref changed, held: held.Screens, instances: instances, published: instances.ScreenSessions, relayed: CollectionsMarshal.AsSpan(scratch.Relayed));
         var layers = CopySessions(changed: ref changed, held: held.Layers, instances: instances, published: instances.InfinitySessions, relayed: []);
 
         return (changed ? new WorldObservationTable(bootEndpoint: boot, layers: layers, running: running, screens: screens) : held);
@@ -105,12 +109,12 @@ public static class WorldPresentationCopy {
     // Copies one index of published sessions and the relayed ones beside them, keeping each record whose values did not
     // move and the held index itself when no record moved and no key came or went.
     private static IReadOnlyDictionary<TKey, WorldObservedSession> CopySessions<TKey>(WorldInstanceHost instances,
-        IReadOnlyDictionary<TKey, WorldObservationSession> published, List<KeyValuePair<TKey, WorldObservedSession>> relayed,
+        IReadOnlyDictionary<TKey, WorldObservationSession> published, ReadOnlySpan<KeyValuePair<TKey, WorldObservedSession>> relayed,
         IReadOnlyDictionary<TKey, WorldObservedSession> held, ref bool changed)
         where TKey : notnull {
         // The host publishes its indexes as dictionaries, whose enumerator a steady collect walks without allocating.
         var sessions = ((published as Dictionary<TKey, WorldObservationSession>) ?? new Dictionary<TKey, WorldObservationSession>(collection: published));
-        var moved = ((sessions.Count + relayed.Count) != held.Count);
+        var moved = ((sessions.Count + relayed.Length) != held.Count);
 
         foreach (var (key, session) in sessions) {
             if (moved) { break; }
@@ -126,7 +130,7 @@ public static class WorldPresentationCopy {
 
         changed = true;
 
-        var copied = new Dictionary<TKey, WorldObservedSession>(capacity: (sessions.Count + relayed.Count));
+        var copied = new Dictionary<TKey, WorldObservedSession>(capacity: (sessions.Count + relayed.Length));
 
         foreach (var (key, session) in sessions) {
             copied[key] = Session(held: held.GetValueOrDefault(key: key), instances: instances, session: session);
@@ -254,7 +258,9 @@ public static class WorldPresentationCopy {
         ArgumentNullException.ThrowIfNull(argument: scratch);
 
         scratch.Clear();
-        foreach (var name in instances.Names) {
+        var names = instances.Names;
+        for (var index = 0; index < names.Count; index++) {
+            var name = names[index];
             scratch.Add(item: new(key: name, value: ((instances.TryGet(instance: out var instance, name: name) && (instance is not null))
                 ? instance.Server.Machines.CapturePresentation()
                 : WorldMachinePresentation.None)));
