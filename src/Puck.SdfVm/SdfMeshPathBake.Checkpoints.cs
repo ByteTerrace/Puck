@@ -137,17 +137,21 @@ public sealed partial class SdfMeshPathBake {
         void LandRead(bool simplified, bool found, SdfMesh? mesh) {
             if (simplified) {
                 if (!found) {
-                    _ = Interlocked.Increment(ref m_accounts.SimplifyMisses);
                     Resume(() => Read(keys.Contouring, simplified: false));
                     return;
                 }
-                _ = Interlocked.Increment(ref m_accounts.SimplifyHits);
+                // Start can dispatch this read before BeginAccounts clears the previous tally.
+                // Publish the counters under the same gate as the result, before it can settle.
+                Publish(group: group, site: BakeGate.Checkpoint, apply: () => m_accounts.SimplifyHits++);
                 if (mesh is not null) { group.DiagnosticCell = mesh.BakeCell; }
                 PublishMesh(group, mesh, merged: 0);
             } else {
-                if (found) { _ = Interlocked.Increment(ref m_accounts.ContourHits); }
-                else { _ = Interlocked.Increment(ref m_accounts.ContourMisses); }
-                Publish(group: group, site: BakeGate.Checkpoint, apply: () => group.CheckedCheckpoints = true);
+                Publish(group: group, site: BakeGate.Checkpoint, apply: () => {
+                    m_accounts.SimplifyMisses++;
+                    if (found) { m_accounts.ContourHits++; }
+                    else { m_accounts.ContourMisses++; }
+                    group.CheckedCheckpoints = true;
+                });
                 if (found) {
                     if (mesh is not null) { group.DiagnosticCell = mesh.BakeCell; }
                     else { group.FoundNoSurface(how: ", as stored before simplification"); }
