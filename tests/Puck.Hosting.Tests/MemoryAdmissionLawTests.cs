@@ -510,6 +510,35 @@ public sealed class MemoryAdmissionLawTests {
     }
 
     [Fact]
+    public void ProducerScratchReservesPhysicalSpaceWhileOnlyItsOutputQueuesForLanding() {
+        var account = PoolAccount();
+        using var bake = Authoring(account, "bake");
+        using var scene = Authoring(account, "scene");
+        const long Window = 256L * Mebibyte;
+        Assert.True(bake.TryReserveWorkspace(128 * Mebibyte, Window));
+        bake.SetWorkspacePayload(128 * Mebibyte);
+        Assert.True(bake.TryReserve(1536 * Mebibyte));
+        Assert.True(bake.TryAcquire(512 * Mebibyte, MemoryBacking.NativeAllocator));
+        Assert.Equal(1024 * Mebibyte, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
+        Assert.False(scene.TryReserveWorkspace(128 * Mebibyte + 1, Window));
+        Assert.True(scene.TryReserveWorkspace(128 * Mebibyte, Window));
+        scene.ReleaseReservation();
+
+        bake.SetWorkspacePayload(200 * Mebibyte);
+        Assert.False(scene.TryReserveWorkspace(56 * Mebibyte + 1, Window));
+        Assert.True(scene.TryReserveWorkspace(56 * Mebibyte, Window));
+        scene.ReleaseReservation();
+        bake.Change(-512 * Mebibyte, MemoryBacking.NativeAllocator);
+        bake.ReleaseReservation();
+
+        Assert.True(bake.TryReserveWorkspace(64 * Mebibyte, Window));
+        Assert.True(bake.TryReserve(300 * Mebibyte));
+        Assert.False(scene.TryReserveWorkspace(1, Window));
+        bake.Narrow(64 * Mebibyte);
+        Assert.True(scene.TryReserveWorkspace(192 * Mebibyte, Window));
+    }
+
+    [Fact]
     public void IdleReadbackCapacityCannotStarveAnIndependentScene() {
         var account = PoolAccount();
         using var answers = Authoring(account, "readback");

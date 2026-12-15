@@ -1100,9 +1100,9 @@ public sealed class MemoryAccount {
     private int m_slotsHeld;
     private int m_doorWaiting;
     private int m_standing;
-    // A standing readback reserves capacity in the physical pool even when empty.
-    // Only its actual answers add to the work awaiting landing.
-    private long m_standingWorkspacePromised;
+    // Authoring bytes the consumer must drain. The physical pool always carries
+    // the full reservation, including idle readback capacity and local scratch.
+    private long m_workspaceLead;
     private long m_carvings;
     private long m_poolResizes;
     private long m_pastPool;
@@ -1167,9 +1167,7 @@ public sealed class MemoryAccount {
         // readback and one runnable job can always make progress against the pool,
         // even when a single job exceeds the window. Continuations keep their slot.
         if (first && active != 0 && workspaceWindow != long.MaxValue) {
-            var index = OwnerIndexOf(MemoryAllowance.Authoring, MemoryClass.Workspace);
-            var promised = m_ownerPromised[index] - m_standingWorkspacePromised;
-            if (extra > workspaceWindow - m_ownerHeld[index] - promised) { return false; }
+            if (extra > workspaceWindow - m_workspaceLead) { return false; }
         }
         var reserve = first && (optional || active != 0) ? ProgressBytes : 0L;
 
@@ -1782,8 +1780,34 @@ public sealed class MemoryAccount {
         private void MovePromise(long change) {
             m_account.m_reserved += change;
             m_account.m_ownerPromised[OwnerIndex] += change;
-            if (Standing && Pooled && EffectiveClass == MemoryClass.Workspace) {
-                m_account.m_standingWorkspacePromised += change;
+            if (Pooled && m_class == MemoryClass.Workspace) { RefreshLead(); }
+        }
+
+        private long m_lead;
+        private long? m_payload;
+
+        // Called under the account lock on each change to holdings, promise or role.
+        // Until a producer knows its payload, price everything it holds or promises.
+        private void RefreshLead() {
+            var lead = EffectiveClass != MemoryClass.Workspace ? 0L :
+                Standing ? m_bytes : m_payload ?? Math.Max(m_bytes, m_reservationPeak);
+            m_account.m_workspaceLead += lead - m_lead;
+            m_lead = lead;
+        }
+
+        /// <summary>Prices the output of an admitted producer separately from its temporary
+        /// storage. Changes the pacing of new starts only. The pool still reserves the full peak
+        /// through every continuation. Releasing the slot ends this estimate.</summary>
+        /// <param name="bytes">Estimated bytes the consumer will receive.</param>
+        public void SetWorkspacePayload(long bytes) {
+            ArgumentOutOfRangeException.ThrowIfNegative(bytes);
+            lock (m_account.m_gate) {
+                if (!Pooled || m_class != MemoryClass.Workspace || Standing) {
+                    throw new InvalidOperationException("A payload requires an authoring workspace producer.");
+                }
+                if (!HasSlot) { return; }
+                m_payload = bytes;
+                RefreshLead();
             }
         }
 
@@ -1897,10 +1921,8 @@ public sealed class MemoryAccount {
             lock (m_account.m_gate) {
                 if (!Standing) {
                     if (HasSlot) { m_account.m_standing++; }
-                    if (Pooled && EffectiveClass == MemoryClass.Workspace) {
-                        m_account.m_standingWorkspacePromised += Promise;
-                    }
                     Standing = true;
+                    if (Pooled && m_class == MemoryClass.Workspace) { RefreshLead(); }
                 }
             }
             return TryReserve(peak);
@@ -1932,6 +1954,7 @@ public sealed class MemoryAccount {
         }
 
         internal void ClearSlot() {
+            m_payload = null;
             HasSlot = false;
             m_refusedPeak = -1L;
             SetPeak(0L);

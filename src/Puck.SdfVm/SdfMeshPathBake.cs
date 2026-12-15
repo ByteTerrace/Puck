@@ -1732,6 +1732,9 @@ public sealed partial class SdfMeshPathBake {
                         }
                         continue;
                     }
+                    // Price the admitted lattice until the mesh gives its actual size. Temporary
+                    // crossing, contour and collapse tables never travel to the region.
+                    group.Memory.SetWorkspacePayload(peak);
                     // The answers to its slabs land in storage the slot holds, made here, so the reader that decodes
                     // them allocates nothing (FinalLattice.Allocate, the one door that sizes it).
                     group.Final!.Allocate();
@@ -4021,7 +4024,9 @@ public sealed partial class SdfMeshPathBake {
             final?.Dispose();
             // A crease answer needs only the retained contour and projection. The lattice and the extraction's
             // temporary planes must stop counting against every producer's start window as soon as they are gone.
-            group.Memory.Narrow(group.Memory.Bytes);
+            var retained = group.Memory.Bytes;
+            group.Memory.Narrow(retained);
+            group.Memory.SetWorkspacePayload(retained);
             if (empty) {
                 if (contour is null) {
                     CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: "contour refused");
@@ -4518,6 +4523,7 @@ public sealed partial class SdfMeshPathBake {
             PublishMesh(group: group, mesh: null, merged: 0);
             return;
         }
+        group.Memory.SetWorkspacePayload(SdfMeshRegion.PlacedBytesOf(mesh));
         WithWorkspace(group, SimplifyBytes(mesh), () => Simplify(group, mesh));
     }
 
