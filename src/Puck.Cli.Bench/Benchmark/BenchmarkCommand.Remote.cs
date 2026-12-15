@@ -94,7 +94,12 @@ public static partial class BenchmarkCommand {
             var localSeats = Math.Max(val1: basisDefinition.Population.LocalSeats, val2: seats);
             var networkPlayers = (pair ? Math.Max(val1: basisDefinition.Population.NetworkPlayers, val2: seats) : basisDefinition.Population.NetworkPlayers);
             var delta = new JsonObject {
-                ["basis"] = basis,
+                [WorldDocumentBasis.ImportsMemberName] = new JsonArray {
+                    new JsonObject {
+                        [WorldImport.DocumentMemberName] = basis,
+                        [WorldImport.DefaultsMemberName] = true,
+                    },
+                },
             };
             var bodies = new JsonObject();
             var authoredNamespace = ((basisDefinition.Host.AuthorityNamespace is { Length: > 0 } declared) ? declared : null);
