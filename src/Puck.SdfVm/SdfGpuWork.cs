@@ -409,7 +409,7 @@ public sealed class SdfGpuWorkDeferredException : Exception {
 /// so no client ahead of it in the service's order refills the queue it waits to drain. Refill is the one place an owed
 /// take is made, and the hold is taken there.</para>
 /// </summary>
-public sealed class SdfGpuWork : IDisposable {
+public sealed partial class SdfGpuWork : IDisposable {
     internal IGpuQueueSubmitter Queue => m_gpu.QueueSubmitter;
 
     /// <summary>The jobs in flight at most.</summary>
@@ -744,39 +744,8 @@ public sealed class SdfGpuWork : IDisposable {
     /// <exception cref="ObjectDisposedException">The service is disposed.</exception>
     public void Drive(SdfWorldTables tables) {
         Enter(driven: true, tables: tables);
-        try {
-            var started = m_time.GetTimestamp();
-
-            m_drives++;
-            while (true) {
-                var stepped = Stopwatch.GetTimestamp();
-
-                var remaining = DriveSlice - m_time.GetElapsedTime(started);
-                if (remaining <= TimeSpan.Zero) { return; }
-                _ = Step(tables: tables, within: remaining);
-
-                var waiting = Stopwatch.GetTimestamp();
-
-                m_driveStepTicks += (waiting - stepped);
-                remaining = DriveSlice - m_time.GetElapsedTime(started);
-                if ((m_clients.Count == 0) || !tables.BindsBackgroundWork || (remaining <= TimeSpan.Zero)) { return; }
-
-                var due = UntilDue();
-                if (due is { } elapsed && elapsed <= TimeSpan.Zero) { continue; }
-                var dueFirst = due is { } next && next < remaining;
-                var deadline = WaitDeadline.In(budget: dueFirst ? due!.Value : remaining);
-                var flying = HandOff();
-                // One wait for both: a job's fence and a client's offer set the same signal, and one set while the step
-                // above ran is still set here.
-                var outcome = HostWaits.Wait(deadline: deadline, handle: m_service!.Signal, reason: ServiceReason);
-
-                if (flying) { m_driveFenceTicks += (Stopwatch.GetTimestamp() - waiting); } else { m_driveIdleTicks += (Stopwatch.GetTimestamp() - waiting); }
-                if (outcome != WaitOutcome.Completed && (!dueFirst || UntilDue() > TimeSpan.Zero)) { return; }
-            }
-        } catch (Exception exception) {
-            Fault(exception: exception);
-            throw;
-        }
+        var next = 0;
+        DriveAll([this], ref next, shared: false);
     }
     // Hands every job in flight still deferred in an open batch to the queue, so its completion can wake the wait that
     // follows; answers whether any job is in flight. The first hand-off splits the whole batch, in order.
@@ -1041,7 +1010,10 @@ public sealed class SdfGpuWork : IDisposable {
     /// wait in the device's retirement: it neither wakes the thread nor keeps the work reachable through the thread's
     /// registry until they are disposed. A pump afterward does not register it again. Callable on any thread, and again
     /// after <see cref="Dispose"/>, which ends it too.</summary>
-    public void Unregister() => Volatile.Read(location: ref m_service)?.Dispose();
+    public void Unregister() {
+        Volatile.Write(ref m_unregistered, true);
+        Volatile.Read(location: ref m_service)?.Dispose();
+    }
     /// <inheritdoc/>
     /// <remarks>Waits every job in flight, a host wait on its fence, then hands it back to its client unanswered; waits,
     /// on the host's monitor, for every client still reading a readback to release it; and disposes the clients, the

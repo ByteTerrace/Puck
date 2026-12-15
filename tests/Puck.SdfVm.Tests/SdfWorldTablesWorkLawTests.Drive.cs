@@ -44,6 +44,119 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         Assert.Equal(expected: 0, actual: client.Answered);
     }
     [Fact]
+    public void OneHeldResidencyCanWakeAnotherInsideTheSameSubmissionBatch() {
+        var gpu = new FakeGpuDevice(clock: VirtualClock.ForDevice()) { DefersBatches = true };
+        using var first = new Rig(device: gpu);
+        using var second = new Rig(device: gpu);
+        first.Render();
+        second.Render();
+        var consumer = new SerialClient(gpu.Services);
+        var producer = new SerialClient(gpu.Services) {
+            Remaining = 3,
+            OnRecord = () => {
+                consumer.Remaining++;
+                first.Engine.GpuWork.Wake();
+            },
+        };
+        first.Engine.GpuWork.Add(consumer);
+        second.Engine.GpuWork.Add(producer);
+        var drive = new SdfGpuWork.DriveBatch();
+        gpu.Services.QueueSubmitter.BeginBatch();
+        try {
+            drive.Begin();
+            drive.Add(first.Engine);
+            drive.Add(second.Engine);
+            drive.Run();
+            Assert.Equal(3, producer.Answered);
+            Assert.Equal(3, consumer.Answered);
+            Assert.True(gpu.BatchSplits >= 1);
+        } finally { gpu.Services.QueueSubmitter.FlushBatch(); }
+    }
+
+    [Fact]
+    public void ASharedDriveSpendsOneSliceAndResumesAtTheMemberThatCouldNotStart() {
+        var clock = VirtualClock.ForDevice();
+        var gpu = new FakeGpuDevice(clock: clock);
+        using var first = new Rig(device: gpu);
+        using var second = new Rig(device: gpu);
+        first.Render();
+        second.Render();
+        SerialClient LongJob() => new(gpu.Services) { Remaining = 8, OnRecord = () => clock.Advance(SdfGpuWork.DriveSlice) };
+        var a = LongJob();
+        var b = LongJob();
+        first.Engine.GpuWork.Add(a);
+        second.Engine.GpuWork.Add(b);
+        var drive = new SdfGpuWork.DriveBatch();
+        for (var frame = 0; frame < 4; frame++) {
+            drive.Begin();
+            drive.Add(first.Engine);
+            drive.Add(second.Engine);
+            drive.Run();
+            Assert.Equal(8 - (frame + 2) / 2, a.Remaining);
+            Assert.Equal(8 - (frame + 1) / 2, b.Remaining);
+        }
+    }
+
+    [Fact]
+    public void AReturnedOrRetiredMemberDoesNotReceiveAnUnmeteredTurn() {
+        var gpu = new FakeGpuDevice(clock: VirtualClock.ForDevice());
+        using var presented = new Rig(device: gpu);
+        using var retired = new Rig(device: gpu);
+        using var held = new Rig(device: gpu);
+        presented.Render();
+        retired.Render();
+        held.Render();
+        var a = new SerialClient(gpu.Services);
+        var b = new SerialClient(gpu.Services);
+        var c = new SerialClient(gpu.Services) { Remaining = 4 };
+        presented.Engine.GpuWork.Add(a);
+        retired.Engine.GpuWork.Add(b);
+        held.Engine.GpuWork.Add(c);
+        var drive = new SdfGpuWork.DriveBatch();
+        drive.Begin();
+        drive.Add(presented.Engine);
+        drive.Add(retired.Engine);
+        drive.Add(held.Engine);
+        presented.Engine.GpuWork.Pump(presented.Engine);
+        retired.Engine.GpuWork.Unregister();
+        a.Remaining = b.Remaining = 1;
+        drive.Run();
+        Assert.Equal(1, a.Remaining);
+        Assert.Equal(1, b.Remaining);
+        Assert.Equal(4, c.Answered);
+    }
+
+    [Fact]
+    public void AFailedMemberDoesNotStopItsPeersButDeviceLossReachesTheHost() {
+        var gpu = new FakeGpuDevice(clock: VirtualClock.ForDevice());
+        using var first = new Rig(device: gpu);
+        using var second = new Rig(device: gpu);
+        first.Render();
+        second.Render();
+        var a = new SerialClient(gpu.Services) { Remaining = 1, OnRecord = () => throw new InvalidOperationException("injected") };
+        var lost = false;
+        var b = new SerialClient(gpu.Services) {
+            Remaining = 2,
+            OnRecord = () => { if (lost) { throw new DeviceLostException("injected loss"); } },
+        };
+        first.Engine.GpuWork.Add(a);
+        second.Engine.GpuWork.Add(b);
+        var drive = new SdfGpuWork.DriveBatch();
+        drive.Begin();
+        drive.Add(first.Engine);
+        drive.Add(second.Engine);
+        drive.Run();
+        Assert.True(first.Engine.GpuWork.Faulted);
+        Assert.Equal(2, b.Answered);
+        lost = true;
+        b.Remaining = 1;
+        drive.Begin();
+        drive.Add(second.Engine);
+        Assert.Throws<DeviceLostException>(drive.Run);
+        Assert.True(second.Engine.GpuWork.Faulted);
+    }
+
+    [Fact]
     public void AJobIsHandedBackOnlyWhileItHasConsumedNothing() {
         using var rig = new Rig(holdFences: true);
         rig.Render();

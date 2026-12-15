@@ -291,6 +291,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
     // The package frame the residency's frame was last started for (SdfWorldPasses.Begin).
     internal long PackageFrame { get; set; }
+    internal SdfGpuWork.DriveBatch? FrameDrive { private get; set; }
 
     /// <summary>Gets the residency's tables, or <see langword="null"/> before its pipeline set is built and its first
     /// frame captured, and after a device loss until they are rebuilt.</summary>
@@ -765,6 +766,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_packFrame = null;
         m_packDevice = null;
         m_submitted = false;
+        FrameDrive = null;
     }
 
     /// <summary>Gets the presentation time, in seconds, from the frame the residency last captured to the frame it has
@@ -1395,7 +1397,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         if (work.Faulted && (work.Failure is not DeviceLostException)) { return; }
         try {
-            if (drive) { work.Drive(tables: tables); } else { work.Pump(tables: tables, withheld: withheld); }
+            if (!drive) { work.Pump(tables: tables, withheld: withheld); }
+            else if (FrameDrive is { Gathering: true } batch) { batch.Add(tables); }
+            else { work.Drive(tables); }
         } catch (Exception error) when (error is not DeviceLostException) {
             work.Fail(exception: error);
         }

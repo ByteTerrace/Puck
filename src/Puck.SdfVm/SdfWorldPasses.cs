@@ -617,6 +617,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         }
 
         m_frame++;
+        m_drive.Begin();
 
         // A routed residency captures its host while preparing, so every residency starts before any is prepared.
         foreach (var residency in m_residencies.Keys) {
@@ -834,11 +835,17 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageOwedCopies(context: in context);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        m_drive.Run();
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: ReadsPreparedSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long frame", countName: "residencies", count: packs);
     }
     // The parts of the frame's pack its diagnostic line names: the residencies' packs, staging the minimum's residencies,
     // their owed uploads and the region's owed copies.
-    private static readonly string[] ReadsPreparedSteps = ["packs", "minimum", "uploads", "copies"];
+    private static readonly string[] ReadsPreparedSteps = ["packs", "minimum", "uploads", "copies", "drive"];
+
+    // Withheld uploads have all reached the queue. A single wait now serves the work of every
+    // held residency, including one whose pipeline wait caused its pack to submit before staging.
+    private readonly SdfGpuWork.DriveBatch m_drive = new();
 
     // The residencies BeginFrame's minimum served this frame (SdfWorldResidency.OwesPreparation), staged once the packs
     // are done (StageMinimum).
@@ -1056,6 +1063,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         if (residency.PackageFrame != m_frame) {
             residency.PackageFrame = m_frame;
             residency.BeginFrame(frameSeconds: m_context.FrameDeltaSeconds);
+            residency.FrameDrive = m_drive;
         }
     }
     // The plan a pass writes its jobs' indirect arguments for, made from the frame, the view's light mask and the passes'
