@@ -184,7 +184,20 @@ public sealed class MemoryAccount {
     private long HostBudget => Math.Min(m_hostBar ?? DefaultBudget, m_budget ?? DefaultBudget);
     // A player has one process budget. Leave the sampled part no owner paid for out of both
     // the promises it can make and the remaining room for a direct charge.
-    private long PlayOverhead => m_authoringOnPlayBar && m_hostBar is not null ? m_playBeyondHeld : 0L;
+    // A discrete block can have a private, nonresident driver mapping as large as the block.
+    // The process reading already paid for the standing blocks. Price growth since then at
+    // one byte per new byte, including unredeemed grants and reservations. A returned block
+    // never lowers the measured process footprint before the next reading.
+    private long? m_deviceAtSample;
+    private long m_heldAtCommitPeak;
+    private long m_deviceAtCommitPeak;
+    private bool MirrorsDevice => m_authoringOnPlayBar && m_hostBar is not null && m_deviceAtSample.HasValue;
+    private long DeviceGrowth(long promised) => MirrorsDevice
+        ? Math.Max(0L, HeldOf(PhysicalMemory.Device) + promised - m_deviceAtSample.GetValueOrDefault())
+        : 0L;
+    private long PlayOverhead => m_authoringOnPlayBar && m_hostBar is not null
+        ? m_playBeyondHeld + DeviceGrowth(PlayPromisedOf(PhysicalMemory.Device))
+        : 0L;
     // Whether a player's build counts authoring owners (MemoryAllowance.Authoring) as play.
     private bool m_authoringOnPlayBar;
     private long m_negativeResiduals;
@@ -476,6 +489,9 @@ public sealed class MemoryAccount {
                     m_barPeak = 0L;
                     m_privateResidentPeak = 0L;
                     m_privateCommitPeak = 0L;
+                    m_heldAtCommitPeak = 0L;
+                    m_deviceAtCommitPeak = 0L;
+                    m_deviceAtSample = null;
                     m_residentPeakSplit = default;
                     m_allocatorPeakSplit = default;
                 }
@@ -921,7 +937,11 @@ public sealed class MemoryAccount {
     private void ReadBeyond() {
         try {
             long hostOwnersBefore;
-            lock (m_gate) { hostOwnersBefore = HeldOf(PhysicalMemory.Host); }
+            long deviceBefore;
+            lock (m_gate) {
+                hostOwnersBefore = HeldOf(PhysicalMemory.Host);
+                deviceBefore = HeldOf(PhysicalMemory.Device);
+            }
             if (m_readProcess() is not { } process) { return; }
             var bytes = process.Held;
             var committed = (ReturningAllocator?.ReadStatistics().Committed ?? 0L);
@@ -932,8 +952,15 @@ public sealed class MemoryAccount {
                 if (m_hostBar is null) { return; }
                 var charged = m_authoringOnPlayBar ? Math.Max(bytes, process.PrivateCommit ?? 0L) : bytes;
                 var before = PlayOverhead;
+                var device = Math.Min(deviceBefore, HeldOf(PhysicalMemory.Device));
+                m_deviceAtSample = process.PrivateCommit.HasValue ? device : null;
                 RecordBeyond(Math.Max(0L, charged - Math.Min(hostOwnersBefore, HeldOf(PhysicalMemory.Host))));
-                m_privateCommitPeak = Math.Max(m_privateCommitPeak, process.PrivateCommit ?? 0L);
+                if (process.PrivateCommit is { } peak && peak > m_privateCommitPeak) {
+                    m_privateCommitPeak = peak;
+                    m_heldAtCommitPeak = bytes;
+                    m_deviceAtCommitPeak = device;
+                }
+                if (MirrorsDevice) { NotePressure(pool: PhysicalMemory.Device); }
                 if (PlayOverhead < before) { SignalRoom(); }
                 // Each peak keeps who held what at its sample, so a peak past the budget names its part.
                 if ((bytes > m_privateResidentPeak) || (committed > m_allocatorPeakSplit.AllocatorCommitted)) {
@@ -966,7 +993,7 @@ public sealed class MemoryAccount {
     // play holds in the host pool and play's part of the private bytes beyond it. A process's working set is not it: that
     // counts shared images and mapped files, and in a developer's process the bake's authoring storage, none of which the
     // bar bounds.
-    private long BarHeld => (PlayHeldOf(pool: PhysicalMemory.Host) + m_playBeyondHeld);
+    private long BarHeld => PlayHeldOf(PhysicalMemory.Host) + m_playBeyondHeld + DeviceGrowth(0L);
     // The most BarHeld and the bytes the process holds as its own have read at a sample of the bytes beyond (ReadBeyond),
     // since the bar was set; zero without one.
     private long m_barPeak;
@@ -1193,6 +1220,14 @@ public sealed class MemoryAccount {
         var caps = m_pools[((int)pool)];
 
         if (caps.Bar is { } deviceBar) { limit = Math.Min(val1: SpendLimitOf(budget: deviceBar), val2: (limit ?? long.MaxValue)); }
+        if (MirrorsDevice) {
+            // Price both pools against the same remaining commitment. Do not subtract the
+            // device promises here as RoomOf already deducts them from this limit.
+            var host = PlayHeldOf(PhysicalMemory.Host) + PlayPromisedOf(PhysicalMemory.Host);
+            var roomForGrowth = HostBudget - Headroom - m_playBeyondHeld - host;
+            var ceiling = Math.Max(0L, m_deviceAtSample.GetValueOrDefault() + roomForGrowth);
+            limit = Math.Min(limit ?? long.MaxValue, ceiling);
+        }
 
         return (caps.BudgetOverride is { } cap) ? Math.Min(val1: cap, val2: (limit ?? cap)) : limit;
     }
@@ -1403,6 +1438,9 @@ public sealed class MemoryAccount {
             BarPeak = (host ? m_barPeak : 0L),
             PrivateResidentPeak = (host ? m_privateResidentPeak : 0L),
             PrivateCommitPeak = host ? m_privateCommitPeak : 0L,
+            HeldAtCommitPeak = host ? m_heldAtCommitPeak : 0L,
+            DeviceAtCommitPeak = host ? m_deviceAtCommitPeak : 0L,
+            DeviceCommitGrowth = host ? DeviceGrowth(PlayPromisedOf(PhysicalMemory.Device)) : 0L,
             PrivateResidentPeakSplit = (host ? m_residentPeakSplit : default),
             AllocatorPeakSplit = (host ? m_allocatorPeakSplit : default),
             PoolResizes = (host ? m_poolResizes : 0L),

@@ -180,6 +180,12 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     public long PrivateResidentPeak { get; init; }
     /// <summary>Gets the peak sampled private commitment in bytes, zero where unavailable or without a host bar.</summary>
     public long PrivateCommitPeak { get; init; }
+    /// <summary>Gets the process's resident holdings at the peak private commitment sample, in bytes.</summary>
+    public long HeldAtCommitPeak { get; init; }
+    /// <summary>Gets the standing discrete device blocks at the peak private commitment sample, in bytes.</summary>
+    public long DeviceAtCommitPeak { get; init; }
+    /// <summary>Gets the device growth and promises priced against player commitment since the last sample, in bytes.</summary>
+    public long DeviceCommitGrowth { get; init; }
     /// <summary>Gets the times a reservation stepped down its ladder in this pool over the account's life
     /// (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>): the owner holds a coarser rung rather than reading
     /// over the limit.</summary>
