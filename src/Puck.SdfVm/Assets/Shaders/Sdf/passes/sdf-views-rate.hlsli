@@ -12,6 +12,7 @@
 #define PASSES_SDF_VIEWS_RATE_HLSLI
 #include "sdf-views-filter.hlsli"
 #include "../frame/sdf-history-surface.hlsli"
+#include "../frame/sdf-output-tiles.hlsli"
 #include "../frame/sdf-reprojection.hlsli"
 #include "Shared/wave-fold.hlsli"
 
@@ -119,8 +120,8 @@ float sdfViewsRateLobe(int material) {
 // `resolved`, `t` and `surfacePoint` are the hit's draw, its ray distance and its point, and `direction` the pixel's ray.
 // - Its draw moved (SdfViewsRateMoved), which a view that does not decide (`decides`) names too.
 // - Its material's program reads an input that moved (SdfViewsRateTimed, sdfViewsRateMovedReads).
-// - Under a view that stands (`stands`) its history is the output pixel its own center lies in. The settle mark the
-//   preceding resolve left there says the pixel may not stand for its shading (SdfViewsRateGathering,
+// - Under a view that stands (`stands`) the survey visits every output pixel in turn (sdfOutputSurveyPixel).
+//   The preceding resolve's mark says the pixel may not stand for its shading (SdfViewsRateGathering,
 //   SdfViewsRateChanging, SdfViewsRateGlass), or the receiver that history was kept for is no longer the draw standing
 //   there at the look it was stored with (SdfViewsRateNew). The sample's own identity need not be the stored one: the
 //   jitter puts either side of a still edge under a pixel, and a draw that arrives counts as moved in its first frame.
@@ -149,7 +150,7 @@ uint sdfViewsRateSurveyLane(bool decides, bool stands, uint2 pixel, bool hit, ui
     }
 
     uint2 extent = passGroup.viewsRate.zw;
-    uint2 at = min(uint2(((float2(pixel) + 0.5) * float2(extent)) / float2(passGroup.imageExtent)), (extent - 1u));
+    uint2 at = sdfOutputSurveyPixel(pixel, passGroup.imageExtent, extent, passGroup.historyFrames, stands);
     // Whether `at` is where the sample's history lies, and the sample's distance from the preceding view's eye.
     bool placed = stands;
     float previousT = t;

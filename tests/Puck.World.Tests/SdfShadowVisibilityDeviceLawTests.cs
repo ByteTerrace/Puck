@@ -23,7 +23,7 @@ public sealed class SdfShadowVisibilityDeviceLawTests {
     private const string Kernel = "sdf-shadow-visibility.comp";
     private const uint Unqueried = SdfVisibility.ShadowMask;
     private const uint Scale = (Unqueried - 1u);
-    private const int Rows = 4;
+    private const int Rows = 8;
 
     private readonly record struct VisibilityCase(Vector4 Visibility, uint Word);
 
@@ -124,6 +124,26 @@ public sealed class SdfShadowVisibilityDeviceLawTests {
             }
         }
         Assert.True(condition: planeShares.SetEquals(other: [-1f, 0f, 1f]));
+
+        VerifySurvey(results.AsSpan(4 * cases.Length, cases.Length), width: 12, height: 9, outputWidth: 16, outputHeight: 12, frames: 4);
+        VerifySurvey(results.AsSpan(5 * cases.Length, cases.Length), width: 11, height: 7, outputWidth: 25, outputHeight: 17, frames: 9);
+        VerifySurvey(results.AsSpan(6 * cases.Length, cases.Length), width: 6, height: 5, outputWidth: 24, outputHeight: 20, frames: 16);
+        VerifySurvey(results.AsSpan(7 * cases.Length, cases.Length), width: 13, height: 8, outputWidth: 13, outputHeight: 8, frames: 1);
+    }
+    private static void VerifySurvey(ReadOnlySpan<Vector4> samples, int width, int height, int outputWidth, int outputHeight, int frames) {
+        var visited = new HashSet<(int, int)>();
+
+        for (var index = 0; index < (width * height * frames); index++) {
+            var at = samples[index];
+
+            Assert.InRange(actual: at.X, low: 0f, high: outputWidth - 1);
+            Assert.InRange(actual: at.Y, low: 0f, high: outputHeight - 1);
+            _ = visited.Add(item: ((int)at.X, (int)at.Y));
+            // A moving point still takes the original centre as its fallback when no reprojection is available.
+            Assert.Equal(expected: (float)((((2 * (index % width)) + 1) * outputWidth) / (2 * width)), actual: at.Z);
+            Assert.Equal(expected: (float)((((2 * ((index / width) % height)) + 1) * outputHeight) / (2 * height)), actual: at.W);
+        }
+        Assert.Equal(expected: outputWidth * outputHeight, actual: visited.Count);
     }
     private static Vector4[] Run(GpuDeviceServices services, string extension, VisibilityCase[] cases) {
         var values = cases.Select(selector: item => item.Visibility).ToArray();
