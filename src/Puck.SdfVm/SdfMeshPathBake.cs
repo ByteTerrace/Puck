@@ -3573,7 +3573,7 @@ public sealed partial class SdfMeshPathBake {
 
         void List(ReadOnlyMemory<Vector4> points, string? refusal) {
             if (refusal is null && points.IsEmpty) {
-                var listing = final.Sampled!.BeginSurfaceRowsPlan(helpersIdle: PoolFork.Idle);
+                var listing = final.Sampled!.BeginSurfaceRowsPlan();
                 var planning = new Refusable(listing);
                 Advance(dropped: listing.Dispose, work: planning, then: () => Prepared(final: final, group: group, points: default,
                     refusal: planning.Refusal, started: started, surface: planning.Refusal is null ? final.Sampled.PlanSurfaceRows() : (0, 0L)));
@@ -3747,7 +3747,7 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
         // The rows' listing is resumable work (SdfSampledLattice.BeginSurfaceRowsPlan), run from resume points across the
         // stage's units (Advance), the running stage owning the final lattice meanwhile.
-        var planning = sampled.BeginSurfaceRowsPlan(helpersIdle: PoolFork.Idle);
+        var planning = sampled.BeginSurfaceRowsPlan();
 
         Advance(dropped: planning.Dispose, work: planning, then: () => {
             var (rows, bytes) = sampled.PlanSurfaceRows();
