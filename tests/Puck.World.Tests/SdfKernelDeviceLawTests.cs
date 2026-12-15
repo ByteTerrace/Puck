@@ -46,5 +46,20 @@ public sealed class SdfKernelDeviceLawTests {
 
         Assert.True(built > 0);
         Console.Error.WriteLine($"{target} built {built} of {SdfKernelSet.Kernels.Count} SDF compute pipelines.");
+
+        // Raster owns an additional compute kernel outside SdfKernelSet. Build it against the real
+        // visibility interface along with each graphics variant that consumes its draw commands.
+        var mesh = new SdfMeshRasterPass(pipelines: new GpuPassPipelineCache(), target: target);
+        var ledger = new GpuWorkLedger(framesInFlight: 2, name: "gpu.sdf-kernel-device");
+        using var selection = GpuPassPipelineCache.Build(device: device, key: mesh.OcclusionKey, ledger: ledger);
+        Assert.NotNull(selection.Compute);
+        foreach (var key in new[] {
+            mesh.Key, mesh.SolidKey, mesh.GlassKey,
+            mesh.ShadowKey, mesh.ShadowEntryKey, mesh.ShadowExitKey, mesh.ShadowGlassKey,
+        }) {
+            using var raster = GpuPassPipelineCache.Build(device: device, key: key, ledger: ledger);
+            Assert.NotNull(raster.Graphics);
+        }
+        Console.Error.WriteLine($"{target} built mesh occlusion and seven raster pipelines.");
     }
 }
