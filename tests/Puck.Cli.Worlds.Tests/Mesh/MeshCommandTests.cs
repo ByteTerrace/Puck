@@ -100,6 +100,21 @@ public sealed class MeshCommandTests {
         Assert.Contains("coverage ordinary: 0 audited, 1 unstored, 0 empty, 0 refused", absent);
         Assert.Contains("coverage glyph: 0 audited, 0 unstored, 0 empty, 0 refused", absent);
         Assert.Contains("coverage sampled: 0 audited, 0 unstored, 0 empty, 0 refused", absent);
+
+        // This group begins above tier zero. An empty rung below its finest cannot terminate the
+        // stored-tier search before a coarser bake is considered.
+        Assert.True(CliWorldDocuments.TryLoad(world, out var definition, out var fullPath, out var why), why);
+        var scene = RestScene.Compose(definition, fullPath, prototypes: ["pair"]);
+        var plan = Assert.Single(scene.Plan(Puck.World.Client.WorldRenderFarDistance.Resolve(definition.Render)));
+        Assert.True(plan.FinestTier > 0 && plan.CoarsestTier > plan.FinestTier);
+        var cache = directory.PathOf("stored");
+        var store = CliWorldDocuments.MeshStore(cache);
+        var key = plan.SealedAt(plan.CoarsestTier);
+        Assert.True(key.HasValue);
+        Assert.True(store.Write(7, key.Value, null, []));
+        var (_, stored) = Invoke("mesh", "audit", "--world", world, "--prototype", "pair",
+            "--identity", "00000000000000000000000000000007", "--cache-dir", cache);
+        Assert.Contains("coverage ordinary: 0 audited, 0 unstored, 1 empty, 0 refused", stored);
     }
 
     [Fact]

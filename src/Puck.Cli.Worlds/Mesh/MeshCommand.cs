@@ -758,9 +758,19 @@ public static class MeshCommand {
 
             var next = (rung + 1);
 
-            if ((next > SdfMeshTier.Last) || (SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program, sampled: scene.Program.Sampled, stale: group => (!held.Contains(item: group) && (next > group.Tier) && (next <= group.CoarsestTier)), tier: _ => next, transforms: scene.Transforms) == 0)) {
-                break;
+            // Every remaining group may start above the next rung. Skip ahead to the first rung one
+            // can actually take, without treating an empty step as the end of every ladder.
+            var nextTier = SdfMeshTier.Last + 1;
+            foreach (var group in groups) {
+                if (!held.Contains(group) && group.Tier < group.CoarsestTier) {
+                    nextTier = Math.Min(nextTier, Math.Max(next, group.Tier + 1));
+                }
             }
+            if (nextTier > SdfMeshTier.Last) { break; }
+            rung = nextTier - 1;
+            _ = SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program,
+                sampled: scene.Program.Sampled, stale: group => !held.Contains(group) && nextTier > group.Tier && nextTier <= group.CoarsestTier,
+                tier: _ => nextTier, transforms: scene.Transforms);
         }
 
         _ = SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program, sampled: scene.Program.Sampled, stale: group => !held.Contains(item: group), transforms: scene.Transforms);
