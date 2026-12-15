@@ -158,8 +158,15 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         Assert.Contains("pressure-rung=6 ", selector.Describe());
 
         var block = new byte[SdfFrameBlock.SizeBytes];
-        SdfFrameBlock.Write(block, tables.PassValues, seat.Frame!, 0, Extent, Extent);
+        // This fixture has only prepared its first frame. Until the floor lands, its
+        // cover takes precedence over the pressure fade, even inside interaction reach.
+        var arriving = tables.PassValues;
+        Assert.Equal(0f, arriving.LandingReach);
+        SdfFrameBlock.Write(block, arriving, seat.Frame!, 0, Extent, Extent);
         int Offset(string member) => (int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member);
+        Assert.Equal(10f, BitConverter.ToSingle(block, Offset(SdfWorldPackage.FarDistance)));
+        Assert.Equal(-0.0001f, BitConverter.ToSingle(block, Offset(SdfWorldPackage.ViewClip) + 12));
+        SdfFrameBlock.Write(block, arriving with { LandingReach = null }, seat.Frame!, 0, Extent, Extent);
         Assert.Equal(10f, BitConverter.ToSingle(block, Offset(SdfWorldPackage.FarDistance)));
         Assert.Equal(8f, BitConverter.ToSingle(block, Offset(SdfWorldPackage.ViewClip) + 12));
         Press();
