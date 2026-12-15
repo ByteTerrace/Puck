@@ -238,6 +238,11 @@ public sealed class WorldTickScript(Func<ulong> completedTick, Func<TextCommandS
         if (!deferred) {
             return;
         }
+        QueueOperatorLines(due);
+    }
+
+    // Capture the list only when this tick has operator lines to deliver.
+    private void QueueOperatorLines(IReadOnlyList<Line> due) {
         // One host operation for the tick's operator lines: it runs in the next drain, and submits each to the
         // registry so no line of the tick waits behind another's simulation submission.
         _ = Session().InvokeAsync(operation: () => {
