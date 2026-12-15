@@ -64,6 +64,8 @@ public sealed class SdfReprojectionDeviceLawTests {
             // Every representative contributes, and the next cycle repeats each phase's ray.
             new(Current: new Vector3(8f, 0f, 0f), Previous: new Vector3(15f, 0f, 0f),
                 Identity: 0, History: false, Valid: true, Reflection: true),
+            new(Current: new Vector3(9f, 0f, 0f), Previous: new Vector3(15f, 0f, 0f),
+                Identity: 0, History: false, Valid: true, Reflection: true),
             new(Current: new Vector3(14f, 0f, 0f), Previous: new Vector3(15f, 0f, 0f),
                 Identity: 0, History: false, Valid: true, Reflection: true),
         ];

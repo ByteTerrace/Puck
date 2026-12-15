@@ -117,27 +117,12 @@ uint sdfViewsRatePrecedingOf(uint word) {
     return (((half & SdfViewsRateTagBits) == sdfViewsRateTag(frames)) ? half : SdfViewsRateCauseBits);
 }
 
-// The tiles a side of a block of the turns, and how far the blocks shift.
-static const uint SdfViewsRateBlock = 8u;
-static const uint SdfViewsRateShift = (SdfViewsRateBlock / 2u);
+#include "sdf-view-turn.hlsli"
 
-// Whether a tile that may hold shades this frame, its turn. The tiles lie in blocks of SdfViewsRateBlock a side, a
-// block's class is the parity of its place along each axis, and a frame shades one class, so a tile shades one frame in
-// four. The class steps back one a jitter period, so over four periods every class meets every jitter phase once. A
-// pixel on a block's rim, whose resolve reads a sample of a held tile, gathers nothing on its turn, so the blocks
-// shift half a block every four periods, along one axis, the other and then both, and over sixteen periods every pixel
-// has stood inside a block through every phase. At a period's end one class takes two frames running, so a tile's
-// turns are five frames apart at the most while the blocks stand, and nine across a shift. A block and its shift are
-// whole groups of every pass that reads the decision by tile (the surface pass's two tiles a side, the probe lookup's
-// four), and a larger block has less rim to its area: the rim's pixels wait for a shift, and the held tiles about a
-// block light a margin for it (sdfViewsRateSurvey).
+// The class advances once per cycle for each particular jitter phase.
+// The assigned block and its border cover a full resolve footprint on that turn.
 bool sdfViewsRateTurn(uint2 tile) {
-    uint period = (passGroup.historyFrames / max(passGroup.temporal, SDF_TEMPORAL_PERIOD));
-    uint turn = ((passGroup.historyFrames - period) % SdfViewsRateInterval);
-    uint shift = ((period / SdfViewsRateInterval) % 4u);
-    uint2 block = (((tile + (uint2((shift % 2u), (shift / 2u)) * SdfViewsRateShift)) / SdfViewsRateBlock) % 2u);
-
-    return all(block == uint2((turn % 2u), (turn / 2u)));
+    return sdfViewsSampleTurn(tile, passGroup.historyFrames, max(passGroup.temporal, SDF_TEMPORAL_PERIOD));
 }
 
 // The one decision: whether the tile at `tile` whose half this frame is `half` holds, so no pass shades its pixels this

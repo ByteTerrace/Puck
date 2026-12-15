@@ -43,6 +43,7 @@ void puckCountRejectedHit() {
 }
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-reprojection.hlsli"
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-reflection-answer.hlsli"
+#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-view-turn.hlsli"
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-mesh-still.hlsli"
 
 [numthreads(1, 1, 1)]
@@ -60,6 +61,24 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
             visited |= (1u << (offset.x + 2u * offset.y));
             if (any(offset != sdfReflectCellOffset(frame + period, period, 2u)) ||
                 any(sdfReflectCellOffset(frame, period, 1u) != 0u)) { ++mismatch; }
+        }
+        // All four corners of all four block classes must have every neighbour
+        // present together for each jitter phase within four cycles.
+        [loop] for (uint phase = 0u; phase < period; ++phase) {
+            [loop] for (uint corner = 0u; corner < 16u; ++corner) {
+                uint2 tile = 16u + 8u * uint2(corner & 1u, (corner >> 1u) & 1u)
+                    + 7u * uint2((corner >> 2u) & 1u, corner >> 3u);
+                bool covered = false;
+                [loop] for (uint cycle = 0u; cycle < 4u; ++cycle) {
+                    bool full = true;
+                    [unroll] for (uint tap = 0u; tap < 9u; ++tap) {
+                        uint2 at = tile - 1u + uint2(tap % 3u, tap / 3u);
+                        full = full && sdfViewsSampleTurn(at, cycle * period + phase, period);
+                    }
+                    covered = covered || full;
+                }
+                if (!covered) { ++mismatch; }
+            }
         }
         motionResults[uint2(id.x, 0u)] = float4(float(visited), float(mismatch), 0.0, 1.0);
         return;

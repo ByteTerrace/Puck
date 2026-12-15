@@ -192,7 +192,7 @@ Glass combines refracted background motion, reflections and multiple layers in o
 
 In binned temporal views whose tolerance permits multi-frame lag (`tolerance.lag >= 4`, default on `high`), static or smoothly moving 8×8 render tiles do not need fresh shading every frame. During `surface`, Puck surveys each tile against the previous frame's settle bits in `HistorySurface` and holds unchanged tiles—skipping AO/shadow jobs (except a 2-pixel filter margin beside active tiles), probe lookups, reflections, filtering, and shading while `resolve` carries their validated history.
 
-Held tiles are grouped into 8×8-tile blocks across four staggered classes that refresh **1 frame in 4**, rotating phase every 8-frame period and shifting by half a block every 4 periods so every pixel refreshes all 8 phases inside a block within 16 periods. Any tile with an active wake cause—or adjacent to one—shades immediately every frame:
+Held tiles form four staggered classes of 8×8-tile blocks. Each turn shades a class and its one-tile border so the 3×3 resolve at a block edge or corner sees a complete footprint. At each jitter phase the class advances once per period. Every pixel can refresh every phase within four periods, including grids with a 14-frame period. A tile with an active wake cause or next to one shades immediately every frame.
 
 | Cause (`world.counters gpu pass sdf.world$views-bins`) | Tile wakes every frame while |
 |---|---|
