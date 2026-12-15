@@ -12,6 +12,10 @@ public sealed partial class SdfResidencySelector {
     private int m_recoveryFrames;
     private int m_rung;
     private long m_shortfall;
+    // A region can still have address space and backed ranges when fixed allocations
+    // and the visible floors alone exceed the device limit. Reusing those ranges for
+    // finer meshes would immediately put their predecessors back in the eviction queue.
+    private bool BelowMinimum => Volatile.Read(ref m_shortfall) > 0;
     private long m_releasedWorlds;
     private long m_droppedWindows;
     private long m_reachCuts;
@@ -36,7 +40,7 @@ public sealed partial class SdfResidencySelector {
         if (room >= 0) {
             if (HasOffers && HostShortfall == 0 && SpeculativeShortfall == 0) { EndPressure(); }
             m_pressureFrames = 0;
-            m_shortfall = 0;
+            Volatile.Write(ref m_shortfall, 0L);
             m_rung = 0;
             if (m_pressedLimit == long.MaxValue || ++m_recoveryFrames < SdfMeshTier.BiasQuietFrames) { return false; }
             // Admit one return at a time. First restore occupied reach, then
@@ -104,7 +108,7 @@ public sealed partial class SdfResidencySelector {
             m_reachCuts++;
             m_rung = 6;
         } else {
-            m_shortfall = -room;
+            Volatile.Write(ref m_shortfall, -room);
             if (m_rung == 7) { return true; }
             m_minimumMisses++;
             m_rung = 7;
@@ -112,7 +116,7 @@ public sealed partial class SdfResidencySelector {
                 $"[sdf.residency] below device minimum pool={Pool} limit={limit}B shortfall={m_shortfall}B"));
             return true;
         }
-        m_shortfall = 0L;
+        Volatile.Write(ref m_shortfall, 0L);
         return true;
     }
 

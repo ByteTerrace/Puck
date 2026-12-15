@@ -168,6 +168,11 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         Assert.Equal(10f, tables.Grant.ResidentReach);
         Assert.Contains("pressure-rung=7 ", selector.Describe());
         Assert.Contains("minimum-misses=1 minimum-shortfall=12345B", selector.Describe());
+        // Vacated ranges must not immediately start another promotion. Even a grant
+        // with a partly speculative roster and an in-flight upgrade has no spare room.
+        for (var i = 0; i < 2 * SdfMeshTier.BiasQuietFrames; i++) {
+            Assert.InRange(tables.Grant.Budget(named: 4096L, filled: 6144L, wanted: 2048L, speculative: 1024L), 0L, 3072L);
+        }
         // Crossing takes priority over pressure even when the previous root is still held.
         small.Want("seat", "displayed", displayed: true);
         Assert.False(small.StandsParked);
@@ -176,6 +181,7 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         for (var i = 0; i < SdfMeshTier.BiasQuietFrames; i++) { Respond(selector, worlds.Keys, 1L << 32, 1L << 33); }
         Assert.Equal(float.PositiveInfinity, tables.Grant.ResidentReach);
         Assert.Contains("minimum-shortfall=0B", selector.Describe());
+        Assert.True(tables.Grant.Budget(named: 4096L, filled: 4096L, wanted: 2048L) > 4096L);
         for (var i = 0; i < 2 * SdfMeshTier.BiasQuietFrames; i++) { Respond(selector, worlds.Keys, 1L << 32, 1L << 33); }
         Assert.False(large.PressureFallback);
         Assert.False(large.StandsParked);

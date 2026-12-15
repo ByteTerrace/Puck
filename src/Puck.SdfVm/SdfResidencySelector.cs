@@ -379,6 +379,7 @@ public sealed partial class SdfResidencySelector {
         lock (m_gate) {
             grant.Filled = Math.Max(grant.Named, filled);
             grant.Wanted = wanted;
+            if (BelowMinimum) { return 0L; }
             return SpeculativeRoom(bounded ? UsableOf(limit, held, promised) : null, out _);
         }
     }
@@ -488,7 +489,10 @@ public sealed partial class SdfResidencySelector {
             grant.Filled = Math.Max(val1: named, val2: filled);
             grant.Wanted = Math.Max(val1: 0L, val2: wanted);
 
-            return BudgetOf(grant: grant, usable: (bounded ? UsableOf(held: held, limit: limit, promised: promised) : null));
+            var budget = BudgetOf(grant: grant, usable: (bounded ? UsableOf(held: held, limit: limit, promised: promised) : null));
+            // Only the detail allowance contracts. Required placements still use the
+            // actual region limit, including exchanges that can replace a standing form.
+            return BelowMinimum ? Math.Min(budget, named - grant.Speculative) : budget;
         }
     }
 
@@ -564,7 +568,7 @@ public sealed partial class SdfResidencySelector {
             // budget, presses the one bias even when another residency names more and decides. Each such report
             // presses one decision; one made before the limit was raised (a cap lifted, a budget restored) presses
             // none, since it judged a budget that no longer stands.
-            var over = report.Over;
+            var over = report.Over || BelowMinimum;
             var anySpare = false;
             var canLower = true;
             var coarsens = false;
