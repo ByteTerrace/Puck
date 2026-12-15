@@ -4136,46 +4136,27 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         long Key(Span<int> at) => FineKey(at[0], at[1], at[2]);
         bool Coarse(Span<int> at) => (((at[0] % factor.X) == 0) && ((at[1] % factor.Y) == 0) && ((at[2] % factor.Z) == 0));
         bool Within(Span<int> at) => ((at[0] >= 0) && (at[1] >= 0) && (at[2] >= 0) && (at[0] < fine[0]) && (at[1] < fine[1]) && (at[2] < fine[2]));
-        bool Real(Span<int> at) => (Within(at: at) && (Coarse(at: at) || (FineSlot(x: at[0], y: at[1], z: at[2]) >= 0)));
         var neighbour = new int[3];
-        // The field's scale at a fine sample: the most it changes per world unit to any of its six neighbours that was
-        // measured (Slope's fine counterpart).
-        float FineSlope(Span<int> at) {
-            var value = FineValue(x: at[0], y: at[1], z: at[2]);
+        // A measured neighbour contributes to the slope. All six neighbours, including
+        // any interpolated just beyond the measured grid, contribute to the inside depth.
+        (float Slope, float Deepest) Neighbours(Span<int> at, float value) {
             var slope = 0f;
-
-            for (var axis = 0; (axis < 3); axis++) {
-                for (var direction = -1; (direction <= 1); direction += 2) {
+            var deepest = 0f;
+            for (var axis = 0; axis < 3; axis++) {
+                for (var direction = -1; direction <= 1; direction += 2) {
                     neighbour[0] = at[0];
                     neighbour[1] = at[1];
                     neighbour[2] = at[2];
                     neighbour[axis] += direction;
-                    if (Real(at: neighbour)) {
-                        slope = MathF.Max(x: slope, y: (MathF.Abs(x: (value - FineValue(x: neighbour[0], y: neighbour[1], z: neighbour[2]))) / spacing[axis]));
-                    }
+                    if (!Within(neighbour)) { continue; }
+                    var sample = Sample(neighbour[0], neighbour[1], neighbour[2]);
+                    deepest = MathF.Min(deepest, sample.Value);
+                    if (sample.Measured) { slope = MathF.Max(slope, MathF.Abs(value - sample.Value) / spacing[axis]); }
                 }
             }
-
-            return slope;
+            return (slope, deepest);
         }
         void Close(long key, float slope, float depth) => closing.TryAdd(key: key, value: -MathF.Max(x: depth, y: MathF.Max(x: ((0.25f * step) * slope), y: 1.0e-7f)));
-        var around = new int[3];
-        // The deepest inside value among a fine sample's six neighbours, zero for none inside.
-        float Deepest(Span<int> at) {
-            var deepest = 0f;
-
-            for (var axis = 0; (axis < 3); axis++) {
-                for (var direction = -1; (direction <= 1); direction += 2) {
-                    around[0] = at[0];
-                    around[1] = at[1];
-                    around[2] = at[2];
-                    around[axis] += direction;
-                    deepest = (Within(at: around) ? MathF.Min(x: deepest, y: FineValue(x: around[0], y: around[1], z: around[2])) : deepest);
-                }
-            }
-
-            return deepest;
-        }
         var side = new int[3];
         var beside = new int[3];
         foreach (var _ in BandSurfaceSlope()) { yield return false; }
@@ -4186,12 +4167,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         // also crosses twice within a step, would hold, nor a line beside it inside for two steps (Thickens), as a wedge
         // too acute for its neighbours to reach deep would; with `thinner`, a sheet whose crossings on that line lie less
         // than a step apart.
-        bool Sheet(Span<int> at, bool thinner) {
-            if (!FineInside(x: at[0], y: at[1], z: at[2])) {
-                return false;
-            }
-
-            var value = FineValue(x: at[0], y: at[1], z: at[2]);
+        bool Sheet(Span<int> at, float value, bool thinner, out float slope) {
+            slope = 0f;
 
             var deepest = float.NaN;
 
@@ -4207,7 +4184,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 var high = (Within(at: side) ? FineValue(x: side[0], y: side[1], z: side[2]) : -1f);
 
                 if (!(high > clear)) { continue; }
-                if (float.IsNaN(f: deepest)) { deepest = Deepest(at: at); }
+                if (float.IsNaN(deepest)) { (slope, deepest) = Neighbours(at, value); }
 
                 if ((deepest > -MathF.Max(x: low, y: high)) && (!thinner || (((-value / (low - value)) + (-value / (high - value))) < 1f)) &&
                     !Thickens(at: at, axis: axis, first: (at[axis] - 1), last: (at[axis] + 1))) {
@@ -4255,73 +4232,74 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             return false;
         }
 
-        // The first pass: each measured fine sample, in slot order.
-        void SheetVisit(long key) {
-            var (x, y, z) = FineCoordinates(key: key);
-            var (cx, cy, cz, _, _, _) = FineCell(x: x, y: y, z: z);
+        bool SheetsIn(int x, int y, int z) => CellIndex(x, y, z) is var cell and >= 0 && m_thin[cell] != 0;
 
-            // Only where the coarse samples saw a sheet or gap thinner than a cell: elsewhere a line grazing a solid's
-            // edge falls toward its samples as a sheet's does.
-            if ((CellIndex(x: cx, y: cy, z: cz) is not (var thinCell and >= 0)) || (m_thin[thinCell] == 0)) {
-                return;
-            }
+        // The first pass visits the measured fine samples in slot order. Adjacent samples
+        // share their pair, but a coarse endpoint or one outside the marked cells never
+        // visits it. Deduplicate by the actual earlier visit, preserving the order of ties.
+        void SheetVisit(int visit) {
+            var key = m_fineKeys[visit];
+            var (x, y, z) = FineCoordinates(key);
+            var (cx, cy, cz, _, _, _) = FineCell(x, y, z);
+            if (!SheetsIn(cx, cy, cz)) { return; }
 
-            p[0] = x;
-            p[1] = y;
-            p[2] = z;
-
-            // A sheet a sample caught, thinner than the fine cell along a line: its two faces, a fraction of a cell
-            // apart, cross where the tangent planes misplace a vertex by as much, so it too contours a cell thick.
-            // Only an inside sample lies in a sheet, and only an outside one in a line that steps over one: either
-            // pair below holds the sample itself among the line's four outside samples.
-            if (FineInside(x: x, y: y, z: z)) {
-                if (Sheet(at: p, thinner: true)) {
-                    Close(depth: ((0.5f * step) * FineSlope(at: p)), key: key, slope: 0f);
+            var value = MeasuredValue(visit);
+            if (value < 0f) {
+                p[0] = x;
+                p[1] = y;
+                p[2] = z;
+                if (Sheet(p, value, thinner: true, out var slope)) {
+                    Close(depth: 0.5f * step * slope, key: key, slope: 0f);
                 }
                 return;
             }
 
-            for (var axis = 0; (axis < 3); axis++) {
-                // The measured sample as the first of the pair, then as the second.
-                for (var shift = 0; (shift > -2); shift--) {
-                    p[0] = x;
-                    p[1] = y;
-                    p[2] = z;
-                    p[axis] += (shift - 1);
-                    // The pair's outer neighbours may lie in a cell that interpolates its coarse corners, beside a sheet
-                    // at the measured cells' edge.
-                    // Every sample of the line lies outside, read before the slopes and depths about the pair.
-                    if (!Within(at: p) || FineInside(x: p[0], y: p[1], z: p[2])) { continue; }
+            for (var axis = 0; axis < 3; axis++) {
+                p[0] = x;
+                p[1] = y;
+                p[2] = z;
+                var centre = p[axis];
+                if (centre == 0 || centre + 1 >= fine[axis]) { continue; }
+                p[axis]--;
+                var low = Sample(p[0], p[1], p[2]);
+                if (low.Value < 0f) { continue; }
+                p[axis] += 2;
+                var high = Sample(p[0], p[1], p[2]);
+                if (high.Value < 0f) { continue; }
+
+                // The two possible four-point lines share the middle sample and both
+                // neighbours. Fetch the fourth only if the field already falls towards a
+                // measured pair on this side. An outer value may be interpolated.
+                for (var direction = 1; direction >= -1; direction -= 2) {
+                    var forward = direction > 0;
+                    var other = forward ? high : low;
+                    var outer = forward ? low : high;
+                    if (!other.Measured || !(outer.Value > value)) { continue; }
+                    p[axis] = centre + 2 * direction;
+                    if (p[axis] < 0 || p[axis] >= fine[axis]) { continue; }
+                    var far = FineValue(p[0], p[1], p[2]);
+                    if (!(far > other.Value)) { continue; }
+
+                    p[axis] = centre + direction;
+                    var otherKey = -1L;
+                    if (!Coarse(p)) {
+                        var (ox, oy, oz, lx, ly, lz) = FineCell(p[0], p[1], p[2]);
+                        var slot = FineSlot(ox, oy, oz, lx, ly, lz);
+                        if (slot >= 0 && slot < visit && SheetsIn(ox, oy, oz)) { continue; }
+                        otherKey = Key(p);
+                    }
+                    var firstKey = forward ? key : otherKey;
+                    var secondKey = forward ? otherKey : key;
+                    var before = forward ? low.Value : far;
+                    var first = forward ? value : low.Value;
+                    var second = forward ? high.Value : value;
+                    var further = forward ? far : high.Value;
+
+                    p[axis] = forward ? centre : centre - 1;
+                    var (firstSlope, firstDepth) = Neighbours(p, first);
                     p[axis]++;
-                    if (!Real(at: p) || FineInside(x: p[0], y: p[1], z: p[2])) { continue; }
-                    p[axis]++;
-                    if (!Real(at: p) || FineInside(x: p[0], y: p[1], z: p[2])) { continue; }
-                    p[axis]++;
-                    if (!Within(at: p) || FineInside(x: p[0], y: p[1], z: p[2])) { continue; }
-                    var further = FineValue(x: p[0], y: p[1], z: p[2]);
-
-                    p[axis]--;
-                    var second = FineValue(x: p[0], y: p[1], z: p[2]);
-                    var secondKey = (Coarse(at: p) ? -1 : Key(at: p));
-
-                    p[axis]--;
-                    var first = FineValue(x: p[0], y: p[1], z: p[2]);
-                    var firstKey = (Coarse(at: p) ? -1 : Key(at: p));
-
-                    p[axis]--;
-                    var before = FineValue(x: p[0], y: p[1], z: p[2]);
-
-                    // PassesBetween needs the field to fall toward the pair from both sides; where it does not, the line
-                    // holds no sheet whatever the slopes and depths about the pair read, so neither is measured.
-                    if (!(before > first) || !(further > second)) { continue; }
-                    p[axis]++;
-                    var firstSlope = FineSlope(at: p);
-                    var deepest = Deepest(at: p);
-
-                    p[axis]++;
-                    var secondSlope = FineSlope(at: p);
-
-                    deepest = MathF.Min(x: deepest, y: Deepest(at: p));
+                    var (secondSlope, secondDepth) = Neighbours(p, second);
+                    var deepest = MathF.Min(firstDepth, secondDepth);
                     p[axis]++;
 
                     // A solid's edge the line grazes falls toward the pair from both sides as a sheet does, but holds
@@ -4333,6 +4311,15 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         continue;
                     }
 
+                    // At an exact tie beside an unmeasured block the preferred endpoint
+                    // may see only a flat measured neighbour. The opposite endpoint is
+                    // equally near. Use its measured slope only as far as both falls agree.
+                    if (first == second) {
+                        var shared = MathF.Min(MathF.Max(firstSlope, secondSlope),
+                            MathF.Min(before - first, further - second) / spacing[axis]);
+                        firstSlope = MathF.Max(firstSlope, shared);
+                        secondSlope = MathF.Max(secondSlope, shared);
+                    }
                     var nearer = ((((first <= second) && (firstKey >= 0)) || (secondKey < 0)) ? (Key: firstKey, Value: first, Slope: firstSlope) : (Key: secondKey, Value: second, Slope: secondSlope));
 
                     // A sheet that passed between the pair lies within half a step of the nearer: one farther off is a
@@ -4345,7 +4332,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         }
 
         for (var visit = 0; (visit < m_fineKeys.Length); visit++) {
-            SheetVisit(key: m_fineKeys[visit]);
+            SheetVisit(visit);
             if (((visit + 1) % CloseVisitsPerStep) == 0) { yield return false; }
         }
 
@@ -4510,7 +4497,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                                 p[2] = corner[2];
                                 p[u] += inner & 1;
                                 p[v] += (inner >> 1);
-                                sheet &= Sheet(at: p, thinner: false);
+                                sheet &= Sheet(p, values[inner], thinner: false, out _);
                             }
                             if (!sheet) { continue; }
 
@@ -4523,7 +4510,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                             chosenAt[2] = corner[2];
                             chosenAt[u] += chosen & 1;
                             chosenAt[v] += (chosen >> 1);
-                            Close(depth: values[chosen], key: keys[chosen], slope: FineSlope(at: chosenAt));
+                            Close(depth: values[chosen], key: keys[chosen], slope: Neighbours(chosenAt, values[chosen]).Slope);
                         }
                     }
                 }
