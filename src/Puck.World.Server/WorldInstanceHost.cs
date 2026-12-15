@@ -1021,7 +1021,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             value: out var remote
         )) {
             definition = remote.Definition;
-            attach = remote.AttachSink;
+            attach = remote.ProjectionSink;
             envelope = null;
             adjacencies = null;
             return true;
@@ -1032,7 +1032,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             value: out var instance
         )) {
             definition = instance.Server.Configuration;
-            attach = instance.Server.AttachSink;
+            attach = instance.Server.ProjectionSink;
             envelope = instance.Server.Envelope;
             adjacencies = instance.Server.Adjacencies;
             return true;

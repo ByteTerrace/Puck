@@ -4,6 +4,8 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldServer {
+    private Func<IClientSink, IDisposable>? m_projectionSink;
+    internal Func<IClientSink, IDisposable> ProjectionSink => m_projectionSink ??= AttachSink;
     /// <summary>Gets the document facade — the live definition, the journal and its base, the buffered live-edit
     /// ops, the compose and apply pipeline, the solid field, and the per-tick delivery decision.</summary>
     public WorldDocument Document { get { ThrowIfTickPending(); return m_document; } }
