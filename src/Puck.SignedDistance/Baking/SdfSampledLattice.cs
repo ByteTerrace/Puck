@@ -4544,18 +4544,19 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         // (Refine's Thickens at the fine spacing): a solid's acute edge or wedge, which a line crosses near its tip or
         // grazes, thickens within a few fine steps beside it into the body, where a sheet thinner than a fine step does
         // not.
-        bool Thickens(Span<int> at, int axis, int first, int last) {
+        bool Thickens(Span<int> at, int axis, int first, int last, bool adjacentPair = false) {
             var u = ((axis + 1) % 3);
             var v = ((axis + 2) % 3);
-            const int Reach = 3;
+            var reach = adjacentPair ? 1 : 3;
 
-            for (var distance = 1; (distance <= Reach); distance++) {
+            for (var distance = 1; distance <= reach; distance++) {
+                var pad = adjacentPair ? 0 : distance;
                 for (var direction = 0; (direction < 8); direction++) {
                     var (du, dv) = (direction switch { 0 => (1, 0), 1 => (-1, 0), 2 => (0, 1), 3 => (0, -1), 4 => (1, 1), 5 => (1, -1), 6 => (-1, 1), _ => (-1, -1) });
 
                     var run = 0;
 
-                    for (var step = (first - distance); (step <= (last + distance)); step++) {
+                    for (var step = first - pad; step <= last + pad; step++) {
                         beside[0] = at[0];
                         beside[1] = at[1];
                         beside[2] = at[2];
@@ -4696,8 +4697,11 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     // samples would turn parallel grazes just beyond a wedge tip into a second shell.
                     // A wedge that thickens a few lines later can still cross this line twice. Stopping
                     // closure before it reaches the first measured inside row would detach its rim.
+                    // When both rows already enter the solid on an adjacent line, they bound a side
+                    // wall. Closing the outside pair would push a strip beyond that wall.
                     var reach = spacing[axis] * MathF.Max(firstSlope, secondSlope);
-                    if (deepest < -0.5f * reach || !PassesBetween(before, first, second, further, reach, tolerance: 0f)) {
+                    if (deepest < -0.5f * reach || !PassesBetween(before, first, second, further, reach, tolerance: 0f) ||
+                        Thickens(p, axis, p[axis] - 1, p[axis], adjacentPair: true)) {
                         continue;
                     }
 
