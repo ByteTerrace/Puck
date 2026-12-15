@@ -1003,7 +1003,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         private GpuPassPipeline m_meshRaster = null!;
         private GpuPassPipeline m_regionCopy = null!;
 
-        private readonly SdfResidencySelector? m_selector;
+        private readonly SdfResidencySelector m_selector;
 
         // The device's clock, which each frame the rig renders moves one display period, so the frames it renders, never the
         // wall time they take, decide when the background work they meter lands. A law that hands the rig a selector
@@ -1017,7 +1017,13 @@ public sealed partial class SdfWorldTablesUploadLawTests {
                 MemoryProfile = profile,
                 DestinationPages = (name, _) => name.Part == "mesh-region" ? meshPages : null,
             };
-            m_selector = selector;
+            // The upload model advances a virtual device clock. Give its staging buffers the same
+            // isolated capacity as its local buffers, even when a live World consumes the host margin.
+            m_selector = selector ?? new SdfResidencySelector(
+                account: SdfTestMemory.Account(),
+                pool: GpuMemorySegments.ExpectedPool(role: GpuMemoryRole.DeviceLocal, unifiedMemory: profile.UnifiedMemory),
+                time: m_clock
+            );
             m_programWordReserve = programWordReserve;
             m_program = Program(albedo: Vector3.One);
             m_transforms = Transforms(slots: slots);
