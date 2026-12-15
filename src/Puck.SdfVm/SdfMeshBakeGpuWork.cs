@@ -194,7 +194,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
                     m_rate.SecondsOf(Math.Max(heldWork, m_rate.LeastUnits(most: long.MaxValue, span: allowance.Seconds)));
                 return false;
             }
-            job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(field, batch, price)).Take(mostWork);
+            job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(batch, price)).Take(mostWork, batch.Sampled, batch.SampledHandles);
         }
         var units = DispatchOf(job).GpuWork;
         estimatedSeconds = m_rate.SecondsOf(units);

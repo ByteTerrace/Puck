@@ -18,22 +18,17 @@ internal sealed partial class SdfMeshBakeGpuWork {
         TryResume(ref m_owedSampling, field, work, queued, owed, span, ref held) ??
         TryResume(ref m_backgroundSampling, field, work, queued, owed, span, ref held);
 
-    // A program that shares the lattice's field (SdfProgram.SharesField: an edit to appearance or shading alone) samples
-    // what the windows already answered sampled, so the lattice resumes under it; only another field cancels it, once
-    // the windows in flight have answered. Each take hands out the lattice's next window while any is left, whatever
-    // windows of it are still in flight: the windows are disjoint ranges of one lattice, so each frame's allowance queues
-    // its own windows rather than one window a round trip through the queue.
+    // A restart may keep a group while replacing the program's storage. Cancelling
+    // on storage changes reissued the prefix of a long surface search indefinitely.
+    // Keep the group's ticket and hand out disjoint windows until its rows run out.
+    // Only the bake knows whether the new plan kept the ticket (CanResume).
     private BakeWindow? TryResume(ref Sampling? pending, SdfProgram field, long work, bool queued, bool owed, double span, ref double held) {
         if (pending is null) { return null; }
         if (pending.Finished) {
             pending = null;
             return null;
         }
-        var owesFrame = false;
-        var deferred = false;
-
-        if (!field.SharesField(other: pending.Field) || !m_bake.CanResume(pending.LogicalBatch, field, out owesFrame, out deferred)) {
-            // A gate a worker holds leaves the lattice as it stands, for the take its release offers.
+        if (!m_bake.CanResume(pending.LogicalBatch, field, m_tables.GlyphAtlasContent, out var sampled, out var owesFrame, out var deferred)) {
             if (deferred) { return null; }
             pending.Cancel(m_bake);
             if (pending.Finished) { pending = null; }
@@ -53,7 +48,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 m_rate.SecondsOf(Math.Max(pending.LeastWork, m_rate.LeastUnits(most: long.MaxValue, span: span))));
             return null;
         }
-        return pending.Take(work);
+        return pending.Take(work, sampled, field.SampledFields.Count);
     }
 
     // The logical ticket owns the request and its storage until all ranges answer or the ticket is returned.
@@ -61,7 +56,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
     // (a window a slot holds) or answered, and the storage is written only at in-flight windows' ranges, which are
     // disjoint. The one gate (m_gate) moves a range between those states; the lattice completes when the answered count
     // reaches its samples, and is abandoned only once no window is in flight, so no reader writes freed storage.
-    private sealed class Sampling(SdfProgram field, SdfMeshBakeBatch logicalBatch, SdfMeshPathBake.BakePrice price) {
+    private sealed class Sampling(SdfMeshBakeBatch logicalBatch, SdfMeshPathBake.BakePrice price) {
         private readonly Lock m_gate = new();
         private readonly SdfMeshBakeRequest m_request = logicalBatch.Lattices[0];
         // A surface lattice's plain and searched rows' work under the price the lattice was taken at: its windows are
@@ -80,7 +75,6 @@ internal sealed partial class SdfMeshBakeGpuWork {
         private volatile bool m_finished;
 
         public double SecondsPerUnit { get; set; }
-        public SdfProgram Field { get; } = field;
         public SdfMeshBakeBatch LogicalBatch { get; } = logicalBatch;
         // Whether the lattice is answered or handed back: nothing of it is left to take, fly or answer.
         public bool Finished => m_finished;
@@ -102,7 +96,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
             }
         }
 
-        public BakeWindow Take(long work) {
+        public BakeWindow Take(long work, (int Handle, SdfSampledSnapshot Snapshot)[] sampled, int handles) {
             int first;
             int count;
             long taken;
@@ -128,8 +122,8 @@ internal sealed partial class SdfMeshBakeGpuWork {
             var window = m_request.SampleWindow(first, count);
             var dispatch = new SdfMeshBakeBatch([window], LogicalBatch.Tickets) {
                 Poses = LogicalBatch.Poses,
-                Sampled = LogicalBatch.Sampled,
-                SampledHandles = LogicalBatch.SampledHandles,
+                Sampled = sampled,
+                SampledHandles = handles,
                 GpuWork = taken,
             };
 

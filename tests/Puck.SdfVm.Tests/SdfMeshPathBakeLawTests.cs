@@ -712,7 +712,7 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
     }
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points, over the instances its
     // selection names (one run: every group here is one static instance or one union of neighbours).
-    private static byte[] Answer(SdfMeshBakeBatch batch, int[] materials, Shape[] shapes) {
+    internal static byte[] Answer(SdfMeshBakeBatch batch, int[] materials, Shape[] shapes) {
         var bytes = new byte[batch.OutputBytes];
         var offset = 0;
 
