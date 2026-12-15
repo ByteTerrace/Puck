@@ -875,6 +875,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     private readonly OwnedBuffer<bool> m_measured;
     // The axes of a cell's edges that caught a sheet or gap thinner than the cell. CloseSheets reads the marked cells.
     private readonly OwnedBuffer<byte> m_thin;
+    private bool m_hasThin;
     private readonly OwnedBuffer<bool> m_refined;
     // A certified rectangular patch of a closing plane is a single coarse contour block.
     // Store just its crossed cells, in the same sparse indexing as the refinement flags.
@@ -1748,6 +1749,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var trialFactor = 1;
         var strideLimit = 1;
 
+        m_hasThin = hasThin;
         var thinFinest = (hasThin ? (thinFactor ?? factor) : factor);
         var finestGap = gapFactor > ordinary ? (int)BitOperations.RoundUpToPowerOf2((uint)gapFactor) : ordinary;
         var finest = Math.Max(thinFinest, finestGap);
@@ -3736,24 +3738,20 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
     // The bits of a cell's sign blocks from low to high, inclusive, along each axis.
     private static ulong SignBlockRange(int lowX, int highX, int lowY, int highY, int lowZ, int highZ) {
-        var row = ((SignBlockRow >> (MostSignBlocks - ((highX - lowX) + 1))) << lowX);
-        var mask = 0UL;
-
-        for (var z = lowZ; (z <= highZ); z++) {
-            for (var y = lowY; (y <= highY); y++) {
-                mask |= (row << SignBlockBit(x: 0, y: y, z: z));
-            }
-        }
-
-        return mask;
+        // Each axis spans one to four blocks. Repeat the X run at the selected
+        // row and plane starts. The copies never overlap, so there are no carries.
+        var run = SignBlockRow >> (3 - (highX - lowX));
+        var rows = 0x1111UL >> (4 * (3 - (highY - lowY)));
+        var planes = 0x0001000100010001UL >> (16 * (3 - (highZ - lowZ)));
+        return (run * rows * planes) << SignBlockBit(lowX, lowY, lowZ);
     }
 
     // The first and last sign block along one axis whose closed span holds fine place `at` (0 through m_factor) of a cell
     // split into `side` blocks.
-    private static (int Low, int High) SignBlocksAlong(int at, int side, int factor) {
-        var size = (factor / side);
-
-        return SpansHolding(at: at, count: side, quotient: (at / size), span: size);
+    private static (int Low, int High) SignBlocksAlong(int at, int side, int factor, ReciprocalDivisor32 byFactor) {
+        // Each side divides the factor. Scale the position to reuse the lattice's exact divisor.
+        var scaled = at * side;
+        return SpansHolding(scaled, (int)byFactor.Divide((uint)scaled), factor, side);
     }
 
     // The sign blocks along each axis of refined cell `cell`: the most, up to MostSignBlocks, whose side divides m_factor
@@ -3896,9 +3894,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
             var side = m_signBlocks[index].Side;
             var (lx, ly, lz) = ((x - (cx * factor.X)), (y - (cy * factor.Y)), (z - (cz * factor.Z)));
-            var (blockLowX, blockHighX) = SignBlocksAlong(at: lx, side: side.X, factor: factor.X);
-            var (blockLowY, blockHighY) = SignBlocksAlong(at: ly, side: side.Y, factor: factor.Y);
-            var (blockLowZ, blockHighZ) = SignBlocksAlong(at: lz, side: side.Z, factor: factor.Z);
+            var (blockLowX, blockHighX) = SignBlocksAlong(at: lx, side: side.X, factor: factor.X, byFactor: m_byFactor.X);
+            var (blockLowY, blockHighY) = SignBlocksAlong(at: ly, side: side.Y, factor: factor.Y, byFactor: m_byFactor.Y);
+            var (blockLowZ, blockHighZ) = SignBlocksAlong(at: lz, side: side.Z, factor: factor.Z, byFactor: m_byFactor.Z);
             var holding = SignBlockRange(highX: blockHighX, highY: blockHighY, highZ: blockHighZ, lowX: blockLowX, lowY: blockLowY, lowZ: blockLowZ);
 
             if (readsInside) { inside[index] |= holding; }
@@ -4568,7 +4566,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             }
         }
 
-        for (var visit = 0; (visit < m_fineKeys.Length); visit++) {
+        // Only marked cells participate in the first pass. Alternating faces
+        // still need the second pass even on a lattice with no marked sheets.
+        for (var visit = 0; m_hasThin && visit < m_fineKeys.Length; visit++) {
             SheetVisit(visit);
             if (((visit + 1) % CloseVisitsPerStep) == 0) { yield return false; }
         }
@@ -4619,13 +4619,15 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 // The sample's six neighbours whose sign differs from its own, a bit each at 2 * axis + (1 for the step
                 // up): a face alternates in sign only where both of the sample's neighbours on it differ from the
                 // sample, so a face missing either is passed before any of its corners is read.
-                var inside = FineInside(key: key);
+                var inside = MeasuredValue(pass == 0 ? visit : revisit[visit]) < 0f;
                 var differs = 0;
 
                 if ((x > 0) && (FineInside(key: (key - 1)) != inside)) { differs |= 1; }
                 if (((x + 1) < fine[0]) && (FineInside(key: (key + 1)) != inside)) { differs |= 2; }
                 if ((y > 0) && (FineInside(key: (key - fine[0])) != inside)) { differs |= 4; }
                 if (((y + 1) < fine[1]) && (FineInside(key: (key + fine[0])) != inside)) { differs |= 8; }
+                // Z alone cannot supply both differing neighbours.
+                if (differs == 0) { continue; }
                 if ((z > 0) && (FineInside(key: (key - ((long)fine[0] * fine[1]))) != inside)) { differs |= 16; }
                 if (((z + 1) < fine[2]) && (FineInside(key: (key + ((long)fine[0] * fine[1]))) != inside)) { differs |= 32; }
                 // An alternating face needs differing neighbours on two distinct axes.
