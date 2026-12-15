@@ -131,6 +131,18 @@ The package and install caches are separate, and both RTX 4070 audits cover 1,39
 - **Touches:** `worlds/debug/labs/`, `SweepCommand`, `worlds/standard/water.puck`.
 - **After:** 1, 17.
 
+### 19. Image quality in motion and visible artifacts
+- **Delivers:** The gallery, meadow and forecourt hold up to an ordinary viewer, still and moving: polished floors reflect without blocky white patches; ink draws only edges of visible surfaces; bright backgrounds leave no stepped halo around a silhouette; temporal history converges on a still view and leaves no ghost in motion; the avatar's shadow follows its shape without stripes; detail switches do not pop; metal reads as metal from every side; and the sky meets the ground without a hard band.
+- **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan), presented bursts of a walk, a run, a turn and a stop at the forecourt, meadow, painting wing and lift show none of these defects when each frame is viewed at full size and at 4x crops, with before and after pairs for the owner; a still view changes at most twice the temporal-off control's pixels by more than four luma levels over 16 presented frames; and no fix lowers a quality level.
+- **Touches:** `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, the `views-reflections`, `views-filter`, `surface` and composite passes, `SdfWorldShadows`, `SdfMeshPathBake`, `worlds/gallery/`.
+- **After:** none.
+
+### 20. RTX 4070 gallery frame bar
+- **Delivers:** The `gallery` route holds its device's frame bar through structural pass work (specialize, cull, bound or split a kernel), with frame-thread hitches found and fixed at their source.
+- **Done when:** On the RTX 4070 windowed at 2560x1440, `world.quality high`, the worst presented frame on the `gallery` route is <= 16.67 ms on Direct3D 12 and Vulkan, with a per-pass table of GPU milliseconds before and after and no visible quality loss against item 19's captures.
+- **Touches:** `SdfWorldPasses`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/`, `worlds/standard/quality.puck`.
+- **After:** none.
+
 ---
 
 [Engine manual](../README.md) · [Bake and residency](bake-and-residency.md) · [Building in play](building-in-play.md) · [System unification](system-unification.md)

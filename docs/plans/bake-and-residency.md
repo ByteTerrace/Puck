@@ -1,6 +1,6 @@
 # Bake and residency work list
 
-This finite work list consolidates the remaining unbuilt work for job-system scheduling, field-algebra authoring features, mesh-bake throughput, streaming residency and GPU/CPU memory budgets, and managed allocation churn. Items are ordered for landing within five streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands.
+This finite work list consolidates the remaining unbuilt work for job-system scheduling, field-algebra authoring features, streaming residency and GPU/CPU memory budgets, and managed allocation churn. Items are ordered for landing within its streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands.
 
 ## Stream 1: Job-system remainder
 
@@ -16,26 +16,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 ### 8. Verify zero flips and full coverage on Highland with Vulkan
 
 On RTX 4070 Vulkan, `sdf-mesh-bake` uses 96 registers, 0 B private and 0 B shared, and water-arc and all 12 stretched exhibits pass. [Highland](../../worlds/debug/labs/highland.puck) has 358 audited groups, 15 unstored, zero open or non-manifold edges, 1,442 flips (253 on `highland-rim-far-3` shape `b80f70d7` tier 10) and one uncovered sample (`highland-rim-7` shape `ab039011` tier 8).
-
-## Stream 3: Bake throughput
-
-### 11. Coarse-level skipping in the sparse final lattice
-
-The dense crossing law passes and RTX 4070 Direct3D 12 refines 3.51% fewer cells, yet fine samples rise from 186,877,798 with the `CurvedSplit` clear-cell return disabled to 188,072,317 (+0.64%) with the integrated contour and grid changes. Five of 1,390 matched groups gain flips despite lower totals (11,948 to 11,817 flips and 189 to 186 uncovered crossings), leaving the 25% sample cut with zero per-group regressions and no missed crossings open.
-
-- **After:** none.
-
-### 13. Certified skipping in the main bake
-
-The topology and 0.1 mm position checks pass, and certificates alone cut RTX 4070 Vulkan field rows from 861,710,285 to 730,233,096 (15.26%), while the integrated run reaches 876,304,581 (+1.69% against disabled) including 134,397,006 fan queries at completion. Count all GPU evaluations toward the 15% cut and recheck coverage on matched groups, as the integrated audit has zero open edges and 184 uncovered crossings.
-
-- **After:** 11.
-
-### 14. Cold bake time and GPU contour comparison on the RTX 4070 and RTX 2060
-
-The GPU packets meet the 0.1 mm CPU replay bound and `puck bench startup worlds/debug --bake` on RTX 4070 at 1280×720 gives 350.236 s on Direct3D 12 and 512.656 s on Vulkan, with crossings plus contour at 27.78% and 28.63% of stage CPU against the 60 s and <50% targets. Complete both backend comparisons on both cards using the same workload within each pair, and isolate the RTX 2060 surface regression below.
-
-- **After:** 11, 13.
 
 ## Stream 4: Residency
 

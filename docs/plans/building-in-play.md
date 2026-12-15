@@ -71,7 +71,7 @@ Record cold bake times for `worlds/debug/labs/highland.puck` and `worlds/moon/mo
 - **Delivers:** Hard cut/fill terrain edits update only overlapped pages in `SdfSampledLattice` keyed by ordered edit content (landing only when matched A/B/B/A runs beat narrowed whole-tile installs), and rules read exact interval-subdivision cut/fill volumes on general SDF edits.
 - **Done when:** Matched A/B/B/A construction-lab runs on the RTX 4070 improve edit-to-first-presented-frame time over the narrowed whole-tile baseline with 0 seam errors and stale-job suppression across undo/restore, and interval-volume laws verify exact lower/upper bounds on cuts and fills.
 - **Touches:** `SdfSampledLattice`, `SdfMeshPathBake`, `SdfFieldEvaluator`, `WorldSolidField`, `WorldRuleHost`.
-- **After:** 7, bake-and-residency 11.
+- **After:** 7.
 
 ## Stream 3: Moving and player-placed portals
 

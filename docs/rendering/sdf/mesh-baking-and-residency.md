@@ -181,8 +181,6 @@ Both proofs keep a surface band of three cell diagonals in field units. When the
 
 A coarse sample can also answer a fine vertex when the field's reciprocal Lipschitz bound proves its sign through every incident edge. The planner keeps exact queries for thin sheets, multiple patches, glyphs, interpolation grids and first-round stencils. A compact list maps the remaining GPU replies back to shared sample slots. At crossing selection, a refined cell with the same certified sign throughout its interpolation support needs no gradient rows of its own. The bake report's `certified` counts omitted slab samples, fine queries and uniform cells separately.
 
-Remaining volumetric sampling improvements are tracked in [Bake and residency](../../plans/bake-and-residency.md#stream-3-bake-throughput).
-
 ### Floors, eviction and one placement per world
 
 Large worlds with portals, mirrors, and split-screen seats must fit inside a bounded VRAM pool without popping holes or duplicating geometry across views.
