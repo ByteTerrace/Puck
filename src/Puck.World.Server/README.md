@@ -2154,9 +2154,9 @@ seat. The payload binds the nonce, source, transfer id and stable member id
 to both authenticated transport fingerprints. At commit the destination
 verifies each offered attestation through `WorldAdmissionDoor.TryAdmit` and
 requires `Drive` over the reserved body. A failed proof refuses the commit.
-The source's admission covers the first traveller without a personal proof.
-Additional unproved travellers require guest places on the federated visitor
-row. Its `guests` count defaults to zero and can be at most three.
+The first traveller may use the source's admission without a personal proof.
+Each later traveller without a proof requires a guest place on the federated
+visitor row. Its `guests` count defaults to zero and can be at most three.
 
 `WorldGrants.AdmitTransferredPeer` installs the selected verdict for each
 traveller. The identity columns record the verified personal identity or the

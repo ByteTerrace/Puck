@@ -122,7 +122,14 @@ side five seconds on its own clock.
   behind `ILaneProtocol`. Hello and authentication are paid once for the
   lane's lifetime; requests then queue behind whatever is in flight, which is
   what lets the peer answer without a correlation id on the wire.
-- `[WireRecord]` (`WireRecordGenerator`)—source-generated binary codecs built on `WireReader`/`WireWriter` across checkpoints (`WorldAuthorityCheckpointCodec`), crossings, admission records, and own-body continuations (`WorldOwnBodyImage`), leaving submission, federation, replay, peer-wire, and authority-store codecs hand-written.
+- `[WireRecord]` tells `WireRecordGenerator` to generate binary codecs using
+  `WireReader` and `WireWriter`. Checkpoints, journal segments, replay headers,
+  admission decisions, transfer and custody records, downstream replies,
+  body samples, input switches and owner tables share this format.
+  A variable collection normally carries a 32-bit count. A field marked
+  `[WireSent(Cap = 65535, Count16 = true)]` carries an unsigned 16-bit count.
+  The generator requires a cap that fits the field. The reader checks the cap
+  and the remaining payload before allocating the table.
 - `OperationDeadline`—one bounded operation's cancellation: its token cancels
   when a timeout elapses on a supplied `TimeProvider` or when the caller's
   token (and optionally an owner's lifetime) cancels, and `IsExpired` tells

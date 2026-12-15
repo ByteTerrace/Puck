@@ -42,9 +42,9 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 - **After:** none.
 
 ### 5. Remaining hand-written wire codecs onto `[WireRecord]`
-- **Delivers:** Hand-written submission, federation, replay, peer-wire, and authority-store codecs (`WorldSubmissionCodec`, `WorldFederationCodec`, `WorldReplaySnapshot`, `WorldWireCodec`, `WorldPeerWireFormat`, `WorldAuthorityStoreWireCodec`) convert to generated `[WireRecord]` definitions outside explicit external-format escapes.
+- **Delivers:** Convert the remaining submission leaves, federation payloads, replay entries and compact input batches to generated `[WireRecord]` definitions outside explicit external formats.
 - **Done when:** All serialization round-trip and protocol fuzz laws pass with zero remaining hand-written binary record encoders outside external formats.
-- **Touches:** `WorldSubmissionCodec`, `WorldFederationCodec`, `WorldReplaySnapshot`, `WorldWireCodec`, `WorldPeerWireFormat`, `WorldAuthorityStoreWireCodec`.
+- **Touches:** `WorldSubmissionCodec`, `WorldFederationCodec`, `WorldReplaySnapshot`, `WorldWireCodec`.
 - **After:** none.
 
 ### 6. Content-addressed checkpoint chunk manifests
@@ -59,13 +59,13 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 - **Delivers:** `WorldMachineHost.BeginCaptureReplica` emits asset pins resolved via `ContentResolver` instead of inline cartridge bytes; clients subscribe only to visible machines (`WorldPortalVisibility`); and coupled machine pairs capture as single units instead of returning unavailable.
 - **Done when:** Loopback pair tests show zero digest mismatches during live pad presses, live cartridge swaps replicate to client screens, sight culling stops off-screen machine tape traffic, and `WorldMachineRemote.Hidden` machines open zero subscriptions.
 - **Touches:** `WorldMachineHost`, `WorldMachineRelay`, `ContentResolver`, `WorldPortalVisibility`.
-- **After:** 7.
+- **After:** none.
 
 ### 9. Cross-world window and sky-layer multiplexing on `WorldSessionRelay`
 - **Delivers:** `WorldSessionRelay` multiplexes cross-world session relays (including destination authorities reached over traveller streams) and sky layers across `IWorldForwardedAuthority.StreamProjectionAsync`, filtering `ObservingSites` to screens present in each recipient's delivered projection and fetching foreign creations through the relay.
 - **Done when:** Two-host runs of `worlds/debug/labs/` and `worlds/moon/` render moon door glass and skies live via `world.nesting`, shared audiences add zero extra compositions, connection count stays flat, revoking screen sight sends a terminal cut, and foreign pinned assets fetch through the relay.
 - **Touches:** `WorldSessionRelay`, `WorldFederationProjectionSink`, `WorldForwardedAuthority`, `WorldDisclosureImages`.
-- **After:** 7.
+- **After:** none.
 
 ### 10. Disconnect leases on observed streams
 - **Delivers:** `WorldAdmissionEntry` adds an authored disconnect `lease` (default zero) checked by `WorldRemoteAuthority.CloseObserved` so observed mirrors survive brief transport silence, swap seamlessly on reconnect within the lease, and withdraw immediately on expiry, revocation, or authority terminal cut.
@@ -88,7 +88,7 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 - **Delivers:** `WorldFederationRequest` bundles route credentials per client per world into one union `WorldRecipientView` stream with per-row seat visibility masks and per-client member caps; onward single-seat handoffs keep co-seats uninterrupted while upgrading the moved seat from guest on challenge reply; per-viewport screen destinations allow seat-specific portal/panel views; and the confirmed defect where authority-local views draw hidden card hands and diegetic game-station prompts face up is fixed by filtering local views by `WorldStateDisclosure.Disclose` and `SdfMeshAudience`.
 - **Done when:** 4 co-located remote seats open 1 observation stream and 1 client mirror near 1-seat egress, onward handoffs trigger 0 re-primes on the origin host, capped secret worlds refuse a second co-seat, split-screen local and remote views show hidden card hands only in their owning panes, and 4-pane routes support independent per-viewport portal targets.
 - **Touches:** `WorldFederationCodec`, `WorldRecipientView`, `WorldSeatAuthorityRouter`, `WorldStateDisclosure`, `WorldPlacementDeal`, `SdfMeshAudience`, `WorldViewGraphHost`, `worlds/standard/games/cards/card-station.puck`.
-- **After:** 3, 12.
+- **After:** 3.
 
 ### 14. Authored route party spacing and 4-seat benchmark bar
 - **Delivers:** Route rows declare party spacing (`worlds/standard/` default) so seat rank `r` follows `r` spacings behind rank 0 along path and spawn headings (`WorldCommand.PoseSpawn` distance) with rank 0 alone pressing panels, deleting `WorldSeatDriver`'s C# crowd heuristics (`ResolvePartyHoldSpot`, `SpotClaimed`, `TryYieldAtPoint`) and `WorldBenchmarkCommandModule`'s staggered start, while verifying long-run `world.tick.federated-restarts == 0`.
@@ -100,7 +100,7 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 - **Delivers:** Wires `panelControls` (`worlds/standard/panel.puck`) into `galleryVisitorControls`; updates `IssuedKeySigningOracle` to accept root replacements without restarting clients; adds group-owned guest progress persistence and multi-hop guest rewind tests; proactively retires upstream traveller routes instead of waiting for `WorldFederationRefusal.TravelerUnknown`; buffers `WorldDeferredForwardedAuthority.SetPresence` and `TellRetired` until bound; brings open-world disconnected seats home cleanly alongside closed groups (`WorldInstanceHost.ReturnSeatHome`, `ReturnEndedSeats`); logs crossing retirements in `WorldInstanceHost.RecoverCrossings`; and verifies live guest landing on the Azure deployment from the RTX 2060 warm player build.
 - **Done when:** Multi-hop guest rewind, proactive two-hop retirement, buffered presence, post-return refusal, crash recovery with interleaved retirements, and root-rotation laws all pass, portal panels accept visitor input in `worlds/gallery/`, and the RTX 2060 warm player install joins the hosted Azure authority (play.puck.byteterrace.com, port 7825) with a landed body.
 - **Touches:** `worlds/standard/panel.puck`, `worlds/gallery/building/root.puck`, `IssuedKeySigningOracle`, `WorldPeerHost`, `WorldInstanceHost`, `WorldDeferredForwardedAuthority`, `WorldRemoteAuthority`, `WorldReleaseCutoverLawTests`.
-- **After:** 12.
+- **After:** none.
 
 ---
 
