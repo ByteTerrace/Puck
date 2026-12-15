@@ -9,6 +9,58 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase {
+    [Fact]
+    public void LosingATraceWakeDoesNotAllocateWhileEarlierJobsSettle() {
+        var volume = Volume();
+        const BindingFlags Private = BindingFlags.NonPublic;
+        var type = typeof(SdfMeshIrradiance);
+        var resume = type.GetMethod("TryResumeTrace", Private | BindingFlags.Instance)!.CreateDelegate<Action<object>>(volume);
+        var parked = type.GetField("TraceParked", Private | BindingFlags.Static)!.GetValue(null)!;
+        // A waker saw TraceParked. The frame has since finished the run, and
+        // all reusable lighting jobs are still in their settlement hooks.
+        resume(parked);
+        var slots = type.GetFields(Private | BindingFlags.Instance)
+            .Where(field => typeof(BackgroundJob).IsAssignableFrom(field.FieldType) && field.GetValue(volume) is not null)
+            .Select(field => (Field: field, Job: field.GetValue(volume))).ToArray();
+        Assert.NotEmpty(slots);
+        foreach (var slot in slots) { slot.Field.SetValue(volume, null); }
+        try {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            resume(parked);
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(0L, bytes);
+        } finally {
+            foreach (var slot in slots) { slot.Field.SetValue(volume, slot.Job); }
+        }
+    }
+
+    [Fact]
+    public void ATraceThatBecomesRunnableBeforeJobSettlementUsesTheReturningJob() {
+        // Pause between the worker giving up its run and the pool returning the channel-free
+        // job. A new unit can become runnable in that interval, even on the frame thread.
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        var frame = Frame() with { ConvergesLighting = false };
+        var volume = Volume();
+        var available = typeof(SdfMeshIrradiance).GetField("m_traceSpare", Private)!;
+        var holder = typeof(SdfMeshIrradiance).GetField("m_traceHolder", Private)!;
+        var job = Assert.IsAssignableFrom<BackgroundJob>(available.GetValue(volume));
+        available.SetValue(volume, null);
+        try {
+            TestLiveness.Until(reason: volume.Describe, step: () => {
+                Step(volume);
+                _ = volume.Stage(frame, SdfIndirectTier.Medium, bakePending: false, write: static _ => { });
+                return holder.GetValue(volume) is not null;
+            });
+            Assert.False(holder.GetValue(volume) is BackgroundJob);
+            Assert.Null(available.GetValue(volume));
+        } finally {
+            _ = job.GetType().GetMethod("OnSettled", Private)!.Invoke(job, null);
+        }
+
+        _ = Trace(volume, frame, SdfIndirectTier.Medium);
+        TestLiveness.Until(reason: volume.Describe, step: () => ReferenceEquals(job, available.GetValue(volume)));
+    }
+
     /// <summary>A lighting-converged frame waits for its scene and window's trace and relights the window from no bounce until it
     /// converges, writing its table once, including a cold scene and a replacement: the probes its view reads are a function of the
     /// scene, lighting and window alone, the same on a fresh volume as on one whose asynchronous frames left other bounce.
