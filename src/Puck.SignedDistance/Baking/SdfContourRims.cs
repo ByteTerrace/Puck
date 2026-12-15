@@ -139,7 +139,9 @@ internal static class SdfContourRims {
         return dot > 0f && dot * dot >= Agreement * Agreement * area.LengthSquared();
     }
 
-    private readonly record struct Triangle(int A, int B, int C);
+    private readonly record struct Triangle(int A, int B, int C) {
+        public bool Contains(int vertex) => A == vertex || B == vertex || C == vertex;
+    }
 
     private sealed class Fan(SdfContour contour, Memory<int> quads, Memory<sbyte> axes, OwnedBuffer<int> starts,
         OwnedBuffer<int> around, SdfFieldEvaluator field, FixedQ4816 spacing, float cell, Memory<Vector3> vertices = default,
@@ -155,6 +157,19 @@ internal static class SdfContourRims {
         private Vector3 Slope(Vector3 point) => field.TryGradient(Fixed(point), out var slope, spacing)
             ? slope.ToVector3() : Vector3.Zero;
 
+        // At a closing edge the three probes can all see the same wall even though
+        // the corners include both walls. Opposite sign changes along one lattice
+        // axis reveal that turn without a field walk over every smooth triangle.
+        private bool Turns(Triangle t) {
+            if (!contour.HasPatches) { return false; }
+            var patches = contour.Patches.Span;
+            var a = SdfContour.At(patches, t.A);
+            var b = SdfContour.At(patches, t.B);
+            var c = SdfContour.At(patches, t.C);
+            var extremes = Vector3.Min(a, Vector3.Min(b, c)) * Vector3.Max(a, Vector3.Max(b, c));
+            return extremes.X < 0f || extremes.Y < 0f || extremes.Z < 0f;
+        }
+
         public bool Reversed(Triangle t, out Vector3 normal) {
             normal = default;
             var a = Point(t.A);
@@ -163,7 +178,8 @@ internal static class SdfContourRims {
             if (vertices.IsEmpty) {
                 var mean = contour.NormalOf(t.A) + contour.NormalOf(t.B) + contour.NormalOf(t.C);
                 if (Agrees(a, b, c, mean) &&
-                    (!contour.HasFeatures || !(contour.Features.Span[t.A] || contour.Features.Span[t.B] || contour.Features.Span[t.C]))) { return false; }
+                    (!contour.HasFeatures || !(contour.Features.Span[t.A] || contour.Features.Span[t.B] || contour.Features.Span[t.C])) &&
+                    !Turns(t)) { return false; }
             }
             var area = Vector3.Cross(b - a, c - a);
             var slope = Slope((a + b + c) / 3f);
@@ -238,16 +254,57 @@ internal static class SdfContourRims {
                 }
             }
             if (chosen >= 0) {
-                if (!vertices.IsEmpty) {
-                    vertices.Span[chosen] = move;
-                    yield break;
+                Put(chosen, move);
+                yield break;
+            }
+
+            // At a taper the whole face can be on the wrong wall. Its neighbours can
+            // block every turn of a single corner while allowing the face to slide
+            // intact across the meeting line. Check the translated fan as one move.
+            var together = false;
+            for (var step = 1; step < 16; step++) {
+                var distance = limit * step / 16f;
+                for (var axis = 0; axis < 3; axis++) {
+                    var direction = axis switch { 0 => Vector3.UnitX, 1 => Vector3.UnitY, _ => Vector3.UnitZ };
+                    TrySlide(distance * direction);
+                    TrySlide(-distance * direction);
+                    yield return false;
                 }
-                var positions = contour.Positions.Span.Slice(3 * chosen, 3);
-                (positions[0], positions[1], positions[2]) = (move.X, move.Y, move.Z);
+                if (chosen >= 0 || together) { break; }
+            }
+            if (together) {
+                Put(t.A, a + move);
+                Put(t.B, b + move);
+                Put(t.C, c + move);
+            } else if (chosen >= 0) {
+                Put(chosen, move);
+            }
+
+            void TrySlide(Vector3 delta) {
+                if (chosen >= 0) { return; }
+                if (SlideCorner(t.A, a + delta) || SlideCorner(t.B, b + delta) || SlideCorner(t.C, c + delta)) { return; }
+                if (together || !Outward(t, t.A, a + delta, 0, shifted: t, delta: delta)) { return; }
+                if (Fits(t.A, a + delta, t, delta) && Fits(t.B, b + delta, t, delta) && Fits(t.C, c + delta, t, delta)) {
+                    (together, move) = (true, delta);
+                }
+            }
+            bool SlideCorner(int vertex, Vector3 p) {
+                if (!Outward(t, vertex, p, 0) || !Fits(vertex, p)) { return false; }
+                (chosen, move, together) = (vertex, p, false);
+                return true;
             }
         }
 
-        private bool Fits(int vertex, Vector3 point) {
+        private void Put(int vertex, Vector3 point) {
+            if (!vertices.IsEmpty) {
+                vertices.Span[vertex] = point;
+                return;
+            }
+            var position = contour.Positions.Span.Slice(3 * vertex, 3);
+            (position[0], position[1], position[2]) = (point.X, point.Y, point.Z);
+        }
+
+        private bool Fits(int vertex, Vector3 point, Triangle? shifted = null, Vector3 delta = default) {
             if (!field.TryDistance(Fixed(point), out var value, out _)) { return false; }
             if (Math.Abs((double)value) > 0.15 * cell &&
                 (!field.TryDistance(Fixed(Point(vertex)), out var before, out _) ||
@@ -255,22 +312,24 @@ internal static class SdfContourRims {
             for (var at = starts[vertex]; at < starts[vertex + 1]; at++) {
                 var quad = around[at];
                 if (!vertices.IsEmpty) {
-                    if (!Outward(Cut(quad), vertex, point, 0, neighbour: true)) { return false; }
+                    if (!Outward(Cut(quad), vertex, point, 0, neighbour: true, shifted, delta)) { return false; }
                     continue;
                 }
                 var corners = quads.Span.Slice(4 * quad, 4);
                 var axis = quad < axes.Length ? axes.Span[quad] : (sbyte)0;
-                if (!Outward(new(corners[0], corners[1], corners[2]), vertex, point, axis, neighbour: true) ||
-                    (corners[2] != corners[3] && !Outward(new(corners[0], corners[2], corners[3]), vertex, point, axis, neighbour: true))) { return false; }
+                if (!Outward(new(corners[0], corners[1], corners[2]), vertex, point, axis, neighbour: true, shifted, delta) ||
+                    (corners[2] != corners[3] && !Outward(new(corners[0], corners[2], corners[3]), vertex, point, axis, neighbour: true, shifted, delta))) { return false; }
             }
             return true;
         }
 
-        private bool Outward(Triangle t, int vertex, Vector3 point, sbyte axis, bool neighbour = false) {
-            if (t.A != vertex && t.B != vertex && t.C != vertex) { return true; }
-            var a = t.A == vertex ? point : Point(t.A);
-            var b = t.B == vertex ? point : Point(t.B);
-            var c = t.C == vertex ? point : Point(t.C);
+        private bool Outward(Triangle t, int vertex, Vector3 point, sbyte axis, bool neighbour = false, Triangle? shifted = null, Vector3 delta = default) {
+            if (!t.Contains(vertex)) { return true; }
+            Vector3 At(int corner) => corner == vertex ? point :
+                shifted is { } face && face.Contains(corner) ? Point(corner) + delta : Point(corner);
+            var a = At(t.A);
+            var b = At(t.B);
+            var c = At(t.C);
             var area = Vector3.Cross(b - a, c - a);
             var length = area.Length();
             if (!(length > 0f)) { return false; }

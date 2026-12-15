@@ -361,6 +361,37 @@ public sealed class SdfLatticeRoundLawTests {
     }
 
     [Fact]
+    public void AClosingFaceCanSlideBackToItsWallWhenNoOneCornerCanReachIt() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        using var field = new SdfFieldEvaluator(builder.Box(new(5f, 0.02f, 5f), 0f, material).Build());
+        // All three shading normals agree with the winding. Opposite X crossings
+        // on the corner patches reveal a turn. The centre must rise by 0.17.
+        // One corner moving the full 0.45 cell could lift it only 0.15.
+        var rim = new SdfContour(
+            Positions: new float[] { 0, -0.17f, 0, 0, -0.17f, 0.65f, 0.65f, -0.17f, 0 },
+            Normals: new float[] { 0, 1, 0, 0, 1, 0, 0, 1, 0 },
+            Quads: new int[] { 0, 1, 2, 2 },
+            QuadMaterials: new[] { material }) {
+            QuadAxes = new sbyte[] { 2 },
+            Patches = new float[] { -1, 1, 0, 1, 1, 0, 0, 1, 0 },
+        };
+        using var pass = rim.BeginFinish(Vector3.One, field: field);
+        while (!pass.Advance(WorkBudget.Until(1))) { }
+        var settled = pass.Take();
+        Assert.Equal(1, settled.QuadCount);
+        var a = settled.PositionOf(settled.Quads.Span[0]);
+        var b = settled.PositionOf(settled.Quads.Span[1]);
+        var c = settled.PositionOf(settled.Quads.Span[2]);
+        Assert.True(Vector3.Cross(b - a, c - a).Y > 0f);
+        Assert.True(a.Y > 0f && MathF.Abs(a.Y - 0.02f) < 0.15f);
+        Assert.Equal(a.Y, b.Y);
+        Assert.Equal(a.Y, c.Y);
+        Assert.Equal(new Vector3(0, 0, 0.65f), b - a);
+        Assert.Equal(new Vector3(0.65f, 0, 0), c - a);
+    }
+
+    [Fact]
     public void AReversedRimCanMoveItsTipWithoutTurningTheAdjacentFace() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(new(Vector3.One));
