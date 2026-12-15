@@ -130,9 +130,7 @@ public static class SdfMeshSkin {
 
         for (var at = 0; (at < positions.Length); at++) {
             var tuple = new SdfMeshSkinTuple(First: mesh.VertexMembers.Span[at], Influence: (mesh.Influences.IsEmpty ? SdfMeshInfluence.Rigid : mesh.Influences.Span[at]));
-            var position = positions[at];
-
-            var site = places.Site(position, at);
+            var site = places.Site(positions, at);
             var original = new SdfMeshSkinTuple(First: mesh.VertexMembers.Span[site], Influence: mesh.Influences.IsEmpty ? SdfMeshInfluence.Rigid : mesh.Influences.Span[site]);
             if (original != tuple) { _ = split.TryAdd(site, 0); }
         }
@@ -229,7 +227,7 @@ public static class SdfMeshSkin {
                 if ((vertex & 7) == 7) { yield return false; }
                 var point = positions.Span[vertex];
 
-                var site = places.Site(point, vertex);
+                var site = places.Site(positions.Span, vertex);
                 var tuple = site == vertex ? default : new SdfMeshSkinTuple(First: first.Span[site], Influence: influences.Span[site]);
                 if (site == vertex) {
                     var fixedPoint = FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point));

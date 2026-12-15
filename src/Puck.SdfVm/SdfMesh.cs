@@ -28,7 +28,7 @@ public sealed partial record SdfMesh {
         using var weld = new SdfMeshWeld(m_positions.Length, scope.Allocator, scope.Owner);
         var sites = scope.Buffer<int>(m_positions.Length);
         var positions = m_positions.Span;
-        for (var vertex = 0; vertex < sites.Length; vertex++) { sites[vertex] = weld.Site(positions[vertex], vertex); }
+        for (var vertex = 0; vertex < sites.Length; vertex++) { sites[vertex] = weld.Site(positions, vertex); }
         return sites.Memory;
     }
 

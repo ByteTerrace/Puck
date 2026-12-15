@@ -23,12 +23,16 @@ public sealed partial class SdfMeshPathBake {
     // these estimates. Use the topology that survived each step, since a crossing can disappear in extraction,
     // a welded vertex can split at a crease, and the material cut can add triangles.
     // Weld planes, incident lists and split vertices, plus the four corner queries, answers and edge maps per quad.
-    private static long FinishBytes(SdfContour contour) => 160L * contour.VertexCount + 352L * contour.QuadCount;
+    // Each weld table has at least two slots per entry. Its slots borrow positions and store just
+    // an index, saving at least two Vector3 values per entry before power-of-two rounding.
+    private static long FinishBytes(SdfContour contour) => 136L * contour.VertexCount + 352L * contour.QuadCount;
 
-    // The cut writes temporary and final vertex and index planes together. Only boundary edges add sites, paired
-    // vertices and midpoint lookups. At this point the search knows how many edges need them.
-    private static long CutBytes(SdfContour contour, int edges) =>
-        96L * contour.VertexCount + 192L * contour.QuadCount + 256L * edges;
+    // The cut writes temporary and final planes together. A material island inside a face needs a centre
+    // and edge middles even if every corner agrees. Search and quartering use disjoint, welded edge keys.
+    // The original weld table and the shared edge index are already charged to the group's holdings.
+    private static long CutBytes(SdfContour contour, SdfMeshMaterialCut cut) =>
+        96L * contour.VertexCount + 192L * contour.QuadCount + 232L * cut.Edges +
+        128L * cut.QuarterEdges + 224L * cut.QuarterFaces;
 
     // The merge holds corner keys, their sorted copy and adjacency. Collapse holds per-site quadrics, samples,
     // candidates and fan lists. Include the feature-distance heap and rejection maps alongside the fixed planes.

@@ -1135,7 +1135,7 @@ public static class SdfMeshCollapse {
 
                 var vertex = m_cursor++;
 
-                var site = sites.IsEmpty ? m_siteWeld!.Site(m_heldPositions.Span[vertex], vertex) : sites[vertex];
+                var site = sites.IsEmpty ? m_siteWeld!.Site(m_heldPositions.Span, vertex) : sites[vertex];
                 m_placeOf[vertex] = site == vertex ? m_places++ : m_placeOf[site];
             }
             m_siteWeld?.Dispose();

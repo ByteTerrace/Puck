@@ -4485,7 +4485,7 @@ public sealed partial class SdfMeshPathBake {
     // go.
     private void ResumeBuild(Group group) => Resume(() => {
         group.ReleasePoints();
-        WithWorkspace(group, CutBytes(group.Contour!, group.Cut!.Edges), () => Build(group));
+        WithWorkspace(group, CutBytes(group.Contour!, group.Cut!), () => Build(group));
     });
     private void ResumeLand(Group group, SdfMesh? mesh) => Resume(next: () => Land(group: group, mesh: mesh));
     private void ResumeCollapse(Group group, SdfMesh whole, int contoured) => Resume(next: () => {

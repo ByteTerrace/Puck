@@ -76,6 +76,9 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
 
     // The edges searched, keyed by their two sites (lower first, packed by EdgeKey), each with the interval its boundary
     // lies in, as a fraction of the way from the lower site, and the material of that site.
+    // A quartered side has the same material at both endpoints. It can share this index with searched
+    // edges, whose endpoints always disagree. This also counts a common midpoint just once.
+    private const int QuarterEdge = -1;
     private readonly OwnedLongMap<int> m_edgeOf;
     private readonly OwnedBuffer<(int Low, int High)> m_edges;
 
@@ -116,6 +119,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
 
     /// <summary>Gets the mesh edges the cut searches for a boundary.</summary>
     public int Edges => m_edges.Length;
+    public int QuarterEdges => m_edgeOf.Count - Edges;
+    public int QuarterFaces { get; private set; }
 
     /// <summary>Releases the cut's working storage and its charges; the contour is the caller's.</summary>
     public void Dispose() {
@@ -182,12 +187,13 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     private bool Weld(WorkBudget budget, ref bool worked) {
         var count = m_site.Length;
         var vertex = m_welded;
+        var positions = MemoryMarshal.Cast<float, Vector3>(m_contour.Positions.Span);
 
         while (vertex < count) {
             var end = Math.Min(val1: count, val2: (vertex + ItemsPerCheck));
 
             for (; (vertex < end); vertex++) {
-                m_site[vertex] = m_siteAt.Site(position: Position(vertex: vertex), vertex: vertex);
+                m_site[vertex] = m_siteAt.Site(positions, vertex);
             }
             m_welded = vertex;
             worked = true;
@@ -313,6 +319,17 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     // its halves name them.
     private void Search(int quad, Span<int> triangle) {
         if (!Mixed(quad: quad)) {
+            if (Uniform(m_quarters.AsSpan(4 * quad, 4))) { return; }
+            QuarterFaces++;
+            var corners = m_contour.Quads.Span.Slice(4 * quad, 4);
+            for (var side = 0; side < 4; side++) {
+                var ends = Key(m_site[corners[side]], m_site[corners[(side + 1) & 3]]);
+                var low = Position(ends.Low);
+                var high = Position(ends.High);
+                // A midpoint rounded onto an endpoint leaves the same edge after splitting. Never queue it.
+                var point = Vector3.Lerp(low, high, 0.5f);
+                if (point != low && point != high) { _ = m_edgeOf.TryAdd(EdgeKey(ends), QuarterEdge); }
+            }
             return;
         }
 
@@ -349,6 +366,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         return (0.5f * (from + to));
     }
     private bool OnCrease(int site) => ((site < m_contour.Features.Length) && m_contour.Features.Span[site]);
+    private static bool Uniform(ReadOnlySpan<int> quarter) =>
+        quarter[0] == quarter[1] && quarter[0] == quarter[2] && quarter[0] == quarter[3];
     // Whether a quad's vertices report more than one material.
     private bool Mixed(int quad) {
         var corners = m_contour.Quads.Span.Slice(length: 4, start: (4 * quad));
@@ -506,7 +525,6 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         // is one of them, the edge has nothing to split at, and it is not a quartered edge (the split of a triangle across
         // it would hold that edge again, without end).
         private readonly OwnedLongMap<uint> m_middles;
-        private readonly OwnedLongMap<byte> m_quartered;
         // The triangles the split pass holds to look at, the last on top.
         private readonly OwnedBuffer<int> m_pending;
         private readonly long m_triangleLimit;
@@ -547,7 +565,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
 
         internal Building(SdfMeshMaterialCut cut, RentedScope? products) {
             var contour = cut.m_contour;
-            var edges = cut.m_edges.Length;
+            var sites = checked(cut.Edges + cut.QuarterEdges + cut.QuarterFaces);
 
             m_cut = cut;
             m_products = products;
@@ -555,15 +573,14 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             m_vertexLimit = (contour.VertexCount + (((long)MaxVerticesPerQuad) * contour.QuadCount));
             m_scope = new RentedScope(allocator: cut.m_scope.Allocator, owner: cut.m_scope.Owner);
             try {
-                m_positions = m_scope.RentList<Vector3>(capacity: (contour.VertexCount + edges));
-                m_sites = m_scope.RentList<int>(capacity: (contour.VertexCount + edges));
-                m_addedSites = new SdfMeshWeld(capacity: edges, allocator: cut.m_scope.Allocator, owner: cut.m_scope.Owner);
-                m_normals = m_scope.RentList<Vector3>(capacity: (contour.VertexCount + edges));
+                m_positions = m_scope.RentList<Vector3>(capacity: checked(contour.VertexCount + sites));
+                m_sites = m_scope.RentList<int>(capacity: checked(contour.VertexCount + sites));
+                m_addedSites = new SdfMeshWeld(capacity: sites, allocator: cut.m_scope.Allocator, owner: cut.m_scope.Owner);
+                m_normals = m_scope.RentList<Vector3>(capacity: checked(contour.VertexCount + sites));
                 m_indices = m_scope.RentList<uint>(capacity: (6 * contour.QuadCount));
                 m_triangleMaterials = m_scope.RentList<uint>(capacity: (2 * contour.QuadCount));
                 m_boundary = m_scope.LongMap<uint>();
                 m_middles = m_scope.LongMap<uint>();
-                m_quartered = m_scope.LongMap<byte>();
                 m_pending = m_scope.RentList<int>();
             } catch {
                 Release();
@@ -629,7 +646,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                 case Phase.Quads:
                     if (!Quads(budget: budget, worked: ref worked)) { return false; }
                     // Only a quartered edge leaves a triangle to split.
-                    (m_phase, m_next, m_meshed) = (((m_quartered.Count > 0) ? Phase.Splits : Phase.Seams), 0, (m_indices.Length / 3));
+                    (m_phase, m_next, m_meshed) = (((m_cut.QuarterEdges > 0) ? Phase.Splits : Phase.Seams), 0, (m_indices.Length / 3));
                     return true;
                 case Phase.Splits:
                     if (!Splits(budget: budget, worked: ref worked)) { return false; }
@@ -797,7 +814,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
 
             var quarter = cut.m_quarters.AsSpan(length: 4, start: (4 * quad));
 
-            if ((quarter[0] == quarter[1]) && (quarter[0] == quarter[2]) && (quarter[0] == quarter[3])) {
+            if (Uniform(quarter)) {
                 Quad(a: ((uint)corners[0]), b: ((uint)corners[1]), c: ((uint)corners[2]), d: ((uint)corners[3]), material: quarter[0]);
                 return;
             }
@@ -839,7 +856,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                 for (var side = 0; (side < 3); side++) {
                     var (u, v) = (indices[((3 * at) + side)], indices[((3 * at) + ((side + 1) % 3))]);
 
-                    if (!m_quartered.TryGetValue(key: EdgeKey(key: Key(a: sites[(int)u], b: sites[(int)v])), value: out _)) {
+                    var key = EdgeKey(Key(sites[(int)u], sites[(int)v]));
+                    if (!m_cut.m_edgeOf.TryGetValue(key, out var edge) || edge != QuarterEdge) {
                         continue;
                     }
 
@@ -921,8 +939,11 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         private uint Add(Vector3 point, Vector3 normal) {
             var length = normal.Length();
             var vertex = m_positions.Length;
-            m_sites.Add(item: m_cut.m_siteAt.TryFind(position: point, vertex: out var original) ? original : m_addedSites.Site(position: point, vertex: vertex));
             m_positions.Add(item: point);
+            // Vertices() copied the original positions first. Both sets stay fixed until seam correction,
+            // after every added vertex has its site. Reacquire the span after any growth.
+            var positions = m_positions.GetSpan();
+            m_sites.Add(m_cut.m_siteAt.TryFind(positions, point, out var original) ? original : m_addedSites.Site(positions, vertex));
             m_normals.Add(item: ((length > 0f) ? (normal / length) : normal));
             Within();
 
@@ -982,7 +1003,6 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
 
                 vertex = Add(normal: (m_normals[(int)a] + m_normals[(int)b]), point: point);
                 m_middles.Add(key: key, value: vertex);
-                if ((point != low) && (point != high)) { _ = m_quartered.TryAdd(key: EdgeKey(key: endpoints), value: 0); }
             }
 
             return vertex;
