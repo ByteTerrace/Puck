@@ -75,6 +75,31 @@ public sealed class WorldTransferMemberChallengeLawTests {
     }
 
     [Fact]
+    public async Task ReservationAndCommitFramesRequireTheCompleteBoundedCohort() {
+        using var row = HostRow.Build("destination", Fixtures.PeerPopulationDocument(4));
+        var lease = await Reserve(row.Server, 1);
+        var duplicate = lease with { Challenges = [lease.Challenges[0], lease.Challenges[0]] };
+        Assert.False(WorldFederationCodec.TryDecodeReservationReply(
+            WorldFederationCodec.EncodeReservationReply(duplicate), out _, out _));
+        var challenge = WorldFederationCodec.EncodeReservationReply(lease);
+        for (var n = 0; n < challenge.Length; n++) {
+            Assert.False(WorldFederationCodec.TryDecodeReservationReply(challenge.AsSpan(0, n), out _, out _));
+        }
+        var empty = WorldFederationCodec.EncodeCommit(SourceAuthority, 1, []);
+        Assert.False(WorldFederationCodec.TryDecodeCommit(empty, out _, out _, out _, out _));
+
+        var member = new WorldTransferCommitMember(null, WorldTransferArrival.Spawn, string.Empty,
+            default, default, default, default, Proof: new WorldTransferMemberProof([1, 2], []));
+        var full = WorldFederationCodec.EncodeCommit(SourceAuthority, 1, [member]);
+        for (var n = 0; n < full.Length; n++) {
+            Assert.False(WorldFederationCodec.TryDecodeCommit(full.AsSpan(0, n), out _, out _, out _, out _));
+        }
+        Assert.True(WorldFederationCodec.TryDecodeCommit(full, out _, out _, out var decoded, out var failure),
+            failure.ToString());
+        Assert.Equal(member.Proof!.Claim, Assert.Single(decoded).Proof!.Claim);
+    }
+
+    [Fact]
     public async Task TheLeaseSurvivesACheckpointAndEveryPinnedSeatLandsUnderItsOwnGrants() {
         var identities = Enumerable.Range(0, 5).Select(i => AdmissionWireFixture.GenerateIdentity($"seat-{i}")).ToArray();
         try {

@@ -440,17 +440,33 @@ public static partial class WorldFederationCodec {
     public static byte[] EncodeCommit(string sourceAuthority, ulong transferId, IReadOnlyList<WorldTransferCommitMember> members) {
         ArgumentNullException.ThrowIfNull(argument: members);
 
-        var writer = new WireWriter(capacity: 4096);
-
-        WorldTransferKey.Write(writer: writer, value:new(SourceAuthority: sourceAuthority, TransferId: transferId));
-        writer.WriteInt32(value: members.Count);
-
-        foreach (var member in members) {
-            WorldTransferCommitMember.Write(writer: writer, value: member);
-        }
-
-        return writer.ToArray();
+        return WireRecordSupport.Encode(new CommitEnvelope(new WorldTransferKey(sourceAuthority, transferId), members));
     }
+
+    [WireRecord(Check = nameof(CheckCommit))]
+    private readonly partial record struct CommitEnvelope(
+        [WireSent] WorldTransferKey Key,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldTransferCommitMember> Members
+    ) {
+        private static void CheckCommit(ref WireReader reader, in CommitEnvelope commit) {
+            if (commit.Members.Count == 0) {
+                reader.Fail(WireRefusal.PayloadMalformed, "commit carries no members");
+            }
+        }
+    }
+
+    [WireRecord(Check = nameof(CheckVerdict))]
+    private readonly partial record struct CommitVerdict(
+        [WireSent] WorldTransferStatus Status,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string Reason
+    ) {
+        private static void CheckVerdict(ref WireReader reader, in CommitVerdict verdict) {
+            if (!IsCommitVerdict(verdict.Status)) {
+                reader.Fail(WireRefusal.PayloadMalformed, $"commit reply names verdict {((byte)verdict.Status)}, which no commit answers");
+            }
+        }
+    }
+
     /// <summary>Encodes a commit verdict: one status byte, then the detail.</summary>
     /// <param name="status">The destination's verdict: <see cref="WorldTransferStatus.Committed"/>,
     /// <see cref="WorldTransferStatus.Uncertain"/>, <see cref="WorldTransferStatus.Ended"/>, or
@@ -467,12 +483,7 @@ public static partial class WorldFederationCodec {
                 paramName: nameof(status)
             );
         }
-        var writer = new WireWriter();
-
-        writer.WriteByte(value: ((byte)status));
-        writer.WriteString(value: reason);
-
-        return writer.ToArray();
+        return WireRecordSupport.Encode(new CommitVerdict(status, reason));
     }
     /// <summary>Encodes what <paramref name="tier"/> authorizes a peer to receive of the authority's document: a
     /// <c>puck.world.projection.v1</c> document at <see cref="WorldDisclosureTier.Presentation"/>, the definition
@@ -879,42 +890,39 @@ public static partial class WorldFederationCodec {
     /// <returns>The encoded leaf.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="reply"/> is <see langword="null"/>.</exception>
     public static byte[] EncodeReservationReply(WorldTransferReservationReply reply) {
-        ArgumentNullException.ThrowIfNull(argument: reply);
+        ArgumentNullException.ThrowIfNull(reply);
+        return WireRecordSupport.Encode(new ReservationVerdict(
+            reply.Accepted, reply.Reason, reply.Transient, reply.DeadlineDestinationTick, reply.BodyIndices,
+            reply.AcceptedMembers, reply.Refusals, reply.CounterpartFrame, reply.Challenges));
+    }
 
-        var writer = new WireWriter(capacity: 4096);
-
-        writer.WriteBoolean(value: reply.Accepted);
-        writer.WriteString(value: reply.Reason);
-        writer.WriteBoolean(value: reply.Transient);
-        writer.WriteUInt64(value: reply.DeadlineDestinationTick);
-        writer.WriteInt32(value: reply.BodyIndices.Count);
-
-        foreach (var slot in reply.BodyIndices) {
-            writer.WriteInt32(value: slot);
-        }
-        writer.WriteOptionalClass(
-            value: reply.AcceptedMembers,
-            writeValue: static (w, ids) => w.WriteArray(
-                items: ids,
-                writeItem: static (i, id) => i.WriteInt32(value: id)
-            )
-        );
-        writer.WriteArray(
-            items: reply.Refusals,
-            writeItem: static (w, refusal) => {
-                w.WriteInt32(value: refusal.MemberId);
-                w.WriteByte(value: ((byte)refusal.Reason));
-                w.WriteString(value: refusal.Detail);
+    // The destination definition and the source's seat proofs are local. This is precisely what crosses the link.
+    [WireRecord(Check = nameof(CheckReservation))]
+    private readonly partial record struct ReservationVerdict(
+        [WireSent] bool Accepted,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string Reason,
+        [WireSent] bool Transient,
+        [WireSent] ulong Deadline,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int> Slots,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int>? Members,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldMemberRefusal> Refusals,
+        [WireSent] WorldFaceFrame? Counterpart,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldTransferMemberChallenge> Challenges
+    ) {
+        private static void CheckReservation(ref WireReader reader, in ReservationVerdict reply) {
+            var count = reply.Slots.Count;
+            if (reply.Members is { } leased && leased.Count != count) {
+                reader.Fail(WireRefusal.PayloadMalformed,
+                    $"reservation reply binds {count} body index(es) to {leased.Count} accepted member(s)");
+                return;
             }
-        );
-        writer.WriteOptional(
-            value: reply.CounterpartFrame,
-            writeValue: static (w, frame) => WorldFaceFrame.Write(writer: w, value: frame)
-        );
-        writer.WriteArray(items: reply.Challenges, writeItem: static (w, challenge) =>
-            WorldTransferMemberChallenge.Write(writer: w, value: challenge));
-
-        return writer.ToArray();
+            if (reply.Challenges.Count > 0) {
+                var allowed = (reply.Members ?? [.. Enumerable.Range(0, count)]).ToHashSet();
+                if (!reply.Accepted || reply.Challenges.Any(c => !allowed.Remove(c.MemberId))) {
+                    reader.Fail(WireRefusal.PayloadMalformed, "transfer member challenge does not name one leased member");
+                }
+            }
+        }
     }
     /// <summary>Encodes the final observable authority epoch for one traveler. It names the version of the document
     /// the route was composed against and carries no document: the document reaches the traveler through its
@@ -1238,37 +1246,16 @@ public static partial class WorldFederationCodec {
     /// <param name="failure">The named refusal on failure.</param>
     /// <returns><see langword="true"/> when the leaf decoded exactly.</returns>
     public static bool TryDecodeCommit(ReadOnlySpan<byte> body, out string sourceAuthority, out ulong transferId, out WorldTransferCommitMember[] members, out WireFailure failure) {
-        var reader = new WireReader(bytes: body);
-
-        var key = WorldTransferKey.Read(reader: ref reader);
-
-        sourceAuthority = key.SourceAuthority;
-        transferId = key.TransferId;
-        members = [];
-
-        var count = reader.ReadCount(
-            field: "commit member count",
-            maximum: WorldBodiesLimits.IndexLimit,
-            minimum: 1
-        );
-
-        if (reader.Failed) {
-            return Finish(
-                failure: out failure,
-                reader: ref reader
-            );
+        if (!WireRecordSupport.TryDecode(body, out CommitEnvelope commit, out failure)) {
+            sourceAuthority = string.Empty;
+            transferId = 0;
+            members = [];
+            return false;
         }
-
-        members = new WorldTransferCommitMember[count];
-
-        for (var index = 0; (index < count); index++) {
-            members[index] = WorldTransferCommitMember.Read(reader: ref reader);
-        }
-
-        return Finish(
-            failure: out failure,
-            reader: ref reader
-        );
+        sourceAuthority = commit.Key.SourceAuthority;
+        transferId = commit.Key.TransferId;
+        members = commit.Members as WorldTransferCommitMember[] ?? [.. commit.Members];
+        return true;
     }
     /// <summary>Decodes a commit verdict.</summary>
     /// <param name="body">The leaf bytes.</param>
@@ -1277,24 +1264,10 @@ public static partial class WorldFederationCodec {
     /// <param name="failure">The named refusal on failure.</param>
     /// <returns><see langword="true"/> when the leaf decoded exactly and names a verdict a commit can answer.</returns>
     public static bool TryDecodeCommitReply(ReadOnlySpan<byte> body, out WorldTransferStatus status, out string reason, out WireFailure failure) {
-        var reader = new WireReader(bytes: body);
-
-        status = ((WorldTransferStatus)reader.ReadByte());
-        reason = reader.ReadString(field: "commit reply reason");
-        if (!Finish(
-            failure: out failure,
-            reader: ref reader
-        )) {
-            return false;
-        }
-        if (!IsCommitVerdict(status: status)) {
-            failure = new WireFailure(
-                Detail: $"commit reply names verdict {((byte)status)}, which no commit answers",
-                Refusal: WireRefusal.PayloadMalformed
-            );
-            return false;
-        }
-        return true;
+        var read = WireRecordSupport.TryDecode(body, out CommitVerdict verdict, out failure);
+        status = verdict.Status;
+        reason = read ? verdict.Reason : string.Empty;
+        return read;
     }
 
     private static bool IsCommitVerdict(WorldTransferStatus status) => (status is WorldTransferStatus.Committed or WorldTransferStatus.Uncertain or WorldTransferStatus.Missing or WorldTransferStatus.Ended);
@@ -1548,104 +1521,21 @@ public static partial class WorldFederationCodec {
     /// <param name="failure">The named refusal on failure.</param>
     /// <returns><see langword="true"/> when the leaf decoded exactly.</returns>
     public static bool TryDecodeReservationReply(ReadOnlySpan<byte> body, out WorldTransferReservationReply? reply, out WireFailure failure) {
-        var reader = new WireReader(bytes: body);
-
-        reply = null;
-
-        var accepted = reader.ReadBoolean();
-        var reason = reader.ReadString(field: "reservation reply reason");
-        var transient = reader.ReadBoolean();
-        var deadline = reader.ReadUInt64();
-        var count = reader.ReadCount(
-            field: "reservation reply body count",
-            maximum: WorldBodiesLimits.IndexLimit,
-            minimum: 0
-        );
-
-        if (reader.Failed) {
-            return Finish(
-                failure: out failure,
-                reader: ref reader
-            );
+        if (!WireRecordSupport.TryDecode(body, out ReservationVerdict verdict, out failure)) {
+            reply = null;
+            return false;
         }
-
-        var slots = new int[count];
-
-        for (var index = 0; (index < count); index++) {
-            slots[index] = reader.ReadInt32();
-        }
-
-        var acceptedMembers = reader.ReadOptionalClass(readValue: static (ref WireReader r) => r.ReadArray(
-            field: "reservation reply accepted members",
-            readItem: static (ref WireReader i) => i.ReadInt32(),
-            maximum: WorldBodiesLimits.IndexLimit
-        ));
-        var refusals = reader.ReadArray(
-            field: "reservation reply refusals",
-            readItem: static (ref WireReader r) => {
-                var memberId = r.ReadInt32();
-                var why = r.ReadByte();
-
-                if (!r.Failed && !Enum.IsDefined(value: ((WorldCompanionRefusal)why))) {
-                    r.Fail(
-                        detail: $"companion refusal {why} is not declared",
-                        refusal: WireRefusal.EnumValueUnknown
-                    );
-                }
-
-                return new WorldMemberRefusal(
-                    Detail: r.ReadString(field: "companion refusal detail"),
-                    MemberId: memberId,
-                    Reason: ((WorldCompanionRefusal)why)
-                );
-            },
-            maximum: WorldBodiesLimits.IndexLimit
-        );
-        var counterpartFrame = reader.ReadOptional(readValue: static (ref WireReader r) => WorldFaceFrame.Read(reader: ref r));
-
-        var challenges = reader.ReadArray(
-            field: "transfer member challenges",
-            maximum: count,
-            readItem: static (ref WireReader r) => WorldTransferMemberChallenge.Read(reader: ref r));
-        if (!reader.Failed && challenges.Length > 0) {
-            var allowed = (acceptedMembers ?? [.. Enumerable.Range(0, count)]).ToHashSet();
-            if (!accepted || challenges.Any(c => !allowed.Remove(c.MemberId))) {
-                reader.Fail(WireRefusal.PayloadMalformed, "transfer member challenge does not name one leased member");
-            }
-        }
-
-        if (!reader.Failed && (acceptedMembers is { } leased) && (leased.Length != count)) {
-            reader.Fail(
-                detail: $"reservation reply binds {count} body index(es) to {leased.Length} accepted member(s)",
-                refusal: WireRefusal.PayloadMalformed
-            );
-        }
-
-        if (reader.Failed) {
-            return Finish(
-                failure: out failure,
-                reader: ref reader
-            );
-        }
-
         reply = new WorldTransferReservationReply(
-            Accepted: accepted,
-            AcceptedMembers: acceptedMembers,
-            BodyIndices: slots,
-            CounterpartFrame: counterpartFrame,
-            DeadlineDestinationTick: deadline,
+            Accepted: verdict.Accepted,
+            AcceptedMembers: verdict.Members,
+            BodyIndices: verdict.Slots,
+            CounterpartFrame: verdict.Counterpart,
+            DeadlineDestinationTick: verdict.Deadline,
             DestinationDefinition: null,
-            Reason: reason,
-            Refusals: refusals
-        ) {
-            Challenges = challenges,
-            Transient = transient,
-        };
-
-        return Finish(
-            failure: out failure,
-            reader: ref reader
-        );
+            Reason: verdict.Reason,
+            Refusals: verdict.Refusals
+        ) { Challenges = verdict.Challenges, Transient = verdict.Transient };
+        return true;
     }
     /// <summary>Decodes a route description and checks it against the document its receiver holds for the authority.
     /// A route names its document's version and carries no document, so the decoded route's

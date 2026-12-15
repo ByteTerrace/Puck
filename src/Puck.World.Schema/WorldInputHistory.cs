@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Puck.Abstractions.Documents;
 using Puck.Maths;
+using Puck.Networking;
 
 namespace Puck.World;
 
@@ -87,7 +88,9 @@ public sealed record WorldInputCrossing(
 /// <param name="EngineStart">Exact interval start on the engine clock.</param>
 /// <param name="EngineDuration">Exact positive interval width.</param>
 /// <param name="Music">The existing music clock at interval start, if declared.</param>
-public readonly record struct WorldInputInterval(ulong Tick, ulong EngineStart, ulong EngineDuration, WorldInputMusicClock? Music = null) {
+[WireRecord]
+public readonly partial record struct WorldInputInterval(
+    [WireSent] ulong Tick, [WireSent] ulong EngineStart, [WireSent] ulong EngineDuration, [WireSent] WorldInputMusicClock? Music = null) {
     /// <summary>Folds the exact interval and its historical music coordinates.</summary>
     public void AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: Tick); hash.Add(value: EngineStart); hash.Add(value: EngineDuration); hash.Add(value: ((byte)(Music.HasValue ? 1 : 0)));
@@ -150,7 +153,8 @@ public readonly record struct WorldInputInterval(ulong Tick, ulong EngineStart, 
 /// <param name="ElapsedTicks">Engine ticks the clock had counted at interval start.</param>
 /// <param name="TicksPerBeat">The authored engine-tick length of one beat.</param>
 /// <param name="BeatsPerBar">The authored beat count of one bar.</param>
-public readonly record struct WorldInputMusicClock(ulong ElapsedTicks, long TicksPerBeat, int BeatsPerBar) {
+[WireRecord]
+public readonly partial record struct WorldInputMusicClock([WireSent] ulong ElapsedTicks, [WireSent] long TicksPerBeat, [WireSent] int BeatsPerBar) {
     /// <summary>Gets the beat nearest an event's captured time, with the same tie toward the later beat that
     /// <see cref="PhaseError"/> uses; a press before the first beat reads -1 or less.</summary>
     /// <param name="offset">The event's offset inside its interval, in Q48.16 seconds.</param>
@@ -225,8 +229,22 @@ public enum WorldInputEventKind : byte {
 /// <param name="Offset">Q48.16 seconds within that interval.</param>
 /// <param name="Sequence">Monotonic owner sequence within the epoch.</param>
 /// <param name="Activation">Shared identity of sibling outputs of one physical activation.</param>
-public readonly record struct WorldInputEvent(ushort Channel, WorldInputEventKind Kind, long RawValue,
-    ulong CaptureTick, FixedQ4816 Offset, uint Sequence, ulong Activation);
+[WireRecord(Check = nameof(CheckEvent))]
+public readonly partial record struct WorldInputEvent(
+    [WireSent] ushort Channel,
+    [WireSent] WorldInputEventKind Kind,
+    [WireSent] long RawValue,
+    [WireSent] ulong CaptureTick,
+    [WireSent] FixedQ4816 Offset,
+    [WireSent] uint Sequence,
+    [WireSent] ulong Activation
+) {
+    private static void CheckEvent(ref WireReader reader, in WorldInputEvent value) {
+        if (value.Channel >= WorldInputCatalog.MaximumLogicalChannels) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input event logical id is invalid");
+        }
+    }
+}
 /// <summary>An admitted event with immutable capture and processing coordinates.</summary>
 /// <param name="Id">Owner-local identity, never reused across epochs.</param>
 /// <param name="Epoch">The input epoch which admitted this record.</param>

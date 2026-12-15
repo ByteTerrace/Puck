@@ -49,15 +49,9 @@ using Puck.World.Server;
 [assembly: WireShape(typeof(WorldDrawPositions), CheckHost = typeof(WorldAuthorityCheckpointCodec), Check = nameof(WorldAuthorityCheckpointCodec.CheckDrawPositions))]
 [assembly: WireShapeMember(typeof(WorldDrawPositions), nameof(WorldDrawPositions.Sites), Cap = StateCapacity.MaxRows, StringCap = WireLimits.MaxStringBytes)]
 
-// The input runtime's leaves: the live wire's own interval, barrier, source and event codecs.
-[assembly: WireLeaf(typeof(WorldInputInterval), typeof(WorldWireCodec), nameof(WorldWireCodec.WriteInputInterval), nameof(WorldWireCodec.ReadInputInterval), nameof(WorldWireCodec.InputIntervalSize), WorldWireCodec.InputIntervalMinimumBytes)]
-[assembly: WireLeaf(typeof(WorldInputSwitch), typeof(WorldWireCodec), nameof(WorldWireCodec.WriteInputSwitch), nameof(WorldWireCodec.ReadInputSwitch), nameof(WorldWireCodec.InputSwitchSize), WorldWireCodec.InputSwitchMinimumBytes)]
-[assembly: WireLeaf(typeof(WorldInputSource), typeof(WorldWireCodec), nameof(WorldWireCodec.WriteInputSource), nameof(WorldWireCodec.ReadInputSource), nameof(WorldWireCodec.InputSourceSize), WorldWireCodec.InputSourceMinimumBytes)]
-[assembly: WireLeaf(typeof(WorldInputEvent), typeof(WorldWireCodec), nameof(WorldWireCodec.WriteInputEvent), nameof(WorldWireCodec.ReadInputEvent), nameof(WorldWireCodec.InputEventSize), WorldWireCodec.InputEventBytes)]
+// The held input history uses the same generated source, event and switch records as live input.
 [assembly: WireShape(typeof(WorldInputRecord))]
 [assembly: WireShape(typeof(WorldInputHold))]
-[assembly: WireShape(typeof(WorldInputSourceState))]
-[assembly: WireShape(typeof(WorldInputSeatState), Cap = WireLimits.MaxStringBytes)]
 
 // The arena image and its undo history. State text is UTF-16 code units, isolated surrogates included, which UTF-8
 // cannot carry. A text value is bounded by a text cell's length ceiling; a row or cell name has no length rule, so it

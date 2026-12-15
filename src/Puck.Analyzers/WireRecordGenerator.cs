@@ -213,6 +213,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         public bool Lossy { get; set; }
         public int Cap { get; set; }
         public int Count { get; set; }
+        public bool Count16 { get; set; }
         // The caps of the strings and of the collections the member holds inside its elements and tuples.
         public int StringCap { get; set; }
         public int ElementCap { get; set; }
@@ -292,13 +293,18 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         public override int MinBytes => MembersMin(Shape.Sent.ToList());
         public override int FixedBytes => MembersFixed(Shape.Sent.ToList());
     }
-    private sealed class Collection(CollectionKind kind, Form element, string elementType, int cap, int exact) : Form {
+    private sealed class Collection(CollectionKind kind, Form element, string elementType, int cap, int exact, bool count16) : Form {
         public CollectionKind Kind { get; } = kind;
         public Form Element { get; } = element;
         public string ElementType { get; } = elementType;
         public int Cap { get; } = cap;
         public int Exact { get; } = exact;
-        public override int MinBytes => (Exact < 0) ? 4 : ElementBytes(Element, Exact, min: true);
+        public int CountBytes => count16 ? 2 : 4;
+        public string WidthArgument => count16 ? ", count16: true" : string.Empty;
+        public string WriteCount(string length) => count16
+            ? $"writer.WriteUInt16(checked((ushort){length}));"
+            : $"writer.WriteArrayCount({length});";
+        public override int MinBytes => (Exact < 0) ? CountBytes : ElementBytes(Element, Exact, min: true);
         public override int FixedBytes => ((Exact >= 0) && (Element.FixedBytes >= 0)) ? ElementBytes(Element, Exact, min: false) : -1;
     }
     // A dictionary, written as its count and then its pairs in ascending key order, so equal maps write equal bytes.
@@ -554,6 +560,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             if (sent is not null) {
                 member.Cap = Named(sent, "Cap") is int cap ? cap : 0;
                 member.Count = Named(sent, "Count") is int count ? count : 0;
+                member.Count16 = Named(sent, "Count16") is true;
                 member.SharesMask = Named(sent, "SharesMask") is true;
                 member.Lossy = (Named(sent, "Presentation") is byte presentation) && (presentation != 0);
                 Holds(member, sent);
@@ -568,6 +575,9 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 }
             }
             member.Form = Resolve(member.Type, member, owner) ?? Form.None;
+            if (member.Count16 && Unchecked(member.Form) is not Collection { Exact: < 0, Cap: > 0 and <= ushort.MaxValue }) {
+                Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "Count16 needs a variable collection with a cap no greater than 65535");
+            }
             member.Delta = ResolveDelta(member, owner, (sent is null) ? DeltaForm.Implied : (Named(sent, "Delta") is byte declared ? (DeltaForm)declared : DeltaForm.Implied));
             if (member.Lossy && (Unchecked(member.Form) is not Fixed)) {
                 Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "only a fixed-point member has a lossy presentation form");
@@ -758,7 +768,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 if (elementForm is null) {
                     return null;
                 }
-                return new Collection(collection.Kind, elementForm, Name(collection.Element), member.Cap, (member.Count > 0) ? member.Count : -1);
+                return new Collection(collection.Kind, elementForm, Name(collection.Element), member.Cap, (member.Count > 0) ? member.Count : -1, member.Count16);
             }
 
             Report(NoForm, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name, type.ToDisplayString());
@@ -1385,7 +1395,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                         code.Line($"{Support}.RequireCount(\"{field}\", {count}, {list.Exact});");
                     } else {
                         code.Line($"{Support}.RequireCount(\"{field}\", {count}, {list.Cap});");
-                        code.Line($"writer.WriteArrayCount({count});");
+                        code.Line(list.WriteCount(count));
                     }
                     if (list.Element is Bool) {
                         Report(BadDeclaration, null, field, field, "a list of booleans has no packed form; use an array");
@@ -1459,7 +1469,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 WriteElements(collection.Element, collection.ElementType, elements, collection.Exact, field, code);
             } else {
                 code.Line($"{Support}.RequireCount(\"{field}\", {elements}.Length, {collection.Cap});");
-                code.Line($"writer.WriteArrayCount({elements}.Length);");
+                code.Line(collection.WriteCount($"{elements}.Length"));
                 WriteElements(collection.Element, collection.ElementType, elements, -1, field, code);
             }
         }
@@ -1572,8 +1582,8 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
 
                     if (collection.Exact < 0) {
                         code.Line((collection.Element is Bool)
-                            ? $"var {count} = reader.ReadFittingBitCount(\"{field}\", {collection.Cap});"
-                            : $"var {count} = reader.ReadFittingCount(\"{field}\", {collection.Cap}, {collection.Element.MinBytes});");
+                            ? $"var {count} = reader.ReadFittingBitCount(\"{field}\", {collection.Cap}{collection.WidthArgument});"
+                            : $"var {count} = reader.ReadFittingCount(\"{field}\", {collection.Cap}, {collection.Element.MinBytes}{collection.WidthArgument});");
                     }
                     code.Line($"var {items} = ({count} == 0) ? global::System.Array.Empty<{collection.ElementType}>() : ({NewArray(collection.ElementType, count)});");
                     ReadElements(collection.Element, items, field, code);
@@ -1703,7 +1713,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
 
                     code.Open(string.Empty);
                     if (collection.Exact < 0) {
-                        code.Line("w_size += 4;");
+                        code.Line($"w_size += {collection.CountBytes};");
                     }
                     if (collection.Kind == CollectionKind.List) {
                         var items = Local("list");
@@ -1962,7 +1972,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             basePrelude(code);
             prelude(code);
             code.Line($"{Support}.RequireCount(\"{field}\", {count}, {collection.Cap});");
-            code.Line($"writer.WriteArrayCount({count});");
+            code.Line(collection.WriteCount(count));
             code.Open($"if ({count} == {baseCount})");
             code.Open($"for (var {index} = 0; {index} < {count}; {index} += 8)");
             code.Line($"var {packed} = 0;");
@@ -2023,7 +2033,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             var local = Local("value");
 
             basePrelude(code);
-            code.Line($"var {count} = reader.ReadCount(\"{field}\", 0, {collection.Cap});");
+            code.Line($"var {count} = reader.ReadCount(\"{field}\", 0, {collection.Cap}{collection.WidthArgument});");
             code.Line($"var {items} = ({count} == 0) ? global::System.Array.Empty<{element}>() : new {element}[{count}];");
             code.Open($"if ({count} == {baseCount})");
             code.Open($"for (var {index} = 0; ({index} < {count}) && !reader.Failed; {index} += 8)");

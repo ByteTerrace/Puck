@@ -1,3 +1,4 @@
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World;
@@ -17,7 +18,21 @@ public enum WorldInputContributionKind : byte {
 /// <param name="Kind">Held, latched, or displacement.</param>
 /// <param name="Name">Stable owner-local semantic source identity, independent of its wire handle.</param>
 /// <param name="Binding">Canonical effective binding contract; changed meaning invalidates continuation.</param>
-public readonly record struct WorldInputSource(ushort Handle, ushort Channel, WorldInputContributionKind Kind, string Name, string Binding = "");
+[WireRecord(Check = nameof(CheckSource))]
+public readonly partial record struct WorldInputSource(
+    [WireSent] ushort Handle,
+    [WireSent] ushort Channel,
+    [WireSent] WorldInputContributionKind Kind,
+    [WireSent(Cap = 1024)] string Name,
+    [WireSent(Cap = 16_384)] string Binding = ""
+) {
+    private static void CheckSource(ref WireReader reader, in WorldInputSource value) {
+        if (value.Channel >= WorldInputCatalog.MaximumLogicalChannels || string.IsNullOrWhiteSpace(value.Name) ||
+            value.Name.Length > 256 || value.Binding.Length > 4096) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input source contract is invalid");
+        }
+    }
+}
 /// <summary>One entry in the complete sparse source image behind a submitted level image.</summary>
 /// <param name="Handle">Previously admitted source handle.</param>
 /// <param name="Channel">Registered logical action.</param>
@@ -25,7 +40,21 @@ public readonly record struct WorldInputSource(ushort Handle, ushort Channel, Wo
 /// <param name="RawValue">Raw sample in the channel's representation.</param>
 /// <param name="Activation">Owner/epoch-scoped activation shared by sibling outputs.</param>
 /// <param name="NeutralObserved">An explicit neutral observation preceded this source's final value in the batch.</param>
-public readonly record struct WorldInputContribution(ushort Handle, ushort Channel, WorldInputContributionKind Kind, long RawValue, ulong Activation, bool NeutralObserved = false);
+[WireRecord(Check = nameof(CheckContribution))]
+public readonly partial record struct WorldInputContribution(
+    [WireSent] ushort Handle,
+    [WireSent] ushort Channel,
+    [WireSent] WorldInputContributionKind Kind,
+    [WireSent] long RawValue,
+    [WireSent] ulong Activation,
+    [WireSent] bool NeutralObserved = false
+) {
+    private static void CheckContribution(ref WireReader reader, in WorldInputContribution value) {
+        if (value.Channel >= WorldInputCatalog.MaximumLogicalChannels) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input contribution channel is invalid");
+        }
+    }
+}
 /// <summary>One atomic input admission. Producers borrow preallocated buffers until the synchronous admission returns.</summary>
 /// <param name="Revision">Authority-issued mapping revision.</param>
 /// <param name="Epoch">Authority-issued input epoch.</param>
@@ -48,7 +77,9 @@ public readonly record struct WorldInputBatch(uint Revision, ulong Epoch, ushort
 /// <param name="RawValue">Accepted level or latch.</param>
 /// <param name="Activation">Last admitted physical activation.</param>
 /// <param name="AwaitingNeutral">Released/rebound direct input cannot rearm through omission.</param>
-public readonly record struct WorldInputSourceState(WorldInputSource Source, long RawValue, ulong Activation, bool AwaitingNeutral);
+[WireRecord]
+public readonly partial record struct WorldInputSourceState(
+    [WireSent] WorldInputSource Source, [WireSent] long RawValue, [WireSent] ulong Activation, [WireSent] bool AwaitingNeutral);
 /// <summary>Original held identity, preserved across admitted continuity and history eviction.</summary>
 /// <param name="Channel">Logical action.</param>
 /// <param name="Press">Original event identity.</param>
@@ -63,8 +94,16 @@ public readonly record struct WorldInputHold(ushort Channel, ulong Press, WorldI
 /// <param name="ConsumedActivations">Physical activations whose edges are spent by the transition, in first-read order.</param>
 /// <param name="Reset">Whether this was an unconditional owner reset.</param>
 /// <param name="Decisions">Named action outcomes and original held identities at this boundary.</param>
-public readonly record struct WorldInputSwitch(WorldInputInterval Interval, ulong Epoch, ushort From, ushort To, ReadOnlyMemory<ulong> ConsumedActivations, bool Reset,
-    ReadOnlyMemory<WorldInputContinuation> Decisions) {
+[WireRecord]
+public readonly partial record struct WorldInputSwitch(
+    [WireSent] WorldInputInterval Interval,
+    [WireSent] ulong Epoch,
+    [WireSent] ushort From,
+    [WireSent] ushort To,
+    [WireSent(Cap = WorldInputSwitch.MaximumConsumedActivations)] ReadOnlyMemory<ulong> ConsumedActivations,
+    [WireSent] bool Reset,
+    [WireSent(Cap = ChannelLimits.MaxChannels, Count16 = true)] ReadOnlyMemory<WorldInputContinuation> Decisions
+) {
     /// <summary>At most one cause per retained event or independently continuing hold.</summary>
     public const int MaximumConsumedActivations = (ushort.MaxValue + ChannelLimits.MaxChannels);
 
@@ -85,5 +124,18 @@ public enum WorldInputContinuationReason : byte {
     Reset,
 }
 /// <summary>One action's admitted values and original hold at a boundary; raw units come from its logical declaration.</summary>
-public readonly record struct WorldInputContinuation(ushort Channel, long PreviousRaw, long CurrentRaw,
-    WorldInputContinuationReason Reason, ulong HoldPress, Puck.Maths.FixedQ4816 HeldSince);
+[WireRecord(Check = nameof(CheckContinuation))]
+public readonly partial record struct WorldInputContinuation(
+    [WireSent] ushort Channel,
+    [WireSent] long PreviousRaw,
+    [WireSent] long CurrentRaw,
+    [WireSent] WorldInputContinuationReason Reason,
+    [WireSent] ulong HoldPress,
+    [WireSent] Puck.Maths.FixedQ4816 HeldSince
+) {
+    private static void CheckContinuation(ref WireReader reader, in WorldInputContinuation value) {
+        if (value.Channel >= WorldInputCatalog.MaximumLogicalChannels) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input boundary channel is invalid");
+        }
+    }
+}

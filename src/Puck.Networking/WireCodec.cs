@@ -247,9 +247,10 @@ public ref struct WireReader {
     /// <param name="field">The field name used in the refusal narration.</param>
     /// <param name="minimum">The smallest admitted count.</param>
     /// <param name="maximum">The largest admitted count.</param>
+    /// <param name="count16">Whether the declared count is an unsigned 16-bit integer.</param>
     /// <returns>The count, clamped to <paramref name="minimum"/> once a refusal has latched.</returns>
-    public int ReadCount(string field, int minimum, int maximum) {
-        var value = ReadInt32();
+    public int ReadCount(string field, int minimum, int maximum, bool count16 = false) {
+        var value = count16 ? ReadUInt16() : ReadInt32();
 
         if (Failed) {
             return minimum;
@@ -274,9 +275,10 @@ public ref struct WireReader {
     /// <param name="field">The field name used in the refusal narration.</param>
     /// <param name="maximum">The largest admitted count.</param>
     /// <param name="minimumItemBytes">The fewest bytes one element can take on the wire.</param>
+    /// <param name="count16">Whether the declared count is an unsigned 16-bit integer.</param>
     /// <returns>The count, or zero once a refusal has latched.</returns>
-    public int ReadFittingCount(string field, int maximum, int minimumItemBytes) {
-        var count = ReadCount(field: field, maximum: maximum, minimum: 0);
+    public int ReadFittingCount(string field, int maximum, int minimumItemBytes, bool count16 = false) {
+        var count = ReadCount(field: field, maximum: maximum, minimum: 0, count16: count16);
 
         if (!Failed && (((long)count * minimumItemBytes) > Remaining)) {
             Fail(
@@ -291,9 +293,10 @@ public ref struct WireReader {
     /// bytes could not fit in what remains, before anything is allocated for them.</summary>
     /// <param name="field">The field name used in the refusal narration.</param>
     /// <param name="maximum">The largest admitted count.</param>
+    /// <param name="count16">Whether the declared count is an unsigned 16-bit integer.</param>
     /// <returns>The count, or zero once a refusal has latched.</returns>
-    public int ReadFittingBitCount(string field, int maximum) {
-        var count = ReadCount(field: field, maximum: maximum, minimum: 0);
+    public int ReadFittingBitCount(string field, int maximum, bool count16 = false) {
+        var count = ReadCount(field: field, maximum: maximum, minimum: 0, count16: count16);
 
         if (!Failed && (((count + 7L) >> 3) > Remaining)) {
             Fail(
