@@ -99,13 +99,20 @@ authored strings classified as literal text by the schema. On a later edit the c
 old tokens in the changed source and checks the complete file digest. Every other file fact must still
 hold. The compiler can then emit just the changed strings and adjust their positions.
 
-For generic root sections, the compiler also indexes closed scalar expressions and their transitive
-local bindings. Each edit reparses the source and proves that all bytes outside those declarations
-and every other file fact still match. A changed binding lowers together with each affected reader.
-A section written entirely by these properties can gain, lose or reorder properties. Mixed sections
-can replace individual scalar values. Each replacement goes through ordinary lowering and model
-conversion. A binding that escapes this set, an import change, a diagnostic or insufficient remaining
-evaluation budget takes the full compile path. Requests for source maps also use a full compilation.
+For generic root sections, the compiler also indexes closed scalar expressions, including arithmetic
+and interpolated text, and their transitive local bindings. The compiler resolves lexical references
+to check that each binding's readers belong to the indexed set. Each edit reparses the source and
+checks the remaining statements in order, together with every other file fact. A changed binding
+lowers with its affected readers. Mixed sections can replace individual scalar values.
+
+A section written entirely by these properties can gain, lose or reorder properties. The section
+itself can be inserted, removed or moved when it has exclusive ownership of its output key. A
+document made entirely of these sections and their bindings can also introduce, rename or remove
+bindings. The emitter restores canonical key order and copies unchanged sections directly from
+their previous byte ranges. Replacements use ordinary lowering and model conversion. A changed
+binding with other readers, a key collision, an import change outside the proved literal edits,
+a diagnostic or insufficient remaining evaluation budget takes the full compile path. Requests
+for source maps also use a full compilation.
 `world.boot.declarations-lowered` counts root statements submitted to lowering, including bindings.
 `world.boot.declarations-emitted` counts expanded root statements sent to the emitter, excluding bindings.
 
