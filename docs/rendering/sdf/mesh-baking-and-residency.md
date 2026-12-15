@@ -12,21 +12,25 @@ An SDF program describes a scene implicitly as a distance function *f*(**p**). R
 flowchart TD
     PROG["SDF program (bake groups)"]
     GPU["GPU sampling (mask, value, dual gradient, root)"]
-    CPU["CPU dual contouring and material cuts"]
+    DUAL["GPU crossing selection and smooth dual solves"]
+    CPU["CPU topology, sharp or bounded solves and material cuts"]
     OPT["Planar merge and LOD collapse"]
     CACHE["RAM library and 8 GiB disk store"]
     ARENA["Priority arena (3-word vertices)"]
     VRAM["1 MiB sparse mapped VRAM"]
 
     PROG --> GPU
-    GPU --> CPU
+    GPU --> DUAL
+    DUAL --> CPU
     CPU --> OPT
     OPT --> CACHE
     CACHE --> ARENA
     ARENA --> VRAM
 ```
 
-Each background GPU batch runs two primary kernels: an instance-mask builder (`sdf-mesh-bake-mask`) followed by the field sampler (`sdf-mesh-bake`), which evaluates up to **192 lattices** and **2²¹ samples** per dispatch to stay inside the portable 16 KiB uniform buffer limit. The sampler walks only each group's selected instances through a single interpreter call site.
+Field sampling runs the instance-mask builder (`sdf-mesh-bake-mask`) and the value, gradient or edge-root kernel. A dispatch holds up to **192 lattices** and **2²¹ samples** inside the portable 16 KiB uniform buffer limit. The sampler walks only each group's selected instances.
+
+Geometry dispatches use the same point and result buffers. The crossing kernel reads two faces' signs and ownership flags, then writes the cell mask and edge starts. The lattice restores the original cell order and sorts its 64-bit edge keys. The contour kernel solves three to six tangent planes around the crossings' mean in the cell's local frame. A nearly parallel system keeps its small pivots by aligning one axis with the first plane normal. A clipped solution, a crease or a residual near the acceptance limit passes to the CPU solver. Small batches stay on the host.
 
 > [!WARNING]
 > The shader interpreter merges world segments and selected instance ranges in a single loop with no uniform-flagged fast path. Keeping a separate linear all-segment walk beside it causes NVIDIA's Direct3D 12 compiler on Turing GPUs to miscompile the branch and evaluate the entire program for every group, baking nested shapes empty or stealing neighbor materials.
@@ -51,11 +55,17 @@ After welding a small field program, `SdfContourRims` checks suspect faces again
 
 A group retains its refinement plan, sign blocks, sorted crossing keys and contour planes between worker turns. The same lattice and contour operations also run synchronously for offline consumers. Refinement follows the original cell order, including the sheet pass's sorted distinct revisit list. Crease projection builds adjacency once and moves vertices in order, so later projections see earlier moves.
 
+One iterator owns each geometry packet through submission, readback and consumption. It suspends with no worker held. The continuation keeps the stage's CPU clock across the device wait. At most 65,536 sign rows or 8,192 patch rows travel together, and the GPU service fits each kernel's cost to its measured time per row.
+
 A bake group charges both scratch and completed planes to its memory owner. Welds, fan edges, reverse witnesses and sample tables belong to the stage that uses them. As each plane's count becomes known, the stage writes directly into `SdfMeshStorage`. The group keeps those native planes through publication, including any planes read from a checkpoint. Parallel pieces take child scopes so one worker can grow its tables without changing another worker's list of allocations.
 
 Bake groups and irradiance scene builds use the process account's authoring workspace. The admission window covers one second of the landing rate per GPU slot, currently 960 MiB across all producers. A new producer counts live workspace and promised work. The physical pool reserves the entire readback capacity. Only live answers count toward the landing window. The first runnable job and continuing stages still use the pool's progress rules. A scene reserves space for the selected triangle levels and then replaces that estimate with the actual number of braid entries in its top level. A refused rebuild leaves the upload pending.
 
 The material cut, flattening, merge, chunk split and level builders validate immutable planes in blocks through `SdfMesh.Construction`. Cluster selection partitions centroids at the median, preserving the paired sort's equal-key decisions. A pass over the original ordinals restores each half's triangle order.
+
+Releasing the final lattice reduces the group's reservation to the inputs still held. Each split, material cut, merge and storage step reserves its next peak on that same slot. If growth has to wait, the pool holds the continuation and keeps its input reservation. Material query buffers return before the cut builds the mesh.
+
+`puck bench startup worlds/debug --bake` creates an empty `cold-cache` directory per sample, verifies the private mesh root and selects demand policy. Neither the package nor an installed player's writable store participates. The report records the root, the process's mesh-cache counters and each residency's dispatched samples and loads, including views that retired before the last census. A load in this sample reuses a mesh produced earlier in the same run.
 
 The [bake on the pool](../../reference/jobs.md#the-bake-on-the-pool) describes ownership during readback, checkpoint capture, shared loads and asynchronous publication.
 
@@ -408,14 +418,18 @@ Use these console and CLI commands to inspect baking, residency memory, row pack
 | `world.rows check on` / `world.rows status` | Verifies incremental draw-record and look-entry packing live against canonical rebuilds. |
 | `world.debug-view normals` | Displays shading normals to verify creases, non-uniform scale transforms, and smooth fillets. |
 | `puck mesh audit --world <path> [--cpu]` | Measures stored or offline CPU-baked meshes against the field (off-surface error, normal error, folds, flips, slivers, uncovered surface). |
-| `puck mesh replay-bake` / `puck mesh identity --against <dir>` | Replays a bake against the deterministic CPU oracle or diffs build bake identities across directories. |
+| `world.shaders.bake-capture <path> [crossings\|contour] [miss] [lattice <selector>]` | Arms one dispatch during a cold bake. Omit the kernel name to capture the gradient and surface passes. Add `miss` to wait for a discrepancy against the CPU. Use `world.shaders.bake-capture status` to check the outcome. |
+| `puck mesh replay-bake <path> [--kernel <module.spv>] [--lattices]` | Replays the captured dispatch on headless Vulkan with the matching deployed kernel or the named SPIR-V module. Reports the original device's and the replay's errors against the CPU. |
+| `puck mesh identity --against <dir>` | Compares build bake identities across directories. |
+
+Crossing replay checks every corner mask and owned edge against `SdfSampledLattice.CrossingsOf` exactly. A packet retains the input signs and outer-face flags, so the replay does not need the original lattice. Contour replay feeds each patch's local planes to the double-precision CPU solve and scales the position difference to metres along each cell axis. A vertex defaults to a 0.1 mm tolerance. The CPU resolves patches that the device returns for host processing. The field distance tolerance defaults to 1 mm. `--distance-tolerance` sets either metric tolerance in metres.
 
 ### Key types and shaders
 
 | Subsystem | Primary C# types | Primary HLSL shaders / headers |
 |---|---|---|
 | Bake scheduling & caching | `SdfMeshPathBake`, `SdfMeshGeometryBuilder`, `SdfMeshLibrary`, `SdfMeshStore`, `SdfMeshTier` | `passes/sdf-mesh-bake-mask.comp.hlsl`, `passes/sdf-mesh-bake.comp.hlsl`, `passes/sdf-mesh-bake-stage.hlsli` |
-| Refinement, contouring & LOD | `SdfSampledLattice`, `SdfDualContouring`, `SdfContourFacing`, `SdfMeshMaterialCut`, `SdfMeshPlanarMerge`, `SdfMeshCollapse` | `passes/sdf-mesh-bake-surface.comp.hlsl`, `isa/sdf-edge-root.hlsli` |
+| Refinement, contouring & LOD | `SdfSampledLattice`, `SdfGeometryPackets`, `SdfDualContouring`, `SdfContourFacing`, `SdfMeshMaterialCut`, `SdfMeshPlanarMerge`, `SdfMeshCollapse` | `passes/sdf-mesh-bake-crossings.comp.hlsl`, `passes/sdf-mesh-bake-surface.comp.hlsl`, `passes/sdf-mesh-bake-contour.comp.hlsl`, `isa/sdf-edge-root.hlsli` |
 | Gradients (GPU & CPU) | `SdfMeshCpuField`, `SdfFieldEvaluator` (`TryGradient`), `SdfFieldFormulas` | `passes/sdf-mesh-bake-gradient.comp.hlsl`, `field/sdf-dual.hlsli`, `isa/sdf-field-map.hlsli` |
 | Sampled fields & displacements | `SdfSampledField`, `SdfSampledSnapshot`, `SdfSampledSet`, `SdfHeightField`, `SdfSheetDisplacement`, `SdfFrameSampled` | `field/sdf-shapes.hlsli` (`sdfSampledRegion`, `sdfSampledInterpolate`), `frame/sdf-mesh.hlsli` (`sdfMeshDisplaced`) |
 | Terrain source tiles | `WorldPlacementStamper` (`SourceTilesOf`, `SurfaceOf`), `SdfSolidCore` | — |

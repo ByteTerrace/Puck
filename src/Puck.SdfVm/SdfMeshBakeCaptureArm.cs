@@ -1,60 +1,55 @@
+using Puck.SignedDistance.Baking;
+
 namespace Puck.SdfVm;
 
 /// <summary>
-/// A residency's armed capture of its next mesh bake batch that asks for gradients (<see cref="SdfMeshBakeCapture"/>):
-/// the console arms it with a path, the bake's GPU work takes it when it records such a batch, and writes the file once
-/// the batch's samples are back.
-/// <para>Thread-safe: armed from any thread, taken on the thread that records background work, finished on a reader.</para>
+/// A residency's capture of one bake dispatch (<see cref="SdfMeshBakeCapture"/>). The console arms it, the bake
+/// claims a matching batch or geometry packet, and a worker writes the file or waits for a mismatch.
 /// </summary>
 public sealed class SdfMeshBakeCaptureArm {
-    private string? m_path;
-    private string? m_note;
+    // One immutable request keeps stage and selector together across the console and GPU threads. An older
+    // completion can only rearm its own request, even if the console chose the same path twice.
+    internal sealed record Request(string Path, string Note, bool UntilMiss, int? Selector, SdfGeometryKind? Geometry, int Skipped = 0, bool Taken = false);
+    private Request? m_request;
     private string? m_latest;
-    private volatile bool m_untilMiss;
-    private int m_skipped;
-    // The selector, widened, or AnySelector for any batch.
-    private const long AnySelector = long.MinValue;
-    private long m_selector = AnySelector;
 
-    /// <summary>Gets the latest capture's outcome (its path and what it holds, or why it failed), or
-    /// <see langword="null"/> before any finished.</summary>
-    public string? Latest => Volatile.Read(location: ref m_latest);
+    internal Request? Pending => Volatile.Read(ref m_request) is { Taken: false } request ? request : null;
+
+    /// <summary>Gets the latest capture's outcome, or null before any finished.</summary>
+    public string? Latest => Volatile.Read(ref m_latest);
     /// <summary>Gets whether a capture is armed and not yet taken.</summary>
-    public bool Armed => (Volatile.Read(location: ref m_path) is not null);
+    public bool Armed => Pending is not null;
+    /// <summary>Gets whether the request waits for a mismatch against the CPU.</summary>
+    public bool UntilMiss => Volatile.Read(ref m_request)?.UntilMiss == true;
+    /// <summary>Gets how many matching dispatches the request has passed over.</summary>
+    public int Skipped => Volatile.Read(ref m_request)?.Skipped ?? 0;
+    /// <summary>Gets the requested group selector, or null for any.</summary>
+    public int? Selector => Volatile.Read(ref m_request)?.Selector;
+    /// <summary>Gets the requested geometry operation, or null for the gradient and surface kernels.</summary>
+    public SdfGeometryKind? Geometry => Volatile.Read(ref m_request)?.Geometry;
 
-    /// <summary>Gets whether the armed capture waits for a batch whose device samples miss the CPU's.</summary>
-    public bool UntilMiss => m_untilMiss;
-    /// <summary>Gets how many batches the armed capture has passed over since it was armed.</summary>
-    public int Skipped => Volatile.Read(location: ref m_skipped);
-    /// <summary>Gets the group selector a captured batch must hold a lattice of, or <see langword="null"/> for any.</summary>
-    public int? Selector => ((Volatile.Read(location: ref m_selector) is var selector and not AnySelector) ? ((int)selector) : null);
-
-    /// <summary>Arms a capture of the next batch that asks for gradients, replacing any armed one not yet taken.</summary>
+    /// <summary>Arms a capture, replacing the previous request.</summary>
     /// <param name="path">The file the capture is written to.</param>
-    /// <param name="note">A note written into the capture (<see cref="SdfMeshBakeCapture.Note"/>): where it came from.</param>
-    /// <param name="untilMiss">Whether to pass over every batch whose device samples match the CPU's in distance and
-    /// hold no error sample (<see cref="SdfMeshBakeReplay.Compare"/>), taking the first that misses.</param>
-    /// <param name="selector">The group selector a captured batch must hold a lattice of, or <see langword="null"/> for
-    /// any batch.</param>
+    /// <param name="note">A note describing the source of the capture.</param>
+    /// <param name="untilMiss">Wait for a distance or error sample miss in a field batch, or a geometry
+    /// answer that misses the CPU oracle.</param>
+    /// <param name="selector">The group selector, or null for any group.</param>
+    /// <param name="geometry">A geometry operation, or null for the gradient and surface kernels.</param>
     /// <exception cref="ArgumentException"><paramref name="path"/> is empty.</exception>
-    public void Arm(string path, string note, bool untilMiss = false, int? selector = null) {
-        ArgumentException.ThrowIfNullOrEmpty(argument: path);
-        m_untilMiss = untilMiss;
-        Volatile.Write(location: ref m_selector, value: (selector ?? AnySelector));
-        Volatile.Write(location: ref m_skipped, value: 0);
-        Volatile.Write(location: ref m_note, value: note);
-        Volatile.Write(location: ref m_path, value: path);
+    public void Arm(string path, string note, bool untilMiss = false, int? selector = null, SdfGeometryKind? geometry = null) {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        Volatile.Write(ref m_request, new Request(path, note, untilMiss, selector, geometry));
     }
 
-    // Takes the armed capture once, for the batch being recorded.
-    internal (string Path, string Note)? Take() =>
-        ((Interlocked.Exchange(location1: ref m_path, value: null) is { } path) ? (path, (Volatile.Read(location: ref m_note) ?? string.Empty)) : null);
-    // Arms the same capture again for the next batch, counting the batch passed over.
-    internal void Rearm(string path, string note) {
-        _ = Interlocked.Increment(location: ref m_skipped);
-        Volatile.Write(location: ref m_note, value: note);
-        Volatile.Write(location: ref m_path, value: path);
+    internal Request? Take(Request pending) {
+        var taken = pending with { Taken = true };
+        return ReferenceEquals(Interlocked.CompareExchange(ref m_request, taken, pending), pending) ? taken : null;
     }
-    // Records a finished capture's outcome.
-    internal void Finish(string outcome) => Volatile.Write(location: ref m_latest, value: outcome);
+
+    internal void Rearm(Request taken) {
+        var next = taken with { Skipped = taken.Skipped + 1, Taken = false };
+        _ = Interlocked.CompareExchange(ref m_request, next, taken);
+    }
+
+    internal void Finish(string outcome) => Volatile.Write(ref m_latest, outcome);
 }

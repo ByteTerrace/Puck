@@ -166,6 +166,11 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         job = null;
         estimatedSeconds = 0.0;
         if (tables.BackgroundProgram is not { } field) { return false; }
+        if (m_bake.TakeGeometry(owed, allowance, m_geometryRates, out estimatedSeconds) is { } geometry) {
+            job = geometry;
+            return true;
+        }
+        if (estimatedSeconds > 0.0) { return false; }
 
         WarmRate();
 
@@ -225,6 +230,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// the mask dispatch, one workgroup a lattice, then the bake dispatch, one invocation a sample, and the samples'
     /// copy back.</remarks>
     public void Record(object job, in SdfGpuWorkRecording recording) {
+        if (job is SdfMeshPathBake.GeometryWork geometry) {
+            RecordGeometry(geometry.Packet, in recording);
+            return;
+        }
         var batch = DispatchOf(job);
         var program = m_tables.BackgroundProgram!;
         var index = recording.Slot;
@@ -347,6 +356,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// batch, each lattice's answer queued on the pool ahead of the bake's stages; a batch whose samples could not be read
     /// goes back to its groups.</remarks>
     public void Complete(object job, SdfGpuWorkReadback readback) {
+        if (job is SdfMeshPathBake.GeometryWork geometry) {
+            CompleteGeometry(geometry, readback);
+            return;
+        }
         var taken = Forget(job: job);
 
         if (readback.Measured && readback.GpuSeconds is { } seconds) {
@@ -705,6 +718,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     }
     /// <inheritdoc/>
     public void Abandon(object job) {
+        if (job is SdfMeshPathBake.GeometryWork geometry) {
+            geometry.Drop();
+            return;
+        }
         _ = Forget(job: job);
         var batch = DispatchOf(job);
         AbandonCapture(batch: batch);
@@ -722,6 +739,9 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// <see cref="Record"/> dispatches them), its lattices and the most instructions a lattice's field walks, so a job a
     /// stalled wait names (<see cref="SdfGpuWork"/>'s witness) is told apart by kernel and field size.</remarks>
     public string Describe(object job) {
+        if (job is SdfMeshPathBake.GeometryWork geometry) {
+            return $"bake-geometry kind={geometry.Packet.Kind} rows={geometry.Packet.Rows}";
+        }
         var batch = DispatchOf(job);
         var (values, gradients, searched, instructions) = (0, 0, 0, 0);
 

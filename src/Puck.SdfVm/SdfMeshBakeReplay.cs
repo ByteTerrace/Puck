@@ -9,42 +9,42 @@ using Puck.SignedDistance.Baking;
 namespace Puck.SdfVm;
 
 /// <summary>
-/// Runs the mesh bake's gradient and surface kernels again on a captured batch (<see cref="SdfMeshBakeCapture"/>) and
-/// compares their samples with the CPU's: the harness that tells a kernel's own error from a compiler's. Every buffer the
+/// Replays the geometry kernel or the gradient and surface kernels on a captured dispatch
+/// (<see cref="SdfMeshBakeCapture"/>) and compares the answers to the CPU oracle. Every buffer the
 /// kernels read is the captured one, bound where the bake interface (<see cref="SdfWorldInterfaces.MeshBakeLayout"/>)
 /// places it; every other member binds a zeroed buffer, a cleared 1×1 image or a nearest sampler, which the kernels do
 /// not read except the glyph atlas a glyph's lattice samples (the capture's note says whether the World bound one), and
 /// no lattice the CPU answers holds a glyph.
 /// </summary>
-public static class SdfMeshBakeReplay {
+public static partial class SdfMeshBakeReplay {
     // The bytes of each buffer a member the kernel does not read binds, and of the work counters, which the captured
     // pass block disables.
     private const ulong FillerBytes = 1UL << 16;
     // The poisoned tail after each buffer's bound range.
     private const ulong PoisonBytes = 1UL << 20;
 
-    /// <summary>Dispatches the gradient kernel and the surface kernel once each over the captured batch, as the bake
-    /// does, and reads back the samples they wrote.</summary>
+    /// <summary>Dispatches the captured batch's kernel or kernel pair and reads back the samples they wrote.</summary>
     /// <param name="services">The device's services.</param>
     /// <param name="capture">The captured batch.</param>
-    /// <param name="bytecode">The gradient kernel's bytecode for the device's backend, compiled against this build's
-    /// bake interface.</param>
-    /// <param name="surface">The surface kernel's bytecode (<see cref="SdfKernel.MeshBakeSurface"/>), compiled likewise.</param>
+    /// <param name="bytecode">The bytecode of <see cref="SdfMeshBakeCapture.Kernel"/> for the device's backend.</param>
+    /// <param name="surface">The surface kernel's bytecode for a field batch, null for a geometry packet.</param>
     /// <param name="poison">The word every buffer the kernels read is followed by, past the range bound to it, so a read
     /// past a binding's end reads it; <see langword="null"/> allocates each buffer at its bound size alone.</param>
     /// <returns>The samples, in the capture's <see cref="SdfMeshBakeCapture.DeviceSamples"/> layout; a lattice the kernels
     /// do not write (one without gradients) reads zero.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services"/>, <paramref name="capture"/>,
-    /// <paramref name="bytecode"/> or <paramref name="surface"/> is <see langword="null"/>.</exception>
+    /// <paramref name="bytecode"/> or a field batch's <paramref name="surface"/> is null.</exception>
     /// <exception cref="InvalidDataException">The capture lacks a section the dispatch reads.</exception>
-    public static byte[] Run(GpuDeviceServices services, SdfMeshBakeCapture capture, byte[] bytecode, byte[] surface, uint? poison = null) {
+    public static byte[] Run(GpuDeviceServices services, SdfMeshBakeCapture capture, byte[] bytecode, byte[]? surface = null, uint? poison = null) {
         ArgumentNullException.ThrowIfNull(argument: services);
         ArgumentNullException.ThrowIfNull(argument: capture);
         ArgumentNullException.ThrowIfNull(argument: bytecode);
-        ArgumentNullException.ThrowIfNull(argument: surface);
+        var replay = capture.Kernel;
+        var field = replay == SdfKernel.MeshBakeGradient;
+        if (field) { ArgumentNullException.ThrowIfNull(surface); }
 
         var layout = SdfWorldInterfaces.MeshBakeLayout;
-        var description = SdfWorldTables.PipelineLayouts.Specs[((int)SdfKernel.MeshBakeGradient)].Description;
+        var description = SdfWorldTables.PipelineLayouts.Specs[(int)replay].Description;
         var sampleBytes = (ulong)capture[SdfMeshBakeCapture.DeviceSamples].LongLength;
         var groups = BinaryPrimitives.ReadUInt32LittleEndian(source: capture[SdfMeshBakeCapture.Groups]);
         var owned = new List<IDisposable>();
@@ -73,13 +73,15 @@ public static class SdfMeshBakeReplay {
 
         try {
             var buffers = new Dictionary<string, IGpuBuffer>(comparer: StringComparer.Ordinal) {
-                [SdfWorldPackage.ProgramWords] = Upload(bytes: capture[SdfMeshBakeCapture.ProgramWords], part: "program-words"),
-                [SdfWorldPackage.DynamicTransforms] = Upload(bytes: capture[SdfMeshBakeCapture.DynamicTransforms], part: "dynamic-transforms"),
-                [SdfWorldPackage.SampledValues] = Upload(bytes: capture[SdfMeshBakeCapture.SampledValues], part: "sampled-values"),
-                [SdfWorldPackage.MeshBakePoints] = Upload(bytes: capture[SdfMeshBakeCapture.Points], part: "points"),
-                [SdfWorldPackage.InstanceMasks] = Upload(bytes: capture[SdfMeshBakeCapture.InstanceMasks], part: "instance-masks"),
-                [ShaderWorkCounters.Buffer] = Upload(bytes: new byte[FillerBytes], part: "work-counters"),
+                [SdfWorldPackage.MeshBakePoints] = Upload(capture[SdfMeshBakeCapture.Points], "points"),
+                [ShaderWorkCounters.Buffer] = Upload(new byte[FillerBytes], "work-counters"),
             };
+            if (field) {
+                buffers[SdfWorldPackage.ProgramWords] = Upload(capture[SdfMeshBakeCapture.ProgramWords], "program-words");
+                buffers[SdfWorldPackage.DynamicTransforms] = Upload(capture[SdfMeshBakeCapture.DynamicTransforms], "dynamic-transforms");
+                buffers[SdfWorldPackage.SampledValues] = Upload(capture[SdfMeshBakeCapture.SampledValues], "sampled-values");
+                buffers[SdfWorldPackage.InstanceMasks] = Upload(capture[SdfMeshBakeCapture.InstanceMasks], "instance-masks");
+            }
             var samples = services.BufferFactory.CreateHostVisible(name: Name(part: "samples"), sizeBytes: Math.Max(val1: sampleBytes, val2: 16UL), usage: GpuBufferUsage.Storage);
 
             var readback = services.BufferFactory.CreateReadback(name: Name(part: "samples readback"), sizeBytes: Math.Max(val1: sampleBytes, val2: 16UL));
@@ -100,9 +102,9 @@ public static class SdfMeshBakeReplay {
             pool = bindings.CreatePool(name: Name(part: "sets"), sizes: GpuDescriptorPoolSizes.ForGroups(groups: [.. description.Layout!.Groups]));
 
             using var module = services.ShaderModuleFactory.Create(bytecode: bytecode, stage: GpuShaderStage.Compute);
-            using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: Name(part: "gradient"));
-            using var surfaceModule = services.ShaderModuleFactory.Create(bytecode: surface, stage: GpuShaderStage.Compute);
-            using var surfacePipeline = services.PipelineFactory.Create(computeShaderModule: surfaceModule, description: description, name: Name(part: "surface"));
+            using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: Name(part: SdfKernelSet.StemOf(replay)));
+            using var surfaceModule = field ? services.ShaderModuleFactory.Create(bytecode: surface!, stage: GpuShaderStage.Compute) : null;
+            using var surfacePipeline = surfaceModule is null ? null : services.PipelineFactory.Create(computeShaderModule: surfaceModule, description: description, name: Name(part: "surface"));
             using var commands = services.CommandPoolFactory.Create(name: Name(part: "commands"));
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
@@ -151,8 +153,10 @@ public static class SdfMeshBakeReplay {
             // The image is General for a storage binding and read as sampled there too, as the tables' fillers are.
             recorder.TransitionImageLayout(commandBufferHandle: command, destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
                 imageHandle: image.ImageHandle, newLayout: GpuImageLayout.General, oldLayout: GpuImageLayout.Undefined, sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe);
-            // The two kernels write disjoint rows' words, as in the bake (SdfMeshBakeGpuWork), so no barrier parts them.
-            foreach (var (kernel, count) in (ReadOnlySpan<(IGpuComputePipeline, uint)>)[(pipeline, groups), (surfacePipeline, SdfMeshBakeGpuWork.SurfaceGroups(groups: groups))]) {
+            Dispatch(pipeline, groups);
+            // Only a field batch has a second kernel. Its rows and the first kernel's are disjoint.
+            if (surfacePipeline is not null) { Dispatch(surfacePipeline, SdfMeshBakeGpuWork.SurfaceGroups(groups)); }
+            void Dispatch(IGpuComputePipeline kernel, uint count) {
                 recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: kernel.Handle);
                 foreach (var (group, set) in sets) {
                     recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: group, pipelineLayoutHandle: kernel.LayoutHandle);
@@ -174,7 +178,8 @@ public static class SdfMeshBakeReplay {
         }
     }
 
-    /// <summary>Compares a run's samples with the CPU's over every lattice of the capture the CPU answered. A sample
+    /// <summary>Compares a run with the CPU oracle. Geometry uses exact crossing masks or the double-precision
+    /// dual solve on the captured planes. In a field batch each sample is checked where the CPU answered it. A sample
     /// mismatches when it is not finite, when its distance misses by more than <paramref name="distanceTolerance"/>, when
     /// it is an error sample (a distance of exactly +0 with a zero gradient where the CPU's is not), or when its
     /// gradient's direction misses the CPU's by more than its tolerance. Where the CPU's gradient is exact (the
@@ -183,7 +188,7 @@ public static class SdfMeshBakeReplay {
     /// the taps' own resolution, and near a crease their blend of two faces parts further from the kernel's one.</summary>
     /// <param name="capture">The captured batch.</param>
     /// <param name="samples">The run's samples, in the capture's layout.</param>
-    /// <param name="distanceTolerance">The largest distance miss that matches, in metres.</param>
+    /// <param name="distanceTolerance">The largest error in metres, by default 1 mm for fields and 0.1 mm for contours.</param>
     /// <param name="gradientTolerance">The largest distance between the two gradients' unit directions that matches where
     /// the CPU's gradient is exact.</param>
     /// <returns>The comparison.</returns>
@@ -192,10 +197,14 @@ public static class SdfMeshBakeReplay {
     /// <exception cref="ArgumentException"><paramref name="samples"/> is not as long as the capture's samples.</exception>
     /// <exception cref="InvalidDataException">The capture lacks a section the comparison reads, or its taps section
     /// does not cover its lattices' samples.</exception>
-    public static SdfMeshBakeReplayComparison Compare(SdfMeshBakeCapture capture, byte[] samples, float distanceTolerance = 1e-3f, float gradientTolerance = 0.05f) {
+    public static SdfMeshBakeReplayComparison Compare(SdfMeshBakeCapture capture, byte[] samples, double? distanceTolerance = null, float gradientTolerance = 0.05f) {
         ArgumentNullException.ThrowIfNull(argument: capture);
         ArgumentNullException.ThrowIfNull(argument: samples);
 
+        if (capture.GeometryInfo is { } packet) {
+            return CompareGeometry(capture, samples, packet, distanceTolerance ?? ContourTolerance);
+        }
+        var fieldTolerance = distanceTolerance ?? 1e-3f;
         var oracle = capture[SdfMeshBakeCapture.OracleSamples];
         var taps = capture[SdfMeshBakeCapture.OracleTaps];
 
@@ -253,9 +262,9 @@ public static class SdfMeshBakeReplay {
                 }
                 if (!finite) { nonFinite++; }
                 if (error) { errors++; }
-                if (!finite || !(distanceMiss <= distanceTolerance)) { distances++; }
+                if (!finite || !(distanceMiss <= fieldTolerance)) { distances++; }
                 if (gradientMissed) { gradients++; }
-                if (!finite || error || !(distanceMiss <= distanceTolerance) || gradientMissed) {
+                if (!finite || error || !(distanceMiss <= fieldTolerance) || gradientMissed) {
                     mismatched++;
                     missed++;
                     if (!(axisMiss <= latticeWorst)) { (latticeWorst, worstAt) = (axisMiss, local); }
@@ -322,4 +331,7 @@ public static class SdfMeshBakeReplay {
 /// exact.</param>
 /// <param name="Lattices">One line a compared lattice: its selector, samples, the samples whose CPU gradient took the
 /// taps, mismatches, and its worst gradient miss's point and both answers.</param>
-public sealed record SdfMeshBakeReplayComparison(long Compared, long Mismatched, long DistanceMisses, long GradientMisses, long NonFinite, long ErrorSamples, float WorstDistance, float WorstGradient, long Tapped, long TappedGradientMisses, float WorstExactGradient, IReadOnlyList<string> Lattices);
+public sealed record SdfMeshBakeReplayComparison(long Compared, long Mismatched, long DistanceMisses, long GradientMisses, long NonFinite, long ErrorSamples, float WorstDistance, float WorstGradient, long Tapped, long TappedGradientMisses, float WorstExactGradient, IReadOnlyList<string> Lattices) {
+    /// <summary>Gets the geometry operation compared, or null for a field batch.</summary>
+    public SdfGeometryKind? Geometry { get; init; }
+}

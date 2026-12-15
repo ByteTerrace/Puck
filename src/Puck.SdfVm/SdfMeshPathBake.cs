@@ -3517,7 +3517,10 @@ public sealed partial class SdfMeshPathBake {
             }
         }
         return new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
-            cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!) { Certificate = certificate };
+            cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!) {
+            Certificate = certificate,
+            Geometry = SamplesOnGpu ? new SdfGeometryPackets(group.Allocator, group.Memory) : null,
+        };
     }
 
     private void PlanRefinement(Group group, FinalLattice final, Action then) {
@@ -3668,7 +3671,9 @@ public sealed partial class SdfMeshPathBake {
         var band = final.Band;
         var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(band: band, factor: ThinSplit(final: final, factor: FactorOf(final: final).Split)));
 
-        return checked(((band.StoredSamples * WorkspaceBytesPerStoredSample) + (band.CellCapacity * WorkspaceBytesPerCell)) + (final.Sampled?.VolumeBytes ?? 0L) + (fine * WorkspaceBytesPerFineSample));
+        var geometry = final.Sampled is { Geometry: not null } sampled
+            ? sampled.CrossingWorkspaceBytes + SdfGeometryPackets.Bytes(SdfGeometryKind.Crossings, SdfGeometryPackets.MaxRows) : 0L;
+        return checked(((band.StoredSamples * WorkspaceBytesPerStoredSample) + (band.CellCapacity * WorkspaceBytesPerCell)) + (final.Sampled?.VolumeBytes ?? 0L) + (fine * WorkspaceBytesPerFineSample) + geometry);
     }
     // What a group's admission reserves for its final lattice: its band's samples while its slabs are sampled
     // (SampledPeakOf), and the sampled lattice's plan masks (SdfSampledLattice.PlanBytes), since the refinement is planned
@@ -3761,7 +3766,8 @@ public sealed partial class SdfMeshPathBake {
 
     // Both paths know the row and crossing counts now. Resize the admission before building the rows.
     private void AwaitContourRoom(Group group, FinalLattice final, long rowBytes) =>
-        Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + rowBytes + final.Sampled!.ContourWorkspaceBytes),
+        Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + rowBytes + final.Sampled!.ContourWorkspaceBytes +
+            (final.Sampled.Geometry is null ? 0L : SdfGeometryPackets.Bytes(SdfGeometryKind.Contour, SdfGeometryPackets.MaxContourRows))),
             static (bake, group, final) => bake.PublishSurface(group, final));
 
     // The rows are resumable work (SdfSampledLattice.BeginSurfaceRows), run from resume points across the stage's units

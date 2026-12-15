@@ -1,6 +1,7 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
+using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
 
@@ -59,7 +60,7 @@ public sealed partial class SdfMeshPathBake {
     // retired, the host settling the pool) releases them through `dropped`. A stage may carry the rest of its work to a
     // later unit from a resume point (Resume), which runs whatever becomes of its group once the stage has started. The
     // caller has already taken the group's job count, which the stage gives back when it ends, run or dropped.
-    private void EnqueueStage(Group group, Action work, bool urgent, int size = 0, Action? release = null, Action? dropped = null, JobAdmission admission = default) {
+    private void EnqueueStage(Group group, Action work, bool urgent, int size = 0, Action? release = null, Action? dropped = null, JobAdmission admission = default, SdfMeshBakeReport.StageClock? clock = null) {
         var started = false;
 
         // Starts the stage: gives back the room a parked copy reserved, and answers whether its work runs, as urgent work
@@ -126,7 +127,7 @@ public sealed partial class SdfMeshPathBake {
 
         _ = Interlocked.Increment(location: ref LiveStageCount);
         if (!urgent) { _ = Interlocked.Increment(location: ref QueuedStageCount); }
-        SubmitJob(admission: admission, job: new StageJob(bake: this, drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work));
+        SubmitJob(admission: admission, job: new StageJob(bake: this, drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work, clock: clock));
     }
 
     // A resume point of a stage: runs `next` now, or, when the stage's unit has held its worker for the pool's bound
@@ -148,8 +149,18 @@ public sealed partial class SdfMeshPathBake {
     // work holds should the pool discard the job before it ends. A thread that runs no stage runs the work to its end at
     // once.
     private static void Advance(IResumableWork work, Action then, Action? dropped = null) {
-        StageJob.Advancing(work: ((work is Refusable refusable) ? refusable.Work : work));
+        var current = work is Refusable refusable ? refusable.Work : work;
+        StageJob.Advancing(work: current);
         if (StageJob.Cancelled || !work.Advance(budget: StageJob.Budget)) {
+            if (!StageJob.Cancelled && (current switch {
+                SdfContourExtraction extraction => extraction.Geometry?.Pending,
+                SdfLatticeSteps listing => listing.Geometry?.Pending,
+                _ => null,
+            }) is { } packet) {
+                StageJob.WaitForGeometry((bake, group, clock) => bake.ParkGeometry(group, packet,
+                    () => Advance(work, then, dropped), dropped, clock));
+                return;
+            }
             if (work is SdfMeshLibrary.Load { Contended: true } load &&
                 StageJob.WaitForRead(load, () => Advance(work, then, dropped), dropped)) { return; }
             if (StageJob.Carry(dropped: dropped, next: () => Advance(dropped: dropped, then: then, work: work))) { return; }
@@ -241,6 +252,7 @@ public sealed partial class SdfMeshPathBake {
     // lets go of what it holds. On the retiring thread, outside the gate.
     private void CloseJobs() {
         _ = Interlocked.Exchange(location1: ref m_jobsClosed, value: 1);
+        DropGeometry();
         Interlocked.Exchange(location1: ref m_jobOwner, value: null)?.Dispose();
         Interlocked.Exchange(location1: ref m_judgeOwner, value: null)?.Dispose();
         Interlocked.Exchange(location1: ref m_jobResults, value: null)?.Dispose();
@@ -302,9 +314,13 @@ public sealed partial class SdfMeshPathBake {
         private int m_ended;
         // The clock its units' stages read their spans on (SdfMeshBakeReport.StageClock), so a stage a resume point carries
         // across units, and so across workers, is accounted as its units' own work.
-        private readonly SdfMeshBakeReport.StageClock m_clock = new();
+        private protected readonly SdfMeshBakeReport.StageClock m_clock;
+        // The geometry service can answer immediately. Expose its packet only once this unit has
+        // stopped writing the clock its continuation inherits, so the GPU wait charges no CPU time.
+        private protected Action? AfterClock;
 
-        private protected BakeJob(Kind kind) => JobKind = kind;
+        private protected BakeJob(Kind kind, SdfMeshBakeReport.StageClock? clock = null) =>
+            (JobKind, m_clock) = (kind, clock ?? new());
 
         /// <summary>The kinds of the bake's jobs, in the order its owner runs them (<see cref="JobOrder"/>).</summary>
         internal enum Kind : byte {
@@ -339,6 +355,9 @@ public sealed partial class SdfMeshPathBake {
                 if (step == JobStep.Done) { Volatile.Write(location: ref m_ended, value: 1); }
             } finally {
                 m_clock.End(outer: outer);
+                var after = AfterClock;
+                AfterClock = null;
+                after?.Invoke();
                 BakeProgress.Advance();
             }
             return step;
@@ -430,7 +449,7 @@ public sealed partial class SdfMeshPathBake {
         private Action? m_resumedDropped;
         private WorkBudget m_budget;
 
-        public StageJob(SdfMeshPathBake bake, Group group, bool urgent, int size, Action work, Func<Action, bool> run, Action drop) : base(kind: (urgent ? BakeJob.Kind.Answer : BakeJob.Kind.Stage)) {
+        public StageJob(SdfMeshPathBake bake, Group group, bool urgent, int size, Action work, Func<Action, bool> run, Action drop, SdfMeshBakeReport.StageClock? clock) : base(kind: (urgent ? BakeJob.Kind.Answer : BakeJob.Kind.Stage), clock: clock) {
             m_bake = bake;
             m_group = group;
             m_size = size;
@@ -456,8 +475,12 @@ public sealed partial class SdfMeshPathBake {
         // pool's bound or its job has been cancelled; false, carrying nothing, when the unit has time left or the calling
         // thread runs no stage.
         public static bool Defer(Action next, Action? dropped) => ((Running is { } stage) && (stage.m_budget.Spent || stage.CancellationRequested) && Carry(dropped: dropped, next: next));
-        // Carries `next` to a later unit of the stage the calling worker runs, whatever time its unit has left: the rest of
-        // resumable work whose budget ran out (Advance); false, carrying nothing, on a thread that runs no stage.
+        // Carry the group's lifetime and accounting across a geometry dispatch.
+        public static void WaitForGeometry(Action<SdfMeshPathBake, Group, SdfMeshBakeReport.StageClock> park) {
+            var stage = Running ?? throw new InvalidOperationException("A geometry dispatch requires a running bake stage.");
+            stage.m_group.HoldWork();
+            stage.AfterClock = () => park(stage.m_bake, stage.m_group, stage.m_clock);
+        }
         // A contended load gives its slot back. The current reader owns
         // exactly one wake-up for it, registered under the turn lock.
         public static bool WaitForRead(SdfMeshLibrary.Load load, Action next, Action? dropped) {
@@ -467,6 +490,7 @@ public sealed partial class SdfMeshPathBake {
             return false;
         }
 
+        // Carry the remaining resumable work to a later unit of this stage.
         public static bool Carry(Action next, Action? dropped) {
             if ((Running is not { } stage) || (stage.m_resumed is not null)) { return false; }
             stage.m_resumed = next;

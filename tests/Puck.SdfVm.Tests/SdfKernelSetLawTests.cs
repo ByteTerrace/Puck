@@ -139,7 +139,8 @@ public sealed class SdfKernelSetLawTests {
         Assert.NotEqual(expected: SdfWorldInterfaces.Stamp, actual: SdfWorldInterfaces.FieldStamp);
         Assert.All(
             action: kernel => Assert.Same(expected: SdfWorldInterfaces.MeshBakeLayout, actual: SdfKernelSet.LayoutOf(kernel: kernel)),
-            collection: [SdfKernel.MeshBakeMask, SdfKernel.MeshBake, SdfKernel.MeshBakeGradient, SdfKernel.MeshBakeSurface]
+            collection: [SdfKernel.MeshBakeMask, SdfKernel.MeshBake, SdfKernel.MeshBakeGradient, SdfKernel.MeshBakeSurface,
+                SdfKernel.MeshBakeCrossings, SdfKernel.MeshBakeContour]
         );
 
         // The recorded fingerprints are the model's: the host names the instruction set its kernels were generated against.

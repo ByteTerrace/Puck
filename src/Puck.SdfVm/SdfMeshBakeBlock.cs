@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Gpu;
 using Puck.Shaders;
 using static Puck.Shaders.ShaderParameterWriter;
 
@@ -20,6 +21,12 @@ public static class SdfMeshBakeBlock {
 
     private static int Offset(string member) =>
         ((int)Layout.BlockOffsetOf(member: member));
+
+    internal static void WriteGeometry(Span<byte> block, int rows) {
+        block.Clear();
+        WriteUInt32(block: block, offset: BakeWorkCounterRowOffset, value: GpuKernelCounters.DisabledRow);
+        WriteUInt32(block: block, offset: MeshBakeCountOffset, value: (uint)rows);
+    }
 
     /// <summary>Writes the mesh bake's pass block (<see cref="SdfWorldInterfaces.MeshBakeParameters"/>), all its mask
     /// and sampler read beside the extent the node writes: the live program's instance-mask width, the pass's rows of the

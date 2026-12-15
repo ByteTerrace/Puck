@@ -6,8 +6,8 @@ namespace Puck.SdfVm;
 /// The identity a bake keys the meshes it stores by (<see cref="SdfMeshStore"/>), with what it is made of: the code the
 /// bake runs on the CPU (<see cref="SdfMeshBakeClosure"/>) and the bytecode of the kernels that sample a group's field,
 /// <see cref="SdfKernel.MeshBakeMask"/>, <see cref="SdfKernel.MeshBake"/>, <see cref="SdfKernel.MeshBakeGradient"/> and
-/// <see cref="SdfKernel.MeshBakeSurface"/>, which hold the field interpreter and differ
-/// by backend, and the store's entry format version (<see cref="EntryVersion"/>), which owns what an entry's bytes mean to
+/// <see cref="SdfKernel.MeshBakeSurface"/>, the geometry kernels <see cref="SdfKernel.MeshBakeCrossings"/> and
+/// <see cref="SdfKernel.MeshBakeContour"/>, and the store's entry format version (<see cref="EntryVersion"/>), which owns what an entry's bytes mean to
 /// the decode the closure leaves out. A store records each identity's parts beside its entries, so a bake that misses names the part that
 /// changed (<see cref="SdfMeshStore.ExplainMisses"/>). Immutable.
 /// </summary>
@@ -80,9 +80,8 @@ public sealed class SdfMeshBakeIdentity {
     public int CodeRevision { get; }
     /// <summary>Gets the hash of the mask kernel's bytecode, or zero for a value alone.</summary>
     public UInt128 MaskKernel { get; }
-    /// <summary>Gets the hash of the three sampling kernels' bytecode (<see cref="SdfKernel.MeshBake"/>,
-    /// <see cref="SdfKernel.MeshBakeGradient"/>, then <see cref="SdfKernel.MeshBakeSurface"/>), or zero for a value
-    /// alone.</summary>
+    /// <summary>Gets the hash of the value, gradient, surface, crossing and contour kernels in dispatch order,
+    /// or zero for a value alone.</summary>
     public UInt128 BakeKernel { get; }
     /// <summary>Gets the code's members with their hashes (<see cref="SdfMeshBakeClosure.Members"/>); none for a value
     /// alone.</summary>
@@ -130,6 +129,8 @@ public sealed class SdfMeshBakeIdentity {
         hash.Append(source: kernels[SdfKernel.MeshBake].Span);
         hash.Append(source: kernels[SdfKernel.MeshBakeGradient].Span);
         hash.Append(source: kernels[SdfKernel.MeshBakeSurface].Span);
+        hash.Append(source: kernels[SdfKernel.MeshBakeCrossings].Span);
+        hash.Append(source: kernels[SdfKernel.MeshBakeContour].Span);
         return hash.GetCurrentHashAsUInt128();
     }
     /// <summary>Returns this identity as the running code derives it: itself while no update was applied since it was

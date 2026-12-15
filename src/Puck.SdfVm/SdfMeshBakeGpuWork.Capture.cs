@@ -14,8 +14,9 @@ namespace Puck.SdfVm;
 internal sealed partial class SdfMeshBakeGpuWork {
     private sealed class Capture : IDisposable {
         public required SdfMeshBakeBatch Batch { get; init; }
-        public required string Path { get; init; }
-        public required string Note { get; init; }
+        public required SdfMeshBakeCaptureArm.Request Request { get; init; }
+        public string Path => Request.Path;
+        public string Note => Request.Note;
         public required SdfProgram Program { get; init; }
         public required byte[] Block { get; init; }
         public required byte[] Points { get; init; }
@@ -36,9 +37,9 @@ internal sealed partial class SdfMeshBakeGpuWork {
     // inputs and records copies of the device buffers the gradient kernel read, each returned to the shader reads its
     // next user expects.
     private void RecordCapture(SdfMeshBakeBatch batch, SdfProgram program, IGpuBuffer masks, uint groups, in SdfGpuWorkRecording recording) {
-        if ((m_captureArm is null) || (Volatile.Read(location: ref m_capture) is not null) || !m_captureArm.Armed) { return; }
-        if ((m_captureArm.Selector is { } selector) && !batch.Lattices.Any(predicate: lattice => (lattice.Selector == selector))) { return; }
-        if (m_captureArm.Take() is not { } armed) { return; }
+        if (m_captureArm?.Pending is not { Geometry: null } pending || Volatile.Read(ref m_capture) is not null) { return; }
+        if (pending.Selector is { } selector && !batch.Lattices.Any(lattice => lattice.Selector == selector)) { return; }
+        if (m_captureArm.Take(pending) is not { } armed) { return; }
 
         var (words, transforms) = m_tables.BackgroundReadBuffers;
         var copies = new List<(IGpuReadbackBuffer Buffer, ulong Bytes, string Section)>(capacity: 3);
@@ -72,8 +73,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
         }
         Volatile.Write(location: ref m_capture, value: new Capture {
             Batch = batch,
-            Path = armed.Path,
-            Note = armed.Note,
+            Request = armed,
             Program = program,
             Block = m_block.ToArray(),
             Points = MemoryMarshal.AsBytes(span: points.AsSpan()).ToArray(),
@@ -147,18 +147,18 @@ internal sealed partial class SdfMeshBakeGpuWork {
             }
             if (answered == 0) {
                 // Nothing to compare: the next batch with gradients is taken instead.
-                m_captureArm?.Rearm(note: capture.Note, path: capture.Path);
+                m_captureArm?.Rearm(capture.Request);
                 m_captureArm?.Finish(outcome: $"capture to '{capture.Path}' skipped a batch the CPU could answer no lattice of; armed again");
                 return;
             }
             file.Set(name: SdfMeshBakeCapture.OracleSamples, bytes: oracle);
             file.Set(name: SdfMeshBakeCapture.OracleTaps, bytes: taps);
             file.Set(name: SdfMeshBakeCapture.Lattices, bytes: lattices);
-            if (m_captureArm?.UntilMiss == true) {
+            if (capture.Request.UntilMiss && m_captureArm is not null) {
                 var comparison = SdfMeshBakeReplay.Compare(capture: file, samples: samples);
 
                 if ((comparison.DistanceMisses == 0) && (comparison.ErrorSamples == 0)) {
-                    m_captureArm.Rearm(note: capture.Note, path: capture.Path);
+                    m_captureArm.Rearm(capture.Request);
                     m_captureArm.Finish(outcome: string.Create(provider: CultureInfo.InvariantCulture,
                         handler: $"capture to '{capture.Path}' passed over a matching batch ({comparison.Compared} samples, skipped {m_captureArm.Skipped}); armed again"));
                     return;

@@ -4,8 +4,8 @@ using System.Text;
 namespace Puck.SdfVm;
 
 /// <summary>
-/// One mesh bake batch's gradient dispatch, captured from a running World so the gradient kernel can be run again on the
-/// same inputs with any SPIR-V and its every sample compared against the CPU (<c>puck mesh replay-bake</c>): the pass
+/// One mesh bake dispatch captured from a running World and replayable against its CPU oracle
+/// (<c>puck mesh replay-bake</c>). Geometry packets carry their signs or local planes. A field batch carries the pass
 /// block, every buffer the gradient kernel reads (the program's words, the dynamic transforms, the sampled table, the
 /// point table and the instance masks the mask kernel wrote), the samples the device wrote, and the CPU's answer to each
 /// lattice that asks for gradients (<see cref="SdfMeshCpuField.Answer"/>) with which of its gradients are exact.
@@ -13,7 +13,7 @@ namespace Puck.SdfVm;
 /// byte), then its byte length (a little-endian 64-bit integer), then its bytes. Readers ignore sections they do not
 /// know.</para>
 /// </summary>
-public sealed class SdfMeshBakeCapture {
+public sealed partial class SdfMeshBakeCapture {
     /// <summary>The section holding the pass block's bytes.</summary>
     public const string PassBlock = "pass-block";
     /// <summary>The section holding the program's words as the World set bound them.</summary>
@@ -38,7 +38,7 @@ public sealed class SdfMeshBakeCapture {
     /// byte offset, its samples, its output mode (3 for a points lattice with gradients), whether the oracle answered it
     /// (one or zero), and its selector.</summary>
     public const string Lattices = "lattices";
-    /// <summary>The section holding the gradient dispatch's group count along x, a little-endian 32-bit integer.</summary>
+    /// <summary>The section holding the first dispatch's group count along x, a little-endian 32-bit integer.</summary>
     public const string Groups = "groups";
     /// <summary>The section holding a UTF-8 note on where the capture came from: the World's document, the device and
     /// whether the glyph atlas the kernel samples was the filler.</summary>

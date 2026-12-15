@@ -128,6 +128,8 @@ public sealed class SdfKernelSet {
         SdfKernel.MeshBake => "sdf-mesh-bake",
         SdfKernel.MeshBakeGradient => "sdf-mesh-bake-gradient",
         SdfKernel.MeshBakeSurface => "sdf-mesh-bake-surface",
+        SdfKernel.MeshBakeCrossings => "sdf-mesh-bake-crossings",
+        SdfKernel.MeshBakeContour => "sdf-mesh-bake-contour",
         SdfKernel.ShadowBlocks => "sdf-shadow-blocks",
         SdfKernel.ShadowWindow => "sdf-shadow-window",
         SdfKernel.MeshPose => "sdf-mesh-pose",
@@ -206,7 +208,8 @@ public sealed class SdfKernelSet {
             SdfKernel.ProbeTraceRays => SdfWorldInterfaces.ProbeTraceRaysLayout,
             SdfKernel.ProbeRelightRays or SdfKernel.ProbeCameraSampleRays => SdfWorldInterfaces.ProbeRelightRaysLayout,
             SdfKernel.ProbeCameraSample or SdfKernel.ProbeSelect or SdfKernel.ProbeCompact or SdfKernel.ProbeCache or SdfKernel.ProbeCombine or SdfKernel.ProbeLights => SdfWorldInterfaces.ProbeRelightLayout,
-            SdfKernel.MeshBakeMask or SdfKernel.MeshBake or SdfKernel.MeshBakeGradient or SdfKernel.MeshBakeSurface => SdfWorldInterfaces.MeshBakeLayout,
+            SdfKernel.MeshBakeMask or SdfKernel.MeshBake or SdfKernel.MeshBakeGradient or SdfKernel.MeshBakeSurface
+                or SdfKernel.MeshBakeCrossings or SdfKernel.MeshBakeContour => SdfWorldInterfaces.MeshBakeLayout,
             SdfKernel.ShadowBlocks => SdfWorldInterfaces.ShadowBlocksLayout,
             SdfKernel.ShadowWindow => SdfWorldInterfaces.ShadowWindowLayout,
             SdfKernel.MeshPose or SdfKernel.MeshStill => SdfWorldInterfaces.MeshLayout,

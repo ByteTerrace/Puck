@@ -41,6 +41,10 @@ public enum SdfKernel {
     /// each probe of the search (<see cref="Puck.SignedDistance.Baking.SdfEdgeRoot"/>), which runs whole in one
     /// dispatch.</summary>
     MeshBakeSurface,
+    /// <summary>Classifies a lattice's owned crossings.</summary>
+    MeshBakeCrossings,
+    /// <summary>Solves the cells' local dual planes.</summary>
+    MeshBakeContour,
     /// <summary>The shadow block reduction: each block of a shadow layer pair's fitted plane, depth bounds and glass
     /// flag, which the residency's shadow upload dispatches after each drawing into the pair and the surface pass
     /// classifies receivers by.</summary>
