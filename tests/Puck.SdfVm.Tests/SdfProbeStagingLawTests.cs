@@ -14,6 +14,7 @@ public sealed class SdfProbeStagingLawTests : SdfMeshIrradianceTestBase {
         var answers = typeof(SdfMeshIrradiance).GetProperty("GpuAnswer", Private)!.GetValue(volume)!;
         var begin = answers.GetType().GetMethod("BeginStage", Private)!;
         var owner = Assert.IsType<MemoryAccount.Owner>(answers.GetType().GetField("m_owner", Private)!.GetValue(answers));
+        Assert.Same(expected: Account, actual: owner.Account);
         OwnedBuffer<uint> Input(int index, int count) {
             var stage = begin.Invoke(answers, [index, count, true])!;
             return Assert.IsType<OwnedBuffer<uint>>(stage.GetType().GetField("Input", Private)!.GetValue(stage));

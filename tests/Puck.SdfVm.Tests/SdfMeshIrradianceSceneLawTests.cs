@@ -11,14 +11,18 @@ namespace Puck.SdfVm.Tests;
 /// new to it: new geometry builds alone, a move or a renumbered mesh builds nothing, and geometry a change set aside is
 /// taken back from the scene that retained it.
 /// </summary>
-public sealed class SdfMeshIrradianceSceneLawTests {
+public sealed class SdfMeshIrradianceSceneLawTests : IDisposable {
+    private readonly Puck.Hosting.Jobs.MemoryAccount m_account = SdfTestMemory.TraceAccount();
+
+    public void Dispose() => Assert.Empty(m_account.ReadOwners().Owners);
+
     [Fact]
     public void PagedInstancesKeepTheirDrawOrderThroughAnUploadAndARefill() {
         var cube = Cube();
         var draws = Enumerable.Range(0, 1025).Select(index => Draw(cube, Matrix4x4.CreateTranslation(4 * index, 0, 0), index)).ToArray();
         var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
         _ = SdfMeshRegion.Plan(draws, placements);
-        using var scene = SdfMeshIrradianceScene.Build(draws);
+        using var scene = SdfMeshIrradianceScene.Build(draws, account: m_account);
         var export = scene.ExportGpu(placements);
 
         Assert.Equal(draws.Length, scene.DrawCount);
@@ -37,7 +41,7 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         var draws = Draws(Sheet(144, 3), Cube());
         var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
         _ = SdfMeshRegion.Plan(draws, placements);
-        using var scene = SdfMeshIrradianceScene.Build(draws, jobs: jobs);
+        using var scene = SdfMeshIrradianceScene.Build(draws, jobs: jobs, account: m_account);
         var original = scene.ExportGpu(placements);
 
         scene.ReleaseHierarchy();
@@ -50,7 +54,7 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         var draws = Draws(Sheet(8, 3), Cube());
         var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
         _ = SdfMeshRegion.Plan(draws, placements);
-        using var first = SdfMeshIrradianceScene.Build(draws);
+        using var first = SdfMeshIrradianceScene.Build(draws, account: m_account);
         using var second = SdfMeshIrradianceScene.Build(draws, previous: first);
         var before = first.ExportGpu(placements);
         var hierarchy = first.HierarchyBytes;
@@ -87,7 +91,7 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         }
         var degenerate = new SdfMesh(positions: positions, indices: Enumerable.Range(0, positions.Length).Select(static i => (uint)i).ToArray());
         SdfMeshDraw[] draws = [.. Draws(Sheet(8, 3), Cube()), Draw(degenerate, Matrix4x4.Identity, 90)];
-        using var scene = SdfMeshIrradianceScene.Build(draws);
+        using var scene = SdfMeshIrradianceScene.Build(draws, account: m_account);
         Assert.Equal(SdfMeshProbeTrace.StackDepth - 2, scene.GeometryDepth);
         Assert.InRange(scene.TopDepth, 0, SdfMeshProbeTrace.StackDepth - 2);
         Assert.True(scene.MedianSplits > 0);
@@ -97,7 +101,7 @@ public sealed class SdfMeshIrradianceSceneLawTests {
     [Fact]
     public void NearestSurfaceAgreesWithAnIndependentWorldTriangleSearch() {
         var draws = Draws(Sheet(8, 3), Cube());
-        var scene = SdfMeshIrradianceScene.Build(draws)!;
+        using var scene = SdfMeshIrradianceScene.Build(draws, account: m_account);
         var triangles = Flatten(draws);
         foreach (var (point, _) in Rays()) {
             // Independent oracle: project to each triangle plane, then compare the interior projection and all edges.
@@ -133,10 +137,10 @@ public sealed class SdfMeshIrradianceSceneLawTests {
     [Fact]
     public void ADiagnosticHitCarriesOnlyItsOwnTransformedBakeCell() {
         var mesh = Cube() with { BakeCell = new Vector3(0.02f, 0.04f, 0.06f) };
-        var scene = SdfMeshIrradianceScene.Build([
+        using var scene = SdfMeshIrradianceScene.Build([
             Draw(mesh, Matrix4x4.CreateScale(2), 0),
             Draw(mesh with { BakeCell = Vector3.One }, Matrix4x4.CreateTranslation(10, 0, 0), 0),
-        ]);
+        ], account: m_account);
         Assert.NotNull(scene);
         Assert.True(scene.Intersect(new Vector3(0, 3, 0), -Vector3.UnitY, 10, out _, out _, out _, out var error));
         Assert.Equal(mesh.BakeCell.Length(), error, 0.000001f);
@@ -153,7 +157,7 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         var sheet = Sheet(quads: 8, materials: 3);
         var draws = Draws(sheet: sheet, cube: Cube());
         var sheets = draws.Where(predicate: draw => ReferenceEquals(objA: draw.Mesh, objB: sheet)).ToArray();
-        using var first = SdfMeshIrradianceScene.Build(draws: draws);
+        using var first = SdfMeshIrradianceScene.Build(draws: draws, account: m_account);
         using var kept = SdfMeshIrradianceScene.Build(draws: sheets, previous: first);
         var same = typeof(SdfMeshIrradianceScene).GetMethod(name: "SameGpuContent", bindingAttr: Hidden)!;
 
@@ -182,7 +186,7 @@ public sealed class SdfMeshIrradianceSceneLawTests {
 
         _ = SdfMeshRegion.Plan(draws, placements);
 
-        using var first = SdfMeshIrradianceScene.Build(draws: draws);
+        using var first = SdfMeshIrradianceScene.Build(draws: draws, account: m_account);
         var kept = SdfMeshIrradianceScene.Build(draws: draws.Take(count: 2).ToArray(), previous: first);
         using var trimmed = (SdfMeshIrradianceScene)typeof(SdfMeshIrradianceScene).GetMethod(name: "WithoutRetained", bindingAttr: Hidden)!.Invoke(obj: kept, parameters: null)!;
         var whole = kept.ExportGpu(placements: placements);
@@ -202,7 +206,7 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         }
         Assert.Equal(expected: whole, actual: trimmed.ExportGpu(placements: placements));
 
-        using var empty = SdfMeshIrradianceScene.Build(draws: []);
+        using var empty = SdfMeshIrradianceScene.Build(draws: [], account: m_account);
 
         Assert.Equal(expected: [0u, SdfMeshProbeTrace.RootWords, 0u], actual: empty.ExportGpu(placements: placements));
     }
@@ -334,15 +338,17 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         var sheet = Sheet(materials: 3, quads: 96);
         var cube = Cube();
         var draws = Draws(cube: cube, sheet: sheet);
-        var scene = SdfMeshIrradianceScene.Build(draws: draws)!;
+        using var scene = SdfMeshIrradianceScene.Build(draws: draws, account: m_account);
 
         Assert.Equal(expected: 4, actual: scene.DrawCount);
         Assert.Equal(expected: 2, actual: scene.GeometryCount);
         Assert.Equal(expected: ((2L * sheet.TriangleCount) + (2L * cube.TriangleCount)), actual: scene.TriangleCount);
         Assert.Equal(expected: (sheet.TriangleCount + (long)cube.TriangleCount), actual: scene.TrianglesBuilt);
         AnswersAsTheSearch(draws: draws, scene: scene);
-        Assert.Equal(expected: 0, actual: SdfMeshIrradianceScene.Build(draws: [Draw(dynamic: true, material: 0, matrix: Matrix4x4.Identity, mesh: cube)]).TriangleCount);
-        Assert.Equal(expected: 0, actual: SdfMeshIrradianceScene.Build(draws: [Draw(material: 0, matrix: Matrix4x4.CreateScale(scale: 0f), mesh: cube)]).TriangleCount);
+        using var moving = SdfMeshIrradianceScene.Build(draws: [Draw(dynamic: true, material: 0, matrix: Matrix4x4.Identity, mesh: cube)], account: m_account);
+        using var flat = SdfMeshIrradianceScene.Build(draws: [Draw(material: 0, matrix: Matrix4x4.CreateScale(scale: 0f), mesh: cube)], account: m_account);
+        Assert.Equal(expected: 0, actual: moving.TriangleCount);
+        Assert.Equal(expected: 0, actual: flat.TriangleCount);
     }
     // A long thin triangle across a face (what a merged polygon leaves) enters the hierarchy as pieces, each boxed tight,
     // and is still answered as one triangle: counted once, met wherever a ray crosses it, its longest edge first, second
@@ -353,12 +359,12 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         var cube = Cube();
         var slivers = Slivers();
         SdfMeshDraw[] draws = [.. Draws(cube: cube, sheet: sheet), Draw(material: 60, matrix: Matrix4x4.Identity, mesh: slivers)];
-        var scene = SdfMeshIrradianceScene.Build(draws: draws)!;
+        using var scene = SdfMeshIrradianceScene.Build(draws: draws, account: m_account);
 
         Assert.Equal(expected: ((2L * sheet.TriangleCount) + (2L * cube.TriangleCount) + slivers.TriangleCount), actual: scene.TriangleCount);
         AnswersAsTheSearch(draws: draws, scene: scene);
 
-        var alone = SdfMeshIrradianceScene.Build(draws: [Draw(material: 60, matrix: Matrix4x4.Identity, mesh: slivers)])!;
+        using var alone = SdfMeshIrradianceScene.Build(draws: [Draw(material: 60, matrix: Matrix4x4.Identity, mesh: slivers)], account: m_account);
         var positions = slivers.Positions.Span;
         var indices = slivers.Indices.Span;
 
@@ -398,12 +404,12 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         var sheet = library.Store(geometry: named, materials: [0, 1, 2], mesh: Sheet(materials: 3, quads: 96));
         var cube = Cube();
         var draws = Draws(cube: cube, sheet: sheet);
-        var first = SdfMeshIrradianceScene.Build(draws: draws)!;
+        using var first = SdfMeshIrradianceScene.Build(draws: draws, account: m_account);
 
         // New geometry in place of the cube: only it builds, and the cube is retained.
         var other = Sheet(materials: 2, quads: 8);
         var replaced = draws.Select(selector: draw => (ReferenceEquals(objA: draw.Mesh, objB: cube) && !draw.IsDynamic) ? draw with { Mesh = other } : draw).ToArray();
-        var swapped = SdfMeshIrradianceScene.Build(draws: replaced, previous: first)!;
+        using var swapped = SdfMeshIrradianceScene.Build(draws: replaced, previous: first);
 
         Assert.Equal(expected: (1, (long)other.TriangleCount, 1, (long)cube.TriangleCount), actual: (swapped.GeometriesBuilt, swapped.TrianglesBuilt, swapped.GeometriesReused, swapped.TrianglesRetained));
         AnswersAsTheSearch(draws: replaced, scene: swapped);
@@ -412,13 +418,13 @@ public sealed class SdfMeshIrradianceSceneLawTests {
         Assert.True(condition: library.TryTake(geometry: named, materials: [5, 6, 7], mesh: out var renumbered));
         Assert.Same(expected: sheet, actual: renumbered.GeometrySource);
         var moved = replaced.Select(selector: (draw, index) => (index == 0) ? draw.PlacedAt(objectToWorld: Matrix4x4.CreateTranslation(xPosition: 0f, yPosition: -0.25f, zPosition: 0f)) with { Mesh = renumbered } : draw).ToArray();
-        var shifted = SdfMeshIrradianceScene.Build(draws: moved, previous: swapped)!;
+        using var shifted = SdfMeshIrradianceScene.Build(draws: moved, previous: swapped);
 
         Assert.Equal(expected: (0, 0L), actual: (shifted.GeometriesBuilt, shifted.TrianglesBuilt));
         AnswersAsTheSearch(draws: moved, scene: shifted);
 
         // The cube comes back from the retained geometry, two scenes after it last drew.
-        var back = SdfMeshIrradianceScene.Build(draws: draws, previous: shifted)!;
+        using var back = SdfMeshIrradianceScene.Build(draws: draws, previous: shifted);
 
         Assert.Equal(expected: (0, 2, (long)other.TriangleCount), actual: (back.GeometriesBuilt, back.GeometriesReused, back.TrianglesRetained));
         AnswersAsTheSearch(draws: draws, scene: back);

@@ -79,6 +79,8 @@ public sealed class SdfMeshBakeGroupGlassLawTests {
 
         Assert.False(condition: (new SdfMeshDraw(identity: 1, material: 0, mesh: mesh, objectToWorld: Matrix4x4.Identity) { Glass = true }).IsStatic);
         Assert.True(condition: (new SdfMeshDraw(identity: 1, material: 0, mesh: mesh, objectToWorld: Matrix4x4.Identity)).IsStatic);
-        Assert.Equal(expected: 0, actual: SdfMeshIrradianceScene.Build(draws: [new SdfMeshDraw(identity: 1, material: 0, mesh: mesh, objectToWorld: Matrix4x4.Identity) { Glass = true }]).TriangleCount);
+        using var scene = SdfMeshIrradianceScene.Build(draws: [new SdfMeshDraw(identity: 1, material: 0, mesh: mesh, objectToWorld: Matrix4x4.Identity) { Glass = true }],
+            account: SdfTestMemory.TraceAccount());
+        Assert.Equal(expected: 0, actual: scene.TriangleCount);
     }
 }

@@ -594,8 +594,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     internal sealed class Answers : IDisposable {
         // A part borrows its input until it answers. The coordinator may leave before that happens
         // (Orphan), so the stage's input follows its answer all the way through device retirement.
-        private readonly Puck.Hosting.Jobs.MemoryAccount.Owner m_owner = Puck.Hosting.Jobs.MemoryAccount.Shared.CreateOwner(
-            name: "sdf.mesh-gi.probe-staging", memoryClass: MemoryClass.Fixed);
+        private readonly Puck.Hosting.Jobs.MemoryAccount.Owner m_owner;
         private readonly Stage[] m_stages = new Stage[Stages];
         private readonly OwnedBuffer<Vector4> m_placement;
         private readonly OwnedBuffer<uint> m_placementSlots;
@@ -622,7 +621,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
         /// <summary>Initializes a new instance of the <see cref="Answers"/> class, holding no storage until a call sizes it.</summary>
         /// <param name="allocator">The native allocator the buffers take their storage from, or <see langword="null"/> for the process's.</param>
-        internal Answers(IAllocator? allocator) {
+        /// <param name="account">The volume's host account for the staging buffers through device retirement.</param>
+        internal Answers(IAllocator? allocator, Puck.Hosting.Jobs.MemoryAccount account) {
+            m_owner = account.CreateOwner(name: "sdf.mesh-gi.probe-staging", memoryClass: MemoryClass.Fixed);
             Rows = new OwnedBuffer<uint>(allocator: allocator, observer: m_owner);
             m_placement = new(allocator, m_owner);
             m_placementSlots = new(allocator, m_owner);

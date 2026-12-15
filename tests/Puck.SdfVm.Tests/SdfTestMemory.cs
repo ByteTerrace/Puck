@@ -12,6 +12,10 @@ internal static class SdfTestMemory {
 
     // A machine with 64 GiB installed and no reading yet.
     public static MemoryAccount Account() => new(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L * Gibibyte));
+    // Offline traces measure geometry and lighting. A concurrent bake cannot take their
+    // workspace away between rays. Each law still pays for and releases its own storage.
+    public static MemoryAccount TraceAccount() => new(availablePhysicalBytes: static () => (8L * Gibibyte),
+        installedPhysicalBytes: (16L * Gibibyte), lowMemorySignaled: static () => false, reclaim: static () => { });
     // The segments of a discrete DirectX device.
     public static GpuMemorySegments Segments() => GpuMemorySegments.FromDirectX(profile: default);
     // Records a reading in which the device-local segment's budget is `localBudget` bytes.
