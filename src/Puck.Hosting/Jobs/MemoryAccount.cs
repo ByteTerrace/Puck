@@ -1660,8 +1660,9 @@ public sealed class MemoryAccount {
 
         /// <summary>Gets the allowance the owner's storage draws on.</summary>
         public MemoryAllowance Allowance => m_allowance;
-        // The account the owner reports to: a scheduler reads its room epoch to ask again for an admission it deferred.
-        internal MemoryAccount Account => m_account;
+        /// <summary>Gets the account the owner reports to. A product rebuilding a released table
+        /// charges the replacement workspace to this same account.</summary>
+        public MemoryAccount Account => m_account;
 
         // Under the account's lock.
         internal long HeldLocked => m_bytes;
