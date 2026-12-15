@@ -29,11 +29,9 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 - **Touches:** `ImageColorEncoding`, `WorldDefinitionValidator`, `SdfFrameBlock`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-light-stage.hlsli`, `src/Puck.SdfVm/Assets/Shaders/Sdf/shade/sdf-grid.hlsli`, `src/Puck.SdfVm/Assets/Shaders/Sdf/sky/`.
 - **After:** none.
 
-### 3. Render-scale-scaled temporal jitter period and views ink-lock bit
-- **Delivers:** `SdfWorldPackage.TemporalPeriod` scales with squared render-scale ratio (~14 at 0.75 render scale instead of fixed 8) and `views` emits an ink-lock bit carried into `sdf-resolve.comp.hlsl` so moving ink edges hold constant width without crawl.
-- **Done when:** At 0.75 render scale on the RTX 2060, pans across thin geometry match native temporal stability and saturation weight follows the scaled period, while moving inked outlines preserve authored pixel width without shimmering across temporal frames.
-- **Touches:** `SdfWorldPackage`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-light-stage.hlsli`, `src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-history-surface.hlsli`.
-- **After:** bake-and-residency 25.
+### 3. Verify temporal reconstruction and ink on the RTX 2060
+
+Compare a pan across thin geometry at native resolution and at 0.75 render scale. The lower scale uses a 14-sample jitter period and its moving history must saturate over that period. Check for the same temporal stability as at native resolution. Moving inked outlines must keep their authored pixel width without shimmering.
 
 ### 4. Celestial sky bodies (`render.sky.bodies`) and infinity-view external verification
 - **Delivers:** Authored `render.sky.bodies` simulates discs, crescents, and rings bound to named lights illuminating one another while deleting legacy fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`), and `InfinityViewFrame` qualifies live external sources against capture fills.
