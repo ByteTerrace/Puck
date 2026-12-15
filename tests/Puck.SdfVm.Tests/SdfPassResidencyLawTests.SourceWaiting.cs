@@ -77,7 +77,8 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
         Assert.Equal(expected: (captures + 1), actual: source.Captures);
         Assert.Equal(expected: FrameCompletion.NotYetRenderable, actual: view.Runtime.Render.Completion);
         Assert.Contains(expectedSubstring: BuildReason, actualString: view.Runtime.Render.Reason);
-        Assert.Contains(expectedSubstring: BuildReason, actualString: view.Passes.WithheldOf(instance: SdfTestView.Instance));
+        Assert.Contains(expectedSubstring: BuildReason, actualString: view.Passes.WithheldOf(instance: SdfTestView.Instance, published: true));
+        Assert.Null(view.Passes.WithheldOf(SdfTestView.Instance, published: false));
         Assert.True(condition: view.Residency.IsReady);
 
         source.Building = null;
@@ -86,7 +87,7 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
             reason: () => view.Runtime.Render.Reason
         );
         Assert.Null(@object: view.Residency.SourceWaiting);
-        Assert.Null(@object: view.Passes.WithheldOf(instance: SdfTestView.Instance));
+        Assert.Null(@object: view.Passes.WithheldOf(instance: SdfTestView.Instance, published: true));
     }
 
     // Films its frame, or nothing while a build stands, naming the build.

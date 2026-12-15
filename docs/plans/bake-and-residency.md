@@ -46,12 +46,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 4: Residency
 
-### 17. Step 5b: Priority eviction across residencies, pressure rungs 4–7, and in-device relocation
-- **Delivers:** Placed elastic detail evicts in `SdfResidencySelector` priority order (lowest first, letting fixed shader-pipeline replacements displace elastic bytes); `SdfWorldTables` sheds draw rows by distance and priority rather than list tail (`draws-shed`); pressure rungs 4–7 release unobserved worlds, drop observed windows to fallback (smallest display pixels first, never the occupied world), draw in occupied reach and haze (never nearer than interaction reach), and print shortfalls past device minimums; and kept meshes relocate via in-device GPU copy without host re-upload (`owed` flat, draws live).
-- **Done when:** Laws verify priority eviction, fixed-over-elastic displacement, distance-ordered `draws-shed`, rungs 4–7, and zero-bus-byte relocation; and on the RTX 4070 under a lowered device budget with fixed demand, `retiers` stays flat while evictions rise, `owed` does not rise during relocation, and 0 draws drop out of the frame.
-- **Touches:** `SdfResidencySelector`, `SdfMeshRegionArena`, `SdfMeshRegionStore`, `SdfWorldTables`, `SdfWorldPasses`, `SdfWorldResidency`.
-- **After:** none.
-
 ### 19. Step 4b: Same-frame capture closure, read-only portal occlusion, catch-up, and disclosure enforcement
 - **Delivers:** `RenderGraphRuntimeNode.ProduceFrame` and `WorldViewGraphHost.RootFilmedViews` seal after root camera placement and close same-frame producer discovery (`WorldScreenBinder.FitNestedCameraSkies`) to fixed point; `SdfWorldPasses.PortalOccluded` reads completed occlusion evidence without preparing residencies mid-capture; skipped residencies catch up by input kind (time seek, distance-accumulated `WorldGaitDrivers`, exposure reset on return); camera-sample and occlusion history key by view identity and binding generation; and disclosure is enforced on every bind and async GPU job install.
 - **Done when:** Laws verify first-turn filming-camera discovery, sky-screen discovery during pending graph replacement, distance-exact out-and-back gait catch-up, generation-guarded exposure and occlusion readbacks across slot reuse, and 0 forbidden frames or lighting installed after disclosure narrowing or revocation.
@@ -80,37 +74,23 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Sparse mapped backing is hardware-qualified on Direct3D 12 and Vulkan (verifying page alignment, separate binding queue, enhanced-barrier physical reuse, ray-query BLAS reads over sparse mesh regions, and measured L2 per-virtual-page driver overhead reserved in the workspace class).
 - **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) and the RTX 2060 warm player build (Direct3D 12 and Vulkan), the full-pool two-half budget-drop check passes: the releasable half lowers ledger held native bytes after fences with 0 new device allocations and 0 kept empty blocks, the obstructed half accounts for every pinned byte, `world.rows check on` is clean, and captures show 0 holes.
 - **Touches:** `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `VulkanLogicalDevice`, `DirectXHeapArena`, `VulkanMemoryArena`, `GpuMemoryPool`, `SdfMeshRegionStore`.
-- **After:** 17, 22.
+- **After:** 22.
 
-### 24. Step 9a: Lighting as a demand class, GPU probe placement, probe-cache compaction, and bounded byte ownership
-- **Delivers:** `SdfMeshIrradiance` reads demand points directly from `SdfResidencySelector`, sizes and allocates volume levels on demand ahead of first sight, moves probe placement (`SdfMeshIrradianceScene.TryNearestSurface`), depth classification (`SdfMeshProbeDepth`), and diagnostics onto the GPU trace, compacts sparse probe-cache block survivors, accounts `SdfMeshTraceBottoms` and `SdfMeshIrradianceScene.EstimateGpuWords` once under `SdfLightingHold` and `SdfMeshProbeScenes`, counts faulted exports in `SdfMeshProbeScenes`, and integrates lighting-floor debt and trace-scene rebuilds into `world.wait residency`.
-- **Done when:** GPU placement matches CPU placement probe-for-probe within 1 cm *(proposed)*; after a `worlds/gallery/gallery.puck` tour on the RTX 4070, `probe-cache-blocks` payload overhead is <= 1.25x *(proposed)* live probe bytes; retiering judge-admitted floors triggers 0 trace-scene rebuilds; and windowed wall-removal and draw-move stills match full retrace within capture noise (adding probe-spacing trace tier B only if `SdfMeshTraceJudge` declines > 10% of static floors).
-- **Touches:** `SdfMeshIrradiance`, `SdfMeshIrradianceScene`, `SdfMeshProbeDepth`, `SdfMeshProbeGpuWork`, `SdfMeshProbeScenes`, `SdfMeshTraceBottoms`, `SdfLightingHold`, `SdfMeshTraceJudge`.
-- **After:** none.
+### 25. Verify gallery memory and frame rate on the RTX 2060
 
-### 25. Step 9b: Lighting overlay, single-content residency sharing, and RTX 2060 device-bar fit
-- **Delivers:** Residencies with equal static scene keys and lighting inputs share one irradiance table (`trace-hits-device-bytes=0` on followers); duplicate content instances (including `sky$moon` and `routed$6~global4~moon`) share one residency via table overlays; resolve (`SdfWorldPackage.HistoryWindowWords` / `SDF_TEMPORAL_PERIOD`) compiles per temporal period for a shorter RTX 2060 window; and fixed shadow layers, screen-size targets, and `SdfLightingHold`'s coarsest rung fit within device bars.
-- **Done when:** On `worlds/debug/debug.puck` on the RTX 4070, `world.residency` lists 1 residency per distinct content with device memory <= 8192 MiB; and on the RTX 2060 warm player build (Vulkan, 1920x1080) over the `gallery` route, peak device memory stays <= 4608 MiB and loop 2 frame rate is >= 95% *(proposed)* of loop 1.
-- **Touches:** `SdfMeshIrradiance`, `SdfWorldResidency`, `WorldFramePresenter`, `SdfLightingHold`, `SdfWorldPackage`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `worlds/standard/quality.puck`.
-- **After:** 24.
-
-### 27. Step 8: Observed-use feedback from `SdfMeshOcclusion` into `SdfMeshPathBake.Retier`
-- **Delivers:** Per-phase GPU selection marks from `SdfMeshOcclusion` (read via `SdfWorldTables.ObserveSelectionMarks` and `RenderGraphSlotResults`, keyed by row generation and table epoch, carrying consumer class) split wanted detail into observed (used or within near eye reach) and speculative (unused past grace, admitted only into spare past observed demand, evicted first, and gated on re-admission by doubling `SdfMeshTier.BiasQuietFrames`).
-- **Done when:** Laws prove stale or dropped batches classify as unknown (never unused) and evicted speculative detail does not thrash; and on the RTX 4070 at the meadow under a lowered device budget, `detail-bias` drops by >= 1 half-rung versus before Step 8 with 0 eviction/re-request loops across a half turn.
-- **Touches:** `SdfMeshOcclusion`, `SdfWorldTables`, `RenderGraphSlotResults`, `SdfResidencySelector`, `SdfMeshPathBake`, `SdfMeshTier`.
-- **After:** 17.
+Use the warm player build with Vulkan at 1920×1080. Run two consecutive `gallery` loops in the same process. Record peak device memory and each loop's frame rate. Peak usage must stay within 4,608 MiB. Loop 2 should sustain at least 95% *(proposed)* of loop 1's frame rate.
 
 ### 28. Step 10a: Predicted portal arrival, residency areas, velocity lookahead, and Ambertide distance bound
 - **Delivers:** Predicted portal arrival (prototyped on paintings with unstored destination and marker, carrying matching lighting without advancing simulation), velocity-led lookahead demand with wake lead for parked worlds and turn-away cancellation, authored residency areas (occupied floors first, unoccupied evicting first), and distance-bounded residency on `worlds/concept/ambertide/ambertide.puck` bounding parked-reserve mesh tiers at strategy-camera distance.
 - **Done when:** On the controlled paintings walk on the RTX 4070, crossing slowest frame <= 16.67 ms and <= approach slowest frame, the destination marker is complete on the crossing frame, and unused predicted bytes free within 10 s of turning away; and Ambertide's running match mesh region drops from ~940 MB to <= 450 MB *(proposed)* on the Steam Machine.
 - **Touches:** `WorldPortalReach`, `SdfMeshDemand`, `SdfResidencySelector`, `SdfWorldResidency`, `worlds/concept/ambertide/ambertide.puck`.
-- **After:** 24, 27.
+- **After:** none.
 
 ### 29. Step 10b: Terrain source-tile seam verification, routed moon residency, and full seam-walk acceptance
 - **Delivers:** Terrain source tiles (`WorldPlacementStamper.SourceTilesOf`) reach authored 1.56 m relief spacing cleanly across the valley/north-west wall with verified mixed-tier seams; routed moon residency (`worlds/moon/moon.puck`) runs on the unified area/tier pipeline; and the benchmark crossing route drives free-flight and mixed-sound recording across all three crossings.
 - **Done when:** `puck mesh audit` reads 0 open and 0 non-manifold edges on all source-tile tiers with 0 rim or flight border cracks under mixed neighbor tiers; and the full seam walk (forecourt-to-gallery, painting-to-garden/routed world, gallery lift at walk, run, dash, and free flight) on the RTX 4070 (Direct3D 12 and Vulkan) and RTX 2060 warm player build passes with worst frame <= 16.67 ms, `steps.shed=0`, every residency degradation counter equal to 0, held plus reserved within device bars (4070: 8192 MiB host and device; 2060: 6144 MiB host and 4608 MiB device), 0 audio cuts or restarts, 0 dropped controls, 0 visual seams against settled captures, and `world.nesting`, `world.residency`, `host.memory owners`, plus `world.wait residency` confirming a seat, window, and full-scene sky with equivalent delivery share one routed destination.
 - **Touches:** `WorldPlacementStamper`, `SdfWorldResidency`, `WorldBenchmarks`, `worlds/moon/moon.puck`, `worlds/debug/debug.puck`.
-- **After:** 20, 23, 25, 28.
+- **After:** 20, 23, 28.
 
 ### 34. Parked text-bearing routed world across two kernel reloads
 - **Delivers:** A parked text-bearing routed world adopts two successive kernel reloads on wake, rebinds its glyph atlas, and draws current geometry and kernel generations.
@@ -118,17 +98,15 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `SdfWorldResidency`, `SdfWorldTables`, `WorldTextCatalog`, `WorldScreenBinder`.
 - **After:** none.
 
-### 35. Forced memory-refusal transition, exchange-pack retention, and lighting resumption
-- **Delivers:** Hardware verification confirms an actual memory refusal under lowered device budget keeps prior surfaces drawable up to queued exchange, settles refusals to a coarser tier or terminal outcome with account retirement, and resumes lighting.
-- **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) under a forced-refusal lowered-budget leg, `world.residency` records an actual refusal and account retirement, prior surfaces remain drawable until exchange submission, settlement reaches coarser or terminal state without holes, and lighting resumes.
-- **Touches:** `SdfMeshRegionStore`, `SdfMeshPathBake`, `SdfResidencySelector`, `SdfMeshIrradiance`, `MemoryAccount`.
-- **After:** 17, 24.
-
 ### 36. Windowed Vulkan portal replacement, reopening, and shutdown diagnostics
 - **Delivers:** Windowed Vulkan GPU resource diagnostics confirm zero leaks or validation errors across gallery portal exhibit replacement, reopening, and clean shutdown.
 - **Done when:** On the RTX 4070 windowed Vulkan build after settling gallery portal exhibits, GPU resource diagnostics report 0 leaks and 0 validation errors across mesh replacement, reopening, and clean shutdown.
 - **Touches:** `VulkanRenderer`, `SdfWorldResidency`, `SdfMeshRegionStore`, `WorldScreenBinder`.
 - **After:** 20.
+
+### 37. Verify cold landing with an unwritable store on the RTX 2060
+
+The original run under the `rtx2060` caps kept 69.8 MB of draw data outstanding for 1,350 seconds. Start the official World with a cold cache and keep the cache volume below its free-space reserve. Record skipped finished writes, elapsed time and peak host and device memory. Check that `world.wait residency` completes and `world.residency` shows `owed=0B`, no missing draws and no holes. Repeat with writes enabled and verify ordinary cache reuse.
 
 ## Stream 5: Allocation and churn
 
@@ -145,7 +123,7 @@ Run three `gallery` loops in the warm player with the `rtx2060` profile. Compare
 - **Delivers:** `MimallocAllocator` resident slack is bounded (giving mesh payloads and irradiance volumes dedicated heaps if live blocks pin empty pages), `WorldSnapshotStorage` cell columns have an owner row, and remaining per-frame and arrival-window managed garbage identified by `gc-verbose` and `puck host allocations` is eliminated.
 - **Done when:** On both the RTX 4070 (`worlds/official/official.puck` `gallery-quick`) and the RTX 2060 warm player build (`gallery`), `host.memory` native residual stays <= 10% of named native owners, arrival-window GC pauses >= 20 ms equal 0, and settled non-bake frame-thread allocation stays <= 10 KB *(proposed)* per frame.
 - **Touches:** `MimallocAllocator`, `MemoryAccount`, `WorldSnapshotStorage`.
-- **After:** 30, 32.
+- **After:** 32.
 
 ## Open findings
 

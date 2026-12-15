@@ -235,7 +235,7 @@ public sealed partial class RenderGraphRuntime {
     private enum PackageReason { Refusal, Waiting, Withheld }
 
     // The first reason of one kind a package of the instance's graph states for it.
-    private string? PackageReasonOf(int index, PackageReason kind) {
+    private string? PackageReasonOf(int index, PackageReason kind, bool published = false) {
         var factories = m_instanceFactories[index];
 
         if (factories.Length == 0) {
@@ -251,7 +251,7 @@ public sealed partial class RenderGraphRuntime {
                 ((kind switch {
                     PackageReason.Refusal => factory.RefusalOf(instance: name),
                     PackageReason.Waiting => factory.WaitingOf(instance: name),
-                    _ => factory.WithheldOf(instance: name),
+                    _ => factory.WithheldOf(instance: name, published: published),
                 }) is { } reason)
             ) {
                 return reason;

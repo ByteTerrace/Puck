@@ -70,7 +70,7 @@ public sealed partial class SdfWorldTables {
     private readonly GpuUploadRuns m_meshTransformReseats = new(capacity: GpuRegion.MaxCopyRuns);
     private readonly GpuUploadRuns m_reseatedDraws = new(capacity: GpuRegion.MaxCopyRuns);
 
-    private void PrepareMeshTransformCuts(SdfFrame frame) {
+    private void PrepareMeshTransformCuts(SdfFrame frame, StagedDraws draws) {
         m_meshTransformReseats.Clear();
         m_reseatedDraws.Clear();
         m_namedRowCuts.Clear();
@@ -85,11 +85,9 @@ public sealed partial class SdfWorldTables {
         if (m_meshTransformCutsAll) { SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.ReseatFallbacks); }
         if (!m_meshTransformCutsAll && (m_meshTransformReseats.Count == 0)) { return; }
 
-        // A roster walk is needed only on a cut, never for ordinary continuous movement. These indices are used only
-        // with the producer roster, whose row indices are also the staged indices.
-        var draws = frame.DrawRows;
-
-        if (!m_meshTransformCutsAll && (draws.Rows is { } rows)) {
+        // The producer index is valid only when rows keep their addresses. On a projected
+        // table scan just the surviving rows for slots whose history the cut changes.
+        if (!m_meshTransformCutsAll && !draws.Projected && draws.Rows is { } rows) {
             // Dressed rows say which of them read a cut slot: those that name one as their frame slot, the skinned rows
             // and a clip's carried copies (SdfMeshRows.AddRowsReading), each judged as the walk would judge it.
             m_reseatCandidates.Clear();

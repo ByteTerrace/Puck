@@ -6,6 +6,8 @@ public static class SdfMeshProbeTrace {
     public const int HitCount = SdfMeshIrradianceProbe.DepthSize * SdfMeshIrradianceProbe.DepthSize;
     /// <summary>FP32 signed distance, then material and packed normal, per ray.</summary>
     public const int HitWords = 2 * HitCount;
+    /// <summary>The trace answer carries the hit row, classified octahedral depth, and a float4 clearance trial.</summary>
+    public const int PlacementWords = HitWords + SdfMeshIrradianceProbe.DepthWords + 4;
     /// <summary>The reserved material for a hit outside the packed material range.</summary>
     public const int UnknownMaterial = ushort.MaxValue;
     /// <summary>Low bits of a node link holding its leaf count; zero names two children.</summary>

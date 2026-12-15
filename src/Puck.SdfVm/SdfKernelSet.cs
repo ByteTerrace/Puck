@@ -57,6 +57,15 @@ public sealed class SdfKernelSet {
     /// <summary>Gets every kernel, in pipeline order.</summary>
     public static IReadOnlyList<SdfKernel> Kernels { get; } = Enum.GetValues<SdfKernel>();
 
+    /// <summary>Returns the precompiled resolve whose stationary layout matches the graph's storage.</summary>
+    /// <param name="windowWords">The history window's words per output pixel.</param>
+    /// <returns>The on-demand kernel matching that layout.</returns>
+    public static SdfKernel ResolveOf(ulong windowWords) => windowWords switch {
+        SdfWorldPackage.CompactHistoryWindowWords => SdfKernel.ResolveCompact,
+        SdfWorldPackage.HistoryWindowWords => SdfKernel.Resolve,
+        _ => throw new ArgumentOutOfRangeException(nameof(windowWords)),
+    };
+
     /// <summary>The deployed kernel tree (<c>Assets/Shaders/Sdf</c> next to the application, where the <c>Puck.SdfVm</c>
     /// reference copies the bytecode its build compiles; the bytecode is a build product, never tracked in git). A source
     /// checkout's tree is <c>src/Puck.SdfVm/Assets/Shaders/Sdf</c>, whose build writes the bytecode in place.</summary>
@@ -170,6 +179,7 @@ public sealed class SdfKernelSet {
         SdfKernel.SkyEnvironmentPublish => "sdf-sky-environment-publish",
         SdfKernel.ScreenEmission => "sdf-screen-emission",
         SdfKernel.Resolve => "sdf-resolve",
+        SdfKernel.ResolveCompact => "sdf-resolve-compact",
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(kernel), actualValue: kernel, message: "Not an SDF kernel."),
     };
     /// <summary>Returns the optional device capabilities a kernel variant depends on (<see cref="GpuOptionalCapabilities"/>):
@@ -213,7 +223,7 @@ public sealed class SdfKernelSet {
             SdfKernel.ShadowBlocks => SdfWorldInterfaces.ShadowBlocksLayout,
             SdfKernel.ShadowWindow => SdfWorldInterfaces.ShadowWindowLayout,
             SdfKernel.MeshPose or SdfKernel.MeshStill => SdfWorldInterfaces.MeshLayout,
-            SdfKernel.Resolve => SdfWorldInterfaces.ResolveParameters.Layout,
+            SdfKernel.Resolve or SdfKernel.ResolveCompact => SdfWorldInterfaces.ResolveParameters.Layout,
             SdfKernel.Sky or SdfKernel.Composite or SdfKernel.CompositeSurvey or SdfKernel.CompositeOrdinary or SdfKernel.CompositeDeferred or SdfKernel.Particles or SdfKernel.ParticlesPlain => SdfWorldInterfaces.SkyParameters.Layout,
             SdfKernel.Glass or SdfKernel.GlassPlain or SdfKernel.GlassTiles or SdfKernel.GlassReflections => SdfWorldInterfaces.GlassParameters.Layout,
             SdfKernel.BloomDown or SdfKernel.BloomUp or SdfKernel.Display => SdfWorldInterfaces.OpticsParameters.Layout,

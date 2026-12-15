@@ -12,7 +12,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 ## What exists
 
-- `PreparedShaderBindings`, `worlds/standard/quality.puck`, `SdfWorldShadows`, `sdfLocalAdaptationGain`, `ImageColorEncoding`, `SdfViewExposures`, `SdfWorldPackage.TemporalPeriod` (fixed 8), `InfinityViewFrame`, `SdfWallpaperFold` (4 continuous groups `Pmm`, `P4M`, `P3M1`, `P6M`), `SdfShadeGloss`, `SdfParticles` (`budget`/`lightTexel`), `ClosingPoint`, `SdfMeshAudit` (`ClosedCrossings`), and `FixedEllipsoidProjection` / `sdfEllipse2D` (`IsSpheroid` lowering) are built.
+- `PreparedShaderBindings`, `worlds/standard/quality.puck`, `SdfWorldShadows`, `sdfLocalAdaptationGain`, `ImageColorEncoding`, `SdfViewExposures`, `SdfWorldPackage.TemporalPeriod` (scaled with render resolution), `InfinityViewFrame`, `SdfWallpaperFold` (4 continuous groups `Pmm`, `P4M`, `P3M1`, `P6M`), `SdfShadeGloss`, `SdfParticles` (`budget`/`lightTexel`), `ClosingPoint`, `SdfMeshAudit` (`ClosedCrossings`), and `FixedEllipsoidProjection` / `sdfEllipse2D` (`IsSpheroid` lowering) are built.
 - `SdfGlass`, `sdfGlassLitAt`, `sdfGlassThicknessAt` (path-length only), single-solid submerged `winding == 1` scattering/absorption in `sdf-glass-stage.hlsli`, `SdfFlow`, `sdfApplyFlow`, `sdfGlassFrontDistanceOf`, `FieldLattice.StepFlow` directional `m_flowFlux` rows, operand geometry (`CreationMotion.OperandShapes`, `SdfInstanceRange.Operands`, `SdfMeshGeometryBuilder.AppendOperands`, `SdfMeshPathBake.Revisit` currently gated at `OperandSettleFrames = 6`), `worlds/standard/water.puck` templates, and `worlds/debug/water-arc.puck` / `water-chain-tests.puck` exist; no hydrology lab file exists in `worlds/debug/labs/` yet.
 
 ## Stream 1: Rendering passes, colour, sky, and air lighting
@@ -21,7 +21,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 - **Delivers:** Hardware profiling of the prewarmed RTX 2060 player build over the gallery route (`table=rtx2060`, Direct3D 12 and Vulkan) confirms `PreparedShaderBindings` shading without JIT shader compilation, attributes `views` and `surface` occupancy/spills (`views-bins` `rate-held`), adds a compact render-resolution `views` epilogue for `sdf-resolve.comp.hlsl` if capture limits prove register/memory-op bound rather than bandwidth bound, and qualifies shared shadow cascade timing and dirty-rect updates.
 - **Done when:** On the RTX 2060 warm player build at 1920x1080 high quality, worst frame < 16.7 ms on both backends with 0 runtime shader compiles, `world.residency` shadow GPU time < 2 ms/frame on RTX 4070 and RTX 2060 (`shadow-<entry>.static` whole redraws only on turn tolerance/cell cross/static change, `.live` rects only on motion, secondary views draw no shadow pass, and no partial sliced redraws appear).
 - **Touches:** `PreparedShaderBindings`, `worlds/standard/quality.puck`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-world-views.comp.hlsl`.
-- **After:** bake-and-residency 25.
+- **After:** none.
 
 ### 2. Incident exposure metering, `ImageColorEncoding` join enforcement, and display-constant decoding
 - **Delivers:** `sdfLocalAdaptationGain` feeds an authored incident-metering mode so sun-lit snow and rock settle together; `ImageColorEncoding` adds nits scale and applied exposure and refuses linear-light `Window` sessions wired to working-image display screens; working-image sky `disc`/`panorama` sources and display-referred shader/grid constants (`screenStandby`, `curvatureInkColor`, `previewTint`, `sdf-grid.hlsli` colors) decode properly; and 18% grey cards are qualified across all view topologies.
@@ -29,11 +29,9 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 - **Touches:** `ImageColorEncoding`, `WorldDefinitionValidator`, `SdfFrameBlock`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-light-stage.hlsli`, `src/Puck.SdfVm/Assets/Shaders/Sdf/shade/sdf-grid.hlsli`, `src/Puck.SdfVm/Assets/Shaders/Sdf/sky/`.
 - **After:** none.
 
-### 3. Render-scale-scaled temporal jitter period and views ink-lock bit
-- **Delivers:** `SdfWorldPackage.TemporalPeriod` scales with squared render-scale ratio (~14 at 0.75 render scale instead of fixed 8) and `views` emits an ink-lock bit carried into `sdf-resolve.comp.hlsl` so moving ink edges hold constant width without crawl.
-- **Done when:** At 0.75 render scale on the RTX 2060, pans across thin geometry match native temporal stability and saturation weight follows the scaled period, while moving inked outlines preserve authored pixel width without shimmering across temporal frames.
-- **Touches:** `SdfWorldPackage`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-light-stage.hlsli`, `src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-history-surface.hlsli`.
-- **After:** bake-and-residency 25.
+### 3. Verify temporal reconstruction and ink on the RTX 2060
+
+Compare a pan across thin geometry at native resolution and at 0.75 render scale. The lower scale uses a 14-sample jitter period and its moving history must saturate over that period. Check for the same temporal stability as at native resolution. Moving inked outlines must keep their authored pixel width without shimmering.
 
 ### 4. Celestial sky bodies (`render.sky.bodies`) and infinity-view external verification
 - **Delivers:** Authored `render.sky.bodies` simulates discs, crescents, and rings bound to named lights illuminating one another while deleting legacy fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`), and `InfinityViewFrame` qualifies live external sources against capture fills.
@@ -71,7 +69,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 - **Delivers:** `SdfMeshStore` separates read-only package caches from per-version writable install caches; contour placement fixes blended-gradient crossings and sub-cell faces closing to one crease (resolving groove/box junctions, smooth-subtraction rims, shin blades, thin sheets, and remaining boot/wedge reversals while verifying finest refinement splits are never skipped); and the whole-world stored-mesh audit classifies glyphs, sampled regions, unstored groups, and audited groups separately.
 - **Done when:** Zero rightly-facing regressions, zero wrongly-facing triangles across the 14 blend exhibits, improved/clean mech-suit rim and wedge reversals on both Direct3D 12 and Vulkan stored-mesh audits with authored-bounds deviation tracking missing geometry, and unchanged/improved cold-bake timing.
 - **Touches:** `SdfMeshStore`, `SdfSampledLattice`, `SdfDualContouring`, `SdfMeshPathBake`, `SdfMeshAudit`, `MeshCommand`.
-- **After:** bake-and-residency 10.
+- **After:** none.
 
 ### 10. Exact non-uniform scale distance for triaxial ellipsoid and capsule
 - **Delivers:** Adds a device law matching HLSL `sdfEllipse2D` to `FixedEllipsoidProjection` across extreme radii (`2^-13` to `2^20` m), adds an exact 3D triaxial ellipsoid `SdfShapeType` with bracketed 1D root evaluation (with error intervals in `SdfFieldEvaluator` and costs in `SdfShadeCost`), and lowers non-uniformly scaled capsules through the triaxial ellipsoid elongation.

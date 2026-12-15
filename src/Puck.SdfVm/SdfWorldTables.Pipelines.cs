@@ -84,9 +84,7 @@ public sealed partial class SdfWorldTables {
                 ShadowExitPipeline.GroupLayoutHandles.SequenceEqual(second: other.ShadowExitPipeline.GroupLayoutHandles) &&
                 ShadowGlassPipeline.GroupLayoutHandles.SequenceEqual(second: other.ShadowGlassPipeline.GroupLayoutHandles) &&
                 GlassPipeline.GroupLayoutHandles.SequenceEqual(second: other.GlassPipeline.GroupLayoutHandles) &&
-                ((m_pipelines.OptionalPipeline(kernel: SdfKernel.Resolve) is not { } resolve) ||
-                    ((other.m_pipelines.OptionalPipeline(kernel: SdfKernel.Resolve) is { } otherResolve) &&
-                        resolve.GroupLayoutHandles.SequenceEqual(second: otherResolve.GroupLayoutHandles))) &&
+                SharesResolve(other, SdfKernel.Resolve) && SharesResolve(other, SdfKernel.ResolveCompact) &&
                 ReferenceEquals(
                     objA: MeshRenderPass,
                     objB: other.MeshRenderPass
@@ -101,6 +99,11 @@ public sealed partial class SdfWorldTables {
                 )
             )
         );
+
+    private bool SharesResolve(SdfWorldTables other, SdfKernel kernel) =>
+        m_pipelines.OptionalPipeline(kernel) is not { } resolve ||
+        (other.m_pipelines.OptionalPipeline(kernel) is { } otherResolve &&
+            resolve.GroupLayoutHandles.SequenceEqual(otherResolve.GroupLayoutHandles));
 
     /// <summary>Installs a kernel reload prepared by <see cref="SdfWorldPipelines.PrepareReload"/> at a render-thread
     /// boundary, preserving buffers, images, descriptors and scene state. Nothing waits for the GPU: the changed

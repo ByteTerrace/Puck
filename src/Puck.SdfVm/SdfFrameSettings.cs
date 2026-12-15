@@ -26,6 +26,8 @@ public readonly record struct SdfFrameSettings {
     /// upstream). Every pass block carries it as <c>farDistance</c> (<see cref="SdfFrameBlock"/>), which the cadence
     /// signature folds, so a change re-renders.</summary>
     public float FarDistance { get; init; } = SdfFrame.DefaultFarDistance;
+    /// <summary>Distance in metres the presentation must keep clear for interactions and targeting.</summary>
+    public float InteractionReach { get; init; }
     /// <summary>The far distance, in world units, the world's bake is planned at (<see cref="SdfMeshBakeGroup.Plan{T}"/>,
     /// which clamps an unbounded group's bound to it), or <see langword="null"/> for <see cref="FarDistance"/>. A view that
     /// ends its march at a depth of its own (a sky layer showing another world) sets <see cref="FarDistance"/> alone and

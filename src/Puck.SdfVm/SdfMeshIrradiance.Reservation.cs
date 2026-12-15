@@ -7,7 +7,20 @@ namespace Puck.SdfVm;
 public sealed partial class SdfMeshIrradiance {
     // What the residency's lighting reservation is sized from (Reserve): the trace words the frame's static draws need.
     // The frame thread's alone, as Stage is.
-    private readonly TraceEstimate m_traceEstimate = new();
+
+    internal string? ResidencyPending {
+        get {
+            // The scene and first usable light are admission work. Later history sweeps
+            // can keep improving a resident volume while the player moves.
+            lock (m_gate) {
+                if (SceneOwed) { return "its static trace scene is rebuilding"; }
+                if (m_volumeReplacementOwed) { return "its irradiance floor awaits allocation"; }
+                if (OwesViews) { return "its views await first light or a visible relight"; }
+                if (m_gpuTrace?.UploadingScene == true) { return "its trace scene awaits device publication"; }
+                return null;
+            }
+        }
+    }
 
     // Sizes the residency's lighting reservation (SdfLightingHold): the table, the hit cache and the occluded-light masks
     // at their bound (MaskBytesOf) of the layout the frame asks for, which the probe service allocates as its first
@@ -41,7 +54,7 @@ public sealed partial class SdfMeshIrradiance {
 
             layouts[at] = (Table: (long)SdfMeshProbeGpuWork.FeedbackBytes(volumeWords: (layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)), Cache: checked(((long)SdfMeshProbeGpuWork.HitCacheBytes(capacity: HitCapacityOf(layout: layout))) + masks + shared));
         }
-        return rungs[hold.Reserve(layouts: layouts, traceBytes: (m_traceEstimate.Update(draws: frame.DrawRows) * sizeof(uint)))];
+        return rungs[hold.Reserve(layouts: layouts, traceBytes: hold.TraceBytesFor(frame))];
     }
 
     // The trace words a frame's static draws need in the probe scenes (SdfMeshIrradianceScene.EstimateGpuWords): each
@@ -49,7 +62,7 @@ public sealed partial class SdfMeshIrradiance {
     // (TraceDraws): its group's floor pieces where it traces the floor (at the placement's first piece), else its own
     // mesh, whether or not its words stand yet. Kept by the rows the draws' journal names, as the scene key is
     // (StaticKey), so a frame whose static draws stand costs nothing.
-    private sealed class TraceEstimate {
+    internal sealed class TraceEstimate(SdfLightingGeometry geometry) {
         private readonly GpuRowCursor m_cursor = new();
         private readonly GpuUploadRuns m_runs = new(capacity: GpuRegion.MaxCopyRuns);
         private readonly GpuRowCursor m_entryCursor = new();
@@ -61,7 +74,15 @@ public sealed partial class SdfMeshIrradiance {
         private SdfMesh?[] m_traced = [];
         private bool[] m_floors = [];
         private int m_extent;
-        private long m_geometryWords;
+        public void Clear() {
+            foreach (var key in m_geometries.Keys) { geometry.Remove(key); }
+            m_geometries.Clear();
+            m_traced = [];
+            m_floors = [];
+            m_extent = 0;
+            m_instanceWords = 0;
+            geometry.Cover();
+        }
         private long m_instanceWords;
 
         // Folds the rows the journal names since the last update and returns the words in all.
@@ -100,7 +121,8 @@ public sealed partial class SdfMeshIrradiance {
             m_extent = draws.Count;
             m_cursor.Commit();
             m_entryCursor.Commit();
-            return checked(m_geometryWords + m_instanceWords);
+            geometry.Cover();
+            return m_instanceWords;
         }
         private void Remove(int row) {
             if (m_traced[row] is null) { return; }
@@ -120,10 +142,10 @@ public sealed partial class SdfMeshIrradiance {
                 count += sign;
                 if (count == 0) {
                     _ = m_geometries.Remove(key: key);
-                    m_geometryWords -= held;
+                    geometry.Remove(key);
                     continue;
                 }
-                if (count == 1 && sign > 0) { m_geometryWords += held; }
+                if (count == 1 && sign > 0) { geometry.Add(key, held * sizeof(uint)); }
                 m_geometries[key] = (count, held);
             }
         }

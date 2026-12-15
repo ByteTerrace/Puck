@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
+using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting.Jobs;
 using Xunit;
@@ -72,9 +74,226 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
         ServiceTrim(tables: rig.Engine);
         Assert.Throws<ObjectDisposedException>(testCode: () => feedback.Buffer(slot: 0));
     }
-    [Fact]
-    public void ForgettingOnlyATailRelandsStandingMeshesWhenTheDestinationShrinks() {
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "get_RowStamp")]
+    private static extern SdfMeshRowStamp Stamp(SdfWorldTables tables);
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "Original")]
+    private static extern uint Original(ref SdfMeshRowStamp stamp, uint identity);
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "set_ResidentReach")]
+    private static extern void Reach(SdfResidencyGrant grant, float value);
+
+    [Theory]
+    [InlineData("mesh-draws")]
+    [InlineData("mesh-entries")]
+    public void RefusedGrowthKeepsTheNearTailThroughLandingAndRestoresTheHeldFrame(string part) {
         using var rig = new Rig(1);
+        const int Count = SdfWorldTables.MinimumDrawCapacity;
+        var surface = HostDraw("standing", 0);
+        var rows = Enumerable.Range(0, Count + 1).Select(i =>
+            surface.PlacedAt(Matrix4x4.CreateTranslation(Count - i, 0, 0)) with { Identity = i }).ToArray();
+        var frame = Frame(rig.LiveProgram, 0f, Transforms(1)) with { MeshDraws = rows };
+        rig.Engine.MeshDemand = new SdfMeshDemand();
+        rig.Engine.MeshDemand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Gpu.DestinationPages = (name, bytes) => name.Part == part
+            ? throw new GpuMemoryRefusedException((long)bytes, "local", name.Part, byDevice: true) : null;
+
+        rig.Engine.Pack(frame);
+        Assert.Equal((uint)Count, rig.Engine.MeshDrawCount);
+        Assert.Equal(Count, rig.Engine.MeshEntryCount);
+        Assert.Contains("draws-shed=1 ", rig.Engine.DescribeLanding());
+        var stamp = Stamp(rig.Engine);
+        var last = SdfVisibility.IdentityOf(SdfVisibilityKind.Mesh, Count - 1);
+        Assert.Equal((uint)Count, SdfVisibility.SourceOf(Original(ref stamp, last)));
+        Assert.Equal(1u, SdfVisibility.SourceOf(Original(ref stamp, SdfVisibility.IdentityOf(SdfVisibilityKind.Mesh, 0))));
+        rig.Engine.SubmitUpload();
+
+        Puck.Testing.TestLiveness.Until(reason: rig.Engine.DescribeLanding, step: () => {
+            rig.Engine.GpuWork.Pump(rig.Engine);
+            return rig.Engine.MeshStands(surface.Mesh);
+        });
+        Assert.True(rig.Engine.DrawsAwaitMeshes);
+        rig.Engine.StageLandedMeshes(frame);
+        rig.Engine.SubmitUpload();
+        Assert.False(rig.Engine.DrawsAwaitMeshes);
+        Assert.Equal(stamp, Stamp(rig.Engine));
+
+        rig.Gpu.DestinationPages = null;
+        rig.Engine.StageLandedMeshes(frame);
+        rig.Engine.SubmitUpload();
+        Assert.Equal((uint)Count + 1, rig.Engine.MeshDrawCount);
+        Assert.Contains("draws-shed=0 ", rig.Engine.DescribeLanding());
+        var restored = Stamp(rig.Engine);
+        Assert.Equal(last, Original(ref restored, last));
+        Assert.Equal((uint)Count, SdfVisibility.SourceOf(Original(ref stamp, last)));
+    }
+
+    [Fact]
+    public void AnEntryLimitStillAdmitsEveryPlacementOfAKeptLook() {
+        using var rig = new Rig(1);
+        var (rows, writer) = SdfMeshRows.Create();
+        const int Count = SdfWorldTables.MinimumEntryCapacity;
+        var looks = writer.AllocateEntries(Count + 1);
+        var placements = writer.Allocate(Count + 2);
+        var surface = HostDraw("shared", 0);
+        SdfRowChecks.Enabled = true;
+        try {
+            for (var index = 0; index <= Count; index++) {
+                writer.SetEntry(looks, index, surface.OwnLook);
+                var draw = surface.PlacedAt(Matrix4x4.CreateTranslation(Count - index, 0, 0)) with { Entry = index };
+                writer.Set(placements, index, draw, new(Host: index));
+            }
+            // The most distant placement still fits because the nearest one secured its look.
+            writer.Set(placements, Count + 1, surface.PlacedAt(Matrix4x4.CreateTranslation(500, 0, 0)) with { Entry = Count }, new(Host: Count + 1));
+            writer.Publish();
+            var frame = Frame(rig.LiveProgram, 0f, Transforms(1)) with { MeshRows = rows };
+            rig.Engine.MeshDemand = new SdfMeshDemand();
+            rig.Engine.MeshDemand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+            rig.Gpu.DestinationPages = static (name, bytes) => name.Part == "mesh-entries"
+                ? throw new GpuMemoryRefusedException((long)bytes, "local", name.Part, byDevice: true) : null;
+            LandRootCut(rig, frame);
+            Assert.Equal(Count, rig.Engine.MeshEntryCount);
+            Assert.Equal((uint)Count + 1, rig.Engine.MeshDrawCount);
+            var stamp = Stamp(rig.Engine);
+            Assert.Same(rows, stamp.Rows);
+            Assert.Equal(1u, SdfVisibility.SourceOf(Original(ref stamp, SdfVisibility.IdentityOf(SdfVisibilityKind.Mesh, 0))));
+            Assert.Equal((uint)Count + 1, SdfVisibility.SourceOf(Original(ref stamp, SdfVisibility.IdentityOf(SdfVisibilityKind.Mesh, Count))));
+            var replacement = HostDraw("replacement", 0);
+            writer.SetEntry(looks, Count, replacement.OwnLook);
+            writer.Publish();
+            LandRootCut(rig, frame);
+            Assert.True(rig.Engine.MeshStands(replacement.Mesh));
+            Assert.Null(rig.Engine.RowCheckFailure);
+        } finally {
+            SdfRowChecks.Enabled = false;
+            writer.StartOver();
+        }
+    }
+
+    [Fact]
+    public void ReachKeepsTheBoundaryAndEveryRenderedEyeBeforeRequestingGrowth() {
+        using var rig = new Rig(1);
+        var rows = Enumerable.Range(0, SdfWorldTables.MinimumDrawCapacity + 1).Select(i => HostDraw($"far-{i}", 20 + i)).ToList();
+        rows.Add(HostDraw("boundary", 0));
+        var frame = Frame(rig.LiveProgram, 0f, Transforms(1)) with { MeshDraws = rows };
+        var demand = rig.Engine.MeshDemand = new SdfMeshDemand();
+        demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        Reach(rig.Engine.Grant, 5f);
+        rig.Gpu.DestinationPages = static (name, _) => name.Part is "mesh-draws" or "mesh-entries"
+            ? throw new InvalidOperationException("Out-of-reach draws asked for growth.") : null;
+        LandRootCut(rig, frame);
+        Assert.Equal(1u, rig.Engine.MeshDrawCount);
+        Assert.Equal(1, rig.Engine.MeshEntryCount);
+        Assert.Contains($"draws-shed=0 reach-shed={rows.Count - 1} ", rig.Engine.DescribeLanding());
+        var stamp = Stamp(rig.Engine);
+        var first = SdfVisibility.IdentityOf(SdfVisibilityKind.Mesh, 0);
+        Assert.Equal((uint)rows.Count - 1, SdfVisibility.SourceOf(Original(ref stamp, first)));
+
+        var camera = CameraSnapshot.LookAt(fieldOfViewRadians: 1f, position: new Vector3(20, 0, -5),
+            target: new Vector3(20, 0, 0), viewportHeight: 64, viewportWidth: 64);
+        demand.Observe(SdfDisplayDemand.Capture([frame.Views[0], frame.Views[0] with { Camera = camera }], 1080));
+        rig.Engine.StageLandedMeshes(frame);
+        rig.Engine.SubmitUpload();
+        Assert.Equal(2u, rig.Engine.MeshDrawCount);
+        var second = Stamp(rig.Engine);
+        Assert.Equal(first, Original(ref second, first));
+        Assert.Equal((uint)rows.Count - 1, SdfVisibility.SourceOf(Original(ref stamp, first)));
+
+        rig.Gpu.DestinationPages = null;
+        Reach(rig.Engine.Grant, float.PositiveInfinity);
+        rig.Engine.StageLandedMeshes(frame);
+        rig.Engine.SubmitUpload();
+        Assert.Equal((uint)rows.Count, rig.Engine.MeshDrawCount);
+        Assert.Contains("draws-shed=0 reach-shed=0 ", rig.Engine.DescribeLanding());
+    }
+
+    [Fact]
+    public void ARefusedDrawGrowthKeepsAStandingFloorUnconditionallyAndRestoresItsBand() {
+        using var rig = new Rig(1);
+        var fine = HostDraw("fine", 0) with { Band = new(SdfMeshBandRole.Fine, Vector3.Zero, 1, 1, 1, 1) };
+        var floor = HostDraw("floor", 0) with { Band = new(SdfMeshBandRole.Floor, Vector3.Zero, 1, 1, 0, 0) };
+        var frame = Frame(rig.LiveProgram, 0f, Transforms(1)) with { MeshDraws = [fine, floor] };
+        rig.Engine.MeshDemand = new SdfMeshDemand();
+        rig.Engine.MeshDemand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        LandRootCut(rig, frame);
+        float BandPixel() => MemoryMarshal.Cast<byte, float>(rig.Gpu.DeviceLocalOf("mesh-entries").AsSpan())[SdfMeshRecord.EntryBandWord + 4];
+
+        Assert.Equal(1f, BandPixel());
+        var other = fine with { Band = default, Identity = "other" };
+        var enlarged = frame with {
+            MeshDraws = [fine, floor, .. Enumerable.Repeat(other, SdfWorldTables.MinimumDrawCapacity - 1)],
+        };
+        rig.Gpu.DestinationPages = static (name, bytes) => name.Part == "mesh-draws"
+            ? throw new GpuMemoryRefusedException((long)bytes, "local", name.Part, byDevice: true) : null;
+        RenderRootCut(rig, enlarged);
+        Assert.Equal((uint)SdfWorldTables.MinimumDrawCapacity, rig.Engine.MeshDrawCount);
+        Assert.False(rig.Engine.DrawsAwaitMeshes);
+        var stamp = Stamp(rig.Engine);
+        Assert.Equal(1u, SdfVisibility.SourceOf(Original(ref stamp, SdfVisibility.IdentityOf(SdfVisibilityKind.Mesh, 0))));
+        Assert.Equal(0f, BandPixel());
+
+        rig.Gpu.DestinationPages = null;
+        RenderRootCut(rig, frame);
+        Assert.Equal(2u, rig.Engine.MeshDrawCount);
+        Assert.Equal(1f, BandPixel());
+    }
+
+    [Fact]
+    public void AReachCutPreservesBothTiersAndRemapsTheSharedFloorRun() {
+        using var rig = new Rig(1);
+        var (rows, writer) = SdfMeshRows.Create();
+        SdfRowChecks.Enabled = true;
+        try {
+            var entries = writer.AllocateEntries(3);
+            var placements = writer.Allocate(5);
+            var other = HostDraw("far", 50);
+            var fine = HostDraw("detail", 0) with { Band = new(SdfMeshBandRole.Fine, Vector3.Zero, 1, 1, 2, 1) };
+            var floor = HostDraw("floor", 0) with { Band = new(SdfMeshBandRole.Floor, Vector3.Zero, 1, 1, 0, 0) };
+            writer.SetEntry(entries, 0, other.OwnLook);
+            writer.SetEntry(entries, 1, fine.OwnLook);
+            writer.SetEntry(entries, 2, floor.OwnLook);
+            writer.Set(placements, 0, other with { Entry = 0 }, new(Host: 0));
+            for (var copy = 0; copy < 2; copy++) {
+                var pose = Matrix4x4.CreateTranslation(copy, 0, 0);
+                writer.Set(placements, 1 + 2 * copy, fine.PlacedAt(pose) with { Entry = 1 }, new(Host: copy + 1));
+                writer.Set(placements, 2 + 2 * copy, floor.PlacedAt(pose) with { Entry = 2 }, new(Host: copy + 1));
+            }
+            writer.Publish();
+            var frame = Frame(rig.LiveProgram, 0f, Transforms(1)) with { MeshRows = rows };
+            rig.Engine.MeshDemand = new SdfMeshDemand();
+            rig.Engine.MeshDemand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+            LandRootCut(rig, frame);
+            Reach(rig.Engine.Grant, 6f);
+            rig.Engine.StageLandedMeshes(frame);
+            rig.Engine.SubmitUpload();
+            Assert.Equal(4u, rig.Engine.MeshDrawCount);
+            Assert.Equal(2, rig.Engine.MeshEntryCount);
+            Assert.False(rig.Engine.DrawsAwaitMeshes);
+            Assert.Contains("draws-shed=0 reach-shed=1 ", rig.Engine.DescribeLanding());
+            var words = MemoryMarshal.Cast<byte, uint>(rig.Gpu.DeviceLocalOf("mesh-entries").AsSpan());
+            const int Band = SdfMeshRecord.EntryBandWord;
+            Assert.Equal(BitConverter.SingleToUInt32Bits(1f), words[Band + 4]);
+            Assert.Equal(1u, words[Band + 5]);
+            Assert.Equal(1u, words[Band + 6]);
+            Assert.Equal(BitConverter.SingleToUInt32Bits(-1f), words[SdfMeshRecord.EntryWords + Band + 4]);
+            var records = MemoryMarshal.Cast<byte, uint>(rig.Gpu.DeviceLocalOf("mesh-draws").AsSpan());
+            for (var i = 0; i < 4; i++) { Assert.Equal(i % 2, SdfMeshRegion.EntryOf(records[(i * SdfMeshRecord.DrawWords)..])); }
+            Reach(rig.Engine.Grant, float.PositiveInfinity);
+            rig.Engine.StageLandedMeshes(frame);
+            rig.Engine.SubmitUpload();
+            Assert.Equal(5u, rig.Engine.MeshDrawCount);
+            Assert.Equal(3, rig.Engine.MeshEntryCount);
+            Assert.Null(rig.Engine.RowCheckFailure);
+        } finally {
+            SdfRowChecks.Enabled = false;
+            writer.StartOver();
+        }
+    }
+
+    [Fact]
+    public void AStandingPrefixGrowsAndShrinksOnTheDeviceWithoutLandingItAgain() {
+        using var rig = new Rig(1, meshPages: new GpuBufferPages(16L << 20));
+        rig.Gpu.DestinationPages = static (name, bytes) => name.Part == "mesh-region" ? new GpuBufferPages((long)bytes) : null;
         var small = HostDraw(identity: "standing", x: 1);
         var tail = small with { Mesh = new SdfMesh(new Vector3[(1 << 21)], new uint[] { 0, 1, 2 }) };
         var frame = Frame(program: rig.LiveProgram, time: 0, transforms: Transforms(slots: 1)) with { MeshDraws = new[] { small } };
@@ -82,6 +301,8 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
         LandRootCut(frame: frame, rig: rig);
         frame = frame with { MeshDraws = new[] { small, tail }, MeshDrawsRevision = 1 };
         rig.Engine.Pack(frame: frame);
+        Assert.False(rig.Engine.OwesMesh(small.Mesh));
+        Assert.True(rig.Engine.MeshStands(small.Mesh));
         rig.Engine.SubmitUpload();
         var held = rig.Engine.MeshRegionBytes;
         // The arena's relocations of standing meshes are its compactions (the mesh store's line), which forgetting only
@@ -91,6 +312,7 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
         frame = frame with { MeshDraws = new[] { small }, MeshDrawsRevision = 2 };
         rig.Engine.Pack(frame: frame);
         rig.Engine.SubmitUpload();
+        var written = rig.Engine.DescribeLanding().Split(' ').Single(value => value.StartsWith("written=", StringComparison.Ordinal));
         // The trim is served on the frame thread, as a residency serves it before every prepared frame.
         MemoryAccount.Shared.TrimCaches();
         ServiceTrim(tables: rig.Engine);
@@ -101,6 +323,9 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
         Assert.True(condition: rig.Engine.MeshStands(mesh: small.Mesh));
         Assert.False(condition: rig.Engine.DrawsAwaitMeshes);
         Assert.Contains(relocations, rig.Engine.DescribeLanding());
+        Assert.Contains(written, rig.Engine.DescribeLanding());
+        Assert.Contains("owed=0B ", rig.Engine.DescribeLanding());
+        Assert.DoesNotContain("gpu-carried=0B ", rig.Engine.DescribeLanding());
     }
     [Fact]
     public void ARefusedCachedFloorIsEvictedAndDoesNotCountAsPendingOrFailed() {

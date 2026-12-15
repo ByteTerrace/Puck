@@ -583,7 +583,7 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     float hidden = smoothstep(0.0, SdfReflectBehindPixels, walked);
     // After a cut the destination colour has only the sample phases its resolve has actually accumulated.
     // Give it those phases' share of the reflection, leaving the rest to the volume until a full period lands.
-    float phases = saturate(float(passGroup.historyFrames) / float(SDF_TEMPORAL_PERIOD));
+    float phases = saturate(float(passGroup.historyFrames) / sdfHistoryWeightCap());
     // `visible` is the share of the history's read that shows the hit rather than an occluder it stood behind.
     float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - hidden) * visible);
     float coverage = saturate(sum.a);

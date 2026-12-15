@@ -39,6 +39,21 @@ public sealed class ReaderEpochs<T> where T : EpochRetired<T> {
         }
     }
 
+    /// <summary>Gets a lock-free hint that <see cref="Reclaim"/> could hand back storage. A worker can check this
+    /// after its last write without polling a busy reader. A concurrent hold or retirement can change the answer.
+    /// Only <see cref="Reclaim"/> decides what is safe to release.</summary>
+    public bool CanReclaim {
+        get {
+            var current = (int)(Volatile.Read(location: ref m_epoch) & 1L);
+            var previous = current ^ 1;
+
+            // The first advance frees the previous bucket. The second also needs the current readers to have left.
+            return Volatile.Read(location: ref m_active[previous]) == 0L &&
+                (Volatile.Read(location: ref m_count[previous]) != 0 ||
+                 (Volatile.Read(location: ref m_count[current]) != 0 && Volatile.Read(location: ref m_active[current]) == 0L));
+        }
+    }
+
     /// <summary>Opens a hold for a span of reads of published storage; disposing it ends the hold.</summary>
     /// <returns>The hold.</returns>
     public Hold Enter() {

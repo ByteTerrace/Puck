@@ -20,8 +20,9 @@
 //   identity, as Direct3D 12's does, pays for every command it reads, empty or not).
 //
 // Draws are counted on the GPU, into the pass's drawn counts past the work counter rows (GpuKernelCounters.DrawnWords).
-// On a marked frame (header bit 8) a view counts each staged draw's submitted triangles and the opaque target's
-// winning pixels. A cascade records its chosen level (SdfMeshOcclusion, SdfWorldTables.ObserveSelectionMarks).
+// On a marked frame (header bit 8) each row carries its record and entry generations and the phases that actually
+// placed commands for it. A cascade also marks its level. A view asked for a diagnostic survey adds its submitted
+// triangles and the opaque target's winning pixels (SdfMeshOcclusion, SdfWorldTables.ObserveSelectionMarks).
 // The controls' header holds the draw count and pyramid levels, and the compaction row the slots a phase holds and where
 // the compact lists and group counts start; each phase writes one GpuDrawIndirectCommand a candidate at the candidate's
 // slot, empty where it draws nothing, with the identity first and the vertex offset and first instance zero.
@@ -129,8 +130,10 @@ void sdfOcclusionDepth(uint2 dims, uint level, uint2 group, uint lane) {
     }
 }
 
-// Three words per staged view draw. Only the marked frame's compaction and final target write these counts.
+// Each selection mark is a generation pair and a phase mask with the cascade level above its low byte.
+// Only a view asked for diagnostics sets the survey base. Three more words per draw then follow the marks.
 uint sdfOcclusionMarkWord(uint draw) { return SDF_MESH_MARK_BASE + 3u * draw; }
+uint sdfOcclusionSurveyWord(uint draw) { return sdfMeshOcclusionCandidates[SDF_COMMAND_ROW].z + 3u * draw; }
 
 // The area of the unclipped triangle in grid pixels, by the homogeneous determinant. A vertex at or behind
 // the near plane leaves the subpixel count conservative. The projection's lens translation cancels.
@@ -153,7 +156,7 @@ void sdfOcclusionCoverage(uint id, uint2 dims) {
     uint draw = uint(texel.y) - 1u;
     SdfMeshHit hit;
     if (draw < sdfMeshOcclusionCandidates[0].x && sdfMeshResolveHit(draw, uint(texel.z), hit)) {
-        uint word = sdfOcclusionMarkWord(draw);
+        uint word = sdfOcclusionSurveyWord(draw);
         InterlockedAdd(sdfMeshOcclusionCountsRW[word + 1u], 1u);
         if (sdfOcclusionSubpixel(hit, view, dims)) { InterlockedAdd(sdfMeshOcclusionCountsRW[word + 2u], 1u); }
     }
@@ -244,6 +247,7 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
     uint count = sdfMeshOcclusionCandidates[0].x;
     bool views = (sdfMeshOcclusionCandidates[0].z & 2u) == 0u;
     bool marking = (sdfMeshOcclusionCandidates[0].w & 8u) != 0u;
+    bool survey = sdfMeshOcclusionCandidates[SDF_COMMAND_ROW].z != 0u;
     uint group = (candidate / SDF_MESH_SELECTION_GROUP_SIZE);
     uint slot = (((phase * row.x) + candidate) * SdfOcclusionCommandWords);
     uint groupSlots = (((phase * row.x) + (group * SDF_MESH_SELECTION_GROUP_SIZE)) * SdfOcclusionCommandWords);
@@ -367,7 +371,7 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
         vertices = slotVertices;
         if (views) {
             uint segment = slotIdentity >> SDF_MESH_LEVEL_SHIFT;
-            sdfOcclusionCountLevel(segment == SdfMeshRelativeGlass ? 0u : segment, vertices / 3u, marking);
+            sdfOcclusionCountLevel(segment == SdfMeshRelativeGlass ? 0u : segment, vertices / 3u, survey);
         }
     }
     if (clustered) {
@@ -395,12 +399,15 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
             sdfMeshOcclusionDrawsRW[(word + 4u)] = 0u;
             sdfMeshOcclusionDrawsRW[(word + 5u)] = 0u;
             vertices += 3u * triangles;
-            sdfOcclusionCountLevel(level, triangles, marking);
+            sdfOcclusionCountLevel(level, triangles, survey);
             at++;
         }
     }
-    if (views && marking && vertices != 0u) {
-        InterlockedAdd(sdfMeshOcclusionCountsRW[sdfOcclusionMarkWord(candidate)], vertices / 3u);
+    if (marking && vertices != 0u) {
+        // Each member of an instanced run, and each phase of a clustered draw, reaches this point independently.
+        uint level = views ? 0u : min((slotIdentity >> SDF_MESH_LEVEL_SHIFT), ((1u << SDF_MESH_MARK_BITS) - 1u));
+        InterlockedOr(sdfMeshOcclusionCountsRW[sdfOcclusionMarkWord(candidate) + 2u], (1u << phase) | (level << 8u));
+        if (survey) { InterlockedAdd(sdfMeshOcclusionCountsRW[sdfOcclusionSurveyWord(candidate)], vertices / 3u); }
     }
     // The vertices the phase's kept commands rasterize, summed a wave at a time into its vertex word, which a pass reads
     // back as the work it drew (SdfKernelInterfaces.MeshVertexCountBase).
@@ -433,21 +440,6 @@ void sdfOcclusionCompact(uint candidate, uint local, bool scatter, bool late) {
     }
 }
 
-// Marks a cascade draw a phase selected for submission: its level plus one in its SDF_MESH_MARK_BITS bits of the counts' mark
-// words. Every phase of a draw draws the level the early step chose, so two phases' marks OR to that level's.
-void sdfOcclusionMark(uint draw, uint level) {
-    const uint perWord = (32u / SDF_MESH_MARK_BITS);
-    uint words;
-    uint stride;
-
-    sdfMeshOcclusionCountsRW.GetDimensions(words, stride);
-
-    uint word = (SDF_MESH_MARK_BASE + (draw / perWord));
-
-    if (word < words) {
-        InterlockedOr(sdfMeshOcclusionCountsRW[word], (min((level + 1u), ((1u << SDF_MESH_MARK_BITS) - 1u)) << ((draw % perWord) * SDF_MESH_MARK_BITS)));
-    }
-}
 
 // The texel span a draw's box test starts at (two by two), and the span a portal slab's reads, finer since a
 // portal's view costs a whole chain of passes and the sight step runs one thread a screen.
@@ -830,6 +822,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     if (id.x < header.x) {
         uint draw = id.x;
         uint record = sdfMeshRecord(draw);
+        // Even a zero phase mask must identify the surface the GPU considered. Keep both halves of its generation.
+        if (marking && step == SDF_OCCLUSION_EARLY_STEP) {
+            uint word = sdfOcclusionMarkWord(draw);
+            sdfMeshOcclusionCountsRW[word] = sdfMeshRecordWord(record + SDF_MESH_GENERATION_WORD);
+            sdfMeshOcclusionCountsRW[word + 1u] = sdfMeshLookWord(record, SDF_MESH_ENTRY_GENERATION_WORD);
+        }
         uint flags = sdfSelectionFlags(record);
         // A draw whose entry shows no mesh (absent, empty or past the table) draws nothing and keeps no history.
         bool absent = !sdfMeshShows(record);
@@ -838,7 +836,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         // Every shadow drawing is a split-exit staging (SdfWorldShadows.Stage), and none of them selects a draw that casts
         // no shadow (SdfMeshRecord.NoShadowFlag); it keeps its history as a filtered draw does. A view leaves out a draw
         // its thinning stands at nothing (sdfMeshThinScale; a shadow drawing thins nothing) the same way.
-        bool filtered = (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((flags & SDF_MESH_GLASS_FLAG) == 0u)) ||
+        // A settled product and the live world are mutually exclusive, even for neutral rows.
+        bool filtered = (flags & SDF_MESH_FAR_OVERLAY_FLAG) != sdfMeshOcclusionCandidates[SDF_COMMAND_ROW].w ||
+            (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((flags & SDF_MESH_GLASS_FLAG) == 0u)) ||
             ((drawAudience != 0u) && (drawAudience != audience)) || (splitExit && ((flags & SDF_MESH_NO_SHADOW_FLAG) != 0u)) ||
             (sdfMeshThinScale(record, SDF_THIN_VIEWER) == 0.0);
         if (absent || filtered) {
@@ -1031,12 +1031,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
             // Optical draws execute once, independently of the two entry phases.
             draws += glassEmit ? 1u : 0u;
             vertices += glassEmit ? count : 0u;
-            if (marking && (exitEmit || glassEmit)) { sdfOcclusionMark(draw, level); }
         }
         emit = opaqueEmit && depthLayer;
         draws += emit ? 1u : 0u;
         vertices += emit ? count : 0u;
-        if (splitExit && marking && emit) { sdfOcclusionMark(draw, level); }
         }
     }
 

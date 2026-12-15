@@ -24,8 +24,8 @@ public sealed partial class SdfMeshRegionStore {
             packs = pool.CreateChannel<LandingJob>(capacity: PackCapacity, discard: static job => job.Dropped = true, name: "sdf-mesh-region");
             (m_packPool, m_packOwner, m_packs) = (pool, owner, packs);
         }
-        job.Submitted = true;
         pool.Submit(channel: packs, job: job, owner: owner);
+        job.Submitted = true;
     }
     // Takes every pack that settled since the last drain: its words are ready to land, or its fault to answer. Under the
     // gate, on whichever thread takes, one at a time, so the channel's reading is handed on as each drain ends.

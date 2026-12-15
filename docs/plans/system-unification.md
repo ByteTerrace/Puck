@@ -1,27 +1,19 @@
 # System unification work list
 
-This finite work list consolidates the remaining unbuilt unification work for incremental change propagation, residency-driven scatter streaming, single labelled seed derivation, unified GPU work-rate estimation, and `DisplayShare` naming disambiguation. Items are ordered for landing within two streams with explicit cross-stream dependencies by item number. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
+This finite work list consolidates the remaining unbuilt unification work for residency-driven scatter streaming, single labelled seed derivation, unified GPU work-rate estimation, and `DisplayShare` naming disambiguation. Dependencies refer to the numbers assigned to each item. An item's number is its name: a landed item's section goes, and the rest keep theirs. Delete this file when the last item lands. A threshold marked *(proposed)* is an agent's estimate the owner has not confirmed: an agent working its item asks the owner to confirm or change it before treating it as the bar.
 
 ## Settled
 
-- **One home answers each shared question; separate domains stay apart.** Presentation and simulation never merge contact fields (`WorldSolidField`, `WorldPlacementStamp`, `WorldPresentationField`, `WorldColliderSet`); memory admission (`MemoryAccount`) and frame GPU time (`SdfGpuWorkBudget`) stay separate schedulers; authority interest never reads client view demand; `SdfFarProduct` plans apart from `SdfMeshPathBake`; water simulation bed lattices stay apart from drawn ground and height fields; and irradiance trace scenes stay apart from staged shadow casters until trace scenes build incrementally.
+- **Shared inputs and independent decisions.** Presentation and simulation maintain separate contact fields. `MemoryAccount` governs memory admission and `SdfGpuWorkBudget` schedules GPU time. Authority interest is independent of client view demand. `SdfFarProduct` plans separately from `SdfMeshPathBake`. Water simulation bed lattices stay separate from drawn ground and height fields. Irradiance and shadow updates share static caster changes while keeping separate spatial indexes.
 - **Swap-remove scatter seating holds.** `WorldScatterView.LayOut` and `SdfCompositionFrameSource.SeatCopies` reuse slot identities via swap-remove and `SdfMeshInstance` references, so dropping a copy does not restage later copies.
 
 ## What exists
 
-- `GpuChangedRows`, `SdfWorldTables.StaticCasterChanged`, and `SdfWorldTables.NoteMotion` drive draw motion scopes and distant-shadow dirty rectangles, while `SdfMeshIrradiance` still diffs static draw multisets; `WorldSolidField` builds whole on `WorldInstallKind.Full` (`IRegionalContactField.TryDifference` exists only on analytic `FixedStaticContactField`).
+- `SdfWorldTables` reports static caster changes to the irradiance trace scene and distant shadows. `GpuChangedRows` records draw motion ranges. `WorldSolidField` builds the whole field on `WorldInstallKind.Full`. Only the analytic `FixedStaticContactField` implements `IRegionalContactField.TryDifference`.
 - `SdfProgram.Of`, `SdfProgram.SharesField`, `SdfProgram.Project` (`SdfFieldProjection`), lazy GPU packing (`SdfProgram.AppearanceSection`), and `WorldDocumentInputs` exist.
 - `WorldFramePresenter` still feeds only boot-presentation host viewer positions via `NoteScatterViewers` to `WorldSceneEmitter` (`WorldSessionSceneEmitter` streams no scatter). `WorldScatterGenerator`, `Pcg3dLatticeNoise`, `ProgressiveBlueNoise`, `DigitalNetSampler`, `WorldFormPieces`, `FixedFlockSteering.IndexPhase`, and `worlds/standard/scatter.puck` derive seeds with separate constants (`Pcg3dLatticeNoise.NoiseSeedStreamZ` still exists). `SdfGpuWorkRate` now fits fixed overhead and per-unit costs for bake, probe and upload jobs. `WorldRenderSettings.DisplayHeightShare` sets nested quality and `SdfFrame.DisplayAreaShare` weighs the background budget.
 
-## Stream 1: Incremental change propagation
-
-### 1. Irradiance trace scene reads `SdfWorldTables` changed boxes
-- **Delivers:** `SdfMeshIrradiance` builds its trace scene incrementally and reads changed static-caster boxes from `SdfWorldTables`, deleting `SdfMeshIrradiance.ChangedBoxes`.
-- **Done when:** On the RTX 4070 over the gallery benchmark route before removing the diff, `sdf.mesh-gi` changed box counts match the multiset diff identically, then `ChangedBoxes` is removed with 0 GI regression across wall-removal and moving-draw stills.
-- **Touches:** `SdfMeshIrradiance`, `SdfWorldTables`, `SdfMeshIrradianceScene`.
-- **After:** bake-and-residency 24.
-
-## Stream 2: Shared demand, seeding, and cost fits
+## Shared demand, seeding, and cost fits
 
 ### 4. Scatter streams around residency demand points
 - **Delivers:** Scatter streaming reads mapped viewer points from the residency demand (`SdfMeshDemand.Display`) through whichever scene emitter draws a world, fixing the confirmed defect where session-scene portals and screens draw no scatter and deleting `WorldFramePresenter`'s separate scatter viewer list (`NoteScatterViewers`).
@@ -39,7 +31,7 @@ This finite work list consolidates the remaining unbuilt unification work for in
 - **Delivers:** Probe Trace/RecordRead/Structures and mesh/buffer uploads (`SdfWorldTables`) observe `GpuSeconds` through `SdfGpuWorkRate` (`RobustDecayedRegression` with fixed per-job intercept) removing `SdfGpuWork.UploadCopyBytesPerSecond`, and the confirmed naming conflict between height share (`WorldRenderSettings.DisplayShare`) and pixel area share (`SdfFrame.DisplayShare`) is resolved into distinct unambiguous names.
 - **Done when:** Upload and probe estimators converge below 2x median estimate error on `world.residency` during cold gallery runs on the RTX 4070, `UploadCopyBytesPerSecond` is deleted, and `WorldRenderSettings` / `SdfFrame` compile and test cleanly with matching height/area terminology.
 - **Touches:** `SdfGpuWorkRate`, `SdfMeshProbeGpuWork`, `SdfGpuWork`, `SdfWorldTables`, `WorldRenderSettings`, `SdfFrame`, `WorldFramePresenter`.
-- **After:** bake-and-residency 15.
+- **After:** none.
 
 ---
 

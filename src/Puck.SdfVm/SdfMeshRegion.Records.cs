@@ -132,7 +132,8 @@ public static partial class SdfMeshRegion {
             (skinned ? ((keepsBound ? (held & SdfMeshRecord.UnboxedFlag) : SdfMeshRecord.UnboxedFlag) | SdfMeshRecord.SkinBoundFlag) : 0u) |
             (draw.Glass ? SdfMeshRecord.GlassFlag : 0u) | (draw.KeepsWinding ? SdfMeshRecord.WindingFlag : 0u) |
             (draw.StaticWith(mesh: mesh) ? 0u : SdfMeshRecord.DynamicFlag) | ((rides && !skinned) ? SdfMeshRecord.SlotBoxFlag : 0u) |
-            (draw.CastsNoShadow ? SdfMeshRecord.NoShadowFlag : 0u) | (draw.Preview ? SdfMeshRecord.PreviewFlag : 0u) |
+            (draw.CastsNoShadow || draw.FarOverlay ? SdfMeshRecord.NoShadowFlag : 0u) | (draw.Preview ? SdfMeshRecord.PreviewFlag : 0u) |
+            (draw.FarOverlay ? SdfMeshRecord.FarOverlayFlag : 0u) |
             (((uint)draw.Audience) << SdfMeshRecord.AudienceShift);
         return Commit(next: writer, record: record, retained: retained);
 

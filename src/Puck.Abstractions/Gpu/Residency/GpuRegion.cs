@@ -931,6 +931,10 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// holds the zeroed host copy once cleared) or carries a replaced destination's bytes into a grown one
     /// (<see cref="RecordCarry"/>).</summary>
     public bool OwesCarry => ((m_carrySource is not null) || (m_clearOwed && !m_disposed));
+
+    /// <summary>Length of the prefix the next upload copies from an earlier
+    /// destination on the device. A pending clear preserves no bytes.</summary>
+    public long CarryBytes => m_carrySource is null ? 0L : m_carryBytes;
     /// <summary>Gets the pending-use predicate a retirement queue keeps for this region's replaced destinations.
     /// It stays true until a carry is recorded or cancelled. Poll retirement only after recording is submitted.</summary>
     public Func<bool> PendingCarry => (m_pendingCarry ??= () => OwesCarry);

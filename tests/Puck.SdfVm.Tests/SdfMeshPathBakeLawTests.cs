@@ -387,9 +387,12 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
             .Build();
         var offset = new Vector3(x: 0.3f, y: 0.05f, z: 0f);
         var hinge = Quaternion.CreateFromAxisAngle(angle: 0.4f, axis: Vector3.UnitX);
+        // The inspection holds both batches unanswered. Its two windows must fit concurrently,
+        // even when a live bake on this machine leaves only a single progress slot.
+        var account = SdfTestMemory.Account();
 
         (SdfMeshBakeBatch Batch, MeshBakeTestRun Run) Take(Vector3 position, Quaternion orientation) {
-            var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "pair" });
+            var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "pair" });
 
             try {
                 var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) {

@@ -17,9 +17,8 @@ namespace Puck.SdfVm;
 /// one table owner, including across buffer growth;
 /// changing owners clears selection history, and a capture ignores prior levels.
 /// Each phase preserves staged draw order. A coplanar tie across phases can depend on the prior visible set.
-/// No host draw walk is involved. While a reading of the selection stands (<see cref="SdfWorldTables.MarksSelections"/>),
-/// one stage in <see cref="SdfWorldTables.SelectionMarkFrames"/> counts each draw's triangles and opaque coverage
-/// or marks a cascade's chosen levels. The marks return with the portal sight verdicts once the node proves the slot complete
+/// One stage in <see cref="SdfWorldTables.SelectionMarkFrames"/> marks the phases selecting each draw. A diagnostic
+/// reading also asks for each draw's triangle counts and opaque coverage. The marks return with the portal sight verdicts once the node proves the slot complete
 /// (<see cref="SdfWorldTables.ObserveSelectionMarks"/>). KEEP IN SYNC with
 /// sdf-mesh-selection.hlsli and the occlusion kernel.
 /// </summary>
@@ -79,14 +78,13 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // Each slot's copy of the counts (sight verdicts, selection marks or both), read only once the node proves that
     // slot complete, which precedes the slot's next Stage.
     private readonly RenderGraphSlotResults<ReadbackSlot> m_readbacks;
-    // The stages since the last marked one, the frame's marking, whether a late step follows the early one, and the
-    // staged draws' row epoch (SdfWorldTables.MeshRowEpoch) the marks name rows of.
+    // The stages since the last marked one and the exact tables, consumer and rows its marks name.
     private int m_stagesSinceMark;
     private bool m_marking;
+    private SdfSelectionBatch m_batch;
     // The opaque target must have its last raster before the selection can read back its marks.
     internal bool SurveysCoverage { get; private set; }
     private bool m_lateFollows;
-    private long m_rowEpoch;
     private uint[] m_readWords = [];
 
     private sealed class ReadbackSlot {
@@ -98,13 +96,10 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         internal bool Sight;
         internal long NearestDepthBytes;
         internal bool Marks;
-        internal bool Surveyed;
+        internal SdfSelectionBatch Batch;
         internal ulong Bytes;
-        internal uint Draws;
         internal bool Measured;
         internal long Tag;
-        internal long RowEpoch;
-        internal SdfWorldTables? Tables;
     }
 
     /// <summary>The device buffers a selection writes and its draws read: the visible set (each draw's level and surface
@@ -186,7 +181,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         }).ToArray();
         m_ownsStorage = (storage is null);
         m_storage = (storage ?? new Storage(buffers: buffers, owner: owner, part: part, slots: slots));
-        m_readbacks = new RenderGraphSlotResults<ReadbackSlot>(slots: slots, generation: generation, complete: ReadCounts);
+        m_readbacks = new RenderGraphSlotResults<ReadbackSlot>(slots: slots, generation: generation, complete: ReadCounts, discard: DropCounts);
         sight?.Attach(this);
     }
 
@@ -211,6 +206,10 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // recording into the slot replaced stay held for the slot's next completion, since nothing proved the queue passed
     // the submissions that may read them.
     public void Abandoned(int slot) => m_readbacks.Abandoned(slot: slot);
+    private static void DropCounts(ReadbackSlot slot) {
+        if (slot.Marks) { slot.Batch.Tables.DropSelectionMarks(slot.Batch); }
+        slot.Batch = default;
+    }
     private void ReadCounts(ReadbackSlot slot) {
         var words = ((int)(slot.Bytes / sizeof(uint)));
 
@@ -224,10 +223,10 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
                 nearestDepthBytes: slot.NearestDepthBytes, sightOnlyReadbackBytes: ((slot.Marks || slot.Measured) ? 0L : (long)slot.Bytes));
         }
         if (slot.Marks) {
-            // A view's compaction counts the triangles it drew by level (a cluster's at its own); a cascade's marks alone say.
-            var levelTriangles = (m_cascade ? ReadOnlySpan<uint>.Empty : read.Slice(start: SdfKernelInterfaces.MeshLevelTriangleBase, length: SdfKernelInterfaces.MeshLevelTriangleWords));
-
-            slot.Tables?.ObserveSelectionMarks(draws: slot.Draws, epoch: slot.RowEpoch, levelTriangles: levelTriangles, marks: read[SdfKernelInterfaces.MeshMarkBase..], source: this, surveyed: slot.Surveyed);
+            var batch = slot.Batch;
+            slot.Batch = default;
+            var levels = read.Slice(SdfKernelInterfaces.MeshLevelTriangleBase, SdfKernelInterfaces.MeshLevelTriangleWords);
+            batch.Tables.ObserveSelectionMarks(this, Part, batch, read[SdfKernelInterfaces.MeshMarkBase..], levels);
         }
 
         // The commands the stage's rasters drew and those their instanced commands folded, wherever its counts came back:
@@ -252,11 +251,8 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             measured(arg1: slot.Tag, arg2: vertices);
         }
     }
-    // Cascades pack levels. A view counts the actual triangles of each draw across both phases, then the pixels it
-    // won and those won by triangles smaller than one pixel (sdfOcclusionCoverage).
-    private ulong MarkedBytes(uint draws) => (((ulong)SightWords + MarkRoom + (m_cascade
-        ? draws.CeilingDivide(divisor: (32u / SdfKernelInterfaces.MeshMarkBits))
-        : (3UL * draws))) * sizeof(uint));
+    // The GPU identifies each row even when no phase drew it. A diagnostic view appends three counts per row.
+    private ulong MarkedBytes => ((ulong)SightWords + MarkRoom + (ulong)m_batch.Words) * sizeof(uint);
 
     // Each pass uploads constant-sized controls. The residency already uploaded each changed draw once.
     // A cascade that draws one layer of a split refresh (skipsDepth, skipsExit) emits and counts commands for that layer
@@ -271,13 +267,14 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // has no default; a cascade passes its residency's caster audience (SdfWorldShadows.Decide). A cascade that stops
     // what falls rather than what shines (the cover entry, glassCasts) draws every glass draw into its depth as an opaque
     // caster, since a pane keeps the rain off as a slate does, and draws no extinction.
-    public void Stage(SdfWorldTables tables, int slot, uint count, uint width, uint height, in SdfMeshCull cull, in SdfMeshDetail detail, bool held, bool glass, bool occlude, byte audience, bool splitExit = false, bool skipsDepth = false, bool skipsExit = false, Puck.Abstractions.Cameras.CameraSnapshot camera = default, SdfMeshMotion motion = SdfMeshMotion.Any, int slice = 0, int slices = 1, long tag = 0L, bool glassCasts = false) {
+    public void Stage(SdfWorldTables tables, int slot, uint count, uint width, uint height, in SdfMeshCull cull, in SdfMeshDetail detail, bool held, bool glass, bool occlude, byte audience, bool splitExit = false, bool skipsDepth = false, bool skipsExit = false, Puck.Abstractions.Cameras.CameraSnapshot camera = default, SdfMeshMotion motion = SdfMeshMotion.Any, int slice = 0, int slices = 1, long tag = 0L, bool glassCasts = false, bool farOverlay = false) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: slices, other: 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: slices, other: MaxSlices);
         ArgumentOutOfRangeException.ThrowIfNegative(value: slice);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: slice, other: slices);
         // The node completed this slot before its recording (Completed): replacements made here retire at its next
         // completion, after this slot's history copy and every preceding submission.
+        m_readbacks.Withdraw(slot);
         m_slot = slot;
         m_storage.Slot = slot;
         m_count = count;
@@ -295,9 +292,9 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         var markDue = (++m_stagesSinceMark >= SdfWorldTables.SelectionMarkFrames);
 
         if (markDue) { m_stagesSinceMark = 0; }
-        m_marking = (markDue && tables.MarksSelections);
-        SurveysCoverage = (m_marking && !glass && !splitExit);
-        m_rowEpoch = tables.MeshRowEpoch;
+        m_marking = markDue && count != 0;
+        var consumer = splitExit ? SdfSelectionConsumer.Shadow : glass ? SdfSelectionConsumer.Glass : SdfSelectionConsumer.Opaque;
+        m_batch = m_marking ? new(tables, consumer, count, farOverlay) : default;
         var sightSlot = m_readbackSlots[slot];
         Span<System.Numerics.Vector4> rows = stackalloc System.Numerics.Vector4[SdfKernelInterfaces.MeshSightRow + (4 * SdfPortalSight.Capacity)];
         rows.Clear();
@@ -310,16 +307,34 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         words[0] = count;
         words[1] = m_levels;
         words[2] = (occlude ? 1u : 0u) | (splitExit ? 2u : 0u) | (m_argumentPhases << 2) | ((splitExit && glassCasts) ? SdfKernelInterfaces.MeshSelectionGlassCastsFlag : 0u);
-        words[3] = (glass ? 1u : 0u) | (skipsDepth ? 2u : 0u) | (skipsExit ? 4u : 0u) | (m_marking ? 8u : 0u) | ((motion == SdfMeshMotion.Static) ? 16u : 0u) | ((motion == SdfMeshMotion.Dynamic) ? 32u : 0u) | (m_optical ? 64u : 0u) |
+        words[3] = (glass ? 1u : 0u) | (skipsDepth ? 2u : 0u) | (skipsExit ? 4u : 0u) | ((motion == SdfMeshMotion.Static) ? 16u : 0u) | ((motion == SdfMeshMotion.Dynamic) ? 32u : 0u) | (m_optical ? 64u : 0u) |
             ((m_sightLimit > 0) ? 128u : 0u) | (((uint)(slices - 1)) << 8) | (((uint)slice) << 16) | (((uint)audience) << SdfMeshAudience.ControlShift);
         detail.WriteGpu(rows: rows[1..4], held: held);
         cull.WriteGpu(rows: rows[4..]);
         var chainWords = (occlude ? checked((uint)DepthWords(height: m_height, levels: m_levels, width: m_width)) : 0u);
         EnsureBuffers(commands: m_commands, chainWords: chainWords, draws: count);
+        // Feedback is optional even under hard memory pressure. A refused readback is a dropped observation.
+        // Keep the ordinary counts and any required sight or measurement readback working in that case.
+        if (m_marking) {
+            try {
+                m_storage.Counts.Fit(MarkedBytes);
+                sightSlot.Buffer.Fit(MarkedBytes);
+                words[3] |= 8u;
+                if (m_batch.SurveyWords != 0) {
+                    words[(SdfKernelInterfaces.MeshCommandRow * 4) + 2] = SdfKernelInterfaces.MeshMarkBase + 3u * count;
+                }
+            } catch (GpuMemoryRefusedException) {
+                tables.DropSelectionMarks(m_batch);
+                m_marking = false;
+                m_batch = default;
+            }
+        }
+        SurveysCoverage = m_marking && m_batch.Surveyed;
         var compact = (SdfKernelInterfaces.MeshCompactRow * 4);
 
         words[(SdfKernelInterfaces.MeshCommandRow * 4)] = m_storage.Commands;
         words[(SdfKernelInterfaces.MeshCommandRow * 4) + 1] = chainWords;
+        words[(SdfKernelInterfaces.MeshCommandRow * 4) + 3] = farOverlay ? SdfMeshRecord.FarOverlayFlag : 0u;
         words[compact] = m_storage.Capacity;
         words[compact + 1] = CompactFirstWord;
         words[compact + 2] = GroupFirstWord;
@@ -372,7 +387,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             sourceStageMask: GpuStage.ComputeShader | GpuStage.VertexShader | GpuStage.DrawIndirect
         );
         // The verdicts and phase counts start at zero every frame. Only a marked stage touches the per-draw tail.
-        recorder.ClearStorageBuffer(commandBufferHandle: commandBuffer, bufferHandle: m_storage.Counts.Buffer!.BufferHandle, sizeBytes: (m_marking ? MarkedBytes(draws: m_count) : MeasuredBytes));
+        recorder.ClearStorageBuffer(commandBufferHandle: commandBuffer, bufferHandle: m_storage.Counts.Buffer!.BufferHandle, sizeBytes: (m_marking ? MarkedBytes : MeasuredBytes));
         Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.TransferWrite, sourceStage: GpuStage.Transfer);
 
         if (!m_storage.VisibleCleared) {
@@ -410,7 +425,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         if (!sight && !m_marking && !m_measures) { return; }
 
         var slot = m_readbackSlots[m_slot];
-        var bytes = (m_marking ? MarkedBytes(draws: m_count) : (m_measures ? MeasuredBytes : CountsBytes));
+        var bytes = (m_marking ? MarkedBytes : (m_measures ? MeasuredBytes : CountsBytes));
 
         slot.Buffer.Fit(Math.Max(bytes, CountsBytes));
         GpuReadbackCopy.Record(commandBuffer: commandBuffer, destination: (IGpuReadbackBuffer)slot.Buffer.Buffer!, recorder: recorder, sizeBytes: bytes,
@@ -418,13 +433,10 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.TransferRead, sourceStage: GpuStage.Transfer);
         slot.Sight = sight;
         slot.Marks = m_marking;
-        slot.Surveyed = SurveysCoverage;
+        slot.Batch = m_batch;
         slot.Measured = m_measures;
         slot.Tag = m_tag;
         slot.Bytes = bytes;
-        slot.Draws = m_count;
-        slot.RowEpoch = m_rowEpoch;
-        slot.Tables = m_historyOwner;
         m_readbacks.Record(slot: m_slot, result: slot);
     }
     // Records one phase's counted indirect draw inside the mesh pass's render pass, its graphics pipeline and set bound.
@@ -524,6 +536,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         );
     }
     public void Dispose() {
+        m_readbacks.Release(unproven: DropCounts);
         m_sight?.Detach(this);
         m_historyOwner?.ForgetSelectionMarks(source: this);
         foreach (var slot in m_readbackSlots) { slot.Buffer.Dispose(); }
@@ -573,7 +586,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         m_storage.Capacity = grown;
         m_storage.Commands = Math.Max(val1: grown, val2: (uint)GpuCapacity.Grown(m_storage.Commands, Math.Max(val1: commands, val2: capacity), uint.MaxValue, divisor: 1));
         m_storage.Draws.Fit((((ulong)GroupFirstWord) + (m_argumentPhases * GroupsOf(capacity: grown))) * sizeof(uint));
-        m_storage.Counts.Fit(MarkedBytes(draws: grown));
+        m_storage.Counts.Fit(MeasuredBytes);
 
         if (chainWords == 0) { return; }
         var chainBytes = (ulong)chainWords * sizeof(uint);

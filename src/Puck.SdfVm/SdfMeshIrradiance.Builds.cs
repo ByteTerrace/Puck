@@ -27,7 +27,6 @@ public sealed partial class SdfMeshIrradiance {
         public required MultisetDigest Key { get; init; }
         public required SdfMesh[] Omitted { get; init; }
         public required SdfMeshDraw[] PreviousDraws { get; init; }
-        public required int PreviousCount { get; init; }
         public required double Since { get; init; }
         // The scene the build takes its geometry from, under the build's claim, until the build ends.
         public SdfMeshIrradianceScene? Previous;
@@ -49,13 +48,18 @@ public sealed partial class SdfMeshIrradiance {
         public void Build(JobClass jobClass) {
             var clock = Stopwatch.StartNew();
 
-            using (Previous) {
-                Scene = Volume.TryBuildScene(appearance: Appearance, counters: Volume.Counters, draws: new ArraySegment<SdfMeshDraw>(array: Draws, count: Count, offset: 0), jobClass: jobClass, previous: Previous);
+            // Move the claim before any work that can throw. Drop owns it only
+            // while the job is queued, even if a worker faults during comparison.
+            var previous = Previous;
+            Previous = null;
+            using (previous) {
+                Scene = Volume.TryBuildScene(appearance: Appearance, counters: Volume.Counters, draws: new ArraySegment<SdfMeshDraw>(array: Draws, count: Count, offset: 0), jobClass: jobClass, previous: previous);
                 if ((Scene is not null) && HadScene) {
-                    Changed = Volume.ChangedBoxes(after: Draws.AsSpan(length: Count, start: 0), before: PreviousDraws.AsSpan(length: PreviousCount, start: 0));
+                    var boxes = Volume.TraceChanges(PreviousDraws, Draws);
+                    Changed = boxes is null ? null : ChangeTree.Of(boxes);
+                    Volume.Counters.Add(CasterBoxes, boxes?.Count ?? 0);
                 }
             }
-            Previous = null;
             if (Scene is not { } scene) { return; }
 
             var counters = Volume.Counters;
@@ -125,8 +129,9 @@ public sealed partial class SdfMeshIrradiance {
         public SdfMeshIrradianceScene? Scene;
 
         protected override JobStep RunUnit(JobUnit unit) {
-            using (Previous) { Scene = Volume.TryBuildScene(draws: Input, jobClass: JobClass.Lighting, previous: Previous); }
+            using var previous = Previous;
             Previous = null;
+            Scene = Volume.TryBuildScene(draws: Input, jobClass: JobClass.Lighting, previous: previous);
             return JobStep.Done;
         }
         public override void Land(ExceptionDispatchInfo? fault) {

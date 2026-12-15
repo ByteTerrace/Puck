@@ -685,6 +685,20 @@ public sealed class SdfGpuWork : IDisposable {
     /// <param name="share">The share, in [0, 1]; zero for a residency no view shows, which takes the least weight.</param>
     public void Weigh(double share) => m_budget.Weigh(share: share, turn: m_turn);
 
+    // As with Add, the staging thread owns the roster. A stopped client can leave it
+    // once no slot still needs its completion callback. GPU readers retire separately.
+    internal bool Detach(ISdfGpuWorkClient client) {
+        client.Stop();
+        foreach (var slot in m_slots) { if (slot.Client == client) { return false; } }
+        var index = m_clients.IndexOf(client);
+        if (index < 0) { return true; }
+        if (WaitingOf(client) is { } deferred) { _ = m_waiting.Remove(deferred); }
+        m_clients.RemoveAt(index);
+        m_units.RemoveAt(index);
+        m_nextClient = m_owedFirst = 0;
+        return true;
+    }
+
     /// <summary>Adds a job source the service takes jobs from in turn and disposes with itself.</summary>
     /// <param name="client">The source, called only on the recording thread.</param>
     public void Add(ISdfGpuWorkClient client) {

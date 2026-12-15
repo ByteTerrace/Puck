@@ -45,7 +45,7 @@ public sealed partial class SdfWorldTables {
     /// <see langword="null"/> while they bind the dummy buffer. A relayout for a new volume size or epoch era replaces it
     /// with another buffer, and the views bind none between the old one's unbinding and the new one's first
     /// publication.</summary>
-    public IGpuBuffer? MeshIrradianceTable => m_meshIrradiance;
+    public IGpuBuffer? MeshIrradianceTable => m_followsLighting ? m_lightOverlay.Feedback : m_meshIrradiance;
     /// <summary>Gets whether the World sets bind an irradiance table: the views may read the volume.</summary>
     internal bool BindsMeshIrradiance => (m_meshIrradiance is not null);
     /// <summary>Gets the residency's reservation of the lighting's device storage.</summary>
@@ -102,7 +102,7 @@ public sealed partial class SdfWorldTables {
 
     private void RetireBoundLights(IGpuBuffer replaced, long revision) {
         OweUploadThrough(revision: revision);
-        m_retired.Hold(item: replaced, pendingUse: () => (m_uploadedBindingRevision < revision));
+        m_retired.Hold(item: replaced, pendingUse: () => m_uploadedBindingRevision < revision || Grant.Selector.KeepsLight(replaced));
     }
     // Called on the recording thread by the probe service: retires a mask buffer no World set binds, behind the jobs
     // submitted before it.

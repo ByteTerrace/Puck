@@ -3,13 +3,12 @@ namespace Puck.SdfVm;
 /// <summary>A value a reader derived from the irradiance volume's camera samples and holds across frames (a view's camera
 /// light, a bounded medium's light), stamped with the samples' reach it was read under: the reach the read itself returned
 /// (<see cref="SdfMeshIrradiance.TrySampleCamera"/>, <see cref="SdfMeshIrradiance.TryReadSample"/>), from the same hold of
-/// the volume's gate as the sample. Its one read (<see cref="TryRead"/>) refuses a value of a reach the volume has since
-/// left (<see cref="SdfMeshIrradiance.CameraSampleReach"/>), so nothing held outlives the volume dropping its camera
-/// samples, at an epoch era's start or a withdrawal of its light.</summary>
+/// the volume's gate as the sample. <see cref="TryRead"/> checks <see cref="SdfMeshIrradiance.CameraSampleReach"/>
+/// so a value cannot survive a change of producer, an epoch era's start or a withdrawal of light.</summary>
 /// <typeparam name="T">The held value.</typeparam>
 public struct SdfCameraSampleHold<T> {
     private T m_value;
-    // The reach the value was read under, zero while nothing is held: a volume's reach starts at one.
+    // The reach the value was read under. Zero means nothing is held.
     private long m_reach;
 
     /// <summary>Holds a value derived from a camera sample.</summary>

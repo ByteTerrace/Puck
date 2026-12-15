@@ -98,6 +98,43 @@ public sealed partial class SdfWorldResidency {
     // sight's wait to let the world go starts no earlier, so a world slow to arrive is not let go before it was ever shown.
     private long m_shownAt;
     private bool m_wakeOwed;
+    private bool m_observed;
+    private bool m_displayed;
+    private float m_packedReach = float.PositiveInfinity;
+
+    // Preserve every root's claim through the next pressure decision,
+    // even if a window also wants this residency later in the sight walk.
+    internal bool Occupied { get; private set; }
+    internal bool Observed { get; private set; }
+    internal long RestoreBytes { get; set; }
+    internal float DisplayArea => m_frame?.DisplayAreaShare ?? 0f;
+    /// <summary>While pressure holds this residency parked, consumers show their authored fallback.</summary>
+    public bool PressureFallback { get; private set; }
+
+    private void BeginObservation() {
+        Occupied = m_displayed;
+        Observed = m_observed;
+        m_displayed = m_observed = false;
+    }
+
+    internal void RestorePressure() {
+        if (m_tables is { } tables) { tables.Grant.ResidentReach = float.PositiveInfinity; }
+        RestoreBytes = 0L;
+        PressureFallback = false;
+        if (Observed || m_observed) { ClaimWake(); }
+    }
+
+    internal bool CanParkForPressure => !Occupied && !PickPending && !MeshPathBake.HasSharedDemand &&
+        !(KernelReloadOwed && m_kernelPublisher is null);
+
+    internal bool ParkForPressure() {
+        if (!CanParkForPressure || m_tables is not { } tables) { return false; }
+        var price = ParkableBytes + (long)tables.MeshRegionNamedBytes;
+        if (!Park()) { return false; }
+        PressureFallback = true;
+        RestoreBytes = Math.Max(1L, price);
+        return true;
+    }
     // Who last wanted the world and why (Want), which world.residency prints.
     private string? m_wantedBy;
     private string? m_wantedWhy;
@@ -144,7 +181,11 @@ public sealed partial class SdfWorldResidency {
     /// <param name="why">Why it is wanted, a constant word (the glass is seen, small, of unknown sight, or leads), which
     /// <c>world.residency</c> names.</param>
     /// <param name="metres">The distance the glass leads by, or <see cref="float.NaN"/> where the sight wants it.</param>
-    public void Want(string consumer, string why, float metres = float.NaN) {
+    /// <param name="displayed">The view occupies a display root.</param>
+    public void Want(string consumer, string why, float metres = float.NaN, bool displayed = false) {
+        m_observed |= float.IsNaN(metres);
+        m_displayed |= displayed;
+        if (displayed && PressureFallback) { RestorePressure(); }
         m_sighted = true;
         m_wantedBy = consumer;
         m_wantedWhy = why;
@@ -163,6 +204,7 @@ public sealed partial class SdfWorldResidency {
     /// preparation.</summary>
     /// <param name="reader">The instance whose read or render asked, which <c>world.residency</c> names.</param>
     internal void Observe(string reader) {
+        if (!m_sighted) { m_observed = true; }
         m_observedBy = reader;
         if (m_clock is { } clock) { m_observedAt = clock.GetTimestamp(); }
         ClaimWake();
@@ -170,7 +212,7 @@ public sealed partial class SdfWorldResidency {
     // A render's, a reader's or the sight's claim on a parked residency: its next preparation builds tables. A preparation
     // that found it standing parked earlier in the frame settled nothing (BeginPack), so the claim is served this frame.
     private void ClaimWake() {
-        if (m_parked) { m_wakeOwed = true; }
+        if (m_parked && !PressureFallback) { m_wakeOwed = true; }
     }
     /// <summary>Returns the seconds since a reader last asked for the residency (<see cref="Observe"/>) or the sight last
     /// wanted it (<see cref="Want"/>), or since its tables were built when neither has, or zero before it has a
@@ -259,6 +301,7 @@ public sealed partial class SdfWorldResidency {
     // prepared (EnsureTables).
     private void GiveBack(SdfWorldTables tables, IGpuDeviceContext device) {
         var bytes = ParkableBytes;
+        tables.Grant.Selector.ForgetLighting(tables.Grant);
         // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
         // is coming (WaitTablesAsync, WaitReadyTablesAsync).
         ResetReady();
@@ -266,6 +309,8 @@ public sealed partial class SdfWorldResidency {
         Volatile.Write(location: ref m_tables, value: null);
         MeshPathBake.ForgetTables(tables: tables);
         m_probeTables = null;
+        m_probeWork = null;
+        m_drainingLight = false;
         ForgetContent();
         // The clients unwind now, so the lighting's worker waiting on a job the given-back tables will never pump lets go
         // before the retirement disposes them.
@@ -290,7 +335,7 @@ public sealed partial class SdfWorldResidency {
 
         var forgotten = MeshIrradiance;
 
-        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
+        MeshIrradiance = CreateIrradiance();
         m_lightingForgotten = true;
         m_lightingDrops++;
         forgotten.Dispose();
@@ -312,5 +357,5 @@ public sealed partial class SdfWorldResidency {
     }
     /// <summary>Describes the residency's parking for <c>world.residency</c>.</summary>
     /// <returns>One line.</returns>
-    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking upkeep-quiet={m_quietPolls} upkeep-trims={m_upkeepTrims} reload-deferred={m_deferredReloads} parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
+    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking upkeep-quiet={m_quietPolls} upkeep-trims={m_upkeepTrims} reload-deferred={m_deferredReloads} pressure-fallback={(PressureFallback ? "yes" : "no")} occupied={(Occupied ? "yes" : "no")} resident-reach={m_tables?.Grant.ResidentReach ?? float.PositiveInfinity:0.###}m parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
 }

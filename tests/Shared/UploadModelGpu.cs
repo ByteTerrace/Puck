@@ -203,6 +203,10 @@ internal sealed class UploadModelGpu :
     public (ulong SizeBytes, long Written)[] HostWrites() => [.. m_buffers.Values
         .Where(predicate: buffer => (!buffer.Uniform && (buffer.Written > 0L)))
         .Select(selector: buffer => (buffer.SizeBytes, buffer.Written))];
+    public string DescribeHostWrites() => string.Join(", ", m_buffers.Values
+        .Where(static buffer => !buffer.Uniform && buffer.Written > 0)
+        .Select(static buffer => $"{buffer.Part ?? "unnamed"}={buffer.Written}B"));
+
     /// <summary>Gets the host-visible bytes written to storage buffers since the last <see cref="ResetTallies"/>.</summary>
     /// <returns>The byte count.</returns>
     public long HostBytes() => m_buffers.Values.Where(predicate: static buffer => !buffer.Uniform).Sum(selector: buffer => buffer.Written);

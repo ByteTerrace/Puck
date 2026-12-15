@@ -62,6 +62,28 @@ public sealed partial class SdfMeshPathBakeLawTests {
         DriveWithoutTakingWhileWorking(bake: bake, dresser: run.Dresser, frame: secondFrame, materials: secondMaterials, shapes: after);
         Assert.Equal(expected: 0L, actual: ReadbackReserved(account: account));
     }
+    // Two worlds need an answer at once. The first keeps its batch throughout. The only
+    // signal for the second is a later sample of the machine's free memory.
+    [Fact]
+    public void ARefusedWindowResumesWhenTheMachineAloneReturnsRoom() {
+        var now = 1L;
+        var available = 1L << 30;
+        var account = new MemoryAccount(availablePhysicalBytes: () => available, installedPhysicalBytes: 16L << 30,
+            clock: () => now, lowMemorySignaled: static () => false, reclaim: static () => { });
+        using var first = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier });
+        using var second = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier });
+        var (program, _) = Program([Shapes[0]]);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+        _ = first.TakeOffered(frame);
+        _ = second.Dresser.Dress(frame);
+        Assert.False(second.Bake.TryTake(program, out _));
+        Assert.Equal(SdfMeshPathBake.ReadbackBytes, ReadbackReserved(account));
+        available = 12L << 30;
+        now += MemoryAccount.AvailableInterval;
+        _ = second.TakeOffered(frame);
+        Assert.Equal(2L * SdfMeshPathBake.ReadbackBytes, ReadbackReserved(account));
+    }
+
     [Fact]
     public void InspectingABatchWithoutDispatchingItReturnsTheReadbackOnDisposal() {
         var account = SdfTestMemory.Account();
@@ -113,12 +135,13 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Equal(0L, ReadbackReserved(account));
     }
 
-    // The bytes the bake's readback owner reserves now: its window, or zero.
+    // The windows the bakes in this account reserve now.
     private static long ReadbackReserved(MemoryAccount account) {
+        var total = 0L;
         foreach (var owner in account.ReadOwners().Owners) {
-            if (owner.Name == "mesh-bake-readback") { return owner.ReservationPeak; }
+            if (owner.Name == "mesh-bake-readback") { total += owner.ReservationPeak; }
         }
-        return 0L;
+        return total;
     }
     // Answers the bake's batches until a take admits a group (a batch holding a slab of a final lattice), and returns that
     // batch unanswered.

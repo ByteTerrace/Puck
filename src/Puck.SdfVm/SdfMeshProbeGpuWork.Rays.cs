@@ -138,7 +138,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
     private void RetireClaim(Bottom bottom) => m_retired.Retire(after: (ulong)(m_nextSerial - 1L), item: new Claim(bottoms: m_shared, bottom: bottom));
     // A claim on a shared bottom, given back when disposed.
     private sealed class Claim(SdfMeshTraceBottoms bottoms, Bottom bottom) : IDisposable {
-        public void Dispose() => bottoms.Release(bottom: bottom)?.Dispose();
+        public void Dispose() => bottoms.Destroy(bottoms.Release(bottom));
     }
     // Releases what every job admitted before its retirement has landed past: every serial below the oldest flying one,
     // or every serial admitted when none flies. Under the gate.
@@ -151,12 +151,14 @@ internal sealed partial class SdfMeshProbeGpuWork {
     private Action<IDisposable>? m_releaseStructure;
     private void ReleaseStructure(IDisposable item) {
         if (item is IGpuAccelerationStructure { Level: GpuAccelerationStructureLevel.Top } top) { m_structureBytes -= (long)top.SizeBytes; }
-        item.Dispose();
+        if (item is IGpuAccelerationStructure structure) { m_shared.Destroy(structure); }
+        else { item.Dispose(); }
     }
     // Creates a structure. m_structureBytes counts the client's top levels alone: a bottom belongs to the device's shared
     // table, which any claimant may be the last to let go of.
     private IGpuAccelerationStructure CreateStructure(GpuAccelerationStructureLevel level, ulong bytes, string part) {
         var structure = m_structures!.Create(level: level, name: StructureName(part: part), sizeBytes: bytes);
+        m_shared.Created(structure);
 
         if (level == GpuAccelerationStructureLevel.Top) { m_structureBytes += (long)structure.SizeBytes; }
 
@@ -516,17 +518,18 @@ internal sealed partial class SdfMeshProbeGpuWork {
     }
     // Frees every structure the client holds; the service has drained, so no submission reads them.
     private void DisposeStructures() {
-        m_retired.Release(completed: ulong.MaxValue, release: static item => item.Dispose());
-        foreach (var bottom in m_bottoms.Values) { m_shared.Release(bottom: bottom)?.Dispose(); }
+        m_retired.Release(completed: ulong.MaxValue, release: ReleaseStructure);
+        foreach (var bottom in m_bottoms.Values) { m_shared.Destroy(m_shared.Release(bottom)); }
         m_bottoms.Clear();
         if (m_top is { } top) {
-            top.Structure.Dispose();
+            m_shared.Destroy(top.Structure);
             top.Scene.Dispose();
             m_top = null;
         }
         m_structureBackoffScene?.Dispose();
         m_structureBackoffScene = null;
         m_structureBytes = 0;
+        m_shared.Drain();
         if (m_raysPool != 0) { m_gpu.Bindings.DestroyPool(m_raysPool); }
     }
 

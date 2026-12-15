@@ -620,7 +620,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_owner.ScreenWindowsOf(residency: residency, tables: tables, view: view, windows: windows);
         SdfFrameBlock.WriteScreenWindows(block: recording.PassBlock, windows: windows);
         ref readonly var snapshot = ref frame.ViewAt(view);
-        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, moved: temporal.Moving, trail: temporal.TrailOf(trail: snapshot.Trail));
+        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, period: temporal.Period, moved: temporal.Moving, trail: temporal.TrailOf(trail: snapshot.Trail));
         var previousView = temporal.PreviousView;
 
         SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: previousView, valid: temporal.HasPreviousView);
@@ -655,9 +655,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 cut: snapshot.CutRevision, rowStamp: m_owner.MeshRowsOf(instance: m_context.Instance));
         }
 
-        SdfFrameBlock.WriteMeshIrradiance(block: recording.PassBlock, volume: residency.MeshIrradianceParameters);
-        // The world's shared cascades, each through the camera its layers were drawn from (SdfWorldShadows).
-        SdfFrameBlock.WriteMeshShadows(block: recording.PassBlock, cascades: tables.CascadesOf(frame: frame, view: view));
+        SdfFrameBlock.WriteSceneLighting(recording.PassBlock, in snapshot, residency.MeshIrradianceParameters, tables.CascadesOf(frame: frame, view: view));
         if (IsMesh) {
             m_owner.NoteDrawn(height: height, instance: m_context.Instance, part: m_part, width: width);
             m_decided.Occlude = (frame.MeshCull is SdfMeshCullLevel.Occlusion or SdfMeshCullLevel.Camera);
@@ -1159,7 +1157,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         ref readonly var view = ref m_view.SnapshotIn(frame: frame);
 
         occlusion.Stage(tables: tables, count: tables.MeshDrawCount, height: recording.RenderHeight, width: recording.RenderWidth, slot: recording.Slot, cull: in cull, detail: in detail, held: tables.HoldsFrame, glass: IsGlass, occlude: twoPhase,
-            audience: view.Audience, camera: view.Camera);
+            audience: view.Audience, camera: view.Camera, farOverlay: view.FarOverlay is not null);
         occlusion.BindDraws(tables: tables, set: set, bound: m_meshSetOcclusion[meshSet]);
         for (var phase = 0; (phase < OcclusionSetsPerMesh); phase++) {
             var index = ((meshSet * OcclusionSetsPerMesh) + phase);

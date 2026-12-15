@@ -32,6 +32,7 @@ public sealed partial class WorldRenderSettings {
             // The far plane every march ends at (render.farDistance off the live definition, so a world.row.set render
             // lands on the next frame), or the engine's pinned default when unauthored.
             FarDistance = WorldRenderFarDistance.Resolve(defaults: render),
+            InteractionReach = Puck.Maths.FixedDirectedRounding.CeilingToSingle(WorldAdjacencyPolicy.InteractionReach(definition)),
             ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: render),
             AmbientObscurance = (render.AmbientObscurance ?? default),
             ScreenStandby = (render.ScreenStandby?.Pack() ?? default),

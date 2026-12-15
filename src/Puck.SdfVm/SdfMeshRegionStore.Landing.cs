@@ -76,6 +76,13 @@ public sealed partial class SdfMeshRegionStore {
     private long m_landingStale;
     private long m_landingSetAside;
     private string? m_setAsideFor;
+    private long m_landingRefusals;
+    private long m_landingDeferrals;
+    private long m_landingRequest;
+    private int m_landingCeiling = SdfGpuWork.MostUploadJobBytes;
+
+    // Read from the selector without entering the store gate.
+    internal long HostLandingRequest => Volatile.Read(ref m_landingRequest);
 
     // The most slices one landing job carries: half the runs a region copy keeps apart.
     private const int LandingSlices = (GpuRegion.MaxCopyRuns / 2);
@@ -382,10 +389,10 @@ public sealed partial class SdfMeshRegionStore {
             if (m_landingPacking is { } packing) {
                 if (!packing.Settled) { return false; }
                 // A pack the pool dropped (cancelled as it settles) lands nothing, and its meshes' words are taken again.
-                if (packing.Dropped && !packing.Packed) {
+                if (packing.Unreadable || (packing.Dropped && !packing.Packed)) {
                     m_landingPacking = null;
                     ReleasePackClaims(job: packing);
-                    AbandonLandingJob(job: packing);
+                    UndoTake(packing);
                     ReturnLandingBuffer(buffer: packing.Buffer, used: false);
                     return false;
                 }
@@ -405,8 +412,9 @@ public sealed partial class SdfMeshRegionStore {
                 // A packer that faulted outside a mesh's words (the packed buffer's write) lands nothing, and its meshes'
                 // words are taken again; the fault reaches the service, whose residency renews its tables.
                 if (packing.PackFault is { } fault) {
-                    AbandonLandingJob(job: packing);
-                    ReturnLandingBuffer(buffer: packing.Buffer, used: false);
+                    UndoTake(packing);
+                    ReleaseLandingBuffer(packing.Buffer!);
+                    if (PackingRefused(fault.SourceException, packing.Words)) { return false; }
                     fault.Throw();
                 }
                 if (packing.Failures is { } failures) { SetAside(failures: failures); }
@@ -426,11 +434,23 @@ public sealed partial class SdfMeshRegionStore {
     // taken again.
     private void StartPackingLanding(int uploadBytes, SdfGpuWork wake, JobPool? jobs) {
         if ((m_landingPacking is not null) || m_disposed) { return; }
-        if (!TryTakeLanding(job: out var job, uploadBytes: uploadBytes)) {
-            // A landing with nothing owed keeps no packed buffer: the region holds no word it could land.
-            if (m_owed.Count == 0) {
-                while (m_landingFree.TryPop(out var free)) { ReleaseLandingBuffer(free); }
+        if (m_owed.Count > 0) {
+            // A pending copy can use the very last buffer the pool affords. Wait for its fence
+            // before asking for any additional room, and size the next take to reusable storage.
+            var room = m_staging.Room;
+            foreach (var free in m_landingFree) { room = Math.Max(room, (long)free.SizeBytes); }
+            if (room < sizeof(uint)) {
+                if (m_freeLandingSlots.Count < LandingSlots || m_staging.Retiring != 0) { return; }
+                // The arena's slack still owns cached claims on products a previous dress gave
+                // back. Retire only unnamed ranges before deciding whether the minimum can land.
+                if (ForgetUnused()) { room = m_staging.Room; }
             }
+            uploadBytes = (int)Math.Clamp(room, sizeof(uint), Math.Min(uploadBytes, m_landingCeiling));
+        }
+        if (!TryTakeLanding(job: out var job, uploadBytes: uploadBytes)) {
+            Volatile.Write(ref m_landingRequest, 0L);
+            if (m_owed.Count == 0) { m_landingCeiling = SdfGpuWork.MostUploadJobBytes; }
+            while (m_landingFree.TryPop(out var free)) { ReleaseLandingBuffer(free); }
             return;
         }
 
@@ -444,24 +464,51 @@ public sealed partial class SdfMeshRegionStore {
             job.PackedSlices[index] = true;
         }
         try {
-            job.Buffer = TakeLandingBuffer(bytes: (((ulong)job.Words) * sizeof(uint)));
-        } catch (GpuMemoryRefusedException) {
-            // A host pool with no room for the packed words lands nothing now: the words stay owed, taken again once a
-            // later frame finds room, as a faulted packer's are.
+            job.Buffer = TakeLandingBuffer((ulong)job.Words * sizeof(uint));
+            Volatile.Write(ref m_landingRequest, 0L);
+            job.Wake = wake;
+            SubmitPack(job: job, jobs: jobs);
+            m_landingPacking = job;
+        } catch (Exception error) {
             ReleasePackClaims(job: job);
-            AbandonLandingJob(job: job);
-            return;
+            UndoTake(job);
+            ReturnLandingBuffer(job.Buffer, used: false);
+            if (!PackingRefused(error, job.Words)) { throw; }
         }
-        job.Packer = m_landingPacker ??= new MeshWords(m_hostCopies);
-        job.Wake = wake;
-        m_landingPacking = job;
-        SubmitPack(job: job, jobs: jobs);
+    }
+
+    // No later landing has been taken yet. The previous slices may already be in the queue or
+    // complete. Dropping their progress here would copy the prefix forever under a one-buffer cap.
+    private void UndoTake(LandingJob job) {
+        for (var index = job.Slices.Count - 1; index >= 0; index--) {
+            var slice = job.Slices[index];
+            if (!m_landing.TryGetValue(slice.Mesh, out var progress) || !ReferenceEquals(progress, slice.Progress)) { continue; }
+            progress.Taken = slice.Word;
+            if (slice.Word == 0) { _ = m_landing.Remove(slice.Mesh); }
+        }
+        m_landingCursor = m_landingAheadCursor = 0;
+    }
+
+    // A provisioning thread owns a deferred request. On an actual refusal, try a smaller
+    // slice before asking the residency to shed anything. A gather can copy a single word.
+    private bool PackingRefused(Exception error, int words) {
+        if (error is GpuMemoryRefusedException { Deferred: true }) {
+            m_landingDeferrals++;
+            Volatile.Write(ref m_landingRequest, 0L);
+            return true;
+        }
+        if (error is not (GpuMemoryRefusedException or HostMemoryRefusedException)) { return false; }
+        m_landingRefusals++;
+        m_refusals++;
+        if (words > 1) {
+            m_landingCeiling = Math.Max(1, words / 2) * sizeof(uint);
+        } else if (m_freeLandingSlots.Count == LandingSlots) {
+            Volatile.Write(ref m_landingRequest, sizeof(uint));
+        }
+        return true;
     }
     // Lets go of the claims a packing job held on its meshes, once its pack has settled or been stopped.
     private void ReleasePackClaims(LandingJob job) {
-        // Exchange uploads own their packer. Ordinary landings borrow the store's.
-        if (!ReferenceEquals(job.Packer, m_landingPacker)) { job.Packer?.Dispose(); }
-        job.Packer = null;
         foreach (var mesh in job.Claimed) { mesh.Release(cached: false); }
         job.Claimed.Clear();
     }
@@ -469,7 +516,6 @@ public sealed partial class SdfMeshRegionStore {
     // them. A buffer comes back free only when the job that read it has completed.
     private readonly Stack<IGpuStorageBuffer> m_landingFree = new();
     private readonly List<IGpuStorageBuffer> m_landingBuffers = [];
-    private MeshWords? m_landingPacker;
     private LandingJob? m_landingPacking;
 
     /// <summary>Gets whether the next landing's words are being packed on the pool: until the packing ends no service
@@ -491,6 +537,13 @@ public sealed partial class SdfMeshRegionStore {
 
         public string Name => m_hold.Owner;
         public long Reserved => m_hold.Peak;
+        public long Room => m_hold.Room;
+        public long Retiring { get; private set; }
+        public long Released { get; private set; }
+        public void Retire(long bytes) {
+            Retiring += bytes;
+            m_hold.Retiring(Retiring);
+        }
         public bool TryAcquire(long bytes, MemoryBacking backing) => m_hold.TryReserve(checked(m_hold.Peak + bytes), Headers);
         public void Change(long bytes, MemoryBacking backing) {
             if (!TryAcquire(bytes, backing)) { throw new GpuMemoryRefusedException(bytes, "host", Name, byDevice: false); }
@@ -501,16 +554,18 @@ public sealed partial class SdfMeshRegionStore {
             var bytes = (long)buffer.SizeBytes;
             buffer.Dispose();
             Change(-bytes, MemoryBacking.DeviceBlocks);
+            Released += bytes;
         }
     }
 
     private sealed class RetiredLanding(Staging staging, IGpuStorageBuffer buffer) : IDisposable {
-        public void Dispose() => staging.Release(buffer);
+        public void Dispose() {
+            staging.Retire(-(long)buffer.SizeBytes);
+            staging.Release(buffer);
+        }
     }
 
-    private IGpuStorageBuffer TakeLandingBuffer(ulong bytes) {
-        var size = Math.Max(val1: bytes, val2: (ulong)SdfGpuWork.MostUploadJobBytes);
-
+    private IGpuStorageBuffer TakeLandingBuffer(ulong size) {
         while (m_landingFree.TryPop(result: out var free)) {
             if (free.SizeBytes >= size) { return free; }
             ReleaseLandingBuffer(free);
@@ -546,7 +601,10 @@ public sealed partial class SdfMeshRegionStore {
 
     private void ReleaseLandingBuffer(IGpuStorageBuffer buffer, bool pending = false) {
         _ = m_landingBuffers.Remove(buffer);
-        if (pending) { m_retired.Hold(new RetiredLanding(m_staging, buffer)); }
+        if (pending) {
+            m_staging.Retire((long)buffer.SizeBytes);
+            m_retired.Hold(new RetiredLanding(m_staging, buffer));
+        }
         else { m_staging.Release(buffer); }
     }
 
@@ -559,8 +617,6 @@ public sealed partial class SdfMeshRegionStore {
             ReleasePackClaims(job: packing);
             m_landingPacking = null;
         }
-        m_landingPacker?.Dispose();
-        m_landingPacker = null;
         foreach (var buffer in m_landingBuffers) { m_staging.Release(buffer); }
         m_landingBuffers.Clear();
         m_landingFree.Clear();
@@ -650,7 +706,7 @@ public sealed partial class SdfMeshRegionStore {
     internal static int UploadBytes(object job) => (((LandingJob)job).Words * sizeof(uint));
     // The landing's counts for Describe.
     private string DescribeLandingJobs() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"staging-reserved={m_staging.Reserved}B landing-jobs={m_landingJobs} landing-bytes={m_landingBytes}B landing-most={m_landingMostBytes}B landing-stale={m_landingStale} landing-set-aside={m_landingSetAside} landing-job-most={SdfGpuWork.MostUploadJobBytes}B");
+        handler: $"staging-reserved={m_staging.Reserved}B landing-jobs={m_landingJobs} landing-bytes={m_landingBytes}B landing-most={m_landingMostBytes}B landing-stale={m_landingStale} landing-set-aside={m_landingSetAside} landing-job-most={SdfGpuWork.MostUploadJobBytes}B landing-refusals={m_landingRefusals} landing-deferrals={m_landingDeferrals} landing-blocked={HostLandingRequest}B landing-retiring={m_staging.Retiring}B landing-released={m_staging.Released}B exchange-packs={m_exchanges.Count} exchange-packed={m_exchanges.Values.Count(static upload => upload.Submitted && upload.IsSettled)} exchange-refusals={m_exchangeRefusals} exchange-deferrals={m_exchangeDeferrals} exchange-submissions={m_exchangeSubmissions}");
     /// <summary>Describes what keeps a residency's named meshes from standing, for its residency line: the meshes in
     /// landing, those waiting on a restore from the mesh store, and the meshes the arena refuses.</summary>
     /// <returns>A few <c>key=value</c> pairs.</returns>
@@ -782,7 +838,7 @@ public sealed partial class SdfMeshRegionStore {
         public HashSet<SdfMesh> Claimed { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public bool[] PackedSlices { get; set; } = [];
         public IGpuStorageBuffer? Buffer { get; set; }
-        public MeshWords? Packer { get; set; }
+        public bool Unreadable { get; private set; }
         public SdfGpuWork? Wake { get; set; }
         public List<(SdfMesh Mesh, Exception Failure)>? Failures { get; private set; }
         // Under the store's gate: whether the pack was submitted, whether the store's drain took it as settled, and the
@@ -831,48 +887,25 @@ public sealed partial class SdfMeshRegionStore {
             if (!PackedSlices[index]) { return; }
 
             var slice = Slices[index];
-            ReadOnlySpan<uint> words;
+            var placement = PlacementAt(slice.Mesh, 0);
+            var first = slice.Word + (slice.Mesh.GeometrySource is null ? 0 : placement.MaterialWord);
+            using var held = slice.Mesh.Hold();
+            if (!held.Readable) { Unreadable = true; return; }
 
-            try { words = Packer!.Of(mesh: slice.Mesh); } catch (Exception failure) when (failure is not (OutOfMemoryException or HostMemoryRefusedException or GpuMemoryRefusedException)) {
-                PackedSlices[index] = false;
-                (Failures ??= []).Add(item: (slice.Mesh, failure));
-                return;
+            // Encoding an entire second mesh would cost more host storage than the slice
+            // that was admitted. Stream bounded blocks straight into the owned landing buffer.
+            Span<uint> block = stackalloc uint[4096];
+            for (var written = 0; written < slice.Count; written += block.Length) {
+                var words = block[..Math.Min(block.Length, slice.Count - written)];
+                try {
+                    SdfMeshRegion.WriteMeshSlice(in held, placement, first + written, words);
+                } catch (Exception failure) when (failure is not (OutOfMemoryException or HostMemoryRefusedException or GpuMemoryRefusedException)) {
+                    PackedSlices[index] = false;
+                    (Failures ??= []).Add((slice.Mesh, failure));
+                    return;
+                }
+                Buffer!.Write<uint>(words, (ulong)(slice.Source + written) * sizeof(uint));
             }
-            Buffer!.Write<uint>(data: words.Slice(start: slice.Word, length: slice.Count), destinationOffsetBytes: (((ulong)slice.Source) * sizeof(uint)));
-        }
-    }
-    // One mesh's placed words (SdfMeshRegion.PlacedWordsOf) from its first word, written into a scratch of its own unless
-    // it holds that mesh's already: a mesh's words relative to its first word follow from the mesh alone, so a mesh
-    // sliced over several copies is written once. A mesh renumbered from another is written whole and answered by its
-    // triangle materials, the only words placed for it. The words are read through a hold (SdfMesh.Hold), the one door to its normals and levels.
-    // A mesh the store could not restore writes zeros; its groups bake again (SdfMeshLibrary.Lose). One instance serves
-    // one thread at a time: the landing's packer.
-    private sealed class MeshWords(IAllocationObserver owner) : IDisposable {
-        private SdfMesh? m_mesh;
-        private readonly OwnedBuffer<uint> m_words = new(allocator: null, observer: owner);
-
-        public void Dispose() => m_words.Dispose();
-
-        public ReadOnlySpan<uint> Of(SdfMesh mesh) {
-            var placed = SdfMeshRegion.PlacedWordsOf(mesh: mesh);
-            var words = SdfMeshRegion.WordsOf(mesh: mesh);
-            // The mesh's layout from its first vertex word, and where the words placed for it begin in that layout.
-            var layout = PlacementAt(mesh: mesh, vertexWord: 0);
-            var first = ((mesh.GeometrySource is null) ? 0 : layout.MaterialWord);
-
-            if (ReferenceEquals(objA: mesh, objB: m_mesh)) { return m_words.AsSpan(length: placed, start: first); }
-
-            using var held = mesh.Hold();
-
-            // The scratch answers for no mesh while it is written, so a write that fails part way leaves it answering
-            // for none rather than for the mesh written before.
-            m_mesh = null;
-            m_words.Resize(held.Readable ? words : placed, clear: !held.Readable, preserve: false);
-            if (!held.Readable) { return m_words.GetSpan(); }
-            SdfMeshRegion.WriteMesh(destination: m_words.GetSpan(), held: in held, placement: layout);
-            m_mesh = mesh;
-
-            return m_words.AsSpan(length: placed, start: first);
         }
     }
 }

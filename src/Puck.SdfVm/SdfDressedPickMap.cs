@@ -44,4 +44,14 @@ public sealed class SdfDressedPickMap(ISdfPickMap inner, SdfMeshRows rows) : ISd
     }
 }
 /// <summary>The row identity epoch under which one mesh target was recorded.</summary>
-public readonly record struct SdfMeshRowStamp(SdfMeshRows? Rows, long Revision);
+public readonly record struct SdfMeshRowStamp(SdfMeshRows? Rows, long Revision) {
+    // The source indices visible when this view was rendered, detached from
+    // the next staging so that delayed readbacks still address their own rows.
+    internal int[]? Sources { get; init; }
+
+    internal uint Original(uint identity) {
+        if (Sources is null || SdfVisibility.KindOf(identity) != SdfVisibilityKind.Mesh) { return identity; }
+        var row = SdfVisibility.SourceOf(identity);
+        return row < Sources.Length ? SdfVisibility.IdentityOf(SdfVisibilityKind.Mesh, (uint)Sources[row]) : 0;
+    }
+}

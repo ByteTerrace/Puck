@@ -4,6 +4,37 @@ using Puck.Maths;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradiance {
+    // The reference integrator is the same one used by the CPU oracle. Collect its
+    // visibility rays once, then evaluate it with the device's ordered answers.
+    private sealed class DiagnosticRays {
+        private readonly List<Vector4> m_origins = [];
+        private readonly List<Vector4> m_directions = [];
+        private readonly List<uint> m_answers = [];
+        private int m_next;
+        public bool Ready { get; private set; }
+
+        public bool Read(Vector3 origin, Vector3 direction, float maximum, bool toward) {
+            if (Ready) { return m_answers[m_next++] != 0; }
+            m_origins.Add(new(origin, maximum));
+            m_directions.Add(new(direction, toward ? -2f : -1f));
+            return true;
+        }
+
+        public async Task Trace(SdfMeshProbeGpuWork gpu, SdfMeshIrradianceScene scene) {
+            for (var first = 0; first < m_origins.Count; first += SdfMeshProbeDepth.HitCount) {
+                var count = Math.Min(SdfMeshProbeDepth.HitCount, m_origins.Count - first);
+                var answer = await gpu.ReadVisibility(scene, m_origins.GetRange(first, count).ToArray(),
+                    m_directions.GetRange(first, count).ToArray()).ConfigureAwait(false);
+                m_answers.AddRange(answer.Span[..count]);
+            }
+            Ready = true;
+        }
+    }
+
+    private static bool Visible(SdfMeshIrradianceScene scene, DiagnosticRays? rays, Vector3 origin, Vector3 direction, float maximum, bool toward) =>
+        rays?.Read(origin, direction, maximum, toward) ??
+        (toward ? scene.ReachesLight(origin: origin, direction: direction, maximum: maximum) : scene.Unblocked(origin, direction, maximum));
+
     private readonly record struct FeedbackRead(Vector3 Light, bool Answers);
 
     // Diagnostic only: stream each hit's three cages through one fixed scratch, retaining its gathered RGB rather than
@@ -20,7 +51,8 @@ public sealed partial class SdfMeshIrradiance {
         foreach (var (cell, probe) in probes) {
             if (probe.Invalid || !requested.Contains(cell)) { continue; }
             var origin = new Vector3(cell.Cell.X + .5f, cell.Cell.Y + .5f, cell.Cell.Z + .5f) * layout.SpacingOf(cell.Level) + probe.Offset;
-            SdfMeshProbeDepth.TraceHits(scene, origin, layout.Reach, hits, out _);
+            var traced = await gpu.ReadTrace(scene, origin, layout.Reach).ConfigureAwait(false);
+            traced.Span[..hits.Length].CopyTo(hits);
             Array.Clear(feedback);
             if (lighting.Feedback && layout.Bounce) {
                 for (var texel = 0; texel < SdfMeshProbeDepth.HitCount; texel++) {
@@ -33,7 +65,15 @@ public sealed partial class SdfMeshIrradiance {
                     feedback[texel] = ReadFeedback(point, normal, layout, lows, lighting.Epoch, scratch.Probes);
                 }
             }
-            descriptions.Add(cell, DescribeRelightReference(probe, origin, scene, layout, lighting, lows, hits, feedback));
+            var rays = new DiagnosticRays();
+            var toward = key.Point + key.Normal * SdfMeshIrradianceProbe.NormalBias - origin;
+            var reach = toward.Length();
+            if (reach > 1e-3f) { _ = rays.Read(origin, toward / reach, reach - 1e-3f, false); }
+            _ = DescribeRelightReference(probe, origin, scene, layout, lighting, lows, hits, feedback, rays);
+            await rays.Trace(gpu, scene).ConfigureAwait(false);
+            var clear = reach <= 1e-3f || rays.Read(origin, toward / reach, reach - 1e-3f, false);
+            descriptions.Add(cell, $" reference-clear={(clear ? 1 : 0)}" +
+                DescribeRelightReference(probe, origin, scene, layout, lighting, lows, hits, feedback, rays));
         }
         return descriptions;
     }

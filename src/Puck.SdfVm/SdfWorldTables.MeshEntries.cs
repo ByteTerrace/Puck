@@ -90,9 +90,8 @@ public sealed partial class SdfWorldTables {
     // Whether a staged row draws: its record names an entry that shows a mesh.
     private bool RowShows(int row) => SdfMeshRegion.Shows(entry: EntryWordsOf(entry: SdfMeshRegion.EntryOf(record: RecordWordsOf(row: row))));
 
-    // Grows the entry region to hold a staging's entries, as the draw region grows (EnsureMeshDrawCapacity), and answers
-    // the entries it holds: every one, or, when a growth is refused, the first the standing region fits. An entry past
-    // them is not staged and reads as empty, so the rows naming it draw nothing until a later staging grows the region.
+    // Like the draw region, report what a refused growth can still hold. SelectDraws admits
+    // rows and their distinct look entries together, before any changes to the store's names.
     private int EnsureMeshEntryCapacity(int count) {
         if (count <= m_entryCapacity) { return count; }
 
@@ -116,9 +115,9 @@ public sealed partial class SdfWorldTables {
     // Names the meshes of the entries a staging owes in the store, before its plan: an entry whose mesh changed, or that
     // is a new entry at its index, names its new mesh before it lets go of its old one, so a mesh two entries swap keeps
     // its place. Under the store's gate.
-    private int NameChangedEntries(SdfMeshDraws draws, bool rosterChanged) {
+    private int NameChangedEntries(StagedDraws draws, bool rosterChanged, bool compareAll) {
         (m_entriesWritten, m_entriesSwitched, m_entryRowsVisited) = (0L, 0L, 0L);
-        var count = EnsureMeshEntryCapacity(count: draws.EntryCount);
+        var count = draws.EntryCount;
 
         if (m_stagedEntries.Length < Math.Max(val1: count, val2: m_entryCapacity)) {
             var capacity = Math.Max(val1: count, val2: m_entryCapacity);
@@ -131,7 +130,7 @@ public sealed partial class SdfWorldTables {
         }
         ArrayCapacity.EnsureLength(ref m_entryWords, (Math.Max(val1: count, val2: m_entryCapacity) * SdfMeshRecord.EntryWords));
         var whole = m_entryCursor.Collect(draws.EntryChanges, draws.EntrySerial, draws.Roster, draws.EntryCount, draws.EntryRevision, m_owedEntries,
-            force: (!m_meshStaged || rosterChanged));
+            force: (compareAll || rosterChanged));
 
         if (whole) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.TablesWhole); }
         if (count > m_stagedEntryCount) { m_owedEntries.Add(m_stagedEntryCount, (count - m_stagedEntryCount)); }
@@ -140,22 +139,26 @@ public sealed partial class SdfWorldTables {
             var end = Math.Min(val1: count, val2: (m_owedEntries.Start(index: run) + m_owedEntries.Length(index: run)));
 
             for (var entry = m_owedEntries.Start(index: run); (entry < end); entry++) {
-                var old = ((entry < m_stagedEntryCount) ? m_stagedEntries[entry].Mesh : null);
-                var mesh = draws.Entry(entry: entry).Mesh;
+                var previous = entry < m_stagedEntryCount ? m_stagedEntries[entry] : SdfMeshEntry.Empty;
+                var look = draws.Entry(entry);
+                var old = previous.Mesh;
+                var mesh = look.Mesh;
+                var wasFloor = previous.Band.Role != SdfMeshBandRole.Fine;
+                var floor = look.Band.Role != SdfMeshBandRole.Fine;
 
-                if (ReferenceEquals(objA: old, objB: mesh)) {
+                if (ReferenceEquals(objA: old, objB: mesh) && wasFloor == floor) {
                     if ((mesh is not null) && (rosterChanged || (draws.EntryOccupancy(entry: entry) != m_stagedEntryOccupancies[entry]))) { m_meshStore.TouchLanding(mesh: mesh); }
                     continue;
                 }
                 if (mesh is not null) {
-                    m_meshStore.Name(client: this, mesh: mesh);
+                    m_meshStore.Name(this, mesh, floor);
                     m_meshClaims!.Claim(mesh: mesh);
                     m_entriesByMesh.Set(key: mesh, row: entry);
                 } else {
                     m_entriesByMesh.Remove(row: entry);
                 }
                 m_clusterCommands += (((long)m_entryRows[entry]) * (ClusterCommandsOf(mesh: mesh) - ClusterCommandsOf(mesh: old)));
-                if (old is not null) { m_meshStore.Unname(client: this, mesh: old); m_meshClaims!.Release(mesh: old); }
+                if (old is not null) { m_meshStore.Unname(this, old, wasFloor); m_meshClaims!.Release(mesh: old); }
             }
         }
         return count;
@@ -167,7 +170,7 @@ public sealed partial class SdfWorldTables {
         var old = m_stagedEntries[entry];
 
         if (old.Mesh is { } mesh) {
-            m_meshStore.Unname(client: this, mesh: mesh);
+            m_meshStore.Unname(this, mesh, old.Band.Role != SdfMeshBandRole.Fine);
             m_meshClaims!.Release(mesh: mesh);
             m_clusterCommands -= (((long)m_entryRows[entry]) * ClusterCommandsOf(mesh: mesh));
             m_meshPublicationOwed = true;
@@ -204,7 +207,7 @@ public sealed partial class SdfWorldTables {
 
     // Stages the words of the entries a staging owes, after its plan, from the store's placements and standing, and feeds
     // each changed entry's rows what their look feeds besides the GPU (NoteRowLook). Under the store's gate.
-    private void StageChangedEntries(SdfMeshDraws draws, int count) {
+    private void StageChangedEntries(StagedDraws draws, int count) {
         m_entryDifferences.Clear();
         var before = m_entryWordsBefore.AsSpan();
 
@@ -285,6 +288,7 @@ public sealed partial class SdfWorldTables {
 
         NotePosedRow(draw: in now, live: shows, record: record, recordChanged: true, row: row);
         if (!lookChanged) { return; }
+        if (before[SdfMeshRecord.EntryGenerationWord] != after[SdfMeshRecord.EntryGenerationWord]) { ForgetRowSelection(row); }
         if (now.Glass && shows) { _ = m_glassIndices.Add(item: row); } else { _ = m_glassIndices.Remove(item: row); }
         m_glassDrawCount = ((uint)m_glassIndices.Count);
         NoteCaster(index: row, known: true, now: in now, previous: in was, stands: shows);

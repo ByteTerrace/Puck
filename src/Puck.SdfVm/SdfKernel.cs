@@ -151,6 +151,8 @@ public enum SdfKernel {
     ScreenEmission,
     /// <summary>Full-output reconstruction, whose pipeline is acquired only by reduced or variable views.</summary>
     Resolve,
+    /// <summary>Full-output reconstruction with the compact stationary history.</summary>
+    ResolveCompact,
     /// <summary>Normalized thirteen-fetch optical downfilter.</summary>
     BloomDown,
     /// <summary>Normalized tent optical upfilter.</summary>

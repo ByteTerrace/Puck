@@ -205,11 +205,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // A trace also copies each origin's hits into the device hit cache at its slot, so a relight reads them there and the
     // host never uploads hits it read back. Its rows, once TryFinish answers it finished, are Answered's: the borrow ends
     // at the caller's next trace or selection.
-    internal Call BeginTrace(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> cacheSlots, uint hitCapacity, Answers answer) =>
-        Begin(count: origins.Length, parts: answer.Parts, rows: answer.Rows, rowWords: SdfMeshProbeDepth.HitWords, next: start => {
+    internal Call BeginTrace(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<Vector4> placement, ReadOnlyMemory<uint> cacheSlots, uint hitCapacity, Answers answer) =>
+        Begin(count: origins.Length, parts: answer.Parts, rows: answer.Rows, rowWords: SdfMeshProbeTrace.PlacementWords, next: start => {
             var count = Math.Min(val1: TraceOriginsPerJob, val2: (origins.Length - start));
 
-            return new Job(scene.Acquire(), origins.Slice(start: start, length: count)) { CacheSlots = cacheSlots.Slice(start: start, length: count), HitCapacity = hitCapacity };
+            return new Job(scene.Acquire(), origins.Slice(start, count)) {
+                Placement = placement.Slice(start, count), CacheSlots = cacheSlots.Slice(start, count), HitCapacity = hitCapacity,
+            };
         });
     // The GPU time one job is cut to, read again for every job: the presentation budget's live owed allowance while the
     // volume owes the views light (their first, or what a lighting jump left stale where they look, OwesViews), whose
@@ -414,6 +416,17 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // Reads each slot's published record and list and the cached output of the hit slot named beside it, and answers
     // them with the generation the device showed as it read: that of the last publish step recorded before the read,
     // which every copy of the read follows on the one queue. Every word of the answer is of that generation.
+    internal Task<Memory<uint>> ReadTrace(SdfMeshIrradianceScene scene, Vector3 origin, float reach) =>
+        SubmitAsync(new Job(scene.Acquire(), new Vector4[] { new(origin, reach) }) {
+            Placement = new Vector4[] { new(reach, 0, 0, 0) },
+            Result = new uint[SdfMeshProbeTrace.PlacementWords + 1],
+        });
+
+    internal Task<Memory<uint>> ReadVisibility(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<Vector4> directions) =>
+        SubmitAsync(new Job(scene.Acquire(), origins) {
+            Placement = directions, VisibilityOnly = true, Result = new uint[origins.Length + 1],
+        });
+
     internal async Task<(Memory<uint> Records, long Generation)> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int publication, uint[]? result = null) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(slots.Length, ReadRecordLimit);
         if (slots.Length != cacheSlots.Length) { throw new ArgumentException("Each record names its cached lighting slot."); }
@@ -583,6 +596,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // (Orphan), so the stage's input follows its answer all the way through device retirement.
         private readonly Puck.Hosting.Jobs.MemoryAccount.Owner m_owner;
         private readonly Stage[] m_stages = new Stage[Stages];
+        private readonly OwnedBuffer<Vector4> m_placement;
+        private readonly OwnedBuffer<uint> m_placementSlots;
 
         internal sealed class Stage(IAllocator? allocator, IAllocationObserver observer) : IDisposable {
             internal readonly OwnedBuffer<Vector4> Origins = new(allocator, observer);
@@ -610,6 +625,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         internal Answers(IAllocator? allocator, Puck.Hosting.Jobs.MemoryAccount account) {
             m_owner = account.CreateOwner(name: "sdf.mesh-gi.probe-staging", memoryClass: MemoryClass.Fixed);
             Rows = new OwnedBuffer<uint>(allocator: allocator, observer: m_owner);
+            m_placement = new(allocator, m_owner);
+            m_placementSlots = new(allocator, m_owner);
             Parts = new OwnedBuffer<uint>[SdfGpuWork.SlotCount];
             for (var ring = 0; ring < Parts.Length; ring++) { Parts[ring] = new(allocator, m_owner); }
             for (var stage = 0; stage < Stages; stage++) { m_stages[stage] = new(allocator, m_owner); }
@@ -618,6 +635,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         internal OwnedBuffer<uint> Rows { get; }
         /// <summary>Gets the arrays a call's parts answer into, part k into entry k mod <see cref="SdfGpuWork.SlotCount"/>.</summary>
         internal OwnedBuffer<uint>[] Parts { get; }
+        // The coordinator places one batch at a time. Each round reads both planes
+        // and every slot until its last part answers, even if the volume detaches.
+        internal (Memory<Vector4> Origins, Memory<Vector4> Parameters, Memory<uint> Slots) BeginPlacement(int count) {
+            m_placement.Resize(checked(count * 2), clear: false, preserve: false);
+            m_placementSlots.Resize(count, clear: false, preserve: false);
+            var planes = m_placement.Memory;
+            return (planes[..count], planes[count..], m_placementSlots.Memory);
+        }
+
         // A selection finishes before its batch starts relighting. The stage is then borrowed
         // until that relight answers. A relight skips some words, so starts with cleared rows.
         internal Stage BeginStage(int index, int count, bool relight) {
@@ -630,12 +656,16 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         /// <summary>Frees every buffer's storage, keeping each usable for a later call; only with no call in flight.</summary>
         internal void Free() {
             Rows.Free();
+            m_placement.Free();
+            m_placementSlots.Free();
             foreach (var stage in m_stages) { stage.Free(); }
             foreach (var part in Parts) { part.Free(); }
         }
         /// <inheritdoc/>
         public void Dispose() {
             Rows.Dispose();
+            m_placement.Dispose();
+            m_placementSlots.Dispose();
             foreach (var stage in m_stages) { stage.Dispose(); }
             foreach (var part in Parts) { part.Dispose(); }
             m_owner.Dispose();
@@ -951,14 +981,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var raysSet = (top is null) ? 0 : (compute ? slot.RaysRelightSet : slot.RaysSet);
         var tracedKernel = (top is null) ? kernel : SdfKernelSet.RaysOf(kernel: kernel);
         var traced = (top is null) ? pipeline : m_tables.Pipeline(tracedKernel);
-        var bytes = (ulong)query.Origins.Length * (ulong)(query.CameraSample ? SdfMeshProbeRelight.CameraSampleOutputWords : query.Selection ? 1 : relight ? SdfMeshProbeRelight.ResultWords : SdfMeshProbeDepth.HitWords) * 4;
+        var bytes = (ulong)query.Origins.Length * (ulong)(query.CameraSample ? SdfMeshProbeRelight.CameraSampleOutputWords : query.Selection || query.VisibilityOnly ? 1 : relight ? SdfMeshProbeRelight.ResultWords : SdfMeshProbeTrace.PlacementWords) * 4;
         // A relight's slices write their partial sums behind the results and the fault word, where the readback never
         // reaches (sdf-probe-relight, sdf-probe-combine).
         var partialBytes = relight ? (ulong)query.Origins.Length * SdfMeshProbeRelight.Slices * SdfMeshProbeRelight.PartialWords * 4 : 0UL;
         // The slot's buffers are the service's, which reserves them: every one the job holds, its readback included, is
         // asked for here, then the client's own caches, before anything consumes state (the feedback region's copy), so a
         // job the device has no room for is handed back whole.
-        var originBytes = (ulong)query.Origins.Length * 16;
+        var originBytes = (ulong)(query.Origins.Length + query.Placement.Length) * 16;
         var originTable = recording.HostBuffer(part: "origins", bytes: originBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         // In granules, so a slot whose jobs grow a little each (a trace cut to a rising allowance) keeps one buffer across
         // them rather than making a heap for every step.
@@ -985,6 +1015,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // The relight interface binds the masks, which only a publish step writes (RecordPublish).
         if (compute) { FitLights(bytes: ((ulong)SdfMeshProbeLightMasks.HeaderWords * sizeof(uint))); }
         originTable.Write<Vector4>(query.Origins.Span);
+        if (!query.Placement.IsEmpty) { originTable.Write<Vector4>(query.Placement.Span, (ulong)query.Origins.Length * 16); }
         // New device feedback reads as unwritten until measured batches commit. The first clear is exclusive and stays
         // owed until its fence completes; abandoning an unsubmitted clear never certifies initialized storage. The table
         // is new (TryTake makes one for each size and era), so no earlier submission reads it and the clear waits on none.
@@ -1081,7 +1112,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1);
         } else {
             recorder.Dispatch(commandBufferHandle: command,
-                groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1);
+                groupCountX: (uint)(query.VisibilityOnly ? query.Origins.Length.CeilingDivide(SdfMeshProbeTrace.GroupSize) : query.Origins.Length), groupCountY: 1, groupCountZ: 1);
         }
         recording.CopyToReadback(hits, bytes + 4);
         if (!query.CacheSlots.IsEmpty) {
@@ -1096,7 +1127,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
             _ = m_scatter.RecordScatter(commandBuffer: command, slot: recording.Slot, recording: ScatterHits, source: hits, destination: cache,
                 destinationRows: RowsOf(words: query.CacheSlots.Span, count: query.CacheSlots.Length, stride: 1, offset: 0),
-                rowWords: SdfMeshProbeDepth.HitWords, sourceStrideWords: SdfMeshProbeDepth.HitWords,
+                rowWords: SdfMeshProbeDepth.HitWords, sourceStrideWords: SdfMeshProbeTrace.PlacementWords,
                 destinationStrideWords: SdfMeshProbeRelight.CacheWords, destinationBaseWord: 2);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: cache.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
@@ -1208,7 +1239,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
     // The mask buffer the World sets still bind while a grown one replaces it, or null where they bind the keyed one or
     // none.
-    private IGpuBuffer? TrailingLights => (((m_tables.BoundMeshIrradianceLights is { } bound) && !ReferenceEquals(objA: bound, objB: m_lights.Buffer)) ? bound : null);
+    private bool m_detached;
+    private IGpuBuffer? TrailingLights => !m_detached && m_tables.BoundMeshIrradianceLights is { } bound &&
+        !ReferenceEquals(bound, m_lights.Buffer) ? bound : null;
+    internal IGpuBuffer? DetachLights() {
+        var trailing = TrailingLights;
+        m_detached = true;
+        return trailing;
+    }
     // Grows the mask buffer to hold `bytes`. A replaced buffer the World sets bind trails until the job that keys its
     // replacement completes and the next upload binds it; one they never bound retires behind the jobs submitted before it.
     private void FitLights(ulong bytes) {
@@ -1342,8 +1380,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(FormattableString.Invariant($"[sdf.mesh-gi] traversal faults={faults} {Describe(job: query)} gpu={((readback.GpuSeconds ?? 0.0) * 1000.0):0.0}ms"));
         }
         if (query.Lighting.IsEmpty) {
-            m_volume.Counters.Add(SdfMeshIrradiance.GpuRays, query.Origins.Length * SdfMeshProbeDepth.HitCount);
-            if (query.Top is not null) { m_volume.Counters.Add(SdfMeshIrradiance.GpuQueryRays, query.Origins.Length * SdfMeshProbeDepth.HitCount); }
+            var rays = query.Origins.Length * (query.VisibilityOnly ? 1 : SdfMeshProbeDepth.HitCount);
+            m_volume.Counters.Add(SdfMeshIrradiance.GpuRays, rays);
+            if (query.Top is not null) { m_volume.Counters.Add(SdfMeshIrradiance.GpuQueryRays, rays); }
         }
         if (readback.GpuSeconds is { } seconds) {
             var kind = KindOf(query);
@@ -1555,6 +1594,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private static long UnitsOf(Job query) => KindOf(query) switch {
         JobKind.Relight or JobKind.CameraSample => query.Rays,
         JobKind.Select => query.Tests,
+        JobKind.Trace when query.VisibilityOnly => query.Origins.Length.CeilingDivide(SdfMeshProbeDepth.HitCount),
         _ => query.Origins.Length,
     };
     public string Describe(object job) {
@@ -1607,7 +1647,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private static GpuObjectName Name(string part, int index = GpuObjectName.NoIndex) =>
         new(index: index, owner: SdfResidencySelector.LightingOwner, part: $"probe-trace {part}");
     private static GpuObjectName StructureName(string part) =>
-        new(owner: SdfWorldTables.ObjectOwner, part: $"probe-trace {part}");
+        new(owner: SdfResidencySelector.LightingOwner, part: $"probe-trace {part}");
     public GpuMemoryBytes OwnedBytes {
         get {
             // The scene's words lie in the probe scenes every residency of the mesh region shares, which parking one
@@ -1615,11 +1655,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var device = 0UL;
             var host = m_directions.SizeBytes + m_zero.SizeBytes + m_scatter.OwnedBytes.HostVisible;
             device += m_feedback?.OwnedBytes.DeviceLocal ?? 0;
-            device += (m_hitCache.Buffer?.SizeBytes ?? 0) + (m_cameraSampleCache.Buffer?.SizeBytes ?? 0) + StageBytes + (m_lights.Buffer?.SizeBytes ?? 0) + (ulong)Math.Max(val1: 0L, val2: Volatile.Read(location: ref m_structureBytes));
+            device += HitBytes + (m_cameraSampleCache.Buffer?.SizeBytes ?? 0) + StageBytes + (m_lights.Buffer?.SizeBytes ?? 0) + (ulong)Math.Max(val1: 0L, val2: Volatile.Read(location: ref m_structureBytes));
             host += m_feedback?.OwnedBytes.HostVisible ?? 0;
             return new GpuMemoryBytes(DeviceLocal: device, HostVisible: host);
         }
     }
+    internal ulong HitBytes => m_hitCache.Buffer?.SizeBytes ?? 0;
+
     // The device bytes of the stages the relight batches fill.
     private ulong StageBytes {
         get {
@@ -1672,6 +1714,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         m_gpu.Bindings.DestroyPool(m_pool);
     }
     private sealed class Job(SdfMeshIrradianceScene scene, Memory<Vector4> origins) {
+        internal ReadOnlyMemory<Vector4> Placement { get; init; }
+        internal bool VisibilityOnly { get; init; }
         public readonly SdfMeshIrradianceScene Scene = scene;
         public readonly Memory<Vector4> Origins = origins;
         public readonly TaskCompletionSource<Memory<uint>> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);

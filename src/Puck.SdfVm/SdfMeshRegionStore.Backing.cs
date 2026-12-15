@@ -107,6 +107,39 @@ public sealed partial class SdfMeshRegionStore {
             : GpuCapacity.Headroom(ceiling: ((long)mostBytes), divisor: 8L, granule: ((long)GranuleBytes), required: ((long)needBytes))));
     }
 
+    // Only a mesh with a current source generation before replacement can
+    // follow the device copy. A stale page, an unfinished landing and a new
+    // placement still owe their original bytes. The old lease itself stays
+    // revoked, so a callback for that generation cannot publish a new row.
+    private readonly List<(SdfMesh Mesh, int Word)> m_carried = [];
+    private long m_carriedWords;
+    private long m_pendingCarryWords;
+    private long m_recordedCarryWords;
+
+    private void BeforeReplacement() {
+        m_carried.Clear();
+        if (m_region.Mapped) { return; }
+        foreach (var (mesh, lease) in m_pages) {
+            if (!lease.IsCurrent || m_owed.Contains(mesh) || !m_placements.TryGetValue(mesh, out var placed)) { continue; }
+            m_carried.Add((mesh, mesh.GeometrySource is null ? placed.VertexWord : placed.MaterialWord));
+        }
+    }
+
+    private void FollowCarry() {
+        // Several replacements can collapse into one copy before the next
+        // upload. Count only the last destination's surviving placements.
+        m_pendingCarryWords = 0L;
+        foreach (var (mesh, word) in m_carried) {
+            var length = SdfMeshRegion.PlacedWordsOf(mesh);
+            var offset = (long)word * sizeof(uint);
+            var bytes = (long)length * sizeof(uint);
+            if (offset + bytes > m_region.CarryBytes || m_region.TryLease(offset, bytes) is not { } destination) { continue; }
+            m_pages[mesh] = destination;
+            m_pendingCarryWords += length;
+        }
+        m_carried.Clear();
+    }
+
     // Shrinks the region to GrownBytes of the need: a mapped region whenever its size passes the need, giving its chunks
     // past it back behind their readers with nothing allocated, so a full pool gets its bytes back; any other only when
     // it holds more than half as much again and the pool has room for the smaller buffer beside it, which carries the
@@ -130,8 +163,10 @@ public sealed partial class SdfMeshRegionStore {
         IDisposable replaced;
 
         try {
+            BeforeReplacement();
             replaced = m_region.Shrink(byteCount: ((long)fitted));
         } catch (GpuMemoryRefusedException) {
+            m_carried.Clear();
             m_grant.Kept(refused: true);
 
             return;
@@ -276,6 +311,7 @@ public sealed partial class SdfMeshRegionStore {
     // pending while a residency's sets may still name it (SdfWorldTables.NamesReplacedStoreBuffer), and the checkpoint
     // its release waits on is queued only once none does, behind everything those sets were recorded into.
     private void Replaced(IDisposable replaced, ulong newBytes) {
+        FollowCarry();
         var released = ((replaced is GpuMappedRelease release) ? ((long)release.Bytes) : (m_region.Mapped ? 0L : m_grant.Capacity));
 
         m_retired.Hold(item: new ReplacedRegion(bytes: released, grant: m_grant, replaced: replaced), pendingUse: () => (m_region.OwesCarry || (m_unsubmitted > 0) || ClientsNameReplacedBuffer()));
@@ -308,8 +344,10 @@ public sealed partial class SdfMeshRegionStore {
         try {
             // The plan runs on the frame thread, which never makes a block: one the pool lacks is made on the
             // provisioning thread, and the growth waits for it (HoldGrowth).
+            BeforeReplacement();
             using (GpuMemoryProvisioning.Defer()) { replaced = m_region.Grow(byteCount: ((long)grown)); }
         } catch (GpuMemoryRefusedException refusal) {
+            m_carried.Clear();
             m_grant.Kept(refused: !refusal.Deferred);
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Clips);
             m_arena.Clip(limitBytes: current);
