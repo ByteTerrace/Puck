@@ -494,7 +494,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // the share of the display the glass covers, which weighs this world's background work against the
                 // others'.
                 IndirectLevels = (Session?.NestedIndirectLevels(view: ViewName) ?? 0),
-                DisplayShare = (Session?.NestedDisplayShare(view: ViewName) ?? 1f),
+                DisplayAreaShare = (Session?.NestedDisplayAreaShare(view: ViewName) ?? 1f),
             }
         );
 

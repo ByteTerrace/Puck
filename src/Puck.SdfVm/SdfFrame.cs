@@ -963,10 +963,10 @@ public sealed record SdfFrame(
         get => m_settings.IndirectLevels;
         init => m_settings = (m_settings with { IndirectLevels = value });
     }
-    /// <inheritdoc cref="SdfFrameSettings.DisplayShare"/>
-    public float DisplayShare {
-        get => m_settings.DisplayShare;
-        init => m_settings = (m_settings with { DisplayShare = value });
+    /// <inheritdoc cref="SdfFrameSettings.DisplayAreaShare"/>
+    public float DisplayAreaShare {
+        get => m_settings.DisplayAreaShare;
+        init => m_settings = (m_settings with { DisplayAreaShare = value });
     }
     /// <inheritdoc cref="SdfFrameSettings.IndirectLightingGrid"/>
     public SdfIndirectLightingGrid IndirectLightingGrid {

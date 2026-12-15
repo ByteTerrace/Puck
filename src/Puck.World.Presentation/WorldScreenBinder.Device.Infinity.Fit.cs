@@ -195,7 +195,7 @@ public sealed partial class WorldScreenBinder {
                     entry.Windows.Add(index, window = presenter.AttachWindow(endpoint));
                 }
                 window.View = snapshot;
-                window.DisplayShare = frame.Visible
+                window.DisplayAreaShare = frame.Visible
                     ? MathF.Min(1f, ((float)extent.Width * extent.Height) / Math.Max(1f, (float)m_viewDisplayWidth * m_viewDisplayHeight))
                     : 0f;
             }

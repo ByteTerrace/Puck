@@ -999,11 +999,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // The background work draws on the presentation's budget by the share of the display the frame is shown over, and
         // the bake's work is ordered against other residencies' by it on the workers and the memory room they share.
         if (m_frame is { } shown) {
-            MeshPathBake.Weight = shown.DisplayShare;
+            MeshPathBake.Weight = shown.DisplayAreaShare;
             if (m_tables is { } weighed) {
                 weighed.Grant.Demand = DisplayDemand;
                 weighed.Grant.Minimum = Minimum;
-                weighed.GpuWork.Weigh(share: shown.DisplayShare);
+                weighed.GpuWork.Weigh(share: shown.DisplayAreaShare);
                 weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
             }
         }

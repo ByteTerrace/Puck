@@ -1395,7 +1395,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             ReportBehind();
             // An arrival ends at the volume's first convergence: from then on its light only trails the lighting.
             if (m_arriving && ConvergedTerms) { m_arriving = false; }
-            Volatile.Write(location: ref m_owesFirstLight, value: OwesFirstLightOf(layout: layout, seen: (demand.RenderedCount > 0 && frame.DisplayShare > 0f && tier != SdfIndirectTier.Off)));
+            Volatile.Write(location: ref m_owesFirstLight, value: OwesFirstLightOf(layout: layout, seen: (demand.RenderedCount > 0 && frame.DisplayAreaShare > 0f && tier != SdfIndirectTier.Off)));
         }
         ScheduleGpuCameraSamples(frame: frame, demand: demand, media: media);
         // A frame that does not converge lighting ends any convergence one left behind.

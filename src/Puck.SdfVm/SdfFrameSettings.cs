@@ -150,7 +150,7 @@ public readonly record struct SdfFrameSettings {
     /// showed on the latest measured frame. It weighs the residency's draw on the presentation's one background budget
     /// (<see cref="SdfGpuWork.Weigh"/>), and a frame no view shows owes no first light
     /// (<see cref="SdfMeshIrradiance.OwesFirstLight"/>). Presentation only.</summary>
-    public float DisplayShare { get; init; } = 1f;
+    public float DisplayAreaShare { get; init; } = 1f;
     /// <summary>The fixed angular and radiometric grids used by indirect captures. Zero leaves values continuous.</summary>
     public SdfIndirectLightingGrid IndirectLightingGrid { get; init; }
     /// <summary>Gets where the irradiance volume's windows stand and how its middle level spaces its probes; the default is

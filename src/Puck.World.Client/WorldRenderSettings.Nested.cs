@@ -18,12 +18,12 @@ public sealed partial class WorldRenderSettings {
 
     /// <summary>Gets or sets the share of the display's height a named view reached on the latest measured frame, zero for
     /// one no view showed, or <see langword="null"/> while unmeasured; the presenter answers it from its graph host
-    /// (<c>WorldViewGraphHost.DisplayShareOf</c>).</summary>
-    public Func<string, double?>? DisplayShare { get; set; }
+    /// (<c>WorldViewGraphHost.DisplayHeightShareOf</c>).</summary>
+    public Func<string, double?>? DisplayHeightShare { get; set; }
     /// <summary>Gets or sets the share of the display's pixels a named view reached on the latest measured frame, zero for
     /// one no view showed, or <see langword="null"/> while unmeasured; the presenter answers it from its graph host
-    /// (<c>WorldViewGraphHost.DisplayAreaOf</c>).</summary>
-    public Func<string, double?>? DisplayArea { get; set; }
+    /// (<c>WorldViewGraphHost.DisplayAreaShareOf</c>).</summary>
+    public Func<string, double?>? DisplayAreaShare { get; set; }
     /// <summary>Gets or sets the name of the quality table whose nested-view table the presentation runs: a device
     /// profile's name (its own table's <see cref="WorldQualityPreset.Nested"/>) or a tier's (that preset's), the world's
     /// <c>render.nested</c> where the table authors none, and <see langword="null"/> for the world's always. A quality
@@ -72,11 +72,11 @@ public sealed partial class WorldRenderSettings {
     /// <returns>The levels, zero for every level.</returns>
     public int NestedIndirectLevels(string? view) => (HeldRowOf(view: view)?.IndirectLevels ?? 0);
     /// <summary>Returns the share of the display's pixels a nested view is presented over
-    /// (<see cref="SdfFrame.DisplayShare"/>), which weighs its world's draw on the presentation's background budget.</summary>
+    /// (<see cref="SdfFrame.DisplayAreaShare"/>), which weighs its world's draw on the presentation's background budget.</summary>
     /// <param name="view">The view's instance name, or <see langword="null"/> for one with none; a view whose share is
     /// unmeasured counts as filling the display.</param>
     /// <returns>The share, in [0, 1].</returns>
-    public float NestedDisplayShare(string? view) => (float)Math.Clamp(max: 1d, min: 0d, value: ShareOf(measure: DisplayArea, view: view));
+    public float NestedDisplayAreaShare(string? view) => (float)Math.Clamp(max: 1d, min: 0d, value: ShareOf(measure: DisplayAreaShare, view: view));
     /// <summary>Refresh requested by a reader at its current display share. An unknown share asks for every frame.</summary>
     public int NestedRefresh(double share) {
         var rows = NestedRows;
@@ -144,7 +144,7 @@ public sealed partial class WorldRenderSettings {
         val1: (Quality(view: "*")?.RenderScale ?? RenderScale),
         val2: (HeldRowOf(view: view)?.RenderScale ?? 1f));
     // A view's share of the display's height, the whole display for one unnamed or unmeasured.
-    private double HeightShareOf(string? view) => ShareOf(measure: DisplayShare, view: view);
+    private double HeightShareOf(string? view) => ShareOf(measure: DisplayHeightShare, view: view);
     // A view's share by a measure of the display, the whole display for one unnamed, unmeasured or with no measure.
     private static double ShareOf(Func<string, double?>? measure, string? view) => (((view is not null) ? measure?.Invoke(arg: view) : null) ?? 1d);
 }

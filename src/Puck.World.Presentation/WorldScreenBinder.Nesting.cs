@@ -120,7 +120,7 @@ public sealed partial class WorldScreenBinder {
 
         // The feed itself stays registered so a camera cut can discover it. Its session children are only needed
         // once this level has a reader. A camera exported independently of the parent can also show this level.
-        var share = Settings?.DisplayShare;
+        var share = Settings?.DisplayHeightShare;
         var expand = ((share is null) || (share(feed.RegistrationName) > 0d));
 
         if (!expand && (share is not null)) {

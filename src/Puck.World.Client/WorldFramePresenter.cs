@@ -1883,7 +1883,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     /// <summary>Returns the display height of a filmed view through its readers, or no measurement during startup.</summary>
     public float? FilmedDisplayHeight(string name) =>
-        ((m_displayExtentSupplied && (m_graphs?.DisplayShareOf(instance: name) is { } share)) ? (float)(m_displayHeight * share) : null);
+        ((m_displayExtentSupplied && (m_graphs?.DisplayHeightShareOf(instance: name) is { } share)) ? (float)(m_displayHeight * share) : null);
 
     // The dressed frame owns this array. Placement fills it after the current cameras have decided screen demand,
     // before the runtime schedules or uploads the frame.
@@ -2682,8 +2682,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         m_sdfDocuments = sdfDocuments;
         m_graphs = graphs;
         if (graphs is not null) {
-            settings.DisplayShare = name => graphs.DisplayShareOf(instance: name);
-            settings.DisplayArea = name => graphs.DisplayAreaOf(instance: name);
+            settings.DisplayHeightShare = name => graphs.DisplayHeightShareOf(instance: name);
+            settings.DisplayAreaShare = name => graphs.DisplayAreaShareOf(instance: name);
         }
 
         // Resolve the primer snapshot's render poses once so the capacity probe and the camera anchors are live before

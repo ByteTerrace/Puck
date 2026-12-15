@@ -108,8 +108,12 @@ public sealed partial class WorldViewPaneMappingLawTests {
 
             Assert.Equal(expected: BootSession, actual: reading.Name);
             Assert.Equal(expected: 15, actual: reading.Hertz);
-            Assert.InRange(actual: (m_host.DisplayShareOf(instance: BootSession) ?? 0d), high: 1d, low: 0.01d);
-            Assert.Equal(expected: 0d, actual: m_host.DisplayShareOf(instance: "nothing"));
+            var height = m_host.DisplayHeightShareOf(BootSession) ?? 0d;
+            var area = m_host.DisplayAreaShareOf(BootSession) ?? 0d;
+            Assert.InRange(height, 0.01d, 1d);
+            Assert.True(area > 0d && area < height);
+            Assert.Equal(expected: 0d, actual: m_host.DisplayHeightShareOf(instance: "nothing"));
+            Assert.Equal(0d, m_host.DisplayAreaShareOf("nothing"));
 
             var codes = new byte[4];
 
@@ -121,7 +125,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
             Assert.Null(@object: settings.RateIntervals.Longest(hertz: 15, lever: SdfUpdateRates.Views));
             Assert.Empty(collection: settings.RateReadings.Latest(lever: SdfUpdateRates.Views));
             // The share is measured every frame, since what a nested view gives up follows its presented size, whether or not a lever rates.
-            Assert.InRange(actual: (m_host.DisplayShareOf(instance: BootSession) ?? 0d), high: 1d, low: 0.01d);
+            Assert.InRange(actual: (m_host.DisplayHeightShareOf(instance: BootSession) ?? 0d), high: 1d, low: 0.01d);
 
             // Nothing rated tints nothing, and a host showing no screens tints none.
             var codes = new byte[] { 9, 9, 9, 9 };

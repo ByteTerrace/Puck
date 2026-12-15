@@ -370,11 +370,11 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         var levels = -1;
 
         foreach (var window in m_latchedWindows) {
-            share = MathF.Max(x: share, y: window.DisplayShare);
+            share = MathF.Max(x: share, y: window.DisplayAreaShare);
             levels = (((window.IndirectLevels <= 0) || (levels == 0)) ? 0 : Math.Max(val1: levels, val2: window.IndirectLevels));
         }
 
-        return (settings with { DisplayShare = share, IndirectLevels = levels });
+        return (settings with { DisplayAreaShare = share, IndirectLevels = levels });
     }
 
     private readonly SdfFrame.Writer m_frameWriter = new();
@@ -505,8 +505,8 @@ public sealed class WorldRoutedWindow : IDisposable {
     public Func<SdfViewSnapshot, SdfViewSnapshot>? FallbackResolution { get; set; }
     /// <summary>Gets or sets the share of the display's pixels the window is presented over, in [0, 1]: zero for one no
     /// view shows, and one, the default, while unmeasured. Its holder sets it with <see cref="View"/>; a scene shown
-    /// through windows alone is weighed by the largest (<see cref="SdfFrame.DisplayShare"/>).</summary>
-    public float DisplayShare { get; set; } = 1f;
+    /// through windows alone is weighed by the largest (<see cref="SdfFrame.DisplayAreaShare"/>).</summary>
+    public float DisplayAreaShare { get; set; } = 1f;
     /// <summary>Gets or sets how many of the world's irradiance-volume levels the window's view reads, counted from the
     /// coarsest (<see cref="SdfFrame.IndirectLevels"/>); zero, the default, reads every level.</summary>
     public int IndirectLevels { get; set; }
