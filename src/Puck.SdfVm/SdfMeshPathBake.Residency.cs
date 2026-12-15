@@ -376,6 +376,7 @@ public sealed partial class SdfMeshPathBake {
             // Built aside and published once, so a take reading the group meanwhile sees the last rank or the new one.
             var priority = group.Priority;
             var inView = group.InView;
+            var far = NeedsFarProduct(group);
 
             if (group.HasDemandBox) {
                 boxes = Math.Max(val1: 1, val2: (CopiesOf(group: group)?.Count ?? 1));
@@ -390,6 +391,7 @@ public sealed partial class SdfMeshPathBake {
                     if (!follower.Follows(leader: group)) { continue; }
                     priority = MathF.Max(x: priority, y: follower.Priority);
                     inView |= follower.InView;
+                    far |= NeedsFarProduct(follower);
                 }
             }
             // A template a copy has moved to, which the copy waits on while it still draws the one before (StandIns),
@@ -398,9 +400,13 @@ public sealed partial class SdfMeshPathBake {
                 priority = float.MaxValue;
                 inView = true;
             }
+            // A bake without an eye sees every box in an offline run. A routed scene
+            // passes its actual readers to the producer, including a pending sky product.
+            inView = !group.Fill && inView && (!LandsAhead || Demand.Count != 0);
+            group.FarMinimum = far;
             if (group.Waiter is { } waiter) {
                 waiter.Priority = priority;
-                waiter.NeedsCoverage = inView && (group.Shown is null || priority == float.MaxValue);
+                waiter.NeedsCoverage = far || (inView && (group.Shown is null || priority == float.MaxValue));
             }
             group.SharedMinimum = false;
             if (group.Share is { HasWaiters: true } share) {
@@ -409,7 +415,7 @@ public sealed partial class SdfMeshPathBake {
                 group.SharedMinimum = demand.Minimum;
             }
             group.Priority = priority;
-            group.InView = !group.Fill && inView && (!LandsAhead || Demand.Count != 0);
+            group.InView = inView;
         }
         CountHoles(group: group, listed: true);
 
@@ -533,6 +539,7 @@ public sealed partial class SdfMeshPathBake {
     // the library already runs, or begins that bake itself (Begin) and names it in the library for later groups to wait
     // on. The one door a group starts its geometry by. Under the gate.
     private Started Start(Group group) {
+        group.FarMinimum = NeedsFarProduct(group);
         var share = Library.Share(bake: this, geometry: group.Sealed, group: group, identity: group.Identity, landed: out var landed, waiter: out var waiter);
 
         if (waiter is null) {
@@ -548,7 +555,7 @@ public sealed partial class SdfMeshPathBake {
         group.Joined = share;
         group.Waiter = waiter;
         waiter.Priority = group.Priority;
-        waiter.NeedsCoverage = group.InView && NeedsCoverage(group);
+        waiter.NeedsCoverage = group.FarMinimum || (group.InView && NeedsCoverage(group));
         Library.Shares.Count(kind: SdfMeshBakeShare.Joined);
         // A share that landed between the group's library miss and its start has no leader to hand it back.
         if (landed) { _ = ScheduleJoined(group: group, share: share); }

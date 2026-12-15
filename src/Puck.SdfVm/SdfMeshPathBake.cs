@@ -1486,9 +1486,9 @@ public sealed partial class SdfMeshPathBake {
     // A consumer needs coverage before a reader with a usable surface needs
     // another refinement. A shared producer inherits its readers' minimum.
     private static bool NeedsCoverage(Group group) => group.Shown is null ||
-        group.Priority == float.MaxValue || group.SharedMinimum;
+        group.Priority == float.MaxValue || group.ProductMinimum;
     private static bool OwesFrame(Group group) => !group.Done && !group.Retired && !group.Fill &&
-        group.Leader is null && group.Joined is null && (group.InView || group.SharedMinimum) &&
+        group.Leader is null && group.Joined is null && (group.InView || group.ProductMinimum) &&
         (NeedsCoverage(group) || group.FirstDetail);
 
     // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
@@ -1525,6 +1525,7 @@ public sealed partial class SdfMeshPathBake {
         try {
             if ((field is null) || !ReferenceEquals(objA: field, objB: m_program) || KernelIdentityPending) { return false; }
             if (limit.Exact && !ProducersRested()) { return false; }
+            RefreshReadbackRoom();
             // Work that finishes from here on offers the next take.
             Volatile.Write(location: ref m_offered, value: 0);
 
@@ -1725,6 +1726,12 @@ public sealed partial class SdfMeshPathBake {
                     case 4: m_accounts.StopReadback++; break;
                     default: m_accounts.StopDrained++; break;
                 }
+            }
+            // A refused first slab can leave no submitted work to wake this residency. A take
+            // confined to urgent rows cannot clear a refusal it did not revisit.
+            if (!owedOnly || leastDeferred != long.MaxValue) {
+                Volatile.Write(ref m_workspaceBlocked, leastDeferred != long.MaxValue &&
+                    lattices.Count == 0 && admitted == 0 && working == 0 && flying == 0);
             }
             if (lattices.Count == 0) { return false; }
             if ((splitSampleWork != 0L) && (lattices.Count != 1)) {

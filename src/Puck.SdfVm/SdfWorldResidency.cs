@@ -360,7 +360,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
             var need = SdfResidencyMinimum.None;
             if (PickPending) { need |= SdfResidencyMinimum.Picking; }
             if (MeshIrradiance.OwesViews) { need |= SdfResidencyMinimum.Lighting; }
-            if (HoldingCut || MeshPathBake.MissingVisibleMeshes || MeshPathBake.HasSharedDemand) { need |= SdfResidencyMinimum.Coverage; }
+            if (HoldingCut || MeshPathBake.MissingVisibleMeshes || MeshPathBake.HasSharedDemand ||
+                (MeshPathBake.FarDemand is not null && MeshPathBake.OwedGroups > 0)) { need |= SdfResidencyMinimum.Coverage; }
             if (OwesFirstFrame || MeshesFirstArriving || OwesUpload || SourceWaiting is not null) {
                 if (float.IsFinite(m_wantedMetres) || DisplayDemand.Observers.Length > DisplayDemand.RenderedCount) {
                     need |= SdfResidencyMinimum.Arrival;

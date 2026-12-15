@@ -43,6 +43,18 @@ public sealed partial class SdfMeshPathBake {
         ((FarTierOf(group: group) is { } far) ? Math.Min(val1: demanded, val2: far) : demanded);
     // Whether an owed far product reads a group planned at its tier: one at its far tier or coarser.
     private bool FarReads(SdfMeshBakeGroup group) => ((FarTierOf(group: group) is { } far) && (group.Tier >= far));
+
+    // The sky can wait on a routed scene before it has a live camera. Its first CPU product
+    // participates in the minimum queue until the same witness FarReadiness accepts is available.
+    // Keep this separate from InView so the sky requests neither a live draw nor its placement.
+    private bool NeedsFarProduct(Group group) => !group.Fill && !group.RefusedBox &&
+        FarTierOf(group) is { } far && FarCpuProduct(group, far) is null;
+
+    private sealed partial class Group {
+        public bool FarMinimum { get; set; }
+        public bool ProductMinimum => SharedMinimum || FarMinimum;
+    }
+
     // The tier a plan with no demand point asks of a group: its far tier while a product is owed and reads it, else its
     // floor.
     private int Undemanded(SdfMeshBakeGroup group) => (FarTierOf(group: group) ?? group.FloorTier);

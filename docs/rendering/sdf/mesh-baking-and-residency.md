@@ -217,6 +217,10 @@ Routing, demand capture, far products, and staged replacements share one owner c
 
 #### Drawing a far product in a routed residency
 
+While the sky waits for its first CPU mesh, the producer shares the minimum scheduling turn with visible surfaces. This also applies when a different residency is baking that mesh for the same library. The request ends when the product is available or its reader withdraws. It needs neither a live camera nor a device placement.
+
+If the host refuses a readback window, the GPU work service checks again at the account's sampling interval. An increase in available memory can restart the bake even when its tables are still and no other job finishes.
+
 A portal and a sky layer can show the same destination at different distances. In the debug world, a portal can show people moving on the moon while `sky$moon` draws its settled ground. If a seat or window already holds that destination's authority, `WorldRoutedScene` can append the product's palette and mesh draws once for all compatible sky views. The sky view keeps its own camera, far distance and output. Closing the last live reader lets the routed residency go.
 
 Sharing requires a whole-scene delivery proof and matching document versions for the product, the viewing session and the authority. `WorldScreenBinder.InfinityEndpointOf` checks that the layer requests geometry coverage with shadows and ambient occlusion off. Bounded media, particles, analytic occluders and lights attached to slots or faces require a dedicated product source. Even a geometry-only view integrates media along the ray up to the surface. A layer without a suitable live reader also keeps a dedicated source. A product never opens an authority residency on its own.

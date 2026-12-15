@@ -443,7 +443,7 @@ public sealed partial class SdfMeshPathBake {
             m_step = work;
         }
 
-        internal override bool Minimum => (m_group.InView || m_group.SharedMinimum) && NeedsCoverage(m_group);
+        internal override bool Minimum => (m_group.InView || m_group.ProductMinimum) && NeedsCoverage(m_group);
         internal override float Rank => RankOf(group: m_group);
         internal override float DisplayRank => DisplayRankOf(group: m_group, weight: m_bake.Weight);
         internal override int Size => m_size;

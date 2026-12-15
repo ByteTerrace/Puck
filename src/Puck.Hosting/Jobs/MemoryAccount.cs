@@ -1278,6 +1278,14 @@ public sealed class MemoryAccount {
     }
     private long m_roomEpoch;
 
+    /// <summary>Checks the machine for room after a refusal, even when nothing else asks for admission.
+    /// Reuses the account's reading for <see cref="AvailableInterval"/> ticks. Call outside scheduler locks.</summary>
+    /// <returns>The room epoch after the check.</returns>
+    public long PollRoomEpoch() {
+        RefreshAvailable();
+        return RoomEpoch;
+    }
+
     // Wakes the owners waiting for room and moves the room epoch; called with the account's lock held or not.
     private void SignalRoom() {
         _ = Interlocked.Increment(location: ref m_roomEpoch);
