@@ -1058,7 +1058,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     public Vector3 CurrentPosition(int index) => m_poses.CurrentPosition(index: index);
     /// <summary>Returns the position a presentation draws an entity at this frame: the pose its seat presents it at
     /// (<see cref="PresentPose"/>) when one does, else its previous and current delivered positions blended by
-    /// <see cref="InterpolationAlpha"/>. Every reader of the world's presented bodies (its scene's stamps, a camera
+    /// <paramref name="alpha"/>. Every reader of the world's presented bodies (its scene's stamps, a camera
     /// following a body) reads this one pose.</summary>
     /// <param name="index">The 0-based entity index.</param>
     /// <param name="alpha">The fraction sampled for the frame.</param>

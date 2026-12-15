@@ -3,10 +3,9 @@ using Puck.SdfVm;
 namespace Puck.World.Client;
 
 /// <summary>
-/// A session view's frame source, on the destination's clock: the destination is independently scheduled, so the view
-/// hands its composition no interpolation fraction, and its scene animates on the destination's presentation time
-/// (<see cref="WorldSessionMirror.PresentationSeconds"/>, read by <see cref="WorldSessionSceneEmitter"/>), never the host's
-/// frame interval, so it stops while the destination is paused as the destination's own view does. Before each capture
+/// A session view's frame source. <see cref="WorldSessionSceneEmitter"/> maps the host frame's scheduled time
+/// through <see cref="WorldPresentationClock"/> to the destination's delivered interval. A paused destination
+/// holds its last pose. Before each capture
 /// it has the world capture its own frame (the <c>captureHostFirst</c> action), so a window session fits against the
 /// seat camera of the frame it renders in (<see cref="WorldWindowFrustumFit.FitFrom"/>), whatever order the frame's
 /// residencies prepare in.

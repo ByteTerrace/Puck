@@ -102,8 +102,8 @@ public abstract record WorldScreenSource {
     /// <remarks>
     /// <para>The projection renders the destination's authored static placement geometry (terrain, structures) plus
     /// every mirrored-active body, each posed from the destination's own previous/current snapshot pair at
-    /// <c>WorldSessionMirror.InterpolationAlpha</c> — the destination's clock, never the host's presentation alpha
-    /// (<c>Client.WorldSessionSceneEmitter</c>), and the destination's own screens, so a portal inside it shows its own
+    /// the host frame's scheduled presentation instant mapped into that destination by
+    /// <c>WorldPresentationClock</c>, and the destination's own screens, so a portal inside it shows its own
     /// destination, recursively to the presentation's <c>views.nestingDepth</c>; a session screen at that depth shows
     /// <paramref name="Fallback"/> instead. Creation text stays omitted until session delivery transports pinned font
     /// assets.</para>

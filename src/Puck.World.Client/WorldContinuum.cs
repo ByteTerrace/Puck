@@ -192,8 +192,8 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
                     continue;
                 }
 
-                // A remote mirror owns its snapshot arrival clock. Reusing the boot world's fixed-step fraction here
-                // makes every asynchronously arriving neighbour snapshot jump backward before advancing again.
+                // Map the frame's sampling instant to the neighbour's own tick span. The sampled
+                // cadence and the network clock can both differ from the boot world's.
                 var alpha = neighbour.Fraction(m_client.Presentation);
                 var neighbourPosition = WorldPoseInterpolation.Position(
                     previous: neighbour.PreviousPosition(index: entityIndex),
