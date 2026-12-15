@@ -311,6 +311,9 @@ internal static class SdfContourRims {
             return true;
         }
 
+        private const float TurnMargin = 0.1f;
+        private const double SurfaceCells = 0.15;
+
         public IEnumerable<bool> Place(Triangle t, Vector3 normal) {
             m_probes ??= new Probe[1 << ProbeBits];
             var a = Point(t.A);
@@ -342,7 +345,7 @@ internal static class SdfContourRims {
                     Try(0.5f * foot);
                 }
                 if (magnitude > 0f) {
-                    var target = 0.1f * area.Length() - Vector3.Dot(normal, area);
+                    var target = TurnMargin * area.Length() - Vector3.Dot(normal, area);
                     Try(direction * (target / magnitude));
                     // The shortest turn can leave the other wall at a crease.
                     // Penalise motion along the corner's normal equally with
@@ -404,6 +407,34 @@ internal static class SdfContourRims {
                 }
                 if (chosen >= 0 || together) { break; }
             }
+            // At a pinch the preferred turn can overshoot an adjacent face. Back off
+            // once to half the signed-area margin. A move along this face's normal
+            // leaves that projected area unchanged, so we can also trim a corner
+            // back to its surface band without undoing the turn. Every incident
+            // face is still checked with its new centre and actual field branch.
+            if (chosen < 0 && !together && !vertices.IsEmpty) {
+                current = t;
+                for (var i = 0; i < 3; i++, current = new(current.B, current.C, current.A)) {
+                    yield return false;
+                    var start = Point(current.A);
+                    var direction = Vector3.Cross(Point(current.B) - Point(current.C), normal);
+                    var magnitude = direction.LengthSquared();
+                    if (!(magnitude > 0f)) { continue; }
+                    var target = (0.5f * TurnMargin) * area.Length() - Vector3.Dot(normal, area);
+                    var turn = direction * (target / magnitude);
+                    if (!(turn.LengthSquared() < best)) { continue; }
+                    var corner = start + turn;
+                    if (SlideCorner(current.A, corner)) { break; }
+                    var bound = SurfaceCells * cell;
+                    if (!TryDistance(corner, out var value) || Math.Abs((double)value) <= bound) { continue; }
+                    var rate = Vector3.Dot(Slope(corner), normal);
+                    if (rate == 0f) { continue; }
+                    // Leave two fixed-point steps for rounding the new position and distance.
+                    var goal = Math.CopySign(Math.Max(0.0, bound - 2.0 / 65536.0), (double)value);
+                    var adjusted = turn + normal * (float)((goal - (double)value) / rate);
+                    if (adjusted.LengthSquared() < best && SlideCorner(current.A, start + adjusted)) { break; }
+                }
+            }
             if (together) {
                 Put(t.A, a + move);
                 Put(t.B, b + move);
@@ -456,7 +487,7 @@ internal static class SdfContourRims {
 
         private bool Fits(int vertex, Vector3 point, Triangle? shifted = null, Vector3 delta = default) {
             if (!TryDistance(point, out var value)) { return false; }
-            if (Math.Abs((double)value) > 0.15 * cell &&
+            if (Math.Abs((double)value) > SurfaceCells * cell &&
                 (!TryDistance(Point(vertex), out var before) ||
                 Math.Abs((double)value) >= Math.Abs((double)before))) { return false; }
             for (var at = starts[vertex]; at < starts[vertex + 1]; at++) {

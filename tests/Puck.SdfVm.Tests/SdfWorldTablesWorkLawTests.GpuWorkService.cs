@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
+using Puck.Abstractions.Pacing;
 using Puck.Abstractions.Waiting;
 using Puck.Testing;
 using Xunit;
@@ -44,15 +45,9 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             // A job offered after the pump: only the wait can take it before the next frame.
             client.Remaining = 1;
 
-            var time = TimeProvider.System;
-            var completer = new Thread(start: () => {
-                Thread.Sleep(millisecondsTimeout: 30);
-                first.Completed = true;
-            }) { IsBackground = true };
-
-            completer.Start();
-            HostWaits.Pace(deadlineTimestamp: (time.GetTimestamp() + (time.TimestampFrequency / 4L)), precisionWaiter: null, time: time);
-            completer.Join();
+            var wait = new FenceWait(first);
+            HostWaits.Pace(deadlineTimestamp: wait.TimestampFrequency / 4L, precisionWaiter: wait, time: wait);
+            Assert.True(wait.WokenByFence);
             // The wait's first step took the offered job, and the fence's signal, set while the thread slept, woke it
             // to answer the first.
             Assert.Equal(0, client.Remaining);
@@ -60,6 +55,31 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             Assert.Equal(1, work.InFlight);
             Assert.Contains("service-jobs:1,", work.Describe());
         } finally { client.ReleaseAnswers(); }
+    }
+    // Schedule the completion inside the platform wait. An actual sleeping thread can miss
+    // the entire 250 ms interval when several suites are competing for the host.
+    private sealed class FenceWait(FakeGpuDevice.Fence fence) : TimeProvider, IPrecisionWaiter {
+        private long m_now;
+        public bool WokenByFence { get; private set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => m_now;
+        public bool TryWait(TimeSpan duration) {
+            m_now += duration.Ticks;
+            return true;
+        }
+        public bool TryWait(TimeSpan duration, WaitHandle wake, out bool woken) {
+            if (WokenByFence) {
+                woken = false;
+                return TryWait(duration);
+            }
+            Assert.Same(fence.CompletionSignal, wake);
+            // Consume any earlier wake from the job offer. Only the fence can signal it again.
+            _ = wake.WaitOne(0);
+            fence.Completed = true;
+            WokenByFence = woken = wake.WaitOne(0);
+            Assert.True(woken);
+            return true;
+        }
     }
     [Fact]
     public void AFailureInsideTheHostsWaitIsKeptForTheNextPumpNotThrownIntoTheWait() {

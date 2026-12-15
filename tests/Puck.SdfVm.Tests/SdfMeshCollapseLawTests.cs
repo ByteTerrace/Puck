@@ -137,6 +137,20 @@ public sealed class SdfMeshCollapseLawTests {
     }
 
     [Fact]
+    public void IndependentlyLevelledChunksKeepTheGridThatSeparatedTheirWeldedSites() {
+        var source = Sphere(cells: 24);
+        var grid = SdfMeshVertexGrid.Of(new Vector3(-16f), new Vector3(16f));
+        var surface = new SdfMesh(source.Positions.ToArray().Select(static p => p * 12f).ToArray(),
+            source.Indices, source.Normals, source.TriangleMaterials) { BakeCell = source.BakeCell * 12f, VertexGrid = grid };
+        var mesh = SdfMeshChunks.Bake(surface);
+
+        Assert.True(mesh.Chunks.Count > 1);
+        Assert.Contains(mesh.Chunks, static chunk => chunk.Levels.Count > 0);
+        Assert.Equal(grid, mesh.VertexGrid);
+        Assert.All(mesh.Chunks, chunk => Assert.Equal(grid, chunk.VertexGrid));
+    }
+
+    [Fact]
     public void IndependentlyLevelledChunksKeepEverySeamEdgeThroughTheStore() {
         var source = Sphere(cells: 24);
         var large = new SdfMesh(positions: source.Positions.ToArray().Select(selector: static p => (p * 12f)).ToArray(), indices: source.Indices,

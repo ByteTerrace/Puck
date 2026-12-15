@@ -587,6 +587,7 @@ public static class SdfMeshCollapse {
             m_mesh = new SdfMesh(validated) {
                 Products = m_input.Products,
                 BakeCell = m_input.BakeCell,
+                VertexGrid = m_input.VertexGrid,
                 BakedSites = m_input.BakedSites,
                 Encloses = m_input.Encloses,
             };
@@ -694,6 +695,7 @@ public static class SdfMeshCollapse {
             return End(levelled: new SdfMesh(validated) {
                 Products = m_mesh.Products,
                 BakeCell = m_mesh.BakeCell,
+                VertexGrid = m_mesh.GridFor(validated.Low, validated.High),
                 Clusters = m_clusters,
                 Encloses = m_mesh.Encloses,
                 Levels = m_levels,
