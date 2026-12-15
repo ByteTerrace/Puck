@@ -19,6 +19,29 @@ public sealed partial class SdfAtmosphereLawTests {
     private static string KernelRoot => RepositoryPaths.Resolve(relativePath: SdfKernelInterfaces.KernelDirectory);
 
     [Fact]
+    public void SkyFogMeetsTheHorizonContinuouslyWithoutDroppingHaze() {
+        var block = Pack(atmosphere: new SdfAtmosphere { FogDensity = 0.05f, HazeAmount = 0.2f });
+
+        SdfAirSpan Sky(float y) => new SdfAirRay(
+            Block: block, Direction: new Vector3(x: 0f, y: y, z: -MathF.Sqrt(x: (1f - (y * y)))), Origin: Vector3.Zero
+        ).BeforeSky(farDistance: FarDistance);
+
+        var horizon = Sky(y: 0f);
+        Assert.Equal(expected: 0f, actual: horizon.Fog);
+        Assert.Equal(expected: 0.2f, actual: horizon.Haze, tolerance: 1e-6f);
+        Assert.Equal(expected: horizon, actual: Sky(y: 0.01f));
+        var previous = horizon;
+        for (var i = 1; i <= 100; i++) {
+            var below = Sky(y: (-0.001f * i));
+
+            Assert.InRange(actual: (below.Fog - previous.Fog), low: 0f, high: 0.03f);
+            Assert.Equal(expected: 1f, actual: (below.Transmittance + below.Fog + below.Haze), tolerance: 1e-6f);
+            previous = below;
+        }
+        Assert.Equal(expected: Sky(y: -1f), actual: previous);
+    }
+
+    [Fact]
     public void HeightFogsIntegralAlongARayIsItsClosedForm() {
         // Rays from below, at and above the base, level (parallel to the base), grazing, climbing and plunging, over
         // segments that start at the eye and away from it.
