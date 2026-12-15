@@ -52,17 +52,11 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `WorldWindowFrustumFit`, `WorldPortalVisibility`, `WorldRenderSettings`, `WorldNestedViewQuality`, `RenderGraphRuntime`.
 - **After:** 19.
 
-### 21. Step 7a: Page-only residency admission (M2), sparse arena placement (M5), and lease/coverage fixes
-- **Delivers:** `SdfResidencyGrant.ReserveGrowth` reserves only newly required sparse pages under per-region child owners while `GpuMemoryPool` admits net physical block slack once; `SdfMeshRegionArena` packs sparse regions only on unsatisfied contiguous ranges or address exhaustion (never free-word density); `GpuRegion.StageOwed` tracks exact host-word coverage across disjoint remapped writes; and `GpuBufferPages.Lease` validates revisions without rescanning pages on unrelated revisions.
-- **Done when:** Laws covering shared-block multi-residency growth, overlapping pages, cancellation, new-block refusal, disjoint remapped writes, and revision-aware leases pass with held plus promised matching `MemoryAccount` and mapped plus slack matching pool blocks to the byte.
-- **Touches:** `SdfResidencyGrant`, `SdfResidencySelector`, `GpuMemoryPool`, `SdfMeshRegionArena`, `GpuRegion`, `GpuBufferPages`.
-- **After:** none.
-
 ### 22. Step 7b: Physical sparse-page compaction (M6) and Vulkan accessing-stage bind waits (L3)
 - **Delivers:** A pre-admitted single-page scratch buffer compacts fragmented sparse blocks in place—queue-sealing readers without unpublishing mesh rows, copying out, rebinding unchanged virtual addresses into existing holes, copying back, restoring reader barriers, and freeing emptied blocks through `GpuMemoryPool.Trim` with zero new device allocation—and Vulkan waits on sparse binds at the first accessing stage (transfer or compute) instead of all commands.
 - **Done when:** Laws with delayed readers, deferred batches, fragmented blocks, and device loss pass showing readback-verified words at unchanged addresses, 0 new device allocations during trim or compaction, 0 kept empty blocks after relief, and explicit obstruction reporting when workspace or live tails prevent release.
 - **Touches:** `GpuMappedBuffer`, `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `GpuMemoryPool`, `GpuDeviceRetirement`, `GpuRegion`.
-- **After:** 21.
+- **After:** none.
 
 ### 23. Step 7c: Sparse backing hardware qualification and L2 driver-overhead reservation
 - **Delivers:** Sparse mapped backing is hardware-qualified on Direct3D 12 and Vulkan (verifying page alignment, separate binding queue, enhanced-barrier physical reuse, ray-query BLAS reads over sparse mesh regions, and measured L2 per-virtual-page driver overhead reserved in the workspace class).
