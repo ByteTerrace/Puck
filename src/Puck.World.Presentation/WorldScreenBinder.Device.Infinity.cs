@@ -384,17 +384,30 @@ public sealed partial class WorldScreenBinder {
     private static WorldAuthorityEndpoint? WholeEndpointOf(WorldObservedSession? hosted) =>
         hosted?.Observation is { Ended: false, CanObserve: true, Window: { } endpoint, Proof.SharesAuthority: true } ? endpoint : null;
 
-    private WorldAuthorityEndpoint? InfinityEndpointOf(WorldInfinityView planned, WorldObservedSession? hosted, SdfFarProduct? far) {
-        if (planned.Spec.Kind != InfinityViewKind.World || Presenter is null || WholeEndpointOf(hosted) is not { } endpoint) { return null; }
+    private WorldAuthorityEndpoint? InfinityEndpointOf(WorldInfinityView planned, WorldObservedSession? hosted, SdfFarProduct? far) =>
+        InfinityEndpointOf(planned, hosted, far, out _);
+
+    private WorldAuthorityEndpoint? InfinityEndpointOf(WorldInfinityView planned, WorldObservedSession? hosted, SdfFarProduct? far, out string? dedicated) {
+        dedicated = null;
+        if (planned.Spec.Kind != InfinityViewKind.World || Presenter is null || WholeEndpointOf(hosted) is not { } endpoint) {
+            dedicated = "separate-observation";
+            return null;
+        }
         if (far is null) { return endpoint; }
         // A settled layer may join an already rendered authority of the same version. Keep its dedicated source
         // when the layer needs its own shadows, atmosphere, animated lights or particles, or is the only reader.
-        if (!planned.Spec.Covers || planned.Spec.Levers != InfinityViewLevers.None || ReferenceEquals(endpoint, Observations.BootEndpoint) ||
-            hosted?.InstanceName is not { } instance || !ReferenceEquals(FarProductOf(instance, hosted.Mirror), far) ||
-            m_farProducts[instance].Revision != endpoint.Mirror.Document.Version || hosted.Mirror.Document.Version != endpoint.Mirror.Document.Version ||
-            FarSourceOf(instance, hosted) is not { } source || source.Residency.PressureFallback ||
-            source.Residency.CapturedFrame is not { } frame || !WorldRoutedScene.CanOverlayProduct(frame)) { return null; }
-        return endpoint;
+        if (!planned.Spec.Covers || planned.Spec.Levers != InfinityViewLevers.None) { dedicated = "layer-lighting"; }
+        else if (ReferenceEquals(endpoint, Observations.BootEndpoint)) { dedicated = "boot"; }
+        else if (hosted?.InstanceName is not { } instance || !ReferenceEquals(FarProductOf(instance, hosted.Mirror), far)) { dedicated = "product"; }
+        // FarProductOf already checks the reader's activation. A replica can still hold an older
+        // install sequence. Match the product to the authority that draws it and require its live
+        // proof over both actual deliveries in CoversInfinityFrames.
+        else if (m_farProducts[instance].Revision != endpoint.Mirror.Document.Version) { dedicated = "source-version"; }
+        else if (FarSourceOf(instance, hosted) is not { } source) { dedicated = "no-reader"; }
+        else if (source.Residency.PressureFallback) { dedicated = "pressure"; }
+        else if (source.Residency.CapturedFrame is not { } frame) { dedicated = "no-capture"; }
+        else if (!WorldRoutedScene.CanOverlayProduct(frame)) { dedicated = "scene-effects"; }
+        return dedicated is null ? endpoint : null;
     }
 
     private SdfWorldResidency? InfinityResidencyOf(InfinityEntry entry) {

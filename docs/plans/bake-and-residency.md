@@ -88,11 +88,9 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `VulkanLogicalDevice`, `DirectXHeapArena`, `VulkanMemoryArena`, `GpuMemoryPool`, `SdfMeshRegionStore`.
 - **After:** 22.
 
-### 25. Step 9b: Lighting overlay, single-content residency sharing, and RTX 2060 device-bar fit
-- **Delivers:** Residencies with equal static scene keys and lighting inputs share one irradiance table (`trace-hits-device-bytes=0` on followers); duplicate content instances (including `sky$moon` and `routed$6~global4~moon`) share one residency via table overlays; resolve (`SdfWorldPackage.HistoryWindowWords` / `SDF_TEMPORAL_PERIOD`) compiles per temporal period for a shorter RTX 2060 window; and fixed shadow layers, screen-size targets, and `SdfLightingHold`'s coarsest rung fit within device bars.
-- **Done when:** On `worlds/debug/debug.puck` on the RTX 4070, `world.residency` lists 1 residency per distinct content with device memory <= 8192 MiB; and on the RTX 2060 warm player build (Vulkan, 1920x1080) over the `gallery` route, peak device memory stays <= 4608 MiB and loop 2 frame rate is >= 95% *(proposed)* of loop 1.
-- **Touches:** `SdfMeshIrradiance`, `SdfWorldResidency`, `WorldFramePresenter`, `SdfLightingHold`, `SdfWorldPackage`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `worlds/standard/quality.puck`.
-- **After:** none.
+### 25. Verify gallery memory and frame rate on the RTX 2060
+
+Use the warm player build with Vulkan at 1920×1080. Run two consecutive `gallery` loops in the same process. Record peak device memory and each loop's frame rate. Peak usage must stay within 4,608 MiB. Loop 2 should sustain at least 95% *(proposed)* of loop 1's frame rate.
 
 ### 28. Step 10a: Predicted portal arrival, residency areas, velocity lookahead, and Ambertide distance bound
 - **Delivers:** Predicted portal arrival (prototyped on paintings with unstored destination and marker, carrying matching lighting without advancing simulation), velocity-led lookahead demand with wake lead for parked worlds and turn-away cancellation, authored residency areas (occupied floors first, unoccupied evicting first), and distance-bounded residency on `worlds/concept/ambertide/ambertide.puck` bounding parked-reserve mesh tiers at strategy-camera distance.
@@ -104,18 +102,12 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Terrain source tiles (`WorldPlacementStamper.SourceTilesOf`) reach authored 1.56 m relief spacing cleanly across the valley/north-west wall with verified mixed-tier seams; routed moon residency (`worlds/moon/moon.puck`) runs on the unified area/tier pipeline; and the benchmark crossing route drives free-flight and mixed-sound recording across all three crossings.
 - **Done when:** `puck mesh audit` reads 0 open and 0 non-manifold edges on all source-tile tiers with 0 rim or flight border cracks under mixed neighbor tiers; and the full seam walk (forecourt-to-gallery, painting-to-garden/routed world, gallery lift at walk, run, dash, and free flight) on the RTX 4070 (Direct3D 12 and Vulkan) and RTX 2060 warm player build passes with worst frame <= 16.67 ms, `steps.shed=0`, every residency degradation counter equal to 0, held plus reserved within device bars (4070: 8192 MiB host and device; 2060: 6144 MiB host and 4608 MiB device), 0 audio cuts or restarts, 0 dropped controls, 0 visual seams against settled captures, and `world.nesting`, `world.residency`, `host.memory owners`, plus `world.wait residency` confirming a seat, window, and full-scene sky with equivalent delivery share one routed destination.
 - **Touches:** `WorldPlacementStamper`, `SdfWorldResidency`, `WorldBenchmarks`, `worlds/moon/moon.puck`, `worlds/debug/debug.puck`.
-- **After:** 12, 20, 23, 25, 28.
+- **After:** 12, 20, 23, 28.
 
 ### 34. Parked text-bearing routed world across two kernel reloads
 - **Delivers:** A parked text-bearing routed world adopts two successive kernel reloads on wake, rebinds its glyph atlas, and draws current geometry and kernel generations.
 - **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan), parking a text-bearing routed world (`world.residency`), applying two kernel reloads, reopening, checking `world.shaders.status`, and waiting on `world.wait residency` captures the same text with current generations and 0 glyph faults.
 - **Touches:** `SdfWorldResidency`, `SdfWorldTables`, `WorldTextCatalog`, `WorldScreenBinder`.
-- **After:** none.
-
-### 35. Forced memory-refusal transition, exchange-pack retention, and lighting resumption
-- **Delivers:** Hardware verification confirms an actual memory refusal under lowered device budget keeps prior surfaces drawable up to queued exchange, settles refusals to a coarser tier or terminal outcome with account retirement, and resumes lighting.
-- **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) under a forced-refusal lowered-budget leg, `world.residency` records an actual refusal and account retirement, prior surfaces remain drawable until exchange submission, settlement reaches coarser or terminal state without holes, and lighting resumes.
-- **Touches:** `SdfMeshRegionStore`, `SdfMeshPathBake`, `SdfResidencySelector`, `SdfMeshIrradiance`, `MemoryAccount`.
 - **After:** none.
 
 ### 36. Windowed Vulkan portal replacement, reopening, and shutdown diagnostics

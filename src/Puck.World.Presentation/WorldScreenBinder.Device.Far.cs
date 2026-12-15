@@ -517,7 +517,12 @@ public sealed partial class WorldScreenBinder {
                 handler: $"  {instance}: version={state.Revision.Sequence} {(((object?)state.Product) ?? "none")}{((state.Reading is null) ? string.Empty : " reading")}{((state.Probe is null) ? string.Empty : " probing")}{((state.Building is null) ? string.Empty : " building")}{((state.Fault is null) ? string.Empty : $" fault={state.Fault}")}"));
             if (state.Product is not { } product) { continue; }
             foreach (var entry in InfinityEntries()) {
-                if (entry.Endpoint is null || !ReferenceEquals(product, entry.Far)) { continue; }
+                if (!ReferenceEquals(product, entry.Far)) { continue; }
+                if (entry.Endpoint is null) {
+                    _ = InfinityEndpointOf(entry.Planned, entry.Hosted, entry.Far, out var reason);
+                    lines.Add($"    dedicated={entry.Name} reason={reason ?? "replanning"}");
+                    continue;
+                }
                 foreach (var window in entry.Windows.Values) {
                     var residency = m_routedResidencies.GetValueOrDefault(window.Scene);
                     var captured = residency?.CapturedFrame is { } frame && window.DrawsProduct(frame, product);
