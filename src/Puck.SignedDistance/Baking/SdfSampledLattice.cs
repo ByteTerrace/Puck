@@ -5498,7 +5498,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             yield break;
         }
 
-        var reach = (2f * m_cell.Length());
+        var reach = (2f * ContourCell.Length());
         using var specks = new OwnedLongMap<byte>(m_allocator, m_observer);
 
         for (var at = 0; (at < pieces.Length); at++) {

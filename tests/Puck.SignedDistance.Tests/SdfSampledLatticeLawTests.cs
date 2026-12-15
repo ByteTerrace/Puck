@@ -568,6 +568,16 @@ public sealed class SdfSampledLatticeLawTests {
         Assert.True(condition: (alone.QuadCount > 0));
     }
 
+    [Fact]
+    public void ASeparateComponentResolvedByFineSamplesIsNotACoarseSpeck() {
+        // The central body has over a hundred times as many faces as the satellite.
+        // The satellite spans almost four fine cells, but fewer than two coarse ones.
+        static float Field(Vector3 p) => MathF.Min(p.Length() - 0.12f,
+            Vector3.Distance(p, new Vector3(0.17f)) - 0.65f * Cell);
+        var contour = Bake(Field, null, true, [new(Origin, -Origin, Bound: true)]);
+        Assert.Equal(2, Pieces(contour));
+    }
+
     private static Vector3 NormalOf(SdfContour contour, int vertex) =>
         new(x: contour.Normals.Span[(3 * vertex)], y: contour.Normals.Span[((3 * vertex) + 1)], z: contour.Normals.Span[((3 * vertex) + 2)]);
     // The connected pieces of a contour's triangles.
