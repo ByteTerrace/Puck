@@ -114,7 +114,9 @@ public sealed partial class WorldAdjacencyFields {
         var definition = server.Configuration;
         var followed = false;
 
-        foreach (var row in definition.State) {
+        var rows = definition.State;
+        for (var index = 0; index < rows.Count; index++) {
+            var row = rows[index];
             if (row?.Follows is not { } follows) { continue; }
 
             followed = true;

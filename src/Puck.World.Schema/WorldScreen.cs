@@ -751,7 +751,8 @@ public sealed record WorldScreenMaterial(
             return null;
         }
 
-        foreach (var material in materials) {
+        for (var index = 0; index < materials.Count; index++) {
+            var material = materials[index];
             if (string.Equals(a: material?.Id, b: id, comparisonType: StringComparison.Ordinal)) {
                 return material;
             }

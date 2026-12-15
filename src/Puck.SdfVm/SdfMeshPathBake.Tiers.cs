@@ -191,7 +191,8 @@ public sealed partial class SdfMeshPathBake {
         : Demand.PixelAt(group: group, transforms: transforms));
     // Whether a view may see one of a shared geometry's copies, its box given in the geometry's own frame.
     private bool CopiesSeen(IReadOnlyList<int> copies, Vector3 center, Vector3 half) {
-        foreach (var index in copies) {
+        for (var at = 0; at < copies.Count; at++) {
+            var index = copies[at];
             var (boxCenter, boxHalf) = TransformBox(center: center, half: half, matrix: m_copyPoses[index].Matrix);
 
             if (Demand.Sees(center: boxCenter, half: boxHalf)) { return true; }

@@ -72,7 +72,7 @@ public sealed partial class WorldCreationInstances {
                 now = ((state.Scratch.Length == live.Slots) ? state.Scratch : (state.Scratch = new bool[live.Slots]));
                 Array.Clear(array: now);
                 _ = pieces.Off(lanes: transforms[rootSlot].Lanes, off: now);
-                if (!m_formPlays.ContainsKey(key: live)) {
+                if (!now.AsSpan().SequenceEqual(state.Off) && !m_formPlays.ContainsKey(key: live)) {
                     BeginDetach(live: live, index: index, state: state, now: now, arriving: false, transforms: transforms, rootSlot: rootSlot);
                     BeginDetach(live: live, index: index, state: state, now: now, arriving: true, transforms: transforms, rootSlot: rootSlot);
                 }
@@ -113,14 +113,13 @@ public sealed partial class WorldCreationInstances {
     // Begins the play that takes off the slots that turned off (or, arriving, puts back the ones that turned on): the piece
     // at the top of each such run flies, what hangs from it rides it, and every other slot is left alone.
     private void BeginDetach(Registration live, int index, DetachState state, bool[] now, bool arriving, DynamicTransform[] transforms, int rootSlot) {
-        var moves = new bool[now.Length];
-        var any = false;
-
-        for (var slot = 0; (slot < now.Length); slot++) {
-            moves[slot] = (arriving ? (!now[slot] && state.Off[slot]) : (now[slot] && !state.Off[slot]));
-            any |= moves[slot];
+        if ((arriving ? live.Look?.Transition?.Attach : live.Look?.Transition?.Detach) is not { } effect) { return; }
+        bool[]? moves = null;
+        for (var slot = 0; slot < now.Length; slot++) {
+            var changed = arriving ? !now[slot] && state.Off[slot] : now[slot] && !state.Off[slot];
+            if (changed) { (moves ??= new bool[now.Length])[slot] = true; }
         }
-        if (!any || ((arriving ? live.Look?.Transition?.Attach : live.Look?.Transition?.Detach) is not { } effect)) { return; }
+        if (moves is null) { return; }
 
         var pieces = live.Motion.Pieces;
         var roles = new WorldFormPieceRole[now.Length];

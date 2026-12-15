@@ -178,7 +178,10 @@ public sealed partial class WorldInstanceHost {
             return endpoint;
         }
 
-        endpoint = new WorldAuthorityEndpoint(
+        return CreateEndpoint(instance);
+    }
+    private WorldAuthorityEndpoint CreateEndpoint(WorldInstance instance) {
+        var endpoint = new WorldAuthorityEndpoint(
             identity: instance.Name,
             definition: () => instance.Server.Configuration,
             submissions: instance.Link,
@@ -202,7 +205,10 @@ public sealed partial class WorldInstanceHost {
             return endpoint;
         }
 
-        endpoint = new WorldAuthorityEndpoint(
+        return CreateEndpoint(identity, authority, seed);
+    }
+    private WorldAuthorityEndpoint CreateEndpoint(string identity, WorldRemoteAuthority authority, WorldAuthorityRouteDescription? seed) {
+        var endpoint = new WorldAuthorityEndpoint(
             identity: identity,
             definition: () => authority.Definition,
             submissions: authority.Link,
@@ -361,13 +367,13 @@ public sealed partial class WorldInstanceHost {
     // can differ from the last scan's.
     private void ScanInstanceBoundariesCore(WorldInstance instance) {
         var decides = (instance.Tape is not { Mode: WorldReplayMode.Replaying });
-        var held = HeldCrossingSeats(instance: instance);
         var scan = instance.BoundaryScan;
-        var everyBody = scan.Select(held: held, instance: instance, jobs: instance.Server.Jobs);
+        ReadCrossingHolds(instance, scan.CrossingHolds);
+        var everyBody = scan.Select(instance: instance, jobs: instance.Server.Jobs);
 
         ScanInstanceAdjacencies(
             decides: decides,
-            heldSeats: held,
+            heldSeats: scan.CrossingHolds,
             instance: instance,
             seats: scan.Seats
         );

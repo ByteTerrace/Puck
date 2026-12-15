@@ -13,6 +13,54 @@ namespace Puck.Hosting.Tests;
 /// </summary>
 public sealed class MemoryAdmissionLawTests {
     [Fact]
+    public void AWorkspaceRetryMustAlsoFitItsElasticOutput() {
+        var now = 1L;
+        var low = false;
+        var account = new MemoryAccount(installedPhysicalBytes: 16 * Gibibyte,
+            availablePhysicalBytes: static () => 8 * Gibibyte, clock: () => now,
+            lowMemorySignaled: () => low, processUsage: static () => (0L, 0L));
+        account.SetHostBar(Mebibyte);
+        account.SetAuthoringOnPlayBar(true);
+        var before = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal(0L, before.Room);
+        Assert.True(account.CanReserveHostWorkspace(Mebibyte, 0));
+        Assert.True(account.CanReserveHostWorkspace(Mebibyte - 1, 1));
+        Assert.False(account.CanReserveHostWorkspace(Mebibyte, 1));
+        Assert.False(account.CanReserveHostWorkspace(long.MaxValue, 1));
+        var after = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal((before.Promised, before.Refusals, before.Alone), (after.Promised, after.Refusals, after.Alone));
+
+        using var reader = account.CreateOwner("read", memoryClass: MemoryClass.Workspace);
+        var reason = new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room");
+        Assert.True(reader.TryReserveWithin(Mebibyte, TimeSpan.Zero, in reason));
+        Assert.False(account.CanReserveHostWorkspace(1, 0));
+        using var result = account.CreateOwner("result", memoryClass: MemoryClass.Elastic);
+        Assert.False(result.TryAcquire(1, MemoryBacking.NativeAllocator));
+        reader.ReleaseReservation();
+        Assert.True(account.CanReserveHostWorkspace(1, 1));
+        low = true;
+        now += MemoryAccount.AvailableInterval;
+        Assert.False(account.CanReserveHostWorkspace(1, 1));
+        Assert.True(account.ReadAdmission(PhysicalMemory.Host).MachineLowMemory);
+        low = false;
+        now += MemoryAccount.AvailableInterval;
+        Assert.True(account.CanReserveHostWorkspace(1, 1));
+    }
+
+    [Fact]
+    public void AuthoringApartDoesNotSpendThePlayBarOfAWorkspaceRetry() {
+        var account = new MemoryAccount(installedPhysicalBytes: 16 * Gibibyte,
+            availablePhysicalBytes: static () => 8 * Gibibyte, processUsage: static () => (0L, 0L),
+            lowMemorySignaled: static () => false, reclaim: static () => { });
+        account.SetHostBar(2 * Gibibyte);
+        using var other = Authoring(account, "competing author");
+        Assert.True(other.TryReserve(Gibibyte));
+        Assert.True(account.CanReserveHostWorkspace(Gibibyte, Gibibyte));
+        account.SetAuthoringOnPlayBar(true);
+        Assert.False(account.CanReserveHostWorkspace(Gibibyte, Gibibyte));
+    }
+
+    [Fact]
     public void AFixedReplacementCanSpendHeldDetailOnceAndNeverItsFloor() {
         var (account, ledger, segments) = Discrete();
         Budget(account, segments, 2L * Gibibyte, 1UL);
@@ -90,6 +138,72 @@ public sealed class MemoryAdmissionLawTests {
         Assert.False(copy.TryAcquire(account.Headroom + 1, MemoryBacking.NativeAllocator));
         work.ReleaseReservation();
         held.Change(-Gibibyte, MemoryBacking.Managed);
+    }
+
+    [Fact]
+    public void DeviceGrowthAndHostReservationsSharePlayerCommitmentBetweenReadings() {
+        var now = 1L;
+        var commit = 4 * Gibibyte;
+        var account = new MemoryAccount(installedPhysicalBytes: 32 * Gibibyte, clock: () => now,
+            lowMemorySignaled: static () => false, availablePhysicalBytes: static () => 16 * Gibibyte,
+            processUsage: () => (2 * Gibibyte, Volatile.Read(ref commit)));
+        var ledger = new GpuDeviceMemoryWork(backend: "law", owners: account.DeviceOwners("law"));
+        var segments = GpuMemorySegments.FromDirectX(profile: default);
+        ledger.BeginDevice(device: Device, segments: segments);
+        Budget(account, segments, 12 * Gibibyte, 1UL);
+        account.SetAuthoringOnPlayBar(true);
+        Assert.True(Allocate(ledger, 1, 2 * Gibibyte, RegionFamily));
+        account.SetHostBar(6 * Gibibyte);
+        Assert.True(SpinWait.SpinUntil(() => account.ReadAdmission(PhysicalMemory.Host).PrivateCommitPeak == 4 * Gibibyte,
+            TimeSpan.FromSeconds(10)));
+
+        using var work = account.CreateOwner("read", memoryClass: MemoryClass.Workspace);
+        using var region = account.ReserveDevice(RegionOwner, PhysicalMemory.Device, MemoryClass.Elastic);
+        var free = 2 * Gibibyte - account.Headroom;
+        Assert.True(work.TryReserve(free - Gibibyte));
+        Assert.False(region.TryReserve(3 * Gibibyte + 1));
+        Assert.True(region.TryReserve(3 * Gibibyte));
+        Assert.False(work.TryReserve(free - Gibibyte + 1));
+        Assert.Equal(Gibibyte, account.ReadAdmission(PhysicalMemory.Host).DeviceCommitGrowth);
+        Assert.True(Allocate(ledger, 2, Gibibyte, RegionFamily));
+        var standing = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal(5 * Gibibyte, standing.BarHeld);
+        Assert.Equal(Gibibyte, standing.DeviceCommitGrowth);
+
+        // The same device byte moves from forecast to measured once, even if host pages never became resident.
+        Volatile.Write(ref commit, 5 * Gibibyte);
+        now += MemoryAccount.AvailableInterval;
+        Assert.True(SpinWait.SpinUntil(() => {
+            _ = account.TryReadTotals(PhysicalMemory.Host, out _, out _, out _);
+            return account.ReadAdmission(PhysicalMemory.Host).PrivateCommitPeak == 5 * Gibibyte;
+        }, TimeSpan.FromSeconds(10)));
+        var sampled = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal(2 * Gibibyte, sampled.HeldAtCommitPeak);
+        Assert.Equal(3 * Gibibyte, sampled.DeviceAtCommitPeak);
+        Assert.Equal(0L, sampled.DeviceCommitGrowth);
+        Assert.Equal(standing.BarHeld, sampled.BarHeld);
+        Assert.True(region.TryReserve(0L));
+        Assert.True(ledger.CountReleased(allocation: 2, device: Device));
+        Assert.True(ledger.CountReleased(allocation: 1, device: Device));
+        Assert.Equal(5 * Gibibyte, account.ReadAdmission(PhysicalMemory.Host).BarHeld);
+        work.ReleaseReservation();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void AuthoringAndHostsWithoutPrivateCommitKeepIndependentDeviceRoom(bool player, bool hasCommit) {
+        var account = new MemoryAccount(installedPhysicalBytes: 32 * Gibibyte, clock: static () => 1L,
+            lowMemorySignaled: static () => false, availablePhysicalBytes: static () => 16 * Gibibyte,
+            processUsage: () => (5 * Gibibyte, hasCommit ? 5 * Gibibyte : null));
+        account.SetDeviceBar(12 * Gibibyte);
+        account.SetAuthoringOnPlayBar(player);
+        account.SetHostBar(6 * Gibibyte);
+        Assert.True(SpinWait.SpinUntil(() => account.ReadAdmission(PhysicalMemory.Host).PrivateResidentPeak == 5 * Gibibyte,
+            TimeSpan.FromSeconds(10)));
+        using var region = account.ReserveDevice(RegionOwner, PhysicalMemory.Device, MemoryClass.Elastic);
+        Assert.True(region.TryReserve(4 * Gibibyte));
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).DeviceCommitGrowth);
     }
 
     // A discrete adapter's ledger reporting to an account that reads no free memory, so the host pool is its budget.

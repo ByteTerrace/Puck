@@ -30,35 +30,32 @@ public interface IJobLaneUnit {
 /// <para>
 /// The lane's thread starts with the first unit posted, idles between units as a queue's consumer
 /// (<see cref="HostWaits.ClaimConsumer"/>), and never spins. The owner's wait for its unit is the wait door's
-/// delegated form (<see cref="HostWaits.OnDelegatedWork"/>): the unit is the owner's own work, so the wait is not
+/// delegated form (<see cref="HostWaits.Wait(WaitHandle, WaitConsumer, in WaitReason, WaitDeadline)"/>): the unit is the owner's own work, so the wait is not
 /// charged to a pump's allowance and the deadline the owner passes, the unit's own stall deadline, is its only bound.
 /// </para>
 /// </summary>
-/// <remarks>Post and collect are one owner's, in turn; the lane's gate makes each of them safe against the lane's
-/// thread, not against a second owner.</remarks>
+/// <remarks>Post and collect are one owner's, in turn. The gate orders them with stop. Once the consumer
+/// has started, the worker and its owner hand the unit and result across the two signals alone.</remarks>
 [CodeIdentityBoundary]
 public sealed class JobLane : IDisposable {
     private static readonly WaitReason IdleWait = new(Subsystem: "jobs", WaitsFor: "a lane's next unit");
     private static readonly WaitReason StartWait = new(Subsystem: "jobs", WaitsFor: "a lane's thread to start");
     private static readonly WaitReason StopWait = new(Subsystem: "jobs", WaitsFor: "a lane's thread to end");
 
-    private enum Stage {
-        Idle,
-        Posted,
-        Running,
-        Finished,
-    }
-
-    // A monitor rather than a System.Threading.Lock, which has no Monitor.Wait.
+    // The consumer enters this monitor only to register itself. An owner waking and having to
+    // reacquire a monitor the worker is parking on can allocate on that contention path.
     private readonly object m_gate = new();
     private readonly string m_name;
     private readonly HostThreadClass m_threadClass;
 
     private WaitConsumer? m_consumer;
+    private AutoResetEvent? m_posted;
+    private ManualResetEvent? m_completed;
+    private bool m_collecting;
     private ExecutionContext? m_context;
     private ExceptionDispatchInfo? m_fault;
-    private Stage m_stage;
-    private bool m_stopping;
+    private bool m_inFlight;
+    private volatile bool m_stopping;
     private Thread? m_thread;
     private IJobLaneUnit? m_unit;
 
@@ -81,7 +78,7 @@ public sealed class JobLane : IDisposable {
     public bool InFlight {
         get {
             lock (m_gate) {
-                return (m_stage != Stage.Idle);
+                return m_inFlight;
             }
         }
     }
@@ -90,7 +87,8 @@ public sealed class JobLane : IDisposable {
     public bool Ready {
         get {
             lock (m_gate) {
-                return (m_stage == Stage.Finished);
+                // A stopped lane releases its signals only after the worker has joined.
+                return m_inFlight && (m_completed is null || m_completed.WaitOne(millisecondsTimeout: 0));
             }
         }
     }
@@ -119,10 +117,12 @@ public sealed class JobLane : IDisposable {
         lock (m_gate) {
             ObjectDisposedException.ThrowIf(condition: m_stopping, instance: this);
 
-            if (m_stage != Stage.Idle) {
+            if (m_inFlight) {
                 throw new InvalidOperationException(message: $"The lane '{m_name}' already holds a unit; collect it before posting the next.");
             }
             if (m_thread is null) {
+                m_posted ??= new AutoResetEvent(initialState: false);
+                m_completed ??= new ManualResetEvent(initialState: false);
                 m_thread = HostThreads.Start(start: Work, name: m_name, threadClass: m_threadClass);
             }
 
@@ -136,10 +136,12 @@ public sealed class JobLane : IDisposable {
                 }
             }
 
+            ObjectDisposedException.ThrowIf(condition: m_stopping, instance: this);
+            _ = m_completed!.Reset();
             m_context = ExecutionContext.Capture();
             m_unit = unit;
-            m_stage = Stage.Posted;
-            Monitor.PulseAll(obj: m_gate);
+            m_inFlight = true;
+            _ = m_posted!.Set();
         }
     }
     /// <summary>Waits for the unit in flight to finish and takes it from the lane, which is then free for the next.
@@ -153,30 +155,35 @@ public sealed class JobLane : IDisposable {
     /// <remarks>What the unit threw is rethrown here, on the owner's thread, with its original stack; the lane is free
     /// for the next unit either way.</remarks>
     public WaitOutcome Collect(in WaitReason reason, WaitDeadline deadline) {
-        ExceptionDispatchInfo? fault;
-
+        ManualResetEvent? signal;
         lock (m_gate) {
-            if (m_stage == Stage.Idle) {
+            if (!m_inFlight || m_collecting) {
                 throw new InvalidOperationException(message: $"The lane '{m_name}' holds no unit to collect.");
             }
-
-            while (m_stage != Stage.Finished) {
-                if (
-                    (HostWaits.OnDelegatedWork(deadline: deadline, monitor: m_gate, reason: in reason, worker: m_consumer!) == WaitOutcome.DeadlinePassed) &&
-                    (m_stage != Stage.Finished)
-                ) {
-                    return WaitOutcome.DeadlinePassed;
-                }
-            }
-
-            fault = m_fault;
-            m_fault = null;
-            m_stage = Stage.Idle;
+            signal = m_completed;
+            m_collecting = true;
         }
 
+        // The completion stays set across polls and expired waits until the next post. A stop
+        // that already joined the worker left its result here and released the signal.
+        ExceptionDispatchInfo? fault = null;
+        var outcome = WaitOutcome.DeadlinePassed;
+        try {
+            outcome = signal is null ? WaitOutcome.Completed
+                : HostWaits.Wait(handle: signal, worker: m_consumer!, reason: in reason, deadline: deadline);
+        } finally {
+            lock (m_gate) {
+                m_collecting = false;
+                if (outcome == WaitOutcome.Completed) {
+                    fault = m_fault;
+                    m_fault = null;
+                    m_inFlight = false;
+                }
+                if (m_posted is null) { ReleaseCompletion(); }
+            }
+        }
         fault?.Throw();
-
-        return WaitOutcome.Completed;
+        return outcome;
     }
     /// <summary>Waits for the unit in flight to finish, however long it runs, and takes it from the lane: the synchronous
     /// door of an owner whose unit works on the owner's own state, which a unit cannot be stopped from, so an owner that
@@ -203,10 +210,21 @@ public sealed class JobLane : IDisposable {
         lock (m_gate) {
             m_stopping = true;
             thread = m_thread;
-            Monitor.PulseAll(obj: m_gate);
+            _ = m_posted?.Set();
         }
 
-        return ((thread is null) || (HostWaits.Join(deadline: deadline, reason: in StopWait, thread: thread) == WaitOutcome.Completed));
+        if (thread is not null && HostWaits.Join(deadline: deadline, reason: in StopWait, thread: thread) != WaitOutcome.Completed) { return false; }
+        lock (m_gate) {
+            m_posted?.Dispose();
+            m_posted = null;
+            // A concurrent collect owns the completion signal until its wait returns.
+            if (!m_collecting) { ReleaseCompletion(); }
+        }
+        return true;
+    }
+    private void ReleaseCompletion() {
+        m_completed?.Dispose();
+        m_completed = null;
     }
     /// <summary>Stops the lane (<see cref="Stop"/>) under the synchronous budget. A unit still running then is left
     /// with its thread.</summary>
@@ -221,23 +239,11 @@ public sealed class JobLane : IDisposable {
         }
 
         while (true) {
-            ExecutionContext? context;
-            IJobLaneUnit unit;
-
-            lock (m_gate) {
-                while ((m_stage != Stage.Posted) && !m_stopping) {
-                    HostWaits.IdleOnCondition(consumer: consumer, monitor: m_gate);
-                }
-                if (m_stage != Stage.Posted) {
-                    return;
-                }
-
-                context = m_context;
-                unit = m_unit!;
-                m_context = null;
-                m_unit = null;
-                m_stage = Stage.Running;
-            }
+            _ = HostWaits.Idle(handle: m_posted!, consumer: consumer, timeout: Timeout.InfiniteTimeSpan);
+            if (m_unit is not { } unit) { return; } // A stop woke the idle thread.
+            var context = m_context;
+            m_context = null;
+            m_unit = null;
 
             ExceptionDispatchInfo? fault = null;
 
@@ -251,12 +257,12 @@ public sealed class JobLane : IDisposable {
                 fault = ExceptionDispatchInfo.Capture(source: exception);
             }
 
-            lock (m_gate) {
-                m_fault = fault;
-                m_stage = Stage.Finished;
-                Monitor.PulseAll(obj: m_gate);
-            }
+            m_fault = fault;
+            _ = m_completed!.Set();
             Volatile.Read(location: ref m_finished)?.Invoke();
+            // Stop and Post may have signaled together. A unit posted before Stop must
+            // run even if this callback was still in progress when the owner posted it.
+            if (m_stopping && m_unit is null) { return; }
         }
     }
 }

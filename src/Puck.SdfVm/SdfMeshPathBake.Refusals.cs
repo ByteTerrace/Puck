@@ -20,8 +20,7 @@ public sealed partial class SdfMeshPathBake {
     // Count prepared frames, not a worker's attempts to take a job. A burst of denied copies gets
     // the same exchange interval as a denied placement. PrepareFrame has joined demand before a
     // terminal copy can mark the group done and change its attention or priority.
-    private void ObserveCopies(SdfResidencyGrant grant) {
-        var request = 0L;
+    private void ObserveCopies(SdfResidencyGrant grant, long request) {
         for (var index = m_parked.Count - 1; index >= 0; index--) {
             var (group, bytes, room, _) = m_parked[index];
             if (group.Retired || !GroupList.Holds(group)) {
@@ -36,15 +35,26 @@ public sealed partial class SdfMeshPathBake {
             m_parked.RemoveAt(index);
             room.Dispose();
             m_copyRefusals++;
-            group.Contouring = false;
-            group.Joined = null;
-            group.Waiter = null;
-            var retry = !group.Fill && group.Tier < group.CoarsestTier &&
-                group.Replaces is not { DrawsOwn: true, Shown: not null };
-            CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: "host refused mesh publication");
-            if (retry) { QueueDrawRetry(group, m_preparedFrames); }
+            RefuseHostProduct(group, stored: false);
         }
         Volatile.Write(ref grant.HostCopyRequest, request);
+    }
+
+    // A refused replacement gives back its predecessor through FinishReplacements. An arrival
+    // with no coverage can try a cheaper rung. Never start a fresh bake for a sound stored entry
+    // whose read was refused, since the bake needs more memory than the read.
+    private void RefuseHostProduct(Group group, bool stored) {
+        group.Contouring = false;
+        group.Joined = null;
+        group.Waiter = null;
+        CompleteDraw(group, SdfProductOutcome.ShapeRefused,
+            reason: stored ? "host refused stored mesh" : "host refused mesh publication");
+        if (group.Fill || group.Replaces is { DrawsOwn: true, Shown: not null }) { return; }
+        for (var tier = group.Tier + 1; tier <= group.CoarsestTier; tier++) {
+            if (stored && StoresRung(group, tier, group.Identity) != true) { continue; }
+            QueueDrawRetry(group, m_preparedFrames, tier);
+            return;
+        }
     }
 
     // Parks a group's copy into the library that the account refused, to run again as `work` once `bytes` can be

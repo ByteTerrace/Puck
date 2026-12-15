@@ -17,6 +17,12 @@ namespace Puck.Hosting.Jobs;
 [Puck.Abstractions.CodeIdentityBoundary]
 public sealed class BoundedWorkQueue<T> {
     private readonly System.Collections.Concurrent.ConcurrentQueue<T> m_waiting = new();
+    // The runner owns no state per dispatch. The interlocked runner count still bounds
+    // simultaneous drains, including when producers refill a queue as its last runner leaves.
+    private sealed class Runner(BoundedWorkQueue<T> queue) : IThreadPoolWorkItem {
+        public void Execute() => queue.Drain();
+    }
+    private readonly Runner m_runner;
     private readonly Action<T> m_run;
     // A monitor rather than a System.Threading.Lock, which has no Monitor.Wait.
     private readonly object m_idleGate = new();
@@ -36,6 +42,7 @@ public sealed class BoundedWorkQueue<T> {
 
         Concurrency = concurrency;
         m_run = run;
+        m_runner = new Runner(this);
     }
 
     /// <summary>Creates a queue the process waits for as it exits, up to <paramref name="exitDrain"/>: the writer for
@@ -90,7 +97,7 @@ public sealed class BoundedWorkQueue<T> {
 
             if (runners >= Concurrency) { return; }
             if (Interlocked.CompareExchange(comparand: runners, location1: ref m_runners, value: (runners + 1)) != runners) { continue; }
-            _ = ThreadPool.UnsafeQueueUserWorkItem(callBack: static queue => queue.Drain(), preferLocal: false, state: this);
+            _ = ThreadPool.UnsafeQueueUserWorkItem(callBack: m_runner, preferLocal: false);
             return;
         }
     }

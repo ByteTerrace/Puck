@@ -160,6 +160,8 @@ public readonly record struct WorldFederationAnswer(WorldFederationResponse Kind
 /// keeps unavailable peers off the tick thread. A crossing holds its seats and consumes the reply at a tick boundary.</para>
 /// </remarks>
 public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldCustodyPeer, IDisposable {
+    private Func<IClientSink, IDisposable>? m_projectionSink;
+    internal Func<IClientSink, IDisposable> ProjectionSink => m_projectionSink ??= AttachSink;
     /// <summary>The detail every federation request answers with when this run holds no signing identity.</summary>
     private const string UnconfiguredDetail = "this run holds no federation signing identity";
 

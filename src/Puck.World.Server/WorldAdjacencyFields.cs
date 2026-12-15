@@ -39,7 +39,8 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
     // through, and what the read answered. The build stands while the document, the departed set and the held handles
     // stand and every read answers the same pinned neighbour, which a handle hands back while its image stands
     // (Handle.Read), so a presentation publish whose neighbours delivered nothing new builds nothing.
-    private readonly record struct BuiltRead(Handle? Handle, WorldDefinition Source, PinnedNeighbour? Neighbour);
+    private readonly record struct BuiltRead(string Key, string Destination, string Counterpart, WorldFaceFrame Frame,
+        Handle? Handle, WorldDefinition Source, PinnedNeighbour? Neighbour);
     private readonly List<BuiltRead> m_builtReads = [];
     private readonly List<BuiltRead> m_buildingReads = [];
     private WorldDefinition? m_builtDefinition;
@@ -60,20 +61,48 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         m_sourceInstanceName = sourceInstanceName;
     }
 
-    // Whether the last pinned build stands for this publish (BuiltRead), reading each neighbour as the build would.
-    private bool BuildStands(WorldDefinition definition, ImmutableHashSet<Protocol.WorldEntityAddress> departed) {
-        if (m_resolving || !ReferenceEquals(objA: definition, objB: m_builtDefinition) || (m_builtHandles != m_handlesVersion) ||
-            (m_builtDeparted is not { } built) || !departed.SetEquals(other: built)) {
-            return false;
-        }
+    // At a boundary every edge still resolves its live authority, in direct-then-corner order.
+    // The pinned build already found the corners. They stand only while each direct edge
+    // reads the same document, with the same handle and therefore the same generation.
+    private bool Rediscover(WorldInstance source, WorldDefinition definition) {
+        if (!ReferenceEquals(definition, m_builtDefinition) || m_handlesVersion != m_builtHandles) { return false; }
         foreach (var read in m_builtReads) {
-            if (!ReferenceEquals(objA: read.Handle?.Read(read.Source, departed, pin: true), objB: read.Neighbour)) { return false; }
+            var handle = ResolveHandle(source, read.Key, read.Destination, read.Counterpart, read.Frame);
+            if (!ReferenceEquals(handle, read.Handle)) { return false; }
+            var neighbour = handle?.Read(read.Source, ImmutableHashSet<Protocol.WorldEntityAddress>.Empty, pin: false);
+            if (!ReferenceEquals(neighbour?.Definition, read.Neighbour?.Definition)) { return false; }
         }
+        return true;
+    }
+
+    // A new image under the same document leaves both frames, overlap and ownership
+    // threshold intact. Never mutate a projection a prepared tick might still hold.
+    private bool RefreshImages(WorldDefinition definition, ImmutableHashSet<Protocol.WorldEntityAddress> departed) {
+        if (!ReferenceEquals(definition, m_builtDefinition) || m_builtHandles != m_handlesVersion ||
+            m_builtDeparted is not { } built || !departed.SetEquals(built)) { return false; }
+        ImmutableArray<WorldAdjacencyProjection>.Builder? changed = null;
+        m_buildingReads.Clear();
+        foreach (var read in m_builtReads) {
+            var neighbour = read.Handle?.Read(read.Source, departed, pin: true);
+            if (!ReferenceEquals(neighbour, read.Neighbour)) {
+                if (neighbour is null || !ReferenceEquals(neighbour.Definition, read.Neighbour?.Definition)) { return false; }
+                for (var i = 0; i < m_built.Length; i++) {
+                    var projection = m_built[i];
+                    if (!ReferenceEquals(projection.Neighbour, read.Neighbour)) { continue; }
+                    changed ??= m_built.ToBuilder();
+                    changed[i] = projection with { Neighbour = neighbour };
+                }
+            }
+            m_buildingReads.Add(read with { Neighbour = neighbour });
+        }
+        m_builtReads.Clear();
+        m_builtReads.AddRange(m_buildingReads);
+        if (changed is not null) { m_built = changed.MoveToImmutable(); }
         return true;
     }
     private ImmutableArray<WorldAdjacencyProjection> BuildProjections(WorldInstance source, WorldDefinition definition,
         ImmutableHashSet<Protocol.WorldEntityAddress> departed, bool pin) {
-        if (pin && BuildStands(definition: definition, departed: departed)) { return m_built; }
+        if (pin && !m_resolving && RefreshImages(definition, departed)) { return m_built; }
 
         var reads = ((pin && !m_resolving) ? m_buildingReads : null);
 
@@ -211,7 +240,7 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         var handle = ResolveHandle(source, key, destination, counterpart, sourceFrame);
         var neighbour = handle?.Read(definition, departed, pin);
 
-        reads?.Add(item: new BuiltRead(Handle: handle, Source: definition, Neighbour: neighbour));
+        reads?.Add(new BuiltRead(key, destination, counterpart, sourceFrame, handle, definition, neighbour));
         return neighbour;
     }
 
@@ -277,7 +306,7 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         try {
             // Discovery reads each held image as it stands, which keeps the resolver's generation order across live
             // edits; a corner first reachable through an image this pass attached is found at the next boundary.
-            if (source.Server.Configuration is { Adjacencies.Count: > 0 } definition) {
+            if (source.Server.Configuration is { Adjacencies.Count: > 0 } definition && !Rediscover(source, definition)) {
                 _ = BuildProjections(source, definition, ImmutableHashSet<Protocol.WorldEntityAddress>.Empty, pin: false);
             }
             AdoptFollows(source: source);
@@ -314,6 +343,10 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
 
         // The same projections published again hold the same images: the read published for them stands.
         if ((m_published is not null) && (projections == m_publishedProjections)) { return; }
+        ReplacePublication(projections);
+    }
+
+    private void ReplacePublication(ImmutableArray<WorldAdjacencyProjection> projections) {
         foreach (var projection in projections) { ((PinnedNeighbour)projection.Neighbour).RetainImage(); }
         var next = new WorldAdjacencyRead(projections, () => {
             foreach (var projection in projections) { ((PinnedNeighbour)projection.Neighbour).ReleaseImage(); }
@@ -343,7 +376,9 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         m_handles.Clear();
         m_handlesVersion++;
         m_builtReads.Clear();
+        m_buildingReads.Clear();
         m_builtDefinition = null;
+        m_builtDeparted = null;
         m_built = default;
         m_linkAuthorities.Clear();
         ReleaseFollows();

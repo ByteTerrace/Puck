@@ -279,12 +279,16 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     // Opens the adapter reader off the frame thread (a provider's library load can take long enough to hitch a frame) and
     // keeps one opening in flight. A reader that finishes opening after the demand ended, or after disposal, is disposed
     // by the task that opened it, so the reader exists only while a readout is wanted.
-    [OffPool(reason: OffPoolReason.Io)]
     private void OpenAdapter() {
         if ((Volatile.Read(location: ref m_adapter) is not null) || (Volatile.Read(location: ref m_adapterOpening) != 0) || (Interlocked.Exchange(location1: ref m_adapterOpening, value: 1) != 0)) { return; }
 
-        var adapter = deviceProfile?.Current.Adapter;
+        StartReader();
+    }
 
+    // Only an actual open captures the adapter. Renewing demand can run every frame.
+    [OffPool(reason: OffPoolReason.Io)]
+    private void StartReader() {
+        var adapter = deviceProfile?.Current.Adapter;
         _ = Task.Run(action: () => {
             var recorder = new AdapterTelemetryRecorder(telemetry: AdapterTelemetry.Open(adapter: adapter), interval: AdapterSampleInterval, keepLatest: true);
 

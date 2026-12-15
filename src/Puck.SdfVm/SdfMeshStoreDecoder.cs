@@ -176,9 +176,9 @@ internal static class SdfMeshStoreDecoder {
         public string? Refusal { get; private set; }
         /// <summary>Gets whether the entry is sound but the storage, or the workspace's account, did not take it.</summary>
         public bool Declined { get; private set; }
-        /// <summary>Gets whether a refusal is transient, including a plane owner refusing a refill after
-        /// the decode scratch was admitted. An incompatible storage shape is a permanent refusal.</summary>
-        public bool WaitsForMemory { get; private set; }
+        // Includes refusals after decode scratch was admitted. An incompatible storage shape
+        // is a permanent refusal and leaves this empty.
+        internal SdfMeshReadShortfall Shortfall { get; private set; }
 
         /// <inheritdoc/>
         public bool Advance(WorkBudget budget) {
@@ -347,7 +347,7 @@ internal static class SdfMeshStoreDecoder {
             return true;
         }
         private bool WaitForMemory(string refusal) {
-            WaitsForMemory = true;
+            Shortfall = new((long)m_bytes.Length + m_length, m_shape?.PlaneBytes ?? 0L);
             return Refuse(declined: true, refusal: refusal);
         }
         // Ends the decode refused: nothing is handed on, and what it holds is released.

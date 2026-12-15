@@ -94,6 +94,37 @@ public sealed class JobLaneLawTests {
         Assert.False(condition: lane.InFlight);
     }
     [Fact]
+    public void StoppingWithTheNextUnitPostedDuringTheWakeRunsItAndKeepsItsResult() {
+        using var lane = new JobLane(name: "late wake");
+        using var waking = new ManualResetEventSlim(initialState: false);
+        using var release = new ManualResetEventSlim(initialState: false);
+        var calls = 0;
+        lane.Finished = () => {
+            if (Interlocked.Increment(ref calls) == 1) {
+                waking.Set();
+                _ = release.Wait(timeout: TimeSpan.FromSeconds(30));
+            }
+        };
+        var fault = new InvalidOperationException("second");
+        try {
+            lane.Post(new Unit(static () => { }));
+            Assert.True(waking.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+            Assert.True(lane.Ready);
+            Assert.Equal(WaitOutcome.Completed, lane.Collect(in Reason, default));
+            lane.Post(new Unit(() => throw fault));
+            Assert.False(lane.Ready);
+            Assert.Equal(WaitOutcome.DeadlinePassed, lane.Collect(in Reason, default));
+            Assert.False(lane.Stop(default));
+        } finally {
+            release.Set();
+        }
+        Assert.True(lane.Stop(Soon));
+        Assert.True(lane.Ready);
+        Assert.Same(fault, Assert.Throws<InvalidOperationException>(() => lane.Collect(in Reason, Soon)));
+        Assert.Equal(2, calls);
+        Assert.False(lane.InFlight);
+    }
+    [Fact]
     public void AStoppedLaneFinishesItsUnitEndsItsThreadAndRefusesAnother() {
         var lane = new JobLane(name: "lane law");
         var ran = false;

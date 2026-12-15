@@ -33,6 +33,7 @@ public sealed class WorldLookCompositions(JobPool? jobs = null) {
     // The preparations in flight and the channel they land through. A preparation the pool drops as it settles holds
     // nothing to release.
     private readonly WorldClientJobs<LookJob> m_jobs = new(discard: static _ => { }, jobClass: JobClass.Bake, kind: "world-looks", pool: jobs);
+    private Action<JobResult<LookJob>>? m_land;
     // The landings so far, and those the owner's last settle took as seen. Written and read by the owner's thread alone.
     private int m_landed;
     private int m_landedSeen;
@@ -176,7 +177,9 @@ public sealed class WorldLookCompositions(JobPool? jobs = null) {
 
     // Lands every preparation that settled since the last drain, on the owner's thread: a warming leaves the set in
     // flight, a composition leaves the pending set and is held until the owner's settle, or remembered as failed.
-    private void Land() => m_jobs.Drain(land: result => {
+    private void Land() => m_jobs.Drain(land: m_land ??= LandResult);
+
+    private void LandResult(JobResult<LookJob> result) {
         var job = result.Job;
 
         if (result.Fault is { } fault) {
@@ -192,7 +195,7 @@ public sealed class WorldLookCompositions(JobPool? jobs = null) {
             }
         }
         m_landed++;
-    });
+    }
 
     // Whether a creation has been warmed under a look's followers.
     private static bool IsPrepared(WorldPrototype creation, object? followers) {

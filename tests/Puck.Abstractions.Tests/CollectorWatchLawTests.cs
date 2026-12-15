@@ -27,13 +27,23 @@ public sealed class CollectorWatchLawTests {
         CollectorReading after = default;
         var deadline = (Environment.TickCount64 + 5_000L);
 
-        // The runtime dispatches its events to the listener after the collection, on a thread of its own.
-        while ((Environment.TickCount64 < deadline) && ((after = CollectorWatch.Read()).Pauses <= before.Pauses || after.Induced <= before.Induced)) { Thread.Sleep(millisecondsTimeout: 20); }
+        // Collection and allocation events arrive asynchronously. Another thread can finish an
+        // induced collection before the listener has received this body's allocation samples.
+        string report;
+        do {
+            after = CollectorWatch.Read();
+            report = CollectorWatch.Describe(since: in before);
+            if (after.Pauses > before.Pauses && after.Induced > before.Induced &&
+                after.WorkTicks > before.WorkTicks && report.Contains(nameof(WatchedAllocation), StringComparison.Ordinal)) {
+                break;
+            }
+            Thread.Sleep(millisecondsTimeout: 20);
+        } while (Environment.TickCount64 < deadline);
 
         Assert.True(condition: (after.Pauses > before.Pauses), userMessage: CollectorWatch.Describe(since: in before));
         Assert.True(condition: (after.Induced > before.Induced), userMessage: CollectorWatch.Describe(since: in before));
         Assert.True(condition: ((after.WorkTicks - before.WorkTicks) > 0L), userMessage: CollectorWatch.Describe(since: in before));
-        Assert.Contains(expectedSubstring: nameof(WatchedAllocation), actualString: CollectorWatch.Describe(since: in before));
+        Assert.Contains(expectedSubstring: nameof(WatchedAllocation), actualString: report);
         // A window holding no pause reads no longest pause either: the longest is the window's, never the process's.
         // Another law's collection on another thread may land in the window, which then proves nothing.
         var quiet = CollectorWatch.Read();

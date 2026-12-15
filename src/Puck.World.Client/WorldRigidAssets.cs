@@ -57,6 +57,7 @@ public sealed partial class WorldRigidAssets {
     /// catalogue packs into takes its rows from, or <see langword="null"/> for a space of the catalogue's own.</param>
     public WorldRigidAssets(SdfSlotSeats? seats = null) {
         m_slotSeats = (seats ?? new SdfSlotSeats());
+        m_scatterTemplate = ResolveScatterTemplate;
     }
 
     /// <summary>Gives back every template's seat, for a catalogue its owner lets go of while the seat space stands; the
@@ -78,6 +79,7 @@ public sealed partial class WorldRigidAssets {
 
     private readonly List<SdfMeshInstance> m_copies = [];
     private readonly WorldScatterView m_scatter = new();
+    private readonly Func<string, ScatterTemplate?> m_scatterTemplate;
 
     private int m_tailCount;
     // The scatter copies the tail's last seating laid, which the remnants and previews follow (SeatTail).
@@ -493,7 +495,7 @@ public sealed partial class WorldRigidAssets {
     /// <param name="jobs">The job pool cells are generated on, or <see langword="null"/>.</param>
     /// <param name="fallbackViewer">The position streamed around before any view is recorded, in metres.</param>
     public void UpdateScatter(WorldDefinition definition, WorldStateMirror? mirror, Puck.Hosting.Jobs.JobPool? jobs, Vector3 fallbackViewer) {
-        if (m_scatter.Update(definition: definition, fallbackViewer: fallbackViewer, jobs: jobs, mirror: mirror, resolveTemplate: ResolveScatterTemplate,
+        if (m_scatter.Update(definition: definition, fallbackViewer: fallbackViewer, jobs: jobs, mirror: mirror, resolveTemplate: m_scatterTemplate,
             templateVersion: m_emittedTemplateVersion)) {
             SeatTail();
         }

@@ -101,6 +101,7 @@ public sealed class VulkanRenderer(
     // devices, so a recreated device's serial keeps moving forward.
     private readonly GpuMemoryReadingRefresh m_memoryRefresh = new(serial: 0UL);
     private GpuMemoryReading m_memoryReading = GpuMemoryReading.Absent;
+    private GpuSegmentReading[] m_budgetScratch = [];
 
     private VulkanLogicalDevice? m_memoryReadDevice;
 
@@ -134,7 +135,10 @@ public sealed class VulkanRenderer(
 
         m_memoryRefusals = refusals;
 
-        var readings = physicalDeviceApi.ReadMemoryBudget(
+        if (m_budgetScratch.Length != segments.Segments.Count) { m_budgetScratch = new GpuSegmentReading[segments.Segments.Count]; }
+        var readings = m_budgetScratch;
+        physicalDeviceApi.ReadMemoryBudget(
+            readings: readings,
             budgetEnabled: device.MemoryBudgetEnabled,
             estimated: out var estimated,
             instance: m_instance.Commands,

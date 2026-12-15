@@ -404,14 +404,16 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
     /// <inheritdoc/>
     /// <remarks>A heap's reported budget is kept as the driver reports it: the specification bounds it by the heap's
     /// size and requires it non-zero, which a reading shows rather than corrects.</remarks>
-    public GpuSegmentReading[] ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemorySegments segments, bool budgetEnabled, out bool estimated) {
+    public void ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemorySegments segments, bool budgetEnabled, Span<GpuSegmentReading> readings, out bool estimated) {
         ArgumentNullException.ThrowIfNull(argument: segments);
         ValidatePhysicalDeviceInputs(
             instance: instance,
             physicalDeviceHandle: physicalDeviceHandle
         );
 
-        var readings = new GpuSegmentReading[segments.Segments.Count];
+        if (readings.Length != segments.Segments.Count) {
+            throw new ArgumentException("The budget requires one reading per heap.", nameof(readings));
+        }
         var getMemoryProperties2 = instance.GetPhysicalDeviceMemoryProperties2;
 
         estimated = (!budgetEnabled || (getMemoryProperties2 is null));
@@ -423,7 +425,7 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
                 readings[index] = new GpuSegmentReading(AvailableForReservation: null, Budget: segment.Bytes, CurrentReservation: null, Segment: segment, Usage: null);
             }
 
-            return readings;
+            return;
         }
 
         var budget = new VkPhysicalDeviceMemoryBudgetPropertiesEXT {
@@ -450,8 +452,6 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
                 Usage: budget.HeapUsage[segment.Index]
             );
         }
-
-        return readings;
     }
     /// <inheritdoc/>
     public string GetDeviceName(VulkanInstanceCommands instance, nint physicalDeviceHandle) {

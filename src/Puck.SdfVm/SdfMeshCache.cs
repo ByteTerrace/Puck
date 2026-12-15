@@ -59,9 +59,8 @@ public static class SdfMeshCache {
     /// made beforehand holds the ladder of, as no cache holds live geometry's (<see cref="LiveBaked"/>). The misses a
     /// whole cache answers for are <see cref="RungsMissed"/> less these.</summary>
     public static readonly WorkKind RungsMissedLive = new(name: "sdf.mesh-cache.rungs-missed-live", unit: "groups", workClass: WorkClass.Pacing);
-    /// <summary>Counts each stored entry a <see cref="SdfMeshCachePolicy.Stored"/> bake could not read because the
-    /// account had no room for it: a tier's replacement then keeps what it draws, and a group with nothing to draw reads
-    /// again later. A device whose memory bar is under what its view demands counts these while it bakes nothing.</summary>
+    /// <summary>Counts each stored read the account declined for lack of scratch or native plane space.
+    /// A deferred read adds nothing until another attempt meets a refusal.</summary>
     public static readonly WorkKind LoadsDeclined = new(name: "sdf.mesh-cache.loads-declined", unit: "loads", workClass: WorkClass.Pacing);
     /// <summary>Counts each rung a <see cref="SdfMeshCachePolicy.Ladder"/> bake baked beyond the one its demand asked.</summary>
     public static readonly WorkKind RungsFilled = new(name: "sdf.mesh-cache.rungs-filled", unit: "groups", workClass: WorkClass.Pacing);

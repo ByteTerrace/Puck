@@ -232,7 +232,9 @@ public static partial class WorldDefinitionValidator {
             name: "document",
             granularity: WorldValidationGranularity.Section,
             owns: WorldDocumentInputs.None, // VerifyPartitions assigns the remaining inputs.
-            reads: WorldDocumentInputs.All.Except(WorldDocumentInputs.Of(WorldDocumentInput.ViewNesting)),
+            // The rules and world links consume neither the metadata section nor the view-depth policy.
+            // The read guard below enforces that boundary on full validation as well.
+            reads: WorldDocumentInputs.All.Except(WorldDocumentInputs.Of(WorldDocumentInput.ViewNesting, WorldDocumentInput.Metadata)),
             validate: static (run, _) => run.Compilation = ValidateDocumentPartition(run: run)
         ),
     ];

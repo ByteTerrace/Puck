@@ -7,6 +7,10 @@ using Puck.World.Server;
 namespace Puck.World;
 
 public sealed partial class WorldInstanceHost {
+    /// <summary>Whether this host's writer tags its lines with the row that produced them.
+    /// A tagged host carries each row's name through preparation, execution and collection.</summary>
+    public bool LabelsNarration { get; init; }
+
     // Where the host step's instance waves stand between calls of TryStepInstances.
     private enum WavePhase : byte {
         // No host step is open: the next call banks the master delta and composes the first wave.
@@ -117,7 +121,9 @@ public sealed partial class WorldInstanceHost {
         // A saved fix to a document whose admission refused is read again at this host step's boundaries.
         m_admissions.Poll(now: System.Diagnostics.Stopwatch.GetTimestamp());
         ReadAttention();
-        foreach (var name in Names) {
+        var names = Names;
+        for (var index = 0; index < names.Count; index++) {
+            var name = names[index];
             if (
                 string.Equals(a: name, b: BootInstanceName, comparisonType: StringComparison.Ordinal) ||
                 !m_instances.TryGetValue(key: name, value: out var instance) ||
@@ -238,11 +244,9 @@ public sealed partial class WorldInstanceHost {
             if (!row.FastForward) {
                 m_seats.SubmitAuthorityIntents(endpoint: EndpointFor(instance: instance), tick: (row.Context.Tick + 1UL));
             }
-            WorldNarrationScope.Current = instance.Name;
-            try {
-                row.Slot = m_stepThread.Prepare(context: in row.Context, deadline: deadline, narration: instance.Name, server: instance.Server, tape: instance.Tape);
-            } finally {
-                WorldNarrationScope.Current = null;
+            var label = LabelsNarration ? instance.Name : null;
+            using (WorldNarrationScope.Enter(label)) {
+                row.Slot = m_stepThread.Prepare(context: in row.Context, deadline: deadline, narration: label, server: instance.Server, tape: instance.Tape);
             }
             if (row.Slot < 0) {
                 // Preparing cancelled the row's replay drive: the scheduled tick is spent, and the row steps no further.
@@ -332,8 +336,7 @@ public sealed partial class WorldInstanceHost {
                 continue;
             }
 
-            WorldNarrationScope.Current = instance.Name;
-            try {
+            using (WorldNarrationScope.Enter(LabelsNarration ? instance.Name : null)) {
                 if (row.Fault is { } fault) {
                     row.Fault = null;
                     row.Done = true;
@@ -390,8 +393,6 @@ public sealed partial class WorldInstanceHost {
                 if (instance.Server.IsRetiring || (instance.Server.Configuration.SimulationRateHz != row.RateHz)) {
                     row.Done = true;
                 }
-            } finally {
-                WorldNarrationScope.Current = null;
             }
         }
 
@@ -405,11 +406,9 @@ public sealed partial class WorldInstanceHost {
             if (row.Administrative || (row.Executed.Pending is null) || !StillRuns(row: row)) {
                 continue;
             }
-            WorldNarrationScope.Current = row.Instance.Name;
-            try {
-                row.Slot = m_stepThread.Prepare(context: in row.Context, deadline: deadline, narration: row.Instance.Name, server: row.Instance.Server, tape: row.Instance.Tape);
-            } finally {
-                WorldNarrationScope.Current = null;
+            var label = LabelsNarration ? row.Instance.Name : null;
+            using (WorldNarrationScope.Enter(label)) {
+                row.Slot = m_stepThread.Prepare(context: in row.Context, deadline: deadline, narration: label, server: row.Instance.Server, tape: row.Instance.Tape);
             }
             if (row.Slot < 0) {
                 row.Executed = default;

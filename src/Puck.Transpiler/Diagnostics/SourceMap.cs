@@ -57,6 +57,14 @@ public sealed class SourceMap {
 
     /// <summary>Captures the current pointer map so a speculative lowering can be rolled back.</summary>
     public IReadOnlyDictionary<string, SourceOrigin> Snapshot() => new Dictionary<string, SourceOrigin>(m_pathToOrigin, StringComparer.Ordinal);
+    /// <summary>Enumerates the exact authored values of a completed lowering with the specified vocabulary form.</summary>
+    /// <param name="form">The spelling to select.</param>
+    /// <returns>Each value pointer and the source location of its expression.</returns>
+    public IEnumerable<KeyValuePair<string, SourceOrigin>> Values(DocumentValueForm form) {
+        foreach (var entry in m_pathToOrigin) {
+            if (entry.Value.ValueForm == form && entry.Value.ValueSpan is not null) { yield return entry; }
+        }
+    }
     /// <summary>Restores a previously captured pointer map.</summary>
     public void Restore(IReadOnlyDictionary<string, SourceOrigin> snapshot) {
         ArgumentNullException.ThrowIfNull(snapshot);

@@ -105,35 +105,49 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// owes its first program before its GPU work has asked the bake for anything. Read on the host pump.</summary>
     /// <returns>The pending view residency, or <see langword="null"/> once all reported views settle.</returns>
     public SdfWorldResidency? FirstPendingViewBake(RenderGraphRuntime runtime) {
-        foreach (var residency in ReadResidencies(runtime)) {
-            if (ReferenceEquals(residency, m_host)) { continue; }
-            if (residency.SourceWaiting is not null || residency.BakeUnsettled || residency.MeshPathBake.Filling) {
-                return residency;
+        ArgumentNullException.ThrowIfNull(runtime);
+        lock (m_gate) {
+            try {
+                CollectReaders(runtime, m_readers);
+                foreach (var residency in m_readers) {
+                    if (ReferenceEquals(residency, m_host)) { continue; }
+                    if (residency.SourceWaiting is not null || residency.BakeUnsettled || residency.MeshPathBake.Filling) {
+                        return residency;
+                    }
+                }
+                return null;
+            } finally {
+                m_readers.Clear();
             }
         }
-        return null;
     }
+
+    // The host asks on every pump. Keep only the set's storage between polls, never a released world.
+    private readonly HashSet<SdfWorldResidency> m_readers = new(comparer: ReferenceEqualityComparer.Instance);
 
     /// <summary>Enumerates active residencies shown by the schedule or served in the background before a view reads them.</summary>
     public IReadOnlyList<SdfWorldResidency> ReadResidencies(RenderGraphRuntime runtime) {
         ArgumentNullException.ThrowIfNull(runtime);
         var readers = new HashSet<SdfWorldResidency>(comparer: ReferenceEqualityComparer.Instance);
-        lock (m_gate) {
-            if (runtime.Latest is { } schedule) {
-                foreach (var row in schedule.Instances) {
-                    if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
-                    if (!row.IsRoot && row.LatestFrame < 0 && row.Status == RenderGraphInstanceStatus.Waiting) { continue; }
-                    if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { IsReleased: false, StandsParked: false } residency) {
-                        readers.Add(residency);
-                    }
+        lock (m_gate) { CollectReaders(runtime, readers); }
+        return [.. readers];
+    }
+
+    private void CollectReaders(RenderGraphRuntime runtime, HashSet<SdfWorldResidency> readers) {
+        if (runtime.Latest is { } schedule) {
+            for (var index = 0; index < schedule.Instances.Count; index++) {
+                var row = schedule.Instances[index];
+                if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
+                if (!row.IsRoot && row.LatestFrame < 0 && row.Status == RenderGraphInstanceStatus.Waiting) { continue; }
+                if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { IsReleased: false, StandsParked: false } residency) {
+                    readers.Add(residency);
                 }
             }
-            foreach (var residency in m_residencies.Keys) {
-                if (residency.IsReleased || residency.StandsParked || residency.SightLetGo) { continue; }
-                if (residency.OwesPreparation) { readers.Add(residency); }
-            }
         }
-        return [.. readers];
+        foreach (var residency in m_residencies.Keys) {
+            if (residency.IsReleased || residency.StandsParked || residency.SightLetGo) { continue; }
+            if (residency.OwesPreparation) { readers.Add(residency); }
+        }
     }
 
     /// <summary>Lists held worlds without admitted work, separately from the geometry a wait fences.</summary>

@@ -662,6 +662,9 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
     public WaitReason? TryAdvance(ulong stepTicks, ReadOnlyMemory<ScreenPadSnapshot> pads, WaitDeadline deadline) {
         if (m_disposed || (stepTicks == 0)) { return null; }
         if (m_stepWidth == 0) {
+            // With no machine or link there is no segment to stamp. Advancing the presentation
+            // clock alone would replace the empty snapshot and its world's table every tick.
+            if (m_instances.Count == 0 && m_links.Count == 0) { return null; }
             m_stepWidth = stepTicks;
             m_presentClock = unchecked((m_presentClock + stepTicks));
             m_presentStep = stepTicks;

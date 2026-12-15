@@ -115,6 +115,10 @@ public sealed partial class SdfWorldTables {
     private readonly SdfSkyLayer[] m_ledgerSkyLayers = new SdfSkyLayer[SdfSky.MaxLayers];
     private bool m_ledgerSky;
 
+    // Pack uses -1 when a formerly occupied row becomes empty.
+    private static readonly string[] SkyLayerInputs = Enumerable.Range(-1, SdfSky.MaxLayers + 1)
+        .Select(static index => $"sky.layer[{index}]").ToArray();
+
     // Names the sky's block, and each authored layer whose packed record, differs from the frame before's.
     private void NoteSkyMoves() {
         if (m_ledgerSky) {
@@ -123,7 +127,7 @@ public sealed partial class SdfWorldTables {
             }
             for (var layer = 0; (layer < SdfSky.MaxLayers); layer++) {
                 if (!MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyLayer>(in m_skyLayerRecords[layer])).SequenceEqual(other: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyLayer>(in m_ledgerSkyLayers[layer])))) {
-                    m_cadenceMoves.Note(input: $"sky.layer[{m_skyAuthoredIndices[layer]}]");
+                    m_cadenceMoves.Note(input: SkyLayerInputs[m_skyAuthoredIndices[layer] + 1]);
                 }
             }
         }

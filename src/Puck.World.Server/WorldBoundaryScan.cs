@@ -87,16 +87,19 @@ internal sealed class WorldBoundaryScan {
 
     /// <summary>Gets the bodies <see cref="Select"/> chose, in ascending order.</summary>
     public ReadOnlySpan<int> Seats => m_seats.AsSpan(start: 0, length: m_count);
+    /// <summary>The seats held for this scan only, refilled from the live transfer queues before selection.
+    /// Kept separate from the previous scan's seats so a release selects the body again.</summary>
+    public Dictionary<int, ulong> CrossingHolds { get; } = [];
     /// <summary>Gets the seam sweep's per-body hits, reused across scans; the scan clears the entries it filled.</summary>
     public List<WorldAdjacencyFaceHit>?[] Candidates => m_candidates;
 
     /// <summary>Chooses the bodies this tick's scan visits and forgets which ones the last scan found past a face.</summary>
     /// <param name="instance">The scanned instance.</param>
-    /// <param name="held">The seats a queued or in-flight crossing holds now.</param>
     /// <param name="jobs">The pool the selection's partitions fork across, or <see langword="null"/> to run them on the
     /// calling thread; the selection is the same either way.</param>
     /// <returns><see langword="true"/> when every body is visited.</returns>
-    public bool Select(WorldInstance instance, IReadOnlyDictionary<int, ulong> held, JobPool? jobs) {
+    public bool Select(WorldInstance instance, JobPool? jobs) {
+        var held = CrossingHolds;
         var server = instance.Server;
         var population = server.Population;
         var capacity = population.Capacity;
@@ -143,7 +146,7 @@ internal sealed class WorldBoundaryScan {
         }
         m_found.Clear();
         m_held.Clear();
-        foreach (var seat in held.Keys) { _ = m_held.Add(item: seat); }
+        foreach (var (seat, _) in held) { _ = m_held.Add(item: seat); }
         m_definition = server.Configuration;
         m_population = population;
         m_tick = tick;

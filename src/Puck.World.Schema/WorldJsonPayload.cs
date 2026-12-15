@@ -138,7 +138,11 @@ public static class WorldJsonPayload {
     /// <param name="deferDrawSites">For a <see cref="WorldDefinition"/> payload, whether a state reference into a draw
     /// site that has not filled yet stays attached for the loader's post-draw pass rather than refusing.</param>
     /// <returns><see langword="true"/> when the payload parsed to a non-null row.</returns>
-    public static bool TryRead<T>(ReadOnlyMemory<byte> utf8, JsonTypeInfo<T> info, out T value, out WorldPayloadRefusal? refusal, bool deferDrawSites = false) {
+    public static bool TryRead<T>(ReadOnlyMemory<byte> utf8, JsonTypeInfo<T> info, out T value, out WorldPayloadRefusal? refusal, bool deferDrawSites = false) =>
+        TryRead(utf8, info, out value, out refusal, deferDrawSites, reuse: null);
+
+    internal static bool TryRead<T>(ReadOnlyMemory<byte> utf8, JsonTypeInfo<T> info, out T value, out WorldPayloadRefusal? refusal, bool deferDrawSites,
+        IReadOnlyDictionary<string, object?>? reuse) {
         value = default!;
         refusal = null;
 
@@ -151,7 +155,11 @@ public static class WorldJsonPayload {
         }
 
         try {
-            return TryFinish(deferDrawSites: deferDrawSites, parsed: JsonSerializer.Deserialize(utf8Json: text.Span, jsonTypeInfo: info), refusal: out refusal, value: out value);
+            var parsed = JsonSerializer.Deserialize(utf8Json: text.Span, jsonTypeInfo: info);
+            if (reuse is not null && parsed is WorldDefinition root) {
+                parsed = (T)(object)WorldDocumentWalker.WithMembers(root, reuse);
+            }
+            return TryFinish(deferDrawSites: deferDrawSites, parsed: parsed, refusal: out refusal, value: out value);
         } catch (Exception exception) when (IsParseFailure(exception: exception)) {
             refusal = WorldPayloadRefusal.Of(
                 exception: exception,

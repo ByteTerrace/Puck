@@ -70,6 +70,36 @@ public sealed class ReloadDrawnReferenceLawTests {
     private static float Cadence(WorldDefinition definition) => definition.Creations[^1].Document.Drivers![0].Cadence.Value;
 
     [Fact]
+    public void AReconstructedEditCarriesTheSourceReadingUntilTheBootDrawChanges() {
+        var source = DrawnCadenceWorld() with { Metadata = new WorldMetadataSection(Title: "First", Description: new string('a', 4096)) };
+        static WorldDefinition Read(WorldDefinition authored, WorldDefinition? previous = null) {
+            Assert.True(WorldDefinitionLoader.TryLoadForEdit(WorldDefinitionSerialization.Serialize(authored), "source",
+                out var definition, out var reason, previous: previous), reason);
+            return definition!;
+        }
+        var basis = Read(source);
+        var revised = source with { Metadata = source.Metadata! with { Title = "Second" } };
+        var edited = Read(revised, basis);
+        Assert.Same(basis.StateRaw, edited.StateRaw);
+        var delta = WorldReloadDelta.Between(basis, edited);
+        Assert.True(delta.TryReconstruct(basis, out var reconstructed, out var reason), reason);
+        Assert.Same(reconstructed.StateRaw, Read(source, reconstructed).StateRaw);
+
+        var state = revised.StateRaw!;
+        var changed = revised with {
+            StateRaw = state with {
+                World = [.. revised.AuthoredState.Select(row => row.Name.ToString() == "strideCadence"
+                    ? row with { Draw = row.Draw! with { Generator = row.Draw!.Generator! with { RangeMin = 655360L, RangeMax = 720896L } } }
+                    : row)]
+            }
+        };
+        var refreshed = Read(changed, reconstructed);
+        Assert.InRange(Cadence(refreshed), 10f, 11f);
+        Assert.InRange(Cadence(basis), 5f, 8f);
+        Assert.Equal(Cadence(Read(changed)), Cadence(refreshed));
+    }
+
+    [Fact]
     public void AReloadOfAnUnchangedBootDrawnDriverKeepsItsCadence() {
         using var directory = new TemporaryDirectory(prefix: "puck-reload-draw-");
         var path = directory.PathOf(name: "drawn.world.json");

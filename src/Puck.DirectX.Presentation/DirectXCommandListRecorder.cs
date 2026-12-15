@@ -54,7 +54,11 @@ public sealed unsafe class DirectXCommandListRecorder : IDirectXCommandListRecor
 
         // Every frame starts from opaque black, as the Vulkan present pass's load clears it, so an empty list presents a
         // cleared frame and nothing a flip-discard back buffer kept from an earlier present shows through.
-        var clearColor = stackalloc float[4] { 0f, 0f, 0f, 1f };
+        // In this unoptimized method a constant span initializer asks the runtime for
+        // a field handle on every present. Write the four values straight to the stack.
+        var clearColor = stackalloc float[4];
+        clearColor[0] = clearColor[1] = clearColor[2] = 0f;
+        clearColor[3] = 1f;
 
         commandList->ClearRenderTargetView(
             ColorRGBA: clearColor,
@@ -93,7 +97,8 @@ public sealed unsafe class DirectXCommandListRecorder : IDirectXCommandListRecor
         nint currentPso = 0;
         nint currentRootSig = 0;
 
-        foreach (var command in drawCommands) {
+        for (var index = 0; index < drawCommands.Count; index++) {
+            var command = drawCommands[index];
             // A zero handle on a field means "leave the currently bound state unchanged" (see the doc). The pipeline
             // layout's group supplies the view and sampler tables' root parameter indices, so the tables require a
             // layout; the heaps bind independently of it, together in one call as Direct3D 12 requires.

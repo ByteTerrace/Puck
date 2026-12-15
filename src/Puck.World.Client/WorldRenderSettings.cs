@@ -38,8 +38,24 @@ public sealed partial class WorldRenderSettings {
     public SdfTolerance ToleranceOf(WorldRenderDefaults render) {
         ArgumentNullException.ThrowIfNull(argument: render);
 
-        return (m_reference ? SdfTolerance.Reference : (m_tolerance ?? render.Tolerance ?? SdfTolerance.Bound).Scaled(scale: m_toleranceScale));
+        if (m_reference) { return SdfTolerance.Reference; }
+        var source = m_tolerance ?? render.Tolerance ?? SdfTolerance.Bound;
+        return m_toleranceScale == 1f ? source : QualityOf(source).Tolerance;
     }
+
+    // A frame alternates between views of different worlds. Keep each immutable input's derived
+    // settings while the world still owns it, even when another view ran in between.
+    private readonly Puck.Abstractions.CodeDerivedTable<SdfTolerance, DerivedQuality> m_quality = new();
+    private sealed record DerivedQuality(float Scale, SdfViewsRate Source, SdfTolerance Tolerance, SdfViewsRate Rate);
+
+    private DerivedQuality QualityOf(SdfTolerance source) => m_quality.GetValue(
+        key: source, state: (Scale: m_toleranceScale, Rate: m_viewsRate ?? SdfViewsRate.Full),
+        derive: static (input, settings) => {
+            var tolerance = input.Scaled(settings.Scale);
+            return new DerivedQuality(settings.Scale, settings.Rate, tolerance, settings.Rate.Under(tolerance));
+        },
+        holds: static (held, _, settings) => held.Scale == settings.Scale && ReferenceEquals(held.Source, settings.Rate)
+    );
     private SdfViewsRate? m_viewsRate;
     /// <summary>The bounds the views decide their tiles' holds within, selected by the active quality table.</summary>
     public SdfViewsRate? ViewsRate { get => m_viewsRate; set { m_viewsRate = value; m_revision++; } }
@@ -50,7 +66,7 @@ public sealed partial class WorldRenderSettings {
     /// <returns>The rate, or <see langword="null"/>.</returns>
     public SdfViewsRate? HeldRate(WorldRenderDefaults render) => (m_reference
         ? null
-        : (m_viewsRate ?? SdfViewsRate.Full).Under(tolerance: ToleranceOf(render: render)));
+        : QualityOf(m_tolerance ?? render.Tolerance ?? SdfTolerance.Bound).Rate);
     private bool m_reflections;
     /// <summary>Whether the session's temporal views trace screen-space reflections
     /// (<see cref="Puck.SdfVm.SdfFrameSettings.Reflections"/>). Boots at <c>render.reflections</c>; a quality preset's row

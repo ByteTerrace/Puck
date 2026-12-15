@@ -64,8 +64,8 @@ public interface IVulkanPhysicalDeviceApi {
     /// <param name="budgetEnabled">Whether the device was created with <c>VK_EXT_memory_budget</c>.</param>
     /// <param name="estimated">Whether the figures are estimates: the extension is not enabled, or the instance has no
     /// <c>vkGetPhysicalDeviceMemoryProperties2</c>.</param>
-    /// <returns>One reading per segment, in the segments' order.</returns>
-    Puck.Abstractions.Gpu.GpuSegmentReading[] ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, Puck.Abstractions.Gpu.GpuMemorySegments segments, bool budgetEnabled, out bool estimated);
+    /// <param name="readings">Receives one reading per segment in the segments' order.</param>
+    void ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, Puck.Abstractions.Gpu.GpuMemorySegments segments, bool budgetEnabled, Span<Puck.Abstractions.Gpu.GpuSegmentReading> readings, out bool estimated);
     /// <summary>Gets what a physical device can bind, from <c>vkGetPhysicalDeviceProperties</c>'s limits:
     /// <c>maxBoundDescriptorSets</c>, <c>maxPushConstantsSize</c>, the <c>maxPerStageDescriptor*</c> counts and
     /// <c>maxPerStageResources</c>, and <c>maxUniformBufferRange</c>.</summary>

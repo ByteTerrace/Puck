@@ -501,7 +501,8 @@ public sealed class CreationRig {
 
         var share = 1f;
 
-        foreach (var shape in effector.Writes) {
+        for (var index = 0; index < effector.Writes.Count; index++) {
+            var shape = effector.Writes[index];
             share = MathF.Min(x: share, y: ((effector.Owner >= 0) ? Share(driver: effector.Owner, shape: shape, weights: weights) : Leftover(after: -1, shape: shape, weight: 1f, weights: weights)));
             if (share == 0f) { break; }
         }

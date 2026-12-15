@@ -46,8 +46,10 @@ public sealed partial class AnnotationWriter {
     /// <param name="source">The retained diagnostic frame.</param>
     public static void EmitDiagnostics(OverlayFrameBuilder builder, IDiagnosticOverlaySource source) {
         ArgumentNullException.ThrowIfNull(builder);
-        var frame = source.Snapshot();
-        if (frame is null) { return; }
+        if (source.Snapshot() is { } frame) { EmitFrame(builder, frame); }
+    }
+
+    private static void EmitFrame(OverlayFrameBuilder builder, DiagnosticOverlayFrame frame) {
         var dims = new Vector2(builder.Width, builder.Height);
         var moat = new Vector2(2) / dims;
         var regions = frame.Protected;

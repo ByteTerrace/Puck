@@ -127,11 +127,15 @@ public sealed class GpuMemoryReadingRefresh(ulong serial) {
         ArgumentNullException.ThrowIfNull(argument: last);
         var changed = ((last.State != GpuMemoryReadingState.Read) || !ReferenceEquals(objA: last.Layout, objB: segments) || (last.Estimated != estimated) || (last.Segments.Count != readings.Length));
 
-        for (var index = 0; (!changed && (index < readings.Length)); index++) {
-            changed = (last.Segments[index].Budget != readings[index].Budget);
+        var same = !changed && last.Serial == Serial;
+        for (var index = 0; !changed && index < readings.Length; index++) {
+            var prior = last.Segments[index];
+            changed = prior.Budget != readings[index].Budget;
+            same &= prior == readings[index];
         }
 
-        var reading = GpuMemoryReading.Read(estimated: estimated, readings: readings, segments: segments, serial: (changed ? (Serial + 1UL) : Serial));
+        // A usage-only change still publishes a new immutable snapshot under the same serial.
+        var reading = same ? last : GpuMemoryReading.Read(estimated: estimated, readings: readings, segments: segments, serial: (changed ? (Serial + 1UL) : Serial));
 
         Serial = reading.Serial;
         m_readAt = timestamp;

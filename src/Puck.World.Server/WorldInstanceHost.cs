@@ -328,19 +328,18 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     // member set, read live (a resolver-driven transfer's own member set is its FROZEN cohort instead — see
     // ApplyTransfer's own remarks).
     private static int[] ActiveLocalSeats(WorldServer server) {
-        return server.ExecuteAuthorityOperation(operation: () => ActiveLocalSeatsCore(server: server));
-    }
-    private static int[] ActiveLocalSeatsCore(WorldServer server) {
-        var members = new List<int>(capacity: server.Population.LocalSeatCount);
-
-        for (var slot = 0; (slot < server.Population.LocalSeatCount); slot++) {
-            if (server.Population.IsActive(index: slot)) {
-                members.Add(item: slot);
-            }
-        }
-
+        var members = new List<int>(capacity: WorldBodiesLimits.LocalSeatCount);
+        VisitActiveLocalSeats(server, members, static (seats, slot) => seats.Add(slot));
         return [.. members];
     }
+    private static void VisitActiveLocalSeats<T>(WorldServer server, T state, Action<T, int> visit) =>
+        server.ExecuteAuthorityAction((Server: server, State: state, Visit: visit), static work => {
+            var population = work.Server.Population;
+
+            for (var slot = 0; slot < population.LocalSeatCount; slot++) {
+                if (population.IsActive(index: slot)) { work.Visit(work.State, slot); }
+            }
+        });
     // The one leave-standing predicate both the party pre-check and the detach itself ask. A World principal is
     // admitted structurally over a body it authors — it holds no grant row by construction — and refused by name
     // over any body a seat or an admitted peer drives.
@@ -1021,7 +1020,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             value: out var remote
         )) {
             definition = remote.Definition;
-            attach = remote.AttachSink;
+            attach = remote.ProjectionSink;
             envelope = null;
             adjacencies = null;
             return true;
@@ -1032,7 +1031,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             value: out var instance
         )) {
             definition = instance.Server.Configuration;
-            attach = instance.Server.AttachSink;
+            attach = instance.Server.ProjectionSink;
             envelope = instance.Server.Envelope;
             adjacencies = instance.Server.Adjacencies;
             return true;

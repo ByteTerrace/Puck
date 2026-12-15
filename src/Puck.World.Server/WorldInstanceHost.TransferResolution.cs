@@ -819,46 +819,26 @@ public sealed partial class WorldInstanceHost {
             return false;
         }
 
-        List<string>? matches = null;
-
-        foreach (var name in Names) {
-            if (
-                !m_instances[name].TryResolveCanonicalSourcePath(resolved: out var candidatePath) ||
-                !string.Equals(
-                a: targetPath,
-                b: candidatePath,
-                comparisonType: PuckPaths.Comparison
-            )
-            ) {
-                continue;
+        var names = Names;
+        // A direct match takes precedence over an instance answering through its document.
+        // Only an ambiguous origin needs a collection of names for the error.
+        for (var pass = 0; pass < 2; pass++) {
+            List<string>? matches = null;
+            string? first = null;
+            for (var i = 0; i < names.Count; i++) {
+                var name = names[i];
+                var instance = m_instances[name];
+                var found = pass == 0
+                    ? instance.TryResolveCanonicalSourcePath(out var candidate) && string.Equals(targetPath, candidate, PuckPaths.Comparison)
+                    : AnswersForDocument(canonicalDocumentPath: targetPath, instance: instance);
+                if (!found) { continue; }
+                if (first is null) { first = name; }
+                else { (matches ??= [first]).Add(name); }
             }
-
-            (matches ??= new List<string>()).Add(item: name);
+            if (matches is not null) { ambiguous = matches; return false; }
+            if (first is not null) { matchedName = first; return true; }
         }
-
-        if (matches is not { Count: > 0 }) {
-            foreach (var name in Names) {
-                if (!AnswersForDocument(canonicalDocumentPath: targetPath, instance: m_instances[name])) {
-                    continue;
-                }
-
-                (matches ??= new List<string>()).Add(item: name);
-            }
-        }
-
-        if (matches is not { Count: > 0 }) {
-            return false;
-        }
-
-        if (matches.Count > 1) {
-            ambiguous = matches;
-
-            return false;
-        }
-
-        matchedName = matches[0];
-
-        return true;
+        return false;
     }
     // Resolves (spawning or starting as needed) a queued transfer's destination — the one place a
     // TransferDestination becomes a live WorldInstance, so a party's whole member set shares this single

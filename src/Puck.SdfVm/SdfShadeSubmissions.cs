@@ -12,12 +12,13 @@ namespace Puck.SdfVm;
 // after an abandoned submission and after a loss's teardown drain alike. The pin drops on the proof, on a loss, or when
 // the recording is discarded before any submission; the residency frees a retired set only at zero pins.
 internal sealed class SdfShadeSubmission {
-    private SdfShadePipelines[] m_pipelines;
+    private SdfShadePipelines[] m_pipelines = [];
+    private SdfWorldResidency? m_residency;
 
     private SdfShadePipelines? m_plain;
 
-    internal SdfShadeSubmission(SdfWorldResidency residency, IReadOnlyList<string> identities, SdfShadePipelines[] pipelines, SdfShadePipelines? plain = null) {
-        Residency = residency;
+    internal void Capture(SdfWorldResidency residency, IReadOnlyList<string> identities, SdfShadePipelines[] pipelines, SdfShadePipelines? plain) {
+        m_residency = residency;
         Identities = identities;
         m_pipelines = pipelines;
         m_plain = plain;
@@ -26,8 +27,8 @@ internal sealed class SdfShadeSubmission {
     }
 
     // The residency that recorded the submission's dispatches, whichever residency its recorder follows afterwards.
-    internal SdfWorldResidency Residency { get; }
-    internal IReadOnlyList<string> Identities { get; }
+    internal SdfWorldResidency Residency => m_residency!;
+    internal IReadOnlyList<string> Identities { get; private set; } = [];
     internal bool Lost { get; private set; }
 
     internal void Complete() {
@@ -40,6 +41,11 @@ internal sealed class SdfShadeSubmission {
     }
     // A recording that never reached a submission: nothing of it is in flight.
     internal void Discard() => Unpin();
+
+    internal void ClearCapture() {
+        m_residency = null;
+        Identities = [];
+    }
 
     private void Unpin() {
         foreach (var pipeline in m_pipelines) { pipeline.Unpin(); }
@@ -59,6 +65,9 @@ internal sealed class SdfShadeSubmission {
 /// (<see cref="IRenderGraphPackageRecorder.RecordingDomain"/>), which records every recorder of that residency.</summary>
 public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
     private readonly RenderGraphSlotResults<SdfShadeSubmission> m_slots;
+    // One entry per outstanding capture, returned on this recorder's thread. Release transfers
+    // unproven entries to the package instead. A lost entry remains available for quarantine.
+    private readonly Stack<SdfShadeSubmission> m_free = [];
 
     /// <summary>Initializes a new instance of the <see cref="SdfShadeSlots"/> class.</summary>
     /// <param name="slots">The frames the recorder's graph keeps in flight; positive.</param>
@@ -69,9 +78,24 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
     // An abandoned submission ran nothing, so it can have executed no identity: it leaves the in-flight set as a
     // completed one does.
     public SdfShadeSlots(int slots, RenderGraphGeneration generation) => m_slots = new RenderGraphSlotResults<SdfShadeSubmission>(slots: slots, generation: generation,
-        complete: static submission => submission.Complete(), discard: static submission => submission.Discard(),
+        complete: Complete, discard: Discard,
         submit: static submission => submission.Residency.SubmittedShade(submission: submission),
-        abandon: static submission => submission.Complete());
+        abandon: Complete);
+
+    private void Complete(SdfShadeSubmission submission) {
+        submission.Complete();
+        if (!submission.Lost) { Return(submission); }
+    }
+
+    private void Discard(SdfShadeSubmission submission) {
+        submission.Discard();
+        Return(submission);
+    }
+
+    private void Return(SdfShadeSubmission submission) {
+        submission.ClearCapture();
+        m_free.Push(submission);
+    }
 
     /// <summary>Captures what a recording into the slot dispatched: the residency that recorded it and the identities its
     /// plan may execute. It replaces any earlier capture of the slot that never reached a submission; a plan that may
@@ -186,7 +210,10 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
         if (plain is null && (identities.Count == 0) && (pipelines.Length == 0)) {
             m_slots.Withdraw(slot: slot);
         } else {
-            m_slots.Record(slot: slot, result: new SdfShadeSubmission(identities: identities, pipelines: pipelines, residency: residency, plain: plain));
+            m_slots.Withdraw(slot: slot);
+            if (!m_free.TryPop(out var submission)) { submission = new SdfShadeSubmission(); }
+            submission.Capture(residency, identities, pipelines, plain);
+            m_slots.Record(slot: slot, result: submission);
         }
     }
 }

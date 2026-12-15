@@ -9,6 +9,25 @@ namespace Puck.World.Server.Tests;
 
 public sealed partial class WorldAdjacencyCorrectionLawTests {
     [Fact]
+    public void AClosedReadCannotRetireTheNextReaderOfAnUnchangedImage() {
+        var released = 0;
+        var owner = new WorldAdjacencyRead([], () => released++);
+        var first = owner.Retain();
+        var copy = first;
+        first.Dispose();
+        var next = owner.Retain();
+        owner.Dispose();
+        copy.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => copy.Retain());
+        Assert.Throws<ObjectDisposedException>(() => copy.Projections);
+        Assert.Empty(next.Projections);
+        Assert.Equal(0, released);
+        next.Dispose();
+        next.Dispose();
+        Assert.Equal(1, released);
+    }
+
+    [Fact]
     public Task AuthoredLinkKeepsItsFirstAuthorityAcrossObservationReplacement() => CheckObservationReplacement(false);
 
     [Fact]
@@ -49,6 +68,12 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
             var prepared = Assert.Single(published.Projections);
             Assert.Equal("first-authority", prepared.Neighbour.Authority);
             Assert.Equal(1UL, prepared.Neighbour.SnapshotTick);
+            Assert.Equal(0L, Puck.Abstractions.Counting.AllocationWindow.Least(window: () => {
+                fields.ResolveNeighbours();
+                using var steady = fields.Prepare();
+            }));
+            using var unchanged = fields.Visuals();
+            Assert.Same(prepared, Assert.Single(unchanged.Projections));
             Assert.True(host.TryRetire("remote-first", out var reason), reason);
             var changed = remote with { HostRaw = remote.Host with { AuthorityNamespace = "changed-authority" } };
             FileBackedRows.Write((remotePath, changed));

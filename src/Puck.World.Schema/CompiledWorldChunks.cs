@@ -262,6 +262,9 @@ public sealed class DefinitionChunk : ICompiledWorldChunk {
         }
 
         context.Drawn = (drawn with { DocumentDirectory = context.DocumentDirectory });
+        // The draw above is the preparation work the edit reader tracks. Writing its result to
+        // the cache visits unrelated members too, including a title or description.
+        using var writing = WorldDocumentReads.Unrecorded();
         product = new CompiledWorldProduct(
             Inputs: [],
             // A compiled product can ship to players. Private first fills belong to the loading authority.

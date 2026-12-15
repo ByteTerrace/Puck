@@ -23,33 +23,50 @@ public interface IWorldAdjacencySource {
 }
 
 /// <summary>A reader's hold on the projections and their entity images.</summary>
-public sealed class WorldAdjacencyRead : IDisposable {
+public readonly struct WorldAdjacencyRead : IDisposable {
+    // Copies of a hold share its lifetime. Each independent Retain opens its own slot.
+    // Slots belong to one image and have a new odd generation on every use, so disposing
+    // an old copy cannot release a later reader. Only a new peak reader count grows the list.
+    private sealed class Slot {
+        public long Generation;
+        public Slot? Next;
+    }
     private sealed class Image(IReadOnlyList<WorldAdjacencyProjection> projections, Action? release) {
         public readonly IReadOnlyList<WorldAdjacencyProjection> Projections = projections;
         public readonly Action? Release = release;
-        public int Readers = 1;
+        public readonly Lock Gate = new();
+        public Slot? Spare;
+        public int Readers;
     }
-
-    private Image? m_image;
+    private readonly Image m_image;
+    private readonly Slot m_slot;
+    private readonly long m_generation;
 
     /// <summary>Creates the first hold on a projection image, with an optional action returning its storage.</summary>
     /// <param name="projections">The direct and corner projections that share this publication.</param>
     /// <param name="release">Returns storage after the last reader releases it.</param>
-    public WorldAdjacencyRead(IReadOnlyList<WorldAdjacencyProjection> projections, Action? release = null) =>
-        m_image = new(projections, release);
+    public WorldAdjacencyRead(IReadOnlyList<WorldAdjacencyProjection> projections, Action? release = null)
+        : this(new Image(projections, release)) { }
 
-    private WorldAdjacencyRead(Image image) => m_image = image;
+    // Before publication or under the image gate.
+    private WorldAdjacencyRead(Image image) {
+        m_image = image;
+        m_slot = image.Spare ?? new Slot();
+        image.Spare = m_slot.Next;
+        m_slot.Next = null;
+        m_generation = ++m_slot.Generation;
+        image.Readers++;
+    }
+
+    private Image Held => m_slot is not null && Volatile.Read(ref m_slot.Generation) == m_generation
+        ? m_image : throw new ObjectDisposedException(nameof(WorldAdjacencyRead));
 
     /// <summary>Gets the projections while this hold is open.</summary>
-    public IReadOnlyList<WorldAdjacencyProjection> Projections =>
-        (Volatile.Read(ref m_image) ?? throw new ObjectDisposedException(nameof(WorldAdjacencyRead))).Projections;
+    public IReadOnlyList<WorldAdjacencyProjection> Projections => Held.Projections;
 
     /// <summary>Gets a separate hold while the caller still owns this one.</summary>
     public WorldAdjacencyRead Retain() {
-        var image = m_image ?? throw new ObjectDisposedException(nameof(WorldAdjacencyRead));
-
-        _ = Interlocked.Increment(ref image.Readers);
-        return new(image);
+        lock (Held.Gate) { return new(Held); }
     }
 
     /// <summary>Reads the published neighbour for one authored adjacency.</summary>
@@ -68,9 +85,15 @@ public sealed class WorldAdjacencyRead : IDisposable {
 
     /// <summary>Releases this reader's hold and returns the image when the last hold closes.</summary>
     public void Dispose() {
-        var image = Interlocked.Exchange(ref m_image, null);
-
-        if ((image is not null) && (Interlocked.Decrement(ref image.Readers) == 0)) { image.Release?.Invoke(); }
+        if (m_image is null) { return; }
+        lock (m_image.Gate) {
+            if (m_slot.Generation != m_generation) { return; }
+            Volatile.Write(ref m_slot.Generation, m_generation + 1);
+            m_slot.Next = m_image.Spare;
+            m_image.Spare = m_slot;
+            if (--m_image.Readers != 0) { return; }
+        }
+        m_image.Release?.Invoke();
     }
 }
 /// <summary>One neighbour-to-source mapping stage.</summary>

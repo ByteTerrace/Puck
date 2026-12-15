@@ -82,11 +82,19 @@ public static partial class WorldDefinitionLoader {
     }
     // Boot values settle before full admission. The preflight reuses the validators for inputs a draw can
     // consume or replace; only the final document earns a receipt and compiles its rules.
-    private static bool TryPrepareAndAdmit(WorldDefinition definition, string sourceName, string instanceIdentity,
+    private static bool TryPrepareAndAdmit(WorldEditSource? source, WorldDefinition definition, string sourceName, string instanceIdentity,
         IWorldNeighbourResolver? neighbours, out WorldDefinitionAdmission? resolved, out string reason, IMachineValidationCatalog? catalog = null,
         Func<WorldDefinition, WorldDefinition>? overrides = null, CompiledWorldRequest? compiled = null, bool proveNeighbours = true, WorldDrawSampler? keys = null) {
         resolved = null;
-        if (!TryPrepareBootValues(keys: keys, compiled: compiled, definition: definition, instanceIdentity: instanceIdentity, overrides: overrides, reason: out reason, resolved: out var prepared, sourceName: sourceName)) { return false; }
+        var recording = source?.Trace() ?? default;
+        WorldDocumentInputs inputs;
+        WorldDefinition? prepared;
+        try {
+            if (!TryPrepareBootValues(keys: keys, compiled: compiled, definition: definition, instanceIdentity: instanceIdentity, overrides: overrides, reason: out reason, resolved: out prepared, sourceName: sourceName)) { return false; }
+        } finally {
+            inputs = recording.End();
+        }
+        source?.Remember(prepared!, inputs, overrides is not null);
         if (!WorldDefinitionValidator.TryAdmitCore(admission: out resolved, definition: prepared!, machines: catalog, neighbours: neighbours, proveNeighbours: proveNeighbours, reason: out var refusal)) {
             reason = $"{sourceName} document validation refused: {refusal}";
             return false;

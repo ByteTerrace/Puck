@@ -47,6 +47,26 @@ public sealed class ValidationPartitionLawTests {
     private long Units() => m_work.Read(kind: WorldBootWork.Validations);
 
     [Fact]
+    public void ReplacingOrRemovingMetadataValidatesOneSectionWithoutCompilingRules() {
+        var before = WithBrokenNeighbour(Creation("lamp", "#D8D2C4"));
+        var after = before with { Metadata = new WorldMetadataSection(Title: "Summer") };
+        using var attribution = WorldBootWork.Attribute(m_work);
+        var start = Units();
+        Assert.True(WorldDefinitionValidator.TryValidateChange(before, after, out var reason, out var compilation), reason);
+        Assert.Null(compilation);
+        Assert.Equal(1L, Units() - start);
+
+        Assert.True(WorldDefinitionValidator.TryValidateChange(after, before, out reason, out compilation), reason);
+        Assert.Null(compilation);
+        Assert.Equal(2L, Units() - start);
+
+        var invalid = after with { Metadata = new WorldMetadataSection(Title: "Bad]") };
+        Assert.False(WorldDefinitionValidator.TryValidateChange(after, invalid, out reason, out _));
+        Assert.Contains("metadata.title", reason);
+        Assert.Equal(3L, Units() - start);
+    }
+
+    [Fact]
     public void EveryPartOfADocumentHasExactlyOneOwningPartition() {
         var owned = WorldDocumentInputs.None;
 

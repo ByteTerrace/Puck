@@ -22,13 +22,26 @@ public static partial class WorldDefinitionLoader {
     /// <param name="reason">The named parse or schema failure, or empty on success.</param>
     /// <returns>Whether the bytes parsed.</returns>
     public static bool TryParseBeside(ReadOnlyMemory<byte> utf8, string sourceName, string? documentDirectory,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldDefinition? definition, out string reason) =>
+        TryParseSourceBeside(utf8, sourceName, documentDirectory, null, out definition, out reason);
+
+    internal static bool TryParseSourceBeside(ReadOnlyMemory<byte> utf8, string sourceName, string? documentDirectory, WorldEditSource? source,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldDefinition? definition, out string reason) {
-        if (!WorldDefinitionFileSource.TryParseDocument(definition: out var parsed, reason: out reason, sourceName: sourceName, utf8: utf8)) {
-            definition = null;
-            return false;
+        if (source is not null && source.Read(utf8, sourceName, documentDirectory, out definition)) {
+            reason = string.Empty;
+            return true;
         }
-        definition = (parsed! with { DocumentDirectory = documentDirectory });
-        return true;
+        var trace = source?.Trace() ?? default;
+        try {
+            if (!WorldDefinitionFileSource.TryParseSource(source: source, definition: out var parsed, reason: out reason, sourceName: sourceName, utf8: utf8)) {
+                definition = null;
+                return false;
+            }
+            definition = (parsed! with { DocumentDirectory = documentDirectory });
+            return true;
+        } finally {
+            if (source is not null) { source.ParseReads = trace.End(); }
+        }
     }
 
     /// <summary>Loads composed bytes and retains the final, draw-resolved document's validation and programs.</summary>
@@ -69,28 +82,39 @@ public static partial class WorldDefinitionLoader {
         string? documentDirectory, WorldDrawSampler? keys) {
         admission = null;
         if (!TryDecode(json: out var json, reason: out reason, sourceName: sourceName, utf8: utf8)) { return false; }
+        var source = new WorldEditSource(instanceIdentity);
         if (compiled is null) {
-            if (!TryParseBeside(definition: out var parsed, documentDirectory: documentDirectory, utf8: json,
+            if (!TryParseSourceBeside(source: source, definition: out var parsed, documentDirectory: documentDirectory, utf8: json,
                 reason: out reason, sourceName: sourceName)) { return false; }
-            return TryPrepareAndAdmit(keys: keys, catalog: catalog, definition: parsed, instanceIdentity: instanceIdentity, neighbours: neighbours,
+            return TryPrepareAndAdmit(source: source, keys: keys, catalog: catalog, definition: parsed, instanceIdentity: instanceIdentity, neighbours: neighbours,
                 overrides: overrides, reason: out reason, resolved: out admission, sourceName: sourceName);
         }
         // A compiled world keyed by these bytes answers the drawn definition, so the authored one is parsed only when
         // the compiled world misses.
-        compiled.DrawKeys = keys;
-        if (!compiled.TryResolve(
-            composed: utf8,
-            documentDirectory: documentDirectory,
-            drawn: out var drawn,
-            instanceIdentity: instanceIdentity,
-            parse: () => (TryParseBeside(definition: out var authored, documentDirectory: documentDirectory, utf8: json, reason: out var parseReason, sourceName: sourceName)
-                ? (authored, string.Empty)
-                : (null, parseReason)),
-            reason: out reason,
-            sourceName: sourceName
-        ) || !TrySettleBootValues(documentDirectory: documentDirectory, drawn: drawn, overrides: overrides, reason: out reason, resolved: out var prepared, sourceName: sourceName)) {
-            return false;
+        _ = source.Read(json, sourceName, documentDirectory, out _);
+        var recording = source.Trace();
+        WorldDocumentInputs inputs;
+        WorldDefinition? prepared;
+        try {
+            compiled.DrawKeys = keys;
+            if (!compiled.TryResolve(
+                composed: utf8,
+                documentDirectory: documentDirectory,
+                drawn: out var drawn,
+                instanceIdentity: instanceIdentity,
+                parse: () => (TryParseBeside(definition: out var authored, documentDirectory: documentDirectory, utf8: json, reason: out var parseReason, sourceName: sourceName)
+                    ? (authored, string.Empty)
+                    : (null, parseReason)),
+                reason: out reason,
+                sourceName: sourceName
+            ) || !TrySettleBootValues(documentDirectory: documentDirectory, drawn: drawn, overrides: overrides, reason: out reason, resolved: out prepared, sourceName: sourceName)) {
+                return false;
+            }
+            WorldDefinitionFileSource.RememberSourceMembers(json.Span, drawn);
+        } finally {
+            inputs = recording.End();
         }
+        source.Remember(prepared!, inputs, overrides is not null);
         if (!WorldDefinitionValidator.TryAdmitCore(admission: out admission, definition: prepared!, machines: catalog, neighbours: neighbours, proveNeighbours: true, reason: out var refusal)) {
             reason = $"{sourceName} document validation refused: {refusal}";
             return false;
@@ -141,7 +165,7 @@ public static partial class WorldDefinitionLoader {
     public static bool TryProvePublishable(WorldDefinition definition, string sourceName, out string reason, IMachineValidationCatalog? catalog = null) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         try {
-            return TryPrepareAndAdmit(keys: WorldDrawSampler.Preview, catalog: catalog, definition: definition, instanceIdentity: BootInstanceName, neighbours: null,
+            return TryPrepareAndAdmit(source: null, keys: WorldDrawSampler.Preview, catalog: catalog, definition: definition, instanceIdentity: BootInstanceName, neighbours: null,
                 proveNeighbours: false, reason: out reason, resolved: out _, sourceName: sourceName);
         } catch (Exception exception) {
             reason = $"{sourceName} is not a valid {WorldDefinition.SchemaVersion} document: {exception.Message.ReplaceLineEndings(replacementText: " ")}";
@@ -166,20 +190,19 @@ public static partial class WorldDefinitionLoader {
     /// <see langword="null"/> for <see cref="WorldDefinitionFileSource.LocalDocuments"/>.</param>
     /// <param name="catalog">The selected catalog, or null to defer provider checks.</param>
     /// <param name="keys">The installed world sampler, required for private draws.</param>
+    /// <param name="previous">The installed source revision whose unchanged sections the parser can reuse.</param>
     /// <returns>Whether the file composed, and drew and settled unless it was unchanged.</returns>
     public static bool TryLoadFileForEdit(string path, out WorldDefinition? definition, out string contentHash, out string reason, string? unchangedFrom = null,
-        string instanceIdentity = BootInstanceName, IWorldDocumentSource? documents = null, IMachineValidationCatalog? catalog = null, WorldDrawSampler? keys = null) {
+        string instanceIdentity = BootInstanceName, IWorldDocumentSource? documents = null, IMachineValidationCatalog? catalog = null, WorldDrawSampler? keys = null, WorldDefinition? previous = null) {
         definition = null;
         contentHash = string.Empty;
         try {
+            var source = new WorldEditSource(instanceIdentity, previous);
             if (!WorldDefinitionFileSource.TryLoadParsed(catalog: catalog, catalogFingerprint: string.Empty, contentHash: out var parsedHash,
-                    definition: out var parsed, documents: documents, path: path, reason: out reason, unchangedFrom: unchangedFrom)) {
+                    definition: out var parsed, documents: documents, path: path, reason: out reason, unchangedFrom: unchangedFrom, source: source)) {
                 return false;
             }
-            if ((parsed is not null) &&
-                !TryPrepareBootValues(keys: keys, definition: parsed with { ReadFromFile = true }, instanceIdentity: instanceIdentity, reason: out reason, resolved: out definition, sourceName: path)) {
-                return false;
-            }
+            if (parsed is not null && !TryPrepareEdit(source, parsed, path, instanceIdentity, keys, true, out definition, out reason)) { return false; }
 
             contentHash = parsedHash;
             return true;
@@ -201,21 +224,40 @@ public static partial class WorldDefinitionLoader {
     /// <param name="documentDirectory">The directory the document's relative paths resolve beside, which bytes carry no
     /// trace of; <see langword="null"/> for a document that has none.</param>
     /// <param name="keys">The installed world sampler, required for private draws.</param>
+    /// <param name="previous">The installed source revision whose unchanged sections the parser can reuse.</param>
     /// <returns>Whether the bytes parsed, drew and settled.</returns>
     public static bool TryLoadForEdit(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason,
-        string instanceIdentity = BootInstanceName, string? documentDirectory = null, WorldDrawSampler? keys = null) {
+        string instanceIdentity = BootInstanceName, string? documentDirectory = null, WorldDrawSampler? keys = null, WorldDefinition? previous = null) {
         definition = null;
         try {
-            return (
-                TryDecode(json: out var json, reason: out reason, sourceName: sourceName, utf8: utf8) &&
-                TryParseBeside(definition: out var parsed, documentDirectory: documentDirectory, reason: out reason, sourceName: sourceName, utf8: json) &&
-                TryPrepareBootValues(keys: keys, definition: parsed, instanceIdentity: instanceIdentity, reason: out reason, resolved: out definition, sourceName: sourceName)
-            );
+            var source = new WorldEditSource(instanceIdentity, previous);
+            return TryDecode(json: out var json, reason: out reason, sourceName: sourceName, utf8: utf8) &&
+                TryParseSourceBeside(json, sourceName, documentDirectory, source, out var parsed, out reason) &&
+                TryPrepareEdit(source, parsed, sourceName, instanceIdentity, keys, false, out definition, out reason);
         } catch (Exception exception) {
             definition = null;
             reason = $"{sourceName} is not a valid {WorldDefinition.SchemaVersion} document: {WorldJsonPayload.Reason(exception: exception)}";
             return false;
         }
+    }
+    private static bool TryPrepareEdit(WorldEditSource source, WorldDefinition parsed, string sourceName,
+        string instanceIdentity, WorldDrawSampler? keys, bool file, out WorldDefinition? definition, out string reason) {
+        var input = parsed.ReadFromFile == file ? parsed : parsed with { ReadFromFile = file };
+        if (source.Reused) {
+            WorldEditSource.Carry(parsed, input);
+            definition = input;
+            reason = string.Empty;
+            return true;
+        }
+        var trace = source.Trace();
+        WorldDocumentInputs reads;
+        try {
+            if (!TryPrepareBootValues(input, sourceName, instanceIdentity, out definition, out reason, keys: keys)) { return false; }
+        } finally {
+            reads = trace.End();
+        }
+        source.Remember(definition!, reads);
+        return true;
     }
     /// <summary>Loads a file and retains the final, draw-resolved document's validation and programs — the one door
     /// every document file is admitted through: the boot, an instance start, a transfer's destination,
@@ -263,9 +305,10 @@ public static partial class WorldDefinitionLoader {
         admission = null;
         contentHash = string.Empty;
         try {
-            if (!WorldDefinitionFileSource.TryLoadParsed(catalog: catalog, catalogFingerprint: catalogFingerprint, contentHash: out var parsedHash,
+            var source = new WorldEditSource(instanceIdentity);
+            if (!WorldDefinitionFileSource.TryLoadParsed(source: source, catalog: catalog, catalogFingerprint: catalogFingerprint, contentHash: out var parsedHash,
                     definition: out var parsed, displayName: displayName, documents: documents, path: path, reason: out reason) ||
-                !TryPrepareAndAdmit(keys: keys, catalog: catalog, compiled: compiled, definition: parsed! with { ReadFromFile = true }, instanceIdentity: instanceIdentity, neighbours: neighbours,
+                !TryPrepareAndAdmit(source: source, keys: keys, catalog: catalog, compiled: compiled, definition: parsed! with { ReadFromFile = true }, instanceIdentity: instanceIdentity, neighbours: neighbours,
                     overrides: overrides, proveNeighbours: proveNeighbours, reason: out reason, resolved: out admission, sourceName: shown)) {
                 return false;
             }

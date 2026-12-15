@@ -10,6 +10,21 @@ namespace Puck.World.Server.Tests;
 /// server, every step owed in one catch-up burst: a pinned line runs right after its tick completes whatever else that
 /// tick runs, and a wait for an absolute tick releases the line behind it there.</summary>
 public sealed class WorldTickScriptLawTests {
+    [Fact]
+    public void PublishingBeforeTheNextPinnedLineDoesNotAllocate() {
+        ulong tick = 0;
+        var script = new WorldTickScript(() => tick, () => throw new InvalidOperationException(), () => throw new InvalidOperationException());
+        Assert.Null(script.Arm(ulong.MaxValue, "probe.read"));
+        ulong delivered = 0;
+        script.Ticked += value => delivered = value;
+
+        Assert.Equal(0L, Puck.Abstractions.Counting.AllocationWindow.Least(() => {
+            for (var i = 0; i < 1024; i++) { script.PublishTick(++tick); }
+        }));
+        Assert.Equal(tick, delivered);
+        Assert.Equal(1, script.PendingCount);
+    }
+
     private sealed class NoBindings : IInputBindings {
         public IReadOnlyList<CommandBinding>? Resolve(int slot, string source) => null;
     }

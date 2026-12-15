@@ -81,9 +81,15 @@ public static partial class SdfWorldPackage {
 
     /// <summary>Gets the sky's upper field runs' images, six half floats a run, as the composite reads them, in order. A
     /// property, so a declaration in any partial file reads it whatever order they initialize in.</summary>
-    public static IReadOnlyList<string> SkyUpperImages => ["skyUpper0", "skyUpper1", "skyUpper2"];
+    public static IReadOnlyList<string> SkyUpperImages => SkyBindings.Images;
     /// <summary>Gets the sky's upper field runs' images as the sky writes them, in order.</summary>
-    public static IReadOnlyList<string> SkyUpperWritten => ["skyUpper0RW", "skyUpper1RW", "skyUpper2RW"];
+    public static IReadOnlyList<string> SkyUpperWritten => SkyBindings.Written;
+
+    // NativeFragment reads these during type initialization in a different partial file.
+    private static class SkyBindings {
+        internal static readonly IReadOnlyList<string> Images = ["skyUpper0", "skyUpper1", "skyUpper2"];
+        internal static readonly IReadOnlyList<string> Written = ["skyUpper0RW", "skyUpper1RW", "skyUpper2RW"];
+    }
     /// <summary>The sky and composite interface: the common frame values and <see cref="ResolvedSurface"/>, the lit image,
     /// the visibility records a native view's lit image is read through, the surface transport a
     /// reduced view's is, the sky's field runs as the sky writes them and as the composite reads them, the screens a

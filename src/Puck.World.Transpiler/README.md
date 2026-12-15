@@ -94,6 +94,18 @@ unchanged boot can skip the import merge too. Its identity includes the resolved
 catalog fingerprint; its persisted header includes the compiler identity and format shape. Both kinds stream
 through the atomic writer while computing the checksum, without staging the entry in a second byte buffer.
 
+A single-document compile without tests records the source and output byte positions of directly
+authored strings classified as literal text by the schema. On a later edit the compiler restores the
+old tokens in the changed source and checks the complete file digest. Every other file fact must still
+hold. The compiler can then emit just the changed strings and adjust their positions. A computed,
+escaped or repeated value, a changed import, or an edit outside those spans takes the ordinary compile
+path. Requests for source maps and diagnostics keep using the full compilation.
+
+When the imports and root shape still match, the composer compares each changed section's declarations
+and ordered references before reusing the layer's namespace walk. A changed name repeats the walk.
+`world.boot.compiled-literals` counts the values emitted from the proved edits.
+`world.boot.composition-walks-shared` counts the edited layers that kept their walk.
+
 A document name resolves through one index per directory,
 [`Composition/WorldSourceIndex`](Composition/WorldSourceIndex.cs): each `.world.json` document carries the name it
 spells and each `.puck` source exactly the names it emits (`WorldCompilation.EmittedNames`), whatever its stem, read

@@ -60,7 +60,7 @@ public static class HostWaits {
 
     // Every served thread, kept for the life of the process so that its wake event is never finalized: a native
     // completion registered on the event's handle (a Direct3D 12 fence's) may set it after its service is gone.
-    private static readonly List<ServedThread> ServedThreads = [];
+    private static ServedThread[] ServedThreads = [];
 
     /// <summary>The shortest delay a service may ask to run again by (<see cref="Serve"/>): half a millisecond, the
     /// platform's high-resolution timer's own granularity. A service that asks for less is run again no sooner, so a
@@ -124,6 +124,22 @@ public static class HostWaits {
         var wait = new HandleWait(handle: handle);
 
         return Run(deadline: deadline, reason: in reason, wait: ref wait);
+    }
+    /// <summary>Waits for a signal from a consumer running the caller's own delegated work.
+    /// As for <see cref="OnDelegatedWork"/>, the caller's deadline alone bounds this wait and
+    /// the pump does not charge the work to its blocking allowance.</summary>
+    /// <param name="handle">The handed work's completion signal.</param>
+    /// <param name="worker">The consumer that runs the work.</param>
+    /// <param name="reason">Why the thread waits.</param>
+    /// <param name="deadline">The handed work's stall deadline.</param>
+    /// <returns>Whether the handle signaled before the deadline.</returns>
+    /// <exception cref="InvalidOperationException">The worker is the caller itself.</exception>
+    public static WaitOutcome Wait(WaitHandle handle, WaitConsumer worker, in WaitReason reason, WaitDeadline deadline) {
+        ArgumentNullException.ThrowIfNull(argument: handle);
+        ThrowIfOwnWork(worker, in reason);
+
+        var wait = new HandleWait(handle: handle);
+        return Run(charged: false, deadline: deadline, reason: in reason, wait: ref wait);
     }
     /// <summary>Waits for <paramref name="signal"/> to be set.</summary>
     /// <param name="signal">The event.</param>
@@ -193,15 +209,17 @@ public static class HostWaits {
     /// <exception cref="SynchronizationLockException">The calling thread does not hold the monitor.</exception>
     public static WaitOutcome OnDelegatedWork(object monitor, WaitConsumer worker, in WaitReason reason, WaitDeadline deadline) {
         ArgumentNullException.ThrowIfNull(argument: monitor);
-        ArgumentNullException.ThrowIfNull(argument: worker);
-
-        if (worker.ThreadId == Environment.CurrentManagedThreadId) {
-            throw new InvalidOperationException(message: $"Thread {worker.ThreadId} cannot wait for work it runs itself ({reason}).");
-        }
+        ThrowIfOwnWork(worker, in reason);
 
         var wait = new ConditionWait(monitor: monitor);
 
         return Run(charged: false, deadline: deadline, reason: in reason, wait: ref wait);
+    }
+    private static void ThrowIfOwnWork(WaitConsumer worker, in WaitReason reason) {
+        ArgumentNullException.ThrowIfNull(argument: worker);
+        if (worker.ThreadId == Environment.CurrentManagedThreadId) {
+            throw new InvalidOperationException(message: $"Thread {worker.ThreadId} cannot wait for work it runs itself ({reason}).");
+        }
     }
     /// <summary>Waits for <paramref name="thread"/> to exit.</summary>
     /// <param name="thread">The started thread.</param>
@@ -450,7 +468,7 @@ public static class HostWaits {
 
         if (slot.Served is not { } served) {
             slot.Served = served = new ServedThread();
-            lock (RegistryGate) { ServedThreads.Add(item: served); }
+            lock (RegistryGate) { Volatile.Write(ref ServedThreads, [.. ServedThreads, served]); }
         }
 
         return served.Add(reason: in reason, service: service);
@@ -604,9 +622,7 @@ public static class HostWaits {
     /// <param name="reason">The overrunning service's reason, or <see langword="null"/> when none has overrun.</param>
     /// <returns>The overrun since the last take, zero when no service has overrun.</returns>
     public static TimeSpan TakeServiceOverrun(out string? reason) {
-        ServedThread[] served;
-
-        lock (RegistryGate) { served = [.. ServedThreads]; }
+        var served = Volatile.Read(ref ServedThreads);
 
         var most = TimeSpan.Zero;
 

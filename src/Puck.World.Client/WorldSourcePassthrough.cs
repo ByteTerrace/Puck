@@ -39,7 +39,7 @@ public sealed partial class WorldSourcePassthrough : IWindowInputFilter, ISource
     private readonly WorldPerceptionAnchor m_anchor;
     private readonly IWorldPassthroughWindows m_windows;
     private readonly WorldViewGraphHost m_graphs;
-    private readonly SortedDictionary<string, Opened> m_opened = new(comparer: StringComparer.Ordinal);
+    private readonly SortedList<string, Opened> m_opened = new(comparer: StringComparer.Ordinal);
     private readonly IWorldPassthroughSeats m_seats;
     private readonly TimeProvider m_time;
     private readonly WorldSeatViewports m_viewports;
@@ -104,7 +104,9 @@ public sealed partial class WorldSourcePassthrough : IWindowInputFilter, ISource
     // screen opened it and the seat no longer frames it (the seat left). A console-opened pane that is only unpublished
     // is not gone; the router keeps input from it while it is unshown.
     private string? Stale() {
-        foreach (var (instance, opened) in m_opened) {
+        for (var index = 0; index < m_opened.Count; index++) {
+            var instance = m_opened.GetKeyAtIndex(index);
+            var opened = m_opened.GetValueAtIndex(index);
             if (
                 (opened.Engaged && !m_graphs.ShowsFramed(instance: instance)) ||
                 !ReferenceEquals(

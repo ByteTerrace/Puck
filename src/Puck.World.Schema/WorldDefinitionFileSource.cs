@@ -365,7 +365,7 @@ public static partial class WorldDefinitionFileSource {
     // admit or carry before the draw. A composition whose pin is `unchangedFrom` is not parsed: the call succeeds with
     // that pin and no document.
     internal static bool TryLoadParsed(string path, out WorldDefinition? definition, out string contentHash, out string reason,
-        string catalogFingerprint, IMachineValidationCatalog? catalog, IWorldDocumentSource? documents = null, string? displayName = null, string? unchangedFrom = null) {
+        string catalogFingerprint, IMachineValidationCatalog? catalog, IWorldDocumentSource? documents = null, string? displayName = null, string? unchangedFrom = null, WorldEditSource? source = null) {
         // What a refusal calls the document: the name its caller gave it for display, or its path when it gave none.
         var shown = (displayName ?? path);
 
@@ -449,7 +449,8 @@ public static partial class WorldDefinitionFileSource {
         }
 
         try {
-            if (!WorldDefinitionLoader.TryParseBeside(
+            if (!WorldDefinitionLoader.TryParseSourceBeside(
+                source: source,
                 definition: out var parsed,
                 documentDirectory: WorldDocumentPaths.DirectoryOf(documentPath: path),
                 reason: out reason,
@@ -1167,15 +1168,18 @@ public static partial class WorldDefinitionFileSource {
     /// <param name="definition">The parsed document; its full validity is still the caller's responsibility.</param>
     /// <param name="reason">The named parse or schema failure.</param>
     /// <returns>Whether parsing and schema checks succeeded. No adjacency or local-world validation runs here.</returns>
-    public static bool TryParseDocument(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason) {
+    public static bool TryParseDocument(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason) =>
+        TryParseSource(utf8, sourceName, null, out definition, out reason);
+
+    internal static bool TryParseSource(ReadOnlyMemory<byte> utf8, string sourceName, WorldEditSource? source, out WorldDefinition? definition, out string reason) {
         WorldBootWork.Count(kind: WorldBootWork.Parses);
 
-        return TryReadCompiledDocument(definition: out definition, reason: out reason, refusal: out _, sourceName: sourceName, utf8: utf8);
+        return TryReadCompiledDocument(definition: out definition, reason: out reason, refusal: out _, sourceName: sourceName, utf8: utf8, source: source);
     }
     // The one parse of a composed or drawn document: the strict read from its bytes, the schema check, and the refusal
     // of an authored name carrying the file joiner (WorldAuthoredNames), which reads a tree only when the bytes could
     // spell one.
-    private static bool TryReadCompiledDocument(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason, out WorldPayloadRefusal? refusal) {
+    private static bool TryReadCompiledDocument(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinition? definition, out string reason, out WorldPayloadRefusal? refusal, WorldEditSource? source = null) {
         definition = null;
 
         var text = Puck.Confinement.FileContent.Utf8(content: utf8);
@@ -1190,8 +1194,10 @@ public static partial class WorldDefinitionFileSource {
 
         // This is the loader's first parse: a reference into a draw site that has not filled yet stays attached and
         // resolves on the post-draw pass (WorldDefinitionLoader), the one door that runs the draw resolver.
+        var reduced = EditBytes(text, source?.Previous, out var reuse);
         if (!WorldJsonPayload.TryRead(
-            utf8: text,
+            utf8: reduced,
+            reuse: reuse,
             info: WorldJsonContext.Authored.WorldDefinition,
             value: out var parsed,
             refusal: out refusal,
@@ -1221,6 +1227,7 @@ public static partial class WorldDefinitionFileSource {
             return false;
         }
 
+        if (source is not null) { RememberSourceMembers(text.Span, parsed); }
         definition = parsed;
         reason = string.Empty;
         return true;

@@ -1149,8 +1149,6 @@ public sealed partial class SdfMeshPathBake {
 
             m_planDistance = frame.PlanDistance;
             Volatile.Write(location: ref m_picks, value: frame.HostPickMap);
-            ResumeReloads();
-
             var reindexed = (IndexCopies(frame: frame) == CopyIndexChange.Whole);
 
             m_copyCursor.Commit();
@@ -4734,22 +4732,22 @@ public sealed partial class SdfMeshPathBake {
         var load = Library.BeginLoad(form: (group.Dynamic ? group.Form : null), geometry: (equal ?? (group.LoadsForm ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed)), identity: group.Identity, materials: group.MaterialOrder);
 
         Advance(dropped: load.Dispose, work: load, then: () => {
-            var (loaded, declined, mesh, refusal) = (load.Found, load.Declined, load.Mesh, load.Refusal);
+            var (loaded, declined, mesh, refusal, shortfall) = (load.Found, load.Declined, load.Mesh, load.Refusal, load.Shortfall);
 
             load.Dispose();
-            Loaded(declined: declined, equal: equal, group: group, loaded: loaded, mesh: mesh, refusal: refusal);
+            Loaded(declined: declined, equal: equal, group: group, loaded: loaded, mesh: mesh, refusal: refusal, shortfall: shortfall);
         });
     }
     // Ends a group's load once its read has ended: retries a declined read, falls back to the form, a checkpoint or the
     // bake, or publishes the loaded mesh.
-    private void Loaded(Group group, SdfMeshGeometry? equal, bool loaded, bool declined, SdfMesh? mesh, string? refusal) {
+    private void Loaded(Group group, SdfMeshGeometry? equal, bool loaded, bool declined, SdfMesh? mesh, string? refusal, SdfMeshReadShortfall shortfall) {
         // A bake never bakes what the store holds because the account had no room to read it at once (a worker never
         // waits for room, MemoryAccount.NeverWaitOnThisThread), since the bake would need more room than the read.
-        // Retry the load with backoff while the group remains wanted.
+        // Interactive loads share the publication refusal window. Offline work retains the entry and backs off.
         if (!loaded && declined) {
             Library.Cache.Count(kind: SdfMeshCache.LoadsDeclined);
             _ = Interlocked.Increment(location: ref m_accounts.LoadsDeclined);
-            Reload(group: group);
+            Reload(group, shortfall);
             return;
         }
         // A dynamic group whose own entry the store turned out not to hold loads the mesh stored of its form.

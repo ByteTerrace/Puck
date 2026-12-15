@@ -530,10 +530,11 @@ public sealed class SdfMeshStore {
         /// <summary>Gets why a held entry was refused, or <see langword="null"/> when there was none to read.</summary>
         public string? Refusal { get; private set; }
         /// <summary>Gets whether the entry is sound but was not taken: its storage refused its shape, or the account had no
-        /// room for its scratch (<see cref="WorkspaceRefusal"/>).</summary>
+        /// room for its scratch or native planes.</summary>
         public bool Declined { get; private set; }
         /// <summary>Gets whether the read can retry when its scratch or destination planes fit.</summary>
-        internal bool WaitsForMemory { get; private set; }
+        internal bool WaitsForMemory => Shortfall.Workspace > 0;
+        internal SdfMeshReadShortfall Shortfall { get; private set; }
         /// <summary>Gets whether a held entry's bytes were refused, rather than unreadable or declined.</summary>
         public bool Damaged { get; private set; }
 
@@ -681,7 +682,7 @@ public sealed class SdfMeshStore {
         private bool Decline() {
             Refusal = $"{Path.GetFileName(path: m_path)} {WorkspaceRefusal}";
             Declined = true;
-            WaitsForMemory = true;
+            Shortfall = new(m_length, 0);
             End();
             return true;
         }
@@ -725,7 +726,7 @@ public sealed class SdfMeshStore {
             Mesh = m_decode.Mesh;
             Materials = m_decode.Materials;
             Declined = m_decode.Declined;
-            WaitsForMemory = m_decode.WaitsForMemory;
+            Shortfall = m_decode.Shortfall;
             if (m_decode.Decoded) {
                 Found = true;
             } else {
@@ -1449,3 +1450,7 @@ internal readonly record struct SdfMeshStoreWorkspace(MemoryAccount Account, Tim
     public bool TryReserve(MemoryAccount.Owner owner, long bytes) =>
         owner.TryReserveWithin(patience: Patience, peak: bytes, reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "mesh store", WaitsFor: "room in the memory account for a read's workspace"));
 }
+
+// A refused read needs the entry and its expanded bytes together. Once the decoder knows the
+// shape, a destination refusal also names the native planes that must coexist with that scratch.
+internal readonly record struct SdfMeshReadShortfall(long Workspace, long Destination);

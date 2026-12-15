@@ -5,6 +5,70 @@ namespace Puck.SdfVm.Tests;
 
 public sealed class GpuChangedRowsLawTests {
     [Fact]
+    public void SparseMovesAndOwnershipCutsUseNoAllocationsEvenOnUnusedHistorySlots() {
+        const int RowCount = 96;
+        var moved = new SdfMovedTransforms();
+        var cursor = new GpuRowCursor();
+        var changes = new GpuUploadRuns(capacity: 4);
+        var cuts = new GpuUploadRuns(capacity: 4);
+        var storage = moved.StorageBytes;
+
+        moved.Begin(everything: true, tableRows: RowCount);
+        Assert.True(condition: cursor.Collect(moved.Changes, moved.Serial, moved, RowCount, 0L, changes, cuts));
+        cursor.Commit();
+
+        // Both strides are coprime with the history length. Each slot stays idle, moves, and changes owner.
+        var valid = true;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (var frame = 1; (frame <= 8192); frame++) {
+            var owes = ((frame % 9) == 0);
+            var cut = ((frame % 27) == 0);
+
+            moved.Begin(everything: false, tableRows: RowCount);
+            if (owes) {
+                _ = moved.Commit(start: 10, count: 2, moved: !cut, reseat: cut);
+                _ = moved.Commit(start: 8, count: 2, moved: !cut, reseat: cut);
+                _ = moved.Commit(start: 10, count: 3, moved: !cut, reseat: cut);
+            }
+            cuts.Clear();
+            valid &= !cursor.Collect(moved.Changes, moved.Serial, moved, RowCount, 0L, changes, cuts);
+            valid &= (owes ? HasOwner(changes) : (changes.Count == 0));
+            valid &= (cut ? HasOwner(cuts) : (cuts.Count == 0));
+            cursor.Commit();
+        }
+
+        var allocated = (GC.GetAllocatedBytesForCurrentThread() - before);
+
+        Assert.Equal(0L, allocated);
+        Assert.True(condition: valid);
+        Assert.Equal(storage, moved.StorageBytes);
+
+        static bool HasOwner(GpuUploadRuns runs) => ((runs.Count == 1) && (runs.Start(0) == 8) && (runs.Length(0) == 5));
+    }
+
+    [Fact]
+    public void StableRowsClipInlineRangesAndRetainBothSidesOfAPromotedGap() {
+        var journal = new GpuChangedRows(capacity: 4, history: 4, stableRows: true, trackReseats: true);
+        var changed = new GpuUploadRuns(capacity: 4);
+        var cuts = new GpuUploadRuns(capacity: 4);
+        var storage = journal.StorageBytes;
+
+        journal.Begin(everything: true, rows: 32);
+        journal.Begin(everything: false, rows: 32);
+        journal.Owe(count: 8, reseat: true, start: 20);
+        journal.Begin(everything: false, rows: 25);
+        journal.Owe(count: 2, reseat: true, start: 12);
+        Assert.Equal(storage, journal.StorageBytes);
+
+        journal.Owe(count: 1, reseat: true, start: 5);
+        Assert.Equal((storage + changed.StorageBytes + cuts.StorageBytes), journal.StorageBytes);
+        Assert.True(condition: Window(journal, 1, journal.Serial, 25, changed, cuts));
+        Assert.Equal(new[] { 5, 12, 13, 20, 21, 22, 23, 24 }, Rows(changed));
+        Assert.Equal(Rows(changed), Rows(cuts));
+    }
+
+    [Fact]
     public void CapturedEndpointsExcludeLaterChangesAndFailedWindowsAppendNoPartialReseats() {
         var journal = new GpuChangedRows(capacity: 8, history: 4, trackReseats: true);
         var changed = new GpuUploadRuns(capacity: 8);

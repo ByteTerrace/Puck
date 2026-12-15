@@ -384,7 +384,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <param name="form">The form of the dynamic group loading it, as <see cref="Store"/> takes it, or
     /// <see langword="null"/>.</param>
     /// <param name="declined">Whether the store holds a sound entry the read did not take because the account had no
-    /// room for its workspace (<see cref="SdfMeshStore.WorkspaceRefusal"/>): a later read may take it.</param>
+    /// room for its workspace or native planes. A later read may take it.</param>
     /// <returns><see langword="true"/> when the store held a sound entry.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="materials"/> is <see langword="null"/>.</exception>
     /// <remarks>Runs the resumable load (<see cref="BeginLoad"/>) to its end on the calling thread, waiting for another
@@ -457,9 +457,10 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         public SdfMesh? Mesh { get; private set; }
         /// <summary>Gets why the store refused the entry it held, or <see langword="null"/>.</summary>
         public string? Refusal { get; private set; }
-        /// <summary>Gets whether the store holds a sound entry the read did not take because the account had no room for its
-        /// workspace (<see cref="SdfMeshStore.WorkspaceRefusal"/>): a later load may take it.</summary>
+        /// <summary>Gets whether the account refused the entry's workspace or native planes.
+        /// A later load can take the same entry.</summary>
         public bool Declined { get; private set; }
+        internal SdfMeshReadShortfall Shortfall { get; private set; }
         /// <summary>Gets whether the last <see cref="Advance"/> returned, its budget unspent, because another group's load
         /// held the shared read's turn: a caller may resume it once that load's unit has ended.</summary>
         public bool Contended { get; private set; }
@@ -534,6 +535,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         private bool Took(StoredMesh made) {
             Refusal = made.Refusal;
             Declined = made.Declined;
+            Shortfall = made.Shortfall;
             if (!made.Found) { return End(found: false); }
             if (made.Mesh is null) {
                 m_library.StoreEmpty(geometry: m_geometry, identity: m_identity);
@@ -725,7 +727,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
                     library.Cache.Count(kind: SdfMeshCache.DuplicateDecodes);
                 }
             }
-            return new StoredMesh(declined: read.Declined, found: read.Found, materials: read.Materials, mesh: read.Mesh, refusal: read.Refusal);
+            return new StoredMesh(declined: read.Declined, found: read.Found, materials: read.Materials, mesh: read.Mesh, refusal: read.Refusal) { Shortfall = read.Shortfall };
         }
     }
     /// <summary>Takes the mesh of a geometry for a group whose shapes carry <paramref name="materials"/>: the stored mesh
@@ -1212,6 +1214,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         private int m_owned;
 
         public bool Declined { get; } = declined;
+        public SdfMeshReadShortfall Shortfall { get; init; }
         public bool Found { get; } = found;
         public int[] Materials { get; } = materials;
         public SdfMesh? Mesh { get; } = mesh;

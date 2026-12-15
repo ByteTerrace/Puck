@@ -3,7 +3,7 @@ using Puck.Abstractions.Memory;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfResidencyGrant {
-    // A copy parked at the door to play storage. The bake writes this under its gate.
+    // Largest waiting copy or stored read in play storage. The bake writes this under its gate.
     internal long HostCopyRequest;
 }
 

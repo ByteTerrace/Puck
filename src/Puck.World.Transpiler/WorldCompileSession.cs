@@ -418,8 +418,17 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         }
 
         bool CompileUnheld(out WorldCompiledSource? result, out WorldCompilation? refused) {
+            if (!includeTests &&
+                (Compiles.TryGetValue(key, out var prior) || TryReadPersisted(key, out prior, forEdit: true)) &&
+                WorldCompiledLiteral.TryEdit(prior!, out result)) {
+                refused = null;
+                return true;
+            }
             var compilation = CompileFile(includeTests: includeTests, allowMultiple: true, path: fullPath);
             result = compilation.Success ? WorldCompiledSource.From(compilation: compilation) : null;
+            if (!includeTests && result is not null) {
+                result = result with { Literals = WorldCompiledLiteral.Index(compilation, result) };
+            }
             refused = compilation.Success ? null : compilation;
             return compilation.Success;
         }
@@ -465,10 +474,20 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     );
     // The persisted compile of `key` whose file facts still hold, proved from the facts the entry begins with before its
     // body is read (ReadPersisted's `stands`), and recorded as the facts the serve rests on (CompileInputs.Stand).
-    private bool TryReadPersisted(string key, out WorldCompiledSource? compiled) {
+    private bool TryReadPersisted(string key, out WorldCompiledSource? compiled, bool forEdit = false) {
         WaitForWrites();
-        compiled = ReadPersisted(key: key, stands: static reader => CompileInputs.Stand(inputs: ReadInputs(reader: reader)), read: static reader => {
+        // An edit needs the previous output only when it indexed one or more directly authored
+        // values. The old entry must still pass the integrity check before any byte can be used.
+        bool Eligible(BinaryReader reader) {
+            var facts = ReadInputs(reader);
+            return forEdit ? reader.ReadInt32() > 0 : CompileInputs.Stand(facts);
+        }
+        compiled = ReadPersisted(key: key, stands: Eligible, read: static reader => {
             var inputs = ReadInputs(reader: reader);
+            var literals = new WorldCompiledLiteral[BinaryCacheEntry.ReadCount(reader)];
+            for (var i = 0; i < literals.Length; i++) {
+                literals[i] = new(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+            }
             var document = (reader.ReadBoolean()
                 ? reader.ReadBytes(count: reader.ReadInt32())
                 : null);
@@ -499,13 +518,20 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
                 Schema: schema,
                 Tests: tests,
                 Worlds: worlds
-            );
+            ) { Literals = literals };
 
         });
         return (compiled is not null);
     }
     private void WriteCompile(string key, WorldCompiledSource compiled) => ScheduleWrite(key: key, write: writer => {
         WriteInputs(inputs: compiled.Inputs, writer: writer);
+        writer.Write(compiled.Literals.Length);
+        foreach (var site in compiled.Literals) {
+            writer.Write(site.Input);
+            writer.Write(site.Source);
+            writer.Write(site.Output);
+            writer.Write(site.Length);
+        }
         writer.Write(value: (compiled.Document is not null));
         if (compiled.Document is { } document) {
             writer.Write(value: document.Length);

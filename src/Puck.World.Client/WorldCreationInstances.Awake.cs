@@ -83,6 +83,9 @@ public sealed partial class WorldCreationInstances {
     }
 
     private readonly Dictionary<(int X, int Y, int Z), HeldCell> m_heldCells = [];
+    // A held registration may pose and return to the grid on consecutive packs.
+    // Reuse vacated cells up to the grid's high-water mark.
+    private readonly Stack<HeldCell> m_emptyCells = [];
     private HeldCell?[] m_heldCell = [];
     private int[] m_heldAt = [];
     // Every held registration, by kind, and the slots they hold; and those the pack in progress visited and held again.
@@ -337,7 +340,12 @@ public sealed partial class WorldCreationInstances {
         var key = (((int)MathF.Floor(x: (center.X / HeldCellMetres))), ((int)MathF.Floor(x: (center.Y / HeldCellMetres))), ((int)MathF.Floor(x: (center.Z / HeldCellMetres))));
 
         if (!m_heldCells.TryGetValue(key: key, value: out var cell)) {
-            m_heldCells.Add(key: key, value: cell = new HeldCell { High = new Vector3(value: float.NegativeInfinity), Key = key, Low = new Vector3(value: float.PositiveInfinity) });
+            cell = m_emptyCells.TryPop(out var empty) ? empty : new HeldCell();
+            cell.Key = key;
+            cell.Low = new Vector3(float.PositiveInfinity);
+            cell.High = new Vector3(float.NegativeInfinity);
+            cell.UnseenPack = -1L;
+            m_heldCells.Add(key, cell);
         }
         if (!ReferenceEquals(objA: m_heldCell[index], objB: cell)) {
             Unhold(index: index);
@@ -376,6 +384,7 @@ public sealed partial class WorldCreationInstances {
         }
         if (cell.Members.Count == 0) {
             _ = m_heldCells.Remove(key: cell.Key);
+            m_emptyCells.Push(cell);
         }
     }
     // Counts the poses a pack held without visiting them, beside those it visited and held (BeginStep): every held

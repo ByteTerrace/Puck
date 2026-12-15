@@ -467,9 +467,20 @@ public static class WorldDocumentReads {
         return BeginUnverified();
     }
     // The table's own check records through here, before the table it checks is known to be sound.
-    internal static Recording BeginUnverified() {
-        var frame = new Frame(parent: Top, discards: false);
+    internal static Recording BeginUnverified() => Push(new Frame(parent: Top, discards: false));
 
+    // A prepared edit parses and binds each changed member again. Its receipt needs the separate
+    // reads of placement expansion, boot draws and settlement. A caller observing the loader still
+    // receives the binding walk in full, including every nested query made during it.
+    internal static Recording BeginPreparation() {
+        WorldDocumentInputTable.Verify();
+        return Push(new Frame(parent: Top, discards: false) { Preparation = true });
+    }
+    internal static Recording BeginBindingWalk() => Top is { Preparation: true } preparation
+        ? Push(new Frame(parent: preparation, discards: false) { BypassPreparation = true })
+        : default;
+
+    private static Recording Push(Frame frame) {
         Top = frame;
         _ = Interlocked.Increment(location: ref OpenCount);
         return new Recording(frame: frame);
@@ -521,7 +532,8 @@ public static class WorldDocumentReads {
             Top = frame.Parent;
             if (frame.Discards) { return WorldDocumentInputs.None; }
             _ = Interlocked.Decrement(location: ref OpenCount);
-            if (frame.Parent is { } parent) { parent.Inputs |= frame.Inputs; }
+            var receiver = frame.BypassPreparation ? frame.Parent?.Parent : frame.Parent;
+            if (receiver is not null) { receiver.Inputs |= frame.Inputs; }
             return frame.Inputs;
         }
         /// <summary>Ends the recording.</summary>
@@ -531,6 +543,8 @@ public static class WorldDocumentReads {
     internal sealed class Frame(Frame? parent, bool discards) {
         public Frame? Parent { get; } = parent;
         public bool Discards { get; } = discards;
+        public bool Preparation { get; init; }
+        public bool BypassPreparation { get; init; }
         public bool Ended { get; set; }
         public WorldDocumentInputs Inputs { get; set; }
     }
