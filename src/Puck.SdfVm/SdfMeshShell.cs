@@ -34,21 +34,40 @@ public static class SdfMeshShell {
         seen.Resize(positions.Length);
         links.Resize(indices.Length, clear: false);
 
-        for (var half = 0; half < indices.Length; half++) {
-            if ((half & 8191) == 0) { yield return false; }
-            Link(half);
-        }
-        for (var site = 0; site < heads.Length; site++) {
-            if ((site & 1023) == 0) { yield return false; }
-            var odd = 0;
-            for (var h = heads[site] - 1; h >= 0; h = links[h] - 1) {
-                var to = Site(Next(h));
-                if (site < to && seen[to] == site + 1) { repeats.Add((site, to)); }
-                seen[to] = site + 1;
-                // Every side of a closed fan appears once incoming and once outgoing.
-                odd ^= to ^ Site(Previous(h));
+        for (var start = 0; start < indices.Length; start += 8192) {
+            yield return false;
+            var end = Math.Min(indices.Length, start + 8192);
+            var first = heads.GetSpan();
+            var corners = indices.GetSpan();
+            var siteOf = sites.GetSpan();
+            var next = links.GetSpan();
+            for (var half = start; half < end; half++) {
+                ref var head = ref first[siteOf[(int)corners[half]]];
+                next[half] = head;
+                head = half + 1;
             }
-            if (odd != 0) { boundary.Add(site); }
+        }
+        for (var start = 0; start < heads.Length; start += 1024) {
+            yield return false;
+            var end = Math.Min(heads.Length, start + 1024);
+            var first = heads.GetSpan();
+            var corners = indices.GetSpan();
+            var siteOf = sites.GetSpan();
+            var next = links.GetSpan();
+            var marks = seen.GetSpan();
+            for (var site = start; site < end; site++) {
+                var odd = 0;
+                for (var h = first[site] - 1; h >= 0; h = next[h] - 1) {
+                    var to = siteOf[(int)corners[Next(h)]];
+                    if (site < to) {
+                        if (marks[to] == site + 1) { repeats.Add((site, to)); }
+                        marks[to] = site + 1;
+                    }
+                    // Every side of a closed fan appears once incoming and once outgoing.
+                    odd ^= to ^ siteOf[(int)corners[Previous(h)]];
+                }
+                if (odd != 0) { boundary.Add(site); }
+            }
         }
         seen.Free();
 

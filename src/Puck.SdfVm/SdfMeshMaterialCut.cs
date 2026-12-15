@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
@@ -59,11 +60,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     // memory traffic.
     private const int CopyElements = (1 << 16);
 
-    // The bilinear coordinates of a quad's quarter centres, in the order the quarter rule reads their materials: a quad's
-    // corners (a, b, c, d) sit at (0, 0), (1, 0), (1, 1) and (0, 1).
-    private static readonly Vector2[] Quarters = [new(x: 0.25f, y: 0.25f), new(x: 0.75f, y: 0.25f), new(x: 0.75f, y: 0.75f), new(x: 0.25f, y: 0.75f)];
-
     private readonly SdfContour m_contour;
+    private readonly int? m_uniform;
     internal (SdfFieldEvaluator Field, float Cell, int ProbeCost)? SeamField { get; init; }
     // The cut's state that stands across rounds is native storage charged to one owner, which Dispose releases.
     private readonly RentedScope m_scope;
@@ -108,13 +106,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             m_edges = m_scope.RentList<(int Low, int High)>();
             m_from = m_scope.RentList<float>();
             m_to = m_scope.RentList<float>();
-            if (uniform is { } material) {
-                m_quarters.Resize(length: (4 * contour.QuadCount), clear: false, preserve: false);
-                m_vertices.Resize(length: contour.VertexCount, clear: false, preserve: false);
-                m_quarters.GetSpan().Fill(value: material);
-                m_vertices.GetSpan().Fill(value: material);
-                m_round = Rounds;
-            }
+            m_uniform = uniform;
+            if (uniform.HasValue) { m_round = Rounds; }
         } catch {
             Dispose();
             throw;
@@ -243,16 +236,23 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
 
         return true;
     }
-    // Writes a quad's four quarter centres, lifted along their bilinear normals.
+    // The two rows share the same horizontal interpolants. Keep the bilinear evaluation order
+    // and the winding of the four queries, including a triangle's repeated last corner.
     private void WriteQuarters(Span<Vector4> points, int quad) {
         var corners = m_contour.Quads.Span.Slice(length: 4, start: (4 * quad));
+        var (a, b, c, d) = (corners[0], corners[1], corners[2], corners[3]);
+        var (pa, pb, pc, pd) = (Position(a), Position(b), Position(c), Position(d));
+        var (na, nb, nc, nd) = (Normal(a), Normal(b), Normal(c), Normal(d));
+        var at = 4 * quad;
 
-        for (var quarter = 0; (quarter < 4); quarter++) {
-            var at = Quarters[quarter];
-            var position = Bilinear(a: Position(vertex: corners[0]), b: Position(vertex: corners[1]), c: Position(vertex: corners[2]), d: Position(vertex: corners[3]), at: at);
-            var normal = Bilinear(a: Normal(vertex: corners[0]), b: Normal(vertex: corners[1]), c: Normal(vertex: corners[2]), d: Normal(vertex: corners[3]), at: at);
-
-            points[((4 * quad) + quarter)] = Lifted(normal: normal, position: position);
+        for (var column = 0; column < 2; column++) {
+            var u = column == 0 ? 0.25f : 0.75f;
+            var p0 = Vector3.Lerp(pa, pb, u);
+            var p1 = Vector3.Lerp(pd, pc, u);
+            var n0 = Vector3.Lerp(na, nb, u);
+            var n1 = Vector3.Lerp(nd, nc, u);
+            points[at + column] = Lifted(Vector3.Lerp(p0, p1, 0.25f), Vector3.Lerp(n0, n1, 0.25f));
+            points[at + 3 - column] = Lifted(Vector3.Lerp(p0, p1, 0.75f), Vector3.Lerp(n0, n1, 0.75f));
         }
     }
     // Takes a round's answer from where `next` stands (-1 before the round's first step), a stride of items at a time,
@@ -673,13 +673,21 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             var cut = m_cut;
             var count = cut.m_contour.VertexCount;
             var vertex = m_next;
+            var positions = MemoryMarshal.Cast<float, Vector3>(cut.m_contour.Positions.Span);
+            var normals = MemoryMarshal.Cast<float, Vector3>(cut.m_contour.Normals.Span);
 
             while (vertex < count) {
-                var end = Math.Min(val1: count, val2: (vertex + ItemsPerCheck));
-
-                for (; (vertex < end); vertex++) {
-                    _ = Add(normal: cut.Normal(vertex: vertex), point: cut.Position(vertex: vertex));
+                var size = Math.Min(count - vertex, ItemsPerCheck);
+                m_positions.AddRange(positions.Slice(vertex, size));
+                m_sites.AddRange(cut.m_site.AsSpan(vertex, size));
+                var into = m_normals.Extend(size);
+                for (var i = 0; i < size; i++) {
+                    var normal = normals[vertex + i];
+                    var length = normal.Length();
+                    into[i] = length > 0f ? normal / length : normal;
                 }
+                vertex += size;
+                Within();
                 m_next = vertex;
                 worked = true;
                 if ((vertex < count) && budget.Spent) { return false; }
@@ -697,13 +705,42 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             while (quad < count) {
                 var end = Math.Min(val1: count, val2: (quad + QuadsPerCheck));
 
-                for (; (quad < end); quad++) { MeshQuad(quad: quad, triangle: triangle); }
+                if (m_cut.m_uniform is { } material) {
+                    Whole(quad, end, material);
+                    quad = end;
+                } else {
+                    for (; (quad < end); quad++) { MeshQuad(quad: quad, triangle: triangle); }
+                }
                 m_next = quad;
                 worked = true;
                 if ((quad < count) && budget.Spent) { return false; }
             }
 
             return true;
+        }
+        // A closed one-material field names no boundary. Append its whole triangles in contour order,
+        // keeping Triangle's zero-area rejection for both diagonals and the repeated end of a triangle.
+        private void Whole(int first, int end, int material) {
+            var corners = m_cut.m_contour.Quads.Span;
+            var positions = m_positions.GetSpan();
+            var capacity = 6 * (end - first);
+            var indices = m_indices.Extend(capacity);
+            var count = 0;
+            for (var at = 4 * first; at < 4 * end; at += 4) {
+                var a = corners[at];
+                var anchor = positions[a];
+                for (var half = 0; half < 2; half++) {
+                    var b = corners[at + 1 + half];
+                    var c = corners[at + 2 + half];
+                    if (Vector3.Cross(positions[b] - anchor, positions[c] - anchor).LengthSquared() <= 0f) { continue; }
+                    indices[count++] = (uint)a;
+                    indices[count++] = (uint)b;
+                    indices[count++] = (uint)c;
+                }
+            }
+            if (count != capacity) { m_indices.Resize(m_indices.Length - capacity + count, clear: false); }
+            m_triangleMaterials.Extend(count / 3).Fill((uint)Math.Max(0, material));
+            Within();
         }
         // Meshes a quad: cut along its boundary where its vertices disagree, else by the quarter rule.
         private void MeshQuad(int quad, Span<int> triangle) {
@@ -883,11 +920,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         // place, else of the first vertex the cut added there.
         private uint Add(Vector3 point, Vector3 normal) {
             var length = normal.Length();
-            var cut = m_cut;
-
             var vertex = m_positions.Length;
-            m_sites.Add(item: ((vertex < cut.m_site.Length) ? cut.m_site[vertex] :
-                (cut.m_siteAt.TryFind(position: point, vertex: out var original) ? original : m_addedSites.Site(position: point, vertex: vertex))));
+            m_sites.Add(item: m_cut.m_siteAt.TryFind(position: point, vertex: out var original) ? original : m_addedSites.Site(position: point, vertex: vertex));
             m_positions.Add(item: point);
             m_normals.Add(item: ((length > 0f) ? (normal / length) : normal));
             Within();
