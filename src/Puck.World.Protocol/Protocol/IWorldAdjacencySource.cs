@@ -132,7 +132,9 @@ public interface IWorldAdjacencyNeighbour {
     int SnapshotRevision { get; }
     /// <summary>The presentation fraction through the delivered snapshot interval, derived from that neighbour's
     /// own clock rather than the observing world's tick rate.</summary>
-    float InterpolationAlpha { get; }
+    /// <param name="clock">The observing frame's clock.</param>
+    /// <returns>The fraction through the pinned interval.</returns>
+    float Fraction(Puck.World.Client.WorldPresentationClock clock);
     /// <summary>The maximum addressable entity slots in the delivered image.</summary>
     int EntityCapacity { get; }
 

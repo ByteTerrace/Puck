@@ -140,8 +140,17 @@ whatever surface it gets; the offscreen host steps on only past a rendered or
 refused frame (see [host pacing](#host-pacing)).
 
 `RenderTicks` is `ElapsedTicks + AccumulatorTicks`, and
-`InterpolationAlpha` is the remainder divided by `StepTicks`. They are useful
-for smooth presentation, but neither value authorizes another simulation step.
+`InterpolationAlpha` is the remainder divided by `StepTicks`. The window host samples the
+remainder once after collecting completed steps. It includes the time earned by
+an outstanding step, bounded by the pump's catch-up budget. This lets a moving
+body and its camera continue their last displacement while that step runs.
+Neither value authorizes a simulation step.
+
+The World render root passes that instant to the boot scene, routed seats,
+neighbour projections and session views. Each stream maps it into its own
+delivered interval. A remote stream corrects phase by at most 1/32 of a
+snapshot interval per delivery. Lockstep and settled captures show the
+delivered pose exactly. Snapshot arrival times serve delivery diagnostics.
 
 ## Host contexts and capability ownership
 

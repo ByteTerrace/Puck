@@ -10,6 +10,49 @@ namespace Puck.World.Server.Tests;
 /// sampled, and an image at the tick already held moves none of it.</summary>
 public sealed class PeerPresentationClockLawTests {
     [Fact]
+    public void BootAndPeerCoverEqualDistancesWhileAFrameRunsBesideAnOutstandingStep() {
+        var clock = new WorldPresentationClock();
+        var mirror = new WorldSessionMirror(placeholder: Fixtures.BuildDocumentAtRate(rateHz: 30));
+        const ulong Step = 1680;
+        var ordinal = 0L;
+        foreach (var (due, collected) in new (ulong, ulong)[] { (2100, 1), (2940, 1), (3780, 1), (4620, 2), (5460, 3), (6300, 3) }) {
+            var end = collected * Step;
+            var moment = new WorldPresentationMoment(end, due - end, Step, false);
+            var boot = clock.Begin(moment, end, Step);
+            // The peer started ten steps earlier. Advancing its delivered end late must preserve
+            // the distance covered since the previous frame, including when the frame sees the old end.
+            mirror.DeliverSnapshot(new WorldSnapshot(Tick: collected + 10, Revision: 0, StepTicks: Step, Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
+                Authority: "peer", EngineTick: end + 10 * Step), new WorldStreamStamp(Generation: 0, Ordinal: ++ordinal, Stream: 1));
+            var peer = clock.Fraction(mirror);
+
+            Assert.Equal(expected: due - Step, actual: WorldSessionMirror.PresentationTicksAt(end, Step, boot));
+            Assert.Equal(expected: boot, actual: peer);
+            Assert.Equal(expected: peer, actual: clock.Fraction(mirror));
+        }
+
+        Assert.Equal(expected: 1f, actual: clock.Begin(new WorldPresentationMoment(5040, 320, Step, true), 5040, Step));
+        Assert.Equal(expected: 1f, actual: clock.Fraction(mirror));
+    }
+
+    [Fact]
+    public void RemotePhaseFollowsSenderTimeWithBoundedJitterCorrection() {
+        var clock = new WorldPresentationClock();
+        var mirror = new WorldSessionMirror(placeholder: Fixtures.BuildDocumentAtRate(rateHz: 30)) { Remote = true };
+        const ulong Step = 1680;
+        for (ulong i = 1; i <= 2; i++) {
+            var end = i * Step;
+            _ = clock.Begin(new WorldPresentationMoment(end, i == 1 ? 0UL : Step / 4, Step, false), end, Step);
+            mirror.DeliverSnapshot(new WorldSnapshot(Tick: i, Revision: 0, StepTicks: Step, Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
+                Authority: "remote", EngineTick: end), new WorldStreamStamp(Generation: 0, Ordinal: (long)i, Stream: 1));
+            var alpha = clock.Fraction(mirror);
+            Assert.Equal(expected: alpha, actual: clock.Fraction(mirror));
+            if (i == 2) {
+                Assert.InRange(alpha, 0.25f - 1f / 32f, 0.25f);
+            }
+        }
+    }
+
+    [Fact]
     public void ASampledPeerReadsTickTimesWidthAndASameTickImageMovesNothing() {
         var definition = Fixtures.BuildDocumentAtRate(rateHz: 60);
         var width = FixedTickConversion.PerRate(ratePerSecond: 60U);

@@ -25,6 +25,7 @@ public readonly ref struct HostIteration {
     private readonly ulong m_intervalTicks;
     private readonly ulong m_stepTicks;
     private readonly ulong m_elapsedTicks;
+    private readonly ulong m_accumulatorTicks;
     private readonly int m_steps;
     private readonly bool m_hasSimulation;
     private readonly bool m_holding;
@@ -37,6 +38,7 @@ public readonly ref struct HostIteration {
     /// began.</param>
     /// <param name="intervalTicks">The wall interval the iteration sampled, in engine ticks.</param>
     /// <param name="stepTicks">The fixed step, in engine ticks.</param>
+    /// <param name="accumulatorTicks">Engine time earned beyond the last collected step.</param>
     /// <param name="elapsedTicks">The engine ticks the pump has consumed.</param>
     /// <param name="steps">The whole steps collected since the previous iteration was minted.</param>
     /// <param name="hasSimulation">Whether the host steps a simulation.</param>
@@ -44,13 +46,14 @@ public readonly ref struct HostIteration {
     /// <param name="stepsNext">Whether the next iteration is expected to begin a step (<see cref="StepsNext"/>).</param>
     /// <exception cref="InvalidOperationException">No control phase of <paramref name="loop"/> has run since its last
     /// iteration was minted.</exception>
-    internal HostIteration(HostLoop loop, bool tickLocked, ulong intervalTicks, ulong stepTicks, ulong elapsedTicks, int steps, bool hasSimulation, bool holding, bool stepsNext) {
+    internal HostIteration(HostLoop loop, bool tickLocked, ulong intervalTicks, ulong stepTicks, ulong elapsedTicks, ulong accumulatorTicks, int steps, bool hasSimulation, bool holding, bool stepsNext) {
         loop.Mint();
         m_minted = true;
         m_tickLocked = tickLocked;
         m_intervalTicks = intervalTicks;
         m_stepTicks = stepTicks;
         m_elapsedTicks = elapsedTicks;
+        m_accumulatorTicks = accumulatorTicks;
         m_steps = steps;
         m_hasSimulation = hasSimulation;
         m_holding = holding;
@@ -65,6 +68,8 @@ public readonly ref struct HostIteration {
     public ulong StepTicks => (Minted() ? m_stepTicks : 0UL);
     /// <summary>Gets the engine ticks the pump has consumed.</summary>
     public ulong ElapsedTicks => (Minted() ? m_elapsedTicks : 0UL);
+    /// <summary>Time earned beyond the last collected step, including a step still in progress.</summary>
+    public ulong AccumulatorTicks => (Minted() ? m_accumulatorTicks : 0UL);
     /// <summary>Gets the whole steps collected since the previous iteration was minted: those this iteration's step
     /// section completed, and those a step left executing beside an earlier frame completed after that frame was
     /// produced. The frame shows the state through the last of them.</summary>
@@ -334,6 +339,7 @@ public sealed class HostLoop(
                 if ((produce is not null) && (beside || (pump?.StepPending != true))) {
                     if (pump?.StepPending == true) { timeline.NoteProducedBesideStep(); }
                     holding = produce(new HostIteration(
+                        accumulatorTicks: (pump?.AccumulatorTicks ?? 0UL),
                         elapsedTicks: (pump?.ElapsedTicks ?? 0UL),
                         hasSimulation: (pump is not null),
                         holding: holding,

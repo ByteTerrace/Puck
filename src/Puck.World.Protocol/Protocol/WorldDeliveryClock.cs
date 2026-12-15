@@ -3,11 +3,8 @@ using System.Diagnostics;
 namespace Puck.World.Protocol;
 
 /// <summary>
-/// The time a delivered snapshot arrived, as its receiver stamps it for presentation interpolation
-/// (<see cref="Puck.World.Client.WorldSessionMirror.ResolveInterpolationAlpha"/>). A delivery handed over as it is made arrived now. One
-/// an authority's outbox replays later arrived when its tick finished executing, which the replay states for its
-/// duration (<see cref="ReplayAt"/>), so a frame that applies a tick after it finished interpolates toward it as far
-/// as a frame that applied it at once would. Presentation only: no simulation state reads it.
+/// Arrival timestamps for delivery diagnostics. Outbox replay preserves the original completion time
+/// (<see cref="ReplayAt"/>). Placement and simulation use engine ticks.
 /// </summary>
 public static class WorldDeliveryClock {
     [ThreadStatic] private static long Replayed;

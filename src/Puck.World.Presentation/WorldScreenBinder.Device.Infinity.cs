@@ -364,7 +364,7 @@ public sealed partial class WorldScreenBinder {
     }
     private void MakeInfinitySource(InfinityEntry entry) {
         var spec = entry.Planned.Spec;
-        var emitter = new WorldSessionSceneEmitter(mirror: entry.Mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs,
+        var emitter = new WorldSessionSceneEmitter(clock: m_client.Presentation, mirror: entry.Mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs,
             onlyPrototypes: entry.Far is not null
                 ? FarDresserPrototypes
                 : spec.Kind == InfinityViewKind.Far ? new HashSet<string>(entry.Prototypes, StringComparer.Ordinal) : null) {

@@ -570,7 +570,7 @@ public sealed class WindowHostPresentation {
                                 (height > 0)
                             ) {
                                 var frameContext = new FrameContext(
-                                    AccumulatorTicks: 0UL,
+                                    AccumulatorTicks: iteration.AccumulatorTicks,
                                     DeltaTicks: (fixedSteps * stepTicks),
                                     DisplayHertz: displayHertz,
                                     ElapsedTicks: iteration.ElapsedTicks,

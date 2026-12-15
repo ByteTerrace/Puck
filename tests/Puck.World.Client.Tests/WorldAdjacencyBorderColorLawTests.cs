@@ -202,7 +202,7 @@ public sealed class WorldAdjacencyBorderColorLawTests {
         public WorldDefinition Definition { get; } = definition;
         public int DefinitionRevision => 0;
         public int EntityCapacity => positions.Length;
-        public float InterpolationAlpha => 0f;
+        public float Fraction(Puck.World.Client.WorldPresentationClock clock) => 0f;
         public int SnapshotRevision => 0;
         public ulong SnapshotTick => 0;
         public IReadOnlyList<int> ActiveEntities => Enumerable.Range(start: 0, count: positions.Length).ToArray();
@@ -254,7 +254,7 @@ public sealed class WorldAdjacencyBorderColorLawTests {
 
         public int DefinitionRevision => 0;
         public int EntityCapacity => 0;
-        public float InterpolationAlpha => 0f;
+        public float Fraction(Puck.World.Client.WorldPresentationClock clock) => 0f;
         public int SnapshotRevision => 0;
         public ulong SnapshotTick => 0;
 

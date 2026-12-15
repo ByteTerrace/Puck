@@ -223,6 +223,7 @@ public sealed partial class WorldFramePresenter {
         domains: m_domains,
         endpoint: endpoint,
         hostFrame: () => m_dressedFrame,
+        clock: m_client.Presentation,
         jobs: m_animator.Jobs,
         key: key,
         mirror: mirror,

@@ -82,7 +82,7 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     public WorldStateMirror StateMirror => m_mirror.FollowState();
 
     /// <inheritdoc/>
-    public float? SolidScale(string placementId) => m_mirror.SolidScale(placementId: placementId);
+    public float? SolidScale(string placementId) => m_mirror.SolidScale(placementId: placementId, alpha: Alpha);
 
     /// <summary>Gets what answers <see cref="StaticField"/>: the destination's presentation query field as its scene last
     /// adopted it (<see cref="WorldSessionSceneEmitter.QueryField"/>). <see langword="null"/>, the default, answers
@@ -98,11 +98,12 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     /// the last one opened. A scene opens one as it prepares each frame, on the thread that presents it, and from then on
     /// only it opens this source's frames; a source no one opens frames on opens one each time its journal's serial is
     /// read, and before its first body read.</summary>
-    public void Present() {
+    /// <param name="clock">The host clock for this frame, or null for a complete offline image.</param>
+    public void Present(WorldPresentationClock? clock = null) {
         m_driven = true;
-        Open();
+        Open(clock);
     }
-    private void Open() {
+    private void Open(WorldPresentationClock? clock = null) {
         // The cases revision first: the image captured after it carries at least the cases it counts.
         var mirrorWears = m_mirror.WearsRevision;
         var held = m_image;
@@ -125,7 +126,7 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
             m_wearsRevision++;
         }
 
-        var alpha = WorldSessionMirror.ResolveInterpolationAlpha(arrivalTimestamp: image.ArrivalTimestamp, stepSeconds: image.StepSeconds);
+        var alpha = clock is null ? 1f : image.Fraction(clock);
 
         m_moving.Clear();
         if (BitConverter.SingleToInt32Bits(value: alpha) != BitConverter.SingleToInt32Bits(value: m_alpha)) {

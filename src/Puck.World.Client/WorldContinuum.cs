@@ -194,7 +194,7 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
 
                 // A remote mirror owns its snapshot arrival clock. Reusing the boot world's fixed-step fraction here
                 // makes every asynchronously arriving neighbour snapshot jump backward before advancing again.
-                var alpha = neighbour.InterpolationAlpha;
+                var alpha = neighbour.Fraction(m_client.Presentation);
                 var neighbourPosition = WorldPoseInterpolation.Position(
                     previous: neighbour.PreviousPosition(index: entityIndex),
                     current: neighbour.CurrentPosition(index: entityIndex),
@@ -425,6 +425,7 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
         // Interpolated as the world's own scene draws the body, so the seat's camera moves every frame, not at each
         // snapshot the world delivers.
         if (!endpoint.TryPresentedEntityPose(
+            clock: m_client.Presentation,
             entity: in entity,
             orientation: out orientation,
             position: out position

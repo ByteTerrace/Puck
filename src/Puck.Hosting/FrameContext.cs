@@ -22,8 +22,8 @@ namespace Puck.Hosting;
 /// simulation time the frame advanced (<paramref name="DeltaTicks"/>) on the offscreen host, whose time is its tick count.
 /// Authoritative simulation must use <paramref name="DeltaTicks"/> / fixed steps.</param>
 /// <param name="AccumulatorTicks">The presentation offset through the last delivered step; the render interpolation
-/// numerator. The World fills it from snapshot arrival, independently of the pump's scheduling accumulator, as the part
-/// of the interpolated interval the frame has covered.</param>
+/// numerator. The pump reports time earned since its last collected step, including an outstanding step.
+/// The presentation root maps that instant to the world's delivered interval.</param>
 /// <param name="Tick">The simulation tick this frame shows, the host's own count; a root whose client delivers snapshots (the
 /// World's) replaces it with the delivered snapshot's tick.</param>
 /// <param name="PresentedTicks">The presentation time the root has presented through this frame, the sum of every
@@ -70,7 +70,7 @@ public readonly record struct FrameContext(
     /// <summary>Gets <see cref="FrameDeltaTicks"/> in seconds: the interval this frame's presentation spans. Presentation-only; never simulation time.</summary>
     public double FrameDeltaSeconds =>
         FixedTickConversion.ToSeconds(ticks: FrameDeltaTicks);
-    /// <summary>Gets how far this frame sits through its delivered update interval, in <c>[0, 1]</c>, for interpolating render state.</summary>
+    /// <summary>Gets how far this frame sits through its update interval, including a step being completed beside the frame, for interpolating render state.</summary>
     public double InterpolationAlpha =>
         ((StepTicks == 0UL)
             ? 0.0
