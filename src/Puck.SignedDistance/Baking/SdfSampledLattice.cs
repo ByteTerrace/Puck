@@ -3467,12 +3467,47 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     }
 
     /// <summary>Measures a coarse rung's outward field offset before its samples are shifted.
-    /// A half-diagonal protects features lying between samples. Halve it on a resolved
-    /// lattice only if every sample it admitted remains inside or beside one that does.</summary>
+    /// Keep the original surface where the interior spans all three axes and each
+    /// component reached by a half-diagonal shift already has an interior.</summary>
     public SdfLatticeSteps BeginFloorOffset() => new(ChooseFloorOffset());
 
     /// <summary>Gets the field offset after <see cref="BeginFloorOffset"/> completes.</summary>
     public float FloorOffset { get; private set; }
+
+    private bool HasLowerFace(int x, int y, int z, float level) =>
+        x > 0 && ValueAt(x - 1, y, z) < level ||
+        x + 1 < m_samplesX && ValueAt(x + 1, y, z) < level ||
+        y > 0 && ValueAt(x, y - 1, z) < level ||
+        y + 1 < m_samplesY && ValueAt(x, y + 1, z) < level ||
+        z > 0 && ValueAt(x, y, z - 1) < level ||
+        z + 1 < m_samplesZ && ValueAt(x, y, z + 1) < level;
+
+    // A fold can put a local minimum on the same shell as a measured
+    // interior. Look for a lower sample without stepping outside that shell.
+    // Exhausting the bounded search conservatively keeps the offset.
+    private bool ReachesLower(int x, int y, int z, float value, float shell) {
+        if (HasLowerFace(x, y, z, value)) { return true; }
+
+        Span<(int X, int Y, int Z)> pending = stackalloc (int, int, int)[128];
+        pending[0] = (x, y, z);
+        var count = 1;
+        for (var i = 0; i < count; i++) {
+            var p = pending[i];
+            for (var face = 0; face < 6; face++) {
+                var step = (face & 1) == 0 ? -1 : 1;
+                var nx = p.X + (face < 2 ? step : 0);
+                var ny = p.Y + (face is 2 or 3 ? step : 0);
+                var nz = p.Z + (face >= 4 ? step : 0);
+                if ((uint)nx >= (uint)m_samplesX || (uint)ny >= (uint)m_samplesY || (uint)nz >= (uint)m_samplesZ) { continue; }
+                var near = ValueAt(nx, ny, nz);
+                if (near < value) { return true; }
+                if (near >= shell || pending[..count].Contains((nx, ny, nz))) { continue; }
+                if (count == pending.Length) { return false; }
+                pending[count++] = (nx, ny, nz);
+            }
+        }
+        return false;
+    }
 
     private IEnumerable<bool> ChooseFloorOffset() {
         foreach (var _ in BandSurfaceSlope()) { yield return false; }
@@ -3480,6 +3515,10 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var full = reach * SurfaceSlope();
         var half = 0.5f * full;
         var supported = true;
+        var descends = true;
+        var alongX = false;
+        var alongY = false;
+        var alongZ = false;
         var nearest = float.PositiveInfinity;
         var exterior = float.PositiveInfinity;
         (int X, int Y, int Z) at = default;
@@ -3502,20 +3541,30 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                                 if (x == 0 || y == 0 || z == 0 || x + 1 == m_samplesX || y + 1 == m_samplesY || z + 1 == m_samplesZ) {
                                     exterior = MathF.Min(exterior, value);
                                 }
-                                if (!supported || value < half || value >= full) { continue; }
-                                // A surviving face neighbour is in the same component of the larger
-                                // offset's inside samples. Losing a whole detached feature is impossible.
-                                if (!(x > 0 && ValueAt(x - 1, y, z) < half ||
-                                    x + 1 < m_samplesX && ValueAt(x + 1, y, z) < half ||
-                                    y > 0 && ValueAt(x, y - 1, z) < half ||
-                                    y + 1 < m_samplesY && ValueAt(x, y + 1, z) < half ||
-                                    z > 0 && ValueAt(x, y, z - 1) < half ||
-                                    z + 1 < m_samplesZ && ValueAt(x, y, z + 1) < half)) { supported = false; }
+                                if (value < 0f) {
+                                    if (!alongX && x > 0 && ValueAt(x - 1, y, z) < 0f) { alongX = true; }
+                                    if (!alongY && y > 0 && ValueAt(x, y - 1, z) < 0f) { alongY = true; }
+                                    if (!alongZ && z > 0 && ValueAt(x, y, z - 1) < 0f) { alongZ = true; }
+                                    continue;
+                                }
+                                if (value >= full) { continue; }
+                                if (supported && value >= half) {
+                                    if (HasLowerFace(x, y, z, half)) { continue; }
+                                    supported = false;
+                                }
+                                // Following strictly lower samples in a face-connected component
+                                // must reach the original interior, or stop at a minimum. Even a
+                                // single nonnegative minimum can mark a detached subcell component.
+                                if (descends && !ReachesLower(x, y, z, value, full)) { descends = false; }
                             }
                         }
                     }
                 }
             }
+        }
+        if (descends && alongX && alongY && alongZ) {
+            FloorOffset = 0f;
+            yield break;
         }
         var offset = nearest < 0f && supported ? half : full;
         // Without a crossing SurfaceSlope has no evidence for the field's gain. Read it near
