@@ -41,9 +41,10 @@ internal static class DirectXTestDevices {
     /// <summary>Returns a context on the first hardware adapter with the debug layer on, its device created; skips the calling
     /// test when the host has no device or the debug layer does not load.</summary>
     /// <param name="output">The writer the context drains debug messages into.</param>
+    /// <param name="memory">The ledger that admits and counts this device's allocations.</param>
     /// <returns>The context, owned by the caller.</returns>
     [OpensGpuDevice]
-    internal static DirectXDeviceContext Debug(StringWriter output) {
+    internal static DirectXDeviceContext Debug(StringWriter output, GpuDeviceMemoryWork? memory = null) {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Direct3D 12 exists only on Windows."); }
 
         var context = new DirectXDeviceContext(
@@ -52,6 +53,7 @@ internal static class DirectXTestDevices {
             minimumFeatureLevel: DirectXFeatureLevel.Level110
         ) {
             DebugOutput = output,
+            Memory = memory,
             NameObjects = true,
             Validation = GpuValidation.Basic,
         };

@@ -284,6 +284,27 @@ public sealed class MemoryAdmissionLawTests {
         Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).DeviceCommitGrowth);
     }
 
+    [Fact]
+    public void SparsePageTablesPromiseVirtualExtentUntilTheLastBufferRetires() {
+        var (account, ledger, _) = Discrete();
+        const long Page = GpuDeviceMemoryWork.SparseWorkspacePerMiB;
+        account.SetBudget(PhysicalMemory.Device, 3 * Page);
+        Assert.True(ledger.TryReserveSparseWorkspace(Device, Mebibyte + 1, out var first));
+        Assert.True(ledger.TryReserveSparseWorkspace(Device, 1, out var second));
+        Assert.False(ledger.TryReserveSparseWorkspace(Device, 1, out var refused));
+        Assert.Null(refused);
+        MemoryReservationReading Workspace() => Assert.Single(account.ReadReservations(),
+            static row => row.Owner == "gpu.law.page-tables");
+        Assert.Equal(MemoryClass.Workspace, Workspace().Class);
+        Assert.Equal(3 * Page, Workspace().Promised);
+        Assert.Equal(0L, ledger.Held);
+        first!.Dispose();
+        Assert.Equal(Page, Workspace().Promised);
+        second!.Dispose();
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Device).Promised);
+        ledger.EndDevice(Device);
+    }
+
     // A discrete adapter's ledger reporting to an account that reads no free memory, so the host pool is its budget.
     private static (MemoryAccount Account, GpuDeviceMemoryWork Ledger, GpuMemorySegments Segments) Discrete(long installedBytes = (64L * Gibibyte), Func<long>? clock = null) {
         var account = new MemoryAccount(availablePhysicalBytes: static () => null, clock: clock, installedPhysicalBytes: installedBytes);

@@ -121,18 +121,31 @@ public sealed unsafe class DirectXGpuMappedBuffer : GpuMappedBuffer<DirectXTileP
         };
         ID3D12Resource* resource = null;
 
-        calls.CreateReservedResource(description: &description, initialState: DirectXGpuBufferFactory.DeviceLocalState, resource: &resource)
-            .ThrowIfFailed(calls: calls, operation: "ID3D12Device::CreateReservedResource");
-
-        var tagged = calls.Tag(key: ReservedKey, resource: resource, value: 1L);
-
-        if (tagged.Failed) {
-            calls.ReleaseResource(resource: resource);
-            tagged.ThrowIfFailed(calls: calls, operation: "ID3D12Object::SetPrivateData");
+        IDisposable? workspace = null;
+        if (context.Memory is { } memory && !memory.TryReserveSparseWorkspace((nint)hold.Device, sizeBytes, out workspace)) {
+            return null;
         }
-        context.Services.Naming.Name(handle: ((nint)resource), kind: GpuObjectKind.Buffer, name: in name);
+        try {
+            calls.CreateReservedResource(description: &description, initialState: DirectXGpuBufferFactory.DeviceLocalState, resource: &resource)
+                .ThrowIfFailed(calls: calls, operation: "ID3D12Device::CreateReservedResource");
 
-        return new DirectXGpuMappedBuffer(context: context, family: name.MemoryFamily(), hold: in hold, resource: ((nint)resource), sizeBytes: sizeBytes);
+            // Verify the unit used by UpdateTileMappings on the native allocation.
+            uint tiles = 0;
+            hold.Device->GetResourceTiling(resource, &tiles, null, null, null, 0, null);
+            if (tiles != sizeBytes.CeilingDivide(divisor: TileBytes)) { return null; }
+            calls.Tag(key: ReservedKey, resource: resource, value: 1L)
+                .ThrowIfFailed(calls: calls, operation: "ID3D12Object::SetPrivateData");
+            context.Services.Naming.Name(handle: ((nint)resource), kind: GpuObjectKind.Buffer, name: in name);
+            var mapped = new DirectXGpuMappedBuffer(context: context, family: name.MemoryFamily(), hold: in hold, resource: ((nint)resource), sizeBytes: sizeBytes) {
+                AddressWorkspace = workspace,
+            };
+            resource = null;
+            workspace = null;
+            return mapped;
+        } finally {
+            if (resource != null) { calls.ReleaseResource(resource: resource); }
+            workspace?.Dispose();
+        }
     }
 
     /// <summary>Returns whether a buffer is a reserved buffer this type created: one that lies on no heap and is

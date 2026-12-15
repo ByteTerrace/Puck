@@ -66,6 +66,8 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     }
     // Assigned only by the factory after enabling both sparse buffer features and requesting this queue family.
     internal VkQueue? SparseQueue { get; }
+    /// <summary>The binding family, or null if the device uses contiguous buffers.</summary>
+    public uint? SparseQueueFamilyIndex => SparseQueue?.FamilyIndex;
 
     /// <summary>Gets whether this generation enabled sparse buffers and owns their binding queue.</summary>
     public bool SparseBuffersEnabled => SparseQueue.HasValue;

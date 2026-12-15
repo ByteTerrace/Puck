@@ -226,6 +226,8 @@ public sealed class GpuDeviceMemoryWorkLawTests {
 
     // An account that answers every admission with one verdict and logs what it was asked and told.
     private sealed class RefusingOwners : IGpuMemoryOwners {
+        public IDisposable? ReserveSparseWorkspace(Puck.Abstractions.Memory.PhysicalMemory pool, long bytes) => null;
+
         public event Action? TrimRequested { add { } remove { } }
 
         public List<(string Call, long Bytes, long PayerBytes)> Log { get; } = [];

@@ -159,6 +159,29 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
         remove { if (m_owners is not null) { m_owners.TrimRequested -= value; } }
     }
 
+    /// <summary>Allowance per 1 MiB of virtual address space. The device law
+    /// measures the largest empty and fully bound usage delta beyond native
+    /// allocations. The RTX 4070 reported zero additional bytes on both APIs.
+    /// Allow one observed 64 KiB reporting step across the largest 3 x 256 MiB
+    /// sample, rounded up per mapped chunk. This is an allowance for rounding.</summary>
+    public const long SparseWorkspacePerMiB = (65536L + 768L - 1L) / 768L;
+
+    /// <summary>Reserves estimated page-table workspace before creating a sparse resource.
+    /// A device with no account has no budget to reserve against.</summary>
+    /// <param name="device">The owning device.</param>
+    /// <param name="bytes">The virtual extent, including currently unbound pages.</param>
+    /// <param name="workspace">Retired with the native buffer, or null without accounting.</param>
+    /// <returns>Whether the resource can be created within the workspace budget.</returns>
+    public bool TryReserveSparseWorkspace(nint device, ulong bytes, out IDisposable? workspace) {
+        ArgumentOutOfRangeException.ThrowIfZero(bytes);
+        workspace = null;
+        if (m_owners is null) { return true; }
+        var pages = checked((long)(((bytes - 1) >> 20) + 1));
+        var pool = SegmentsOf(device).ExpectedPool(GpuMemoryRole.DeviceLocal);
+        workspace = m_owners.ReserveSparseWorkspace(pool, checked(pages * SparseWorkspacePerMiB));
+        return workspace is not null;
+    }
+
     /// <summary>Gets the device-local bytes held now: allocated and not yet released, including any a device's teardown
     /// refused as leaked.</summary>
     public long Held {

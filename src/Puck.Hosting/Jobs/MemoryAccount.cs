@@ -2522,6 +2522,13 @@ public sealed class MemoryAccount {
     // What a backend's ledger asks and reports to: the admission door, a segment owner per segment and a family owner
     // per family and segment.
     private sealed class LedgerOwners(MemoryAccount account, string backend) : IGpuMemoryOwners {
+        public IDisposable? ReserveSparseWorkspace(PhysicalMemory pool, long bytes) {
+            var hold = account.ReserveDeviceChild($"gpu.{backend}.page-tables", pool, MemoryClass.Workspace);
+            if (hold.TryReserve(bytes)) { return hold; }
+            hold.Dispose();
+            return null;
+        }
+
         public event Action? TrimRequested {
             add => account.TrimRequested += value;
             remove => account.TrimRequested -= value;

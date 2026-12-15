@@ -38,6 +38,8 @@ public sealed unsafe class VulkanGpuMappedBuffer : GpuMappedBuffer<VulkanPagePla
     private readonly ulong m_alignment;
     private readonly ulong m_reservedBytes;
     private readonly uint m_memoryType;
+    /// <summary>Native bytes per sparse page, queried from this buffer's memory requirements.</summary>
+    public ulong PageBytes => m_alignment;
 
     private VulkanGpuMappedBuffer(VulkanLogicalDevice device, nint buffer, ulong sizeBytes, ulong reservedBytes, ulong alignment, uint memoryType, string family)
         : base(buffer, sizeBytes, (int)MappingBytes, device.SparseBindings!) {
@@ -92,8 +94,13 @@ public sealed unsafe class VulkanGpuMappedBuffer : GpuMappedBuffer<VulkanPagePla
         if (!logical.SparseBuffersEnabled || (sizeBytes > logical.MaxStorageBufferBytes) || !logical.TryReserveSparseAddress(bytes: reserved)) { return null; }
 
         var buffer = ((nint)0);
+        IDisposable? workspace = null;
 
         try {
+            if (commands.Memory is { } memory && !memory.TryReserveSparseWorkspace(commands.Handle, reserved, out workspace)) {
+                logical.ReleaseSparseAddress(bytes: reserved);
+                return null;
+            }
             var createInfo = new VkBufferCreateInfo {
                 Flags = (BufferCreateSparseBinding | BufferCreateSparseResidency),
                 SType = StructureTypeBufferCreateInfo,
@@ -126,12 +133,18 @@ public sealed unsafe class VulkanGpuMappedBuffer : GpuMappedBuffer<VulkanPagePla
 
             naming.Name(handle: buffer, kind: GpuObjectKind.Buffer, name: in name);
 
-            return new VulkanGpuMappedBuffer(alignment: requirements.Alignment, buffer: buffer, device: logical, family: name.MemoryFamily(), memoryType: memoryType, reservedBytes: reserved, sizeBytes: sizeBytes);
+            var mapped = new VulkanGpuMappedBuffer(alignment: requirements.Alignment, buffer: buffer, device: logical, family: name.MemoryFamily(), memoryType: memoryType, reservedBytes: reserved, sizeBytes: sizeBytes) {
+                AddressWorkspace = workspace,
+            };
+            workspace = null;
+            return mapped;
         } catch {
             commands.Destroy(destroy: commands.DestroyBuffer, handle: buffer);
             logical.ReleaseSparseAddress(bytes: reserved);
 
             throw;
+        } finally {
+            workspace?.Dispose();
         }
     }
     /// <inheritdoc/>

@@ -15,6 +15,12 @@ public interface IGpuMemoryOwners {
     /// their pool and report physical releases back to the account. Owners unregister at device teardown.</summary>
     event Action? TrimRequested;
 
+    /// <summary>Admits a sparse buffer's page tables as workspace for its native lifetime.</summary>
+    /// <param name="pool">The device-local pool, shared with the host on unified memory.</param>
+    /// <param name="bytes">Measured allowance for this virtual extent.</param>
+    /// <returns>The promise to retire with the buffer, or null if it cannot fit.</returns>
+    IDisposable? ReserveSparseWorkspace(PhysicalMemory pool, long bytes);
+
     /// <summary>Answers whether an allocation may be made in a segment, before the device is asked: the segment's pool
     /// has room for it beside everything held and promised there, and the segment has room under its own limit. A grant
     /// promises its bytes until <see cref="Settle"/> is called for it, which happens exactly once. Called outside the
