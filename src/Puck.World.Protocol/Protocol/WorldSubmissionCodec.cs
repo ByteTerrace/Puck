@@ -298,7 +298,7 @@ public static partial class WorldSubmissionCodec {
             case 13:
                 return new WorldCommand.AdmitInput(principal, entity, reader.ReadArray(
                     field: "AdmitInput.Sources", maximum: WorldInputCatalog.MaximumSources,
-                    readItem: WorldWireCodec.ReadInputSource), reader.ReadBoolean());
+                    readItem: WorldInputSource.Read), reader.ReadBoolean());
             case 14:
                 return new WorldCommand.SelectInputState(principal, entity, ReadPrincipal(reader: ref reader),
                     reader.ReadRequiredString("SelectInputState.Family"), reader.ReadRequiredString("SelectInputState.State"), reader.ReadUInt64(), reader.ReadBoolean());
@@ -992,7 +992,7 @@ public static partial class WorldSubmissionCodec {
                 if (value.Sources.Count > WorldInputCatalog.MaximumSources) { throw new LeafCodecException(failure: Fail(detail: $"input source profile exceeds {WorldInputCatalog.MaximumSources}", refusal: WorldCodecRefusal.PayloadTooLarge)); }
                 writer.WriteInt32(value: value.Sources.Count);
                 foreach (var source in value.Sources) {
-                    WorldWireCodec.WriteInputSource(source: source, writer: writer);
+                    WorldInputSource.Write(writer, source);
                 }
                 writer.WriteBoolean(value: value.FreshAttachment);
                 break;

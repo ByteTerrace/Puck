@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Networking;
 
 namespace Puck.World.Protocol;
 
@@ -27,7 +28,17 @@ public static class WorldOwnedRecords {
     }
 }
 /// <summary>One authoritative finite seat/session state cell.</summary>
-public readonly record struct WorldInputSeatState(string Family, string State);
+[WireRecord(Check = nameof(CheckCell))]
+public readonly partial record struct WorldInputSeatState(
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Family,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string State
+) {
+    private static void CheckCell(ref WireReader reader, in WorldInputSeatState cell) {
+        if (string.IsNullOrWhiteSpace(cell.Family) || string.IsNullOrWhiteSpace(cell.State)) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input seat family and state require text");
+        }
+    }
+}
 /// <summary>The authority's source decisions at an input epoch boundary, and what the owner's control applications
 /// engage there, which a client playing the body from another machine binds its input by. Source memory is
 /// immutable.</summary>
@@ -53,9 +64,36 @@ public readonly record struct WorldInputSeatState(string Family, string State);
 /// timeline; <c>WorldServer.InputTickSpace</c>), nonzero. A remote seat names the one its input reconciled with on every
 /// batch it stamps (<see cref="IntentSubmission.TickSpace"/>), so its authority knows a batch stamped against another
 /// authority's ticks, or its own before a restore, for input of another owner's stream.</param>
-public readonly record struct WorldInputPublication(Principal Owner, int Body, int Generation, uint Revision, ulong Epoch,
-    ushort Mapping, PlayerIntent Baseline, ReadOnlyMemory<WorldInputSourceState> Sources, WorldInputSwitch Boundary,
-    ReadOnlyMemory<WorldInputSeatState> SeatStates, string Engagement, bool DrivesDevice, int Screen, string? Tabletop, ulong TickSpace) : IWorldOwnedRecord;
+[WireRecord(Check = nameof(CheckPublication))]
+public readonly partial record struct WorldInputPublication(
+    [WireSent] Principal Owner,
+    [WireSent] int Body,
+    [WireSent] int Generation,
+    [WireSent] uint Revision,
+    [WireSent] ulong Epoch,
+    [WireSent] ushort Mapping,
+    [WireSent] PlayerIntent Baseline,
+    [WireSent(Cap = WorldInputCatalog.MaximumSources, Count16 = true)] ReadOnlyMemory<WorldInputSourceState> Sources,
+    [WireSent] WorldInputSwitch Boundary,
+    [WireSent(Cap = WorldInputCatalog.MaximumLogicalChannels)] ReadOnlyMemory<WorldInputSeatState> SeatStates,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Engagement,
+    [WireSent] bool DrivesDevice,
+    [WireSent] int Screen,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? Tabletop,
+    [WireSent] ulong TickSpace
+) : IWorldOwnedRecord {
+    private static void CheckPublication(ref WireReader reader, in WorldInputPublication value) {
+        if (value.Revision == 0 || value.Epoch == 0 || value.Mapping >= WorldInputCatalog.MaximumTuples) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input publication metadata is invalid");
+        } else if (string.IsNullOrWhiteSpace(value.Engagement)) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input engagement requires text");
+        } else if (value.Screen < -1) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input engaged screen is invalid");
+        } else if (value.TickSpace == 0) {
+            reader.Fail(WireRefusal.PayloadMalformed, "input publication names no tick space");
+        }
+    }
+}
 /// <summary>The last input the authority answered for one owner, taken or refused: what tells a client that an input it
 /// sent has had its answer, where an acknowledgement that a submission arrived does not. Disclosed only to its owner.</summary>
 /// <param name="Owner">The input owner.</param>
@@ -67,7 +105,10 @@ public readonly record struct WorldInputPublication(Principal Owner, int Body, i
 /// a batch from another process stamped for a later tick than it arrived for waits for its stamp, and one that met a full
 /// step waits for room. Zero for a batch answered on the tick it arrived for, and for one from this process. A client
 /// reads the tick the batch arrived for (<paramref name="Tick"/> less this) to size how far ahead it stamps.</param>
-public readonly record struct WorldInputAnswer(Principal Owner, ulong Epoch, uint Sequence, ulong Tick, ulong Wait) : IWorldOwnedRecord;
+[WireRecord]
+public readonly partial record struct WorldInputAnswer(
+    [WireSent] Principal Owner, [WireSent] ulong Epoch, [WireSent] uint Sequence, [WireSent] ulong Tick, [WireSent] ulong Wait
+) : IWorldOwnedRecord;
 /// <summary>The exact continuation of the body an owner drives, as the authority held it after a tick: what a client
 /// restores its prediction of its own body from before replaying the input the authority had not yet taken. Disclosed
 /// only to its owner.</summary>
@@ -79,4 +120,8 @@ public readonly record struct WorldInputAnswer(Principal Owner, ulong Epoch, uin
 /// <param name="Entry">The body's continuation as the authority's codec carries it, opaque to this protocol: the whole
 /// continuation in process and once a stream's receiver has rebuilt it, its stream payload (whole, or a difference from
 /// the continuation the recipient holds) on the federation wire. The memory is immutable.</param>
-public readonly record struct WorldOwnBody(Principal Owner, ulong Tick, ulong EngineTick, int Body, int Generation, ReadOnlyMemory<byte> Entry) : IWorldOwnedRecord;
+[WireRecord]
+public readonly partial record struct WorldOwnBody(
+    [WireSent] Principal Owner, [WireSent] ulong Tick, [WireSent] ulong EngineTick, [WireSent] int Body, [WireSent] int Generation,
+    [WireSent(Cap = WireLimits.MaxDocumentBytes)] ReadOnlyMemory<byte> Entry
+) : IWorldOwnedRecord;

@@ -14,7 +14,7 @@ public sealed class WireRecordGeneratorTests {
             [System.AttributeUsage(System.AttributeTargets.Struct | System.AttributeTargets.Class)]
             public sealed class WireRecordAttribute : System.Attribute { public bool Deltas { get; set; } }
             [System.AttributeUsage(System.AttributeTargets.Field | System.AttributeTargets.Property | System.AttributeTargets.Parameter)]
-            public sealed class WireSentAttribute : System.Attribute { }
+            public sealed class WireSentAttribute : System.Attribute { public int Cap { get; set; } public bool Count16 { get; set; } }
             [System.AttributeUsage(System.AttributeTargets.Field | System.AttributeTargets.Property | System.AttributeTargets.Parameter)]
             public sealed class WireLocalAttribute(string reason) : System.Attribute { public string Reason { get; } = reason; }
             [System.AttributeUsage(System.AttributeTargets.Field | System.AttributeTargets.Property | System.AttributeTargets.Parameter)]
@@ -35,6 +35,22 @@ public sealed class WireRecordGeneratorTests {
     // The member a WIRE006 names; any other diagnostic names itself, so the assertion shows it.
     private static string Refused(Diagnostic diagnostic) =>
         ((diagnostic.Id == WireRecordGenerator.Unclassified.Id) ? diagnostic.GetMessage(formatProvider: System.Globalization.CultureInfo.InvariantCulture).Split(separator: '\'')[1] : diagnostic.ToString());
+
+    [Fact]
+    public void AShortCountRequiresACollectionThatFits() {
+        Assert.Empty(Run("""
+            [Puck.Networking.WireRecord]
+            public partial record struct Captures([Puck.Networking.WireSent(Cap = 65535, Count16 = true)] int[] Ticks);
+            """));
+        var faults = Run("""
+            [Puck.Networking.WireRecord]
+            public partial record struct Captures(
+                [Puck.Networking.WireSent(Cap = 65536, Count16 = true)] int[] Ticks,
+                [Puck.Networking.WireSent(Count16 = true)] int Offset);
+            """);
+        Assert.Equal(2, faults.Length);
+        Assert.All(faults, fault => Assert.Equal(WireRecordGenerator.BadDeclaration.Id, fault.Id));
+    }
 
     // THE LAW: a wire record member with no classification, or with two, fails the build; the same record with every
     // member classified once passes it.

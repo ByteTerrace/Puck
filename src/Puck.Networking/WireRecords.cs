@@ -95,6 +95,9 @@ public sealed class WireSentAttribute : Attribute {
     /// throws above it, as a caller defect, and the reader refuses above it before it allocates. Every string and
     /// collection declares this or <see cref="Count"/>.</summary>
     public int Cap { get; init; }
+    /// <summary>Gets whether a variable collection uses an unsigned 16-bit count. Its declared cap must fit
+    /// that width. The default count is a 32-bit integer.</summary>
+    public bool Count16 { get; init; }
     /// <summary>Gets a collection's exact element count, written with no count before it: the elements present, then
     /// default elements up to the count. The writer throws on a longer collection.</summary>
     public int Count { get; init; }
