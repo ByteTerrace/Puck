@@ -230,7 +230,7 @@ Every view finishes with up to four coordinated stages:
 
 `render.atmosphere` models three participating media between the camera and surfaces, each disabled at zero density or extinction:
 
-- **Fog:** Uniform density or exponential height falloff above `base` over scale height `falloff`, in-scattering the environment sky (or an authored color) plus directional lights via Henyey-Greenstein phase when `anisotropy > 0`. Fog ends at the sky.
+- **Fog** uses uniform density or exponential height falloff above `base` over scale height `falloff`, in-scattering the environment sky (or an authored color) plus directional lights via Henyey-Greenstein phase when `anisotropy > 0`. Surface rays take the full fog density. On sky rays the density falls smoothly to zero over the last six degrees below the horizon. Haze and water attenuation continue across it.
 - **Haze:** Aerial perspective over far distance, sitting in front of both surfaces and the sky.
 - **Medium:** Underwater region below a horizontal surface elevation with its own extinction and in-scatter radiance. Rays crossing the water line integrate air and water segments in exact order.
 
