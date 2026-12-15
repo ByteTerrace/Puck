@@ -9,6 +9,38 @@ namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
     [Fact]
+    public void ARefinedShellUsesTheSameCrossingsAcrossCoarseWordBoundaries() {
+        var plain = Crossings(0);
+        var across = Crossings(59);
+        Assert.NotEmpty(plain.Points);
+        Assert.Equal(plain.Points, across.Points);
+        Assert.Equal(plain.Edges, across.Edges);
+
+        static (Vector4[] Points, Vector4[] Edges) Crossings(int padding) {
+            const int Side = 11;
+            var width = padding + Side;
+            var origin = new Vector3(-5 - padding, -5, -5);
+            var values = new float[width * Side * Side];
+            for (var i = 0; i < values.Length; i++) {
+                values[i] = (origin + new Vector3(i % width, i / width % Side, i / (width * Side))).Length() - 2.23f;
+            }
+            using var lattice = new SdfSampledLattice(origin, Vector3.One, width, Side, Side, values, new int[values.Length]);
+            var region = new SdfLatticeRegion(new Vector3(-3), new Vector3(3), 4, Bound: true);
+            for (var points = lattice.Refine(4, [region]); !points.IsEmpty; points = lattice.RefineNear()) {
+                var answer = new float[points.Length];
+                for (var row = 0; row < points.Length; row++) {
+                    var p = points.Span[row];
+                    answer[row] = new Vector3(p.X, p.Y, p.Z).Length() - 2.23f;
+                }
+                lattice.AnswerRefinement(0, answer, new int[answer.Length]);
+            }
+            Assert.True(lattice.MeasuredCells > 0);
+            var (rows, edges) = lattice.SurfaceRows();
+            return (rows.ToArray(), edges.ToArray());
+        }
+    }
+
+    [Fact]
     public void AReversedMaterialSeamKeepsItsWeldedCopiesTogether() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(new(Vector3.One));

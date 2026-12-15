@@ -2841,8 +2841,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
     /// <summary>Gets the most bytes the lattice holds in tables that span its whole volume rather than its band: its cells'
     /// crossing marks with their scratch, under a byte a sample, and, once a <see cref="Plan"/> refines it, the fine
-    /// samples' sign cache, two bits a place of the fine lattice, where the plan caches signs at all.</summary>
-    public long VolumeBytes => (m_count + m_planSignBytes);
+    /// samples' sign cache and one index per coarse cell word for ranking mixed cells.</summary>
+    public long VolumeBytes => m_count + m_planSignBytes + (m_planFactor < 2 ? 0L :
+        (long)sizeof(int) * BitWords.WordsFor(m_samplesX - 1) * (m_samplesY - 1) * (m_samplesZ - 1));
     private long m_planSignBytes;
 
     // Whether FineInside caches the fine samples' signs, for a plan's factors along each axis, its split, the ordinary
@@ -3621,23 +3622,28 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var factor = m_factors;
         var cellsX = (m_samplesX - 1);
         var words = CellPlane(plane: MixedPlane).Length;
-        using var cells = new OwnedBuffer<int>(allocator: m_allocator, observer: m_observer);
+        // Each prefix counts the mixed, refined cells in all earlier words. This gives a fine sample's
+        // incident cells their listed indices without a binary search per holder or a dense fine-grid map.
+        using var first = OwnedBuffer<int>.OfLength(allocator: m_allocator, observer: m_observer, length: words, clear: false);
+        var listedCount = 0;
 
         for (var at = 0; (at < words); at++) {
-            var row = (at / m_cellRowWords);
-
-            for (var walk = (CellPlane(plane: MixedPlane)[at] & CellPlane(plane: RefinedPlane)[at]); (walk != 0UL); walk &= (walk - 1UL)) {
-                cells.Add(item: ((((at - (row * m_cellRowWords)) << 6) + BitOperations.TrailingZeroCount(value: walk)) + (cellsX * row)));
-            }
+            first[at] = listedCount;
+            listedCount += BitOperations.PopCount(CellPlane(MixedPlane)[at] & CellPlane(RefinedPlane)[at]);
             if (((at + 1) % CrossingWorkPerStep) == 0) { yield return false; }
         }
 
-        var listedCount = cells.Length;
-
         m_signBlocks.Resize(length: listedCount, clear: false, preserve: false);
-        for (var index = 0; (index < listedCount); index++) {
-            m_signBlocks[index] = SignBlocksOf(cell: cells[index]);
-            if (((index + 1) % CrossingWorkPerStep) == 0) { yield return false; }
+        var visited = 0;
+        for (var at = 0; at < words; at++) {
+            var row = at / m_cellRowWords;
+            var baseCell = cellsX * row + ((at - row * m_cellRowWords) << 6);
+            var index = first[at];
+            for (var walk = CellPlane(MixedPlane)[at] & CellPlane(RefinedPlane)[at]; walk != 0; walk &= walk - 1) {
+                m_signBlocks[index++] = SignBlocksOf(baseCell + BitOperations.TrailingZeroCount(walk));
+                if (++visited >= CrossingWorkPerStep) { visited = 0; yield return false; }
+            }
+            if (++visited >= CrossingWorkPerStep) { visited = 0; yield return false; }
         }
         if (!m_finiteValues) { yield break; }
 
@@ -3662,14 +3668,14 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         using var nearSigns = OwnedBuffer<byte>.OfLength(allocator: m_allocator, clear: true, length: nearSubCells, observer: m_observer);
 
         for (var slot = 0; (slot < m_fineValues.Length); slot++) {
-            MarkSignBlocksOf(cells: cells, nearAt: nearAt, nearSigns: nearSigns, signs: signs, slot: slot);
+            MarkSignBlocksOf(first, signs, nearAt, nearSigns, slot);
             if (((slot + 1) % CrossingWorkPerStep) == 0) { yield return false; }
         }
 
         var missed = 0L;
 
         for (var index = 0; (index < listedCount); index++) {
-            missed += SettleSignBlocks(cells: cells, index: index, nearAt: nearAt, nearSigns: nearSigns, signs: signs);
+            missed += SettleSignBlocks(signs, nearAt, nearSigns, index);
             if (((index + 1) % CrossingWorkPerStep) == 0) { yield return false; }
         }
         NearCells = (NearCells.Measured, NearCells.Interpolated, missed);
@@ -3684,23 +3690,34 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
         return new SignBlocks(Cell: cell, Index: kept, Mixed: (m_finiteValues ? 0UL : SignBlockRange(highX: (side.X - 1), highY: (side.Y - 1), highZ: (side.Z - 1), lowX: 0, lowY: 0, lowZ: 0)), Side: side);
     }
-    // Marks the blocks of the listed cells (`cells`) whose closed box holds a measured fine sample as reading its sign,
+    // Marks the blocks of the listed cells whose closed box holds a measured fine sample as reading its sign,
     // and its two-round cells' sub-cells.
-    private void MarkSignBlocksOf(OwnedBuffer<int> cells, OwnedBuffer<ulong> signs, OwnedBuffer<int> nearAt, OwnedBuffer<byte> nearSigns, int slot) {
+    private void MarkSignBlocksOf(OwnedBuffer<int> first, OwnedBuffer<ulong> signs, OwnedBuffer<int> nearAt, OwnedBuffer<byte> nearSigns, int slot) {
         var factor = m_factors;
-        var cellsX = (m_samplesX - 1);
         var cellsY = (m_samplesY - 1);
-        var listed = cells.GetSpan();
-        var inside = signs.GetSpan()[..listed.Length];
-        var outside = signs.GetSpan()[listed.Length..];
+        var inside = signs.GetSpan()[..m_signBlocks.Length];
+        var outside = signs.GetSpan()[m_signBlocks.Length..];
+        var mixed = CellPlane(MixedPlane);
+        var refined = CellPlane(RefinedPlane);
         var value = MeasuredValue(slot: slot);
         var (readsInside, readsOutside) = ((value < 0f), !(value < SureInside));
-        var (x, y, z) = FineCoordinates(key: m_fineKeys[slot]);
+        var key = m_fineKeys[slot];
+        // Sheet closure has settled the samples. This single-threaded pass already has their exact signs.
+        if (m_cacheFineSigns) {
+            var word = (int)key >> 6;
+            var bit = 1UL << ((int)key & 63);
+            if (readsInside) { m_signInside[word] |= bit; }
+            else { m_signInside[word] &= ~bit; }
+            m_signKnown[word] |= bit;
+        }
+        var (x, y, z) = FineCoordinates(key);
 
         foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
-            var index = listed.BinarySearch((cx + (cellsX * (cy + (cellsY * cz)))));
-
-            if (index < 0) { continue; }
+            var at = (cy + cellsY * cz) * m_cellRowWords + (cx >> 6);
+            var word = mixed[at] & refined[at];
+            var bit = 1UL << (cx & 63);
+            if ((word & bit) == 0) { continue; }
+            var index = first[at] + BitOperations.PopCount(word & (bit - 1));
 
             var side = m_signBlocks[index].Side;
             var (lx, ly, lz) = ((x - (cx * factor.X)), (y - (cy * factor.Y)), (z - (cz * factor.Z)));
@@ -3721,14 +3738,14 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     }
     // Reads a listed cell's corners into its blocks' signs and marks the blocks that read both signs; answers the
     // sub-cells of a two-round cell the surface entered that RefineNear's test passed over.
-    private long SettleSignBlocks(OwnedBuffer<int> cells, OwnedBuffer<ulong> signs, OwnedBuffer<int> nearAt, OwnedBuffer<byte> nearSigns, int index) {
+    private long SettleSignBlocks(OwnedBuffer<ulong> signs, OwnedBuffer<int> nearAt, OwnedBuffer<byte> nearSigns, int index) {
         var factor = m_factors;
         var cellsX = (m_samplesX - 1);
         var cellsY = (m_samplesY - 1);
-        var listedCount = cells.Length;
+        var listedCount = m_signBlocks.Length;
         var inside = signs.GetSpan()[..listedCount];
         var outside = signs.GetSpan()[listedCount..];
-        var (whole, cell) = (cells[index], m_signBlocks[index].Index);
+        var (whole, cell) = (m_signBlocks[index].Cell, m_signBlocks[index].Index);
         var (cx, cy, cz) = ((whole % cellsX), ((whole / cellsX) % cellsY), (whole / (cellsX * cellsY)));
         var (sideX, sideY, sideZ) = m_signBlocks[index].Side;
         var (lastX, lastY, lastZ) = (sideX - 1, sideY - 1, sideZ - 1);
@@ -4044,19 +4061,26 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     }
     private bool ListFineCellGradients(OwnedBuffer<ulong> seen, int coarsePlaces, int crossed, int x, int y, int z) {
         var factor = m_factors;
-        var (fx, fy, fz) = FineCoordinates(m_crossedFineCells[crossed].Corner);
+        var key = m_crossedFineCells[crossed].Corner;
+        var (fx, fy, fz) = FineCoordinates(key);
         var (lx, ly, lz) = (fx - x * factor.X, fy - y * factor.Y, fz - z * factor.Z);
         if ((uint)lx >= (uint)factor.X || (uint)ly >= (uint)factor.Y || (uint)lz >= (uint)factor.Z) { return false; }
 
         var words = seen.GetSpan();
         Span<StrideCorner> strideCorners = stackalloc StrideCorner[8];
-        for (var offset = 0; offset < 8; offset++) {
+        // Consecutive crossed cells share their entire X face. Interior corners of an unmeasured
+        // cell use only the coarse gradients already listed for it. Boundary samples can have other holders.
+        var sharesFace = lx > 0 && crossed > 0 && m_crossedFineCells[crossed - 1].Corner == key - 1;
+        var block = BlockOfCell(x, y, z);
+        for (var offset = sharesFace ? 1 : 0; offset < 8; offset += sharesFace ? 2 : 1) {
             var (dx, dy, dz) = (offset & 1, (offset >> 1) & 1, offset >> 2);
             var (cx, cy, cz) = (lx + dx, ly + dy, lz + dz);
             // ListCellGradients has already marked this cell's eight coarse corners.
-            if (OnCellFace(cx, factor.X) && OnCellFace(cy, factor.Y) && OnCellFace(cz, factor.Z)) { continue; }
-
-            var slot = FineSlot(x, y, z, cx, cy, cz);
+            var (onX, onY, onZ) = (OnCellFace(cx, factor.X), OnCellFace(cy, factor.Y), OnCellFace(cz, factor.Z));
+            if (onX && onY && onZ) { continue; }
+            var border = onX || onY || onZ;
+            if (!border && block < 0) { continue; }
+            var slot = border ? FineSlot(x, y, z, cx, cy, cz) : ReadSlot(block, cx, cy, cz);
             if (slot >= 0) {
                 AddFineGradient(words, coarsePlaces, slot);
                 continue;
