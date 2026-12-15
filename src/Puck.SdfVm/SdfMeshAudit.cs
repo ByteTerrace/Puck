@@ -28,6 +28,8 @@ public sealed record SdfMeshAuditOptions {
     public float RoughCells { get; init; } = 0.25f;
     /// <summary>Gets the samples along the longest axis of the lattice the field's zero set is found on.</summary>
     public int MissingSamples { get; init; } = 48;
+    /// <summary>Optional finite group envelope in the mesh's frame before the bake narrows it.</summary>
+    public (Vector3 Low, Vector3 High)? AuthoredBounds { get; init; }
     /// <summary>Gets the most clusters a report keeps, worst first.</summary>
     public int Clusters { get; init; } = 5;
     /// <summary>Gets the shapes a cluster names, nearest first.</summary>
@@ -151,6 +153,9 @@ public sealed record SdfMeshAuditReport(
     /// its own centroid within <see cref="SdfMeshAuditOptions.NormalDegrees"/>: the field's own sharp creases, which
     /// <see cref="Folds"/> leaves out.</summary>
     public int CreaseFolds { get; init; }
+    /// <summary>Farthest uncovered field crossing beyond the mesh's bounding box, in metres.
+    /// This lower bound on deviation remains meaningful for a whole missing component.</summary>
+    public float MissingExtent { get; init; }
 }
 /// <summary>The classes a mesh's geometric defects are sorted into. The sort reads the mesh and the field alone (an
 /// item's height against the mesh's cell), so a class is a reading of the geometry, not a record of the bake's cause.</summary>
@@ -669,7 +674,7 @@ public static class SdfMeshAudit {
             }
         }
 
-        var (crossings, missing, closed) = Missing(accounted: ((accounted is null) ? null : (accountedHeld.Positions, accountedHeld.Indices)), cell: cell, closedAir: refinement?.ClosedAir ?? default, defects: defects, field: field, flagged: flagged, indices: indices, mesh: reference, options: options, positions: positions);
+        var (crossings, missing, closed, deviation) = Missing(accounted: ((accounted is null) ? null : (accountedHeld.Positions, accountedHeld.Indices)), cell: cell, closedAir: refinement?.ClosedAir ?? default, defects: defects, field: field, flagged: flagged, indices: indices, mesh: reference, options: options, positions: positions);
         var clusters = Cluster(cell: cell, flagged: flagged)
             .Take(count: options.Clusters)
             .Select(selector: cluster => cluster with { Shapes = Nearest(count: options.Shapes, probes: cluster.Probes, shapes: shapes) })
@@ -697,7 +702,7 @@ public static class SdfMeshAudit {
             Triangles: triangles,
             VertexError: Statistic(over: threshold, values: vertexErrors),
             Vertices: positions.Length
-        ) { CreaseFolds = creaseFolds, Defects = Tally(defects: defects, refinement: refinement) };
+        ) { CreaseFolds = creaseFolds, MissingExtent = deviation, Defects = Tally(defects: defects, refinement: refinement) };
     }
     // The class of a flipped triangle or a fold by its smallest height over the mesh's cell.
     private static SdfMeshDefectClass Narrowness(float cell, float height) {
@@ -954,28 +959,14 @@ public static class SdfMeshAudit {
 
     // The field's zero set on a lattice over the mesh's box: each lattice edge whose ends differ in sign holds a crossing,
     // refined by bisection and flagged where no triangle, of the mesh or of the accounted surface, lies within a cell of it.
-    private static (int Crossings, int Missing, int Closed) Missing(SdfFieldEvaluator field, SdfMesh mesh, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float cell, SdfMeshAuditOptions options, List<Sample> flagged, List<(SdfMeshDefectClass Class, Vector3 Position)> defects, (ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Indices)? accounted, ReadOnlyMemory<Vector3> closedAir) {
+    private static (int Crossings, int Missing, int Closed, float Deviation) Missing(SdfFieldEvaluator field, SdfMesh mesh, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, float cell, SdfMeshAuditOptions options, List<Sample> flagged, List<(SdfMeshDefectClass Class, Vector3 Position)> defects, (ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Indices)? accounted, ReadOnlyMemory<Vector3> closedAir) {
         if ((positions.Length == 0) || !(cell > 0f)) { return default; }
 
-        var low = (mesh.PositionLow - new Vector3(value: (3f * cell)));
-        var high = (mesh.PositionHigh + new Vector3(value: (3f * cell)));
-
-        var extent = (high - low);
-        var spacing = MathF.Max(x: (VectorFunctions.MaxComponent(value: extent) /(Math.Max(val1: options.MissingSamples, val2: 2) - 1)), y: (1.5f * cell));
-        var dims = SdfMeshLattice.Dims(cell: spacing, extent: extent);
-        var values = new float[((dims.X * dims.Y) * dims.Z)];
-
-        Vector3 PointAt(int x, int y, int z) => (low + (new Vector3(x: x, y: y, z: z) * spacing));
-        int At(int x, int y, int z) => ((((z * dims.Y) + y) * dims.X) + x);
-
-        ForEach(count: dims.Z, least: 1, body: z => {
-            for (var y = 0; (y < dims.Y); y++) {
-                for (var x = 0; (x < dims.X); x++) {
-                    values[At(x: x, y: y, z: z)] = Distance(field: field, point: PointAt(x: x, y: y, z: z));
-                }
-            }
-        });
-
+        var boundLow = mesh.PositionLow;
+        var boundHigh = mesh.PositionHigh;
+        var meshLow = boundLow - new Vector3(3f * cell);
+        var meshHigh = boundHigh + new Vector3(3f * cell);
+        var deviation = 0f;
         using var triangles = new SdfMeshTriangleGrid(cellSize: (2f * cell), indices: indices, positions: positions);
         using var excused = ((accounted is not { } surface) ? null : new SdfMeshTriangleGrid(cellSize: (2f * cell), indices: surface.Indices.Span, positions: surface.Positions.Span));
         var closedIndices = new uint[closedAir.Length];
@@ -986,47 +977,78 @@ public static class SdfMeshAudit {
         var missing = 0;
         var closed = 0;
 
-        void Edge(int x0, int y0, int z0, int x1, int y1, int z1, ReadOnlySpan<Vector3> mesh, ReadOnlySpan<uint> corners) {
-            var v0 = values[At(x: x0, y: y0, z: z0)];
-            var v1 = values[At(x: x1, y: y1, z: z1)];
-
-            if (!float.IsFinite(f: v0) || !float.IsFinite(f: v1) || ((v0 < 0f) == (v1 < 0f))) { return; }
-
-            var inside = ((v0 < 0f) ? PointAt(x: x0, y: y0, z: z0) : PointAt(x: x1, y: y1, z: z1));
-            var outside = ((v0 < 0f) ? PointAt(x: x1, y: y1, z: z1) : PointAt(x: x0, y: y0, z: z0));
-
-            for (var step = 0; (step < Bisections); step++) {
-                var middle = ((inside + outside) * 0.5f);
-
-                if (Distance(field: field, point: middle) < 0f) { inside = middle; } else { outside = middle; }
-            }
-
-            var crossing = ((inside + outside) * 0.5f);
-            var nearest = triangles.Nearest(indices: corners, point: crossing, positions: mesh, reach: (4f * cell));
-
-            crossings++;
-            if ((nearest > cell) && ((excused is null) || (excused.Nearest(indices: accounted!.Value.Indices.Span, point: crossing, positions: accounted.Value.Positions.Span, reach: (4f * cell)) > cell))) {
-                if ((closures is not null) && (closures.Nearest(indices: closedIndices, point: crossing, positions: closedAir.Span, reach: (2f * cell)) <= cell)) {
-                    closed++;
-                    return;
-                }
-                missing++;
-                flagged.Add(item: new Sample(Kind: SampleKind.Missing, Position: crossing, Severity: (nearest / cell), Value: nearest));
-                defects.Add(item: (SdfMeshDefectClass.ShortTip, crossing));
-            }
+        // Preserve the mesh-local witness spacing. Enlarging that box to a loose authored bound
+        // would hide small features on the mesh that actually landed. A second pass covers only
+        // crossings absent from the first box, including a separate component omitted entirely.
+        Scan(meshLow, meshHigh, positions, indices, outsideOnly: false);
+        if (options.AuthoredBounds is { } authored &&
+            (Vector3.Min(authored.Low, meshLow) != meshLow || Vector3.Max(authored.High, meshHigh) != meshHigh)) {
+            Scan(authored.Low - new Vector3(cell), authored.High + new Vector3(cell), positions, indices, outsideOnly: true);
         }
+        return (crossings, missing, closed, deviation);
 
-        for (var z = 0; (z < dims.Z); z++) {
-            for (var y = 0; (y < dims.Y); y++) {
-                for (var x = 0; (x < dims.X); x++) {
-                    if ((x + 1) < dims.X) { Edge(corners: indices, mesh: positions, x0: x, x1: (x + 1), y0: y, y1: y, z0: z, z1: z); }
-                    if ((y + 1) < dims.Y) { Edge(corners: indices, mesh: positions, x0: x, x1: x, y0: y, y1: (y + 1), z0: z, z1: z); }
-                    if ((z + 1) < dims.Z) { Edge(corners: indices, mesh: positions, x0: x, x1: x, y0: y, y1: y, z0: z, z1: (z + 1)); }
+        void Scan(Vector3 low, Vector3 high, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, bool outsideOnly) {
+            var extent = (high - low);
+            var spacing = MathF.Max(x: (VectorFunctions.MaxComponent(value: extent) /(Math.Max(val1: options.MissingSamples, val2: 2) - 1)), y: (1.5f * cell));
+            var dims = SdfMeshLattice.Dims(cell: spacing, extent: extent);
+            var values = new float[((dims.X * dims.Y) * dims.Z)];
+
+            Vector3 PointAt(int x, int y, int z) => (low + (new Vector3(x: x, y: y, z: z) * spacing));
+            int At(int x, int y, int z) => ((((z * dims.Y) + y) * dims.X) + x);
+
+            ForEach(count: dims.Z, least: 1, body: z => {
+                for (var y = 0; (y < dims.Y); y++) {
+                    for (var x = 0; (x < dims.X); x++) {
+                        values[At(x: x, y: y, z: z)] = Distance(field: field, point: PointAt(x: x, y: y, z: z));
+                    }
+                }
+            });
+
+            void Edge(int x0, int y0, int z0, int x1, int y1, int z1, ReadOnlySpan<Vector3> mesh, ReadOnlySpan<uint> corners) {
+                var v0 = values[At(x: x0, y: y0, z: z0)];
+                var v1 = values[At(x: x1, y: y1, z: z1)];
+
+                if (!float.IsFinite(f: v0) || !float.IsFinite(f: v1) || ((v0 < 0f) == (v1 < 0f))) { return; }
+
+                var inside = ((v0 < 0f) ? PointAt(x: x0, y: y0, z: z0) : PointAt(x: x1, y: y1, z: z1));
+                var outside = ((v0 < 0f) ? PointAt(x: x1, y: y1, z: z1) : PointAt(x: x0, y: y0, z: z0));
+
+                for (var step = 0; (step < Bisections); step++) {
+                    var middle = ((inside + outside) * 0.5f);
+
+                    if (Distance(field: field, point: middle) < 0f) { inside = middle; } else { outside = middle; }
+                }
+
+                var crossing = ((inside + outside) * 0.5f);
+                if (outsideOnly && Vector3.Clamp(crossing, meshLow, meshHigh) == crossing) { return; }
+                var nearest = triangles.Nearest(indices: corners, point: crossing, positions: mesh, reach: (4f * cell));
+
+                crossings++;
+                if ((nearest > cell) && ((excused is null) || (excused.Nearest(indices: accounted!.Value.Indices.Span, point: crossing, positions: accounted.Value.Positions.Span, reach: (4f * cell)) > cell))) {
+                    if ((closures is not null) && (closures.Nearest(indices: closedIndices, point: crossing, positions: closedAir.Span, reach: (2f * cell)) <= cell)) {
+                        closed++;
+                        return;
+                    }
+                    var beyond = Vector3.Distance(crossing, Vector3.Clamp(crossing, boundLow, boundHigh));
+                    deviation = MathF.Max(deviation, beyond);
+                    nearest = MathF.Max(nearest, beyond);
+                    missing++;
+                    flagged.Add(item: new Sample(Kind: SampleKind.Missing, Position: crossing, Severity: (nearest / cell), Value: nearest));
+                    defects.Add(item: (SdfMeshDefectClass.ShortTip, crossing));
                 }
             }
-        }
 
-        return (crossings, missing, closed);
+            for (var z = 0; (z < dims.Z); z++) {
+                for (var y = 0; (y < dims.Y); y++) {
+                    for (var x = 0; (x < dims.X); x++) {
+                        if ((x + 1) < dims.X) { Edge(corners: indices, mesh: positions, x0: x, x1: (x + 1), y0: y, y1: y, z0: z, z1: z); }
+                        if ((y + 1) < dims.Y) { Edge(corners: indices, mesh: positions, x0: x, x1: x, y0: y, y1: (y + 1), z0: z, z1: z); }
+                        if ((z + 1) < dims.Z) { Edge(corners: indices, mesh: positions, x0: x, x1: x, y0: y, y1: y, z0: z, z1: (z + 1)); }
+                    }
+                }
+            }
+
+        }
     }
     // The flagged samples joined into clusters, each sample with every other within a cell and a half (five millimetres
     // at the least), worst first; ties fall to the cluster nearest the frame's origin along x, then y, then z.

@@ -4429,8 +4429,17 @@ not load, 2 a usage error.
 
 `puck mesh audit --world <path>` measures every mesh the baked-mesh path stored
 for a world against the field each was baked from (`SdfMeshAudit`), and reports
-the defects a bake leaves by group, worst first. The bake runs on the GPU alone,
-so the audit reads the meshes a World boot stored in its device cache
+the defects a bake leaves by group, worst first. The coverage table separates
+ordinary geometry, glyphs, sampled regions and groups containing both. Each
+row gives the audited, unstored, empty and refused counts. The audited totals
+cover only groups whose meshes and fields could both be read.
+
+For finite rest-pose groups, an extra search over the authored bounds catches
+missing components outside the mesh's own box without coarsening the checks
+inside it. The missing extent in millimetres is the farthest uncovered field
+crossing beyond that box, a lower bound on surface deviation.
+
+By default the audit reads the meshes a World boot stored in its device cache
 (`SdfMeshStore`): it composes the world's rest scene offline
 (`Puck.Cli.Mesh.RestScene`: one body per creation look, standing at rest, its
 registers at their initial values or at the whole values `--choose

@@ -91,6 +91,22 @@ public sealed class SdfMeshAuditLawTests {
         Assert.True(condition: (worst.WorstError > report.Cell));
     }
     [Fact]
+    public void AuthoredBoundsFindAWholeMissingComponentBeyondTheMeshBox() {
+        var (_, sphere, _) = Fields(Sphere());
+        var mesh = SdfMeshContour.Bake(sphere, high: High, low: Low, samples: Samples);
+        var (group, field, shapes) = Fields(Program(static (builder, material) => builder
+            .Sphere(radius: Radius, material: material)
+            .ResetPoint().Translate(new Vector3(0.75f, 0f, 0f)).Sphere(radius: 0.12f, material: material)));
+
+        Assert.Equal(0, Audit(mesh, field, shapes).MissingCrossings);
+        var options = new SdfMeshAuditOptions { AuthoredBounds = (group.PlannedLow, group.PlannedHigh) };
+        var report = SdfMeshAudit.Audit(field: field, mesh: mesh, options: options, shapes: shapes);
+        Assert.True(report.MissingCrossings > 0);
+        Assert.InRange(report.MissingExtent, 0.5f, 0.6f);
+        Assert.Contains(report.Clusters, static cluster => cluster.Missing > 0 && cluster.WorstError > 0.3f);
+    }
+
+    [Fact]
     public void ALooseFieldIsMeasuredAndNamedByTheShapeThatLoosensIt() {
         var program = Program(emit: static (builder, material) => builder.Scale(scale: new Vector3(x: 1f, y: 2.5f, z: 1f)).Sphere(material: material, radius: (Radius / 2.5f)));
         var (_, field, shapes) = Fields(program: program);

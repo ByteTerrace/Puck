@@ -274,12 +274,12 @@ public static class MeshCommand {
         });
         MeshCpuBake.AppendWork(heading: (request.Cpu ? "cpu bake and audit" : "audit"), output: work, window: window);
 
-        var audited = results.Count(predicate: static result => (result?.Report is not null));
         var stored = results.Count(predicate: static result => (result is { Stored: true }));
         var considered = results.Count(predicate: static result => (result is not null));
         var output = new StringBuilder();
 
-        output.Append(provider: CultureInfo.InvariantCulture, handler: $"mesh audit: {CliPaths.ToDisplay(fullPath: fullPath)}, {considered} group(s) of {groups.Count}: {audited} audited, {(considered - stored)} with no stored mesh, {(stored - audited)} refused\n");
+        output.Append(CultureInfo.InvariantCulture, $"mesh audit: {CliPaths.ToDisplay(fullPath: fullPath)}, {considered} group(s) of {groups.Count}\n");
+        WriteCoverage(output, groups, results, request.Cpu);
         // What the plan counts, and why it is not a World's count: the rest scene stands one body per creation look, where a
         // World's bake plans the bodies its scene has spawned, so their dynamic groups differ while the static, union and
         // world groups are the same program's.
@@ -323,6 +323,36 @@ public static class MeshCommand {
         }
 
         return 0;
+    }
+
+    // Field kind and audit status are independent. Text can be audited with an atlas, and an
+    // absent entry can belong to a sampled region. Each group contributes to exactly one row.
+    private static void WriteCoverage(StringBuilder output, List<SdfMeshBakeGroup> groups, Outcome?[] results, bool cpu) {
+        string[] kinds = ["ordinary", "glyph", "sampled", "glyph+sampled", "all"];
+        var counts = new int[kinds.Length, 4];
+        var open = 0L;
+        var nonManifold = 0L;
+        var flipped = 0L;
+        var missing = 0L;
+        var deviation = 0f;
+        for (var i = 0; i < results.Length; i++) {
+            if (results[i] is not { } result) { continue; }
+            var geometry = groups[i].Geometry;
+            var kind = (geometry.ContainsGlyph ? 1 : 0) | (geometry.ReadsSampled ? 2 : 0);
+            var status = result.Report is not null ? 0 : !cpu && !result.Stored ? 1 : result.Empty ? 2 : 3;
+            counts[kind, status]++;
+            counts[kinds.Length - 1, status]++;
+            if (result.Report is not { } report) { continue; }
+            open += report.OpenEdges;
+            nonManifold += report.NonManifoldEdges;
+            flipped += report.Flipped;
+            missing += report.MissingCrossings;
+            deviation = Math.Max(deviation, report.MissingExtent);
+        }
+        for (var row = 0; row < kinds.Length; row++) {
+            output.Append(CultureInfo.InvariantCulture, $"  coverage {kinds[row]}: {counts[row, 0]} audited, {counts[row, 1]} unstored, {counts[row, 2]} empty, {counts[row, 3]} refused\n");
+        }
+        output.Append(CultureInfo.InvariantCulture, $"  audited totals: {open} open edges, {nonManifold} non-manifold edges, {flipped} flipped, {missing} uncovered, missing extent {Millimetres(deviation)} mm\n");
     }
 
     // The rest program's segment directory as mapCore walks it: how many entries, how many a skip sphere bounds, and how
@@ -426,6 +456,13 @@ public static class MeshCommand {
         var label = MeshAuditLines.Label(group: group, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
         var toWorld = scene.ToWorld(group: group);
 
+        if (baked is null && !store.Holds(identity, group.Sealed)) {
+            return new Outcome(Field: null, Label: label, Mesh: null, Owner: owner, Refusal: "no stored mesh", Report: null, Stored: false, ToWorld: toWorld);
+        }
+        if (poses.Count == 0 && !group.Clamped) {
+            options = options with { AuthoredBounds = (group.PlannedLow, group.PlannedHigh) };
+        }
+
         if (!SdfMeshAudit.TryEvaluator(field: out var field, projection: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell)) {
             SdfMesh? stored = null;
             var held = ((baked is null) && store.TryPeek(geometry: group.Sealed, identity: identity, materials: out _, mesh: out stored, refusal: out _));
@@ -511,6 +548,9 @@ public static class MeshCommand {
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  normal (deg): face {Statistic(statistic: report.NormalError, scale: 1f)} | shading {Statistic(statistic: report.ShadingError, scale: 1f)} | rough {Statistic(statistic: report.RoughError, scale: 1f)}\n");
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  field slope deficit: {Statistic(statistic: report.SlopeDeficit, scale: 1f)}{((report.LooseShapes.Count == 0) ? string.Empty : $"; loose near {string.Join(separator: ", ", values: report.LooseShapes.Select(selector: static shape => $"{shape.Name} {shape.Count}"))}")}\n");
         output.Append(value: MeshAuditLines.TopologyLine(report: report)).Append(value: '\n');
+        if (report.MissingExtent > 0f) {
+            output.Append(CultureInfo.InvariantCulture, $"  uncovered surface extends {Millimetres(report.MissingExtent)} mm beyond the mesh box\n");
+        }
         if (MeshAuditLines.DefectText(tallies: report.Defects) is { } defects) {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  defects: {defects}\n");
         }
@@ -743,6 +783,7 @@ public static class MeshCommand {
         // The mesh's centre in world space and the lines its levels and skin print: read off the mesh once, so the mesh and
         // its field can be released after the audit when no later report reads them (Sealed).
         public string? BoxCentre { get; init; }
+        public bool Empty { get; init; }
         public string MeshLines { get; init; } = string.Empty;
 
         // The outcome with its mesh's text taken, and its mesh and field dropped unless keep says a later report reads them.
@@ -760,6 +801,7 @@ public static class MeshCommand {
 
             return this with {
                 BoxCentre = ((Mesh is { } box) ? new VectorText(decimals: 3, padded: true, value: ToWorld(arg: ((box.PositionLow + box.PositionHigh) * 0.5f))).ToString() : null),
+                Empty = Field is not null && Mesh is null && (!Stored || Refusal is null),
                 Field = (keep ? Field : null),
                 Mesh = (keep ? Mesh : null),
                 MeshLines = lines.ToString(),

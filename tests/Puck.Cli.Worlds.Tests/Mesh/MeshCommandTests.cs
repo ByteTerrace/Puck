@@ -90,6 +90,15 @@ public sealed class MeshCommandTests {
         Assert.True(topology.Crossings > 0);
         Assert.Equal(0, topology.OpenEdges);
         Assert.Equal(0, topology.NonManifoldEdges);
+        Assert.Contains("coverage all: 1 audited, 0 unstored, 0 empty, 0 refused", output);
+        Assert.Contains("audited totals: 0 open edges, 0 non-manifold edges", output);
+
+        var (empty, absent) = Invoke("mesh", "audit", "--world", world,
+            "--identity", "00000000000000000000000000000007", "--cache-dir", directory.PathOf("empty"));
+        Assert.NotEqual(0, empty);
+        Assert.Contains("coverage ordinary: 0 audited, 1 unstored, 0 empty, 0 refused", absent);
+        Assert.Contains("coverage glyph: 0 audited, 0 unstored, 0 empty, 0 refused", absent);
+        Assert.Contains("coverage sampled: 0 audited, 0 unstored, 0 empty, 0 refused", absent);
     }
 
     [Fact]
