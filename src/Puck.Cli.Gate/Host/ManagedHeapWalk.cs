@@ -3,6 +3,8 @@ using Microsoft.Diagnostics.NETCore.Client;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Parsers.Clr;
+using Puck.Abstractions;
+using Puck.Hosting;
 
 namespace Puck.Cli.Host;
 
@@ -45,6 +47,7 @@ public static class ManagedHeapWalk {
     public static HeapWalk Run(int processId, long minimumBytes, int depth = 1, string? pathType = null) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: depth, other: 1);
         var keywords = (long)(ClrTraceEventParser.Keywords.GC | ClrTraceEventParser.Keywords.GCHeapSurvivalAndMovement | ClrTraceEventParser.Keywords.GCHeapCollect | ClrTraceEventParser.Keywords.GCHeapDump | ClrTraceEventParser.Keywords.GCHeapAndTypeNames | ClrTraceEventParser.Keywords.Type);
+        var started = ProcessInspection.StartTicks(processId);
         var client = new DiagnosticsClient(processId: processId);
         using var session = client.StartEventPipeSession(providers: [new EventPipeProvider(eventLevel: EventLevel.Verbose, keywords: keywords, name: RuntimeProvider)], requestRundown: false, circularBufferMB: 1024);
         using var source = new EventPipeEventSource(stream: session.EventStream);
@@ -96,7 +99,8 @@ public static class ManagedHeapWalk {
             for (var index = 0; (index < data.Count); index++) {
                 var type = data.Values(index: index);
 
-                types[type.TypeID] = type.TypeName;
+                var name = type.TypeName;
+                if (!string.IsNullOrWhiteSpace(name) && name != "?") { types[type.TypeID] = name; }
             }
         };
         source.Clr.GCBulkNode += data => {
@@ -139,7 +143,20 @@ public static class ManagedHeapWalk {
         }
 
         var index = new Dictionary<ulong, int>(capacity: nodes.Count);
-        for (var at = 0; at < nodes.Count; at++) { index.TryAdd(nodes[at].Address, at); }
+        var liveTypes = new HashSet<ulong>();
+        for (var at = 0; at < nodes.Count; at++) {
+            index.TryAdd(nodes[at].Address, at);
+            liveTypes.Add(nodes[at].Type);
+        }
+        var reused = 0;
+        try {
+            if (ProcessInspection.StartTicks(processId) == started) {
+                reused = ProcessTypeNames.Complete(PuckUserDirectory.Resolve("heap-types", requireUserProfile: true), processId, started, liveTypes, types);
+            }
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+            // A process that exited after its collection can still be reported from the dump.
+        }
+        liveTypes.ExceptWith(types.Keys);
 
         // A stack byref or a pin may name an interior address. Resolve only unmatched roots, in one pass
         // over the heap, using object extents so a gap can never be attributed to the previous object.
@@ -251,7 +268,7 @@ public static class ManagedHeapWalk {
 
         var paths = ((pathType is null) ? [] : RetentionPaths(dependents: dependents, edges: edges, index: index, nodes: nodes, pathType: pathType, roots: roots, typeName: TypeName));
 
-        return new(Bytes: bytes, Collection: dumpCollection, Nodes: nodes.Count, Objects: objects, Tenants: tenants) { LargeHeapBytes = largeHeapBytes, LargeHeapCommittedBytes = committed, LiveBytes = liveBytes, Paths = paths, SmallBytes = smallBytes, SmallTenants = smallTenants };
+        return new(Bytes: bytes, Collection: dumpCollection, Nodes: nodes.Count, Objects: objects, Tenants: tenants) { ReusedTypes = reused, UnresolvedTypes = liveTypes.Count, LargeHeapBytes = largeHeapBytes, LargeHeapCommittedBytes = committed, LiveBytes = liveBytes, Paths = paths, SmallBytes = smallBytes, SmallTenants = smallTenants };
     }
 
     // Each live object of the named type traced to the root that keeps it. One breadth-first pass from every root over
@@ -337,6 +354,10 @@ public static class ManagedHeapWalk {
 /// <param name="Collection">The index of the collection that wrote the dump.</param>
 /// <param name="Tenants">The tenants of objects at least the walk's minimum size, largest first.</param>
 public sealed record HeapWalk(long Objects, long Bytes, int Nodes, int Collection, IReadOnlyList<HeapTenant> Tenants) {
+    /// <summary>Live types named from a previous walk of this process.</summary>
+    public int ReusedTypes { get; init; }
+    /// <summary>Distinct live type IDs with no known name after all lookups.</summary>
+    public int UnresolvedTypes { get; init; }
     /// <summary>Gets the runtime's LOH size after the dump collection, including space between
     /// live objects, or null if the runtime did not report that collection's heap statistics.</summary>
     public long? LargeHeapBytes { get; init; }

@@ -147,7 +147,7 @@ public static class HostCommand {
 
         try {
             walk = ManagedHeapWalk.Run(depth: depth, minimumBytes: (((long)minimumMebibytes) << 20), pathType: pathType, processId: processId);
-        } catch (Exception exception) when (exception is Microsoft.Diagnostics.NETCore.Client.ServerNotAvailableException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when (exception is Microsoft.Diagnostics.NETCore.Client.ServerNotAvailableException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             return CliExit.Refuse(verb: HeapVerb, what: $"--pid {processId}", why: exception.Message);
         }
 
@@ -155,7 +155,7 @@ public static class HostCommand {
         var loh = walk.LargeHeapBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
         var committed = walk.LargeHeapCommittedBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
 
-        Console.Out.WriteLine(value: FormattableString.Invariant($"[host heap: pid={processId} collection={walk.Collection} live-objects={walk.Nodes} | large objects (at least {ManagedHeapWalk.LargeObjectBytes} bytes) objects={walk.Objects} bytes={walk.Bytes} loh-after-bytes={loh} loh-committed-bytes={committed} | tenants of at least {minimumMebibytes} MiB: {walk.Tenants.Count} holding {named} bytes | walk-ms={clock.ElapsedMilliseconds}"));
+        Console.Out.WriteLine(value: FormattableString.Invariant($"[host heap: pid={processId} collection={walk.Collection} live-objects={walk.Nodes} reused-types={walk.ReusedTypes} unresolved-types={walk.UnresolvedTypes} | large objects (at least {ManagedHeapWalk.LargeObjectBytes} bytes) objects={walk.Objects} bytes={walk.Bytes} loh-after-bytes={loh} loh-committed-bytes={committed} | tenants of at least {minimumMebibytes} MiB: {walk.Tenants.Count} holding {named} bytes | walk-ms={clock.ElapsedMilliseconds}"));
         foreach (var tenant in walk.Tenants) {
             Console.Out.WriteLine(value: FormattableString.Invariant($"tenant {System.Text.Json.JsonSerializer.Serialize(tenant.Type)} held-by={System.Text.Json.JsonSerializer.Serialize(tenant.Holder)} objects={tenant.Objects} bytes={tenant.Bytes} largest={tenant.Largest}"));
         }

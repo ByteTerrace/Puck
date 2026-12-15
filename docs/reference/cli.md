@@ -1450,8 +1450,13 @@ does not measure the operating system's page commitment. On Windows,
 `loh-committed-bytes` sums committed pages in the post-collection LOH
 ranges reported by the runtime. This is a sample as the diagnostic reads
 the events. A missing range report or page query gives `unavailable`.
-One `tenant` line
-follows per type and first holder, largest first, for every tenant of at least `--min-mib` MiB
+The CLI remembers live type names under the user's Puck directory in `heap-types`,
+keyed by process ID and start time. A later dump may omit type names already sent.
+`reused-types` counts names recovered from an earlier walk of the same process.
+Current names take precedence. `unresolved-types` counts the remaining live type
+IDs, which appear as `type-0x…`. Each walk removes records for exited processes.
+
+One `tenant` line follows per type and first holder, largest first, for every tenant of at least `--min-mib` MiB
 (default 4). The threshold applies to the group's combined bytes. The report
 also gives its largest object's size. The holder is the type of
 the first referrer found, the key keeping a conditional weak table value alive,
