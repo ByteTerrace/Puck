@@ -61,6 +61,37 @@ public sealed class MemoryAdmissionLawTests {
     private const string RegionFamily = "sdf.mesh-region/mesh-region";
     private const string RegionOwner = "sdf.mesh-region";
 
+    [Theory]
+    [InlineData(2, 5)]
+    [InlineData(5, 2)]
+    public void APlayerPaysForTheLargerProcessFootprintOnce(int residentGiB, int committedGiB) {
+        var account = new MemoryAccount(installedPhysicalBytes: 32 * Gibibyte, clock: static () => 1,
+            lowMemorySignaled: static () => false, availablePhysicalBytes: static () => 16 * Gibibyte,
+            processUsage: () => (residentGiB * Gibibyte, committedGiB * Gibibyte));
+        account.SetAuthoringOnPlayBar(true);
+        using var held = account.CreateOwner("scene");
+        held.Change(Gibibyte, MemoryBacking.Managed);
+        account.SetHostBar(6 * Gibibyte);
+        var limit = 2 * Gibibyte - account.Headroom;
+        Assert.True(SpinWait.SpinUntil(() =>
+            account.TryReadTotals(PhysicalMemory.Host, out var read, out _, out _) && read == limit,
+            TimeSpan.FromSeconds(10)));
+        var measured = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal(residentGiB * Gibibyte, measured.PrivateResidentPeak);
+        Assert.Equal(committedGiB * Gibibyte, measured.PrivateCommitPeak);
+        Assert.Equal(4 * Gibibyte, measured.PlayBeyondHeld);
+        Assert.Equal(5 * Gibibyte, measured.BarHeld);
+
+        using var work = account.CreateOwner("read", memoryClass: MemoryClass.Workspace);
+        var room = Gibibyte - account.Headroom;
+        Assert.False(work.TryReserve(room + 1));
+        Assert.True(work.TryReserve(room));
+        using var copy = account.CreateOwner("copy", memoryClass: MemoryClass.Elastic);
+        Assert.False(copy.TryAcquire(account.Headroom + 1, MemoryBacking.NativeAllocator));
+        work.ReleaseReservation();
+        held.Change(-Gibibyte, MemoryBacking.Managed);
+    }
+
     // A discrete adapter's ledger reporting to an account that reads no free memory, so the host pool is its budget.
     private static (MemoryAccount Account, GpuDeviceMemoryWork Ledger, GpuMemorySegments Segments) Discrete(long installedBytes = (64L * Gibibyte), Func<long>? clock = null) {
         var account = new MemoryAccount(availablePhysicalBytes: static () => null, clock: clock, installedPhysicalBytes: installedBytes);

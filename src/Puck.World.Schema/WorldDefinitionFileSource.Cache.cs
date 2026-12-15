@@ -5,8 +5,12 @@ using System.Text.Json.Nodes;
 namespace Puck.World;
 
 public static partial class WorldDefinitionFileSource {
+    private static CodeDerivedCache<ImageCacheKey, WorldComposedDocument>? ImagesOf(IWorldDocumentSource source) =>
+        source.ScopeProductsToPass ? CompileInputs.InPass(ComposedDocuments) : ComposedDocuments;
+
     private static bool TryFindComposedImage(IWorldDocumentSource source, ImageCacheKey key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out WorldComposedDocument? image) {
-        if (ComposedDocuments.TryGetValue(key: key, value: out image)) { return true; }
+        var images = ImagesOf(source);
+        if (images?.TryGetValue(key: key, value: out image) == true) { return true; }
         image = source.Compositions?.ReadComposition(key: key.DiskKey);
         // An image this process composed holds one JSON object by construction (Compact); one read back from the
         // store is checked to hold one once, when it is admitted, rather than on every serve.
@@ -14,7 +18,7 @@ public static partial class WorldDefinitionFileSource {
             image = null;
             return false;
         }
-        ComposedDocuments.Set(key: key, value: image);
+        images?.Set(key: key, value: image);
         return true;
     }
 
@@ -117,7 +121,7 @@ public static partial class WorldDefinitionFileSource {
             Inputs: inputs
         ) { Layers = layers, Origins = ((composed is null) ? null : origins?.Snapshot(node: composed)) };
 
-        ComposedDocuments.Set(key: key, value: image);
+        ImagesOf(source)?.Set(key: key, value: image);
         if (inputs is not null) { source.Compositions?.WriteComposition(image: image, key: key.DiskKey); }
 
         return image;

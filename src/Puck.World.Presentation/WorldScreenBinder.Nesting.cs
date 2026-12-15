@@ -515,6 +515,12 @@ public sealed partial class WorldScreenBinder {
         residency?.Want(consumer: consumer, metres: metres, why: why, displayed: displayed);
     }
 
+    // FilmHomeViews gives a registered session a camera only when read. Its environment input
+    // stays on the host's graph throughout, without binding an unfilmed camera or starting a feed.
+    Puck.SdfVm.SdfWorldResidency? IWorldViewScenes.SharedEnvironment(string view) =>
+        m_feedsByName.TryGetValue(view, out var feed) && feed.Home && feed.Registered && Available(feed: feed)
+            ? ViewHost : null;
+
     // The residency a session view renders: the World's own, its endpoint scene's or its own; null for a view no feed
     // names or one whose residency does not exist yet. Creates none.
     private Puck.SdfVm.SdfWorldResidency? ResidencyOfFeed(string view) => (m_feedsByName.TryGetValue(key: view, value: out var feed)

@@ -586,46 +586,88 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         internal void Fail(Exception failure) => Failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: failure);
     }
     /// <summary>The native buffers one coordinator's calls answer into: the rows a call returns, the rows of each relight
-    /// batch the coordinator keeps on the device at once (<see cref="BatchRows"/>), and the ring of
+    /// batch the coordinator keeps on the device at once (<see cref="BeginStage"/>), and the ring of
     /// <see cref="SdfGpuWork.SlotCount"/> arrays the parts of every call answer into. They belong to the coordinator's owner
     /// (the volume), which disposes them only once its coordinator has stopped, never to the probe client, whose retirement
     /// can run while the coordinator still reads a part a job answered; a coordinator its volume's disposal stops while
     /// parts are in flight hands them to the client (<see cref="Orphan"/>), which releases them once none is.</summary>
     internal sealed class Answers : IDisposable {
-        private readonly IAllocator? m_allocator;
-        private readonly List<OwnedBuffer<uint>> m_batchRows = [];
+        // A part borrows its input until it answers. The coordinator may leave before that happens
+        // (Orphan), so the stage's input follows its answer all the way through device retirement.
+        private readonly Puck.Hosting.Jobs.MemoryAccount.Owner m_owner = Puck.Hosting.Jobs.MemoryAccount.Shared.CreateOwner(
+            name: "sdf.mesh-gi.probe-staging", memoryClass: MemoryClass.Fixed);
+        private readonly Stage[] m_stages = new Stage[Stages];
+        private readonly OwnedBuffer<Vector4> m_placement;
+        private readonly OwnedBuffer<uint> m_placementSlots;
+
+        internal sealed class Stage(IAllocator? allocator, IAllocationObserver observer) : IDisposable {
+            internal readonly OwnedBuffer<Vector4> Origins = new(allocator, observer);
+            internal readonly OwnedBuffer<uint> Input = new(allocator, observer);
+            internal readonly OwnedBuffer<uint> Rows = new(allocator, observer);
+            internal readonly OwnedBuffer<long> Rays = new(allocator, observer);
+
+            internal void Free() {
+                Origins.Free();
+                Input.Free();
+                Rows.Free();
+                Rays.Free();
+            }
+            public void Dispose() {
+                Origins.Dispose();
+                Input.Dispose();
+                Rows.Dispose();
+                Rays.Dispose();
+            }
+        }
 
         /// <summary>Initializes a new instance of the <see cref="Answers"/> class, holding no storage until a call sizes it.</summary>
         /// <param name="allocator">The native allocator the buffers take their storage from, or <see langword="null"/> for the process's.</param>
         internal Answers(IAllocator? allocator) {
-            m_allocator = allocator;
-            Rows = new OwnedBuffer<uint>(allocator: allocator);
+            Rows = new OwnedBuffer<uint>(allocator: allocator, observer: m_owner);
+            m_placement = new(allocator, m_owner);
+            m_placementSlots = new(allocator, m_owner);
             Parts = new OwnedBuffer<uint>[SdfGpuWork.SlotCount];
-            for (var ring = 0; (ring < Parts.Length); ring++) { Parts[ring] = new OwnedBuffer<uint>(allocator: allocator); }
+            for (var ring = 0; ring < Parts.Length; ring++) { Parts[ring] = new(allocator, m_owner); }
+            for (var stage = 0; stage < Stages; stage++) { m_stages[stage] = new(allocator, m_owner); }
         }
         /// <summary>Gets the rows a call returns, in order.</summary>
         internal OwnedBuffer<uint> Rows { get; }
         /// <summary>Gets the arrays a call's parts answer into, part k into entry k mod <see cref="SdfGpuWork.SlotCount"/>.</summary>
         internal OwnedBuffer<uint>[] Parts { get; }
-        /// <summary>Returns the rows the relight batch at <paramref name="index"/> of the coordinator's batches on the device
-        /// answers into, made the first time the index is asked for.</summary>
-        /// <param name="index">The batch's index among those on the device at once; non-negative.</param>
-        /// <returns>The rows.</returns>
-        internal OwnedBuffer<uint> BatchRows(int index) {
-            while (m_batchRows.Count <= index) { m_batchRows.Add(item: new OwnedBuffer<uint>(allocator: m_allocator)); }
-            return m_batchRows[index];
+        // The coordinator places one batch at a time. Each round reads both planes
+        // and every slot until its last part answers, even if the volume detaches.
+        internal (Memory<Vector4> Origins, Memory<Vector4> Parameters, Memory<uint> Slots) BeginPlacement(int count) {
+            m_placement.Resize(checked(count * 2), clear: false, preserve: false);
+            m_placementSlots.Resize(count, clear: false, preserve: false);
+            var planes = m_placement.Memory;
+            return (planes[..count], planes[count..], m_placementSlots.Memory);
+        }
+
+        // A selection finishes before its batch starts relighting. The stage is then borrowed
+        // until that relight answers. A relight skips some words, so starts with cleared rows.
+        internal Stage BeginStage(int index, int count, bool relight) {
+            var stage = m_stages[index];
+            stage.Origins.Resize(count, clear: relight, preserve: false);
+            stage.Input.Resize(count * (relight ? SdfMeshProbeRelight.InputWords : SdfMeshProbeRelight.SelectionInputWords), clear: relight, preserve: false);
+            if (relight) { stage.Rays.Resize(count, clear: false, preserve: false); }
+            return stage;
         }
         /// <summary>Frees every buffer's storage, keeping each usable for a later call; only with no call in flight.</summary>
         internal void Free() {
             Rows.Free();
-            foreach (var rows in m_batchRows) { rows.Free(); }
+            m_placement.Free();
+            m_placementSlots.Free();
+            foreach (var stage in m_stages) { stage.Free(); }
             foreach (var part in Parts) { part.Free(); }
         }
         /// <inheritdoc/>
         public void Dispose() {
             Rows.Dispose();
-            foreach (var rows in m_batchRows) { rows.Dispose(); }
+            m_placement.Dispose();
+            m_placementSlots.Dispose();
+            foreach (var stage in m_stages) { stage.Dispose(); }
             foreach (var part in Parts) { part.Dispose(); }
+            m_owner.Dispose();
         }
     }
     // Whether the coordinator's latest TryFinish stopped at an answer (Awaiting) and it has not finished a call since.

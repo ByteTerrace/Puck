@@ -24,18 +24,22 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
         var volume = rig.Selected.MeshIrradiance;
         var tables = rig.Selected.Tables!;
 
-        // The rig's construction ends with a frame whose work it does not wait out, so the volume may still be filling
-        // its first histories: the law starts once it owes no fill.
+        // Land the slab as a moving draw, outside the static scene. Adding a static draw before its mesh stands
+        // can build two scenes, first one omitting the slab, then one including it. The law measures one edit.
+        var slab = Slab();
+
+        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [slab with { IsDynamic = true }] };
         TestLiveness.Within(frames: SdfTestSettling.SettleFrames, step: () => {
             Frame();
-            return (!Filling() && !volume.Settling);
-        }, building: () => volume.HostWorking, reason: () => $"the construction's fill never ended: {volume.Describe()}");
+            return (tables.MeshStands(mesh: slab.Mesh) && !Filling() && !volume.Settling);
+        }, building: () => (volume.HostWorking || tables.MeshesPacking),
+            reason: () => $"the slab or the initial fill never settled: {tables.MeshResidencyPending()} {volume.Describe()}");
         rig.StandConverged();
 
         var before = tables.MeshIrradianceRevision;
         var traced = volume.Counters.Read(kind: SdfMeshIrradiance.Traced);
 
-        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Slab()] };
+        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [slab] };
 
         TestLiveness.Within(frames: SdfTestSettling.SettleFrames, step: () => {
             Frame();

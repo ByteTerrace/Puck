@@ -5,6 +5,44 @@ namespace Puck.World.Transpiler.Tests;
 
 [Collection(name: nameof(ComposedDocumentsCollection))]
 public sealed class WorldCompositionCacheLawTests {
+    [Fact]
+    public void PlayerReadsShareTheLargeDocumentsOfOneLoadAndReleaseThemBetweenLoads() {
+        using var files = new TemporaryDirectory();
+        var source = new WorldCompileSession(files.PathOf("compiled"));
+        var path = files.WriteText("layer.puck", "state { world { slot score = 1 } }");
+        var root = files.WriteText("root.world.json", "{\"imports\":[{\"document\":\"layer\"}],\"documentId\":\"" +
+            new string('a', 100_000) + "\"}");
+        var bytes = File.ReadAllBytes(root);
+        Assert.True(source.TryCompile(path, out var boot, out _));
+        Assert.Equal(boot!.RetainedBytes, source.HeldDocumentBytes);
+        Assert.True(source.HeldDocumentBytes > 0);
+        source.ReleaseBetweenLoads();
+        var held = WorldDefinitionFileSource.ComposedDocumentBytes;
+        byte[]? previous = null;
+        for (var load = 0; load < 3; load++) {
+            using var pass = Puck.Assets.CompileInputs.Pass();
+            Assert.True(source.TryCompile(path, out var compiled, out _));
+            Assert.NotSame(boot, compiled);
+            Assert.True(source.TryCompile(path, out var repeated, out _));
+            Assert.Same(compiled, repeated);
+            Assert.Equal(0L, source.HeldDocumentBytes);
+            var document = Read();
+            Assert.True(document.Length > 85_000);
+            Assert.Same(document, Read());
+            if (previous is not null) {
+                Assert.NotSame(previous, document);
+                Assert.True(previous.AsSpan().SequenceEqual(document));
+            }
+            Assert.Equal(held, WorldDefinitionFileSource.ComposedDocumentBytes);
+            previous = document;
+        }
+
+        byte[] Read() {
+            Assert.True(WorldDefinitionFileSource.TryComposeChainBytes(source, root, bytes, out var json, out var reason), reason);
+            return json!;
+        }
+    }
+
     private static (string Json, string Hash, long Compositions) Compose(string root, string cache, string catalog = "") {
         WorldDefinitionFileSource.ForgetComposedDocuments();
         var source = new WorldCompileSession(directory: cache);

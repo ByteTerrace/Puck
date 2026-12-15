@@ -90,6 +90,8 @@ Inside each 16×16 workgroup, `surface` compacts screen-space AO (tolerance-scal
 
 ### Pass cadence and presentation update rates
 
+A registered session of the host world keeps its read of an existing shared environment while its camera sleeps. The view remains unbound until a reader needs the camera. A sky layer entering or leaving sight changes which footprint edges the host traverses. The host reuses the graph, its index tables and the scheduler's storage across these changes. A change to a producer or to the order of its inputs still rebuilds the affected bindings.
+
 A completely still camera—or a character walking behind your back—should not force the GPU to re-shade every pass on every display refresh. Every pass hashes its inputs into a signature, and private scratch buffers retain their prior writes across frames. While a pass's signature, extent, and retained inputs stay valid, the pass **stands**: Puck records zero dispatches and zero barriers, counters report `standing` (versus `skipped` for disabled passes), and the next active pass transitions directly from the resource's last actual state.
 
 Changes propagate only as far down the pipeline as necessary:

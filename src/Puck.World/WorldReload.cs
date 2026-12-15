@@ -118,6 +118,11 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
 
         var verdict = new CommandSettlement();
         var remaining = reloads.Count;
+        if (remaining == 0) {
+            var empty = CommandResult.Error(output: $"[{Verb}: no running world to reload]");
+            iterations.Refuse(number: loop, refusal: empty.Output);
+            return empty;
+        }
 
         foreach (var reload in reloads) {
             reload.Pending.Verdict.OnSettled(continuation: settled => {
@@ -152,7 +157,8 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
             },
             // A session that settles nothing prints each submitted row's verdict through the pending-verb table; only the
             // answers reached before submission are news it would otherwise never see.
-            released: _ => Combine(reloads: reloads, unsubmittedOnly: true)
+            released: expired => expired ? null : Combine(reloads: reloads, unsubmittedOnly: true),
+            publishResult: true
         );
         return CommandResult.Settling(settlement: verdict);
     }

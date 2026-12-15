@@ -119,7 +119,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         }
     }
 
-    private static MemoryAccount.Owner CreateWorkspace() => MemoryAccount.Shared.CreateOwner(
+    private static MemoryAccount.Owner CreateWorkspace(MemoryAccount account) => account.CreateOwner(
         name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
 
     // Each parallel geometry needs two bounds and an ordinal for each piece while
@@ -133,7 +133,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     private sealed class Content : TraceRows {
         private ClaimCount m_claims = new(claims: 1);
 
-        public readonly MemoryAccount.Owner Memory = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
+        public readonly MemoryAccount.Owner Memory;
         // The entries' and nodes' native storage, charged to Memory and freed at the last release.
         public readonly RentedScope Native;
         public readonly InstanceRows Instances;
@@ -150,12 +150,13 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             NodeStorage?.Free();
         }
         protected override bool Rebuild() {
-            using var workspace = CreateWorkspace();
+            using var workspace = CreateWorkspace(Memory.Account);
             _ = BuildTop(this, workspace, default);
             return true;
         }
 
-        public Content() {
+        public Content(MemoryAccount account) {
+            Memory = account.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
             Native = new RentedScope(owner: Memory);
             Instances = new InstanceRows(Memory);
         }
@@ -354,8 +355,10 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     /// <param name="jobClass">The class those forks run at: <see cref="JobClass.Lighting"/> for a volume's background
     /// build, <see cref="JobClass.Frame"/> for a lighting-converged frame's own. A build that runs inside background work
     /// forks at that work's class whatever is named.</param>
+    /// <param name="account">Pays for new geometry, placement tables and workspace. Defaults to the previous
+    /// scene's account or the process account for a first build. Shared geometry keeps its original owner.</param>
     /// <exception cref="ArgumentNullException"><paramref name="draws"/> is <see langword="null"/>.</exception>
-    public static SdfMeshIrradianceScene Build(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous = null, WorkCounterSet? counters = null, float traceError = 0f, IAllocator? allocator = null, Func<int, bool>? emits = null, JobPool? jobs = null, JobClass jobClass = JobClass.Lighting) {
+    public static SdfMeshIrradianceScene Build(IReadOnlyList<SdfMeshDraw> draws, SdfMeshIrradianceScene? previous = null, WorkCounterSet? counters = null, float traceError = 0f, IAllocator? allocator = null, Func<int, bool>? emits = null, JobPool? jobs = null, JobClass jobClass = JobClass.Lighting, MemoryAccount? account = null) {
         ArgumentNullException.ThrowIfNull(argument: draws);
 
         var fork = new ForkTarget(Class: jobClass, Pool: jobs);
@@ -396,8 +399,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
         var built = new Geometry?[pending.Count];
 
-        var workspace = CreateWorkspace();
-        var content = new Content();
+        account ??= previous?.m_content.Memory.Account ?? MemoryAccount.Shared;
+        var workspace = CreateWorkspace(account);
+        var content = new Content(account);
         try {
             var peak = WorkspaceBytes(triangles, sizeof(int));
             if (peak > 0 && !workspace.TryReserveWorkspace(peak, SdfGpuWork.WorkspaceWindow)) {
@@ -1103,7 +1107,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         }
 
         protected override bool Rebuild() {
-            using var workspace = CreateWorkspace();
+            using var workspace = CreateWorkspace(storage.Account);
             if (!workspace.TryReserveWorkspace(WorkspaceBytes(OrdinalCount, sizeof(int)), SdfGpuWork.WorkspaceWindow)) { return false; }
             using var scratch = new RentedScope(owner: workspace, allocator: copies.Allocator);
 
@@ -1151,7 +1155,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         // not restore its planes (SdfMesh.Lost), which reads empty through its hold and whose group bakes again. Such a
         // mesh occludes nothing in this build, and the scene leaves its draws out.
         public static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, IAllocator? allocator, ForkTarget fork) {
-            var storage = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
+            var storage = workspace.Account.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
             var copies = new RentedScope(owner: storage, allocator: allocator);
             Geometry? geometry;
 

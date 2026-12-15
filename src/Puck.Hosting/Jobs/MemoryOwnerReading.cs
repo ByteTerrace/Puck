@@ -154,12 +154,12 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// <summary>Gets who took the pool's over-limit grants (<see cref="OverLimitGrants"/>), most bytes first: the
     /// device family or host owner each grant was charged to, with its grants and bytes over the account's life.</summary>
     public IReadOnlyList<MemoryOverLimitTaker> OverLimitTakers { get; init; } = [];
-    /// <summary>Gets the sampled bytes the process holds as its own (<see cref="HostMemory.HeldBytes"/>: its private
-    /// resident bytes and the resident sections it maps) beyond what the host pool holds (its owners and its device
+    /// <summary>Gets the excess of resident holdings (<see cref="HostMemory.HeldBytes"/>), or the player's private
+    /// commit if larger, over what the host pool holds (its owners and its device
     /// blocks), which reduce the machine's room; zero without a host bar and outside host memory.</summary>
     public long PrivateBeyondHeld { get; init; }
     /// <summary>Gets play's part of <see cref="PrivateBeyondHeld"/>, which marks pressure when it stands past the play bar
-    /// with what play holds, and never narrows the bar's room: the whole until
+    /// with what play holds, and reduces a player's available room. This is the whole until
     /// authoring work first holds or promises anything in the process (always, in a player's build), and from then on
     /// no more than the reading last taken before it.</summary>
     public long PlayBeyondHeld { get; init; }
@@ -178,6 +178,8 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// <summary>Gets the most bytes the process has held as its own (<see cref="HostMemory.HeldBytes"/>) at those samples,
     /// play's and authoring's together, in bytes; zero without a bar and outside host memory.</summary>
     public long PrivateResidentPeak { get; init; }
+    /// <summary>Gets the peak sampled private commitment in bytes, zero where unavailable or without a host bar.</summary>
+    public long PrivateCommitPeak { get; init; }
     /// <summary>Gets the times a reservation stepped down its ladder in this pool over the account's life
     /// (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>): the owner holds a coarser rung rather than reading
     /// over the limit.</summary>

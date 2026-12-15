@@ -879,8 +879,12 @@ public sealed partial class SdfMeshIrradiance {
     private bool TryFinishAhead() {
         if (!TryLandAhead(keep: 0) || !TryFinishPublishing(faulted: false)) { return false; }
         PublishDebt();
-        m_gpuAnswer?.Free();
+        FreeBatchStorage();
         return true;
+    }
+    private void FreeBatchStorage() {
+        foreach (var batch in m_freeBatches) { batch.Results.Free(); }
+        m_gpuAnswer?.Free();
     }
     // Waits out every publish step the run began, oldest first: each ran on the device, or was cancelled with its
     // publication, which throws here unless the run is unwinding from a failure. False while the oldest waits on the
@@ -938,7 +942,7 @@ public sealed partial class SdfMeshIrradiance {
                 if (m_finishOwed) {
                     if (!TryFinishPublishing(faulted: true)) { return TraceStep.Parked; }
                     PublishDebt();
-                    m_gpuAnswer?.Free();
+                    FreeBatchStorage();
                     m_finishOwed = false;
                 }
                 EndListing();

@@ -31,6 +31,21 @@ public sealed record WorldCompiledTest(string Name, string Test, string? Subject
 /// <param name="Tests">The worlds the source's <c>test</c> blocks generate, in written order.</param>
 /// <param name="Inputs">Every file fact the compile read, the source first.</param>
 public sealed record WorldCompiledSource(byte[]? Document, bool EmitsDocument, IReadOnlyList<WorldCompiledWorld> Worlds, string? Schema, IReadOnlyList<WorldCompiledTest> Tests, IReadOnlyList<CompileInput> Inputs) {
+    /// <summary>Gets the retained UTF-8 payload across the root, declared worlds and test worlds.</summary>
+    public long RetainedBytes {
+        get {
+            var bytes = Document?.LongLength ?? 0L;
+            foreach (var world in Worlds) {
+                if (!ReferenceEquals(world.Json, Document)) { bytes += world.Json.LongLength; }
+            }
+            foreach (var test in Tests) {
+                bytes += test.Json.LongLength;
+                foreach (var sibling in test.Siblings) { bytes += sibling.Json.LongLength; }
+            }
+            return bytes;
+        }
+    }
+
     /// <summary>Snapshots one successful compilation's output bytes and the input facts that produced them.</summary>
     /// <param name="compilation">The successful compilation.</param>
     /// <returns>The emitted documents and their provenance, suitable for composition without recompiling.</returns>
@@ -42,8 +57,12 @@ public sealed record WorldCompiledSource(byte[]? Document, bool EmitsDocument, I
             throw new ArgumentException(message: "A successful compilation is required.", paramName: nameof(compilation));
         }
 
+        WorldCompiledWorld[] worlds = [.. compilation.Worlds.Select(static world => new WorldCompiledWorld(
+            Entry: world.Entry, Json: WorldDefinitionFileSource.Compact(world.Json), Name: world.Name))];
+        var root = compilation.Json;
+        var sharesRoot = worlds.Length == 1 && ReferenceEquals(root, compilation.Worlds[0].Json);
         return new WorldCompiledSource(
-            Document: ((compilation.Json is { } document) ? WorldDefinitionFileSource.Compact(node: document) : null),
+            Document: sharesRoot ? worlds[0].Json : root is null ? null : WorldDefinitionFileSource.Compact(root),
             EmitsDocument: compilation.EmitsDocument,
             Inputs: compilation.Inputs,
             Schema: compilation.Schema,
@@ -63,13 +82,7 @@ public sealed record WorldCompiledSource(byte[]? Document, bool EmitsDocument, I
                     Test: test.Test
                 )),
             ],
-            Worlds: [
-                .. compilation.Worlds.Select(selector: static world => new WorldCompiledWorld(
-                    Entry: world.Entry,
-                    Json: WorldDefinitionFileSource.Compact(node: world.Json),
-                    Name: world.Name
-                )),
-            ]
+            Worlds: worlds
         );
     }
     /// <summary>Returns the document names the source emits, relative to its directory

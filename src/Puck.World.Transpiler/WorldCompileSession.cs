@@ -67,9 +67,11 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     private sealed class State(string? directory, PuckSourceTable sources) {
         public string? Directory = directory;
         public bool DeferWrites;
+        public bool ScopeProductsToPass;
 
         public ConcurrentDictionary<string, Lock> Compiling { get; } = new(comparer: StringComparer.Ordinal);
-        public CodeDerivedCache<string, WorldCompiledSource> Held { get; } = new(capacity: MaxHeldCompiles);
+        public CodeDerivedCache<string, WorldCompiledSource> Held { get; } =
+            new(capacity: MaxHeldCompiles, weigh: static source => source.RetainedBytes, weightCapacity: 512L << 20);
         public CodeDerivedCache<string, HeldBuffer> Buffers { get; } = new(capacity: MaxHeldBuffers);
         public Lock PersistLock { get; } = new();
         public PuckSourceTable Sources { get; } = sources;
@@ -108,6 +110,23 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// a directory through <see cref="Persist"/>; only an executable's entry point names one, so a test composing World
     /// services never persists to the per-user cache.</summary>
     public static WorldCompileSession Shared { get; } = new(root: null, state: new State(directory: null, sources: PuckSourceTable.Shared));
+
+    /// <inheritdoc/>
+    public bool ScopeProductsToPass => Volatile.Read(ref m_state.ScopeProductsToPass);
+
+    /// <summary>The compiled UTF-8 payload held across loads in this session, in bytes.</summary>
+    public long HeldDocumentBytes => m_state.Held.Weight;
+
+    /// <summary>Ends the boot cache's lifetime. Subsequent loads share compiled documents and composed
+    /// images within one input pass and reopen verified entries from the persistent directory on the next.</summary>
+    public void ReleaseBetweenLoads() {
+        Volatile.Write(ref m_state.ScopeProductsToPass, true);
+        m_state.Held.Clear();
+    }
+
+    // TryCompile always runs inside a pass, including calls through rooted sessions.
+    private CodeDerivedCache<string, WorldCompiledSource> Compiles =>
+        ScopeProductsToPass ? CompileInputs.InPass(m_state.Held)! : m_state.Held;
     /// <summary>Gets the directory held compiles persist in, or <see langword="null"/> when they are held in memory
     /// only.</summary>
     public string? Directory => Volatile.Read(location: ref m_state.Directory);
@@ -386,7 +405,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             if (!CompileUnheld(out compiled, out failure)) { return false; }
             // Only the caller holding this source's lock stores a compile, so the one it stores is the newest.
             if (hold) {
-                m_state.Held.Set(key: key, value: compiled!);
+                Compiles.Set(key: key, value: compiled!);
             }
             WriteCompile(
                 compiled: compiled!,
@@ -412,7 +431,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     // (a child reading its basis's enums) rests on what the held compile read, as it would had it compiled the source
     // itself, which proving it records (CompileInputs.Stand).
     private bool TryServe(string key, bool hold, out WorldCompiledSource? compiled) {
-        var found = m_state.Held.TryGetValue(
+        var found = Compiles.TryGetValue(
             key: key,
             value: out var held
         );
@@ -424,7 +443,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             key: key
         )) {
             if (hold) {
-                m_state.Held.Set(key: key, value: persisted!);
+                Compiles.Set(key: key, value: persisted!);
             }
             compiled = persisted;
         } else {

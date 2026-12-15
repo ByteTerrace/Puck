@@ -95,14 +95,32 @@ public sealed class WorldViewInstances {
     /// <summary>Gets the views, cameras before sessions.</summary>
     public IReadOnlyList<WorldView> Views { get; }
 
+    // A recaptured nested feed may republish its list of reads. An equal sequence still
+    // declares the same edges, including their order and previous-frame qualification.
+    internal static bool SameView(in WorldView held, in WorldView next) =>
+        (held with { Reads = next.Reads, PreviousReads = next.PreviousReads }) == next &&
+        SameReads(held.Reads, next.Reads) && SameReads(held.PreviousReads, next.PreviousReads);
+
+    private static bool SameReads(IReadOnlyList<string>? held, IReadOnlyList<string>? next) {
+        if (ReferenceEquals(held, next)) { return true; }
+        if ((held?.Count ?? 0) != (next?.Count ?? 0)) { return false; }
+        for (var i = 0; i < (held?.Count ?? 0); i++) {
+            if (held![i] != next![i]) { return false; }
+        }
+        return true;
+    }
+
     internal bool OnlySkySightChanged(WorldViewInstances previous) {
-        if (Views.Count != previous.Views.Count || !NestedSources.SequenceEqual(previous.NestedSources)) { return false; }
+        if (Views.Count != previous.Views.Count || NestedSources.Count != previous.NestedSources.Count) { return false; }
+        for (var index = 0; index < NestedSources.Count; index++) {
+            if (NestedSources[index] != previous.NestedSources[index]) { return false; }
+        }
         for (var index = 0; index < Views.Count; index++) {
             var held = previous.Views[index];
             var next = Views[index];
 
             if (((held.Demand ^ next.Demand) & ~WorldViewDemand.SkySeen) != 0 ||
-                (held with { Demand = next.Demand }) != next) { return false; }
+                !SameView(held with { Demand = next.Demand }, in next)) { return false; }
         }
         return true;
     }
@@ -297,7 +315,7 @@ public sealed class WorldViewSet {
                 if (entry.View.FilmsWorld != view.FilmsWorld) {
                     m_entries.RemoveAt(index: index);
                     Set(view: in view);
-                } else if (entry.View != view) {
+                } else if (!WorldViewInstances.SameView(entry.View, in view)) {
                     entry.View = view;
                     m_changed = true;
                 }

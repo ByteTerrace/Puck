@@ -222,8 +222,8 @@ public sealed partial class SdfWorldTablesUploadLawTests {
     public void ADeviceLossRebuildsTheResidencysTablesOwingEveryTable() {
         const int Slots = 24;
 
-        // The device's clock stands still, so no background work is metered in beyond the budget's first credit.
-        var gpu = new UploadModelGpu(clock: VirtualClock.ForDevice());
+        var clock = VirtualClock.ForDevice();
+        var gpu = new UploadModelGpu(clock: clock);
         var transforms = Transforms(slots: Slots);
         // One produced frame of a still producer: every later render owes nothing but what an engine rebuild owes.
         var moved = new SdfMovedTransforms();
@@ -253,6 +253,20 @@ public sealed partial class SdfWorldTablesUploadLawTests {
 
         node.ProduceFirstFrame(context: in context);
 
+        // A ring turn warms the frame tables, but can still race a background bake or lighting upload.
+        // Give those jobs their device time first, then measure the still producer with the clock stopped.
+        var tables = node.Tables!;
+        TestLiveness.Within(
+            frames: SdfTestSettling.SettleFrames,
+            step: () => {
+                clock.Advance(by: VirtualClock.Frame);
+                node.ProduceFrame(context: in context);
+                return (!node.MeshPathBake.Pending && !tables.MeshesLanding && !tables.DrawsAwaitMeshes &&
+                    tables.ShadowsStand && node.MeshIrradiance.Readiness.Settled);
+            },
+            building: () => (node.MeshIrradiance.HostWorking || tables.MeshesPacking),
+            reason: () => $"bake={node.MeshPathBake.Pending} landing={tables.MeshesLanding} draws={tables.DrawsAwaitMeshes} shadows={tables.ShadowsStand} lighting={node.MeshIrradiance.Readiness.Pending}"
+        );
         for (var produced = 0; (produced < SdfWorldTables.FrameRingSize); produced++) {
             node.ProduceFrame(context: in context);
         }

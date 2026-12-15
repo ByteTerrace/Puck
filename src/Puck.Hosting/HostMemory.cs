@@ -106,14 +106,21 @@ public static partial class HostMemory {
     /// <param name="processId">The process to inspect.</param>
     /// <returns>The bytes, or <see langword="null"/> when they cannot be read (the process exited, belongs to another user,
     /// the system predates the counter, or the host is neither Windows nor Linux).</returns>
-    public static long? HeldBytes(int processId) {
-        if (OperatingSystem.IsLinux()) { return LinuxResidentBytes(processId: processId); }
+    public static long? HeldBytes(int processId) => ProcessUsage(processId)?.Held;
+
+    // Keep resident holdings and private commit on the same counter sample. PrivateUsage
+    // includes nonresident private pages, while Held also includes resident shared sections.
+    internal static (long Held, long? PrivateCommit)? ProcessUsage(int processId) {
+        if (OperatingSystem.IsLinux()) {
+            return LinuxResidentBytes(processId) is { } held ? (held, null) : null;
+        }
         if (Counters(processId: processId) is not { } counters) { return null; }
 
         var privateResident = long.CreateSaturating(value: counters.PrivateWorkingSetSize);
         var shareable = Math.Max(val1: 0L, val2: (long.CreateSaturating(value: counters.WorkingSetSize) - privateResident));
 
-        return (privateResident + Math.Min(val1: shareable, val2: long.CreateSaturating(value: counters.SharedCommitUsage)));
+        return (privateResident + Math.Min(val1: shareable, val2: long.CreateSaturating(value: counters.SharedCommitUsage)),
+            long.CreateSaturating(counters.PrivateUsage));
     }
     /// <summary>Reads the commit of the sections the paging file backs that a process maps
     /// (<c>PROCESS_MEMORY_COUNTERS_EX2.SharedCommitUsage</c>), resident or not.</summary>

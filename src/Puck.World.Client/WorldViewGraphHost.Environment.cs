@@ -7,6 +7,7 @@ namespace Puck.World.Client;
 public sealed partial class WorldViewGraphHost {
     private readonly Dictionary<string, SdfWorldResidency> m_environmentResidencies = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, SdfWorldResidency?> m_environmentViews = new(comparer: StringComparer.Ordinal);
+    private readonly HashSet<string> m_environmentSources = new(StringComparer.Ordinal);
 
     /// <summary>The environment package sharing this host's existing residency and view resolution.</summary>
     public SdfSkyEnvironmentPasses? Environment { get; set; }
@@ -15,11 +16,16 @@ public sealed partial class WorldViewGraphHost {
         foreach (var name in m_environmentResidencies.Keys) { Environment?.Unregister(name: name); }
         m_environmentResidencies.Clear();
         m_environmentViews.Clear();
+        m_environmentSources.Clear();
     }
     private bool EnvironmentChanged() {
         if ((Pickers is null) || (Environment is null)) { return false; }
         foreach (var pair in m_environmentViews) {
-            if (!ReferenceEquals(objA: pair.Value, objB: Pickers.ViewOf(instance: pair.Key)?.Residency)) { return true; }
+            var current = Pickers.ViewOf(instance: pair.Key)?.Residency;
+            if (current is null && pair.Value is not null && !m_environmentSources.Contains(pair.Key)) {
+                current = ViewScenes?.SharedEnvironment(pair.Key);
+            }
+            if (!ReferenceEquals(pair.Value, current)) { return true; }
         }
         return false;
     }
@@ -44,12 +50,30 @@ public sealed partial class WorldViewGraphHost {
                 sourceViews[name] = (resolved.View, instance);
             }
         }
+        // Do not create an environment for a dormant registration. A session may only declare a
+        // read of an environment already provided by an actual camera of the same residency.
+        if (ViewScenes is { } scenes) {
+            foreach (var instance in set.Instances) {
+                if (instance.ExternalPackage != RenderGraphPackageCatalog.SdfWorld ||
+                    m_environmentViews[instance.Name] is not null ||
+                    scenes.SharedEnvironment(instance.Name) is not { IsReleased: false } shared) { continue; }
+                var name = WorldViewNames.Environment(shared.Name);
+                if (!ReferenceEquals(desired.GetValueOrDefault(name), shared)) { continue; }
+                byView.Add(instance.Name, name);
+                m_environmentViews[instance.Name] = shared;
+            }
+        }
         foreach (var pair in m_environmentResidencies) {
             if (!desired.TryGetValue(key: pair.Key, value: out var next) || !ReferenceEquals(objA: pair.Value, objB: next)) {
                 Environment.Unregister(name: pair.Key);
             }
         }
-        foreach (var pair in desired) { Environment.Register(name: pair.Key, residency: pair.Value, view: sourceViews[pair.Key].View); }
+        m_environmentSources.Clear();
+        foreach (var pair in desired) {
+            var source = sourceViews[pair.Key];
+            m_environmentSources.Add(source.Instance.Name);
+            Environment.Register(name: pair.Key, residency: pair.Value, view: source.View);
+        }
         m_environmentResidencies.Clear();
         foreach (var pair in desired) { m_environmentResidencies.Add(key: pair.Key, value: pair.Value); }
 
