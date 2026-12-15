@@ -221,7 +221,7 @@ world.screenshot glacier.png presented
 world.wait captures 60
 ```
 
-Read `detail-bias`, `over-limit` and `region-refused` at each stop and inspect the water from `glacier`. The RTX 2060 warm player at `ca460676ec` fits the original set under 4,096 MiB. At `meadow` it settled with `over-limit=0B` and `region-refused=0`, and the lake drew from `glacier`. This reading did not exercise coarsening. A lower limit can exercise the transition to coarser meshes. For example, `host.memory budget device 3288334336` sets a 3,136 MiB limit.
+Read `detail-bias`, `over-limit` and `region-refused` at each stop and inspect the water from `glacier`. The RTX 2060 benchmark build at `ca460676ec` started with an empty cache. The original set fit under 4,096 MiB. At `meadow` it settled with `over-limit=0B` and `region-refused=0`, and the lake drew from `glacier`. This reading did not exercise coarsening. A lower limit can exercise the transition to coarser meshes. For example, `host.memory budget device 3288334336` sets a 3,136 MiB limit.
 
 ### The mesh region's mapped backing
 
