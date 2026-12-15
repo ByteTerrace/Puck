@@ -368,9 +368,9 @@ internal static partial class SdfDualContouring {
         var crossedCount = grid.CrossedFineCells.Length;
         var crossedCoarseCount = grid.CrossedCoarseCells.Length;
         // Per crossed coarse cell that contours whole, by its coarse index, its topology (TopologyAt) and its first vertex.
-        using var coarseCells = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossedCoarseCount, observer: grid.Workspace);
+        var coarseCells = new CellIndex(scope, crossedCoarseCount);
         // Per crossed fine cell, by its fine key, its topology (Topology) and its first vertex.
-        using var fineCells = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossedCount, observer: grid.Workspace);
+        var fineCells = new CellIndex(scope, crossedCount);
         // NumberCells fixes the exact size of every vertex buffer before placement writes it.
         using var positions = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var normals = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
@@ -463,7 +463,7 @@ internal static partial class SdfDualContouring {
                     var (cx, cy, cz) = ((index % coarseX), ((index / coarseX) % coarseY), (index / (coarseX * coarseY)));
                     var topology = Topology(mask, cx * factor.X, cy * factor.Y, cz * factor.Z, factor);
 
-                    coarseCells.Add(key: index, value: (((ushort)topology), vertexCount));
+                    coarseCells.Add(index, (ushort)topology, vertexCount);
                     AddVertices(owner: ClosingOwner(cx, cy, cz), stride: factor, topology: topology, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
                     continue;
                 }
@@ -475,10 +475,9 @@ internal static partial class SdfDualContouring {
                     var (fx, fy, fz) = grid.Coordinates(crossedCell.Corner);
 
                     if (((fx / factor.X) != hx) || ((fy / factor.Y) != hy) || ((fz / factor.Z) != hz)) { break; }
-                    var key = FineKey(x: fx, y: fy, z: fz);
                     var topology = Topology(crossedCell.Mask, fx, fy, fz, SdfLatticeAxes.One);
 
-                    fineCells.Add(key: key, value: (((ushort)topology), vertexCount));
+                    fineCells.Add(crossedCell.Corner, (ushort)topology, vertexCount);
                     AddVertices(owner: OwnerOf(cx: hx, cy: hy, cz: hz, fx: fx, fy: fy, fz: fz, index: refinedAt), stride: SdfLatticeAxes.One, topology: topology, x: fx, y: fy, z: fz);
                 }
             }
@@ -557,7 +556,7 @@ internal static partial class SdfDualContouring {
                 return ((coarseCells.TryGetValue(key: CoarseIndex(x: cx, y: cy, z: cz), value: out var whole) && (EdgesOfPatch[whole.Topology].Length == 1)) ? whole.Vertex : -1);
             }
 
-            var key = FineKey(x: fx, y: fy, z: fz);
+            var key = grid.Corner(fx, fy, fz);
 
             return ((fineCells.TryGetValue(key: key, value: out var fine) && (EdgesOfPatch[fine.Topology].Length == 1)) ? fine.Vertex : -1);
         }
@@ -687,6 +686,8 @@ internal static partial class SdfDualContouring {
             yield return false;
         }
 
+        coarseEdges.Free();
+
         // Emits the quads of the crossing edges from `start` to `end` that a refined cell touches: every sign-changing edge
         // of a crossed fine cell, once, in ascending key order.
         void FineQuads(int start, int end) {
@@ -726,7 +727,7 @@ internal static partial class SdfDualContouring {
                     cell[v] = (at[v] - ((corner < 2) ? 1 : 0));
                     // The crossed fine list already proves refinement. Only a missing member needs
                     // the coarse coordinates and band lookup that distinguish a seam from an empty cell.
-                    if (fineCells.TryGetValue(FineKey(cell[0], cell[1], cell[2]), out var fine)) {
+                    if (fineCells.TryGetValue(grid.Corner(cell[0], cell[1], cell[2]), out var fine)) {
                         var du = at[u] - cell[u];
                         var dv = at[v] - cell[v];
                         if (!touchesRefined) {
@@ -801,6 +802,8 @@ internal static partial class SdfDualContouring {
         if (!merges) {
             grid.Phase("refined-direct");
             HandOff(grid, positions.GetSpan(), features.GetSpan(), solveds.GetSpan(), besides.GetSpan(), handoffs.GetSpan(), CellVertex);
+            fineCells.Free();
+            coarseCells.Free();
             var sides = RentedScope.Allocate<int>(products, quads.Length);
             var corners = RentedScope.Allocate<long>(products, quadCorners.Length);
             var axes = RentedScope.Allocate<sbyte>(products, quadAxes.Length);
@@ -811,6 +814,9 @@ internal static partial class SdfDualContouring {
                 quadAxes.AsSpan(start, count).CopyTo(axes.Span[start..]);
                 yield return false;
             }
+            quads.Free();
+            quadCorners.Free();
+            quadAxes.Free();
             foreach (var _ in Finish(grid, products, positions, normals, anchors, patches, features, solveds, besides,
                 sides, corners, axes, helpersIdle, extracted)) { yield return false; }
             yield break;
@@ -904,6 +910,42 @@ internal static partial class SdfDualContouring {
             yield return false;
         }
         defects.Value = (open, nonManifold);
+    }
+
+    // The lattice already knows the exact number of distinct cells. Number once,
+    // then read four neighbours per edge. Keep the topology and first vertex in
+    // the same record as the key. First is one-based so zero marks an unused slot.
+    private readonly record struct IndexedCell(long Key, int First, ushort Topology);
+    private readonly struct CellIndex {
+        private readonly OwnedBuffer<IndexedCell> m_slots;
+        public CellIndex(RentedScope scope, int count) {
+            m_slots = scope.Buffer<IndexedCell>(checked(2 * count + 1), clear: true);
+        }
+
+        public void Free() => m_slots.Free();
+
+        private static int Slot(Span<IndexedCell> slots, long key) {
+            var hash = InvertibleBitMix.Mix64((ulong)key) >> 32;
+            var at = (int)((hash * (uint)slots.Length) >> 32);
+            while (slots[at].First != 0 && slots[at].Key != key) {
+                if (++at == slots.Length) { at = 0; }
+            }
+            return at;
+        }
+
+        public void Add(long key, ushort topology, int vertex) {
+            var slots = m_slots.GetSpan();
+            ref var cell = ref slots[Slot(slots, key)];
+            if (cell.First != 0) { throw new InvalidOperationException("A contour cell was numbered twice."); }
+            cell = new(key, vertex + 1, topology);
+        }
+
+        public bool TryGetValue(long key, out (ushort Topology, int Vertex) value) {
+            var slots = m_slots.GetSpan();
+            ref readonly var cell = ref slots[Slot(slots, key)];
+            value = (cell.Topology, cell.First - 1);
+            return cell.First != 0;
+        }
     }
 
     // A cell ExtractRefined's numbering pass met: its topology (TopologyAt), the block its vertices merge into (OwnerOf) or
