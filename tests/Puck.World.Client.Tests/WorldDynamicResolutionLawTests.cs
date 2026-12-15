@@ -31,6 +31,31 @@ public sealed class WorldDynamicResolutionLawTests {
     private const int Hertz = 60;
     private const float Rise = ((float)(1d + WorldDynamicResolution.MaximumRise));
 
+    [Fact]
+    public void ScaledViewsReuseTheirQualityUntilAnInputChanges() {
+        var first = new WorldRenderDefaults();
+        var other = Puck.SignedDistance.SdfTolerance.Bound with { Edges = 0.75f };
+        var second = first with { Tolerance = other };
+        var settings = new WorldRenderSettings(defaults: first) { ToleranceScale = 1.25f };
+        Assert.Equal(other.Scaled(1.25f), settings.ToleranceOf(second));
+        Assert.Equal(0L, Puck.Abstractions.Counting.AllocationWindow.Least(() => {
+            _ = settings.RenderCeiling;
+            _ = settings.HeldRate(first);
+            _ = settings.ToleranceOf(second);
+            _ = settings.HeldRate(second);
+        }));
+
+        settings.ToleranceScale = 2f;
+        Assert.Equal(other.Scaled(2f), settings.ToleranceOf(second));
+        settings.Tolerance = other;
+        Assert.Equal(other.Scaled(2f), settings.ToleranceOf(first));
+        settings.ViewsRate = new Puck.SignedDistance.SdfViewsRate(Detail: 0.5f);
+        Assert.Equal(settings.ViewsRate.Under(other.Scaled(2f)), settings.HeldRate(first));
+        settings.Reference = true;
+        Assert.Same(Puck.SignedDistance.SdfTolerance.Reference, settings.ToleranceOf(first));
+        Assert.Null(settings.HeldRate(first));
+    }
+
     [InlineData(1f)]
     [InlineData(0.99f)]
     [InlineData(0.9376f)]

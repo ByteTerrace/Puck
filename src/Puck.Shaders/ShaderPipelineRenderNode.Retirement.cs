@@ -282,8 +282,8 @@ public sealed partial class ShaderPipelineRenderNode {
             m_held.Add(item: new HeldResource(
                 Bytes: 0UL,
                 Handle: surface.ImageHandle,
-                Resource: new HeldBindingRetirement(lease: lease),
-                Leased: true
+                Resource: null,
+                Lease: lease
             ));
         }
     }
@@ -313,10 +313,10 @@ public sealed partial class ShaderPipelineRenderNode {
 
             m_held.RemoveAt(index: index);
 
-            if (held.Leased) {
+            if (held.Lease is { } lease) {
                 // Every submission that reads this image holds its own lease, including this node's. Dropping the
                 // publication needs no future submission, which a paused node may never make.
-                held.Resource.Dispose();
+                lease.Retire();
 
                 continue;
             }
@@ -500,7 +500,10 @@ public sealed partial class ShaderPipelineRenderNode {
     private void ReleaseRetired() {
         m_retired.Release(ulong.MaxValue, retired => retired.Dispose(completed: false, node: this));
         foreach (var retired in m_retiredPublications) { retired.Dispose(completed: false, node: this); }
-        foreach (var held in m_held) { held.Resource.Dispose(); }
+        foreach (var held in m_held) {
+            if (held.Lease is { } lease) { lease.Retire(); }
+            else { held.Resource!.Dispose(); }
+        }
         m_retiredPublications.Clear();
         m_retiredBytes = 0;
         m_completedSubmissions = m_submissions;
@@ -535,8 +538,10 @@ public sealed partial class ShaderPipelineRenderNode {
 
     // An owned published allocation or image copy, detached from replaced objects. Leased marks an image another
     // instance owns, held under the node's existing image lease. Buffers never take such a lease.
-    private readonly record struct HeldResource(nint Handle, IDisposable Resource, ulong Bytes, bool Leased = false,
-        ShaderPipelineResourceKind Kind = ShaderPipelineResourceKind.Image);
+    private readonly record struct HeldResource(nint Handle, IDisposable? Resource, ulong Bytes, GpuImageLease? Lease = null,
+        ShaderPipelineResourceKind Kind = ShaderPipelineResourceKind.Image) {
+        public bool Leased => Lease.HasValue;
+    }
     // Objects replaced by an install or a selection, or a held allocation no longer published, waiting for the submission
     // that retires them. Publications wait for transfer, a reader-lag submission, or a notification held by the
     // runtime frame's actual last reader. No retired object retains a reusable fence.
