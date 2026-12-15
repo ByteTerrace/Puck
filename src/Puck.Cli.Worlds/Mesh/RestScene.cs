@@ -318,6 +318,11 @@ public sealed class RestScene {
     /// <param name="group">The bake group.</param>
     /// <returns>The placement's id, or <see langword="null"/>.</returns>
     public string? Placement(SdfMeshBakeGroup group) => Pick(group.FirstInstance)?.Placement;
+    // Only a rigid catalogue entry has a second, unscaled bake when no copy is drawn.
+    // Other dynamic slots always take their own authored scale.
+    internal bool IsRigidTemplate(SdfMeshBakeGroup group) =>
+        group.Dynamic && m_rigidTemplates.ContainsKey(group.Slot);
+
     /// <summary>Returns the body whose pool carries a dynamic group's slot, or <see langword="null"/> for a static
     /// group.</summary>
     /// <param name="group">The group.</param>

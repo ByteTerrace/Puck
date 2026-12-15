@@ -149,6 +149,77 @@ public sealed class MeshCommandTests {
         Assert.EndsWith(" tip", scene.Label(group, owner), StringComparison.Ordinal);
         Assert.Equal(new Vector3(x: 0, y: 4, z: 0), scene.ToWorld(group)(creation.EngineDocument.Shapes![0].Position.Value));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStoredRigidTemplatePrefersItsDrawnScaleAndKeepsTheExactStoredKey(bool live) {
+        using var directory = new TemporaryDirectory(prefix: "puck-mesh-template-");
+        var world = directory.WriteText("piece.puck", """
+            schema: "puck.world.definition.v1"
+            documentId: "piece"
+            prototypes {
+              prototype "piece" {
+                document {
+                  name: "piece"
+                  palette [{ color: "#FAEACF" }]
+                  schema: "puck.creation.v2"
+                  shape Sphere "tip" {
+                    material: 0
+                    position [0, 0.5, 0]
+                    scale [0.1, 0.1, 0.1]
+                  }
+                }
+              }
+            }
+            looks [{
+              name: "piece", scale: 1.5, source: creation(prototypeId: piece)
+              motion { cues [], replayFrames: false, secondsPerFrame: 0 }
+            }]
+            """);
+        Assert.True(CliWorldDocuments.TryLoad(world, out var definition, out var path, out var why), why);
+        var scene = RestScene.Compose(definition, path);
+        var far = Puck.World.Client.WorldRenderFarDistance.Resolve(definition.Render);
+        var active = Assert.Single(scene.Plan(far, static _ => SdfMeshTier.Last));
+        var parked = scene.Transforms.ToArray();
+        Assert.Equal(1.5f, parked[active.Slot].Scale);
+        parked[active.Slot] = parked[active.Slot] with { Scale = 1f };
+        var dormant = Assert.Single(SdfMeshBakeGroup.Plan(scene.Program, parked, far,
+            static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic), tier: _ => active.Tier - 1));
+        Assert.NotEqual(active.Shape, dormant.Shape);
+        Assert.True(dormant.Tier < active.Tier);
+
+        var cache = directory.PathOf("cache");
+        var store = CliWorldDocuments.MeshStore(cache);
+        Assert.True(SdfMeshAudit.TryEvaluator(SdfMeshAudit.Field(scene.Program, dormant), out var field, out var refusal), refusal);
+        var mesh = SdfMeshContour.Bake(field, new(-0.15f, 0.35f, -0.15f), new(0.15f, 0.65f, 0.15f), 13);
+        Assert.True(store.Write(7, dormant.Sealed, mesh, dormant.MaterialOrder));
+        if (live) { Assert.True(store.Write(7, active.Sealed, mesh, active.MaterialOrder)); }
+
+        void Check(SdfMeshBakeGroup expected, params string[] options) {
+            var (code, output) = Invoke(["mesh", "audit", "--world", world, "--cache-dir", cache,
+                "--identity", "00000000000000000000000000000007", .. options]);
+            Assert.True(code == 0, output);
+            Assert.Contains("coverage ordinary: 1 audited, 0 unstored, 0 empty, 0 refused", output);
+            Assert.Contains($"piece body 0 tip prototype=piece {expected.Keys} tier={expected.Tier}:", output);
+            Assert.Contains("audited totals: 0 open edges, 0 non-manifold edges, 0 flipped, 0 uncovered", output);
+            Assert.Contains(", 0.750,", output);
+        }
+        Check(live ? active : dormant);
+        Check(dormant, "--group", $"shape={dormant.Shape:x32}");
+        Check(dormant, "--tier", dormant.Tier.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (live) {
+            Check(active, "--eye", "0,0,10000");
+        } else {
+            // A request for another rung cannot borrow the only cached mesh of the same prototype.
+            var (code, output) = Invoke("mesh", "audit", "--world", world, "--cache-dir", cache,
+                "--identity", "00000000000000000000000000000007", "--tier",
+                active.Tier.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Assert.NotEqual(0, code);
+            Assert.Contains("coverage ordinary: 0 audited, 1 unstored, 0 empty, 0 refused", output);
+        }
+    }
+
     // mesh identity prints this build's bake identity with its parts, names nothing changed against itself, says how the
     // walk reached a member, and refuses a backend it has no kernels for and a directory holding no build.
     [Fact]

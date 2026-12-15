@@ -182,12 +182,9 @@ public static class MeshCommand {
         }
         var scene = RestScene.Compose(choose: choose, definition: definition, prototypes: request.Prototypes, sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
-        var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);
+        var tier = TierPlan(eye, scene.Transforms, request.Tier, request.ViewHeight);
         var groups = scene.Plan(farDistance: farDistance, tier: tier);
-        // A World stores each group at the tiers its demand asked, rarely its finest, so with no tier named each group is
-        // read at the finest tier the store holds it at: its geometry key is then the one the World's bake-begun line
-        // printed for it.
-        var unstored = (((request.Cpu) || (request.Tier > 0) || eye.HasValue) ? -1 : StoredTiers(farDistance: farDistance, groups: groups, identity: identity, scene: scene, store: store));
+        var unstored = ResolveStored(groups, scene, farDistance, store, identity, request, eye);
         var selected = groups.Where(predicate: group => Selected(group: group, request: request, scene: scene)).ToArray();
 
         // A pose of an operand's slot moves the cutter in the group's geometry: the group is planned again, keyed and baked
@@ -197,8 +194,9 @@ public static class MeshCommand {
 
             if (!ReferenceEquals(objA: posed, objB: scene)) {
                 scene = posed;
+                tier = TierPlan(eye, scene.Transforms, request.Tier, request.ViewHeight);
                 groups = scene.Plan(farDistance: farDistance, tier: tier);
-                if (unstored >= 0) { unstored = StoredTiers(farDistance: farDistance, groups: groups, identity: identity, scene: scene, store: store); }
+                unstored = ResolveStored(groups, scene, farDistance, store, identity, request, eye);
                 selected = [.. groups.Where(predicate: group => Selected(group: group, request: request, scene: scene))];
             }
         }
@@ -743,10 +741,53 @@ public static class MeshCommand {
     internal static string Millimetres(float metres, string format = "0.0") => (metres * 1000f).ToString(format: format, provider: CultureInfo.InvariantCulture);
 
 
+    // The rest scene stands every look. A World may have baked a rigid template before any copy of it
+    // stood, at the unit scale WorldRigidAssets.PackTemplates uses for that case. Search the active
+    // scale's ladder first. A key in --group can also select the other scale explicitly.
+    private static int ResolveStored(List<SdfMeshBakeGroup> groups, RestScene scene, float farDistance,
+        SdfMeshStore store, UInt128 identity, AuditRequest request, Vector3? eye) {
+        if (request.Cpu) { return -1; }
+        var automatic = request.Tier == 0 && eye is null;
+        var missing = automatic ? StoredTiers(groups, scene, scene.Transforms, farDistance, store, identity) : -1;
+        if (missing == 0 && request.Group is null) { return 0; }
+
+        List<int> ordinals = [];
+        List<SdfMeshBakeGroup> candidates = [];
+        Puck.SignedDistance.DynamicTransform[]? dormant = null;
+        for (var i = 0; i < groups.Count; i++) {
+            var group = groups[i];
+            if (group.ScaleSteps == 0 || !scene.IsRigidTemplate(group)) { continue; }
+            if (store.Holds(identity, group.Sealed) && (request.Group is null || Selected(group, scene, request))) { continue; }
+            dormant ??= [.. scene.Transforms];
+            dormant[group.Slot] = dormant[group.Slot] with { Scale = 1f };
+            ordinals.Add(i);
+            candidates.Add(group);
+        }
+        if (dormant is null) { return missing; }
+
+        // Refresh changes only the candidate groups. Keep the original body and copy transforms for
+        // labels and world positions, and the selected group's own field, material numbering and bounds.
+        _ = SdfMeshBakeGroup.Refresh(candidates, scene.Program, dormant, farDistance,
+            static _ => true, static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic),
+            scene.Program.Sampled, TierPlan(eye, dormant, request.Tier, request.ViewHeight));
+        if (automatic) { _ = StoredTiers(candidates, scene, dormant, farDistance, store, identity); }
+        for (var i = 0; i < candidates.Count; i++) {
+            var candidate = candidates[i];
+            if (!store.Holds(identity, candidate.Sealed)) { continue; }
+            var at = ordinals[i];
+            if (store.Holds(identity, groups[at].Sealed)) {
+                if (!Selected(candidate, scene, request)) { continue; }
+            } else if (automatic) { missing--; }
+            groups[at] = candidate;
+        }
+        return missing;
+    }
+
     // Plans each group of a finest-tier plan again, in place, at the finest tier the store holds a mesh of it at under the
     // identity, rung by rung from the finest, and returns how many it holds at none; those are planned at their finest
     // again. Only the tier moves, so each group keeps its place in the plan.
-    private static int StoredTiers(List<SdfMeshBakeGroup> groups, RestScene scene, float farDistance, SdfMeshStore store, UInt128 identity) {
+    private static int StoredTiers(List<SdfMeshBakeGroup> groups, RestScene scene,
+        IReadOnlyList<Puck.SignedDistance.DynamicTransform> transforms, float farDistance, SdfMeshStore store, UInt128 identity) {
         var held = new HashSet<SdfMeshBakeGroup>(comparer: ReferenceEqualityComparer.Instance);
         static SdfMeshBakeGroup Create(int selector, bool dynamic) => new(dynamic: dynamic, selector: selector);
 
@@ -770,22 +811,22 @@ public static class MeshCommand {
             rung = nextTier - 1;
             _ = SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program,
                 sampled: scene.Program.Sampled, stale: group => !held.Contains(group) && nextTier > group.Tier && nextTier <= group.CoarsestTier,
-                tier: _ => nextTier, transforms: scene.Transforms);
+                tier: _ => nextTier, transforms: transforms);
         }
 
-        _ = SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program, sampled: scene.Program.Sampled, stale: group => !held.Contains(item: group), transforms: scene.Transforms);
+        _ = SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program, sampled: scene.Program.Sampled, stale: group => !held.Contains(item: group), transforms: transforms);
         return (groups.Count - held.Count);
     }
     // The tier each group is planned at: one rung for every group, or the rung one eye demands at each group's box, as a
     // residency's bake plans it (SdfMeshPathBake) with a 60-degree view of the given height; the plan holds either to the
     // rungs that change the group's mesh.
-    private static Func<SdfMeshBakeGroup, int> TierPlan(RestScene scene, int tier, Vector3? eye, int viewHeight) {
+    private static Func<SdfMeshBakeGroup, int> TierPlan(Vector3? eye, IReadOnlyList<Puck.SignedDistance.DynamicTransform> transforms, int tier, int viewHeight) {
         if (eye is not { } at) { return _ => tier; }
 
         var demand = new SdfMeshDemand();
 
         demand.Place(eye: at, height: (uint)viewHeight, tanHalfFieldOfView: MathF.Tan(x: (MathF.PI / 6f)));
-        return group => SdfMeshTier.Of(pixel: demand.PixelAt(group: group, transforms: scene.Transforms));
+        return group => SdfMeshTier.Of(pixel: demand.PixelAt(group: group, transforms: transforms));
     }
     // What the verb was asked: the world, which groups, which store and identity, which tier, and what to report.
     private sealed record AuditRequest(string World, IReadOnlyList<string> Prototypes, IReadOnlyList<string> Choose, string? Group, string? CacheRoot, string? Build, string? Identity, string Backend, int Top, int Worst, string? Images, bool History, bool Cpu, int Level, bool FieldLevels, bool LocalAim, string? Pose, int Tier, string? Eye, int ViewHeight, int Wait);
