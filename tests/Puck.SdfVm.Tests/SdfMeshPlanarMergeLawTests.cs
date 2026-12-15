@@ -13,6 +13,19 @@ namespace Puck.SdfVm.Tests;
 /// </summary>
 public sealed class SdfMeshPlanarMergeLawTests {
     [Fact]
+    public void DroppingASlightlyRaisedCentreKeepsTheGridOfTheWeldedSites() {
+        Vector3[] positions = [new(19, -1, 0), new(21, -1, 0), new(21, 1, 0), new(19, 1, 0), new(20, 0, 0.000004f)];
+        uint[] indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
+        var mesh = new SdfMesh(positions, indices, Enumerable.Repeat(Vector3.UnitZ, positions.Length).ToArray());
+        var merged = SdfMeshPlanarMerge.Merge(mesh);
+        Assert.Equal(2, merged.TriangleCount);
+        Assert.Equal(0f, merged.PositionHigh.Z);
+        Assert.True(mesh.PositionHigh.Z > merged.PositionHigh.Z);
+        Assert.Equal(mesh.VertexGrid, merged.VertexGrid);
+        Assert.Equal(mesh.VertexGrid, SdfMeshChunks.Bake(mesh).VertexGrid);
+    }
+
+    [Fact]
     public void ABlendZoneKeepsItsInteriorVerticesAndEveryTuple() {
         var plane = Plane(material: static (_, _) => 0, member: static (_, _) => SdfMesh.NoMember);
 

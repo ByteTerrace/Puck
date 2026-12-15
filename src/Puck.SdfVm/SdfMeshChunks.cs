@@ -555,7 +555,7 @@ public static class SdfMeshChunks {
                     m_joinedMaterials.Length == 0 ? default : m_joinedMaterials.Slice(m_triangleBase, binTriangles));
                 if (!m_check.Advance(budget)) { return false; }
                 m_chunks[part] = new SdfMesh(m_check) {
-                    Products = mesh.Products?.Child(), BakeCell = mesh.BakeCell, BakedSites = m_localSites,
+                    Products = mesh.Products?.Child(), BakeCell = mesh.BakeCell, BakedSites = m_localSites, VertexGrid = mesh.VertexGrid,
                 };
                 m_check = null;
                 m_vertexBase += m_count;
@@ -566,7 +566,9 @@ public static class SdfMeshChunks {
 
             m_check ??= new SdfMesh.Construction(m_joinedPositions, m_joinedIndices, m_joinedNormals, m_joinedMaterials);
             if (!m_check.Advance(budget)) { return false; }
-            return End(pieces: new Pieces(chunks: m_chunks, joined: new SdfMesh(m_check) { Products = mesh.Products, BakeCell = mesh.BakeCell }));
+            return End(pieces: new Pieces(chunks: m_chunks, joined: new SdfMesh(m_check) {
+                Products = mesh.Products, BakeCell = mesh.BakeCell, VertexGrid = mesh.VertexGrid,
+            }));
         }
     }
 
@@ -677,7 +679,14 @@ public static class SdfMeshChunks {
             // of its attributes in order.
             for (var part = 0; (part < m_pieces.Length); part++) {
                 if ((m_pieces[part].VertexCount != m_vertexCounts[part]) || (m_pieces[part].Clusters is not null)) {
-                    foreach (var _ in SdfMeshChunks.JoinSteps(m_pieces, joined.Products, null, complete)) { yield return false; }
+                    var low = joined.PositionLow;
+                    var high = joined.PositionHigh;
+                    for (var i = 0; i < m_pieces.Length; i++) {
+                        if ((i & 1023) == 1023) { yield return false; }
+                        low = Vector3.Min(low, m_pieces[i].PositionLow);
+                        high = Vector3.Max(high, m_pieces[i].PositionHigh);
+                    }
+                    foreach (var _ in SdfMeshChunks.JoinSteps(m_pieces, joined.Products, joined.GridFor(low, high), complete)) { yield return false; }
                     yield break;
                 }
             }

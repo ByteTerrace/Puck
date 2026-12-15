@@ -1627,7 +1627,11 @@ public static class SdfMeshPlanarMerge {
 
             m_check ??= new SdfMesh.Construction(indices: m_builtIndices, members: m_mesh.Members, normals: m_keptNormals, positions: m_keptPositions, triangleMaterials: m_builtMaterials, vertexMembers: m_keptMembers, influences: m_keptInfluences);
             if (!m_check.Advance(budget)) { return false; }
-            return End(merged: new SdfMesh(m_check) { Products = m_mesh.Products, BakeCell = m_mesh.BakeCell, BakedSites = m_keptSites });
+            // A removed interior vertex can set a bound by a few ulps. Fitting the grid
+            // again would move every code and could join two retained sites on a crease.
+            return End(merged: new SdfMesh(m_check) {
+                Products = m_mesh.Products, BakeCell = m_mesh.BakeCell, BakedSites = m_keptSites, VertexGrid = m_mesh.VertexGrid,
+            });
         }
         private int Orient(int a, int b, int c) => SdfMeshPlanarMerge.Orient(ax: m_u[a], ay: m_w[a], bx: m_u[b], by: m_w[b], cx: m_u[c], cy: m_w[c]);
         private bool InCircle(int a, int b, int c, int d) => SdfMeshPlanarMerge.InCircle(ax: m_u[a], ay: m_w[a], bx: m_u[b], by: m_w[b], cx: m_u[c], cy: m_w[c], dx: m_u[d], dy: m_w[d]);
