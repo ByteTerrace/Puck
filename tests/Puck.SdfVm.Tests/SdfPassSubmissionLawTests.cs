@@ -40,6 +40,30 @@ public sealed class SdfPassSubmissionLawTests : SdfWorldPassesTestBase {
         Assert.Empty(residency.InFlightShadeIdentities);
     }
     [Fact]
+    public void WarmSlotsReuseOnlyCompletedOrDiscardedShadeSubmissions() {
+        using var before = ShadeResidency("before");
+        using var after = ShadeResidency("after");
+        var slots = new SdfShadeSlots(2, new RenderGraphGeneration());
+        var first = ShadePlan("first");
+        var second = ShadePlan("second");
+        slots.Recorded(0, before, first);
+        slots.Submitted(0);
+
+        var allocated = Puck.Abstractions.Counting.AllocationWindow.Least(() => {
+            slots.Recorded(1, before, first);
+            slots.Recorded(1, after, second);
+            slots.Submitted(1);
+            slots.Completed(1);
+        });
+
+        Assert.Equal(0L, allocated);
+        Assert.Empty(after.InFlightShadeIdentities);
+        Assert.Equal(first.Identities, before.InFlightShadeIdentities);
+        slots.Completed(0);
+        Assert.Empty(before.InFlightShadeIdentities);
+    }
+
+    [Fact]
     public void ASwitchedRecorderRetiresEachSubmissionOnTheResidencyThatRecordedIt() {
         using var before = ShadeResidency(name: "before");
         using var after = ShadeResidency(name: "after");
