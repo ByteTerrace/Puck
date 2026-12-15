@@ -48,6 +48,26 @@ public sealed class SdfSelectionFeedbackLawTests {
     }
 
     [Fact]
+    public void AFixedDrawAloneMaySkipThePoseCarryAndClipReads() {
+        using var rig = new Rig(1);
+        var fixedDraw = HostDraw("fixed", 1);
+        var carried = HostDraw("carried", 2) with { CarryTranslation = Vector3.UnitX };
+        var clipped = HostDraw("clipped", 3) with { ClipPlane = Vector4.UnitY };
+        var slotted = HostDraw("slotted", 4) with { FrameSlot = 0 };
+        var scaled = HostDraw("scaled", 5) with { CarryScale = 2f };
+        var rotated = HostDraw("rotated", 6) with { CarryRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f) };
+
+        LandRootCut(rig, Frame(rig.LiveProgram, 0, Transforms(1)) with { MeshDraws = [fixedDraw, carried, clipped, slotted, scaled, rotated] });
+        var records = MemoryMarshal.Cast<byte, uint>(rig.Gpu.DeviceLocalOf("mesh-draws").AsSpan());
+
+        for (var row = 0; row < 6; row++) {
+            var flags = records[(row * SdfMeshRecord.DrawWords) + SdfMeshRecord.SelectionFlagsWord];
+
+            Assert.Equal(row == 0, (flags & SdfMeshRecord.AffineOnlyFlag) != 0);
+        }
+    }
+
+    [Fact]
     public void AShadowAudienceSwitchChangesOnlyTheOwnCasters() {
         using var rig = new Rig(1);
         var neutral = HostDraw("neutral", 1);

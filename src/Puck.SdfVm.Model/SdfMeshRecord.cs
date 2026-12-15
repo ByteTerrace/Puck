@@ -136,6 +136,9 @@ public static class SdfMeshRecord {
     public const uint SkinBoundFlag = (1u << 16);
     /// <summary>The row belongs exclusively to a settled product view of this world.</summary>
     public const uint FarOverlayFlag = (1u << 17);
+    /// <summary>A raster vertex needs just the fixed affine placement in its record. There is no
+    /// slot, deformation, thinning, portal transform or clipping plane to apply.</summary>
+    public const uint AffineOnlyFlag = (1u << 18);
     /// <summary>The object key bit a bake group's key carries and a placed copy's never does: the keys split the range in
     /// two halves (<c>SdfMeshDresser</c>), so a kernel tells a rigid copy's draw from a group's by its key alone.</summary>
     public const uint GroupObjectKeyBit = ((ObjectKeyMask >> 1) + 1u);

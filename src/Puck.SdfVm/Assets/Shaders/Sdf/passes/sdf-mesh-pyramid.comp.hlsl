@@ -115,7 +115,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3
     SdfMeshPyramidLayout layout = sdfMeshPyramidLayout(dims, words);
     uint levels = layout.levels;
     // The occlusion's pattern step (sdfMeshPattern), which turns each level's choice of child.
-    uint step = (passGroup.historyFrames & 7u);
+    uint step = (sdfMeshSamplePhase(passGroup.historyFrames, passGroup.temporal) & 7u);
     bool inside = all(id.xy < sdfMeshPyramidExtent(dims, 1u));
 
     if ((levels > 0u) && inside) {

@@ -1,5 +1,5 @@
 // The glass reflections (SdfKernel.GlassReflections), which the glass shading pass records before it shades, on the
-// glass interface and over the same tile list and indirect arguments (SdfGlassRecorder): a group for each listed tile.
+// glass interface over the same tile list (SdfGlassRecorder). A group handles two consecutive tiles.
 // They are cells of passGroup.screenReflections render pixels a side laid out as the views' reflection records
 // (passes/sdf-views-reflections.hlsli), each traced this frame from its representative pixel (sdfViewsReflectionPhase),
 // and the shading reads a pixel's nearest cells as views read theirs (sdfViewsScreenRead). A representative whose nearest
@@ -29,7 +29,7 @@
 
 // The glass shading pass's detail row for the rays traced (SdfGlassRecorder.WorkDetails, in its order).
 static const uint SdfGlassReflectionRaysDetail = 5u;
-// The lanes of a group, which take a listed tile's cells in turn.
+// Each half of a group takes the cells of one listed tile in turn.
 static const uint SdfGlassReflectionLanes = 16u;
 
 // The record of the cell whose representative is `pixel`: what the screen answers of the mirror ray off its nearest pane
@@ -82,7 +82,7 @@ uint4 sdfGlassReflectionTrace(uint2 pixel, uint slot, uint2 extent, inout uint r
         worldFarDistance(view), outcome), sdfVisibilityPackNormal(face), dot((surfacePoint - view.position.xyz), face));
 }
 
-[numthreads(16, 1, 1)]
+[numthreads(32, 1, 1)]
 void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint2 extent = passGroup.imageExtent;
     uint words;
@@ -91,8 +91,13 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     sdfGlassTilesRW.GetDimensions(words, stride);
 
     uint capacity = sdfGlassTileCapacity(words);
-    uint tile = SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileListWord(capacity, (pushedIndex.index + group.x)), SdfGlassSiteTileList);
+    uint pair = group.x + group.y * SdfGlassReflectionPairsPerRow;
+    uint entry = (2u * pair) + (lane / SdfGlassReflectionLanes);
 
+    // The last pair can have only one tile, and the final dispatch row can be short.
+    if (entry >= min(capacity, sdfGlassTilesRW[SdfGlassTilesListedWord])) { return; }
+
+    uint tile = SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileListWord(capacity, entry), SdfGlassSiteTileList);
     uint slot;
 
     // A tile the pool held no slot for has no sums, so no front face, and the shading shades none of its pixels. Its cells
@@ -108,7 +113,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint2 phase = sdfViewsReflectionPhase(passGroup.historyFrames, cellEdge);
     uint rays = 0u;
 
-    for (uint index = lane; (index < (cellsAcross * cellsAcross)); index += SdfGlassReflectionLanes) {
+    for (uint index = (lane % SdfGlassReflectionLanes); (index < (cellsAcross * cellsAcross)); index += SdfGlassReflectionLanes) {
         uint2 cell = (firstCell + uint2((index % cellsAcross), (index / cellsAcross)));
 
         if (any((cell * cellEdge) >= extent)) {

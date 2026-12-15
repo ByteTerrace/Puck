@@ -39,8 +39,8 @@ public static partial class SdfWorldPackage {
     /// them (<see cref="GlassTiles"/>).</summary>
     public const string GlassTilesWritten = "sdfGlassTilesRW";
     /// <summary>The glass passes' indirect dispatch arguments as the glass tiles pass writes them: a record of three group
-    /// counts for each job of the shading pass's plan, a job of tiles past the listed count dispatching nothing, and the
-    /// buffer's last record the glass probe lookup's, a group for each listed block (<see cref="GlassProbeArgumentsRecord"/>).</summary>
+    /// counts for each job of the shading pass's plan, followed by a record for paired reflection tiles
+    /// (<see cref="GlassReflectionArgumentsRecord"/>) and one for probe blocks (<see cref="GlassProbeArgumentsRecord"/>).</summary>
     public const string GlassArgumentsWritten = "sdfGlassArgumentsRW";
     /// <summary>The glass reflections, in a fragment that reflects: records laid out as the views' reflection records
     /// (<see cref="ViewsReflections"/>), at their cell, each what the screen-space mirror ray off its representative
@@ -94,6 +94,8 @@ public static partial class SdfWorldPackage {
     /// <summary>The record of the glass arguments the glass probe lookup dispatches by, counted from the buffer's end: the
     /// last (<see cref="GlassArgumentsWritten"/>).</summary>
     public const uint GlassProbeArgumentsRecord = 1;
+    /// <summary>The glass reflection dispatch record counted from the buffer's end. A group traces two listed tiles.</summary>
+    public const uint GlassReflectionArgumentsRecord = 2;
     /// <summary>The front faces a pixel's layer list holds: the nearest that many visible glass entries, ordered by
     /// distance whatever order they rasterized in, each of which the glass shading pass shades as an interface of its
     /// own. Every glass face still absorbs through the sums however many lie along the ray. <c>SdfIsaHlsl</c> generates
@@ -222,9 +224,8 @@ public static partial class SdfWorldPackage {
         // A count term scales with a basis, so the header scales with the viewports, as the shade bins' does: at one viewport
         // it is the header, and at more the capacity a kernel derives from the length only grows into the extra words.
         ShaderPipelineCountTerm[] tileCount = [Term(GlassTileHeaderWords, ShaderPipelineCountBasis.Viewports), .. PerTile(pixels: visibility.Count!, elements: GlassTileWords, perViewport: false)];
-        // A record of three group counts a job of the shading plan, which holds a tile at the least, and the probe lookup's
-        // record after them.
-        ShaderPipelineCountTerm[] argumentCount = [.. PerTile(pixels: visibility.Count!, elements: 3, perViewport: false), Term((3UL * GlassProbeArgumentsRecord), ShaderPipelineCountBasis.Viewports)];
+        // A shading job holds at least one tile. Reserve two additional records for reflections and probe lookup.
+        ShaderPipelineCountTerm[] argumentCount = [.. PerTile(pixels: visibility.Count!, elements: 3, perViewport: false), Term((3UL * GlassReflectionArgumentsRecord), ShaderPipelineCountBasis.Viewports)];
         var probeHistory = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.ProbeHistory));
         var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 5));
         var after = false;

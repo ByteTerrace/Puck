@@ -13,7 +13,7 @@ namespace Puck.SdfVm;
 // (the tables' dummy in any other view), the glass image it writes, the glass tiles it reads and shows tiles in, and the
 // resolved slots of the glass probe lookup. Its block holds the frame's common values, copied by name from the world
 // layout, the temporal ones every part of a frame writes alike among them. In a fragment that reflects it first
-// dispatches the glass reflections over the same tiles (SdfKernel.GlassReflections), the views' mirror ray off each cell's
+// dispatches glass reflections over pairs of the same tiles (SdfKernel.GlassReflections), the mirror ray off each cell's
 // nearest pane face, reading the mesh target, the reflection pyramid, the prefiltered colour and the preceding history
 // colour and surface, into records laid out as the views', which the shading reads as views read theirs.
 internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRecorder, IRenderGraphPackageReadback {
@@ -133,9 +133,12 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
             // answer written before any shading group reads it.
             var trace = tables.Pipeline(kernel: SdfKernel.GlassReflections);
             var answers = recording.Outputs[m_reflectionsOutput].Buffer!;
+            var arguments = recording.Arguments ?? throw new InvalidOperationException(message: "The glass reflection pass records with no indirect arguments.");
+            var records = (arguments.SizeBytes / ShaderPipelineDispatch.ArgumentBytes);
 
             BindCompute(pipeline: trace, recording: in recording, tables: tables, sets: m_sets);
-            m_shadePlan.RecordIndirect(in recording, trace);
+            recording.Recorder.DispatchIndirect(commandBufferHandle: recording.CommandBuffer, argumentBufferHandle: arguments.BufferHandle,
+                argumentBufferOffset: ((records - SdfWorldPackage.GlassReflectionArgumentsRecord) * ShaderPipelineDispatch.ArgumentBytes));
             recording.Recorder.OrderComputeBuffer(commandBufferHandle: recording.CommandBuffer, bufferHandle: answers.BufferHandle);
         }
         for (var unit = (singleShade ? 0 : -1); unit < selection.Programs.Count; unit++) {

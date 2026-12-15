@@ -9,6 +9,18 @@
 // pixel's x and y as 16-bit halves. A level the buffer cannot hold whole is absent (sdfMeshPyramidLayout).
 #ifndef FRAME_SDF_MESH_PYRAMID_HLSLI
 #define FRAME_SDF_MESH_PYRAMID_HLSLI
+
+// The child chosen here and the surface samples that consume it must recur at
+// the same jitter, even when the period is not a multiple of the pattern length.
+// A view with temporal reconstruction off stays at the first sample.
+uint sdfMeshSamplePhase(uint historyFrames, uint period) {
+    return historyFrames % max(period, 1u);
+}
+// A stride of five visits every lane once. It is one modulo four for a 2x2 cell,
+// and covers all four rows even when a 4x4 cell gets only eight temporal phases.
+uint sdfMeshCellTurn(uint historyFrames, uint period, uint subpixels) {
+    return (sdfMeshSamplePhase(historyFrames, period) * 5u) & (subpixels - 1u);
+}
 #include "Shared/component.hlsli"
 
 // A level's extent: the view's extent halved per level, rounded up.

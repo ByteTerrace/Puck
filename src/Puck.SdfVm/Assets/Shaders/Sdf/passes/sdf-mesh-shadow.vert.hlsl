@@ -26,7 +26,8 @@ ShadowVertex VSMain(uint vertexId : SV_VertexID SDF_MESH_DRAW_INPUT) {
     uint identity = SDF_MESH_DRAW_IDENTITY();
     uint record = sdfMeshRecord(sdfMeshRasterDraw(identity));
     ViewportData view = worldView();
-    float3 world = sdfMeshWorldPositionOf(record, vertexId);
+    float clip;
+    float3 world = sdfMeshRasterPosition(record, vertexId, clip);
     float3 relative = (world - view.position.xyz);
     float w = dot(relative, view.forward.xyz);
     float near = worldNearDistance(view);
@@ -36,7 +37,7 @@ ShadowVertex VSMain(uint vertexId : SV_VertexID SDF_MESH_DRAW_INPUT) {
     ShadowVertex output;
 
     output.position = float4((scaleX * dot(relative, view.right.xyz)), (scaleY * dot(relative, view.up.xyz)), ((far - w) / (far - near)), 1.0);
-    output.clip = sdfMeshClipDistance(record, world);
+    output.clip = clip;
     #if defined(SDF_SHADOW_GLASS)
     output.world = world;
     output.draw = sdfMeshRasterDraw(identity);
