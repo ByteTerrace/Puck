@@ -189,7 +189,7 @@ public sealed class StartupBenchmarkTests {
             BakeLine(400, "[bakes: settled at tick 0, world.wait released]"),
             BakeLine(410, "[world.residency: residency=world residency-id=a groups=2", true),
             BakeLine(411, "residency=moon residency-id=b groups=1]", true),
-            BakeLine(420, "[host.memory: process ws=512 peak-ws=1024 private=400 MiB | managed heap=200 committed=250 fragmented=10 MiB pinned-objects=0 allocated-bytes=5368709120 | account bytes allocator-stats-committed=104857600 allocator-stats-committed-peak=209715200 process-private-resident=419430400 | pool host physical=419430400 private-resident-peak=838860800 refusals=4 overrun=1]", true),
+            BakeLine(420, "[host.memory: process ws=512 peak-ws=1024 private=400 MiB | managed heap=200 committed=250 fragmented=10 MiB pinned-objects=0 allocated-bytes=5368709120 | account bytes allocator-stats-committed=104857600 allocator-stats-committed-peak=209715200 process-private-resident=419430400 | pool host physical=419430400 private-resident-peak=838860800 private-commit-peak=4294967296 refusals=4 overrun=1 | walk private=0 driver-nonresident=3221225472 mapped=0]", true),
         ]);
         var sample = StartupBake.Assess(StartupBenchmarks.Assess("world", 1, transcript, true, "unused"), transcript) with {
             BakeMemory = StartupBakeMemory.Read(lines: transcript.OutputLines),
@@ -203,6 +203,8 @@ public sealed class StartupBenchmarkTests {
         Assert.Equal(5120.0, metrics["bake.allocated"], precision: 6);
         Assert.Equal(1.5, metrics["bake.gc-pause"], precision: 6);
         Assert.Equal(800.0, metrics["bake.private-resident-peak"], precision: 6);
+        Assert.Equal(4096.0, metrics["bake.private-commit-peak"], precision: 6);
+        Assert.Equal(3072.0, metrics["bake.driver-nonresident"], precision: 6);
         Assert.Equal(3.0, metrics["bake.admission-wait"], precision: 6);
         Assert.True(StartupBenchmarks.IsBakeMetricName("cold-bake"));
         Assert.True(StartupBenchmarks.IsBakeMetricName("bake.allocated"));

@@ -386,6 +386,36 @@ public static partial class HostMemory {
 
         return new PageCounts(Locked: locked, Resident: resident, Shared: shared);
     }
+
+    private static bool DriverMapping(in MemoryBasicInformation region) =>
+        region.Type == MemPrivate && (region.Protect & (PageNoCache | PageWriteCombine)) != 0;
+
+    /// <summary>Reads nonresident private graphics commitment for a census without paging through unrelated
+    /// mappings or collecting the full process walk. Run on the diagnostic worker.</summary>
+    /// <returns>Bytes committed outside the working set, or null when the platform cannot report them.</returns>
+    public static unsafe long? DriverNonresidentBytes() {
+        if (!OperatingSystem.IsWindows()) { return null; }
+
+        var address = (nint)0;
+        var pageSize = (long)Environment.SystemPageSize;
+        var batch = (WorkingSetExInformation*)NativeMemory.Alloc(byteCount: (nuint)(ResidencyBatch * sizeof(WorkingSetExInformation)));
+        long total = 0;
+        try {
+            while (VirtualQuery(address: address, buffer: out var region, length: (nuint)sizeof(MemoryBasicInformation)) != 0) {
+                if (region.State == MemCommit && DriverMapping(in region)) {
+                    var bytes = (long)region.RegionSize;
+                    if (Pages(batch: batch, length: bytes, pageSize: pageSize, start: region.BaseAddress) is not { } pages) { return null; }
+                    total += bytes - pages.Resident;
+                }
+                var next = region.BaseAddress + (nint)region.RegionSize;
+                if (next <= address) { break; }
+                address = next;
+            }
+            return total;
+        } finally {
+            NativeMemory.Free(ptr: batch);
+        }
+    }
     // The file a view maps, as its last segments of the system's device path (a directory, a file), or null for a view of
     // a section the paging file backs.
     private static unsafe string? MappedFile(nint address) {
@@ -483,7 +513,7 @@ public static partial class HostMemory {
                         var resident = pages?.Resident;
 
                         switch (region.Type) {
-                            case MemPrivate when ((region.Protect & (PageNoCache | PageWriteCombine)) != 0):
+                            case MemPrivate when DriverMapping(in region):
                                 driverBytes += bytes;
                                 driverResident += resident;
                                 current = (current with { DriverCommitted = (current.DriverCommitted + bytes), DriverResident = (current.DriverResident + (resident ?? 0L)) });

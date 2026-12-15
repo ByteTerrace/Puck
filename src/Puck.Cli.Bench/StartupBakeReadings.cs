@@ -36,6 +36,10 @@ public sealed record StartupBakeMemory(
     long? PeakWorkingSetMebibytes,
     long? ManagedAllocatedBytes = null
 ) {
+    /// <summary>Gets the nonresident private driver mappings at the final reading, in bytes.</summary>
+    public long? DriverNonresidentBytes { get; init; }
+    /// <summary>Gets the sampled private commitment peak, in bytes.</summary>
+    public long? PrivateCommitPeakBytes { get; init; }
     /// <summary>Reads a bake's memory from its transcript: the last <c>host.memory</c> answer and every
     /// <c>[sdf.mesh-bake] done</c> line.</summary>
     /// <param name="lines">The transcript's lines.</param>
@@ -76,13 +80,16 @@ public sealed record StartupBakeMemory(
             PrivateResidentPeakBytes: Number(segment: pool, name: "private-resident-peak"),
             Refusals: Number(segment: pool, name: "refusals"),
             WorkingSetMebibytes: Number(segment: process, name: "ws")
-        );
+        ) {
+            DriverNonresidentBytes = Number(segment: Segment(prefix: "walk "), name: "driver-nonresident"),
+            PrivateCommitPeakBytes = Number(segment: pool, name: "private-commit-peak"),
+        };
     }
     /// <summary>Describes the reading on one line: the admission figures, then committed against resident, each now
     /// and at its peak, in mebibytes.</summary>
     /// <returns>The text.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"admission wait {AdmissionWaitSeconds:F1} s, refusals {Text(value: Refusals)}, overrun {Text(value: Overrun)} bytes, deferred {Deferrals}; allocator committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB (peak {Mebibytes(bytes: AllocatorCommittedPeakBytes)}) against private resident {Mebibytes(bytes: PrivateResidentBytes)} MiB (peak {Mebibytes(bytes: PrivateResidentPeakBytes)}), working set {Text(value: WorkingSetMebibytes)} MiB (peak {Text(value: PeakWorkingSetMebibytes)})");
+        handler: $"admission wait {AdmissionWaitSeconds:F1} s, refusals {Text(value: Refusals)}, overrun {Text(value: Overrun)} bytes, deferred {Deferrals}; allocator committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB (peak {Mebibytes(bytes: AllocatorCommittedPeakBytes)}) against private resident {Mebibytes(bytes: PrivateResidentBytes)} MiB (peak {Mebibytes(bytes: PrivateResidentPeakBytes)}), private commit peak {Mebibytes(bytes: PrivateCommitPeakBytes)} MiB, driver-nonresident {Mebibytes(bytes: DriverNonresidentBytes)} MiB, working set {Text(value: WorkingSetMebibytes)} MiB (peak {Text(value: PeakWorkingSetMebibytes)})");
 
     private static string Text(long? value) => ((value is { } known) ? known.ToString(provider: CultureInfo.InvariantCulture) : "?");
     private static string Mebibytes(long? bytes) => Text(value: (bytes >> 20));
@@ -291,6 +298,8 @@ public sealed record StartupBakeNamePeak(string Name, string Pool, long Owned, l
 /// <param name="Peaks">Each name listed in any census with its largest owned and its largest reserved bytes (each from
 /// the census that held it most, so the two need not come from one moment), most owned first.</param>
 public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, long AccountBytes, long LiveBytes, long ReservedBytes, long AllocatorCommittedBytes, long? PrivateResidentPeakBytes, long HostOwnedBytes, long OmittedOwnedBytes, long ResidualBytes, IReadOnlyList<StartupBakeOwner> Rows, IReadOnlyList<StartupBakeNamePeak> Peaks) {
+    /// <summary>Gets the nonresident private driver mappings at the kept census, in bytes.</summary>
+    public long? DriverNonresidentBytes { get; init; }
     private const int TopNames = 10;
 
     /// <summary>Reads every <c>host.memory names</c> census of a transcript and keeps the one taken when the account's live
@@ -318,7 +327,9 @@ public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, lo
             if ((Number(line: header, name: "live") is { } live) && (Number(line: header, name: "reserved") is { } reserved) && (Number(line: header, name: "allocator-stats-committed") is { } committed) && ((kept is null) || ((live + reserved) > kept.AccountBytes))) {
                 var owned = rows.Where(predicate: static row => (row.Pool == "host")).Sum(selector: static row => row.Owned);
 
-                kept = new(Taken: 0, ElapsedMilliseconds: headerAt, AccountBytes: (live + reserved), LiveBytes: live, ReservedBytes: reserved, AllocatorCommittedBytes: committed, PrivateResidentPeakBytes: Number(line: header, name: "private-resident-peak"), HostOwnedBytes: owned, OmittedOwnedBytes: omitted, ResidualBytes: (committed - owned - omitted), Rows: [.. rows], Peaks: []);
+                kept = new(Taken: 0, ElapsedMilliseconds: headerAt, AccountBytes: (live + reserved), LiveBytes: live, ReservedBytes: reserved, AllocatorCommittedBytes: committed, PrivateResidentPeakBytes: Number(line: header, name: "private-resident-peak"), HostOwnedBytes: owned, OmittedOwnedBytes: omitted, ResidualBytes: (committed - owned - omitted), Rows: [.. rows], Peaks: []) {
+                    DriverNonresidentBytes = Number(line: header, name: "driver-nonresident"),
+                };
             }
             header = null;
         }
@@ -364,7 +375,7 @@ public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, lo
     /// then reserved).</summary>
     /// <returns>The text.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"census {Taken} read, kept at {ElapsedMilliseconds:F0} ms: account {Mebibytes(bytes: AccountBytes)} MiB (live {Mebibytes(bytes: LiveBytes)} + reserved {Mebibytes(bytes: ReservedBytes)}), allocator committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB = owned {Mebibytes(bytes: HostOwnedBytes + OmittedOwnedBytes)} + residual {Mebibytes(bytes: ResidualBytes)}; top {string.Join(separator: ", ", values: Rows.Take(count: 3).Select(selector: static row => $"{row.Name} {Mebibytes(bytes: row.Owned)} MiB"))}; name maxima {string.Join(separator: ", ", values: Peaks.Take(count: TopNames).Select(selector: static peak => $"{peak.Name} {Mebibytes(bytes: peak.Owned)}/{Mebibytes(bytes: peak.Reserved)} MiB"))}");
+        handler: $"census {Taken} read, kept at {ElapsedMilliseconds:F0} ms: account {Mebibytes(bytes: AccountBytes)} MiB (live {Mebibytes(bytes: LiveBytes)} + reserved {Mebibytes(bytes: ReservedBytes)}), allocator committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB = owned {Mebibytes(bytes: HostOwnedBytes + OmittedOwnedBytes)} + residual {Mebibytes(bytes: ResidualBytes)}, driver-nonresident {(DriverNonresidentBytes >> 20)?.ToString(CultureInfo.InvariantCulture) ?? "unavailable"} MiB; top {string.Join(separator: ", ", values: Rows.Take(count: 3).Select(selector: static row => $"{row.Name} {Mebibytes(bytes: row.Owned)} MiB"))}; name maxima {string.Join(separator: ", ", values: Peaks.Take(count: TopNames).Select(selector: static peak => $"{peak.Name} {Mebibytes(bytes: peak.Owned)}/{Mebibytes(bytes: peak.Reserved)} MiB"))}");
 
     private static long Mebibytes(long bytes) => (bytes >> 20);
 }

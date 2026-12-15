@@ -24,8 +24,14 @@ internal static class BenchmarkCensus {
         var memory = ConsoleReadings.Values(parse: ReadingParse.Memory, answer: EndOf(read: "host.memory"), note: out var memoryNote);
 
         if (memoryNote is null) {
+            const double MiB = 1 << 20;
+            var resident = Number(values: memory, suffix: "pool.host.private-resident-peak");
             census["host"] = new JsonObject {
                 ["privateMiB"] = Number(values: memory, suffix: "process.private"),
+                ["privateResidentPeakMiB"] = resident / MiB,
+                ["privateCommitPeakMiB"] = Number(values: memory, suffix: "pool.host.private-commit-peak") / MiB,
+                ["driverNonresidentMiB"] = Number(values: memory, suffix: "walk.driver-nonresident") / MiB,
+                ["overBar"] = (resident is > 0 && hostBarBytes is { } cap) ? resident > cap : (bool?)null,
                 ["workingSetMiB"] = Number(values: memory, suffix: "process.ws"),
                 ["managedHeapMiB"] = Number(values: memory, suffix: "managed.heap"),
                 ["barMiB"] = ((hostBarBytes is { } host) ? (host >> 20) : null),
