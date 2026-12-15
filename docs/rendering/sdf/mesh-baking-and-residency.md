@@ -111,7 +111,7 @@ A closed mesh can still leave a gap beside another closed mesh. `SourceTileSeamL
 
 Dual contouring emits one quad per grid cell even across flat walls. Before publication, **planar merging** finds contiguous coplanar regions with matching material, skin owner, and bit-identical vertex normals, strips interior vertices, ear-clips holes with exact orientation predicates, and flips edges toward Delaunay triangles while leaving region boundaries edge-for-edge intact—cutting triangle counts by roughly 40–60% on typical worlds.
 
-An **LOD collapse chain** then simplifies each mesh across doubling error budgets (from 1/4 cell to 32 cells, bounding surface error, normal deviation from 2° to 30°, and crease/material fidelity), keeping only levels that save at least 25% of triangles. Raster passes pick the coarsest level whose projected error stays under 1 display pixel (with 1.1-pixel hysteresis) or 1 shadow texel; glass and unboxed draws always render at level 0.
+An **LOD collapse chain** then simplifies each mesh across doubling error budgets (from 1/4 cell to 32 cells, bounding surface error, normal deviation from 2° to 30°, and crease/material fidelity), keeping only levels that save at least 25% of triangles. Raster passes pick the coarsest level whose projected error fits 0.45 display pixels when coarsening, 0.5 when holding a level, or 1 shadow texel; glass and unboxed draws always render at level 0.
 
 Every finished group is keyed by a 128-bit geometry hash covering its instructions, side tables, canonical material order, bounds, and relative poses, then cached in two tiers:
 

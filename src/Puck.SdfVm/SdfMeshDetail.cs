@@ -14,10 +14,10 @@ namespace Puck.SdfVm;
 /// </summary>
 public readonly struct SdfMeshDetail {
     /// <summary>The display pixels a level's error may project to for a view to take it.</summary>
-    public const float CoarserPixels = 1f;
+    public const float CoarserPixels = 0.45f;
     /// <summary>The display pixels a level a view drew may project to before the view takes a finer one: the band between
     /// this and <see cref="CoarserPixels"/> keeps a draw standing at the boundary from switching every frame.</summary>
-    public const float FinerPixels = 1.1f;
+    public const float FinerPixels = 0.5f;
 
     private readonly CameraSnapshot m_camera;
     private readonly float m_pixels;
@@ -38,8 +38,9 @@ public readonly struct SdfMeshDetail {
     /// <summary>Gets the choice that draws every mesh's own triangles.</summary>
     public static SdfMeshDetail Finest => default;
 
-    // GPU selection's level controls, paired with sdf-mesh-selection.hlsli: a view's row 0 carries its display pixels a
-    // tangent unit at the frustum corner's stretch and that stretch (sdfSelectionViewPixels), a cascade's its texel.
+    // Express projected errors in units of the entry threshold. The return threshold includes
+    // the entire hysteresis band so even a held level stays within half a display pixel.
+    // Cascades compare world distances to texel size directly (sdf-mesh-selection.hlsli).
     internal void WriteGpu(Span<System.Numerics.Vector4> rows, bool held) {
         rows[0] = new(m_kind, m_forced, m_pixels / CoarserPixels, ((m_kind == 1) ? m_stretch : m_texel));
         rows[1] = new(m_camera.Position, held ? 1f : 0f);

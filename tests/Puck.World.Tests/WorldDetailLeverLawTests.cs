@@ -13,6 +13,14 @@ namespace Puck.World.Tests;
 /// settings itself; the lever the server applies sets the settings.
 /// </summary>
 public sealed class WorldDetailLeverLawTests {
+    [Fact]
+    public void TheWholeAutomaticSwitchBandFitsHalfADisplayPixel() {
+        var enter = SdfMeshDetail.CoarserPixels;
+        var leave = SdfMeshDetail.FinerPixels;
+        Assert.InRange(leave, float.Epsilon, 0.5f);
+        Assert.InRange(enter, float.Epsilon, MathF.BitDecrement(leave));
+    }
+
     private static (CommandRegistry Registry, WorldRenderSettings Settings, List<WorldSessionLever> Levers) Rig() {
         var settings = new WorldRenderSettings(defaults: Fixtures.BuildDocument().Render);
         var link = DispatchProxy.Create<IServerLink, WorldCullLeverLawTests.LeverRecorder>();
