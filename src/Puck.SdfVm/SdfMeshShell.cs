@@ -22,6 +22,78 @@ public static class SdfMeshShell {
         IAllocator? allocator, IAllocationObserver? owner) =>
         new(Close(positions, sites, indices, materials, normals, triangleLimit, vertexLimit, allocator, owner));
 
+    private static IEnumerable<bool> SeparateGridSites(OwnedBuffer<Vector3> positions, OwnedBuffer<int> sites,
+        OwnedBuffer<int> buckets, OwnedBuffer<int> chain) {
+        var low = new Vector3(float.PositiveInfinity);
+        var high = new Vector3(float.NegativeInfinity);
+        for (var start = 0; start < positions.Length; start += 8192) {
+            yield return false;
+            var span = positions.GetSpan().Slice(start, Math.Min(8192, positions.Length - start));
+            for (var i = 0; i < span.Length; i++) {
+                var v = span[i];
+                low = Vector3.Min(low, v);
+                high = Vector3.Max(high, v);
+            }
+        }
+        var grid = SdfMeshVertexGrid.Of(low, high);
+        for (var start = 0; start < positions.Length; start += 2048) {
+            yield return false;
+            var end = Math.Min(start + 2048, positions.Length);
+            for (var i = start; i < end; i++) {
+                var site = sites[i];
+                if (site != i) {
+                    // Crease and material copies follow the first vertex at their site.
+                    positions[i] = positions[site];
+                    continue;
+                }
+                var v = positions[i];
+                var coded = grid.Conform(v);
+                var bucket = Bucket(coded);
+                var other = Find(bucket, coded);
+                if (other >= 0 && positions[other] != v) {
+                    var delta = v - positions[other];
+                    var remaining = Vector3.Abs(delta);
+                    // Prefer the axis that already separates the sheets. Move at most one
+                    // representable step, never past an extremum or onto another held site.
+                    for (var attempt = 0; attempt < 3; attempt++) {
+                        var axis = remaining.X >= remaining.Y ? 0 : 1;
+                        if (remaining.Z > remaining[axis]) { axis = 2; }
+                        if (remaining[axis] == 0f) { break; }
+                        remaining[axis] = 0f;
+                        var next = (int)grid.Code(v[axis], axis) + Math.Sign(delta[axis]);
+                        if (next < 0 || next > 2 * SdfMeshVertexGrid.CodeScale) { continue; }
+                        var candidate = v;
+                        candidate[axis] = grid.Decode((uint)next, axis);
+                        if (candidate[axis] <= low[axis] || candidate[axis] >= high[axis] ||
+                            MathF.Abs(candidate[axis] - v[axis]) > 0.00008f) { continue; }
+                        var placed = grid.Conform(candidate);
+                        var slot = Bucket(placed);
+                        if (Find(slot, placed) >= 0) { continue; }
+                        bucket = slot;
+                        positions[i] = candidate;
+                        break;
+                    }
+                }
+                chain[i] = buckets[bucket];
+                buckets[bucket] = i + 1;
+            }
+        }
+        for (var start = 0; start < positions.Length; start += 8192) {
+            yield return false;
+            var size = Math.Min(8192, positions.Length - start);
+            buckets.GetSpan().Slice(start, size).Clear();
+            chain.GetSpan().Slice(start, size).Clear();
+        }
+
+        int Bucket(Vector3 coded) => (int)(unchecked((uint)coded.GetHashCode()) % (uint)buckets.Length);
+        int Find(int bucket, Vector3 coded) {
+            for (var at = buckets[bucket] - 1; at >= 0; at = chain[at] - 1) {
+                if (grid.Conform(positions[at]) == coded) { return at; }
+            }
+            return -1;
+        }
+    }
+
     private static IEnumerable<bool> Close(OwnedBuffer<Vector3> positions, OwnedBuffer<int> sites,
         OwnedBuffer<uint> indices, OwnedBuffer<uint> materials, OwnedBuffer<Vector3> normals, long triangleLimit, long vertexLimit,
         IAllocator? allocator, IAllocationObserver? owner) {
@@ -33,6 +105,10 @@ public static class SdfMeshShell {
         heads.Resize(positions.Length);
         seen.Resize(positions.Length);
         links.Resize(indices.Length, clear: false);
+
+        // A pair of distinct creases can share an entire edge after vertex coding. Keep the
+        // sites distinct before checking their fans. The two per-site tables are still free.
+        foreach (var step in SeparateGridSites(positions, sites, heads, seen)) { yield return step; }
 
         for (var start = 0; start < indices.Length; start += 8192) {
             yield return false;

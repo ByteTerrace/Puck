@@ -26,6 +26,34 @@ public sealed class SdfMeshShellLawTests {
     }
 
     [Fact]
+    public void ACreaseLessThanAStorageStepFromItsNeighbourStaysSeparateWhenCoded() {
+        var offset = Vector3.UnitX * 0.0000001f;
+        Vector3[] vertices = [-Vector3.UnitZ, Vector3.UnitZ, -Vector3.UnitX, -Vector3.UnitY,
+            -Vector3.UnitZ + offset, Vector3.UnitZ + offset, Vector3.UnitX, Vector3.UnitY,
+            -Vector3.UnitZ + offset, Vector3.UnitZ + offset];
+        uint[] indices = [0, 1, 2, 1, 0, 3, 0, 2, 3, 1, 3, 2, 4, 5, 6, 9, 8, 7, 8, 6, 7, 9, 7, 6];
+        var raw = new SdfMesh(vertices, indices);
+        Assert.Equal(0, SdfMeshAudit.EdgeCounts(raw).NonManifold);
+        Assert.Equal(1, SdfMeshAudit.EdgeCounts(Coded(raw)).NonManifold);
+        var mesh = Close(vertices, indices, [0, 0, 0, 0, 1, 1, 1, 1]);
+        Assert.Equal(8, mesh.TriangleCount);
+        var (open, shared, _) = SdfMeshAudit.EdgeCounts(Coded(mesh));
+        Assert.Equal(0, open);
+        Assert.Equal(0, shared);
+        using var held = mesh.Hold();
+        Assert.Equal(held.Positions.Span[4], held.Positions.Span[8]);
+        Assert.Equal(held.Positions.Span[5], held.Positions.Span[9]);
+        Assert.InRange(Vector3.Distance(held.Positions.Span[4], vertices[4]), 0.0000001f, 0.00008f);
+
+        static SdfMesh Coded(SdfMesh source) {
+            using var hold = source.Hold();
+            var points = hold.Positions.ToArray();
+            source.VertexGrid.Conform(points, points);
+            return new SdfMesh(points, hold.Indices.ToArray());
+        }
+    }
+
+    [Fact]
     public void AStraightJunctionSplitsAtItsExistingVertexAndAnOpenPatchStaysOpen() {
         Vector3[] vertices = [Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, 0.3f * Vector3.UnitX];
         uint[] indices = [0, 1, 2, 1, 4, 3, 4, 0, 3, 0, 2, 3, 1, 3, 2];
