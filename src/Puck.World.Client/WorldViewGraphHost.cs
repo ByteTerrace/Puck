@@ -1612,7 +1612,27 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // fraction of its consumer's image that holds the glass (WorldPortalVisibility.Coverage), quantized against the
     // extent it held by the render graph's one footprint rule (RenderGraphExtent.Quantize), so a window renders at the
     // extent it is seen at and reallocates only when its need leaves the held step's shrink band.
+    private int m_placementCount = -1;
+    private long m_cameraRevision;
+
+    /// <summary>Closes the current capture over the host's cameras and any cameras reached
+    /// by subsequent reader rounds. A refused replacement leaves the installed graph in use.</summary>
+    public void SealCapture() {
+        if (m_disposed || m_runtime is not { } runtime || m_lastViews is not { } views) { return; }
+        var before = m_lastRendered;
+        if (!ReferenceEquals(before, Screens?.Views)) { Reconcile(views); }
+        // Access can narrow even if the producer list stayed unchanged.
+        BindAccess(runtime);
+        if (m_placementCount < 0 || (ReferenceEquals(before, m_lastRendered) &&
+            m_cameraRevision == (ViewScenes?.CameraRevision ?? 0))) { return; }
+        // Preserve only the seat and explicit pane placements. Every screen edge
+        // and filming root is derived again from the newly captured cameras.
+        m_footprints.RemoveRange(m_placementCount, m_footprints.Count - m_placementCount);
+        CompleteFootprints(revisiting: true);
+    }
+
     private void ResetFootprints() {
+        m_placementCount = -1;
         MeasureDisplayShares(rates: FrameRates);
         m_footprints.Clear();
         m_heldViews.Clear();
@@ -1817,14 +1837,16 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // Finish only after this frame's cameras and placements have been composed. First form the visible graph without
     // rate holds, then measure its display shares before deciding which glass is small. Measuring last frame's pruned
     // graph would delay wake-up when a consumer grows or a portal becomes visible again.
-    private void CompleteFootprints() {
+    private void CompleteFootprints(bool revisiting = false) {
+        m_cameraRevision = ViewScenes?.CameraRevision ?? 0;
         var topology = Topology;
         var frame = new FootprintFrame(host: this);
 
         // Preserve the seats, panes and explicit roots before provisional screen edges are added.
         m_sightRendering.Clear();
         AddRenderingSeeds(topology: topology, views: m_sightRendering);
-        ReserveShrinks(topology: topology);
+        if (!revisiting) { ReserveShrinks(topology: topology); }
+        else if (!ReferenceEquals(m_requestTopology, topology)) { m_shrinkKept.Clear(); }
         m_requestTopology = topology;
         m_maintenanceRequests.Clear();
         m_displayRequests.Clear();

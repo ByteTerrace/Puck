@@ -1,4 +1,3 @@
-using Puck.Abstractions.Collections;
 using Puck.Hosting;
 
 namespace Puck.Shaders;
@@ -12,9 +11,10 @@ namespace Puck.Shaders;
 // and the budget can only remove renders. A late graph install or a forced rerender after a release can add work;
 // the runtime prepares scheduled packages before any view records in either case.
 public sealed partial class RenderGraphRuntime {
-    // The due ordinals in render order and the ordinals already prepared.
+    // The set may gain a screen or reorder its ordinals when a captured sky publishes.
+    // Keep the identity of a prepared reader across that change.
     private readonly List<int> m_readOrder = [];
-    private readonly MarkedIndexSet m_readPrepared = new();
+    private readonly HashSet<(string Name, ShaderPipelineRenderNode? Node)> m_readPrepared = [];
 
     // Seals the frame's lists and prepares the package reads of every instance the frame reads, in turn until none is new.
     // What a factory captures and prepares here is a reader's (HostPrepareCause.Read).
@@ -22,10 +22,14 @@ public sealed partial class RenderGraphRuntime {
         using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.Read);
 
         m_readPrepared.Clear();
-        var scratchSchedule = m_schedules[m_turn];
+        var set = m_set;
 
         for (var preparing = true; preparing;) {
             frame.Seal?.Invoke();
+            if (!ReferenceEquals(set, m_set)) {
+                set = m_set;
+                ApplyGenerations();
+            }
             RefreshConvergenceDemand(captured: m_captureInstance);
             var overlay = new RenderGraphOrdinalOverlay { Rerender = CollectRerenders(captured: CapturedInstance()), Stale = StaleOrdinals };
 
@@ -34,14 +38,14 @@ public sealed partial class RenderGraphRuntime {
                 history: m_history,
                 overlay: in overlay,
                 readers: m_readOrder,
-                schedule: scratchSchedule,
+                schedule: m_schedules[m_turn],
                 set: m_set
             );
             preparing = false;
             for (var position = 0; (position < m_readOrder.Count); position++) {
                 var index = m_readOrder[position];
 
-                if (!m_readPrepared.Add(index: index)) { continue; }
+                if (!m_readPrepared.Add((m_set.Instances[index].Name, m_nodes[index]))) { continue; }
                 preparing |= PrepareRead(context: in context, index: index);
             }
             if (preparing) {

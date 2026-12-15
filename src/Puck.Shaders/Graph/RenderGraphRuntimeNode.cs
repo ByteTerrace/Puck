@@ -74,6 +74,9 @@ public sealed class RenderGraphRuntimeNode : IRenderRoot, ICaptureRequestTarget 
     /// <summary>Gets or sets the callback that prepares each frame before the runtime schedules it, or
     /// <see langword="null"/> for a display whose roots and footprints never change.</summary>
     public RenderGraphFramePreparer? Prepare { get; set; }
+    /// <summary>Publishes the cameras and screen reads discovered by the host capture
+    /// and each subsequent round of reader captures, before the roots are copied.</summary>
+    public Action? SealCapture { get; init; }
     /// <summary>Gets or sets the instances the display shows this frame beside the runtime's root, which it always shows
     /// over its whole extent.</summary>
     public IReadOnlyList<RenderGraphRoot> Roots { get; set; } = [];
@@ -102,7 +105,6 @@ public sealed class RenderGraphRuntimeNode : IRenderRoot, ICaptureRequestTarget 
         Runtime.BeginLatchedFrame(latch: latch);
         try {
             using (HostFrameWork.Measure(HostFrameWorkPart.Pump)) { Prepare?.Invoke(context: in latched); }
-            SealRoots();
             m_presentedTicks += latched.FrameDeltaTicks;
 
             var rendered = (latched with { PresentedTicks = m_presentedTicks });
@@ -143,6 +145,7 @@ public sealed class RenderGraphRuntimeNode : IRenderRoot, ICaptureRequestTarget 
     // other root the host names. The host rewrites its roots in the captures the frame starts (a filming camera's), so
     // the runtime seals the list after them (RenderGraphFrame.Seal) rather than reading the one composed before them.
     private void SealRoots() {
+        SealCapture?.Invoke();
         m_roots.Clear();
         m_roots.Add(item: new RenderGraphRoot(
             Height: 1.0,

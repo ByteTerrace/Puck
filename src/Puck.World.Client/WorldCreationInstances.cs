@@ -363,6 +363,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
         public WorldEntityAddress DriverAddress;
         public Vector3 DriverPosition;
+        public WorldBodyTravel? DriverTravel;
 
         public Quaternion DriverOrientation = Quaternion.Identity;
 

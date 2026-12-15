@@ -17,6 +17,59 @@ namespace Puck.World.Client.Tests;
 public sealed class CreationLocomotionLawTests {
     private const float Frame = (1f / 60f);
 
+    [Fact]
+    public void ASessionSkippedAcrossAReturnTripAdvancesByItsPathAndElapsedTime() {
+        var document = Fixtures.BuildDocument();
+        var mirror = new WorldSessionMirror(placeholder: document);
+        mirror.DeliverDefinition(document, default, default);
+        void Deliver(ulong tick, Vector3 position, bool cut = false) =>
+            mirror.DeliverSnapshot(new WorldSnapshot(
+                Authority: "a", Tick: tick, Revision: 0, StepTicks: 1UL,
+                Entries: new[] { new EntitySnapshot(Active: true, BodyColor: Vector3.One,
+                    Continuity: cut ? EntityContinuity.Teleport : EntityContinuity.Continuous,
+                    Generation: 1, Index: 0, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: position) }
+            ), default);
+
+        Deliver(1, Vector3.Zero);
+        var start = mirror.CaptureBodyImage();
+        try {
+            Deliver(2, new(0.5f, 0.5f, 0f));
+            Deliver(2, new(0.3f, 0.4f, 0f));
+            Deliver(3, Vector3.Zero);
+            Deliver(4, Vector3.Zero);
+            var end = mirror.CaptureBodyImage(start);
+            try {
+                var from = start.Entry(0, start.Version);
+                var to = end.Entry(0, end.Version);
+                Assert.Equal(from.CurrentPosition, to.CurrentPosition);
+                Assert.Contains(0, end.Changed);
+                var path = to.Travel.Since(from.Travel);
+                var rig = ClientFixtures.DriverRig(drivers: [
+                    Driver(CreationDriverDocument.SignalPlanarTravel) with { Name = "planar" },
+                    Driver(CreationDriverDocument.SignalTravel) with { Name = "total" },
+                    Driver(CreationDriverDocument.SignalTime) with { Name = "clock" },
+                ]);
+                var phases = new float[3];
+                var weights = new float[3];
+                var position = from.CurrentPosition;
+                var orientation = from.CurrentOrientation;
+                var address = from.Address;
+                var seeded = true;
+                var speed = 0f;
+                WorldGaitDrivers.Advance(rig, phases, weights, 0.75f, BodyFacts.Grounded,
+                    to.CurrentPosition, to.CurrentOrientation, ref position, ref orientation,
+                    ref seeded, ref address, ref speed, to.Address, path: path);
+                Assert.Equal(0.6f, phases[0], 5);
+                Assert.Equal(1f, phases[1], 5);
+                Assert.Equal(0.75f, phases[2], 5);
+            } finally { end.Release(); }
+            Deliver(5, new(500f, 0f, 0f), cut: true);
+            var jumped = mirror.CaptureBodyImage();
+            try { Assert.Equal(default, jumped.Entry(0, jumped.Version).Travel); }
+            finally { jumped.Release(); }
+        } finally { start.Release(); }
+    }
+
     private static readonly WorldEntityAddress Body = new(
         Authority: "a",
         Generation: 1,

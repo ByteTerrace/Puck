@@ -1043,6 +1043,9 @@ public sealed partial class WorldCreationInstances {
             rows: client.Definition.Dynamics
         );
 
+        var travel = live.BodyIndex is { } body ? client.Travel(body) : null;
+        WorldBodyTravel? path = travel is { } now && live.DriverTravel is { } prior ? now.Since(prior) : null;
+        live.DriverTravel = travel;
         if (!cut) {
             live.DriverActivity = WorldGaitDrivers.Advance(
                 address: ((live.BodyIndex is { } drivenBody) ? client.EntityAddress(index: drivenBody) : new WorldEntityAddress(Authority: string.Empty, Generation: 0, Index: -1)),
@@ -1061,7 +1064,8 @@ public sealed partial class WorldCreationInstances {
                 reads: live.View,
                 kinematics: live.Kinematics,
                 definition: client.Definition,
-                led: live.DriverLed
+                led: live.DriverLed,
+                path: path
             );
             var activity = live.DriverActivity;
 

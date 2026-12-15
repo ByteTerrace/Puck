@@ -41,9 +41,11 @@ public sealed class SdfViewExposures {
         internal float HeldEv;
         internal float MeterEv;
         internal bool Adapting;
+        internal bool Dormant;
         internal float Metered;
         internal string? MeterSource;
         internal ReferenceRevision Cut;
+        internal byte Audience;
         internal long Generation;
         internal bool SampleOwed;
         internal bool MeterOwed;
@@ -124,6 +126,7 @@ public sealed class SdfViewExposures {
         lock (m_readingGate) {
             ArrayCapacity.EnsureLength(ref m_readings, view + 1);
             var reading = (m_readings[view] ??= new Reading());
+            if (reading.Fresh && generation < reading.Generation) { return; }
 
             words.CopyTo(destination: reading.Words);
             reading.Generation = generation;
@@ -176,12 +179,15 @@ public sealed class SdfViewExposures {
             });
         }
         for (var index = count; (index < m_count); index++) {
-            m_views[index].Ev100 = float.NaN;
-            m_views[index].HeldEv = float.NaN;
-            m_views[index].MeterEv = float.NaN;
-            m_views[index].Adapting = false;
+            // Removing a slot is a binding change even when the same source returns.
+            Forget(index);
+            m_views[index].Cut = default;
         }
 
+        var demand = frame.DisplayDemand;
+        for (var index = 0; index < count; index++) {
+            if (!demand.Reads(index)) { m_views[index].Dormant = true; }
+        }
         m_count = count;
         m_frame = frame;
         m_exposure = frame.Exposure;
@@ -193,8 +199,8 @@ public sealed class SdfViewExposures {
     }
     /// <summary>Forgets what a view's exposure kept from the images it metered: its metered and held <c>EV100</c>, its
     /// adaptation and any reading not yet staged, and moves the slot's generation (<see cref="GenerationOf"/>), so a
-    /// meter recorded before is never read. The view starts again from its authored exposure and meters afresh. Its camera
-    /// sample, which the residency's own irradiance volume answers, stays. Called when the instance that renders the view
+    /// meter recorded before is never read. The view starts again from its authored exposure and requests its own camera
+    /// sample. Called when the instance that renders the view
     /// resets its retained state (<c>SdfWorldPasses</c>); does nothing for a view the frame does not hold.</summary>
     /// <param name="view">The view's index in the frame's views.</param>
     public void Forget(int view) {
@@ -207,6 +213,10 @@ public sealed class SdfViewExposures {
         state.Adapting = false;
         state.Metered = 0f;
         state.MeterSource = null;
+        state.SampleSource = null;
+        state.Camera = default;
+        state.SampleOwed = true;
+        state.LightScale = 0f;
         state.Generation++;
         state.MeterOwed = true;
         // Staged again on its next read, so no read this frame takes the multiplier the forgotten meter set.
@@ -215,6 +225,11 @@ public sealed class SdfViewExposures {
         lock (m_readingGate) {
             if ((view < m_readings.Length) && (m_readings[view] is { } reading)) { reading.Fresh = false; }
         }
+    }
+    // A residency that vanished from sight may stage no frame while away. Defer
+    // the reset until a view actually comes back, preserving its standing image.
+    internal void Suspend() {
+        for (var index = 0; index < m_count; index++) { m_views[index].Dormant = true; }
     }
     /// <summary>Holds every view's exposure through this frame: a locked tick whose geometry is still landing adapts
     /// nothing, and its reads take the exposures last staged.</summary>
@@ -226,9 +241,14 @@ public sealed class SdfViewExposures {
             return;
         }
 
-        m_views[index].StagedFrame = m_frameSerial;
-
         var view = frame.Views[index];
+        var displayed = frame.DisplayDemand.Reads(index);
+        if (m_views[index].Audience != view.Audience || (displayed && m_views[index].Dormant)) {
+            m_views[index].Dormant = !displayed;
+            Forget(index);
+            m_views[index].Audience = view.Audience;
+        }
+        m_views[index].StagedFrame = m_frameSerial;
         var exposure = frame.Exposure;
         var seconds = (float.IsFinite(f: m_views[index].Ev100) ? ((float)(m_clock - m_views[index].StagedAt)) : 0f);
 
@@ -245,7 +265,7 @@ public sealed class SdfViewExposures {
                 _ = m_views[index].Camera.TryReplace(irradiance: irradiance, value: (held with { TransitionAt = null }));
             }
         }
-        if (!frame.DisplayDemand.Reads(index)) {
+        if (!displayed) {
             var source = view.Elsewhere ? "elsewhere" : "undisplayed";
             m_views[index].SampleSource = source;
             m_views[index].MeterSource = source;

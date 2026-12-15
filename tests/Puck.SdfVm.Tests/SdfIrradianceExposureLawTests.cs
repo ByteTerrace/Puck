@@ -7,6 +7,52 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed class SdfIrradianceExposureLawTests : SdfMeshIrradianceTestBase {
+    [Fact]
+    public void PortalEvidenceDuringPlacementNeverResolvesACameraOrCapturesAResidency() {
+        var resolves = 0;
+        var passes = new SdfWorldPasses(_ => { resolves++; return null; });
+        var camera = Frame().Views[0].Camera;
+        Assert.False(passes.PortalOccluded("first", 0, in camera, default, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ));
+        Assert.Equal(0, resolves);
+    }
+
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("audience")]
+    [InlineData("hidden")]
+    public void ReturningToTheSameCameraDoesNotReviveAnOutstandingExposure(string change) {
+        var initial = Frame();
+        var frame = initial with {
+            Exposure = SdfExposure.Default with { Mode = SdfExposureMode.Auto, Ev100 = 8f },
+            Views = [initial.Views[0] with { Source = new object() }],
+        };
+        var exposures = new SdfViewExposures();
+        var volume = Volume();
+        long Read(SdfFrame next) {
+            exposures.Stage(next, volume, 0.1d);
+            _ = exposures.MultiplierOf(0);
+            return exposures.GenerationOf(0);
+        }
+        var first = Read(frame);
+        if (change == "removed") { exposures.Stage(frame with { Views = [] }, volume, 1d); }
+        else if (change == "hidden") {
+            // The hidden slot need never be read. Its first subsequent reading owes a new meter.
+            exposures.Stage(frame with { Views = [frame.Views[0] with { DisplayHeight = 0f }] }, volume, 1d);
+        }
+        else { _ = Read(frame with { Views = [frame.Views[0] with { Audience = 1 }] }); }
+        var returned = Read(frame);
+        Assert.True(returned > first);
+        var meter = new uint[SdfExposure.MeterWords];
+        meter[78] = 1000;
+        exposures.Publish(0, first, 1f, float.NaN, 0f, meter);
+        _ = Read(frame);
+        Assert.Contains("meter=none", exposures.Describe()[0]);
+        exposures.Publish(0, returned, 1f, float.NaN, 0f, meter);
+        exposures.Publish(0, first, 1f, float.NaN, 0f, meter);
+        _ = Read(frame);
+        Assert.Contains("source=image", exposures.Describe()[0]);
+    }
+
     /// <summary>A lockstep frame's exposure adapts over its own presentation time since the frame staged before it, never
     /// backward and nothing for the first; any other frame over the host frame's interval.</summary>
     [Fact]

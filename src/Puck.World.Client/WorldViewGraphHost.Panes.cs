@@ -11,6 +11,8 @@ namespace Puck.World.Client;
 /// each last rendered from, which the hit continues through (a camera view's, and a session's in its destination's
 /// space), and the surface a ray meets in the world a view renders.</summary>
 public interface IWorldViewScenes {
+    /// <summary>Moves as nested camera captures publish their placements in this frame.</summary>
+    long CameraRevision => 0;
     /// <summary>Returns the existing shared environment a registered view reads even while no camera
     /// is being filmed for it. This declares a dependency only and does not resolve the view.</summary>
     /// <param name="view">The view's instance name.</param>
@@ -181,6 +183,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphHitScene {
     public void PublishPanes(uint displayWidth, uint displayHeight) {
         m_displayWidth = ((int)Math.Clamp(max: int.MaxValue, min: 1u, value: displayWidth));
         m_displayHeight = ((int)Math.Clamp(max: int.MaxValue, min: 1u, value: displayHeight));
+        m_placementCount = m_footprints.Count;
         CompleteFootprints();
         m_panes.Clear();
         m_display = null;

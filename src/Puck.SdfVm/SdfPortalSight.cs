@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Cameras;
 
 namespace Puck.SdfVm;
@@ -39,31 +40,54 @@ internal sealed class SdfPortalSight {
     // target reads as a change.
     private WeakReference<object>? m_program;
     private long m_epoch;
+    private ReferenceRevision m_cut;
+    private byte m_audience;
     private Vector3? m_capturedEye;
 
+    // During camera placement, a request can queue its slab for the next recording,
+    // but it must never resolve a new view or prepare a residency.
+    internal void Request(int screen, in Query query) {
+        if ((uint)screen < Capacity) { m_queries[screen] = query; }
+    }
     internal bool Occluded(int screen, in Query query) {
-        if ((uint)screen >= Capacity) { return false; }
-        m_queries[screen] = query;
+        if ((uint)screen >= Capacity || !Current(m_view)) { return false; }
         if (m_verdicts[screen] is not { } verdict || !verdict.Sighting.Query.SameSlab(other: in query)) { return false; }
         if (verdict.Hidden && (verdict.Sighting.Query.Camera == query.Camera)) { return true; }
         return verdict.HiddenWithin && (Vector3.Distance(value1: verdict.Sighting.Query.Camera.Position, value2: query.Camera.Position) <= verdict.Sighting.Reach);
     }
-    internal void Follow(SdfWorldView? view) {
-        var program = view?.Residency.Frame?.Program;
-        var same = ((m_program is null) ? (program is null) : (m_program.TryGetTarget(target: out var held) && ReferenceEquals(objA: held, objB: program)));
+    private bool Current(SdfWorldView? view) {
+        if (view != m_view || view is not { } bound || bound.Residency.Frame is not { } frame ||
+            (uint)bound.View >= (uint)frame.Views.Count || m_program is null ||
+            !m_program.TryGetTarget(out var program) || !ReferenceEquals(program, frame.Program)) { return false; }
+        var snapshot = frame.Views[bound.View];
+        return m_cut == snapshot.Cut && m_audience == snapshot.Audience;
+    }
 
-        if ((view != m_view) || !same) {
-            Array.Clear(m_queries);
-            Array.Clear(m_verdicts);
-            m_epoch++;
-            m_view = view;
-            m_program = ((program is null) ? null : new WeakReference<object>(target: program));
-            m_capturedEye = null;
-        }
+    internal void Forget() {
+        Array.Clear(m_queries);
+        Array.Clear(m_verdicts);
+        m_epoch++;
+        m_view = null;
+        m_program = null;
+        m_cut = default;
+        m_capturedEye = null;
+    }
+
+    internal void Follow(SdfWorldView? view) {
+        if (Current(view)) { return; }
+        if (m_view is not null) { Forget(); }
+        if (view is not { } bound || bound.Residency.Frame is not { } frame ||
+            (uint)bound.View >= (uint)frame.Views.Count) { return; }
+        var snapshot = frame.Views[bound.View];
+        m_view = view;
+        m_program = new WeakReference<object>(frame.Program);
+        m_cut = snapshot.Cut;
+        m_audience = snapshot.Audience;
     }
     internal void Attach(SdfMeshOcclusion reader) => m_readers.Add(reader);
     internal void Detach(SdfMeshOcclusion reader) {
         m_readers.Remove(reader);
+        m_epoch++;
         Array.Clear(m_verdicts);
     }
     internal long Capture(Span<Vector4> rows, Sighting?[] sightings, in CameraSnapshot camera, out uint queryLimit) {
