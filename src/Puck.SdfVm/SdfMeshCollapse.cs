@@ -807,11 +807,6 @@ public static class SdfMeshCollapse {
         private readonly double[] m_cosines;
         private int m_refusedThrough;
 
-        // Midpoint searches are shared only while PrepareFrom's source fan is unchanged. A search may stop once its
-        // witness cannot raise the current triangle's bound; Next resumes it when another target needs a tighter bound.
-        private OwnedLongMap<int> m_reverseEdgeIds = null!;
-        private OwnedLongMap<(double Distance, int Next)> m_reverseEdges = null!;
-
         private OwnedBuffer<byte> m_kind = null!;
         private OwnedBuffer<int> m_slideTargets = null!;
         private OwnedBuffer<int> m_slideCounts = null!;
@@ -910,8 +905,6 @@ public static class SdfMeshCollapse {
 
         // Scratch reused by successive collapses within this job.
         private OwnedBuffer<int> m_from = null!;
-        // The places about the prepared fan, which every neighbour's link test reads (PrepareFrom, Links).
-        private OwnedBuffer<int> m_neighbours = null!;
         // The edge's two triangles of the collapse TryCollapse took last, which CommitTaken commits.
         private int m_first;
         private int m_second;
@@ -926,17 +919,13 @@ public static class SdfMeshCollapse {
         private readonly List<OwnedBuffer<Price>> m_prices = [];
         private enum PriceState : byte { Missing, Current, Reprice }
         private OwnedBuffer<(int Page, int Start, int Capacity, int Count, PriceState State)> m_priceRuns = null!;
-        private OwnedBuffer<int> m_samples = null!;
-        private OwnedBuffer<(int Triangle, double Distance)> m_choices = null!;
         private OwnedBuffer<int> m_lineNeighbours = null!;
         private OwnedBuffer<(int Sample, int Other, double Distance)> m_lineChoices = null!;
         private OwnedBuffer<double> m_strays = null!;
-        private OwnedBuffer<Source> m_sources = null!;
-        // The samples ListSources' first phase passed over (each one's sample, fan index, vertex and place), in listing
-        // order, which its second phase lists without walking the fan's sample chains again.
-        private OwnedBuffer<(int Sample, int Index, int Vertex, int Place)> m_deferred = null!;
-
-        private int m_source;
+        // A tracked sample moves only at Commit. Keep each tentative choice beside its
+        // sample, visiting the collapsing place's own vertices before the other samples.
+        private OwnedBuffer<Witness> m_sources = null!;
+        private OwnedBuffer<Witness> m_deferred = null!;
         private int m_sourcesListed;
         // The samples this collapser listed and measured and the copies it chose (CopyAt), which Levels adds to the
         // process's work (CountSamples).
@@ -961,7 +950,8 @@ public static class SdfMeshCollapse {
         private OwnedBuffer<int> m_fanAfter = null!;
         private OwnedBuffer<int> m_fanTwin = null!;
 
-        // Scratch for Kind's current fan only; every endpoint it reads is cleared before indexing that fan.
+        // Scratch for one fan at a time. Kind clears its endpoints before classifying them.
+        // PrepareFrom reuses the slots of a closed ring to look up both sides of each spoke.
         private OwnedBuffer<(int Outgoing, int Incoming)> m_fanEdges = null!;
 
         private OwnedBuffer<Candidate> m_measured = null!;
@@ -976,24 +966,19 @@ public static class SdfMeshCollapse {
         // The degree of a welded place is unbounded. All fan and witness storage follows
         // the collapser's scope, including exceptional exits and partial resumptions.
         private void Take(RentedScope scope) {
-            m_reverseEdgeIds = scope.LongMap<int>();
-            m_reverseEdges = scope.LongMap<(double Distance, int Next)>();
             m_madeVertices = scope.RentList<(int Place, Vector3 Normal)>();
             m_making = scope.RentList<Vector3>();
             m_otherCopies = scope.RentList<(int From, int To)>();
             m_from = scope.RentList<int>();
-            m_neighbours = scope.RentList<int>();
             m_to = scope.RentList<int>();
             m_targetPlaces = scope.RentList<int>();
             m_features = scope.RentList<int>();
             m_seams = scope.RentList<int>();
-            m_samples = scope.RentList<int>();
-            m_choices = scope.RentList<(int Triangle, double Distance)>();
             m_lineNeighbours = scope.RentList<int>();
             m_lineChoices = scope.RentList<(int Sample, int Other, double Distance)>();
             m_strays = scope.RentList<double>();
-            m_sources = scope.RentList<Source>();
-            m_deferred = scope.RentList<(int Sample, int Index, int Vertex, int Place)>();
+            m_sources = scope.RentList<Witness>();
+            m_deferred = scope.RentList<Witness>();
             m_ringCorner = scope.Buffer<int>(16);
             m_ringNext = scope.Buffer<int>(16);
             m_ringAfter = scope.Buffer<int>(16);
@@ -1869,7 +1854,7 @@ public static class SdfMeshCollapse {
 
                 m_taking = key;
                 if (m_touched[place] == m_pass) { continue; }
-                if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
+                if (BecameLocked(place)) { continue; }
                 m_passTaken += TryPlace(cosine: m_runCosine, error: m_runError, place: place, tried: ref m_passTried);
             }
 
@@ -2008,11 +1993,19 @@ public static class SdfMeshCollapse {
 
             m_taking = key;
             if (m_touched[place] == m_pass) { return true; }
-            if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { return true; }
+            if (BecameLocked(place)) { return true; }
             m_passTaken += TryPlace(cosine: cosine, error: error, place: place, tried: ref m_passTried);
 
             return true;
         }
+        // Refresh the fan once after its most recent change. A later commit changing the
+        // same fan stamps it again. Otherwise RefreshKinds can retain this classification.
+        private bool BecameLocked(int place) {
+            if (m_changed[place] != m_pass) { return false; }
+            m_changed[place] = 0;
+            return (m_kind[place] = Kind(penalize: false, place: place)) == Locked;
+        }
+
         // Wakes a quiet place whose revision a commit moved: one the pass left out takes its turn later in the pass when
         // that turn is still to come.
         private void Wake(int place) {
@@ -2324,7 +2317,7 @@ public static class SdfMeshCollapse {
 
                 var corner = m_fanCorner[at];
                 var twinCorner = m_fanCorner[incoming];
-                var feature = ((m_corners[corner] != m_corners[twinCorner]) || (m_corners[NextCorner(corner: corner)] != m_corners[PreviousCorner(corner: twinCorner)]) || (m_materials[fan[at]] != m_materials[fan[incoming]]));
+                var feature = Feature(corner, twinCorner, fan[at], fan[incoming]);
 
                 if (!feature) { continue; }
 
@@ -2385,19 +2378,13 @@ public static class SdfMeshCollapse {
         // triangles about the neighbour and every sample of the triangles it changes stays within the bounds.
         private Outcome TryCollapse(int from, int to, double error, double cosine) {
             var fan = m_from;
-            var first = -1;
-            var second = -1;
-            var firstAt = -1;
-            var secondAt = -1;
+            var (firstAt, secondAt) = m_fanEdges[to];
 
             m_refusedBy = ByShape;
-            for (var index = 0; (index < fan.Length); index++) {
-                ref readonly var original = ref m_previous[index];
-
-                if (original.Next == to) { (first, firstAt) = (fan[index], index); }
-                if (original.After == to) { (second, secondAt) = (fan[index], index); }
-            }
-            if ((first < 0) || (second < 0)) { return Outcome.Refused; }
+            if ((uint)firstAt >= (uint)fan.Length || m_previous[firstAt].Next != to ||
+                (uint)secondAt >= (uint)fan.Length || m_previous[secondAt].After != to) { return Outcome.Refused; }
+            var first = fan[firstAt];
+            var second = fan[secondAt];
 
             var firstOpposite = m_previous[firstAt].After;
             var secondOpposite = m_previous[secondAt].Next;
@@ -2421,8 +2408,10 @@ public static class SdfMeshCollapse {
             m_toSecond = toSecond;
             m_otherCopies.Clear();
             m_making.Clear();
-            for (var index = 0; (index < fan.Length); index++) {
-                if ((index == firstAt) || (index == secondAt)) { continue; }
+            m_laidCount = 0;
+            m_laid[firstAt] = m_laid[secondAt] = -1;
+            for (var index = 0; index < fan.Length; index++) {
+                if (index == firstAt || index == secondAt) { continue; }
 
                 ref readonly var original = ref m_previous[index];
                 var triangle = original.Surface.Triangle;
@@ -2455,11 +2444,12 @@ public static class SdfMeshCollapse {
                 // The face keeps the side of its vertices' normals it had, or the opaque pass, which culls back faces,
                 // would leave a hole where the shading faces the camera, and does not roll into a curved-surface sliver
                 // whose geometric face normal parts from its corners' shading normals.
-                var after = Vector3.Zero;
-
-                for (var other = (3 * triangle); (other < ((3 * triangle) + 3)); other++) {
-                    after += Normal(vertex: ((other == corner) ? Map(vertex: vertex) : m_corners[other]));
-                }
+                var mapped = Map(vertex);
+                var normal = Normal(mapped);
+                var na = moved == 0 ? normal : old.Na;
+                var nb = moved == 1 ? normal : old.Nb;
+                var nc = moved == 2 ? normal : old.Nc;
+                var after = na + nb + nc;
 
                 var dotBefore = original.DotBefore;
                 var dotAfter = (((nx * after.X) + (ny * after.Y)) + (nz * after.Z));
@@ -2485,16 +2475,30 @@ public static class SdfMeshCollapse {
                         }
                     }
                 }
+
+                // These are the same three positions and normals the witnesses must check. Keep
+                // them in fan order as each face passes. A failed try never commits these rows.
+                m_laid[index] = m_laidCount;
+                ref var candidate = ref m_measured[m_laidCount++];
+                candidate = new Candidate {
+                    Original = index, Material = old.Material, Triangle = triangle,
+                    Ax = ax, Ay = ay, Az = az, Bx = bx, By = by, Bz = bz, Ex = cx, Ey = cy, Ez = cz,
+                    Pa = moved == 0 ? to : old.Pa, Pb = moved == 1 ? to : old.Pb, Pc = moved == 2 ? to : old.Pc,
+                    Va = moved == 0 ? mapped : old.Va, Vb = moved == 1 ? mapped : old.Vb, Vc = moved == 2 ? mapped : old.Vc,
+                    Na = na, Nb = nb, Nc = nc,
+                    Cx = (ax + bx + cx) / 3.0, Cy = (ay + by + cy) / 3.0, Cz = (az + bz + cz) / 3.0,
+                };
+                Bounds(ref candidate);
             }
             // The link test walks the neighbour's fan, so it follows the turn and facing tests over the place's own fan,
             // which refuse most collapses; its refusal reads no other copy, so it is kept by the neighbour's revision.
             if (!Links(firstOpposite: firstOpposite, from: from, secondOpposite: secondOpposite, to: to)) { return RefusedBy(outcome: Outcome.RefusedLinks, test: ByLinks); }
 
             // Each measure that refuses names the budget its refusal stands through (m_refusedThrough).
-            if (!Measure(cosine: cosine, error: error, fan: fan, first: first, from: from, fromFirst: fromFirst, second: second, to: to, toFirst: toFirst, toSecond: toSecond)) { return RefusedBy(outcome: Refusal(outcome: Outcome.RefusedMeasure), test: BySamples); }
+            if (!Measure(from, error, cosine)) { return RefusedBy(outcome: Refusal(outcome: Outcome.RefusedMeasure), test: BySamples); }
             // The line check is the cheaper of the two, and neither changes what the other measures.
             if (!MeasureLines(error: Math.Min(val1: error, val2: m_lineLimit), from: from, to: to)) { return RefusedBy(outcome: Refusal(outcome: Outcome.RefusedMeasure), test: ByLines); }
-            if (!MeasureReverse(error: error, fan: fan)) { return RefusedBy(outcome: Refusal(outcome: Outcome.RefusedMeasure), test: ByStrays); }
+            if (!MeasureReverse(error: error, fan: fan, to: to)) { return RefusedBy(outcome: Refusal(outcome: Outcome.RefusedMeasure), test: ByStrays); }
 
             // The taken collapse's triangles, which CommitTaken commits.
             m_first = first;
@@ -2526,41 +2530,44 @@ public static class SdfMeshCollapse {
         private void PrepareFrom(int place) {
             var fan = Alive(fan: m_from, place: place);
 
-            m_reverseEdgeIds.Clear();
-            m_reverseEdges.Clear();
             // The source fan's lines and tracked samples are the same for every neighbour tried, so the first that needs
             // them lists them.
             m_linesListed = false;
             m_sourcesListed = 0;
             m_sources.Clear();
             m_deferred.Clear();
-            m_source = place;
 
             if (m_measured.Length < fan.Length) {
                 m_measured.Resize(2 * fan.Length, clear: false, preserve: false);
                 m_previous.Resize(2 * fan.Length, clear: false, preserve: false);
                 m_laid.Resize(2 * fan.Length, clear: false, preserve: false);
             }
-            // Every neighbour's link test reads the place's neighbours.
-            m_neighbours.Clear();
+            // Only a closed ring can move. Each of its neighbours appears once as Next and once
+            // as After. No other fan uses this scratch until TryPlace has finished with this one.
             for (var index = 0; (index < fan.Length); index++) {
                 var triangle = fan[index];
 
                 var (corner, next, after) = Around(place: place, triangle: triangle);
                 var (ax, ay, az, bx, by, bz, ex, ey, ez) = Positions(triangle: triangle);
                 var face = Cross(ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, cx: ex, cy: ey, cz: ez);
-                var sum = Vector3.Zero;
-
-                m_neighbours.Add(item: next);
-                m_neighbours.Add(item: after);
-                for (var at = (3 * triangle); (at < ((3 * triangle) + 3)); at++) { sum += Normal(vertex: m_corners[at]); }
+                var start = 3 * triangle;
+                var (a, b, c) = (m_corners[start], m_corners[start + 1], m_corners[start + 2]);
+                var (na, nb, nc) = (Normal(a), Normal(b), Normal(c));
+                var sum = na + nb + nc;
+                m_fanEdges[next].Outgoing = index;
+                m_fanEdges[after].Incoming = index;
 
                 var length = Math.Sqrt(d: (((face.Item1 * face.Item1) + (face.Item2 * face.Item2)) + (face.Item3 * face.Item3)));
                 var dotBefore = (((face.Item1 * sum.X) + (face.Item2 * sum.Y)) + (face.Item3 * sum.Z));
                 var sumLength = sum.Length();
 
                 m_previous[index] = new OriginalTriangle {
-                    Surface = new Candidate { Ax = ax, Ay = ay, Az = az, Bx = bx, By = by, Bz = bz, Ex = ex, Ey = ey, Ez = ez, Material = m_materials[triangle], Triangle = triangle },
+                    Surface = new Candidate {
+                        Ax = ax, Ay = ay, Az = az, Bx = bx, By = by, Bz = bz, Ex = ex, Ey = ey, Ez = ez,
+                        Pa = m_cornerPlace[start], Pb = m_cornerPlace[start + 1], Pc = m_cornerPlace[start + 2],
+                        Va = a, Vb = b, Vc = c, Na = na, Nb = nb, Nc = nc,
+                        Material = m_materials[triangle], Triangle = triangle,
+                    },
                     Face = face,
                     Length = length,
                     Longest = LongestSquared(ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, cx: ex, cy: ey, cz: ez),
@@ -2574,47 +2581,23 @@ public static class SdfMeshCollapse {
                 Bounds(candidate: ref m_previous[index].Surface);
             }
         }
-        // Lists the next phase of the samples tracked to the prepared fan's triangles for Measure: the removed vertex's,
-        // then every other. Most refusals are decided by the removed vertex's own samples, so the rest are listed only
-        // once a measure has passed all of those, in the order a whole listing gives.
-        private void ListSources() {
-            if (m_sourcesListed++ > 0) {
-                foreach (var (sample, index, vertex, at) in m_deferred) { AddSource(at: at, index: index, sample: sample, vertex: vertex); }
-                return;
-            }
+        // Keep the fan's order within each group. A refused target can leave partial choices,
+        // but a target can be taken only after writing every choice in both groups.
+        private struct Witness {
+            public int Sample, Index, Vertex, Triangle;
+            public double Distance;
+        }
 
-            var fan = m_from;
-            var place = m_source;
-
-            for (var index = 0; (index < fan.Length); index++) {
-                for (var sample = m_tracked[fan[index]]; (sample >= 0); sample = m_sampleNext[sample]) {
+        private void ListSources(int place) {
+            for (var index = 0; index < m_from.Length; index++) {
+                for (var sample = m_tracked[m_from[index]]; sample >= 0; sample = m_sampleNext[sample]) {
                     var vertex = m_sampleVertex[sample];
-                    var at = m_placeOf[vertex];
-
-                    if (at == place) {
-                        AddSource(at: at, index: index, sample: sample, vertex: vertex);
-                    } else {
-                        m_deferred.Add(item: (sample, index, vertex, at));
-                    }
+                    var list = m_placeOf[vertex] == place ? m_sources : m_deferred;
+                    list.Add(new Witness { Sample = sample, Index = index, Vertex = vertex });
                 }
             }
-        }
-        private void AddSource(int sample, int index, int vertex, int at) {
-            var own = m_normals[vertex];
-
-            m_listedSamples++;
-            m_sources.Add(item: new Source {
-                Sample = sample,
-                Index = index,
-                Vertex = vertex,
-                Px = m_point[at].X,
-                Py = m_point[at].Y,
-                Pz = m_point[at].Z,
-                Own = own,
-                OwnLength = Math.Sqrt(d: (((own.X * ((double)own.X)) + (own.Y * ((double)own.Y))) + (own.Z * ((double)own.Z)))),
-                Material = m_sampleMaterial[sample],
-                Feature = (m_waivesNormals ? m_feature[at] : double.PositiveInfinity),
-            });
+            m_listedSamples += m_sources.Length;
+            m_sourcesListed = 1;
         }
 
         // A source fan triangle as it stands: its geometry, face normal and its length, its longest edge squared, its face
@@ -2627,13 +2610,19 @@ public static class SdfMeshCollapse {
             public double Length, Longest, DotBefore, AlignBefore;
             public float NormalSumLength;
             public int Corner, Next, After;
+            // The unchanged rim edge belongs to this triangle. The two new triangles sharing
+            // a spoke meet at this row's Next place. A different target or material replaces
+            // that spoke's cached search, never the rim's.
+            public ReverseSearch Rim, Spoke;
+            public int Target;
+            public uint Material;
         }
         // The square of a triangle's longest edge.
-        private static double LongestSquared(double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz) => Math.Max(
-            val1: ((((bx - ax) * (bx - ax)) + ((by - ay) * (by - ay))) + ((bz - az) * (bz - az))),
-            val2: Math.Max(
-                val1: ((((cx - bx) * (cx - bx)) + ((cy - by) * (cy - by))) + ((cz - bz) * (cz - bz))),
-                val2: ((((ax - cx) * (ax - cx)) + ((ay - cy) * (ay - cy))) + ((az - cz) * (az - cz)))
+        private static double LongestSquared(double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz) => double.MaxNative(
+            ((((bx - ax) * (bx - ax)) + ((by - ay) * (by - ay))) + ((bz - az) * (bz - az))),
+            double.MaxNative(
+                ((((cx - bx) * (cx - bx)) + ((cy - by) * (cy - by))) + ((cz - bz) * (cz - bz))),
+                ((((ax - cx) * (ax - cx)) + ((ay - cy) * (ay - cy))) + ((az - cz) * (az - cz)))
             )
         );
 
@@ -2642,7 +2631,7 @@ public static class SdfMeshCollapse {
         // triangle's own bound. A surface sample is measured to the nearest triangle alone, so a triangle no sample needs
         // (one cutting through a thin rod, its corners on opposite sides) is measured here. False when one strays past the
         // bound.
-        private bool MeasureReverse(OwnedBuffer<int> fan, double error) {
+        private bool MeasureReverse(OwnedBuffer<int> fan, int to, double error) {
             m_strays.Clear();
             for (var at = 0; (at < m_laidCount); at++) {
                 ref readonly var candidate = ref m_measured[at];
@@ -2651,26 +2640,34 @@ public static class SdfMeshCollapse {
                 // Shared edges establish the maximum first. The centroid often needs only one witness below it.
                 for (var order = 0; (order < 4); order++) {
                     var point = ((order + 1) % 4);
-
                     var (px, py, pz) = point switch {
                         0 => (candidate.Cx, candidate.Cy, candidate.Cz),
                         1 => ((0.5 * (candidate.Ax + candidate.Bx)), (0.5 * (candidate.Ay + candidate.By)), (0.5 * (candidate.Az + candidate.Bz))),
                         2 => ((0.5 * (candidate.Bx + candidate.Ex)), (0.5 * (candidate.By + candidate.Ey)), (0.5 * (candidate.Bz + candidate.Ez))),
                         _ => ((0.5 * (candidate.Ex + candidate.Ax)), (0.5 * (candidate.Ey + candidate.Ay)), (0.5 * (candidate.Ez + candidate.Az))),
                     };
-                    var nearest = double.PositiveInfinity;
-                    var edge = point switch {
-                        1 => PackedIntPair.PackUnordered(a: candidate.Pa, b: candidate.Pb),
-                        2 => PackedIntPair.PackUnordered(a: candidate.Pb, b: candidate.Pc),
-                        _ => PackedIntPair.PackUnordered(a: candidate.Pc, b: candidate.Pa),
-                    };
-                    var key = PackedIntPair.Pack(m_reverseEdgeIds.NumberOf(edge), unchecked((int)candidate.Material));
-                    var next = 0;
-
-                    if ((point != 0) && m_reverseEdges.TryGetValue(key: key, value: out var cached)) {
-                        nearest = cached.Distance;
-                        next = cached.Next;
+                    ReverseSearch centroid = default;
+                    ref var search = ref centroid;
+                    if (point != 0) {
+                        var (a, b) = point switch {
+                            1 => (candidate.Pa, candidate.Pb),
+                            2 => (candidate.Pb, candidate.Pc),
+                            _ => (candidate.Pc, candidate.Pa),
+                        };
+                        if (a != to && b != to) {
+                            search = ref m_previous[candidate.Original].Rim;
+                        } else {
+                            ref var row = ref m_previous[m_fanEdges[a == to ? b : a].Outgoing];
+                            if (row.Target != to || row.Material != candidate.Material) {
+                                row.Target = to;
+                                row.Material = candidate.Material;
+                                row.Spoke = default;
+                            }
+                            search = ref row.Spoke;
+                        }
                     }
+                    var next = search.Next;
+                    var nearest = next > 0 ? search.Distance : double.PositiveInfinity;
 
                     // An upper witness no greater than the maximum already measured cannot change that maximum.
                     // Otherwise finish the exact nearest search, resuming in the same order after any cached prefix.
@@ -2690,7 +2687,7 @@ public static class SdfMeshCollapse {
                         nearest = Math.Min(val1: nearest, val2: (Math.Sqrt(d: (((dx * dx) + (dy * dy)) + (dz * dz))) + stray));
                     }
 
-                    if (point != 0) { m_reverseEdges.Set(key, (nearest, next)); }
+                    search = new ReverseSearch(nearest, next);
                     bound = Math.Max(val1: bound, val2: nearest);
                     // The bound only grows. A later point cannot rescue a refused triangle. A point that refuses ran its
                     // search to the end, since each witness it met lay past the bound, so its nearest is exact.
@@ -2705,6 +2702,10 @@ public static class SdfMeshCollapse {
 
             return true;
         }
+        // Search prefixes live only while PrepareFrom's source fan is unchanged. Resume a
+        // midpoint search if its first witness cannot settle a later triangle's tighter bound.
+        private readonly record struct ReverseSearch(double Distance, int Next);
+
         // Lists the far places of a place's crease and material edges: the edges whose two triangles keep different
         // vertices at either end or carry different materials. The place's triangles close one ring of edges two
         // triangles share wherever it can move, so each edge has its twin.
@@ -2734,12 +2735,12 @@ public static class SdfMeshCollapse {
             }
         }
         private void Line(int at, int twin, OwnedBuffer<int> fan, OwnedBuffer<int> into) {
-            var (corner, twinCorner) = (m_ringCorner[at], m_ringCorner[twin]);
-
-            if ((m_corners[corner] != m_corners[twinCorner]) || (m_corners[NextCorner(corner: corner)] != m_corners[PreviousCorner(corner: twinCorner)]) || (m_materials[fan[at]] != m_materials[fan[twin]])) {
-                into.Add(item: m_ringNext[at]);
-            }
+            if (Feature(m_ringCorner[at], m_ringCorner[twin], fan[at], fan[twin])) { into.Add(m_ringNext[at]); }
         }
+        private bool Feature(int corner, int twinCorner, int first, int second) =>
+            m_corners[corner] != m_corners[twinCorner] ||
+            m_corners[NextCorner(corner)] != m_corners[PreviousCorner(twinCorner)] ||
+            m_materials[first] != m_materials[second];
         private void AddLine(int a, int b, double x, double y, double z) {
             var sample = m_lineX.Length;
 
@@ -2769,7 +2770,14 @@ public static class SdfMeshCollapse {
         private bool MeasureLines(int from, int to, double error) {
             m_lineChoices.Clear();
             if (!m_linesListed) {
-                Lines(fan: m_from, into: m_lineNeighbours, place: from);
+                m_lineNeighbours.Clear();
+                for (var index = 0; index < m_from.Length; index++) {
+                    ref readonly var side = ref m_previous[index];
+                    var twin = m_fanEdges[side.Next].Incoming;
+                    if (Feature(side.Corner, m_previous[twin].Corner, m_from[index], m_from[twin])) {
+                        m_lineNeighbours.Add(side.Next);
+                    }
+                }
                 m_linesListed = true;
             }
             foreach (var line in m_lineNeighbours) {
@@ -2824,16 +2832,20 @@ public static class SdfMeshCollapse {
         }
         // Whether the two places share no neighbour but the edge's two opposite places, so the collapse pinches nothing.
         private bool Links(int from, int to, int firstOpposite, int secondOpposite) {
-            var neighbours = m_neighbours.GetSpan();
-
-            foreach (var triangle in Alive(fan: m_to, place: to)) {
-                var (_, next, after) = Around(place: to, triangle: triangle);
-
-                if ((next != from) && (next != firstOpposite) && (next != secondOpposite) && neighbours.Contains(value: next)) { return false; }
-                if ((after != from) && (after != firstOpposite) && (after != secondOpposite) && neighbours.Contains(value: after)) { return false; }
+            for (var at = m_fanStart[to]; at < m_fanStart[to + 1]; at++) {
+                var triangle = m_fan[at];
+                if (!m_alive[triangle]) { continue; }
+                var (_, next, after) = Around(to, triangle);
+                if (Shared(next) || Shared(after)) { return false; }
             }
-
             return true;
+
+            bool Shared(int place) {
+                if (place == from || place == firstOpposite || place == secondOpposite) { return false; }
+                // An endpoint outside this ring can have a stale slot from an earlier fan.
+                var row = m_fanEdges[place].Outgoing;
+                return (uint)row < (uint)m_from.Length && m_previous[row].Next == place;
+            }
         }
         // The vertex a triangle about the collapsing place takes at the neighbour: the one on its side of the collapsed edge,
         // or for a vertex on neither side, the one TryCollapse chose for it (CopyAt). The one door every remapped corner,
@@ -2887,38 +2899,43 @@ public static class SdfMeshCollapse {
         }
         // Measures every sample tracked to a triangle about the collapsing place against the triangles that stay, as they
         // will be, choosing for each the nearest of its material within the bounds; false when one has none.
-        private bool Measure(OwnedBuffer<int> fan, int from, int to, int first, int second, int fromFirst, int toFirst, int toSecond, double error, double cosine) {
-            m_samples.Clear();
-            m_choices.Clear();
+        private bool Measure(int from, double error, double cosine) {
+            if (m_sourcesListed == 0) { ListSources(from); }
+            if (!Measure(m_sources.GetSpan(), error, cosine)) { return false; }
+            if (m_sourcesListed == 1) {
+                m_listedSamples += m_deferred.Length;
+                m_sourcesListed = 2;
+            }
+            return Measure(m_deferred.GetSpan(), error, cosine);
+        }
 
-            var candidates = Lay(fan: fan, first: first, from: from, fromFirst: fromFirst, second: second, to: to, toFirst: toFirst, toSecond: toSecond);
-
-            m_laidCount = candidates;
-            // The removed vertex is often the first sample that refuses a target, so its samples are listed and measured
-            // first, then all remaining samples; each still chooses its exact nearest admissible witness independently of
-            // the others.
-            for (var next = 0; ; next++) {
-                while ((next == m_sources.Length) && (m_sourcesListed < 2)) { ListSources(); }
-                if (next >= m_sources.Length) { break; }
-
-                ref readonly var source = ref m_sources.GetSpan()[next];
-
+        private bool Measure(Span<Witness> witnesses, double error, double cosine) {
+            var candidates = m_laidCount;
+            foreach (ref var witness in witnesses) {
                 m_measuredSamples++;
-                // A sample's own triangle, where it stays, is measured first: it is most often the nearest, and the
-                // others then fall to the bound on the nearest yet.
-                var laid = m_laid[source.Index];
+                var laid = m_laid[witness.Index];
+                var vertex = witness.Vertex;
+                var own = m_normals[vertex];
 
-                // An original vertex retained by its tracked triangle has exactly its original position, normal and
-                // material. Its own corner is a zero-distance witness without a nearest search.
-                if ((laid >= 0) && (source.Own != Vector3.Zero)) {
+                // A retained original vertex on its tracked triangle already witnesses zero
+                // distance and its exact normal. No position, feature or material lookup needed.
+                if (laid >= 0 && own != Vector3.Zero) {
                     ref readonly var retained = ref m_measured[laid];
-
-                    if ((source.Vertex == retained.Va) || (source.Vertex == retained.Vb) || (source.Vertex == retained.Vc)) {
-                        m_samples.Add(item: source.Sample);
-                        m_choices.Add(item: (retained.Triangle, 0.0));
+                    if (vertex == retained.Va || vertex == retained.Vb || vertex == retained.Vc) {
+                        witness.Triangle = retained.Triangle;
+                        witness.Distance = 0.0;
                         continue;
                     }
                 }
+                var place = m_placeOf[vertex];
+                var point = m_point[place];
+                var source = new Source {
+                    Px = point.X, Py = point.Y, Pz = point.Z,
+                    Own = own,
+                    OwnLength = Math.Sqrt(own.X * (double)own.X + own.Y * (double)own.Y + own.Z * (double)own.Z),
+                    Material = m_sampleMaterial[witness.Sample],
+                    Feature = m_waivesNormals ? m_feature[place] : double.PositiveInfinity,
+                };
 
                 var best = -1;
                 var bestDistance = double.PositiveInfinity;
@@ -2937,8 +2954,8 @@ public static class SdfMeshCollapse {
                     return false;
                 }
 
-                m_samples.Add(item: source.Sample);
-                m_choices.Add(item: (m_measured[best].Triangle, bestDistance));
+                witness.Triangle = m_measured[best].Triangle;
+                witness.Distance = bestDistance;
             }
 
             return true;
@@ -2975,11 +2992,8 @@ public static class SdfMeshCollapse {
             }
             return needed;
         }
-        // A sample tracked to a triangle of the source fan, laid out for Measure: the fan index of its triangle, its vertex
-        // and place's position, its normal and that normal's length, its material, and its place's distance along the mesh
-        // to a sharp turn (infinite where no level waives a normal).
+        // Only a sample that needs a search reads its vertex's position and normal length.
         private struct Source {
-            public int Sample, Index, Vertex;
             public double Px, Py, Pz, OwnLength, Feature;
             public Vector3 Own;
             public uint Material;
@@ -2994,14 +3008,9 @@ public static class SdfMeshCollapse {
 
             var (px, py, pz) = (source.Px, source.Py, source.Pz);
 
-            if (Beyond(candidate: in candidate, px: px, py: py, pz: pz, distance: Math.Min(val1: error, val2: bestDistance))) { return; }
-
-            var (sx, sy, sz) = ((px - candidate.Cx), (py - candidate.Cy), (pz - candidate.Cz));
-            var reach = (Math.Sqrt(d: (((sx * sx) + (sy * sy)) + (sz * sz))) - candidate.Radius);
-
-            if ((reach > error) || (reach > bestDistance)) { return; }
-
-            var (distance, cos) = Nearest(candidate: in candidate, limit: Math.Min(val1: error, val2: bestDistance), own: source.Own, ownLength: source.OwnLength, px: px, py: py, pz: pz);
+            var limit = double.MinNative(error, bestDistance);
+            if (Beyond(in candidate, px, py, pz, limit)) { return; }
+            var (distance, cos) = Nearest(in candidate, px, py, pz, source.Own, source.OwnLength, limit);
 
             if ((distance <= error) && Shades(cosine: cos, error: error, feature: source.Feature, least: cosine) && ((distance < bestDistance) || ((distance == bestDistance) && (cos > bestCosine)))) {
                 best = at;
@@ -3009,87 +3018,26 @@ public static class SdfMeshCollapse {
                 bestCosine = cos;
             }
         }
-        // Lays out the triangles that stay about the collapsing place as they will be, once for every sample measured
-        // against them, and returns their count.
-        private int Lay(OwnedBuffer<int> fan, int from, int to, int first, int second, int fromFirst, int toFirst, int toSecond) {
-            var count = 0;
-
-            for (var index = 0; (index < fan.Length); index++) {
-                var triangle = fan[index];
-
-                m_laid[index] = (((triangle == first) || (triangle == second)) ? -1 : count);
-                if (m_laid[index] < 0) { continue; }
-
-                var corner = (3 * triangle);
-
-                var (a, b, c) = (m_corners[corner], m_corners[(corner + 1)], m_corners[(corner + 2)]);
-                var (pa, pb, pc) = (m_cornerPlace[corner], m_cornerPlace[(corner + 1)], m_cornerPlace[(corner + 2)]);
-
-                // A mapped vertex is the neighbour's, at its place.
-                if (pa == from) { (a, pa) = (Map(vertex: a), to); }
-                if (pb == from) { (b, pb) = (Map(vertex: b), to); }
-                if (pc == from) { (c, pc) = (Map(vertex: c), to); }
-
-                var (cx, cy, cz) = ((((m_point[pa].X + m_point[pb].X) + m_point[pc].X) / 3.0), (((m_point[pa].Y + m_point[pb].Y) + m_point[pc].Y) / 3.0), (((m_point[pa].Z + m_point[pb].Z) + m_point[pc].Z) / 3.0));
-                var radius = 0.0;
-                // The square root is monotonic and correctly rounded, so the root of the largest square is the largest root.
-
-                foreach (var p in ((ReadOnlySpan<int>)[pa, pb, pc])) {
-                    var (dx, dy, dz) = ((m_point[p].X - cx), (m_point[p].Y - cy), (m_point[p].Z - cz));
-
-                    radius = Math.Max(val1: radius, val2: (((dx * dx) + (dy * dy)) + (dz * dz)));
-                }
-                radius = Math.Sqrt(d: radius);
-
-                m_measured[count++] = new Candidate {
-                    Ax = m_point[pa].X,
-                    Ay = m_point[pa].Y,
-                    Az = m_point[pa].Z,
-                    Bx = m_point[pb].X,
-                    By = m_point[pb].Y,
-                    Bz = m_point[pb].Z,
-                    Ex = m_point[pc].X,
-                    Ey = m_point[pc].Y,
-                    Ez = m_point[pc].Z,
-                    Cx = cx,
-                    Cy = cy,
-                    Cz = cz,
-                    Radius = (radius * (1.0 + 1e-9)),
-                    Pa = pa,
-                    Pb = pb,
-                    Pc = pc,
-                    Va = a,
-                    Vb = b,
-                    Vc = c,
-                    Na = Normal(vertex: a),
-                    Nb = Normal(vertex: b),
-                    Nc = Normal(vertex: c),
-                    Material = m_materials[triangle],
-                    Triangle = triangle,
-                };
-                Bounds(candidate: ref m_measured[(count - 1)]);
-            }
-
-            return count;
-        }
         // A box distance is a lower bound only. Leave a double-rounding margin and still use the exact measurement for
         // every candidate that can improve it; the three refusal checks and their recorded distances stay unchanged.
         private static bool Beyond(in Candidate candidate, double px, double py, double pz, double distance) {
-            var dx = Math.Max(val1: 0.0, val2: Math.Max(val1: (candidate.LowX - px), val2: (px - candidate.HighX)));
-            var dy = Math.Max(val1: 0.0, val2: Math.Max(val1: (candidate.LowY - py), val2: (py - candidate.HighY)));
-            var dz = Math.Max(val1: 0.0, val2: Math.Max(val1: (candidate.LowZ - pz), val2: (pz - candidate.HighZ)));
+            // The mesh supplies finite coordinates. The sign of a zero bound cannot
+            // affect the squared comparison, so native min and max suffice here.
+            var dx = double.MaxNative(0.0, double.MaxNative((candidate.LowX - px), (px - candidate.HighX)));
+            var dy = double.MaxNative(0.0, double.MaxNative((candidate.LowY - py), (py - candidate.HighY)));
+            var dz = double.MaxNative(0.0, double.MaxNative((candidate.LowZ - pz), (pz - candidate.HighZ)));
             var margin = (1e-12 * (((1.0 + Math.Abs(value: px)) + Math.Abs(value: py)) + Math.Abs(value: pz)));
-            var reach = (Math.Max(val1: 0.0, val2: distance) + margin);
+            var reach = (double.MaxNative(0.0, distance) + margin);
 
             return ((((dx * dx) + (dy * dy)) + (dz * dz)) > (reach * reach));
         }
         private static void Bounds(ref Candidate candidate) {
-            candidate.LowX = Math.Min(val1: candidate.Ax, val2: Math.Min(val1: candidate.Bx, val2: candidate.Ex));
-            candidate.LowY = Math.Min(val1: candidate.Ay, val2: Math.Min(val1: candidate.By, val2: candidate.Ey));
-            candidate.LowZ = Math.Min(val1: candidate.Az, val2: Math.Min(val1: candidate.Bz, val2: candidate.Ez));
-            candidate.HighX = Math.Max(val1: candidate.Ax, val2: Math.Max(val1: candidate.Bx, val2: candidate.Ex));
-            candidate.HighY = Math.Max(val1: candidate.Ay, val2: Math.Max(val1: candidate.By, val2: candidate.Ey));
-            candidate.HighZ = Math.Max(val1: candidate.Az, val2: Math.Max(val1: candidate.Bz, val2: candidate.Ez));
+            candidate.LowX = double.MinNative(candidate.Ax, double.MinNative(candidate.Bx, candidate.Ex));
+            candidate.LowY = double.MinNative(candidate.Ay, double.MinNative(candidate.By, candidate.Ey));
+            candidate.LowZ = double.MinNative(candidate.Az, double.MinNative(candidate.Bz, candidate.Ez));
+            candidate.HighX = double.MaxNative(candidate.Ax, double.MaxNative(candidate.Bx, candidate.Ex));
+            candidate.HighY = double.MaxNative(candidate.Ay, double.MaxNative(candidate.By, candidate.Ey));
+            candidate.HighZ = double.MaxNative(candidate.Az, double.MaxNative(candidate.Bz, candidate.Ez));
         }
         // A sample's distance to a laid-out triangle, and the cosine between its own normal and the triangle's interpolated
         // normal at the nearest point.
@@ -3155,18 +3103,20 @@ public static class SdfMeshCollapse {
                 m_changed[next] = m_pass;
                 m_changed[after] = m_pass;
             }
-            for (var index = 0; (index < m_samples.Length); index++) {
-                var (triangle, distance) = m_choices[index];
-
-                m_sampleDistance[m_samples[index]] = distance;
-                Track(sample: m_samples[index], triangle: triangle);
-            }
+            Retarget(m_sources.GetSpan());
+            Retarget(m_deferred.GetSpan());
             CommitLines(from: from, to: to);
             for (var at = 0; (at < m_strays.Length); at++) {
                 m_stray[m_measured[at].Triangle] = m_strays[at];
             }
             for (var term = 0; (term < 10); term++) {
                 m_quadrics[((10 * to) + term)] += m_quadrics[((10 * from) + term)];
+            }
+        }
+        private void Retarget(ReadOnlySpan<Witness> witnesses) {
+            foreach (ref readonly var witness in witnesses) {
+                m_sampleDistance[witness.Sample] = witness.Distance;
+                Track(witness.Sample, witness.Triangle);
             }
         }
         private void Track(int sample, int triangle) {
@@ -3291,15 +3241,13 @@ public static class SdfMeshCollapse {
             return (((1.0 - inner) - outer), inner, outer);
         }
 
-        // A triangle about a collapsing place as it will be: its corners, its centroid and the radius about it that holds
-        // them, its corners' normals and its material.
         private struct Point {
             public double X, Y, Z;
         }
         private struct Candidate {
-            public double Ax, Ay, Az, Bx, By, Bz, Ex, Ey, Ez, Cx, Cy, Cz, Radius;
+            public double Ax, Ay, Az, Bx, By, Bz, Ex, Ey, Ez, Cx, Cy, Cz;
             public double LowX, LowY, LowZ, HighX, HighY, HighZ;
-            public int Pa, Pb, Pc, Va, Vb, Vc;
+            public int Pa, Pb, Pc, Va, Vb, Vc, Original;
             public Vector3 Na, Nb, Nc;
             public uint Material;
             public int Triangle;

@@ -176,6 +176,31 @@ public sealed class SdfMeshCollapseLawTests {
         }
     }
     [Fact]
+    public void SharedMidpointsKeepSeparateSurfaceBoundsOnBothSidesOfAMaterialEdge() {
+        // Bend the edges in three dimensions and give cube faces separate vertices at
+        // coincident positions. A midpoint on the colour boundary has two sets of witnesses.
+        const int Cells = 6;
+        var builder = new Builder();
+        foreach (var (origin, u, v) in Faces()) {
+            var face = Vector3.Cross(u, v);
+            builder.Grid(Cells,
+                point: (x, y) => Vector3.Normalize(origin + (2f * x / Cells) * u + (2f * y / Cells) * v),
+                normal: p => Vector3.Normalize(p + 0.2f * face),
+                material: static (x, y) => y < x / 2 + 1 ? 1u : 2u, shared: false, materials: true);
+        }
+        var mesh = builder.Mesh(2f / Cells);
+        var levelled = SdfMeshCollapse.Levels(mesh);
+        Assert.NotEmpty(levelled.Levels);
+        for (var level = 1; level <= levelled.Levels.Count; level++) {
+            var materials = levelled.LevelMaterials(level).Span;
+            Assert.True(materials.Contains(1u));
+            Assert.True(materials.Contains(2u));
+        }
+        // Independently measure every original sample and every new midpoint and centroid
+        // against triangles of the matching material, including the split normal copies.
+        HoldsChain(mesh, levelled);
+    }
+    [Fact]
     public void ACurvedSurfaceThinsWithinItsRecordedErrors() {
         var sphere = Sphere(cells: 24);
         var levelled = SdfMeshCollapse.Levels(mesh: sphere);
