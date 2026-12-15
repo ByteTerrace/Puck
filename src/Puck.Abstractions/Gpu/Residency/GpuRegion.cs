@@ -603,9 +603,6 @@ public sealed unsafe class GpuRegion : IDisposable {
         m_reservedCopySets = copySets;
         m_recorder = recorder;
         m_header = HeaderOf(policy: policy);
-        // A staged region's own destination is cleared on the GPU, which leaves it holding the zeroed host copy, so it
-        // owes no word; an external destination is its owner's and owes nothing until written.
-        m_clearOwed = ((policy == GpuResidencyPolicy.Staged) && !m_external);
         m_owed = OwedOf(
             policy: policy,
             slotCount: slotCount,
@@ -647,6 +644,11 @@ public sealed unsafe class GpuRegion : IDisposable {
                 }
 
                 SetDestinationPages(m_destination!);
+                // Clear a contiguous destination once. A sparse extent can already
+                // contain holes at first use. Stage its actual host prefix through
+                // the same compute copy as later additions to mapped coverage.
+                m_clearOwed = !m_external && !Mapped;
+                if (Mapped && m_knownWords > 0) { Owe(0, m_knownWords); }
 
                 // No slot's copy set is written here: RecordCopy writes a slot's set the first time that slot records a
                 // copy, inside the pass that records it, so the writes are counted where the upload's work is.
@@ -934,7 +936,7 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// <summary>Gets the bytes of the region, from its start, that the host copy holds: <see cref="ByteCount"/> until a
     /// source takes the words past them (<see cref="Shadow"/>).</summary>
     public long ShadowBytes => m_shadowBytes;
-    /// <summary>Gets whether the region's next copy recording clears its destination (a new destination of its own, which
+    /// <summary>Gets whether the region's next copy recording clears its destination (a new contiguous destination of its own, which
     /// holds the zeroed host copy once cleared) or carries a replaced destination's bytes into a grown one
     /// (<see cref="RecordCarry"/>).</summary>
     public bool OwesCarry => ((m_carrySource is not null) || (m_clearOwed && !m_disposed));
@@ -948,6 +950,10 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// <summary>Gets whether the region's destination is mapped (<see cref="IGpuMappedBuffer"/>): it grows and shrinks in
     /// place, never holding a replacement beside it.</summary>
     public bool Mapped => (m_destination is IGpuMappedBuffer);
+
+    /// <summary>Services physical packing without changing the logical region or any lease.</summary>
+    public GpuPagePacking CompactPages(GpuPageWorkspace? workspace) =>
+        m_destination is IGpuMappedBuffer mapped ? mapped.Compact(workspace) : GpuPagePacking.Packed;
     /// <summary>Gets the most bytes the region holds on its device (<see cref="MostBytesOn"/>): what <see cref="Grow"/>
     /// grows it to at most, and what a mapped destination reserves, so every view of its destination or staging ring is
     /// one a kernel can size.</summary>

@@ -21,6 +21,7 @@ public sealed class GpuDeviceRetirement {
     private readonly Lock m_gate = new();
     private readonly record struct Entry(IDisposable Item, long DeviceBytes);
     private readonly List<Entry> m_arrived = [];
+    private readonly List<Entry> m_uncertified = [];
     private readonly List<Entry> m_taken = [];
     private readonly GpuRetirementQueue<Entry> m_queue = new();
     private readonly Action<Entry> m_release;
@@ -37,7 +38,7 @@ public sealed class GpuDeviceRetirement {
     public int Count {
         get {
             lock (m_gate) {
-                return (m_arrived.Count + m_queue.Count);
+                return m_arrived.Count + m_uncertified.Count + m_queue.Count;
             }
         }
     }
@@ -78,19 +79,33 @@ public sealed class GpuDeviceRetirement {
         m_queue.Poll(release: m_release, timeline: timeline);
         ThrowFailures();
     }
+    // No fence certifies a failed submission. A later successful checkpoint
+    // cannot release objects used by an ambiguous transfer on this generation.
+    internal void UntilDrain(IDisposable item, long deviceBytes = 0L) {
+        lock (m_gate) {
+            m_uncertified.Add(new Entry(item, deviceBytes));
+            Interlocked.Add(ref m_deviceBytes, deviceBytes);
+        }
+    }
+
     /// <summary>Disposes every retired object at once. The device's owner calls it on the submission thread after a
     /// device loss, before the device is recreated, and at teardown, once the device has finished every submission and
     /// before it is destroyed. Every disposal is attempted; the failures are thrown together after the last.</summary>
     /// <exception cref="AggregateException">A disposal threw.</exception>
     public void Drain() {
-        _ = TakeArrived();
-
-        foreach (var item in m_taken) {
-            Release(item: item);
-        }
-
-        m_taken.Clear();
         m_queue.Release(completed: ulong.MaxValue, release: m_release);
+        // A disposed store may retire its page workspace as part of this drain.
+        while (true) {
+            lock (m_gate) {
+                if (m_arrived.Count == 0 && m_uncertified.Count == 0) { break; }
+                m_taken.AddRange(m_arrived);
+                m_taken.AddRange(m_uncertified);
+                m_arrived.Clear();
+                m_uncertified.Clear();
+            }
+            foreach (var item in m_taken) { Release(item); }
+            m_taken.Clear();
+        }
         ThrowFailures();
     }
 

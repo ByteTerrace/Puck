@@ -185,6 +185,8 @@ public sealed partial class SdfResidencySelector {
         device: m_account.ReserveDevice(memoryClass: MemoryClass.Workspace, owner: WorkOwner, pool: Pool),
         host: m_account.ReserveDevice(memoryClass: MemoryClass.Workspace, owner: WorkOwner, pool: PhysicalMemory.Host)
     );
+    internal MemoryAccount.DeviceReservation ReservePacking() =>
+        m_account.ReserveDeviceChild("sdf.mesh-region-pages", Pool, MemoryClass.Workspace);
     /// <summary>Reserves the host workspace for a region's staging. The store reserves its
     /// request headers for life and asks for growth with each flush and packed upload.</summary>
     /// <returns>An empty reservation in the host pool, including on unified memory.</returns>

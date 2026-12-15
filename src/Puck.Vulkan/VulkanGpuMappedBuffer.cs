@@ -146,6 +146,19 @@ public sealed unsafe class VulkanGpuMappedBuffer : GpuMappedBuffer<VulkanPagePla
     /// <inheritdoc/>
     protected override void Return(VulkanPagePlacement placement) => m_arena.ReturnPages(placement);
     /// <inheritdoc/>
+    public override GpuPagePacking Compact(GpuPageWorkspace? workspace) {
+        using var hold = m_device.Hold();
+        return base.Compact(workspace);
+    }
+    /// <inheritdoc/>
+    protected override GpuPagePacking ReserveHoles(ReadOnlySpan<VulkanPagePlacement?> pages, List<GpuPageMove<VulkanPagePlacement>> moves) =>
+        m_arena.ReserveHoles(pages, m_alignment, moves);
+    /// <inheritdoc/>
+    protected override (VulkanPagePlacement Retiring, VulkanPagePlacement Active) Transfer(VulkanPagePlacement old, VulkanPagePlacement destination) {
+        m_arena.Transfer(old, destination);
+        return (old with { Name = 0L }, destination with { Name = old.Name });
+    }
+    /// <inheritdoc/>
     protected override VkSparseMemoryBind[] Prepare(List<(int Chunk, VulkanPagePlacement Backing)> runs, bool unbind) {
         var binds = new VkSparseMemoryBind[runs.Count];
         for (var index = 0; index < binds.Length; index++) {

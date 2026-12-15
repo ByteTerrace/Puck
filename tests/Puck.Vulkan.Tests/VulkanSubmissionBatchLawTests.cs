@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Gpu;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -59,7 +60,7 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
             "submit 31 commands=1 wait=0 signal=0",
             "submit 31 commands=0 wait=0 signal=1",
             $"bind {bindingQueue} wait=1 signal=2+join buffer=77 range=65536+65536 memory=88+131072",
-            "submit 31 commands=0 wait=join signal=0", "submit 31 commands=1 wait=0 signal=0",
+            $"submit 31 commands=0 wait=join/{VulkanPipelineStageFlags.ComputeShader} signal=0", "submit 31 commands=1 wait=0 signal=0",
             "submit 31 commands=0 wait=0 signal=3",
         ]);
         SparseCalls.Clear();
@@ -69,17 +70,25 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         ulong? rebound = null;
         ulong? checkpointed = null;
 
-        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { ResourceOffset = 65536, Size = 65536 }], settled: value => unmapped = value);
+        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { ResourceOffset = 65536, Size = 65536 }], settled: value => unmapped = value, firstAccess: GpuStage.None);
         logical.SparseBindings!.Enqueue(0, null, settled: value => checkpointed = value);
-        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { Memory = 89, ResourceOffset = 65536, Size = 65536 }], settled: value => rebound = value);
+        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { Memory = 89, ResourceOffset = 65536, Size = 65536 }], settled: value => rebound = value, firstAccess: GpuStage.Transfer);
         _ = logical.GraphicsQueue;
         Assert.Equal(actual: SparseCalls, expected: [
             "submit 31 commands=0 wait=0 signal=4",
             $"bind {bindingQueue} wait=4 signal=5 buffer=77 range=65536+65536 memory=0+0",
             $"bind {bindingQueue} wait=5 signal=6+join buffer=77 range=65536+65536 memory=89+0",
-            "submit 31 commands=0 wait=join signal=0",
+            $"submit 31 commands=0 wait=join/{VulkanPipelineStageFlags.Transfer} signal=0",
         ]);
         Assert.Equal(actual: (unmapped, checkpointed, rebound), expected: (6UL, 6UL, 6UL));
+
+        // A worker's upload can arrive beside a packing copy. Both first uses
+        // must be ordered after the last binding in the joined group.
+        SparseCalls.Clear();
+        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { Memory = 88, Size = 65536 }]);
+        logical.SparseBindings!.Enqueue(78, [new VkSparseMemoryBind { Memory = 89, Size = 65536 }], firstAccess: GpuStage.Transfer);
+        _ = logical.GraphicsQueue;
+        Assert.Contains($"submit 31 commands=0 wait=join/{VulkanPipelineStageFlags.Transfer | VulkanPipelineStageFlags.ComputeShader} signal=0", SparseCalls);
 
         // A binding whose issue throws has an unknown outcome: it is settled with no value, the device generation is
         // recovered as lost (the driver's error kept as the cause), and the timeline certifies nothing after it.
@@ -232,7 +241,7 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
             var timeline = ((VkTimelineSemaphoreSubmitInfo*)info.PNext);
 
             var wait = ((info.WaitSemaphoreCount == 0) ? "0"
-                : ((((nint*)info.PWaitSemaphores)[0] == Joined) ? "join" : $"{*((ulong*)timeline->PWaitSemaphoreValues)}"));
+                : ((((nint*)info.PWaitSemaphores)[0] == Joined) ? $"join/{*((uint*)info.PWaitDstStageMask)}" : $"{*((ulong*)timeline->PWaitSemaphoreValues)}"));
 
             SparseCalls?.Add(item: $"submit {queue} commands={info.CommandBufferCount} wait={wait} signal={((info.SignalSemaphoreCount == 0) ? 0 : *((ulong*)timeline->PSignalSemaphoreValues))}");
             infos.Add(item: $"{submits[index].CommandBufferCount}:{((submits[index].CommandBufferCount == 0) ? 0 : ((nint*)submits[index].PCommandBuffers)[0])}");

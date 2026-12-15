@@ -17,8 +17,9 @@ public abstract class GpuBufferMappings {
 /// <typeparam name="T">One native binding.</typeparam>
 /// <param name="timeline">The device completion timeline.</param>
 /// <param name="bind">Issues prepared bindings and returns their completion point when the operation signals one.</param>
-public sealed class GpuBufferMappings<T>(Func<GpuQueueTimeline> timeline, Func<ReadOnlySpan<(nint Buffer, T[] Bindings)>, ulong?> bind) : GpuBufferMappings {
-    private sealed class Change(nint buffer, T[]? bindings, Action? release, Action<ulong?>? settled) {
+public sealed class GpuBufferMappings<T>(Func<GpuQueueTimeline> timeline, Func<ReadOnlySpan<(nint Buffer, T[] Bindings)>, GpuStage, ulong?> bind) : GpuBufferMappings {
+    private sealed class Change(nint buffer, T[]? bindings, Action? release, Action<ulong?>? settled, GpuStage firstAccess = GpuStage.None) {
+        public readonly GpuStage FirstAccess = firstAccess;
         public readonly nint Buffer = buffer;
         public readonly T[]? Bindings = bindings;
         public readonly Action? Release = release;
@@ -36,15 +37,20 @@ public sealed class GpuBufferMappings<T>(Func<GpuQueueTimeline> timeline, Func<R
 
     internal override bool Pending => Volatile.Read(ref m_head) is not null || m_failed;
 
+    internal void Fail() => m_failed = true;
+
     /// <summary>Publishes a complete change before its pages become writable. May be called from any thread.</summary>
     /// <param name="buffer">The buffer handle, ignored for a checkpoint.</param>
     /// <param name="bindings">Prepared native ranges owned by the queue, or null for a checkpoint.</param>
     /// <param name="release">Returns the old backing after completion or at device teardown.</param>
     /// <param name="settled">Receives the queued signal value, or null when the change could not be certified.</param>
-    public void Enqueue(nint buffer, T[]? bindings, Action? release = null, Action<ulong?>? settled = null) {
+    /// <param name="firstAccess">The first consumer of newly bound bytes. A normal staged upload is a compute dispatch,
+    /// while restoring a relocated page uses a transfer. An unbind has no new consumer.</param>
+    public void Enqueue(nint buffer, T[]? bindings, Action? release = null, Action<ulong?>? settled = null, GpuStage firstAccess = GpuStage.ComputeShader) {
         if (bindings is { Length: 0 }) { throw new ArgumentException("A mapping needs at least one range.", nameof(bindings)); }
         if (bindings is not null) { ArgumentOutOfRangeException.ThrowIfZero(buffer); }
-        var change = new Change(buffer, bindings, release, settled);
+        if ((firstAccess & ~(GpuStage.ComputeShader | GpuStage.Transfer)) != 0) { throw new ArgumentOutOfRangeException(nameof(firstAccess)); }
+        var change = new Change(buffer, bindings, release, settled, firstAccess);
         do {
             change.Next = Volatile.Read(ref m_head);
             if (ReferenceEquals(change.Next, Closed)) {
@@ -65,10 +71,14 @@ public sealed class GpuBufferMappings<T>(Func<GpuQueueTimeline> timeline, Func<R
         m_issuing = true;
         try {
             if (Pending) { Issue(Take(closing: false), clock); }
-            if (!m_failed && m_retired.Count != 0) { m_retired.Release(clock.Completed, static release => release()); }
+            PollRetired();
         } finally {
             m_issuing = false;
         }
+    }
+
+    internal void PollRetired() {
+        if (!m_failed && m_retired.Count != 0) { m_retired.Release(timeline().Completed, static release => release()); }
     }
 
     private void Issue(Change? first, GpuQueueTimeline clock) {
@@ -76,13 +86,17 @@ public sealed class GpuBufferMappings<T>(Func<GpuQueueTimeline> timeline, Func<R
         try {
             if (m_failed) { throw new DeviceLostException("A previous buffer mapping failed on this device."); }
             var checkpoint = false;
+            var firstAccess = GpuStage.None;
             for (var change = first; change is not null; change = change.Next) {
-                if (change.Bindings is { } bindings) { m_bindings.Add((change.Buffer, bindings)); }
+                if (change.Bindings is { } bindings) {
+                    m_bindings.Add((change.Buffer, bindings));
+                    firstAccess |= change.FirstAccess;
+                }
                 checkpoint |= change.Release is not null || change.Settled is not null;
             }
             if (m_bindings.Count != 0) {
                 var start = Stopwatch.GetTimestamp();
-                after = bind(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_bindings));
+                after = bind(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_bindings), firstAccess);
                 LongSteps.Note([start, Stopwatch.GetTimestamp()], IssueSteps, "Puck.Gpu", "[gpu.mapped] long issue", "changes", m_bindings.Count);
             }
             if (checkpoint) { after ??= clock.Checkpoint(); }

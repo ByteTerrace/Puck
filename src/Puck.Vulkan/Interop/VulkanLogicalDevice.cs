@@ -214,7 +214,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         m_presentQueue = presentQueue;
         SparseQueue = sparseQueue;
         if (SparseBuffersEnabled) {
-            SparseBindings = new(() => Timeline, batches => ((VulkanQueueTimeline)Timeline).BindSparse(batches));
+            SparseBindings = new(() => Timeline, (batches, firstAccess) => ((VulkanQueueTimeline)Timeline).BindSparse(batches, firstAccess));
         }
         Batch = new VulkanSubmissionBatch(device: device, queue: graphicsQueue, mappings: SparseBindings);
         m_logicalDeviceApi = logicalDeviceApi;

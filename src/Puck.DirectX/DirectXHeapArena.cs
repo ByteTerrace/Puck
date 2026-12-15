@@ -205,6 +205,14 @@ public sealed unsafe class DirectXHeapArena {
         if (tiles.Name != 0) { _ = m_memory?.CountUnplaced(token: tiles.Name); }
         m_tiles.Return(placement: tiles.Placement);
     }
+
+    internal GpuPagePacking ReserveHoles(ReadOnlySpan<DirectXTilePlacement?> pages, List<GpuPageMove<DirectXTilePlacement>> moves) =>
+        m_tiles.ReserveHoles(pages, DirectXGpuMappedBuffer.TileBytes, static page => page.Placement,
+            static hole => new DirectXTilePlacement(hole, 0L), moves);
+
+    internal void Transfer(DirectXTilePlacement old, DirectXTilePlacement destination) {
+        if (old.Name != 0L) { m_memory!.MovePlacement(m_device, destination.Placement.Native, old.Name); }
+    }
     /// <summary>Returns the range a placed resource held, as the resource is released.</summary>
     /// <param name="resource">The resource.</param>
     /// <param name="calls">The calls that read its token, or <see langword="null"/> for the resource's device's own.</param>

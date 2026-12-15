@@ -335,6 +335,12 @@ Each mesh store charges its own child of `sdf.mesh-region`. After placement the 
 
 Staged external destinations retain exact host word ranges. Rebinding a page restores the intersection with those ranges, preserving gaps another owner wrote. Page leases use the newest mapping revision over their own range, so unrelated rebindings need no linear scan of a large lease.
 
+Under memory pressure, the mesh store releases unused pages and tries to empty fragmented physical blocks. The pool reserves existing holes for **every** live page in a candidate block before moving the first one. Only a block whose pages all belong to this buffer is eligible. The reservation prevents new placements in the block until it empties.
+
+The store admits one scratch page and two command lists at creation. Each move seals earlier submissions, copies a page to scratch, rebinds the same virtual address, copies the bytes back and restores reader access. Mesh rows and page leases stay valid. After the copy-back checkpoint completes the old range can return to the pool, which frees a drained block immediately. Neither trim nor a move creates device allocations. A failed transfer retains both ranges and scratch until device teardown.
+
+The mesh-store report separates the virtual extent (`region-held`), backing (`region-mapped`), retiring bytes (`region-retiring`) and reusable pool space (`page-slack`). `pages-copied` counts submitted moves. `page-packing=Waiting` means a reader or copy still holds the work. `NoWorkspace` means the scratch page was unavailable at admission. `LiveTails` means other live placements or a shortage of compatible holes prevented a complete block release.
+
 For sparse-backing qualification, see [Bake and residency](../../plans/bake-and-residency.md#stream-4-residency), [Direct3D 12](../directx.md), and [Vulkan](../vulkan.md).
 
 ## Gradients and normals

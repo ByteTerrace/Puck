@@ -156,6 +156,22 @@ public sealed unsafe class DirectXGpuMappedBuffer : GpuMappedBuffer<DirectXTileP
     /// <inheritdoc/>
     protected override void Return(DirectXTilePlacement placement) => m_arena.ReturnTiles(tiles: placement);
     /// <inheritdoc/>
+    public override GpuPagePacking Compact(GpuPageWorkspace? workspace) {
+        using var hold = m_context.HoldDevice();
+        if (!ReferenceEquals(hold.HeapArena, m_arena)) {
+            throw new DeviceLostException("The Direct3D 12 mapped buffer belongs to a retired device.");
+        }
+        return base.Compact(workspace);
+    }
+    /// <inheritdoc/>
+    protected override GpuPagePacking ReserveHoles(ReadOnlySpan<DirectXTilePlacement?> pages, List<GpuPageMove<DirectXTilePlacement>> moves) =>
+        m_arena.ReserveHoles(pages, moves);
+    /// <inheritdoc/>
+    protected override (DirectXTilePlacement Retiring, DirectXTilePlacement Active) Transfer(DirectXTilePlacement old, DirectXTilePlacement destination) {
+        m_arena.Transfer(old, destination);
+        return (old with { Name = 0L }, destination with { Name = old.Name });
+    }
+    /// <inheritdoc/>
     protected override DirectXTileMapping[] Prepare(List<(int Chunk, DirectXTilePlacement Backing)> runs, bool unbind) {
         // Only disjoint chunks of this one change can be grouped. Later changes may rebind the same addresses.
         if (!unbind) { runs.Sort(static (a, b) => a.Backing.Placement.Native.CompareTo(b.Backing.Placement.Native)); }

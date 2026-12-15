@@ -181,7 +181,7 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
             // A shared placement takes room in a shared block; an own one takes a kept empty own block it fills at least
             // half of, so a large kept block is not held by a much smaller resource.
             foreach (var block in shelf.Blocks) {
-                if ((block.Own == own) && (!own || ((block.EmptySince != 0L) && (block.Ranges.Size <= (size * 2UL)))) &&
+                if (!block.Evacuating && (block.Own == own) && (!own || ((block.EmptySince != 0L) && (block.Ranges.Size <= (size * 2UL)))) &&
                     block.Ranges.TryAllocate(alignment: alignment, count: size, start: out var offset)) {
                     return Bind(bind: bind, placement: Taken(block: block, offset: offset, size: size));
                 }
@@ -353,12 +353,83 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
         }
         return shelf;
     }
-    // The bytes of a key's shared blocks no placement holds. Under the lock.
+    /// <summary>Reserves existing holes for all the live pages of one sparse block.
+    /// Each source must belong to the buffer being serviced. A page held by a
+    /// retiring binding keeps its block out of the plan until it returns.</summary>
+    /// <typeparam name="TPage">The backend page placement.</typeparam>
+    /// <param name="pages">The virtual buffer's page table.</param>
+    /// <param name="alignment">The alignment required by a native mapping.</param>
+    /// <param name="physical">Reads the placement in this pool.</param>
+    /// <param name="reserve">Wraps an unnamed reservation without allocating native memory.</param>
+    /// <param name="moves">The reserved destination of each source, in virtual address order.</param>
+    /// <returns>Whether a compatible victim can be emptied, or why no move was possible.</returns>
+    public GpuPagePacking ReserveHoles<TPage>(ReadOnlySpan<TPage?> pages, ulong alignment,
+        Func<TPage, GpuMemoryPlacement<TBlock>> physical, Func<GpuMemoryPlacement<TBlock>, TPage> reserve,
+        List<GpuPageMove<TPage>> moves) where TPage : struct {
+        ArgumentNullException.ThrowIfNull(physical);
+        ArgumentNullException.ThrowIfNull(reserve);
+        ArgumentNullException.ThrowIfNull(moves);
+        if (moves.Count != 0) { throw new ArgumentException("A pending relocation still owns its holes.", nameof(moves)); }
+        GpuRangeAllocator.ThrowIfNotAlignment(alignment);
+        lock (m_gate) {
+            ObjectDisposedException.ThrowIf(m_retired, this);
+            var counts = new Dictionary<GpuMemoryBlock<TBlock>, int>();
+            foreach (var page in pages) {
+                if (page is not { } active) { continue; }
+                var range = physical(active);
+                var block = range.Block;
+                if (!ReferenceEquals(block.Owner, this) || range.Ticket != block.Ranges.TicketOf(range.Offset)) {
+                    throw new ArgumentException("The page does not own this pool range.", nameof(pages));
+                }
+                if (!block.Own && !block.Evacuating && block.Ranges.FreeCount > 0) {
+                    counts[block] = counts.GetValueOrDefault(block) + 1;
+                }
+            }
+            if (counts.Count == 0) { return GpuPagePacking.Packed; }
+            foreach (var (victim, count) in counts.OrderByDescending(static pair => pair.Key.Ranges.FreeCount)) {
+                if (victim.Ranges.LiveRanges != count) { continue; }
+                var targets = victim.Pool.Where(block => !ReferenceEquals(block, victim) && !block.Own &&
+                    !block.Evacuating && block.Ranges.LiveRanges != 0 && block.Ranges.FreeCount != 0)
+                    .OrderBy(static block => block.Ranges.FreeCount).ToArray();
+                if (targets.Length == 0) { continue; }
+                try {
+                    for (var index = 0; index < pages.Length; index++) {
+                        if (pages[index] is not { } page) { continue; }
+                        var source = physical(page);
+                        if (!ReferenceEquals(source.Block, victim)) { continue; }
+                        var found = false;
+                        foreach (var target in targets) {
+                            if (!target.Ranges.TryAllocate(source.Size, out var offset, alignment)) { continue; }
+                            var hole = Taken(target, offset, source.Size);
+                            try { moves.Add(new(index, page, reserve(hole))); }
+                            catch { Give(hole); throw; }
+                            found = true;
+                            break;
+                        }
+                        if (!found) { break; }
+                    }
+                    if (moves.Count == count) {
+                        victim.Evacuating = true;
+                        victim.TrimWhenEmpty = true;
+                        return GpuPagePacking.Reserved;
+                    }
+                } finally {
+                    if (!victim.Evacuating) {
+                        foreach (var move in moves) { Give(physical(move.Destination)); }
+                        moves.Clear();
+                    }
+                }
+            }
+            return GpuPagePacking.LiveTails;
+        }
+    }
+
+    // Pending victims cannot take new mappings while old readers retire.
     private static ulong FreeOf(Shelf shelf) {
         var free = 0UL;
 
         foreach (var block in shelf.Blocks) {
-            if (!block.Own) { free += block.Ranges.FreeCount; }
+            if (!block.Own && !block.Evacuating) { free += block.Ranges.FreeCount; }
         }
         return free;
     }
@@ -530,6 +601,7 @@ public readonly struct GpuMemoryPlacement<TBlock> {
 /// resource's own, and the key's blocks it belongs to.</summary>
 /// <typeparam name="TBlock">A block's native memory.</typeparam>
 internal sealed class GpuMemoryBlock<TBlock>(TBlock native, bool own, object owner, List<GpuMemoryBlock<TBlock>> pool, GpuRangeAllocator ranges) {
+    public bool Evacuating { get; set; }
     public bool TrimWhenEmpty { get; set; }
     // When a shared block last stood empty, as a Stopwatch timestamp; zero while a placement holds it.
     public long EmptySince { get; set; }

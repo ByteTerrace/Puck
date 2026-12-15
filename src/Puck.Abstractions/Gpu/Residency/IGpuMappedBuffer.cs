@@ -42,6 +42,11 @@ public interface IGpuMappedBuffer : IGpuPagedBuffer {
     /// <exception cref="ArgumentOutOfRangeException">The range passes <see cref="IGpuBuffer.SizeBytes"/>.</exception>
     /// <exception cref="GpuMemoryRefusedException">The account or the device refused the backing.</exception>
     void Map(ulong offset, ulong bytes);
+
+    /// <summary>Services at most one page move on the submission thread. The
+    /// caller holds off new submissions until this method returns. Poll through
+    /// <see cref="GpuPagePacking.Waiting"/> and <see cref="GpuPagePacking.Submitted"/>.</summary>
+    GpuPagePacking Compact(GpuPageWorkspace? workspace) => GpuPagePacking.NoWorkspace;
     /// <summary>Revokes every mapped chunk that lies wholly inside the range at once, and returns their release: disposing
     /// it, once every submission that may read them has completed, queues their unmapping and returns their backing to the
     /// device's heaps. A chunk the range only partly covers stays mapped.</summary>
