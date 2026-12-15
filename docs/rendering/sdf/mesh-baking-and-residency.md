@@ -55,9 +55,9 @@ When both samples beside a thin sheet lie outside, refinement can ask for more s
 
 After welding a small field program, `SdfContourRims` checks suspect faces against the projected field at their centres. Opposite sign changes on the same axis at two corners trigger a check even when the normals agree. The solver first tries moving one corner, including along the tangent that increases signed area. If that fails it can slide the entire triangle along a lattice axis. It tests the displaced vertices against the field and every incident face against the field and its lattice direction before applying the move. Larger programs with regional indexes use their measured crossing normals throughout placement, welding and the choice of diagonal.
 
-After the material cut, an indexed program checks faces whose corner normals disagree with the face or whose welded site carries normals on both sides of a crease. The check prices the full group program in blocks of eight instructions. The candidate list must fit one such block per triangle on average, leaving room for placement trials at the rim. A denser group keeps the lattice placement.
+After the material cut and shell repair, an indexed program checks each triangle centre against the field in mesh order. Even a smooth fan with consistent shading normals can lie on the wrong side of a thin sheet. The check collects reversed faces and builds the list of neighbours at each welded site only when a correction is needed.
 
-A material cut can put the centre of a newly split triangle on the other side of a sharp rim. Compact fields check those triangles again after bisection. If a face turns inward, the cut builds the incident triangles for each welded position and tests each move against both sides of the seam. All shading copies of the position move together.
+A material cut can put the centre of a newly split triangle on the other side of a sharp rim. Compact fields check those triangles after bisection and check opposing faces at each welded site once the shell closes. A correction must pass the field and winding tests on both sides of the seam. All shading copies of the position move together.
 
 ### Work across bake units
 

@@ -4233,8 +4233,8 @@ public sealed partial class SdfMeshPathBake {
     private void Split(Group group) {
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        // Only direct projections walk the field during the weld. The cut can later
-        // identify sparse candidates from the normal splits at each welded site.
+        // Direct projections shape the weld. Regional projections check the complete
+        // mesh in one field walk after material and shell cuts have fixed its topology.
         var field = group.CreaseIso == 0f && group.TryGetProjectedEvaluator(group.FieldCount, out var projected)
             ? projected : null;
         var finishing = group.Contour!.BeginFinish(group.DiagnosticCell, group.Memory, group.Allocator,
@@ -4245,10 +4245,7 @@ public sealed partial class SdfMeshPathBake {
     private void Materials(Group group, SdfContour contour, SdfMeshBakeReport.StageStart started, SdfFieldEvaluator? field) {
         var cut = new SdfMeshMaterialCut(allocator: group.Allocator, contour: contour, owner: group.Memory,
             uniform: group.MaterialOrder.Length == 1 && group.Geometry.MaterialsClosed ? group.MaterialOrder[0] : null) {
-            // Price all branches even when the index usually skips most of them.
-            // Use a quarter of a direct walk per face to leave room for placement trials.
-            SeamField = field is null ? null : (field, VectorFunctions.MinComponent(group.DiagnosticCell),
-                1 + (Math.Max(1, group.FieldInstructions) - 1) / (DirectInstructions / 4)),
+            SeamField = field is null ? null : (field, VectorFunctions.MinComponent(group.DiagnosticCell)),
         };
 
         var remaining = 0;

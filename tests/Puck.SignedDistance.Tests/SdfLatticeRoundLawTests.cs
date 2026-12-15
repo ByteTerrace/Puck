@@ -320,7 +320,7 @@ public sealed class SdfLatticeRoundLawTests {
             new float[9], new[] { 1, 0, 2, 2 }, new[] { material });
         uint[] triangles = [0, 1, 4, 1, 0, 2];
         using var cut = original.BeginSettleCut(vertices, triangles, new[] { 0, 1, 2, 3, 3 },
-            ReadOnlyMemory<Vector3>.Empty, 0, field, 0.005f, null, null);
+            field, 0.005f, null, null);
         while (!cut.Advance(WorkBudget.Until(1))) { }
         Assert.Equal(vertices[3], vertices[4]);
         for (var i = 0; i < triangles.Length; i += 3) {
@@ -329,10 +329,8 @@ public sealed class SdfLatticeRoundLawTests {
         }
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    public void AnIndexedRimUsesTheWholeWeldedSiteOrLeavesTheLatticePlacement(int limit) {
+    [Fact]
+    public void AnIndexedRimChecksTheWholeWeldedSiteEvenWhenEveryFaceNeedsAProbe() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(new(Vector3.One));
         using var field = new SdfFieldEvaluator(builder.Plane(Vector3.UnitZ, 0f, material).Build(),
@@ -344,20 +342,48 @@ public sealed class SdfLatticeRoundLawTests {
         Vector3[] normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ];
         var original = new SdfContour(MemoryMarshal.Cast<Vector3, float>(vertices.AsSpan()).ToArray(),
             MemoryMarshal.Cast<Vector3, float>(normals.AsSpan()).ToArray(), new[] { 4, 5, 3, 3, 1, 0, 2, 2 }, new[] { material, material });
-        var before = vertices.ToArray();
         uint[] triangles = [4, 5, 3, 1, 0, 2];
-        using var pass = original.BeginSettleCut(vertices, triangles, new[] { 0, 1, 2, 3, 0, 1 },
-            normals, limit, field, 0.005f, null, null);
+        using var pass = original.BeginSettleFans(vertices, triangles, new[] { 0, 1, 2, 3, 0, 1 },
+            field, 0.005f, null, null);
         while (!pass.Advance(WorkBudget.Until(1))) { }
-        if (limit == 1) {
-            Assert.Equal(before, vertices);
-            return;
-        }
         Assert.Equal(vertices[0], vertices[4]);
         Assert.Equal(vertices[1], vertices[5]);
         for (var i = 0; i < triangles.Length; i += 3) {
             var a = vertices[triangles[i]];
             Assert.True(Vector3.Cross(vertices[triangles[i + 1]] - a, vertices[triangles[i + 2]] - a).Z > 0f);
+        }
+    }
+
+    [Fact]
+    public void IndexedFacesCanAgreeWithTheirWholeFanOnTheWrongWall() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        using var field = new SdfFieldEvaluator(builder.Box(new(5f, 0.02f, 5f), 0f, material).Build(),
+            SdfFieldReading.Render, regional: true);
+        // This face is the only one at each site. Its normal and every shading copy
+        // point up, while the centre is below the midplane of the sheet.
+        Vector3[] before = [new(0, -0.17f, 0), new(0, -0.17f, 0.65f), new(0.65f, -0.17f, 0)];
+        var original = new SdfContour(MemoryMarshal.Cast<Vector3, float>(before.AsSpan()).ToArray(),
+            new float[] { 0, 1, 0, 0, 1, 0, 0, 1, 0 }, new[] { 0, 1, 2, 2 }, new[] { material });
+        var resumed = Solve(WorkBudget.Until(1));
+        Assert.Equal(Solve(WorkBudget.Unbounded), resumed);
+        Assert.All(resumed, p => Assert.InRange(p.Y, 0.0001f, 0.17f));
+        Assert.Equal(before[1] - before[0], resumed[1] - resumed[0]);
+        Assert.Equal(before[2] - before[0], resumed[2] - resumed[0]);
+
+        Vector3[] Solve(WorkBudget budget) {
+            var vertices = before.ToArray();
+            var moved = new StrongBox<bool>();
+            using var pass = original.BeginSettleFans(vertices, new uint[] { 0, 1, 2 }, new[] { 0, 1, 2 },
+                field, 1f, null, null, moved);
+            if (budget.Spent) {
+                Assert.False(pass.Advance(budget));
+                Assert.False(moved.Value);
+                Assert.Equal(before, vertices);
+            }
+            while (!pass.Advance(budget)) { }
+            Assert.True(moved.Value);
+            return vertices;
         }
     }
 

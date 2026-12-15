@@ -16,19 +16,17 @@ public sealed partial record SdfContour {
     /// <param name="vertices">All original and cut positions in vertex order.</param>
     /// <param name="indices">The material triangles.</param>
     /// <param name="sites">The first vertex at each welded position.</param>
-    /// <param name="normals">The shading normal at each original or cut position.</param>
-    /// <param name="indexedLimit">Maximum candidate faces for a field with a regional index.</param>
     /// <param name="field">The group's projected field.</param>
     /// <param name="cell">The finest spacing in metres.</param>
     /// <param name="allocator">The group's allocator.</param>
     /// <param name="workspace">The group's native charge.</param>
     /// <returns>Work resumed between fan and triangle checks.</returns>
     public SdfLatticeSteps BeginSettleCut(Memory<Vector3> vertices, ReadOnlyMemory<uint> indices, ReadOnlyMemory<int> sites,
-        ReadOnlyMemory<Vector3> normals, int indexedLimit, SdfFieldEvaluator field, float cell,
+        SdfFieldEvaluator field, float cell,
         IAllocator? allocator, IAllocationObserver? workspace) =>
-        new(SdfContourRims.SettleCut(this, vertices, indices, sites, normals, indexedLimit, field, cell, allocator, workspace));
+        new(SdfContourRims.SettleCut(this, vertices, indices, sites, field, cell, allocator, workspace));
 
-    /// <summary>Checks opposed faces of the final welded mesh against the projected field. Includes
+    /// <summary>Checks every face on an indexed field, and opposed faces on a direct field, after welding. Includes
     /// triangles and sites added after the material cut, irrespective of the contour's original size.</summary>
     /// <param name="vertices">The mesh positions, including all shading copies.</param>
     /// <param name="indices">Three vertex indices per triangle.</param>
@@ -66,54 +64,18 @@ internal static class SdfContourRims {
     }
 
     public static IEnumerable<bool> SettleCut(SdfContour contour, Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
-        ReadOnlyMemory<int> sites, ReadOnlyMemory<Vector3> normals, int indexedLimit,
-        SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) {
-        var indexed = field.IndexesRegions;
-        if (!(cell > 0f) || (indexed ? indexedLimit < 1 : contour.VertexCount >= vertices.Length)) { yield break; }
+        ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) {
+        if (!(cell > 0f) || contour.VertexCount >= vertices.Length) { yield break; }
         var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
         using var starts = new OwnedBuffer<int>(allocator, workspace);
         using var around = new OwnedBuffer<int>(allocator, workspace);
         var fan = new Fan(contour, default, default, starts, around, field, spacing, cell, vertices, indices, sites);
         using var turns = new OwnedBuffer<int>(allocator, workspace);
-        if (indexed) {
-            // A smooth-looking face can lie on the opposite side of a thin sheet. Mark the
-            // entire welded site when two of its shading normals disagree across a crease.
-            // Use the incident offsets as marks until we know a fan will be needed.
-            starts.Resize(vertices.Length);
-            for (var i = 0; i < vertices.Length; i++) {
-                if ((i & 2047) == 0) { yield return false; }
-                var site = sites.Span[i];
-                if (site != i && Vector3.Dot(normals.Span[site], normals.Span[i]) < SdfContour.CreaseCosine) {
-                    starts[site] = 1;
-                }
-            }
-            for (var i = 0; i < indices.Length; i += 3) {
-                if ((i & 255) == 0) { yield return false; }
-                var a = (int)indices.Span[i];
-                var b = (int)indices.Span[i + 1];
-                var c = (int)indices.Span[i + 2];
-                if ((starts[sites.Span[a]] | starts[sites.Span[b]] | starts[sites.Span[c]]) == 0 &&
-                    Agrees(vertices.Span[a], vertices.Span[b], vertices.Span[c],
-                        normals.Span[a] + normals.Span[b] + normals.Span[c])) { continue; }
-                // Decide on the whole group before changing any vertex. A dense indexed
-                // field keeps the lattice placement, regardless of triangle order.
-                if (turns.Length >= indexedLimit) { yield break; }
-                turns.Add(i / 3);
-            }
-            starts.Clear();
-            var kept = 0;
-            for (var i = 0; i < turns.Length; i++) {
-                if ((i & 31) == 0) { yield return false; }
-                if (fan.Reversed(fan.Cut(turns[i]), out _)) { turns[kept++] = turns[i]; }
-            }
-            turns.Resize(kept);
-        } else {
-            for (var i = 0; i < indices.Length; i += 3) {
-                if ((i & 31) == 0) { yield return false; }
-                if (indices.Span[i] < contour.VertexCount && indices.Span[i + 1] < contour.VertexCount &&
-                    indices.Span[i + 2] < contour.VertexCount) { continue; }
-                if (fan.Reversed(fan.Cut(i / 3), out _)) { turns.Add(i / 3); }
-            }
+        for (var i = 0; i < indices.Length; i += 3) {
+            if ((i & 31) == 0) { yield return false; }
+            if (indices.Span[i] < contour.VertexCount && indices.Span[i + 1] < contour.VertexCount &&
+                indices.Span[i + 2] < contour.VertexCount) { continue; }
+            if (fan.Reversed(fan.Cut(i / 3), out _)) { turns.Add(i / 3); }
         }
         if (turns.Length == 0) { yield break; }
 
@@ -128,13 +90,35 @@ internal static class SdfContourRims {
         var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
         using var starts = new OwnedBuffer<int>(allocator, workspace);
         using var around = new OwnedBuffer<int>(allocator, workspace);
-        foreach (var _ in Index(starts, around, vertices.Length, indices, sites)) { yield return false; }
         var fan = new Fan(contour, default, default, starts, around, field, spacing, cell, vertices, indices, sites);
-        using var turns = OwnedBuffer<int>.OfLength(allocator, indices.Length / 3, clear: true, workspace);
+        var indexed = field.IndexesRegions;
+        using var turns = OwnedBuffer<int>.OfLength(allocator, indices.Length / 3, clear: !indexed, workspace);
+        if (!indexed) {
+            foreach (var _ in Index(starts, around, vertices.Length, indices, sites)) { yield return false; }
+            foreach (var _ in Opposed(fan, starts, around, turns)) { yield return false; }
+        }
 
+        // Indexed fields skipped the field walk at the weld. A complete fan, including all
+        // its shading copies, can point the same way on the wrong side of a narrow sheet.
+        // Check every centre once in mesh order, building adjacency only for a repair.
+        var kept = 0;
+        for (var i = 0; i < turns.Length; i++) {
+            if ((i & 31) == 0) { yield return false; }
+            if ((indexed || turns[i] != 0) && fan.Reversed(fan.Cut(i), out _)) { turns[kept++] = i; }
+        }
+        if (kept == 0) { yield break; }
+        turns.Resize(kept);
+        if (indexed) {
+            foreach (var _ in Index(starts, around, vertices.Length, indices, sites)) { yield return false; }
+        }
+        foreach (var _ in Correct(fan, turns, vertices, sites)) { yield return false; }
+        if (moved is not null && fan.Moves != 0) { moved.Value = true; }
+    }
+
+    private static IEnumerable<bool> Opposed(Fan fan, OwnedBuffer<int> starts, OwnedBuffer<int> around, OwnedBuffer<int> turns) {
         // Shading copies and material boundaries can each hide a closing wall. Compare the
         // actual faces meeting at a welded position, then visit marked triangles once in order.
-        for (var vertex = 0; vertex < vertices.Length; vertex++) {
+        for (var vertex = 0; vertex + 1 < starts.Length; vertex++) {
             if ((vertex & 127) == 127) { yield return false; }
             var start = starts[vertex];
             var count = starts[vertex + 1] - start;
@@ -150,15 +134,6 @@ internal static class SdfContourRims {
                 }
             }
         }
-        var kept = 0;
-        for (var i = 0; i < turns.Length; i++) {
-            if ((i & 63) == 63) { yield return false; }
-            if (turns[i] != 0 && fan.Reversed(fan.Cut(i), out _)) { turns[kept++] = i; }
-        }
-        if (kept == 0) { yield break; }
-        turns.Resize(kept);
-        foreach (var _ in Correct(fan, turns, vertices, sites)) { yield return false; }
-        if (moved is not null && fan.Moves != 0) { moved.Value = true; }
     }
 
     private const int LocalFan = 32;
