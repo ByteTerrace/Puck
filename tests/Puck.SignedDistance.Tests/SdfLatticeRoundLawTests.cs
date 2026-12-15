@@ -8,6 +8,38 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
+    // A neighbouring film flattens one slope approaching the outer film. The coarse Z rows
+    // at 27.6 and 47.2 mm both miss it. A fine row between them passes through its middle.
+    [Theory]
+    [InlineData(-1f)]
+    [InlineData(1f)]
+    public void TheOuterFilmOfAStackKeepsBothFaces(float direction) {
+        var origin = new Vector3(0f, 0f, direction > 0f ? -0.09f : -0.0668f);
+        var cell = new Vector3(0.071f, 0.071f, 0.0196f);
+        float Field(float z) {
+            var depth = z * direction;
+            return MathF.Min(MathF.Min(MathF.Abs(depth), MathF.Abs(depth + 0.035f)),
+                MathF.Min(MathF.Abs(depth - 0.035f), MathF.Abs(depth + 0.07f))) - 0.003f;
+        }
+        var values = new float[5 * 5 * 9];
+        for (var i = 0; i < values.Length; i++) { values[i] = Field(origin.Z + i / 25 * cell.Z); }
+        using var grid = new SdfSampledLattice(origin, cell, 5, 5, 9, values, new int[values.Length]);
+        for (var points = grid.Refine(3); !points.IsEmpty; points = grid.RefineNear()) {
+            var samples = new float[points.Length];
+            for (var i = 0; i < samples.Length; i++) { samples[i] = Field(points.Span[i].Z); }
+            grid.AnswerRefinement(0, samples, new int[samples.Length]);
+        }
+
+        var contour = grid.Contour();
+        var positions = MemoryMarshal.Cast<float, Vector3>(contour.Positions.Span);
+        var faces = 0;
+        foreach (var point in positions) {
+            var distance = direction * point.Z - 0.035f;
+            if (MathF.Abs(distance) < 0.006f) { faces |= distance < 0f ? 1 : 2; }
+        }
+        Assert.Equal(3, faces);
+    }
+
     // A bar is thinner than a fine X step. The Y interval is narrow enough that a scan along X
     // can mistake either exterior face for a continuation of the bar.
     [Theory]

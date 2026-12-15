@@ -1433,7 +1433,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
                                 p[axis] = (i + 1);
                                 slope = MathF.Max(x: slope, y: Slope(x: p[0], y: p[1], z: p[2]));
-                                if (PassesBetween(after: MathF.Abs(x: after), before: MathF.Abs(x: before), further: MathF.Abs(x: further), reach: (h * slope), value: MathF.Abs(x: value))) {
+                                if (MeasureBetween(before, value, after, further, h * slope, 0.1f)) {
                                     return true;
                                 }
                             }
@@ -1552,9 +1552,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         if (((before < 0f) != inside) || ((after < 0f) != inside) || ((further < 0f) != inside)) {
                             continue;
                         }
-                        // PassesBetween holds only where the field falls toward the pair from both sides, by more than
-                        // half a positive reach, so a pair the field does not fall toward is passed by before the slope
-                        // that reach takes is read (a fall that is not a number holds neither).
+                        // Both falls must be positive. Skip the more expensive slope read when either is absent.
                         if (!(((MathF.Abs(x: before) - MathF.Abs(x: value)) > 0f) && ((MathF.Abs(x: further) - MathF.Abs(x: after)) > 0f))) {
                             continue;
                         }
@@ -1577,7 +1575,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         var tolerance = (inside ? (-0.5f / factor) : 0.1f);
 
                         // Three pure tests, the cheapest first.
-                        if (PassesBetween(after: MathF.Abs(x: after), before: MathF.Abs(x: before), further: MathF.Abs(x: further), reach: (h * slope), tolerance: tolerance, value: MathF.Abs(x: value)) && !Thickens(at: at, axis: axis, first: (i - 1), inside: !inside, last: (i + 2)) && ThinBeside(at: at, axis: axis, first: (i - 1), last: (i + 2), sheetInside: !inside)) {
+                        if (MeasureBetween(before, value, after, further, h * slope, tolerance) && !Thickens(at: at, axis: axis, first: (i - 1), inside: !inside, last: (i + 2)) && ThinBeside(at: at, axis: axis, first: (i - 1), last: (i + 2), sheetInside: !inside)) {
                             MarkEdge(at: at, axis: axis);
                         }
                     }
@@ -3093,6 +3091,17 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             }
         }
         complete(false);
+    }
+
+    // A second sheet can flatten one approach to a thin first sheet. When the other side falls
+    // steeply enough to span both outside distances, measure the pair if adjacent lines agree.
+    // Only an actual fine sample or the stricter two-sided closure test may change a sign.
+    private static bool MeasureBetween(float before, float value, float after, float further, float reach, float tolerance) {
+        if (value >= 0f && before > value && further > after) {
+            var steep = MathF.Max(before - value, further - after);
+            if (steep > 0.5f * reach && value + after < steep) { return true; }
+        }
+        return PassesBetween(MathF.Abs(before), MathF.Abs(value), MathF.Abs(after), MathF.Abs(further), reach, tolerance);
     }
 
     // Whether a sheet passed between two samples of one sign, `value` and `after`, whose neighbours `before` and `further`

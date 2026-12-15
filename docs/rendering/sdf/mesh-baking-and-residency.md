@@ -153,7 +153,7 @@ The unmeasured ring around a finer region contours on the same grid. Its outer f
 
 Three invariants keep two-round refinement crack-free:
 
-1. Sheet-closing passes never read or modify interpolated samples; thin-sheet cells always refine densely.
+1. Thin-sheet cells always refine densely. A neighbouring sheet can flatten one approach to a valley. Where both outside samples fall inward, one slope spans both distances and adjacent lines agree, the planner asks for fine samples. Sheet closure keeps the stricter two-sided test and changes measured samples only.
 2. Glyph bounds, thin cells, multi-patch cells and single-round splits always measure their full grids. Multi-patch cells also measure their face and edge neighbours so both patches retain their crossings before the transition ring starts. A thin sheet keeps its direct measurements and any measured neighbour at the rim takes its full grid.
 3. Every fine cell the surface can enter has all eight corners measured within the sub-cell bound, and sign-block marking stays a strict superset aligned to whole sub-cells.
 
