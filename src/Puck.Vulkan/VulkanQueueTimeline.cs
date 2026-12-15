@@ -38,7 +38,7 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
     // no later submission and judges each present against the queue as it stood before the first bind. It skips a binary
     // wait whose signal it did not see, and core validation tracks the bind's binary signal. One semaphore serves every
     // issue: a later bind signals it only after a checkpoint that follows the previous join, whose wait has consumed it.
-    internal ulong BindSparse(ReadOnlySpan<(nint Buffer, VkSparseMemoryBind[] Bindings)> batches) {
+    internal ulong BindSparse(ReadOnlySpan<(nint Buffer, VkSparseMemoryBind[] Bindings)> batches, GpuStage firstAccess) {
         var wait = Checkpoint(); // This queue door flushes an open graphics batch before signaling N.
         var joined = Joined();
 
@@ -53,8 +53,9 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
             }
             // An empty submission with a wait is intentional: all later graphics work, including batched work
             // and the next timeline signal, follows the last bind even when the binding queue is a different family.
-            m_submitter.Submit(device.Commands, device.GraphicsQueue, [], fenceHandle: 0,
-                waitSemaphores: [joined], waitValues: [0UL]);
+            // This empty join orders following accesses at the first stage that
+            // consumes the binding. A pure unbind still joins the device timeline.
+            m_submitter.JoinSparse(device.Commands, device.GraphicsQueue, joined, firstAccess);
             return wait;
         } catch (Exception exception) {
             // An unknown bind or join result cannot be bypassed by signaling a larger value on graphics, so no later

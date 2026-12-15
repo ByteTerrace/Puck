@@ -202,18 +202,18 @@ public sealed partial class SdfMeshRegionStore {
     // gave back leave the pool only once their readers retire.
     // A chunk the pool has no block for is not backed on the frame thread: the block is made on the provisioning thread
     // and the chunk is tried again at the next service (m_backingDeferred), with nothing forgotten for it.
-    private void Cover() {
+    private void Cover(bool releaseOnly = false) {
         if (!m_region.Mapped || (m_coveredVersion == m_version)) { return; }
 
         using var deferral = GpuMemoryProvisioning.Defer();
 
-        if (!TryCover() && !m_backingDeferred && ForgetUnused()) { _ = TryCover(); }
+        if (!TryCover(releaseOnly) && !releaseOnly && !m_backingDeferred && ForgetUnused()) { _ = TryCover(false); }
     }
     // One fit of the chunks to the placements, giving back every chunk no placement covers before backing any it now
     // covers; false when the device refused a chunk. A fit visits only the chunks whose count crossed zero since the
     // last fit and those it could not back, so it costs what the placements changed; a new size or chunk, or counts
     // taken afresh, visits every chunk once.
-    private bool TryCover() {
+    private bool TryCover(bool releaseOnly) {
         m_coveredVersion = m_version;
 
         var chunk = m_region.MappedChunkBytes;
@@ -275,7 +275,7 @@ public sealed partial class SdfMeshRegionStore {
             if (!m_region.IsBacked(bytes: bytes, offset: offset)) { backing += chunk; }
         }
         // Once the room is refused, or a chunk's backing waits for a block, the chunks left wait for the next service.
-        var waiting = backing > 0 && !m_grant.ReservePages(backing, m_region.MappedSpareBytes);
+        var waiting = backing > 0 && (releaseOnly || !m_grant.ReservePages(backing, m_region.MappedSpareBytes));
         refused = waiting;
 
         m_backingDeferred = false;

@@ -26,6 +26,8 @@ public sealed class GpuResidencyLawTests {
             bindings: gpu.Services.Bindings, buffers: buffers, byteCount: Chunk, copyPipeline: copy,
             memory: GpuHostVisibleMemory.Host, policy: GpuResidencyPolicy.Staged, recorder: gpu.Services.Recorder,
             slotCount: 1, name: default, mapped: true);
+        Assert.False(region.OwesCarry);
+        Assert.True(region.OwesCopy);
         batch.Begin();
         Assert.True(batch.TryDefer([10], 1, null));
         Exception? failure = null;
@@ -80,7 +82,7 @@ public sealed class GpuResidencyLawTests {
         protected override GpuBufferMappings Mappings => Prepared;
         public MappingBatch(GpuQueueTimeline timeline) {
             var owner = Environment.CurrentManagedThreadId;
-            Prepared = new(() => timeline, bindings => {
+            Prepared = new(() => timeline, (bindings, _) => {
                 Split(GpuQueueCause.QueueDoor);
                 Assert.Equal(owner, Environment.CurrentManagedThreadId);
                 foreach (var (_, chunks) in bindings) { Events.AddRange(chunks); }

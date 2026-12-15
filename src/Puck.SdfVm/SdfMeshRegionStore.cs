@@ -58,6 +58,11 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private readonly MemoryAccount.Owner m_hostCopies = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-region.host-copies");
     private readonly SdfMeshRegionArena m_arena;
     private readonly GpuRegion m_region;
+    private readonly MemoryAccount.DeviceReservation? m_packingHold;
+    private readonly GpuPageWorkspace? m_workspace;
+    private bool m_packing;
+    private GpuPagePacking m_pageState;
+    private long m_packedPages;
     private readonly GpuRetirementQueue<IDisposable> m_retired = new();
     private readonly List<SdfWorldTables> m_clients = [];
     // Each named mesh's residencies, with how many look entries of each name it.
@@ -160,7 +165,21 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 hostCopyBytes: 0L
             ) { StagingGrowth = m_staging };
             m_region.ReserveRunCopies();
+            if (m_region.Mapped) {
+                m_packingHold = selector.ReservePacking();
+                // Scratch is optional and created at boot. A trim never attempts
+                // to create it, even if the original admission was deferred.
+                if (m_packingHold.TryReserve(m_region.MappedChunkBytes)) {
+                    try {
+                        m_workspace = new GpuPageWorkspace(services, (ulong)m_region.MappedChunkBytes, m_packingHold.Owner);
+                    } catch (GpuMemoryRefusedException) {
+                        _ = m_packingHold.TryReserve(0);
+                    }
+                }
+            }
         } catch {
+            m_workspace?.Dispose();
+            m_packingHold?.Dispose();
             m_region?.Dispose();
             m_staging.Dispose();
             m_grant.Dispose();
@@ -889,13 +908,21 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                     _ = ForgetUnused();
                     // A mapped region gives the forgotten meshes' chunks back now, under the pressure that asked.
                     m_version++;
-                    Cover();
+                    Cover(releaseOnly: true);
+                    m_packing = m_region.Mapped;
                 } finally {
                     MemoryAccount.Shared.CompleteDeferredTrim();
                 }
             }
             ReapExchanges();
-            if (m_backingRefused) { Cover(); }
+            if (m_packing) {
+                // The queue door seals earlier submissions. An upload that is
+                // still being recorded must be submitted or cancelled first.
+                m_pageState = m_unsubmitted != 0 || m_retired.Count != 0
+                    ? GpuPagePacking.Waiting : m_region.CompactPages(m_workspace);
+                if (m_pageState == GpuPagePacking.Submitted) { m_packedPages++; }
+                m_packing = m_pageState is GpuPagePacking.Submitted or GpuPagePacking.Waiting;
+            } else if (!trimmed && m_backingRefused) { Cover(); }
             return trimmed;
         } finally {
             m_gate.Exit();
@@ -937,6 +964,8 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_arena.Dispose();
             m_retired.Release(completed: ulong.MaxValue, release: static replaced => replaced.Dispose());
             m_probeScenes?.Dispose();
+            m_workspace?.Dispose();
+            m_packingHold?.Dispose();
             m_region.Dispose();
             m_staging.Dispose();
             m_grant.Dispose();
@@ -965,7 +994,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 if (mesh.GeometrySource is not null) { variants++; variantWords += (SdfMeshRegion.WordsOf(mesh: mesh) - SdfMeshRegion.PlacedWordsOf(mesh: mesh)); }
             }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} store-named={NamedBytes}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-carried={m_carriedWords * sizeof(uint)}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} displaced={m_arena.Displaced} priority-plans={m_arena.PriorityPlans} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh-store residencies={m_clients.Count} region-held={Bytes}B region-mapped={m_region.DestinationBytes}B region-retiring={m_grant.Retiring}B page-slack={m_region.MappedSpareBytes}B page-packing={m_pageState} pages-copied={m_packedPages} region-used={(m_arena.Words * sizeof(uint))}B meshes={m_placements.Count} named={m_uses.Count} store-named={NamedBytes}B shared={shared} shared-saved={(sharedWords * sizeof(uint))}B variants={variants} variants-saved={(variantWords * sizeof(uint))}B written={(m_wordsWritten * sizeof(uint))}B owed-meshes={m_owed.Count} moved={m_moved} compactions={m_arena.Compactions} compacted={m_arena.CompactionMoves}/{(m_arena.CompactionWords * sizeof(uint))}B gpu-carried={m_carriedWords * sizeof(uint)}B gpu-moved={m_gpuMoves}/{(m_gpuMovedWords * sizeof(uint))}B move-sources={(m_arena.HoldsMoveSources ? "held" : "none")} move-slot-misses={m_moveSlotMisses} region-limit={(m_arena.LimitWords * sizeof(uint))}B region-held-limit={((m_arena.HeldLimitWords == long.MaxValue) ? "none" : $"{(m_arena.HeldLimitWords * sizeof(uint))}B")} arena-held={(m_arena.HeldWords * sizeof(uint))}B arena-placed={(m_arena.PlacedWords * sizeof(uint))}B shed={m_arena.Shed} displaced={m_arena.Displaced} priority-plans={m_arena.PriorityPlans} staging-refused={m_region.StagingRefusals} refused={m_arena.Refused.Count} ahead={m_arena.AheadCount} ahead-refused={m_arena.AheadRefused.Count} refusals={m_refusals} forgotten={m_forgotten} {DescribeLandingJobs()} | {m_probeScenes?.Describe() ?? "probe-scenes none"}");
         }
     }
     /// <summary>Gets the bytes of the region's buffers, by the memory they live in.</summary>

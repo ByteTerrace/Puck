@@ -236,6 +236,7 @@ On adapters supporting **Tiled Resources Tier 2 or higher** (where reading an un
 - Memory is mapped and unmapped on demand in **`1 MiB` chunks** (`16` tiles × `64 KiB` per tile) backed by the arena's `4 MiB` tile pool.
 - Calling `Map` or `Unmap` does not touch the command queue directly; it queues tile-mapping updates into `GpuBufferMappings`. Before executing the next batch of GPU work, `DirectXGpuQueueSubmitter` flushes pending mappings via `ID3D12CommandQueue::UpdateTileMappings` in strict queue order.
 - Unmapped tile ranges return to the arena only after the queue's `DirectXQueueTimeline` fence proves that every earlier submission referencing those pages has finished.
+- During [physical page packing](sdf/mesh-baking-and-residency.md), the queue copies a page to preallocated scratch and updates the reserved resource's tile mapping between copies. Only the copy-back fence permits reuse of the old tiles. The reserved address and page lease remain stable.
 
 ### Buffers, textures, and video-memory budget
 

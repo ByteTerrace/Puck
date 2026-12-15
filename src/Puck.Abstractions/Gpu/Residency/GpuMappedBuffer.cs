@@ -16,6 +16,10 @@ public abstract class GpuMappedBuffer<TPlacement, TBinding> : IGpuMappedBuffer w
     private readonly TPlacement?[] m_chunks;
     private readonly GpuBufferMappings<TBinding> m_mappings;
     private ulong m_mapped;
+    private readonly List<GpuPageMove<TPlacement>> m_moves = [];
+    private TPlacement? m_retiring;
+    private GpuPageWorkspace? m_copy;
+    private int m_releases;
 
     /// <summary>Owns a native buffer with no chunks bound.</summary>
     /// <param name="buffer">The nonzero handle.</param>
@@ -102,6 +106,7 @@ public abstract class GpuMappedBuffer<TPlacement, TBinding> : IGpuMappedBuffer w
                 released += BytesOf(chunk);
             }
             m_mapped -= released;
+            if (revoked is not null) { Interlocked.Increment(ref m_releases); }
             return revoked is null ? GpuMappedRelease.None : new GpuMappedRelease(released, () => Release(revoked));
         }
     }
@@ -112,7 +117,72 @@ public abstract class GpuMappedBuffer<TPlacement, TBinding> : IGpuMappedBuffer w
             var unbound = BufferHandle == 0 ? null : revoked.FindAll(run => m_chunks[run.Chunk] is null);
             m_mappings.Enqueue(BufferHandle, unbound is { Count: > 0 } ? Prepare(unbound, unbind: true) : null, release: () => {
                 foreach (var (_, placement) in revoked) { Return(placement); }
-            });
+                Interlocked.Decrement(ref m_releases);
+            }, firstAccess: GpuStage.None);
+        }
+    }
+
+    /// <summary>Reserves enough existing holes to empty a complete physical block.</summary>
+    protected virtual GpuPagePacking ReserveHoles(ReadOnlySpan<TPlacement?> pages, List<GpuPageMove<TPlacement>> moves) =>
+        GpuPagePacking.LiveTails;
+
+    /// <summary>Transfers placement attribution once a rebind is queued. The
+    /// old ticket is returned only after the copy-back checkpoint completes.</summary>
+    protected virtual (TPlacement Retiring, TPlacement Active) Transfer(TPlacement old, TPlacement destination) => (old, destination);
+
+    /// <inheritdoc/>
+    public virtual GpuPagePacking Compact(GpuPageWorkspace? workspace) {
+        lock (m_gate) {
+            ObjectDisposedException.ThrowIf(BufferHandle == 0, this);
+            if (m_retiring is { } old) {
+                if (!m_copy!.Ready) { return GpuPagePacking.Waiting; }
+                Return(old);
+                m_retiring = null;
+                m_copy = null;
+            }
+            if (workspace is null || workspace.Bytes < ChunkBytes) { return GpuPagePacking.NoWorkspace; }
+            if (!workspace.Ready) { return GpuPagePacking.Waiting; }
+            // Deal with any bindings, retired pages and deferred readers ahead of
+            // the first copy before deciding which block is worth evacuating.
+            if (Volatile.Read(ref m_releases) != 0) {
+                if (m_mappings.Pending) { workspace.Seal(); }
+                else { m_mappings.PollRetired(); }
+                if (Volatile.Read(ref m_releases) != 0) { return GpuPagePacking.Waiting; }
+            }
+            if (m_moves.Count == 0) {
+                var result = ReserveHoles(m_chunks, m_moves);
+                if (result != GpuPagePacking.Reserved) { return result; }
+            }
+            while (m_moves.Count > 0) {
+                var move = m_moves[^1];
+                if (m_chunks[move.Index] is not { } page || !EqualityComparer<TPlacement>.Default.Equals(move.Source, page)) {
+                    Return(move.Destination);
+                    m_moves.RemoveAt(m_moves.Count - 1);
+                    continue;
+                }
+                var bindings = Prepare([(move.Index, move.Destination)], unbind: false);
+                try {
+                    workspace.Move(BufferHandle, (ulong)move.Index * ChunkBytes, BytesOf(move.Index), () => {
+                        m_mappings.Enqueue(BufferHandle, bindings, firstAccess: GpuStage.Transfer);
+                        m_mappings.Issue();
+                    });
+                    var (retiring, active) = Transfer(page, move.Destination);
+                    m_retiring = retiring;
+                    m_copy = workspace;
+                    m_chunks[move.Index] = active;
+                    m_moves.RemoveAt(m_moves.Count - 1);
+                    // The entire page was copied. The address, lease revision and
+                    // published content all survive the physical move.
+                    return GpuPagePacking.Submitted;
+                } catch (Exception error) {
+                    // Never release an ambiguous binding via a later checkpoint.
+                    // A failed generation can relinquish both placements only at teardown.
+                    m_mappings.Fail();
+                    if (error is DeviceLostException) { throw; }
+                    throw new DeviceLostException("A sparse page transfer could not certify its copy-back.", innerException: error);
+                }
+            }
+            return GpuPagePacking.Packed;
         }
     }
 
@@ -130,6 +200,8 @@ public abstract class GpuMappedBuffer<TPlacement, TBinding> : IGpuMappedBuffer w
             Pages.Revoke();
             m_mappings.Enqueue(buffer, null, release: () => {
                 Destroy(buffer);
+                foreach (var move in m_moves) { Return(move.Destination); }
+                if (m_retiring is { } old) { Return(old); }
                 foreach (var chunk in m_chunks) {
                     if (chunk is { } placement) { Return(placement); }
                 }

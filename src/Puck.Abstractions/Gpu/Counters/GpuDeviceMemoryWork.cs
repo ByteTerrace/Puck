@@ -580,6 +580,22 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
             return token;
         }
     }
+    /// <summary>Moves one placement's attribution to another block in the same
+    /// segment without changing the family, held bytes or allocation counters.</summary>
+    public void MovePlacement(nint device, nint allocation, long token) {
+        lock (m_gate) {
+            if (!m_placements.TryGetValue(token, out var old) ||
+                !m_live.TryGetValue((device, allocation), out var next) ||
+                !ReferenceEquals(old.Allocation.Row, next.Row) || next.Family is not null ||
+                next.Placed + old.Bytes > next.Bytes) {
+                throw new InvalidOperationException("A relocation needs a live placement and room in the same segment.");
+            }
+            old.Allocation.Placed -= old.Bytes;
+            next.Placed += old.Bytes;
+            m_placements[token] = old with { Allocation = next };
+        }
+    }
+
     /// <summary>Ends the name a placement's <see cref="CountPlaced"/> made, as its resource is released. A placement
     /// whose block was freed first (a device's teardown) ended with the block, and counts nothing here.</summary>
     /// <param name="token">The token <see cref="CountPlaced"/> returned.</param>

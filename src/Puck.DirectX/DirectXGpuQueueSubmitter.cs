@@ -54,7 +54,7 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
         return raced;
     }
     internal GpuBufferMappings<DirectXTileMapping> TileMappings { get; private set; }
-    private GpuBufferMappings<DirectXTileMapping> CreateMappings() => new(() => Timeline, IssueTiles);
+    private GpuBufferMappings<DirectXTileMapping> CreateMappings() => new(() => Timeline, (changes, _) => IssueTiles(changes));
 
     // Updates are ordered by the direct queue. Only a release needs a checkpoint behind them.
     private ulong? IssueTiles(ReadOnlySpan<(nint Buffer, DirectXTileMapping[] Bindings)> changes) {

@@ -70,7 +70,7 @@ public sealed unsafe class VulkanQueueSubmitter(IVulkanFrameSynchronizationApi? 
 
     // Counts its vkQueueSubmit in GpuQueueWork: an execute when it carries command buffers, a signal when it carries a
     // fence or semaphore, under the calling thread's category.
-    private static void SubmitCore(VulkanDeviceCommands device, VkQueue graphicsQueue, ReadOnlySpan<nint> commandBufferHandles, nint fenceHandle, ReadOnlySpan<nint> waitSemaphores, ReadOnlySpan<ulong> waitValues, ReadOnlySpan<nint> signalSemaphores = default, ReadOnlySpan<ulong> signalValues = default, GpuQueueCause cause = GpuQueueCause.Unbatched) {
+    private static void SubmitCore(VulkanDeviceCommands device, VkQueue graphicsQueue, ReadOnlySpan<nint> commandBufferHandles, nint fenceHandle, ReadOnlySpan<nint> waitSemaphores, ReadOnlySpan<ulong> waitValues, ReadOnlySpan<nint> signalSemaphores = default, ReadOnlySpan<ulong> signalValues = default, GpuQueueCause cause = GpuQueueCause.Unbatched, uint waitStage = VulkanPipelineStageFlags.AllCommands) {
         if (waitSemaphores.Length != waitValues.Length) {
             throw new ArgumentException(
                 message: $"{waitSemaphores.Length} wait semaphores need as many values, not {waitValues.Length}.",
@@ -89,9 +89,10 @@ public sealed unsafe class VulkanQueueSubmitter(IVulkanFrameSynchronizationApi? 
 
         var waitStages = stackalloc uint[waitSemaphores.Length];
 
-        // An external wait holds every stage of the batch, as Direct3D 12's queue wait holds the whole submission.
+        // An external wait holds every stage. Internal sparse joins cover the
+        // first stage accessing each of the newly mapped pages.
         for (var index = 0; (index < waitSemaphores.Length); index++) {
-            waitStages[index] = VulkanPipelineStageFlags.AllCommands;
+            waitStages[index] = waitStage;
         }
 
         fixed (nint* commandBuffersPointer = commandBufferHandles)
@@ -127,6 +128,13 @@ public sealed unsafe class VulkanQueueSubmitter(IVulkanFrameSynchronizationApi? 
                 fenceHandle
             ).ThrowIfFailed(device: device, operation: "vkQueueSubmit");
         }
+    }
+
+    internal void JoinSparse(VulkanDeviceCommands device, VkQueue queue, nint joined, GpuStage firstAccess) {
+        var stages = 0u;
+        if ((firstAccess & GpuStage.ComputeShader) != 0) { stages |= VulkanPipelineStageFlags.ComputeShader; }
+        if ((firstAccess & GpuStage.Transfer) != 0) { stages |= VulkanPipelineStageFlags.Transfer; }
+        SubmitCore(device, queue, [], 0, [joined], [0UL], waitStage: stages == 0 ? VulkanPipelineStageFlags.Transfer : stages);
     }
 
     // Submits a batch's deferred submissions in one vkQueueSubmit, a submit info each with its own waits, arming one

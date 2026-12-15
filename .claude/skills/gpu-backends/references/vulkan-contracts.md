@@ -13,6 +13,7 @@ Distilled invariants for `Puck.Vulkan` and `Puck.Vulkan.Presentation`. Full guid
 
 - **Vulkan 1.3 floor & capability gate:** `VulkanPhysicalDeviceSelector.Select` requires Vulkan 1.3+, graphics + present support, and mandatory core/promoted/subgroup features (`VulkanLogicalDeviceFactory`). `VulkanShaderCapabilities.Require` rejects unapproved SPIR-V `OpCapability` opcodes up front (`VulkanShaderCapabilitiesLawTests`).
 - **Arena & sparse bindings (`VulkanMemoryArena`, `VulkanGpuMappedBuffer`):** Segregate buffers vs. images in `64 MiB` blocks (`bufferImageGranularity`) and keep a `4 MiB` sparse page pool; auto-chain `DEVICE_ADDRESS` when `RayQuery` is enabled. `VulkanQueueTimeline.BindSparse` must signal the binary `m_joined` semaphore into an empty graphics-queue wait so Khronos `SyncValidator` stays synchronized.
+- Join sparse bindings at the union of their first accessing stages. A staged upload uses compute and a page copy-back uses transfer. Keep external semaphore waits at all commands.
 - **2 GiB view cap & readback visibility:** `VulkanLogicalDevice.MaxStorageBufferBytes` clamps storage buffer views to `int.MaxValue` for NVIDIA compatibility. `GpuReadbackCopy.RecordImage` uses `HostCachedCoherent` memory plus an explicit `TransferWrite` → `HostRead` barrier (`MakeHostVisible`).
 - **Set validation:** Keep per-set tracking (`VulkanDescriptorSetGroups`) accurate; storage/descriptor pools are independent `VkDescriptorPool`s so `CanAdmit` is always `true`.
 

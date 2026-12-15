@@ -127,6 +127,14 @@ public sealed unsafe class VulkanMemoryArena {
         m_pages.Return(placement: pages.Placement);
     }
 
+    internal GpuPagePacking ReserveHoles(ReadOnlySpan<VulkanPagePlacement?> pages, ulong alignment, List<GpuPageMove<VulkanPagePlacement>> moves) =>
+        m_pages.ReserveHoles(pages, alignment, static page => page.Placement,
+            static hole => new VulkanPagePlacement(hole, 0L), moves);
+
+    internal void Transfer(VulkanPagePlacement old, VulkanPagePlacement destination) {
+        if (old.Name != 0L) { m_device.Memory!.MovePlacement(m_device.Handle, destination.Placement.Native.Memory, old.Name); }
+    }
+
     /// <summary>Binds a buffer or an image to memory of a type: at an offset of a block with room, or of a new block.</summary>
     /// <param name="resource">The buffer or image, created unbound.</param>
     /// <param name="image">Whether it is an image.</param>
