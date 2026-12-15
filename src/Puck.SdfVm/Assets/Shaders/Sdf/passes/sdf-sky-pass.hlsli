@@ -170,8 +170,8 @@ bool sdfSkyPassRuns(uint2 pixel, out float3 base, out float3 scales[SDF_SKY_MAX_
 // layers the lighting sees with no body, filtered bilinearly over the four texels about the direction. It evaluates no
 // sky.
 float3 sdfSkyPassEnvironment(float3 direction) {
-    uint taps[4];
-    float weights[4];
+    uint4 taps;
+    float4 weights;
     float3 color = float3(0.0, 0.0, 0.0);
 
     sdfSkyEnvironmentTaps(direction, taps, weights);

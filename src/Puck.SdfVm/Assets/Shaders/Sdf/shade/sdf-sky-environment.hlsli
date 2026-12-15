@@ -65,7 +65,7 @@ uint sdfSkyEnvironmentTap(int2 tap) {
     return ((uint)((texel.y * SDF_SKY_ENVIRONMENT_SIZE) + texel.x));
 }
 // The four taps and their bilinear weights about a direction's point, each tap a texel index.
-void sdfSkyEnvironmentTaps(float3 direction, out uint taps[4], out float weights[4]) {
+void sdfSkyEnvironmentTaps(float3 direction, out uint4 taps, out float4 weights) {
     float2 position = ((((sdfOctEncode(float3(direction.x, direction.z, direction.y)) * 0.5) + 0.5) * (float)SDF_SKY_ENVIRONMENT_SIZE) - 0.5);
     int2 origin = int2(floor(position));
     float2 fraction = (position - float2(origin));

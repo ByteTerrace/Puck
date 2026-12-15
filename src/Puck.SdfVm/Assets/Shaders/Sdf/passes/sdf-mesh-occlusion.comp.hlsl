@@ -821,8 +821,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     // and emits only empty commands, so the other filter's staging of the same draws keeps its two-phase history.
     bool staticOnly = (header.w & 16u) != 0u;
     bool dynamicOnly = (header.w & 32u) != 0u;
-    // A share of a draw list split over several frames (the distant map's back map, SdfMeshOcclusion.Stage) keeps the
-    // draws whose index leaves its remainder, so the shares draw each draw exactly once.
+    // A redraw split over several frames assigns static geometry by draw index modulo the share count.
+    // Draw all moving casters in the last share, from the pose the completed layer will show.
+    // Otherwise an actor moving across a multi-frame redraw leaves each limb at another time.
     uint slices = ((header.w >> 8u) & 0xFFu) + 1u;
     uint slice = ((header.w >> 16u) & 0xFFu);
     // The draw tag this pass's view draws besides the neutral one (SdfMeshAudience.DrawTagOf of its audience): a draw
@@ -891,7 +892,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         // A culled draw can retain another mesh's level in history; its current table may have fewer levels.
         uint level = min(state.y, levelCount);
         if (step == SDF_OCCLUSION_EARLY_STEP) {
-            kept = ((draw % slices) == slice) &&
+            bool thisShare = (splitExit && dynamicDraw) ? ((slice + 1u) == slices) : ((draw % slices) == slice);
+            kept = thisShare &&
                 (splitExit || (((flags >> 1u) & 1u) == (header.w & 1u))) && (unboxed || sdfSelectionKeeps(boxCenter, boxX, boxY, boxZ)) &&
                 sdfSelectionBandKeeps(record, unboxed);
             if (kept) {

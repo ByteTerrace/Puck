@@ -38,6 +38,7 @@
 #include "../field/sdf-point.hlsli"
 #include "../field/sdf-shapes.hlsli"
 #include "../shade/shade-layers.hlsli"
+#define SDF_SHADE_PARTICLE
 #include "../isa/sdf-shade.hlsli"
 #include "../frame/sdf-lights.hlsli"
 #include "../frame/sdf-mesh.hlsli"
@@ -674,8 +675,15 @@ void sdfParticleMote(uint index, ViewportData view, bool glass) {
     sdfParticleStreak(view, relative, relative, light.w, emitted, light.w, glass);
 }
 
+#ifdef SDF_SHADE_PARTICLE_LANES
+[numthreads(SDF_SHADE_PARTICLE_LANES, 1, 1)]
+#else
 [numthreads(64, 1, 1)]
-void CSMain(uint3 id : SV_DispatchThreadID) {
+#endif
+void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+#ifdef SDF_SHADE_PARTICLE_LANES
+    sdfParticleLane = lane;
+#endif
     if (!sdfParticleLightBound()) { return; }
 
     uint emitters = sdfParticleEmitterCount();

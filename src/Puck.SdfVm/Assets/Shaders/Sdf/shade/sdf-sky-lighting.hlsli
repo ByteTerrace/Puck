@@ -15,8 +15,8 @@ float3 sdfSkyPhysicalIrradiance(float3 normal) {
 // Plane zero holds every lighting-visible layer; plane one omits panels for the artistic rough-reflection path.
 float3 sdfSkyMapRadiance(float3 direction, uint plane) {
     sdfWorkEnvironmentLookups++;
-    uint taps[4];
-    float weights[4];
+    uint4 taps;
+    float4 weights;
     sdfSkyEnvironmentTaps(direction, taps, weights);
     float3 result = 0.0.xxx;
     [unroll] for (uint i = 0u; i < 4u; i++) {

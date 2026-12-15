@@ -47,6 +47,22 @@ public sealed class SdfSelectionFeedbackLawTests {
         }
     }
 
+    [Fact]
+    public void AShadowAudienceSwitchChangesOnlyTheOwnCasters() {
+        using var rig = new Rig(1);
+        var neutral = HostDraw("neutral", 1);
+        var own = HostDraw("local", 2) with { Audience = SdfMeshAudience.Own };
+        var other = HostDraw("visitor", 3) with { Audience = SdfMeshAudience.DrawTagOf(1) };
+        var noncaster = HostDraw("display", 4) with { Audience = SdfMeshAudience.Own, CastsNoShadow = true };
+
+        LandRootCut(rig, Frame(rig.LiveProgram, 0, Transforms(1)) with { MeshDraws = [neutral, own, other, noncaster] });
+        var records = MemoryMarshal.Cast<byte, uint>(rig.Gpu.DeviceLocalOf("mesh-draws").AsSpan());
+
+        for (var row = 0; row < 4; row++) {
+            Assert.Equal(row == 1, SdfMeshRegion.CastsForOwnOnly(records.Slice(row * SdfMeshRecord.DrawWords, SdfMeshRecord.DrawWords)));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

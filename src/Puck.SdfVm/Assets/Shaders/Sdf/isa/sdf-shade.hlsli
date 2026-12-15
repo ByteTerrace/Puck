@@ -95,9 +95,46 @@
 #define SDF_SHADE_FIELDGRADIENT 63u
 #define SDF_SHADE_INPUTS 81u
 #define SDF_SHADE_FRAME SDF_SHADE_INPUTS
+#if defined(SDF_SHADE_PARTICLE) && !defined(SDF_SHADE_EMPTY)
+#define SDF_SHADE_PARTICLE_LANES 16u
+#define SDF_PARTICLE_STAMP_WORDS 16u
+static uint sdfParticleLane;
+groupshared uint4 sdfParticleStamp[SDF_PARTICLE_STAMP_WORDS * SDF_SHADE_PARTICLE_LANES];
+uint sdfParticleStampRow(uint index) {
+    switch (index) {
+    case 13u: return 0u;
+    case 37u: return 1u;
+    case 38u: return 2u;
+    case 39u: return 3u;
+    case 40u: return 4u;
+    case 70u: return 5u;
+    case 71u: return 6u;
+    case 72u: return 7u;
+    case 73u: return 8u;
+    case 74u: return 9u;
+    case 75u: return 10u;
+    case 76u: return 11u;
+    case 77u: return 12u;
+    case 78u: return 13u;
+    case 79u: return 14u;
+    case 80u: return 15u;
+    default: return SDF_PARTICLE_STAMP_WORDS;
+    }
+}
+uint4 sdfShadeStampRead(uint index) {
+    uint row = sdfParticleStampRow(index);
+    if (row >= SDF_PARTICLE_STAMP_WORDS) { return 0u; }
+    return sdfParticleStamp[row * SDF_SHADE_PARTICLE_LANES + sdfParticleLane];
+}
+void sdfShadeStampWrite(uint index, uint4 value) {
+    uint row = sdfParticleStampRow(index);
+    if (row < SDF_PARTICLE_STAMP_WORDS) { sdfParticleStamp[row * SDF_SHADE_PARTICLE_LANES + sdfParticleLane] = value; }
+}
+#else
 static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS + 4u];
 uint4 sdfShadeStampRead(uint index) { return sdfShadeStampInputs[index]; }
 void sdfShadeStampWrite(uint index, uint4 value) { sdfShadeStampInputs[index] = value; }
+#endif
 struct SdfShadeStamp { uint unused; };
 float4 sdfShadeStampLayerRotation(SdfShadeStamp stamp) { return asfloat(sdfShadeStampRead(SDF_SHADE_FRAME)); }
 float3x3 sdfShadeStampDrawDirection(SdfShadeStamp stamp) { return float3x3(asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 1u).xyz), asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 2u).xyz), asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 3u).xyz)); }
@@ -639,9 +676,17 @@ precise float sdfShade_Lane_5(uint2 slice, SdfShadeStamp stamp, uint immediate, 
 precise float4 sdfShade_FieldGradient_3(uint2 slice, SdfShadeStamp stamp, uint immediate, float3 a) { precise float4 result = sdfShadeFieldSample(immediate, a, true); return result; }
 #ifndef SDF_SHADE_EMPTY
 
+#if defined(SDF_SHADE_PARTICLE_LANES)
+groupshared uint4 sdfParticleRegs[SDF_SHADE_MAX_REGISTERS * SDF_SHADE_PARTICLE_LANES];
+#define SDF_SHADE_REG(i) sdfParticleRegs[(i) * SDF_SHADE_PARTICLE_LANES + sdfParticleLane]
+#else
+#define SDF_SHADE_REG(i) regs[i]
+#endif
 void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp stamp, out SdfShadeOutputs outputs) {
+#ifndef SDF_SHADE_PARTICLE_LANES
     uint4 regs[SDF_SHADE_MAX_REGISTERS];
-    [unroll] for (uint r = 0u; r < SDF_SHADE_MAX_REGISTERS; r++) { regs[r] = 0u; }
+#endif
+    [unroll] for (uint r = 0u; r < SDF_SHADE_MAX_REGISTERS; r++) { SDF_SHADE_REG(r) = 0u; }
     outputs = (SdfShadeOutputs)0;
     if (phase >= SDF_SHADE_PHASES) return;
     uint4 header = sdfShadeRead(slice, phase);
@@ -654,8 +699,8 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
         uint4 types = sdfShadeRead(slice, offset + 2u);
         indices &= SDF_SHADE_MAX_REGISTERS - 1u;
         op.y &= SDF_SHADE_MAX_REGISTERS - 1u;
-        uint4 a = regs[indices.x], b = regs[indices.y];
-        uint4 c = regs[indices.z], d = regs[indices.w];
+        uint4 a = SDF_SHADE_REG(indices.x), b = SDF_SHADE_REG(indices.y);
+        uint4 c = SDF_SHADE_REG(indices.z), d = SDF_SHADE_REG(indices.w);
         uint signature = types.x | (types.y << 4u) | (types.z << 8u) | (types.w << 12u);
         uint4 value = 0u;
         switch (op.x) {        case SDF_SHADE_CONSTANT: value = sdfShadeRead(slice, op.w); break;
@@ -1023,11 +1068,12 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
             case 3u: { precise float4 result = sdfShade_FieldGradient_3(slice, stamp, op.w, asfloat(a).xyz); value = asuint(result); break; }
         } break;
         }
-        regs[op.y] = value;
+        SDF_SHADE_REG(op.y) = value;
         sdfShadeWriteOutputs(outputs, op.z >> 8u, value);
     }
     sdfWorkShadeOperations += count;
 }
+#undef SDF_SHADE_REG
 uint sdfShadeArm(uint2 slice) { return 0u; }
 uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return (binding.range.y != 0u && phase < SDF_SHADE_PHASES) ? sdfShadeRead(binding.range.xy, phase) : 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }

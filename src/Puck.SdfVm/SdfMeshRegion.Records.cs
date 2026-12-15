@@ -232,6 +232,13 @@ public static partial class SdfMeshRegion {
     /// <returns><see langword="false"/> for a draw no shadow drawing selects.</returns>
     public static bool CastsShadow(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.SelectionFlagsWord] & SdfMeshRecord.NoShadowFlag) == 0u);
 
+    /// <summary>Returns whether a shadow drawing's switch between own and neutral-only audiences changes a
+    /// record's eligibility. A draw tagged for some other audience is excluded in both cases.</summary>
+    /// <param name="record">A packed draw record.</param>
+    /// <returns>True for an own-only caster.</returns>
+    public static bool CastsForOwnOnly(ReadOnlySpan<uint> record) =>
+        CastsShadow(record) && (((record[SdfMeshRecord.SelectionFlagsWord] >> SdfMeshRecord.AudienceShift) & byte.MaxValue) == SdfMeshAudience.Own);
+
     /// <summary>Reads back what a packed record and the entry it names say of its draw: whether a pass may draw it at
     /// all, the world box it is selected by, and whether it is glass. The box is the entry's object box grown by the
     /// record's bound words and its bend, then placed by its pose and carry (<see cref="SdfMeshBox.Ridden"/> for a draw

@@ -17,16 +17,18 @@ public readonly record struct SdfMeshCull {
 
     private readonly CameraSnapshot m_camera;
     private readonly SdfMeshShadowCamera m_cascade;
+    private readonly float m_cascadeHalfWidth;
     private readonly float m_far;
     private readonly float m_margin;
     private readonly byte m_kind;
 
-    private SdfMeshCull(byte kind, CameraSnapshot camera, float far, float margin, SdfMeshShadowCamera cascade) {
+    private SdfMeshCull(byte kind, CameraSnapshot camera, float far, float margin, SdfMeshShadowCamera cascade, float cascadeHalfWidth = 0f) {
         m_kind = kind;
         m_camera = camera;
         m_far = far;
         m_margin = margin;
         m_cascade = cascade;
+        m_cascadeHalfWidth = cascadeHalfWidth;
     }
 
     /// <summary>Gets the cull that keeps every draw.</summary>
@@ -52,7 +54,7 @@ public readonly record struct SdfMeshCull {
         rows[6] = new(m_cascade.Position, m_cascade.HalfHeight);
         rows[7] = new(m_cascade.Right, m_cascade.Near);
         rows[8] = new(m_cascade.Up, m_cascade.Far);
-        rows[9] = new(m_cascade.Forward, 0f);
+        rows[9] = new(m_cascade.Forward, m_cascadeHalfWidth);
     }
 
     /// <summary>Returns the cull of a view's mesh or glass pass.</summary>
@@ -71,10 +73,12 @@ public readonly record struct SdfMeshCull {
     /// <summary>Returns the cull of a world's shadow entry (<see cref="SdfWorldShadows"/>), held across every view's turns
     /// and moves: the draws whose box lies in its light's box, whatever any view shows.</summary>
     /// <param name="cascade">The entry's light camera.</param>
+    /// <param name="halfWidth">For a partial redraw, the half width of its rectangle in metres. A whole layer is square.</param>
     /// <returns>The cull.</returns>
-    public static SdfMeshCull OfLightBox(in SdfMeshShadowCamera cascade) => new(
+    public static SdfMeshCull OfLightBox(in SdfMeshShadowCamera cascade, float? halfWidth = null) => new(
         camera: default,
         cascade: cascade,
+        cascadeHalfWidth: (halfWidth ?? cascade.HalfHeight),
         far: 0f,
         kind: 3,
         margin: 0f
@@ -87,7 +91,7 @@ public readonly record struct SdfMeshCull {
         (box is not { } bounded) ||
         (m_kind switch {
             1 => bounded.MaySee(camera: in m_camera, far: m_far, margin: m_margin),
-            3 => bounded.MayCast(cascade: in m_cascade),
+            3 => bounded.MayCast(cascade: in m_cascade, halfWidth: m_cascadeHalfWidth),
             _ => true,
         })
     );
