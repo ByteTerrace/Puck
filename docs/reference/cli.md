@@ -4473,8 +4473,15 @@ programs leave idle.
 
 A World bakes each group at the tier its demand asks, not its finest, so with
 no `--tier`, `--eye` or `--cpu` the audit reads each group at the finest tier
-the store holds a mesh of it at, trying rung after rung from the finest. Each
-heading prints the group's keys as the bake prints them (`SdfMeshBakeGroup.Keys`):
+the store holds at the selected scale. A rigid template takes the largest scale
+of its live copies. When no copy is drawn the World bakes it at unit scale.
+The audit first checks the scale of the copies standing in the rest scene.
+If no requested tier is stored at that scale, it checks the same template at
+unit scale under the same bake identity. A `--group` filter can select either
+stored key. The heading reports the matched key and tier, while world positions
+follow the body wearing the template. CPU bakes use the standing scale.
+
+Each heading prints the group's keys as the bake prints them (`SdfMeshBakeGroup.Keys`):
 `shape=`, which every tier and pose of the group shares, then `geometry=`, the
 stored mesh's key, which the World's `bake-begun` line and `world.residency
 groups` print alike for the same group, then its `tier=`. A header line counts
