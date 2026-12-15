@@ -300,6 +300,9 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     /// them (<see cref="GpuDeviceCapabilities.Withheld"/>). The presenter registration sets it from
     /// <c>GpuDeviceOptions.Withheld</c>.</summary>
     public GpuOptionalCapabilities Withheld { get; init; }
+    /// <summary>Requests a separate binding queue family where available. A headless
+    /// qualification run uses this to exercise the cross-queue timeline.</summary>
+    public bool PreferSeparateSparseQueue { get; init; }
     /// <summary>Gets whether every device this factory creates enables <see cref="VulkanBufferMarkers.ExtensionName"/>
     /// where it is present, so its queue keeps live breadcrumbs (<see cref="VulkanLogicalDevice.QueueBreadcrumbs"/>). The
     /// presenter registration sets it from <c>GpuDeviceOptions.Breadcrumbs</c>.</summary>
@@ -646,6 +649,15 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         );
         var queueFamilies = m_physicalDeviceApi.GetQueueFamilies(instance: instance.Commands, physicalDeviceHandle: physicalDevice.Handle);
         var sparseFamily = SparseFamilyOf(support, queueFamilies, physicalDevice.QueueFamilySelection.GraphicsFamilyIndex);
+        if (PreferSeparateSparseQueue && sparseFamily.HasValue) {
+            foreach (var family in queueFamilies) {
+                if (family.Index != physicalDevice.QueueFamilySelection.GraphicsFamilyIndex &&
+                    family.QueueCount > 0 && (family.Flags & VkQueueFlags.SparseBinding) != 0) {
+                    sparseFamily = family.Index;
+                    break;
+                }
+            }
+        }
 
         capabilities = (capabilities with {
             Backing = (capabilities.Backing ?? GpuBackingSupport.None) | BackingOf(instance: instance.Commands, physicalDeviceHandle: physicalDevice.Handle, support: support, families: queueFamilies),

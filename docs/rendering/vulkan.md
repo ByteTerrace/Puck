@@ -331,7 +331,7 @@ Vulkan implementations impose a strict hardware limit (`maxMemoryAllocationCount
 
 `VulkanMemoryArena` (owned lazily by `VulkanDeviceCommands.Arena`) solves both problems by sub-allocating resources inside pooled `VkDeviceMemory` blocks via `GpuMemoryPool`:
 
-- **Resource pool** blocks serve bound buffers and offscreen images, keyed by `(MemoryTypeIndex, MemoryRole, IsImage, ResidencyPriority)`. Separating buffers from images respects `bufferImageGranularity`. New blocks follow the same budget as [Direct3D 12](directx.md), with up to 64 MiB of shared growth for device storage and 4 MiB for mapped staging. A resource exceeding that allowance receives its actual size. Resources over 32 MiB get dedicated blocks.
+- **Resource pool** blocks serve bound buffers and offscreen images, keyed by `(MemoryTypeIndex, MemoryRole, IsImage, ResidencyPriority)`. Separating buffers from images respects `bufferImageGranularity`. New blocks follow the same budget as [Direct3D 12](directx.md), with up to 64 MiB of shared growth for device storage and 4 MiB for mapped staging. When two copies cannot fit at the required alignment, the pool allocates the requested size. Resources over 32 MiB get dedicated blocks. The pool fills live shared blocks before reopening empty ones and picks the smallest eligible empty block for either kind.
 - **Sparse page pool (`4 MiB` blocks)**: Serves sparse mapped buffers separately so shrinking sparse buffers can empty and return blocks without being pinned by long-lived textures or static buffers.
 - **Persistent mapping**: Host-visible arena blocks are `vkMapMemory`'d once when created; `TryMapped` simply returns `block.Mapped + offset`.
 - **Automatic `pNext` chaining**: Whenever ray queries are enabled on the device, every arena block automatically chains `VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT`. High-priority device-local blocks chain `VkMemoryPriorityAllocateInfoEXT` (`1.0f`) when `VK_EXT_memory_priority` is enabled.
@@ -345,6 +345,7 @@ When the GPU supports `sparseBinding`, `sparseResidencyBuffer`, and a sparse que
 - Reserves a contiguous virtual address range (counted against the device's `SparseAddressSpaceBytes` budget and rounded to `1 MiB` mapping chunks, provided the device's sparse alignment divides `1 MiB`).
 - `Map(offset, bytes)` holds the device, places backing ranges from the arena's `4 MiB` page pool, and queues `VkSparseMemoryBind` operations into `VulkanLogicalDevice.SparseBindings`.
 - Before submitting subsequent graphics work, `VulkanQueueTimeline.BindSparse` executes `vkQueueBindSparse` in strict timeline order.
+- The normal device prefers graphics for sparse binding. The [device law](sdf/mesh-baking-and-residency.md#sparse-memory-checks) requests a separate sparse-capable queue family where available, reports both family indices and checks page alignment against the buffer's own memory requirements.
 - The graphics queue joins the last bind at the first stage accessing each new mapping. Staged writes, including a new region's host prefix, use compute. Restoring a [packed page](sdf/mesh-baking-and-residency.md) uses transfer. A group containing both waits at both stages. An unbind alone joins at transfer.
 
 > [!NOTE]

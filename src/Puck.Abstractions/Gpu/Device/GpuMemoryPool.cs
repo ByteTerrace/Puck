@@ -29,7 +29,7 @@ public static class GpuMemoryBlocks {
 /// <summary>
 /// The blocks of device memory one device sub-allocates its resources from, with the policy every backend shares: blocks
 /// of at most <see cref="BlockBytes"/> per key (a backend's memory type, role and resource kind, which never share a block), each
-/// resource placed first fit across its key's shared blocks at the alignment the device reports for it
+/// resource placed first fit across its key's live shared blocks at the alignment the device reports for it
 /// (<see cref="GpuRangeAllocator"/>), one that no shared block holds in a new shared block or, larger than half a block,
 /// in a block of its own, and every block freed once by <see cref="FreeAll"/>, which retires the pool. The backend
 /// supplies only the native calls: <c>allocate</c> makes a block's memory, told the resource that prompted it
@@ -180,8 +180,8 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
     /// resource's release, which returns it (<see cref="Return"/>); it must not call back into the pool.</param>
     /// <param name="payer">The family the resource is created under, which a new block's allocation is told
     /// (<see cref="GpuMemoryBlockRequest{TKey}.Payer"/>); <see langword="null"/> for none.</param>
-    /// <param name="sharedBytes">Optional cap on a new shared block. An existing fit still wins and a resource
-    /// exceeding the cap gets its full size. Dedicated placement stays independent of changes to this cap.</param>
+    /// <param name="sharedBytes">Optional cap on a new shared block. An existing fit still wins. When a second
+    /// aligned copy cannot fit, a new block needs only the request's bytes. Dedicated placement stays independent of this cap.</param>
     /// <returns>What <paramref name="bind"/> answered.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="bind"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is zero, or <paramref name="alignment"/> is
@@ -196,7 +196,11 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
         GpuRangeAllocator.ThrowIfNotAlignment(alignment: alignment);
 
         var own = (size > (BlockBytes / 2UL));
-        var bytes = own ? size : Math.Clamp(sharedBytes ?? BlockBytes, size, BlockBytes);
+        // When the growth budget cannot fit two resources this size, their repetition
+        // would commit the unused tail of a block for every image or buffer in flight.
+        var growth = Math.Min(sharedBytes ?? BlockBytes, BlockBytes);
+        var last = growth >= size ? (growth - size) & ~(Math.Max(1UL, alignment) - 1UL) : 0UL;
+        var bytes = last < size ? size : growth;
         var request = new GpuMemoryBlockRequest<TKey>(Bytes: bytes, Key: key, Own: own, Payer: payer, PayerBytes: size);
 
         lock (m_gate) {
@@ -204,13 +208,24 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
 
             var shelf = ShelfOf(key: key);
 
-            // A shared placement takes room in a shared block; an own one takes a kept empty own block it fills at least
-            // half of, so a large kept block is not held by a much smaller resource.
+            // Keep whole heaps reclaimable. Pack a live shared block before reopening an
+            // empty one, then choose the smallest idle fit so a larger request can reuse its heap.
+            GpuMemoryBlock<TBlock>? empty = null;
             foreach (var block in shelf.Blocks) {
-                if (!block.Evacuating && (block.Own == own) && (!own || ((block.EmptySince != 0L) && (block.Ranges.Size <= (size * 2UL)))) &&
-                    block.Ranges.TryAllocate(alignment: alignment, count: size, start: out var offset)) {
+                if (block.Evacuating || block.Own != own) { continue; }
+                if (block.EmptySince != 0L) {
+                    var capacity = block.Ranges.Size;
+                    if (capacity < size || (own && capacity - size > size)) { continue; }
+                    if (empty is null || capacity < empty.Ranges.Size) { empty = block; }
+                    if (own && capacity == size) { break; }
+                } else if (!own && block.Ranges.TryAllocate(alignment: alignment, count: size, start: out var offset)) {
                     return Bind(bind: bind, placement: Taken(block: block, offset: offset, size: size));
                 }
+            }
+            if (empty is not null) {
+                var offset = empty.Ranges.Allocate(count: size, alignment: alignment);
+
+                return Bind(bind: bind, placement: Taken(block: empty, offset: offset, size: size));
             }
             if (GpuMemoryProvisioning.Deferring) {
                 var pending = (own ? shelf.PendingOwn.Contains(item: size) : (shelf.PendingBytes != 0UL));
