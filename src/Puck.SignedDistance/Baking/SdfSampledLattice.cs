@@ -2867,9 +2867,13 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     }
     // The places of the fine lattice a refinement by `factors` reads: every coarse cell split by them, its faces shared.
     private long FinePlaces(SdfLatticeAxes factors) => (((((long)(m_samplesX - 1)) * factors.X) + 1) * ((((long)(m_samplesY - 1)) * factors.Y) + 1) * ((((long)(m_samplesZ - 1)) * factors.Z) + 1));
-    // The bytes FineInside's sign cache holds for a plan (SizeSigns): two words a 64 places, or none where it caches none.
+    // A dense sign plane uses two bits per place. A virtual volume keeps only the two
+    // faces of the Z layer being crossed in one coarse cell, bounded even for a huge gap.
+    private static int CrossingWindow(SdfLatticeAxes factors) =>
+        (int)Math.Min(32768L, 2L * (factors.X + 1L) * (factors.Y + 1L));
     private long SignBytes(SdfLatticeAxes factors, int ordinary, int split, long fine) =>
-        (CachesSigns(factors: factors, fine: fine, ordinary: ordinary, split: split) ? (2L * sizeof(ulong) * FinePlaces(factors: factors).CeilingDivide(divisor: 64L)) : 0L);
+        CachesSigns(factors, ordinary, split, fine) ? 2L * sizeof(ulong) * FinePlaces(factors).CeilingDivide(64L)
+            : sizeof(long) * CrossingWindow(factors);
 
     /// <summary>Returns the most fine samples <see cref="Refine"/> measures in a lattice over a band: every cell the band
     /// keeps split <paramref name="factor"/> times along each axis, less its coarse corners, at most
@@ -4737,6 +4741,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         using var keys = capacity == 0 ? null : OwnedBuffer<long>.OfLength(m_allocator, capacity, false, m_observer);
         using var signs = capacity == 0 ? null : OwnedBuffer<uint>.OfLength(m_allocator, capacity, false, m_observer);
         var batch = capacity == 0 ? null : new CrossingBatch(Geometry!, keys!, signs!);
+        using var window = m_cacheFineSigns ? null : OwnedBuffer<long>.OfLength(m_allocator, CrossingWindow(m_factors), true, m_observer);
         var words = CellPlane(plane: CrossedPlane).Length;
         var listed = 0;
         var work = 0;
@@ -4761,7 +4766,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         if (batch is not null && batch.Available < m_factors.X * m_factors.Y) {
                             foreach (var _ in batch.Flush(this)) { yield return false; }
                         }
-                        var visited = CrossFineRow(at: at, bit: bit, blocks: blocks, row: row, batch: batch);
+                        var visited = CrossFineRow(at: at, bit: bit, blocks: blocks, row: row, batch: batch, window: window);
                         if (!m_measured[blocks.Index]) { RingCellsVisited += visited; }
                         work += visited + 1;
                         if (work >= CrossingWorkPerStep) {
@@ -4807,6 +4812,31 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         return (FineInside(key: key) ? 1 : 0) | (FineInside(key: (key + dy)) ? 4 : 0) |
             (FineInside(key: (key + dz)) ? 16 : 0) | (FineInside(key: ((key + dy) + dz)) ? 64 : 0);
     }
+    // A sign read between rows is stable from CloseSheets until the crossing walk
+    // finishes. Store its complete fine key so disjoint visits, packet suspensions
+    // and wrapping a large row can only evict a sign, never alias it.
+    private int WindowFace(OwnedBuffer<long> window, long key, int fx, int fy, int fz, int localX, int localY, int localZ) {
+        var width = m_factors.X + 1;
+        var plane = width * (m_factors.Y + 1);
+        var at = localX + width * localY;
+        var low = at + (localZ & 1) * plane;
+        var high = at + (1 - (localZ & 1)) * plane;
+        var dy = (long)m_fineRowLength;
+        var dz = dy * m_fineColumnLength;
+        return Sign(low, key, fy, fz) | (Sign(low + width, key + dy, fy + 1, fz) << 2) |
+            (Sign(high, key + dz, fy, fz + 1) << 4) | (Sign(high + width, key + dy + dz, fy + 1, fz + 1) << 6);
+
+        int Sign(int slot, long corner, int y, int z) {
+            ref var saved = ref window[slot & 32767];
+            var stamp = corner + 1;
+            if (saved == stamp) { return 0; }
+            if (saved == -stamp) { return 1; }
+            var inside = FineValue(fx, y, z) < 0;
+            saved = inside ? -stamp : stamp;
+            return inside ? 1 : 0;
+        }
+    }
+
     // An unrefined cell retains the outer edges on all three axes. Its face signs are
     // coarse samples even on a lattice with refined neighbours.
     private void CrossCoarseCell(int at, int bit, CrossingBatch? batch) {
@@ -4830,7 +4860,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // the walked refined cells in this order): its fine z (row / blocks along y) and its sign block along y (row % blocks
     // along y), so the rows run in z, y, x order across the whole cell, no fine cell of an unmarked block changing sign.
     // Answers the fine cells it walked.
-    private int CrossFineRow(int at, int bit, SignBlocks blocks, int row, CrossingBatch? batch) {
+    private int CrossFineRow(int at, int bit, SignBlocks blocks, int row, CrossingBatch? batch, OwnedBuffer<long>? window) {
         var factor = m_factors;
         var size = SignBlockSize(blocks: blocks);
         var (x, y, z, _) = CellAt(at: at, bit: bit);
@@ -4866,9 +4896,12 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             void Visit(int start, int stop) {
                 if (start >= stop) { return; }
                 var key = FineKey(start, fy, fz);
-                if (start != leftAt) { left = CrossingFace(key); }
+                if (start != leftAt) {
+                    left = window is null ? CrossingFace(key) : WindowFace(window, key, start, fy, fz, start - first, localY, localZ);
+                }
                 for (var fx = start; fx < stop; fx++, key++) {
-                    var right = CrossingFace(key + 1);
+                    var right = window is null ? CrossingFace(key + 1) :
+                        WindowFace(window, key + 1, fx + 1, fy, fz, fx + 1 - first, localY, localZ);
                     var outer = (fx + 1 == end ? 1 : 0) | (localY + 1 == factor.Y ? 2 : 0) | (localZ + 1 == factor.Z ? 4 : 0);
                     var input = CrossingInput(left, right, outer);
                     left = right;
@@ -5583,7 +5616,14 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     private ref int NearSlot(in SlotBlock block, int lx, int ly, int lz) {
         if (block.NearWord < 0 || m_nearTables.Length == 0) { return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>(); }
 
-        var shape = NearShape.Of(m_factors, block.Stride);
+        // Every sub-cell starts on the block's stride, including the off-grid
+        // second round. Reject nonmembers before walking the near mask.
+        var stride = block.Stride;
+        if (((lx & (stride.X - 1)) | (ly & (stride.Y - 1)) | (lz & (stride.Z - 1))) != 0) {
+            return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>();
+        }
+        var step = UnpackStride(block.GridShifts);
+        var shape = new NearShape(step, new(block.Width - 1, block.Height - 1, m_factors.Z >> (block.GridShifts >> 10)), stride);
         var mask = m_nearWords.AsSpan(start: block.NearWord, length: shape.Words);
         var bit = shape.FirstMeasured(lx, ly, lz, mask);
         if (bit < 0) { return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>(); }
@@ -5593,11 +5633,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         ref readonly var table = ref m_nearTables[rank];
         var (bx, by, bz) = shape.StartOf(bit);
         var (x, y, z) = (lx - bx, ly - by, lz - bz);
-        var stride = shape.Stride;
-        if (((x & (stride.X - 1)) | (y & (stride.Y - 1)) | (z & (stride.Z - 1))) != 0) {
-            return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>();
-        }
-        var place = NearShape.LocalBit(x / stride.X, y / stride.Y, z / stride.Z);
+        var place = NearShape.LocalBit(x >> (block.StrideShifts & 31), y >> ((block.StrideShifts >> 5) & 31), z >> (block.StrideShifts >> 10));
         if ((table.Places & (1u << place)) == 0) { return ref System.Runtime.CompilerServices.Unsafe.NullRef<int>(); }
         return ref m_nearSlots[table.First + BitOperations.PopCount(table.Places & place.LowMask<uint>())];
     }
