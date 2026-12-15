@@ -1254,7 +1254,7 @@ public static partial class WorldFederationCodec {
         }
         sourceAuthority = commit.Key.SourceAuthority;
         transferId = commit.Key.TransferId;
-        members = commit.Members as WorldTransferCommitMember[] ?? [.. commit.Members];
+        members = DecodedArray(commit.Members);
         return true;
     }
     /// <summary>Decodes a commit verdict.</summary>
@@ -1269,6 +1269,10 @@ public static partial class WorldFederationCodec {
         reason = read ? verdict.Reason : string.Empty;
         return read;
     }
+
+    // Generated readers back lists with arrays. Keep the actual receive buffer when an API returns that array.
+    private static T[] DecodedArray<T>(IReadOnlyList<T>? values) =>
+        values as T[] ?? (values is null ? [] : [.. values]);
 
     private static bool IsCommitVerdict(WorldTransferStatus status) => (status is WorldTransferStatus.Committed or WorldTransferStatus.Uncertain or WorldTransferStatus.Missing or WorldTransferStatus.Ended);
 
