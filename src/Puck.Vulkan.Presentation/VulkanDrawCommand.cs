@@ -7,10 +7,10 @@ namespace Puck.Vulkan.Presentation;
 /// bound at <see cref="DescriptorSetGroup"/>, the frequency group whose set layout it was allocated against.</summary>
 public readonly record struct VulkanDrawCommand(
     VulkanDrawParameters DrawParameters,
+    AssetContentHash PipelineId,
     VulkanPushConstantBinding? PushConstantBinding = null,
     nint DescriptorSetHandle = 0,
     uint DescriptorSetGroup = 0,
     VulkanVertexBufferBinding? VertexBufferBinding = null,
-    AssetContentHash PipelineId = default,
     long SequenceKey = 0
 );

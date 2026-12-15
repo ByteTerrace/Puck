@@ -114,11 +114,12 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
     /// <exception cref="ArgumentNullException">Any argument is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The acquired image index does not map to a recorded command buffer or a render-finished semaphore.</exception>
     /// <exception cref="VulkanException">A native command failed with a result that is neither a success nor a recognized swapchain lifecycle code.</exception>
-    public VulkanFramePresentationOutcome Present(
+    public VulkanFramePresentationOutcome Present<TState>(
         VulkanCommandResources commandResources,
         VulkanFrameSynchronization frameSynchronization,
         VulkanLogicalDevice logicalDevice,
-        Action<uint> recordAcquiredImage,
+        TState state,
+        Action<TState, uint> recordAcquiredImage,
         VulkanSwapchain swapchain,
         bool waits = false
     ) {
@@ -210,7 +211,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         // image's command buffer get (re)recorded, and only that one. The fence reset
         // stays below so a recording failure leaves the fence signaled for the
         // recovery paths' teardown waits.
-        recordAcquiredImage(imageIndex);
+        recordAcquiredImage(state, imageIndex);
 
         // The render-finished semaphore is the acquired IMAGE's: vkQueuePresentKHR's wait
         // on it is not fence-observable, so it may only be reused once the presentation

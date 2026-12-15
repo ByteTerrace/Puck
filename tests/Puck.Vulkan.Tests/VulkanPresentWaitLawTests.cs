@@ -28,7 +28,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         using var frame = new VulkanFrameSynchronization(device, 50, 51, [52], new SignaledFences());
         var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi());
 
-        Assert.Throws<VulkanException>(() => presenter.Present(resources, frame, logical, _ => { }, swapchain));
+        Assert.Throws<VulkanException>(() => presenter.Present(resources, frame, logical, 0, static (_, _) => { }, swapchain));
         Assert.Contains("ErrorOutOfDeviceMemory", Assert.Throws<InvalidOperationException>(() => frame.WaitForInFlightFence()).Message);
         Assert.Throws<InvalidOperationException>(() => frame.PollInFlightFence());
     }
@@ -49,7 +49,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         void Frame() {
             api.Queue();
             _ = presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain);
-            Assert.True(condition: presenter.Present(resources, frame, logical, _ => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
+            Assert.True(condition: presenter.Present(resources, frame, logical, 0, static (_, _) => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
         }
 
         // Presents 1 and 2 have nothing two back to wait for; from present 3 on the sample polls present N−2 and the queue
@@ -69,7 +69,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         api.Queue();
         Assert.True(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain));
         Assert.False(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain));
-        Assert.True(condition: presenter.Present(resources, frame, logical, _ => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
+        Assert.True(condition: presenter.Present(resources, frame, logical, 0, static (_, _) => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
         api.Queue();
         Assert.False(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain));
         Assert.Equal(expected: ["queue 7 0", "sample 7 0", "queue 8 50"], actual: api.Waits);
@@ -79,11 +79,36 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         // A hard error stops present-wait for the device: the next present carries no id and nothing waits again.
         api.Waits.Clear();
         api.Hard = true;
-        Assert.True(condition: presenter.Present(resources, frame, logical, _ => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
+        Assert.True(condition: presenter.Present(resources, frame, logical, 0, static (_, _) => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
         Frame();
         Assert.Equal(expected: ["sample 8 0"], actual: api.Waits);
         Assert.Equal(expected: 0UL, actual: api.Presented[^1]);
         Assert.Contains(collection: diagnostics.Entries, filter: static entry => entry.Line.Contains(value: "disabling closed-loop present timing", comparisonType: StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RecordingTheAcquiredImagePassesEachFramesInputsWithoutAllocating() {
+        var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
+        using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), new VkQueue(familyIndex: 0, handle: 32), new LogicalApi());
+        var api = new PresentationApi { Timed = false };
+        var presenter = new VulkanFramePresenter(api);
+        var resources = new VulkanCommandResources(device, [41], 40, new CommandResourcesApi());
+        using var frame = new VulkanFrameSynchronization(device, 50, 51, [52], new SignaledFences());
+        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi());
+        var recorded = new int[256];
+        _ = api.Presented.EnsureCapacity(recorded.Length);
+        var bytes = Puck.Abstractions.Counting.AllocationWindow.Least(() => {
+            api.Presented.Clear();
+            Array.Clear(recorded);
+            for (var index = 0; index < recorded.Length; index++) {
+                _ = presenter.Present(resources, frame, logical, (recorded, index),
+                    static (state, image) => state.recorded[state.index] = 1 + state.index + (int)image, swapchain);
+            }
+        });
+
+        Assert.Equal(0L, bytes);
+        Assert.Equal(recorded.Length, api.Presented.Count);
+        Assert.Equal(Enumerable.Range(1, recorded.Length), recorded);
     }
 
     private static VulkanProcResolver Procedures() => NativeTraps.FatalProcedures();
@@ -113,7 +138,8 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         public VkResult SubmitResult { get; init; } = VkResult.Success;
         public VkResult Submit(VulkanFrameSubmitRequest request) => SubmitResult;
         public VkResult Submit(VulkanDeviceCommands device, nint graphicsQueueHandle, nint commandBufferHandle, nint fenceHandle) => throw new NotSupportedException();
-        public bool SupportsPresentWait(VulkanDeviceCommands device) => true;
+        public bool Timed { get; init; } = true;
+        public bool SupportsPresentWait(VulkanDeviceCommands device) => Timed;
         public VkResult WaitForPresent(VulkanDeviceCommands device, nint swapchainHandle, ulong presentId, ulong timeoutNanoseconds) {
             Waits.Add(item: $"{(m_presented ? "sample" : "queue")} {presentId} {timeoutNanoseconds / 1_000_000UL}");
             Assert.True(condition: (timeoutNanoseconds is 0UL or Bound));

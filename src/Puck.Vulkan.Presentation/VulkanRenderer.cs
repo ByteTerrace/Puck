@@ -447,14 +447,16 @@ public sealed class VulkanRenderer(
             commandResources: m_commandResources[m_frameSlot]!,
             frameSynchronization: m_synchronizations[m_frameSlot]!,
             logicalDevice: m_device,
-            recordAcquiredImage: imageIndex => commandBufferRecorder.RecordImage(
-                commandResources: m_commandResources[m_frameSlot]!,
-                drawCommands: drawCommands,
-                framebufferSet: m_framebufferSet!,
-                graphicsPipelines: graphicsPipelines,
+            state: (commandBufferRecorder, Resources: m_commandResources[m_frameSlot]!, drawCommands,
+                Buffers: m_framebufferSet!, graphicsPipelines, Pass: m_renderPass!, Swapchain: m_swapchain),
+            recordAcquiredImage: static (state, imageIndex) => state.commandBufferRecorder.RecordImage(
+                commandResources: state.Resources,
+                drawCommands: state.drawCommands,
+                framebufferSet: state.Buffers,
+                graphicsPipelines: state.graphicsPipelines,
                 imageIndex: ((int)imageIndex),
-                renderPass: m_renderPass!,
-                swapchain: m_swapchain
+                renderPass: state.Pass,
+                swapchain: state.Swapchain
             ),
             swapchain: m_swapchain,
             waits: waits
