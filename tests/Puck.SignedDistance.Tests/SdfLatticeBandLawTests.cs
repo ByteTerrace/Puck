@@ -178,6 +178,39 @@ public sealed class SdfLatticeBandLawTests {
         }
     }
 
+    // The last bounds block along Y pulls back two rows. Its fill overwrites rows 6 and 7 of the
+    // skipped block before it, so that block stores samples. Along Y the fills 22, 6, 6, 22
+    // predict a sheet between rows 4 and 5 even though both enclosures proved the field positive.
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(false, 4)]
+    [InlineData(true, 2)]
+    [InlineData(true, 4)]
+    public void AnOverlappingFillCannotSeedAThinSheetBeyondTheBand(bool sheet, int thinFactor) {
+        var band = new SdfLatticeBand((12, 10, 4),
+            fill: [float.NaN, 22, 22, float.NaN, 6, 6, float.NaN, 22, 6],
+            stored: [true, false, false, true, true, false, true, false, false]);
+        using var samples = new SdfLatticeSamples(band);
+        for (var z = 0; z < 4; z++) {
+            for (var y = 0; y < 10; y++) {
+                for (var x = 0; x < 12; x++) {
+                    if (!samples.StoresAt(x, y, z)) { continue; }
+                    var value = sheet && x < 3 ? MathF.Abs(y - 1.5f) - 0.125f :
+                        x >= 4 && y is 4 or 5 ? 6f : 22f;
+                    samples.Write(x: x, y: y, z: z, value: value, material: 0);
+                }
+            }
+        }
+        Assert.True(band.SkippedAt(7, 4, 0) && samples.StoresAt(7, 4, 0));
+        Assert.Equal(-1, band.CellIndex(8, 4, 0));
+        using var lattice = new SdfSampledLattice(cell: Vector3.One, origin: Vector3.Zero, samples: samples);
+        var fine = lattice.Refine(factor: 2, thinFactor: thinFactor);
+        Assert.Equal(sheet, !fine.IsEmpty);
+        Assert.Equal(sheet, lattice.FineCauses.Thin > 0);
+        foreach (var point in fine.Span) { Assert.InRange(point.X, 0f, 2f); }
+        Assert.Equal(sheet, SdfSampledLattice.AnySheetBetween(samples, Vector3.One));
+    }
+
     // A plate lying between two sample rows, every sample outside it, is found between the band's samples as between the
     // whole lattice's (SheetsBetween), and a ball's lattice answers from its band as from the whole lattice.
     [Fact]

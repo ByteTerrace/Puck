@@ -1458,8 +1458,12 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     if ((cell[u] < 0) || (cell[u] >= cells[u]) || (cell[v] < 0) || (cell[v] >= cells[v]) || (cell[axis] >= cells[axis])) {
                         continue;
                     }
-                    measured[CellIndex(x: cell[0], y: cell[1], z: cell[2])] = true;
-                    m_thin[CellIndex(x: cell[0], y: cell[1], z: cell[2])] |= (byte)(1 << axis);
+                    // A measured cell must start in an unskipped block. This leaves the band's
+                    // full halo for its shared samples, split requests and transition ring.
+                    if (m_band.SkippedAt(cell[0], cell[1], cell[2])) { continue; }
+                    var index = CellIndex(cell[0], cell[1], cell[2]);
+                    measured[index] = true;
+                    m_thin[index] |= (byte)(1 << axis);
                     any = true;
                     hasThin = true;
                 }
@@ -1492,8 +1496,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             }
         }
 
-        // Thin sheets and gaps along each axis, a line's values read at once (a line no stored block crosses holds no test
-        // below, as a sample of a block that stores none holds neither).
+        // Thin sheets and gaps along each axis. A skipped block may store samples where a
+        // neighbouring bounds block overlaps it. Two different fills can mimic a steep fall
+        // towards a sheet, but the bounds already excluded every edge touching that block.
         var line = new float[Math.Max(val1: m_samplesX, val2: Math.Max(val1: m_samplesY, val2: m_samplesZ))];
 
         for (var axis = 0; (axis < 3); axis++) {
@@ -1510,12 +1515,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     if (!m_samples.TryReadLine(axis: axis, values: line, x: at[0], y: at[1], z: at[2])) { continue; }
 
                     for (var i = 1; ((i + 1) < n); i++) {
-                        // A sample of a block that stores none reads its block's fill, as a neighbour along the line
-                        // within its block does, so neither test below can hold there: a run of one needs both
-                        // neighbours of the other sign, and a pair needs the field to fall toward it from both sides.
-                        // The whole block is passed by.
                         at[axis] = i;
-                        if (!m_samples.StoresAt(x: at[0], y: at[1], z: at[2])) {
+                        if (m_band.SkippedAt(at[0], at[1], at[2])) {
                             i |= (SdfLatticeBand.Edge - 1);
                             continue;
                         }
@@ -1562,6 +1563,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                         var slope = Slope(x: at[0], y: at[1], z: at[2]);
 
                         at[axis] = (i + 1);
+                        if (m_band.SkippedAt(at[0], at[1], at[2])) { continue; }
                         slope = MathF.Max(x: slope, y: Slope(x: at[0], y: at[1], z: at[2]));
                         at[axis] = i;
 
@@ -3006,10 +3008,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     }
 
     /// <summary>Returns whether a sheet or gap thinner than the spacing passes between any two samples of a band's lattice:
-    /// whether <see cref="SheetsBetween"/>, asked of the whole lattice with no nearness kept apart, would name any pair. A
-    /// pair holding a sample of a block that stores none is never one (that sample's neighbour along the line within its
-    /// block reads the same fill, so the field does not fall toward the pair from both sides), so only pairs of stored
-    /// samples are read, and the walk follows the band.</summary>
+    /// the test of <see cref="SheetsBetween"/> on pairs within the band. A skipped block excludes every incident edge
+    /// even where overlapping bounds give its stored samples different fills.</summary>
     /// <param name="samples">The lattice's samples.</param>
     /// <param name="cell">The spacing along each axis, in world units.</param>
     /// <returns>Whether a sheet passes between some pair.</returns>
@@ -3047,12 +3047,12 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     if (!samples.TryReadLine(axis: axis, values: line, x: at[0], y: at[1], z: at[2])) { continue; }
                     for (var i = 1; ((i + 2) < n); i++) {
                         at[axis] = i;
-                        if (!samples.StoresAt(x: at[0], y: at[1], z: at[2])) {
+                        if (band.SkippedAt(at[0], at[1], at[2])) {
                             i |= (SdfLatticeBand.Edge - 1);
                             continue;
                         }
                         at[axis] = (i + 1);
-                        if (!samples.StoresAt(x: at[0], y: at[1], z: at[2])) { continue; }
+                        if (band.SkippedAt(at[0], at[1], at[2])) { continue; }
 
                         var (before, value, after, further) = (line[(i - 1)], line[i], line[(i + 1)], line[(i + 2)]);
                         var inside = (value < 0f);
