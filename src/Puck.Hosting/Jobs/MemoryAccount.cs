@@ -1044,8 +1044,11 @@ public sealed class MemoryAccount {
         return (m_lowMemory ? Math.Min(val1: 0L, val2: room) : room);
     }
 
-    // The headroom left to finish work when several groups share the pool. A small pool still runs one group.
-    private const long ProgressBytes = 1L << 30;
+    // Leave room for a continuation to finish. A small independent authoring pool keeps half its
+    // total capacity for progress, so readback and small starters can still share the other half.
+    // A player spends the same bar as play and keeps the full reserve.
+    private const long MaxProgressBytes = 1L << 30;
+    private long ProgressBytes => m_authoringOnPlayBar ? MaxProgressBytes : Math.Min(MaxProgressBytes, m_poolBudget / 2);
     private bool m_poolCarved;
     private long m_poolBudget;
     private long m_poolBudgetPeak;

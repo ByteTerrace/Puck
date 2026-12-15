@@ -306,6 +306,73 @@ public sealed class MemoryAdmissionLawTests {
         Assert.True(waiting.TryReserve(600L * Mebibyte));
     }
 
+    [Theory]
+    [InlineData(992, 496)]
+    [InlineData(1536, 768)]
+    [InlineData(2048, 1024)]
+    [InlineData(3072, 1024)]
+    public void AnIndependentAuthoringPoolKeepsAtMostHalfForContinuations(int poolMiB, int progressMiB) {
+        var pool = poolMiB * Mebibyte;
+        var progress = progressMiB * Mebibyte;
+        var account = PoolAccount(() => 2 * Gibibyte + pool);
+        using var answers = Authoring(account, "readback");
+        using var first = Authoring(account, "first");
+        using var second = Authoring(account, "second");
+        const long Slot = 64 * Mebibyte;
+        Assert.True(answers.TryReserveStanding(Slot));
+        Assert.True(first.TryReserve(Slot));
+        var secondPeak = pool - progress - 2 * Slot;
+        Assert.False(second.TryReserve(secondPeak + 1));
+        Assert.True(second.TryReserve(secondPeak));
+        var busy = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal(pool, busy.AuthoringBudget);
+        Assert.Equal(pool - progress, busy.AuthoringPromised);
+        Assert.Contains($"progress:{progress}B", busy.AuthoringSlots);
+
+        Assert.True(first.TryReserve(Slot + progress));
+        Assert.False(first.TryReserve(Slot + progress + 1));
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).PastPool);
+    }
+
+    [Fact]
+    public void ASecondWorkspaceCanUseASmallPoolOnlyWhileTheReadbackAndProgressRoomFit() {
+        const long Window = 960 * Mebibyte;
+        var low = false;
+        var now = 1L;
+        var free = 2 * Gibibyte + 992 * Mebibyte;
+        var account = new MemoryAccount(availablePhysicalBytes: () => free, installedPhysicalBytes: 16 * Gibibyte,
+            clock: () => now += MemoryAccount.AvailableInterval, lowMemorySignaled: () => low, reclaim: static () => { });
+        using var answers = Authoring(account, "readback");
+        using var first = Authoring(account, "first");
+        using var second = Authoring(account, "second");
+        Assert.True(answers.TryReserveStanding(64 * Mebibyte));
+        Assert.True(first.TryReserveWorkspace(121 * Mebibyte, Window));
+
+        low = true;
+        Assert.False(second.TryReserveWorkspace(45 * Mebibyte, Window));
+        low = false;
+        free = 2 * Gibibyte + 458 * Mebibyte;
+        Assert.False(second.TryReserveWorkspace(45 * Mebibyte, Window));
+        free += 2 * Mebibyte;
+        Assert.True(second.TryReserveWorkspace(45 * Mebibyte, Window));
+        Assert.Equal(230 * Mebibyte, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
+        Assert.True(first.TryReserveWorkspace(351 * Mebibyte, Window));
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).PastPool);
+    }
+
+    [Fact]
+    public void APlayerKeepsTheFullProgressReserveEvenOnASmallBar() {
+        var account = PoolAccount();
+        account.SetAuthoringOnPlayBar(true);
+        account.SetBudget(account.Headroom + 992 * Mebibyte);
+        using var first = Authoring(account, "first");
+        using var second = Authoring(account, "second");
+        Assert.True(first.TryReserve(64 * Mebibyte));
+        Assert.False(second.TryReserve(1));
+        Assert.True(first.TryReserve(992 * Mebibyte));
+        Assert.Equal(992 * Mebibyte, account.ReadAdmission(PhysicalMemory.Host).Promised);
+    }
+
     [Fact]
     public void ConcurrentWorkspaceStartsShareOneWindowAndContinuationsCanFinish() {
         var account = PoolAccount();
