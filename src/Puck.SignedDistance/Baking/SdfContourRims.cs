@@ -314,8 +314,16 @@ internal static class SdfContourRims {
                     Try(0.5f * foot);
                 }
                 if (magnitude > 0f) {
-                    var amount = (0.1f * area.Length() - Vector3.Dot(normal, area)) / magnitude;
-                    Try(direction * amount);
+                    var target = 0.1f * area.Length() - Vector3.Dot(normal, area);
+                    Try(direction * (target / magnitude));
+                    // The shortest turn can leave the other wall at a crease.
+                    // Penalise motion along the corner's normal equally with
+                    // travel, then scale back to the same signed area.
+                    var gain = local.LengthSquared();
+                    if (gain > 0f) {
+                        var balanced = direction - local * (0.5f * Vector3.Dot(direction, local) / gain);
+                        Try(balanced * (target / Vector3.Dot(direction, balanced)));
+                    }
                 }
                 // At the meeting line, moving towards one face can put the whole
                 // triangle on that face with a smaller shift than turning the face.
