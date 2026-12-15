@@ -10,7 +10,7 @@ namespace Puck.World;
 internal sealed partial class WorldEditSource {
     // A root's compiled members, in order, and the proof of every import, including carrier
     // searches and negative probes. Keep neither a compiled document nor a composition alive.
-    private sealed record Part(string Name, byte[] Digest, bool Independent);
+    private sealed record Part(string Name, byte[] Digest, bool Independent, Overlay? Settings);
     private sealed record Composition(string Path, Type Source, string Catalog, bool HasCatalog, Part[] Parts,
         IReadOnlyList<CompileInput> Imports, byte[][] Links);
     private sealed record Indexed(Composition Proof, byte[] Digest);
@@ -30,7 +30,7 @@ internal sealed partial class WorldEditSource {
             var item = members[i];
             var value = root.AsSpan(item.Start, item.Length);
             parts[i] = new(item.Name, SHA256.HashData(value), independent.Contains(item.Name, StringComparer.Ordinal) &&
-                Opaque(item.Name, value));
+                Opaque(item.Name, value), Overlay.Capture(item.Name, value, image));
         }
         var proof = new Composition(image.Chain[0].Path, source.GetType(), catalog?.CompositionFingerprint ?? fingerprint,
             catalog is not null, parts, inputs, [.. image.Chain.Skip(1).Select(static link => link.Digest)]);
@@ -75,6 +75,7 @@ internal sealed partial class WorldEditSource {
         var current = new Dictionary<string, byte[]>(receipt.Members, StringComparer.Ordinal);
         var parts = proof.Parts.ToArray();
         var changes = new List<WorldDefinitionFileSource.Member>();
+        Dictionary<string, byte[]>? overlays = null;
         for (var i = 0; i < parts.Length; i++) {
             var part = parts[i];
             var item = members[i];
@@ -82,14 +83,20 @@ internal sealed partial class WorldEditSource {
             var value = root.AsSpan(item.Start, item.Length);
             var digest = SHA256.HashData(value);
             if (part.Digest.AsSpan().SequenceEqual(digest)) { continue; }
-            if (!part.Independent || !Opaque(item.Name, value) ||
-                !receipt.Members.TryGetValue(item.Name, out var old) || !old.AsSpan().SequenceEqual(part.Digest)) { return false; }
-            current[item.Name] = digest;
+            if (part.Settings is { } settings) {
+                if (settings.Apply(item.Name, value) is not { } merged) { return false; }
+                (overlays ??= new(StringComparer.Ordinal)).Add(item.Name, merged);
+                current[item.Name] = SHA256.HashData(merged);
+            } else {
+                if (!part.Independent || !Opaque(item.Name, value) ||
+                    !receipt.Members.TryGetValue(item.Name, out var old) || !old.AsSpan().SequenceEqual(part.Digest)) { return false; }
+                current[item.Name] = digest;
+            }
             parts[i] = part with { Digest = digest };
             changes.Add(item);
         }
         m_chain = proof with { Parts = parts };
-        if (!Replace(root, shown, directory, [.. changes], current, receipt, out edited)) { return false; }
+        if (!Replace(root, shown, directory, [.. changes], current, receipt, out edited, overlays)) { return false; }
         pin = WorldDefinitionFileSource.HashLengthPrefixedParts([SHA256.HashData(root), .. proof.Links]);
         WorldBootWork.Count(WorldBootWork.CompositionMembers, changes.Count);
         return true;
