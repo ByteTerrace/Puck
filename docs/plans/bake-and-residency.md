@@ -12,11 +12,9 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 2: Field-algebra features
 
-### 8. Vulkan bake-kernel statistics and mesh-audit device check
-- **Delivers:** Hardware verification confirms `sdf-mesh-bake` meets its Vulkan register and scratch limits with slope-carrying lane erosion and masked relief taps, and confirms clean baked meshes on glacier, relieved terrain, and stretched-shape exhibits.
-- **Done when:** On the RTX 4070 under Vulkan, `puck kernel-statistics --kernel sdf-mesh-bake` reports <= 96 registers, 0 B private/local memory, and 0 B shared memory; and `puck mesh audit` reports 0 open edges, 0 non-manifold edges, and 0 flipped triangles on `worlds/debug/water-arc.puck`, `worlds/debug/labs/highland.puck`, and the `stretchedRow` exhibits in `worlds/gallery/shapes.puck`.
-- **Touches:** `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake.comp.hlsl`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-stage.hlsli`, `KernelStatisticsCommand`, `MeshCommand`.
-- **After:** none.
+### 8. Finish the highland mesh audit on Vulkan
+
+The RTX 4070 at `3e108dd835` meets the Vulkan kernel limits. Water-arc and all twelve stretched exhibits pass. The Vulkan audit of [highland](../../worlds/debug/labs/highland.puck) covers 358 groups with 15 unstored. It reports 0 open edges, 0 non-manifold edges, 1,442 flipped triangles and one uncovered sample. The largest cluster is `highland-rim-far-3` shape `b80f70d7` at tier 10 with 253 flips. The uncovered sample is on `highland-rim-7` shape `ab039011` at tier 8. Verify zero open edges, non-manifold edges and flips on the stored terrain with full coverage.
 
 ## Stream 3: Bake throughput
 
@@ -32,10 +30,10 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`.
 - **After:** 11.
 
-### 14. GPU crossing selection and dual contouring
-- **Delivers:** Moves surface-row crossing selection (`Crossings` stage) and dual contouring (`Contour` stage) onto GPU compute kernels, keeping CPU `SdfDualContouring` as the `puck mesh replay-bake` oracle. Condition holds today (`crossings` + `contour` exceed 50% of bake stage CPU seconds and `worlds/debug/debug.puck` cold bake stands at 71 s vs the 60 s bar on the RTX 4070); close without implementing GPU contouring only if items 10–13 bring `puck bench startup worlds/debug --bake` to <= 60 s on both backends and `crossings` + `contour` below 50% of stage CPU seconds.
-- **Done when:** `puck bench startup worlds/debug --bake` finishes in <= 60 s on the RTX 4070 on both Direct3D 12 and Vulkan, and `puck mesh audit` confirms 0 open or non-manifold edges matching the CPU oracle within 0.1 mm.
-- **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`, `SdfDualContouring`, `SdfKernelSet`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-surface.comp.hlsl`.
+### 14. Cold bake time and GPU contour comparison
+
+The GPU crossing and contour path uses the CPU contour as its replay oracle. At `3e108dd835` the RTX 4070 cold debug bake takes 350.24 s on Direct3D 12 and 512.66 s on Vulkan. Crossings and contour use 27.78% and 28.63% of stage CPU respectively. Both stored audits have zero open and non-manifold edges. Keep the 0.1 mm oracle bound. The remaining timing target is 60 s on both backends under `puck bench startup worlds/debug --bake`.
+
 - **After:** 11, 13.
 
 ## Stream 4: Residency
@@ -117,6 +115,11 @@ These phases exclude the authority's validation and install. For a one-value edi
 
 - On the RTX 2060, the cold run at `fc80c83abb` ended with no holes but recorded `hole-frames=15053`. Cover every visible group without a resident floor with haze, including before the first mesh is ready. Check that `hole-frames=0` throughout the run.
 - Under `rtx2060`, private resident bytes peaked at 7,780,241,408 with writes blocked and 6,852,120,576 with writes enabled. Workspaces and copies of unstored meshes must yield to the account so both peaks stay within 6,144 MiB. Report nonresident driver commitment separately.
+
+### Other stored debug mesh findings
+
+- `toybox-cabinet-0` shape `e7833810` tier 4 in [debug](../../worlds/debug/debug.puck) has 25 uncovered crossings on each backend at `3e108dd835`. The same shape appears on two further cabinet rows.
+- The chess king foot shape `323c1794` tier 9 in [debug](../../worlds/debug/debug.puck) has 20 uncovered crossings on Direct3D 12 and 19 on Vulkan at `3e108dd835`.
 
 ### Meadow navigation stops before the gallery approach
 

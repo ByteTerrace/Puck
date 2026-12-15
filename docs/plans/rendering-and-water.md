@@ -68,6 +68,9 @@ The 2060 Vulkan forecourt reading at `fc80c83abb` remains open. At 1920×1080, 4
 ## Stream 2: Bake quality and exact non-uniform scale distance
 
 ### 9. Package/install cache split, sub-cell contour fixes, and whole-world stored-mesh audit
+
+At `3e108dd835` the RTX 4070 audits all 14 blend prototypes on both backends. Direct3D 12 has no flips. Vulkan reports one on `shape-blend-xor` shape `361e357e` at tier 11. The earlier two-flip report was at tier 10. The boot pair has three flips on Direct3D 12 and four on Vulkan. Both shin and pod pairs have zero. Each audit covers 1,390 groups with 28 unstored and 29 empty, with no missing extent.
+
 - **Delivers:** `SdfMeshStore` separates read-only package caches from per-version writable install caches; contour placement fixes blended-gradient crossings and sub-cell faces closing to one crease (resolving groove/box junctions, smooth-subtraction rims, shin blades, thin sheets, and remaining boot/wedge reversals while verifying finest refinement splits are never skipped); and the whole-world stored-mesh audit classifies glyphs, sampled regions, unstored groups, and audited groups separately.
 - **Done when:** Zero rightly-facing regressions, zero wrongly-facing triangles across the 14 blend exhibits, improved/clean mech-suit rim and wedge reversals on both Direct3D 12 and Vulkan stored-mesh audits with authored-bounds deviation tracking missing geometry, and unchanged/improved cold-bake timing.
 - **Touches:** `SdfMeshStore`, `SdfSampledLattice`, `SdfDualContouring`, `SdfMeshPathBake`, `SdfMeshAudit`, `MeshCommand`.
