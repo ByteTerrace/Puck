@@ -32,6 +32,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             client.Defer(job);
             Assert.Equal(0, dropped);
             Assert.Same(packet, packets.Pending);
+            Assert.Contains($"geometry=[waiting:1,retries:{i + 1}]", bake.DescribeResidency(1f));
             Assert.False(client.TryTakeOwed(rig.Engine, int.MaxValue, new(0, true), out _, out var held));
             Assert.True(held > 0);
             Assert.True(client.TryTake(rig.Engine, int.MaxValue, SdfGpuWorkAllowance.Unbounded, out var retry, out _));

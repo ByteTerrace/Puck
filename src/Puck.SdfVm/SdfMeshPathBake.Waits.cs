@@ -27,6 +27,7 @@ public sealed partial class SdfMeshPathBake {
         Span<int> counts = stackalloc int[(int)WaitStage.Working + 1];
         Span<long> oldest = stackalloc long[(int)WaitStage.Working + 1];
         var now = Stopwatch.GetTimestamp();
+        Group? oldestWorker = null;
 
         foreach (var group in m_groups) {
             if (group.Done || group.Retired || (group.BegunAt == 0L)) { continue; }
@@ -38,6 +39,9 @@ public sealed partial class SdfMeshPathBake {
                 : WaitStage.Search);
 
             counts[(int)stage]++;
+            if (stage == WaitStage.Working && (oldestWorker is null || group.BegunAt < oldestWorker.BegunAt)) {
+                oldestWorker = group;
+            }
             oldest[(int)stage] = Math.Max(val1: oldest[(int)stage], val2: (now - group.BegunAt));
         }
         _ = line.Append(value: " waits=[");
@@ -47,5 +51,10 @@ public sealed partial class SdfMeshPathBake {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((stage == WaitStage.Search) ? string.Empty : ",")}{stage.ToString().ToLowerInvariant()}:{counts[(int)stage]}/{seconds:0.0}s");
         }
         _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"] refinements=[waiting:{Refinement.Waiting},refining:{Refinement.Refining}]");
+        int waiting;
+        long retries;
+        lock (m_geometryGate) { (waiting, retries) = (m_geometry.Count, m_geometryRetries); }
+        _ = line.Append(CultureInfo.InvariantCulture, $" geometry=[waiting:{waiting},retries:{retries}]");
+        if (oldestWorker is not null) { _ = line.Append($" oldest-working=[{oldestWorker.State()}]"); }
     }
 }

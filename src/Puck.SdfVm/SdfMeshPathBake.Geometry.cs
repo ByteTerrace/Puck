@@ -7,6 +7,7 @@ public sealed partial class SdfMeshPathBake {
     // Retiring a bake drains only the packets it still owns. A taken packet belongs to the GPU work service.
     private readonly Lock m_geometryGate = new();
     private readonly List<GeometryWork> m_geometry = [];
+    private long m_geometryRetries;
 
     // Geometry dispatches have one timed span. Each unit is a candidate cell or a local vertex,
     // separate from the field evaluations in samples-dispatched.
@@ -36,7 +37,7 @@ public sealed partial class SdfMeshPathBake {
         var accepted = false;
         lock (m_geometryGate) {
             if (!work.Retired() && Volatile.Read(ref m_jobsClosed) == 0) {
-                if (retry) { m_geometry.Insert(0, work); }
+                if (retry) { m_geometry.Insert(0, work); m_geometryRetries++; }
                 else { m_geometry.Add(work); }
                 accepted = true;
             }
