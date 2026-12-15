@@ -37,6 +37,8 @@ public static partial class SdfShadeHlsl {
     /// <summary>The readiness bit of the particle kernel: an emitter's binding carries it when its program's published
     /// unit holds that kernel's specialization, so the particle pass draws its particles with the unit's kernel.</summary>
     public const uint ReadyParticles = 8u;
+    /// <summary>Threads per interpreted particle group. Each owns one column of the stamp and register banks.</summary>
+    public const uint ParticleInterpreterLanes = 16u;
     /// <summary>The bit of a binned tile's program word that marks a tile holding a pixel the views interpreter owns (a
     /// program no published unit holds, the default's included), which the views filter pass sets and the interpreter's
     /// binned dispatch tests, so the interpreter skips every tile its units and the plain kernel shade whole.</summary>
@@ -171,9 +173,40 @@ public static partial class SdfShadeHlsl {
         text.Append(value: "#define SDF_SHADE_FRAME SDF_SHADE_INPUTS\n");
         var stampEntries = (SdfShadeOps.Inputs.Count + 4);
         if (programs is null) {
+            // A particle can read its own inputs, the clock and the world lanes. Number just
+            // those inputs in its group bank. Every lane owns a column, so the writes need no
+            // barriers and remain independent when particles end their streaks at different times.
+            var particleInputs = SdfShadeOps.Inputs.Select((input, index) => (input, index))
+                .Where(static item => item.input.Phase == SdfShadePhase.Particle || SdfShadeOps.ReadsAnywhere(item.input.Name))
+                .ToArray();
+
+            text.Append(value: "#if defined(SDF_SHADE_PARTICLE) && !defined(SDF_SHADE_EMPTY)\n");
+            text.Append(value: "#define SDF_SHADE_PARTICLE_LANES ").Append(ParticleInterpreterLanes).Append(value: "u\n");
+            text.Append(value: "#define SDF_PARTICLE_STAMP_WORDS ").Append(particleInputs.Length).Append(value: "u\n");
+            text.Append(value: "static uint sdfParticleLane;\ngroupshared uint4 sdfParticleStamp[SDF_PARTICLE_STAMP_WORDS * SDF_SHADE_PARTICLE_LANES];\n");
+            text.Append(value: "uint sdfParticleStampRow(uint index) {\n    switch (index) {\n");
+            for (var row = 0; row < particleInputs.Length; row++) {
+                text.Append(System.Globalization.CultureInfo.InvariantCulture, $"    case {particleInputs[row].index}u: return {row}u;\n");
+            }
+            text.Append(value: """
+    default: return SDF_PARTICLE_STAMP_WORDS;
+    }
+}
+uint4 sdfShadeStampRead(uint index) {
+    uint row = sdfParticleStampRow(index);
+    if (row >= SDF_PARTICLE_STAMP_WORDS) { return 0u; }
+    return sdfParticleStamp[row * SDF_SHADE_PARTICLE_LANES + sdfParticleLane];
+}
+void sdfShadeStampWrite(uint index, uint4 value) {
+    uint row = sdfParticleStampRow(index);
+    if (row < SDF_PARTICLE_STAMP_WORDS) { sdfParticleStamp[row * SDF_SHADE_PARTICLE_LANES + sdfParticleLane] = value; }
+}
+#else
+
+""");
             text.Append(value: "static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS + 4u];\n");
             text.Append(value: "uint4 sdfShadeStampRead(uint index) { return sdfShadeStampInputs[index]; }\n");
-            text.Append(value: "void sdfShadeStampWrite(uint index, uint4 value) { sdfShadeStampInputs[index] = value; }\n");
+            text.Append(value: "void sdfShadeStampWrite(uint index, uint4 value) { sdfShadeStampInputs[index] = value; }\n#endif\n");
         } else {
             for (var i = 0; (i < stampEntries); i++) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"static uint4 sdfShadeStamp{i};\n"); }
             text.Append(value: "uint4 sdfShadeStampRead(uint index) {\nswitch (index) {\n");
@@ -259,9 +292,17 @@ public static partial class SdfShadeHlsl {
         text.Append(value: """
 #ifndef SDF_SHADE_EMPTY
 
+#if defined(SDF_SHADE_PARTICLE_LANES)
+groupshared uint4 sdfParticleRegs[SDF_SHADE_MAX_REGISTERS * SDF_SHADE_PARTICLE_LANES];
+#define SDF_SHADE_REG(i) sdfParticleRegs[(i) * SDF_SHADE_PARTICLE_LANES + sdfParticleLane]
+#else
+#define SDF_SHADE_REG(i) regs[i]
+#endif
 void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp stamp, out SdfShadeOutputs outputs) {
+#ifndef SDF_SHADE_PARTICLE_LANES
     uint4 regs[SDF_SHADE_MAX_REGISTERS];
-    [unroll] for (uint r = 0u; r < SDF_SHADE_MAX_REGISTERS; r++) { regs[r] = 0u; }
+#endif
+    [unroll] for (uint r = 0u; r < SDF_SHADE_MAX_REGISTERS; r++) { SDF_SHADE_REG(r) = 0u; }
     outputs = (SdfShadeOutputs)0;
     if (phase >= SDF_SHADE_PHASES) return;
     uint4 header = sdfShadeRead(slice, phase);
@@ -274,8 +315,8 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
         uint4 types = sdfShadeRead(slice, offset + 2u);
         indices &= SDF_SHADE_MAX_REGISTERS - 1u;
         op.y &= SDF_SHADE_MAX_REGISTERS - 1u;
-        uint4 a = regs[indices.x], b = regs[indices.y];
-        uint4 c = regs[indices.z], d = regs[indices.w];
+        uint4 a = SDF_SHADE_REG(indices.x), b = SDF_SHADE_REG(indices.y);
+        uint4 c = SDF_SHADE_REG(indices.z), d = SDF_SHADE_REG(indices.w);
         uint signature = types.x | (types.y << 4u) | (types.z << 8u) | (types.w << 12u);
         uint4 value = 0u;
         switch (op.x) {
@@ -295,7 +336,7 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
             }
             text.Append(value: "        } break;\n");
         }
-        text.Append(value: "        }\n        regs[op.y] = value;\n        sdfShadeWriteOutputs(outputs, op.z >> 8u, value);\n    }\n    sdfWorkShadeOperations += count;\n}\n");
+        text.Append(value: "        }\n        SDF_SHADE_REG(op.y) = value;\n        sdfShadeWriteOutputs(outputs, op.z >> 8u, value);\n    }\n    sdfWorkShadeOperations += count;\n}\n#undef SDF_SHADE_REG\n");
         text.Append(value: """
 uint sdfShadeArm(uint2 slice) { return 0u; }
 uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return (binding.range.y != 0u && phase < SDF_SHADE_PHASES) ? sdfShadeRead(binding.range.xy, phase) : 0u; }

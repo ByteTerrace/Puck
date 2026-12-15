@@ -324,28 +324,30 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var units = m_shade.RecordParticles(slot: recording.Slot, residency: residency, identities: tables.ParticleIdentities);
 
         foreach (var run in tables.ParticleRuns) {
-            DispatchRun(recording: in recording, tables: tables, pipeline: ParticlePipelineOf(program: run.Program, residency: residency, units: units), first: run.First, count: run.Count);
+            var (pipeline, lanes) = ParticlePipelineOf(program: run.Program, residency: residency, units: units);
+
+            DispatchRun(recording: in recording, tables: tables, pipeline: pipeline, lanes: lanes, first: run.First, count: run.Count);
         }
         if (tables.FormMoteTotal > 0) {
-            DispatchRun(recording: in recording, tables: tables, pipeline: residency.ShadePlain(kernel: SdfKernel.Particles), first: tables.ParticleTotal, count: tables.FormMoteTotal);
+            DispatchRun(recording: in recording, tables: tables, pipeline: residency.ShadePlain(kernel: SdfKernel.Particles), lanes: 64u, first: tables.ParticleTotal, count: tables.FormMoteTotal);
         }
     }
-    private void DispatchRun(in RenderGraphPackageRecording recording, SdfWorldTables tables, IGpuComputePipeline pipeline, int first, int count) {
+    private void DispatchRun(in RenderGraphPackageRecording recording, SdfWorldTables tables, IGpuComputePipeline pipeline, uint lanes, int first, int count) {
         BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
         recording.Recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, index: (uint)first,
             pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)count).CeilingDivide(divisor: 64u), groupCountY: 1, groupCountZ: 1);
+        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)count).CeilingDivide(divisor: lanes), groupCountY: 1, groupCountZ: 1);
     }
     // The kernel a run of an emitter's particles draws with: the plain kernel for the engine's response, a pinned unit's
     // specialization of its program, or the interpreter.
-    private static IGpuComputePipeline ParticlePipelineOf(Puck.SignedDistance.SdfShadeProgram? program, SdfWorldResidency residency, SdfShadePipelines[] units) {
-        if (program is null) { return residency.ShadePlain(kernel: SdfKernel.Particles); }
+    private static (IGpuComputePipeline Pipeline, uint Lanes) ParticlePipelineOf(Puck.SignedDistance.SdfShadeProgram? program, SdfWorldResidency residency, SdfShadePipelines[] units) {
+        if ((program is null) || (residency.ShadeTier == SdfShadeTier.Neutral)) { return (residency.ShadePlain(kernel: SdfKernel.Particles), 64u); }
         foreach (var unit in units) {
             foreach (var held in unit.Request.Programs) {
-                if (string.Equals(a: held.Identity, b: program.Identity, comparisonType: StringComparison.Ordinal)) { return unit.Pipeline(kernel: SdfKernel.Particles); }
+                if (string.Equals(a: held.Identity, b: program.Identity, comparisonType: StringComparison.Ordinal)) { return (unit.Pipeline(kernel: SdfKernel.Particles), 64u); }
             }
         }
-        return residency.ShadeFallback(kernel: SdfKernel.Particles);
+        return (residency.ShadeFallback(kernel: SdfKernel.Particles), SdfShadeHlsl.ParticleInterpreterLanes);
     }
     // The bytes of the particle light over an output extent, a texel `texel` pixels a side, rounded up: the grid the
     // particle pass and the composite agree on (sdfParticleLightGrid).
