@@ -1550,6 +1550,29 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 return false;
             }
         }
+        // A wide slab can mask a smaller solid's rounded corner from both axial neighbours.
+        // Only a line beside an exposed end can open such a corner. Confirm the opening on
+        // the projected field before requesting a finer spacing.
+        bool Exposed(Span<int> at, int axis) {
+            Span<int> p = stackalloc int[3];
+            at.CopyTo(p);
+            p[axis]++;
+            if (m_band.SkippedAt(p[0], p[1], p[2])) { return false; }
+            for (var offset = 1; offset < 3; offset++) {
+                var across = (axis + offset) % 3;
+                for (var direction = -1; direction <= 1; direction += 2) {
+                    at.CopyTo(p);
+                    p[across] += direction;
+                    if (p[across] < 0 || p[across] >= samples[across]) { continue; }
+                    var a = ValueAt(p[0], p[1], p[2]);
+                    p[axis]++;
+                    var b = ValueAt(p[0], p[1], p[2]);
+                    if ((a < 0f) != (b < 0f)) { return true; }
+                }
+            }
+            return false;
+        }
+        var cornerChecks = 0;
         // Marks the cells around the lattice edge from sample `at` along `axis`.
         void MarkEdge(Span<int> at, int axis, bool contact = false) {
             var u = ((axis + 1) % 3);
@@ -1673,6 +1696,18 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                                 if (fall > 0.5f * h * steep && ThinBeside(at, axis, !gap, i - 1, i + 2)) { MarkEdge(at, axis, gap); }
                             }
                             continue;
+                        }
+                        if (inside && ContactField is { } field &&
+                            (!Certificate.Enabled || -(value + after) * Certificate.StepScale <= h + 2f * Certificate.Padding) &&
+                            Exposed(at, axis)) {
+                            if ((++cornerChecks & 15) == 0) { yield return false; }
+                            var point = m_origin + m_cell * new Vector3(at[0], at[1], at[2]);
+                            point[axis] += 0.5f * h;
+                            var sample = FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+                            if (field.TryDistance(sample, out var clearance, out _) && clearance.Value > 1) {
+                                MarkEdge(at, axis, contact: true);
+                                continue;
+                            }
                         }
                         // Both falls must be positive. Skip the more expensive slope read when either is absent.
                         if (!(((MathF.Abs(x: before) - MathF.Abs(x: value)) > 0f) && ((MathF.Abs(x: further) - MathF.Abs(x: after)) > 0f))) {

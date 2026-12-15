@@ -413,6 +413,33 @@ public sealed class SdfSampledLatticeLawTests {
         Assert.Equal(open, lower);
     }
 
+    // Two blocks meet near a hidden seam. Their coarse endpoints are both inside, but a
+    // neighbouring line crosses the end of just one block. Measure a real opening, leave
+    // solid contact on the ordinary grid.
+    [Theory]
+    [InlineData(0.02f, true)]
+    [InlineData(0f, false)]
+    public void ACornerBehindASlabChecksAnExposedMidpoint(float gap, bool open) {
+        const int Width = 5, Height = 4, Depth = 5;
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        _ = builder.Translate(new(1, -0.5f - gap / 2, 0)).Box(new(1.5f, 2, 10), 0, material)
+            .ResetPoint().Translate(new(0, 3.5f + gap / 2, 0)).Box(new(10, 2, 10), 0, material);
+        using var field = new SdfFieldEvaluator(builder.Build(), SdfFieldReading.Render);
+        var values = new float[Width * Height * Depth];
+        for (var i = 0; i < values.Length; i++) {
+            var x = i % Width;
+            var y = i / Width % Height;
+            values[i] = MathF.Min(MathF.Max(x - 2.5f, y - 1.5f + gap / 2), 1.5f + gap / 2 - y);
+        }
+        using var grid = new SdfSampledLattice(Vector3.Zero, Vector3.One, Width, Height, Depth, values, new int[values.Length]) {
+            ContactField = field,
+        };
+        var points = grid.Refine(3, thinFactor: 6);
+        Assert.Equal(open, grid.RefinementMap().IsThin(new Vector3(1.5f, 1.5f, 1.5f)));
+        Assert.Equal(open, points.Span.Contains(new Vector4(2f, 1.5f, 2f, 1f)));
+    }
+
     // A turned box splits at its edges: each face's quads shade with the face's own normal up to the edge, where its
     // vertex normals had blended the two faces across a band a cell wide. A sphere, which has no crease, keeps every vertex.
     [Fact]
