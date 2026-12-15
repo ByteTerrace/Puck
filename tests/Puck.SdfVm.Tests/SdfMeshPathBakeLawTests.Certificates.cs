@@ -1,0 +1,51 @@
+using System.Numerics;
+using Puck.SignedDistance.Baking;
+using Xunit;
+
+namespace Puck.SdfVm.Tests;
+
+public sealed partial class SdfMeshPathBakeLawTests {
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(3f)]
+    public void CoarseAnswersLeaveEverySlabCrossingAndItsNeighboursMeasured(float scale) {
+        var coarse = new SdfMeshBakeRequest(new(-0.83f, -0.48f, -0.71f), new(0.08f, 0.06f, 0.09f), (21, 17, 17), -1, false);
+        var final = new SdfMeshBakeRequest(new(-0.6f, -0.4f, -0.54f), new(0.02f, 0.018f, 0.016f), (61, 46, 67), -1, false);
+        var certificate = new SdfFieldCertificate(1f / scale, 0.0001f);
+        var answers = new float[coarse.Samples];
+        float Value(Vector3 point) => (point.Length() - 0.265f) * scale;
+        for (var i = 0; i < answers.Length; i++) { answers[i] = Value(coarse.SampleAt(i)); }
+
+        var skipped = 0;
+        var measured = 0;
+        // A four-sample block's half extent plus a cell on every side. Test the full enclosure
+        // including a pulled-back block at each high end and coarse cells with unequal axes.
+        var radius = final.Cell * 2.5f;
+        for (var z = 0; z < final.Dims.Z; z += 4) {
+            for (var y = 0; y < final.Dims.Y; y += 4) {
+                for (var x = 0; x < final.Dims.X; x += 4) {
+                    var first = new Vector3(Math.Min(x, final.Dims.X - 4), Math.Min(y, final.Dims.Y - 4), Math.Min(z, final.Dims.Z - 4));
+                    var center = final.Origin + (first + new Vector3(1.5f)) * final.Cell;
+                    if (!coarse.TryEnclose(answers, certificate, center, radius, out var bound) || MathF.Abs(bound) <= 3f * final.Cell.Length()) {
+                        measured++;
+                        continue;
+                    }
+                    skipped++;
+                    var nearest = Vector3.Max(Vector3.Abs(center) - radius, Vector3.Zero);
+                    Assert.True(bound > 0f ? bound <= Value(nearest) : bound >= Value(Vector3.Abs(center) + radius));
+                }
+            }
+        }
+        Assert.True(skipped > measured / 3 && measured > 0);
+    }
+
+    [Fact]
+    public void AnInconclusiveCoarseCertificateKeepsTheBlock() {
+        var coarse = new SdfMeshBakeRequest(Vector3.Zero, Vector3.One, (2, 2, 2), -1, false);
+        float[] samples = [float.NaN, 4f, 4f, 4f, 4f, 4f, 4f, 4f];
+        Assert.False(coarse.TryEnclose(samples, new(1f), Vector3.Zero, Vector3.One, out _));
+        Assert.False(coarse.TryEnclose(samples[..7], new(1f), Vector3.One, Vector3.One, out _));
+        Assert.False(coarse.TryEnclose(samples, default, Vector3.One, Vector3.One, out _));
+        Assert.False(coarse.TryEnclose(samples, new(1f), Vector3.One, new(3f), out _));
+    }
+}

@@ -92,6 +92,29 @@ public sealed partial class SdfMeshPathBake {
             z: Corner(block: z, samples: Dims.Z, size: Size.Z)
         );
 
+        // If the coarse search priced out the interval walk, its last answers can still enclose a whole block.
+        // Bound the farthest corner from the nearest coarse sample, widening by a cell in each direction, then
+        // keep the same band as the interval walk. A skipped coarse block's conservative fill also suffices.
+        // Visiting even the pulled-back final block by its actual corner preserves the overlap rule in Band.
+        internal void CertifyLayer(in SdfMeshBakeRequest coarse, ReadOnlySpan<float> samples,
+            in SdfMeshBakeRequest final, SdfFieldCertificate certificate, int z) {
+            var half = (new Vector3(Size.X, Size.Y, Size.Z) - Vector3.One) * 0.5f;
+            var radius = (half + Vector3.One) * final.Cell;
+            var band = BoundBand(final);
+            certificate = certificate with { Padding = certificate.Padding + BoundsPad(coarse, coarse.Cell.Length()).Length() };
+            for (var y = 0; y < Count.Y; y++) {
+                for (var x = 0; x < Count.X; x++) {
+                    var center = final.Origin + (CornerOf(x, y, z) + half) * final.Cell;
+                    if (coarse.TryEnclose(samples, certificate, center, radius, out var value) && MathF.Abs(value) > band) {
+                        Fill[Index(x, y, z)] = value;
+                    } else {
+                        Fill[Index(x, y, z)] = float.NaN;
+                        Sampled++;
+                    }
+                }
+            }
+        }
+
         public int SampledIn(int layer) {
             var sampled = 0;
 
@@ -288,9 +311,9 @@ public sealed partial class SdfMeshPathBake {
 
         var lattice = (final?.Lattice ?? next);
 
-        // A group one of whose lattices priced its walks out samples its later lattices whole: they cover its box no more
+        // A group one of whose lattices priced its walks out skips subsequent descents: they cover its box no more
         // emptily than the one before (a coarse search narrows toward the surface, and the final lattice spans the box it
-        // converged on), so their walks would skip no more a walk, and the trial would be spent again for nothing.
+        // converged on). Refine can still enclose the final blocks from samples the coarse search already paid for.
         var checksTile = !group.BoxSign.HasValue && group.ClosingBox.HasValue;
         if ((!checksTile && ((lattice.Samples < BoundLeastSamples) || group.BoundsPricedOut)) || !Boundable(group: group) || (m_program is null)) {
             if (final is null) { group.Next = (next with { Bounded = true }); }

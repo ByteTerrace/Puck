@@ -166,6 +166,28 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
         return (Origin + (new Vector3(x: (local % Dims.X), y: ((local / Dims.X) % Dims.Y), z: ((local / (Dims.X * Dims.Y)) + Math.Max(val1: 0, val2: Slab))) * Cell));
     }
 
+    /// <summary>Bounds every value in an axis-aligned box from the nearest grid sample to its centre. A
+    /// point list, a partial grid, or a box that may touch the surface yields no bound.</summary>
+    /// <param name="samples">The coarse grid's signed field values, X first.</param>
+    /// <param name="certificate">The field's step scale and the spatial error allowance for both lattices.</param>
+    /// <param name="center">Centre of the target box, in this grid's frame.</param>
+    /// <param name="half">Half extent of the target box, including the neighbours that could read it.</param>
+    /// <param name="value">On success, a bound with the common sign and no greater magnitude than any value in the box.</param>
+    /// <returns>Whether the whole box is on one side of the surface.</returns>
+    public bool TryEnclose(ReadOnlySpan<float> samples, SdfFieldCertificate certificate, Vector3 center, Vector3 half, out float value) {
+        value = default;
+        if (!Points.IsEmpty || !Blocks.IsEmpty || Window.First != 0 || Slab >= 0 ||
+            samples.Length != (long)Dims.X * Dims.Y * Dims.Z || samples.IsEmpty ||
+            !Vector3.GreaterThanAll(Cell, Vector3.Zero) || !Vector3.GreaterThanOrEqualAll(half, Vector3.Zero)) { return false; }
+        var maximum = new Vector3(Dims.X - 1, Dims.Y - 1, Dims.Z - 1);
+        var grid = (center - Origin) / Cell;
+        if (!float.IsFinite(grid.LengthSquared())) { return false; }
+        var nearest = Vector3.Clamp(Vector3.Round(grid), Vector3.Zero, maximum);
+        var source = (int)nearest.X + Dims.X * ((int)nearest.Y + Dims.Y * (int)nearest.Z);
+        var displacement = Vector3.Abs(center - (Origin + nearest * Cell));
+        return certificate.TryCertified(samples[source], (displacement + half).Length(), 0f, out value);
+    }
+
     /// <summary>Gets the surface points a points lattice samples, one a sample, in place of a grid, in the frame
     /// <see cref="Origin"/> is in; empty for a grid lattice.</summary>
     public ReadOnlyMemory<Vector4> Points { get; init; }
@@ -3006,22 +3028,25 @@ public sealed partial class SdfMeshPathBake {
     // The lattice over a group's box: `longest` samples along its longest axis and the same spacing along the others,
     // never fewer than `minimum` samples along any. A final lattice's spacing is never finer than MinimumCell at the group's
     // metre (SdfMeshBakeGroup.Metre), so a small part meshes at the detail a view resolves rather than at its own scale.
-    private static SdfMeshBakeRequest Lattice(Group group, int longest, int minimum, bool gradients) {
-        var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
+    private static SdfMeshBakeRequest Lattice(Group group, int longest, int minimum, bool gradients) =>
+        Lattice(group, longest, minimum, gradients, (group.Low, group.High));
+
+    private static SdfMeshBakeRequest Lattice(Group group, int longest, int minimum, bool gradients, (Vector3 Low, Vector3 High) box) {
+        var extent = Vector3.Max(value1: (box.High - box.Low), value2: new Vector3(value: 1.0e-4f));
         var target = (VectorFunctions.MaxComponent(value: extent) / (longest - 1));
 
         if (gradients) { target = MathF.Max(x: target, y: (MinimumCell * group.Metre)); }
 
         var (x, y, z) = SdfMeshLattice.Dims(cell: target, extent: extent, minimum: minimum);
 
-        return Spanning(dims: (Math.Min(val1: x, val2: FinalSamples), Math.Min(val1: y, val2: FinalSamples), Math.Min(val1: z, val2: FinalSamples)), extent: extent, gradients: gradients, group: group);
+        return Spanning(dims: (Math.Min(val1: x, val2: FinalSamples), Math.Min(val1: y, val2: FinalSamples), Math.Min(val1: z, val2: FinalSamples)), extent: extent, gradients: gradients, group: group, origin: box.Low);
     }
     // The request for a lattice of `dims` samples spanning a group's box of `extent` from its low corner, each axis's
     // spacing the extent over its cells.
-    private static SdfMeshBakeRequest Spanning(Group group, Vector3 extent, (int X, int Y, int Z) dims, bool gradients) {
+    private static SdfMeshBakeRequest Spanning(Group group, Vector3 origin, Vector3 extent, (int X, int Y, int Z) dims, bool gradients) {
         var cell = new Vector3(x: (extent.X / (dims.X - 1)), y: (extent.Y / (dims.Y - 1)), z: (extent.Z / (dims.Z - 1)));
 
-        return RequestOf(cell: cell, dims: dims, gradients: gradients, group: group, origin: group.Low);
+        return RequestOf(cell: cell, dims: dims, gradients: gradients, group: group, origin: origin);
     }
     // A lattice of a group: the one place a request takes its group's selector, frame, selected instances and glyph
     // thickening (SdfMeshBakeRequest.Glyphs), so every lattice of the group samples one field.
@@ -3142,12 +3167,38 @@ public sealed partial class SdfMeshPathBake {
         var empty = !(low.X <= high.X);
 
         // An empty result is a fact about the geometry, stored whether or not the group is still planned.
-        if (empty) { StoreEmpty(group); }
-        Publish(group: group, site: BakeGate.Refine, apply: () => Refined(dispatched: dispatched, empty: empty, group: group, high: high, low: low));
+        FinalLattice? final = null;
+        if (empty) {
+            StoreEmpty(group);
+        } else {
+            var before = group.High - group.Low;
+            var after = high - low;
+            var converged = after.X >= Converged * before.X && after.Y >= Converged * before.Y && after.Z >= Converged * before.Z;
+            if (converged || group.Refinements + 1 >= MaxRefinements) {
+                // The answer belongs to this worker only until Refine returns. Prove far blocks here, without
+                // holding a readback through the gate, copying a coarse volume, or writing the group's new box early.
+                final = FinalFor(group, group.Tier, (low, high));
+                if (group.BoundsPricedOut && !final.PastFloor && Boundable(group) && final.Lattice.Samples >= BoundLeastSamples) {
+                    var certificate = CertificateOf(group, final.Lattice);
+                    if (certificate.Enabled) {
+                        var blocks = new LatticeBlocks(final.Lattice.Dims);
+                        for (var z = 0; z < blocks.Count.Z; z++) {
+                            yield return false;
+                            blocks.CertifyLayer(request, Values(), final.Lattice, certificate, z);
+                        }
+                        if (blocks.Sampled > 0 && blocks.Skipped > 0) {
+                            final.Blocks = blocks;
+                            final.Bounded = true;
+                        }
+                    }
+                }
+            }
+        }
+        Publish(group: group, site: BakeGate.Refine, apply: () => Refined(group, low, high, empty, dispatched, final));
     }
     // Under the gate: narrows the group's box to a refinement's, and gives it its next coarse lattice, or ends it as empty,
-    // or, once the box has converged, sizes its final lattice on the pool (SizeFinal), the group still in flight.
-    private void Refined(Group group, Vector3 low, Vector3 high, bool empty, int dispatched) {
+    // or, once the box has converged, compares its final lattice with nearby rungs on the pool (SizeFinal).
+    private void Refined(Group group, Vector3 low, Vector3 high, bool empty, int dispatched, FinalLattice? final) {
         if (!GroupList.Holds(group: group)) {
             group.InFlight = false;
             return;
@@ -3160,16 +3211,10 @@ public sealed partial class SdfMeshPathBake {
             return;
         }
 
-        var before = (group.High - group.Low);
-        var after = (high - low);
-
         group.Low = low;
         group.High = high;
         group.Refinements++;
-
-        var converged = ((after.X >= (Converged * before.X)) && (after.Y >= (Converged * before.Y)) && (after.Z >= (Converged * before.Z)));
-
-        if (!converged && (group.Refinements < MaxRefinements)) {
+        if (final is null) {
             group.Next = Lattice(gradients: false, group: group, longest: CoarseSamples, minimum: RefineMinimum);
             group.InFlight = false;
             return;
@@ -3178,12 +3223,11 @@ public sealed partial class SdfMeshPathBake {
             group.InFlight = false;
             return;
         }
-        EnqueueStage(group: group, urgent: true, work: () => SizeFinal(group: group));
+        EnqueueStage(group: group, urgent: true, work: () => SizeFinal(group, final));
     }
-    // Sizes a converged group's final lattice and its member regions on the pool, the answer keeping the group in flight,
+    // Compares a converged group's final lattice with the other rungs on the pool, keeping the group in flight,
     // and publishes it (StartFinal) or the equal rung its ladder holds (TakesEqualRung).
-    private void SizeFinal(Group group) {
-        var final = FinalFor(group, tier: group.Tier);
+    private void SizeFinal(Group group, FinalLattice final) {
         if ((RungsKnowable(group) ? KnownRungs(group) : 0u) is { } known) {
             Sized(group, final, known);
             return;
@@ -3201,6 +3245,11 @@ public sealed partial class SdfMeshPathBake {
             group.InFlight = false;
             if (GroupList.Holds(group: group) && group.Generation == m_generation) {
                 if ((rungs != 0u) && TakesEqualRung(final: final, group: group, rungs: rungs)) { return; }
+                if (final.Blocks is { } certified) {
+                    m_accounts.BoundLattices++;
+                    m_accounts.BoundSkipped += certified.Skipped;
+                    m_accounts.CertifiedSlab += certified.Skipped;
+                }
                 StartFinal(group, final);
                 return;
             }
@@ -3212,15 +3261,17 @@ public sealed partial class SdfMeshPathBake {
     // Built for any tier as it would be for the group planned at that tier: the tier enters the lattice only through its
     // cell and whether it lies past the floor, since the box it spans is the coarse search's, which no tier reads
     // (TierRungs compares the lattices of several tiers over one box).
-    private static FinalLattice FinalFor(Group group, int tier) =>
-        (group.Members.Count > 1) ? UnionFinal(group: group, tier: tier) : OwnFinal(group: group, tier: tier);
+    private static FinalLattice FinalFor(Group group, int tier) => FinalFor(group, tier, (group.Low, group.High));
+
+    private static FinalLattice FinalFor(Group group, int tier, (Vector3 Low, Vector3 High) box) =>
+        group.Members.Count > 1 ? UnionFinal(group, tier, box) : OwnFinal(group, tier, box);
 
     // A narrowed sheet may be thinner than the offset on both sides. Use
     // the same exterior samples as ContourLevel to close the shifted surface.
-    private static SdfMeshBakeRequest EncloseOffset(Group group, SdfMeshBakeRequest lattice) {
+    private static SdfMeshBakeRequest EncloseOffset((Vector3 Low, Vector3 High) box, SdfMeshBakeRequest lattice) {
         var cell = VectorFunctions.MaxComponent(lattice.Cell);
         var spacing = new Vector3(cell);
-        var (origin, dims) = SdfMeshLattice.Over(group.Low, group.High, cell, spacing.Length() * 0.5f);
+        var (origin, dims) = SdfMeshLattice.Over(box.Low, box.High, cell, spacing.Length() * 0.5f);
         return lattice with { Origin = origin, Cell = spacing, Dims = dims };
     }
 
@@ -3242,41 +3293,41 @@ public sealed partial class SdfMeshPathBake {
     // narrower than a cell between its flat boxes' faces (AddGapRegions) refines as a union's does: one instance of many
     // panes, a stained-glass window, is a group of one member, and a gap its lattice steps over is capped inside the
     // solid where the contour sees it and lost where it does not, and those caps fold and flip.
-    private static FinalLattice OwnFinal(Group group, int tier) {
+    private static FinalLattice OwnFinal(Group group, int tier, (Vector3 Low, Vector3 High) bounds) {
         // A fitted group holding glyphs is text alone: its glyphs' box is its own (a dynamic one's included), at its detail.
         var text = (group.Fitted && group.Geometry.ContainsGlyph);
         // Every cell of text the surface can enter refines (its glyph region is a bound's), so the slab's thin axis needs
         // only a sample through its middle; FinalMinimum there would have the refinement split cells already finer than
         // the stroke detail as many times again, spending the fine-sample budget across the slab's depth.
         // A tier past the group's floor coarsens the lattice itself, and its thin axes with it.
-        var longest = FinalLongest(group: group, tier: tier);
+        var longest = FinalLongest(group, tier, bounds);
         var minimum = Math.Min(val1: (text ? TextMinimum : FinalMinimum), val2: longest);
-        var lattice = (Lattice(gradients: true, group: group, longest: longest, minimum: minimum) with { Gradients = false });
+        var lattice = Lattice(group, longest, minimum, true, bounds) with { Gradients = false };
         var coarse = VectorFunctions.MaxComponent(value: lattice.Cell);
         // The group's tier floors every spacing it asks: a view that resolves no finer cell is baked none.
         var tierCell = SdfMeshTier.Cell(tier: tier);
-        var glyphs = (group.Glyphs ?? ((text && (group.Detail > 0f)) ? new SdfGlyphSpan(Detail: group.Detail, High: group.High, Low: group.Low) : null));
+        var glyphs = (group.Glyphs ?? ((text && (group.Detail > 0f)) ? new SdfGlyphSpan(Detail: group.Detail, High: bounds.High, Low: bounds.Low) : null));
         var detail = ((group.Detail > 0f) ? MathF.Max(x: group.Detail, y: tierCell) : float.PositiveInfinity);
         var glyphDetail = ((glyphs is { Detail: > 0f } span) ? MathF.Max(x: span.Detail, y: tierCell) : float.PositiveInfinity);
         var finest = MathF.Min(x: detail, y: glyphDetail);
 
         if (group.Fitted && float.IsFinite(f: finest) && ((finest * MaxDetailRefinement) < coarse)) {
-            lattice = BudgetedLattice(finest: (finest * MaxDetailRefinement), group: group, minimum: minimum, widest: coarse);
+            lattice = BudgetedLattice(group, bounds, coarse, finest * MaxDetailRefinement, minimum);
             coarse = VectorFunctions.MaxComponent(value: lattice.Cell);
         }
 
-        if (tier > group.FloorTier) { lattice = EncloseOffset(group, lattice); }
+        if (tier > group.FloorTier) { lattice = EncloseOffset(bounds, lattice); }
         // A detail at or past the lattice's own spacing is one the lattice already resolves, as a union's member's is.
         var regions = new List<SdfLatticeRegion>(capacity: 2);
-        var low = Vector3.Max(value1: group.Low, value2: group.DetailLow);
-        var high = Vector3.Min(value1: group.High, value2: group.DetailHigh);
+        var low = Vector3.Max(value1: bounds.Low, value2: group.DetailLow);
+        var high = Vector3.Min(value1: bounds.High, value2: group.DetailHigh);
 
         if ((detail < coarse) && (low.X <= high.X) && (low.Y <= high.Y) && (low.Z <= high.Z)) {
             regions.Add(item: new SdfLatticeRegion(Factor: RegionFactor(coarse: coarse, most: MaxDetailRefinement, spacing: detail), High: high, Low: low));
         }
         if ((glyphs is { } box) && (glyphDetail < coarse)) {
-            var glyphLow = Vector3.Max(value1: group.Low, value2: box.Low);
-            var glyphHigh = Vector3.Min(value1: group.High, value2: box.High);
+            var glyphLow = Vector3.Max(value1: bounds.Low, value2: box.Low);
+            var glyphHigh = Vector3.Min(value1: bounds.High, value2: box.High);
 
             if ((glyphLow.X <= glyphHigh.X) && (glyphLow.Y <= glyphHigh.Y) && (glyphLow.Z <= glyphHigh.Z)) {
                 regions.Add(item: new SdfLatticeRegion(Bound: true, Factor: RegionFactor(coarse: coarse, most: MaxDetailRefinement, spacing: glyphDetail), High: glyphHigh, Low: glyphLow));
@@ -3313,8 +3364,8 @@ public sealed partial class SdfMeshPathBake {
         Math.Clamp(value: ((int)MathF.Ceiling(x: (MaxRefinement / group.Metre))), min: MaxRefinement, max: MaxDetailRefinement);
     // The samples a group's final lattice takes along the longest axis of its box as it stands: FinalSamples at or under
     // its floor tier, and past it the corners of the cells its tier's cell fits there (SdfMeshTier.LatticeSamples).
-    private static int FinalLongest(Group group, int tier) =>
-        SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (group.High - group.Low)), most: FinalSamples, tier: tier);
+    private static int FinalLongest(Group group, int tier, (Vector3 Low, Vector3 High) box) =>
+        SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (box.High - box.Low)), most: FinalSamples, tier: tier);
     // The fine cells along each axis a region whose own spacing is `spacing` asks a final lattice of `coarse` spacing to
     // split a coarse cell into: the fewest that reach it, from two to `most`. The lattice splits each region cell the
     // fewest times the finest region's factor divides into by a power of two that still reach its own
@@ -3328,8 +3379,8 @@ public sealed partial class SdfMeshPathBake {
     // whose own spacing stays finer than that by more than RegionRatio, or that declares a detail finer than it, is a
     // region its refinement measures at its own factor (SdfSampledLattice.Refine), so one fine member refines no other
     // member's box. A member's own spacing is its bounding sphere's box at FinalSamples a side.
-    private static FinalLattice UnionFinal(Group group, int tier) {
-        var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
+    private static FinalLattice UnionFinal(Group group, int tier, (Vector3 Low, Vector3 High) box) {
+        var extent = Vector3.Max(value1: (box.High - box.Low), value2: new Vector3(value: 1.0e-4f));
         var longest = VectorFunctions.MaxComponent(value: extent);
         var finest = float.PositiveInfinity;
 
@@ -3338,10 +3389,10 @@ public sealed partial class SdfMeshPathBake {
         }
 
         // A tier past the group's floor coarsens the lattice itself: no member's own spacing is finer than its cell.
-        var samples = FinalLongest(group: group, tier: tier);
+        var samples = FinalLongest(group, tier, box);
         var widest = (longest / (samples - 1));
-        var lattice = BudgetedLattice(finest: ((samples < FinalSamples) ? widest : finest), group: group, minimum: Math.Min(val1: FinalMinimum, val2: samples), widest: widest);
-        if (tier > group.FloorTier) { lattice = EncloseOffset(group, lattice); }
+        var lattice = BudgetedLattice(group, box, widest, samples < FinalSamples ? widest : finest, Math.Min(FinalMinimum, samples));
+        if (tier > group.FloorTier) { lattice = EncloseOffset(box, lattice); }
         var spacing = lattice.Cell;
         var coarse = VectorFunctions.MaxComponent(value: spacing);
         var regions = new List<SdfLatticeRegion>();
@@ -3362,8 +3413,8 @@ public sealed partial class SdfMeshPathBake {
             var ownFactor = RegionFactor(coarse: coarse, most: ((detail > 0f) ? MaxDetailRefinement : MostRefinementOf(group: group)), spacing: own);
 
             regions.Add(item: new SdfLatticeRegion(
-                High: Vector3.Min(value1: group.High, value2: high),
-                Low: Vector3.Max(value1: group.Low, value2: low),
+                High: Vector3.Min(value1: box.High, value2: high),
+                Low: Vector3.Max(value1: box.Low, value2: low),
                 Factor: ownFactor
             ));
             factor = Math.Max(val1: factor, val2: ownFactor);
@@ -3384,8 +3435,8 @@ public sealed partial class SdfMeshPathBake {
     // UnionSamples and coarser where it does not, never coarser than `widest`; then no plane along Z holds more than
     // UnionPlaneSamples and no axis more samples than a slab's first plane can name (SdfMeshBakeLattice.MaxSlabPlanes),
     // whatever `widest` says. Every axis keeps `minimum` samples.
-    private static SdfMeshBakeRequest BudgetedLattice(Group group, float widest, float finest, int minimum = FinalMinimum) {
-        var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
+    private static SdfMeshBakeRequest BudgetedLattice(Group group, (Vector3 Low, Vector3 High) box, float widest, float finest, int minimum) {
+        var extent = Vector3.Max(value1: (box.High - box.Low), value2: new Vector3(value: 1.0e-4f));
         var longest = VectorFunctions.MaxComponent(value: extent);
         var cell = MathF.Max(
             x: MathF.Max(
@@ -3395,7 +3446,7 @@ public sealed partial class SdfMeshPathBake {
             y: (longest / (SdfMeshBakeLattice.MaxSlabPlanes - 2))
         );
 
-        return Spanning(dims: SdfMeshLattice.Dims(cell: cell, extent: extent, minimum: minimum), extent: extent, gradients: false, group: group);
+        return Spanning(dims: SdfMeshLattice.Dims(cell: cell, extent: extent, minimum: minimum), extent: extent, gradients: false, group: group, origin: box.Low);
     }
     // The spacing a static member's own final lattice would have: its bounding sphere's box at FinalSamples a side, no finer
     // than MinimumCell at the group's metre (SdfMeshBakeGroup.Metre).
@@ -3505,20 +3556,29 @@ public sealed partial class SdfMeshPathBake {
             static (bake, group, final) => bake.Prepare(group, final));
     }
 
-    private SdfSampledLattice SampledLattice(Group group, FinalLattice final) {
-        var lattice = final.Lattice;
+    private SdfFieldCertificate CertificateOf(Group group, in SdfMeshBakeRequest lattice) {
         var certificate = default(SdfFieldCertificate);
         if (!group.Geometry.ContainsGlyph && !group.Geometry.ReadsOperands && group.SampledSnapshots.Length == 0 &&
             ClaimProgram(group, group.FieldCount) is { } program) {
             try {
-                certificate = new(program.StepScale, BoundsPad(lattice, lattice.Cell.Length()).X);
+                // A projected group can have a tighter step scale than the program that surrounds it.
+                // Its fixed-point evaluator rounds that bound down before exposing it.
+                var scale = group.TryGetProjectedEvaluator(group.FieldCount, out var field) && field is not null
+                    ? MathF.Max(program.StepScale, (float)(double)field.StepScale)
+                    : program.StepScale;
+                certificate = new(scale, BoundsPad(lattice, lattice.Cell.Length()).Length());
             } finally {
                 program.Release();
             }
         }
+        return certificate;
+    }
+
+    private SdfSampledLattice SampledLattice(Group group, FinalLattice final) {
+        var lattice = final.Lattice;
         return new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
             cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!) {
-            Certificate = certificate,
+            Certificate = CertificateOf(group, lattice),
             Geometry = SamplesOnGpu ? new SdfGeometryPackets(group.Allocator, group.Memory) : null,
         };
     }
@@ -5332,8 +5392,8 @@ public sealed partial class SdfMeshPathBake {
         // The affine walks the group's bounds took across its lattices and the boxes they settled past the interval
         // reading (BoundsDescent), which decide whether its next lattice asks the affine reading at all.
         public (long Walks, long Settled) AffineTrial { get; set; }
-        // Whether a lattice of the group stopped its bounds' walks for not paying (BoundsDescent), after which its later
-        // lattices are sampled whole (QueueBounds). Under the gate.
+        // The interval walks stopped paying for this group. Refine can still certify the final slabs from the
+        // last coarse answer. QueueBounds writes this under the gate before handing that answer to the worker.
         public bool BoundsPricedOut { get; set; }
         // The final lattice's contour, its material cut, the points the cut's round samples, and their answers so far.
         private RentedScope? m_contourProducts;
