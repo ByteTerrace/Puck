@@ -242,13 +242,10 @@ public sealed partial class RenderGraphRuntime {
 
             return;
         }
-        // A render its package withholds records nothing: its image waits on work the frame's preparation ran,
-        // which another recording would only queue GPU work ahead of. Its completed image stands published, a
-        // capture already reading it is polled, and the render is withdrawn so the next frame asks again.
-        if (
-            (LatestOf(index: index, latch: in m_latch).Frame >= 0) &&
-            (PackageReasonOf(index: index, kind: PackageReason.Withheld) is { } withheld)
-        ) {
+        // Preparation may still lack the binding for a first build. A held render keeps only an image still
+        // covered by this latch. The schedule asks again next frame even if nothing has been published yet.
+        var published = LatestOf(index: index, latch: in m_latch).Frame >= 0;
+        if (PackageReasonOf(index, PackageReason.Withheld, published) is { } withheld) {
             if (index == m_captureInstance) {
                 node.PollCapture();
             }

@@ -177,9 +177,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// (<see cref="SdfWorldResidency.LightingPending"/>): the work runs on the pool or through the residency's background
     /// GPU work, which its staging drives (<see cref="SdfWorldResidency.Stage"/>), so a recording of the held frame would
     /// only take the GPU from it.</remarks>
-    public string? WithheldOf(string instance) {
+    public string? WithheldOf(string instance, bool published) {
         lock (m_gate) {
-            return ((m_entries.TryGetValue(key: instance, value: out var entry) && entry.Residency is { } residency) ? HeldOf(residency: residency) : null);
+            // A session can be read before its host films it. Keep the request pending without building passes
+            // for another camera. Once resolved, the first recording still advances source and lighting work.
+            if (!m_entries.TryGetValue(instance, out var entry) || entry.View is not { Residency.IsReleased: false } view) {
+                return "the host has not resolved the requested SDF view";
+            }
+            return published ? HeldOf(view.Residency) : null;
         }
     }
     // The one reason a residency's views wait on work outside their recording: the frame source's first, then lighting.
@@ -213,6 +218,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     public async ValueTask<IDisposable?> BuildAsync(RenderGraphPackageRecorderContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(argument: context);
 
+        var generation = context.Generation.Current;
         Entry? entry;
 
         lock (m_gate) {
@@ -222,11 +228,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             );
         }
 
-        if (entry?.View is not { } view) {
-            throw new InvalidOperationException(message: $"Instance '{context.Instance}' renders no SDF view its host resolves.");
-        }
-
-        view.Residency.Retain();
+        if (entry?.View is not { } view) { throw Pending(); }
+        try { view.Residency.Retain(); }
+        catch (ObjectDisposedException) when (view.Residency.IsReleased) { throw Pending(); }
 
         SdfWorldTables ready;
 
@@ -240,11 +244,16 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                 await tables.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken).OnJobs();
             }
             ready = await view.Residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).OnJobs();
+            // A late build can outlive its binding or its delivery span. Never install passes for a departed
+            // residency. A camera moving within the same residency is fitted again before recording.
+            if (generation != context.Generation.Current || !ReferenceEquals(entry.View?.Residency, view.Residency)) { throw Pending(); }
         } catch {
             view.Residency.Release();
             throw;
         }
         return new Built(tables: ready, view: view);
+
+        RenderGraphPackagePendingException Pending() => new($"Instance '{context.Instance}' awaits its host's SDF view.");
     }
     // Whether a views pass shades in bins: its fragment gave it the filter record to read (SdfWorldPackage.WithBins).
     internal static bool ShadesInBins(RenderGraphPackageRecorderContext context) =>

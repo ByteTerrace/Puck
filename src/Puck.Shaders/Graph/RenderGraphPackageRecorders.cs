@@ -6,6 +6,11 @@ using Puck.Hosting;
 
 namespace Puck.Shaders;
 
+/// <summary>A package lost a required binding between frame preparation and its asynchronous build.
+/// The graph discards that build and leaves the candidate available for another prepared frame.</summary>
+/// <param name="message">The binding the package still needs.</param>
+public sealed class RenderGraphPackagePendingException(string message) : InvalidOperationException(message);
+
 /// <summary>Named images sampled at a recording's latch and held until its submission retires.</summary>
 public readonly struct RenderGraphFrameSamples {
     private readonly RenderGraphExternalReads? m_reads;
@@ -391,15 +396,14 @@ public interface IRenderGraphPackageFactory {
     /// <param name="instance">The instance whose recording just submitted.</param>
     /// <returns>The pending work, or null.</returns>
     string? WaitingOf(string instance) => null;
-    /// <summary>Returns why recording an instance's passes this frame would complete nothing, or null when they record:
-    /// its image waits on work the package runs outside them (in <see cref="PrepareRender"/>), which another recording
-    /// would only queue GPU work ahead of. The runtime asks once the frame's renders are prepared, of an instance that has
-    /// a completed image; it records no pass of an instance a package withholds, leaves that image published, reports
-    /// the instance waiting for the reason and asks again on the next frame. A wait that recording advances is
+    /// <summary>Returns why the package cannot build or record this frame. The runtime asks after preparation,
+    /// before starting even the first build. It leaves any valid publication standing and tries again next frame.
+    /// Work which needs the first recording to progress must allow it. A wait that recording advances is
     /// <see cref="WaitingOf"/>'s instead.</summary>
     /// <param name="instance">The instance whose render was prepared.</param>
+    /// <param name="published">Whether the instance already has an image under the current delivery latch.</param>
     /// <returns>The work the image waits on, or null.</returns>
-    string? WithheldOf(string instance) => null;
+    string? WithheldOf(string instance, bool published) => null;
     /// <summary>Names the retained package state the instance consumes that contains unfilled external pixels, or
     /// returns <see langword="null"/> when none does. This joins the current graph inputs' taint; replacing those inputs
     /// cannot relabel an older retained result. The name reaches a waiting capture's reason, so it says which state holds
