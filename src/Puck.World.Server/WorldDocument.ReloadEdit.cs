@@ -173,6 +173,10 @@ public sealed partial class WorldDocument {
         if (kind == WorldInstallKind.Value) {
             InstallRuntimeStateValue(definition: candidate, rows: rows);
             detail = $", state rows re-seeded {rows.Count}, state kept";
+        } else if (kind == WorldInstallKind.ReconnectGrace) {
+            Host.Population.AdoptReconnectGrace(candidate);
+            InstallRows(candidate);
+            detail = ", reconnect grace updated, state kept";
         } else {
             InstallPresentation(definition: candidate);
             AdoptProductInputs(addons: null, envelope: envelopeInputs, machines: null);
@@ -188,9 +192,11 @@ public sealed partial class WorldDocument {
     // against. While `previous` is the admitted live document the verdict is the whole document's
     // (WorldDefinitionValidator.TryValidateChange), so nothing prepared from the candidate validates it again.
     private bool TryValidateEdit(WorldInstallKind kind, WorldDefinition candidate, WorldDefinition previous, IReadOnlyList<string> rows, out string reason) =>
-        ((kind == WorldInstallKind.Value)
-            ? WorldDefinitionValidator.TryValidateTouchedStateRows(definition: candidate, reason: out reason, rowNames: rows)
-            : WorldDefinitionValidator.TryValidateChange(after: candidate, before: previous, compilation: out _, machines: Host.Machines.ValidationCatalog, reason: out reason));
+        kind switch {
+            WorldInstallKind.Value => WorldDefinitionValidator.TryValidateTouchedStateRows(definition: candidate, reason: out reason, rowNames: rows),
+            WorldInstallKind.ReconnectGrace => WorldDefinitionValidator.TryValidateReconnectGrace(candidate.Population.ReconnectGraceSeconds, out reason),
+            _ => WorldDefinitionValidator.TryValidateChange(after: candidate, before: previous, compilation: out _, machines: Host.Machines.ValidationCatalog, reason: out reason),
+        };
     private string AcceptReload(WorldRebuildRequest request, Principal principal, WorldDefinition next, string contentHash, byte[]? patch, WorldDrawPositions? drawPositions = null) {
         m_revision = new WorldSourceRevision(ContentHash: contentHash, Definition: next);
         if (request.Origin is WorldRebuildOrigin.Store) {

@@ -99,6 +99,16 @@ public readonly record struct WorldBodiesDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldArrivals? Arrivals = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldReconnect? Reconnect = null
 ) {
+    /// <summary>Longest admitted grace period for reconnecting in simulation seconds.</summary>
+    public const float MaximumReconnectGraceSeconds = 600f;
+
+    /// <summary>Whether the two populations agree on everything except the grace period for
+    /// future disconnects. Deserialization can have replaced otherwise identical lists.</summary>
+    /// <param name="other">The other population.</param>
+    /// <returns>Whether every other authored member has the same document form.</returns>
+    public bool SameExceptReconnectGrace(WorldBodiesDefaults other) => WorldJsonContext.Default.SameForm(
+        this with { ReconnectGraceSeconds = 0f }, other with { ReconnectGraceSeconds = 0f });
+
     /// <summary>Gets what a reconnect resumes and what a lapsed park does — <see cref="Reconnect"/>, or
     /// <see cref="WorldReconnect.Neutral"/> when the world authors none.</summary>
     [JsonIgnore]

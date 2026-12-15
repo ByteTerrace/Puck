@@ -415,6 +415,10 @@ public sealed partial class WorldDocument {
     // A presentation install retains the arena and simulation products. The tick delivers its final changed rows.
     private void InstallPresentation(WorldDefinition definition) {
         WorldBootWork.Count(kind: WorldBootWork.PresentationInstalls);
+        InstallRows(definition);
+    }
+
+    private void InstallRows(WorldDefinition definition) {
         m_pendingPresentationBasis ??= m_definition;
         Host.AdoptBound(definition: definition);
     }
@@ -435,4 +439,6 @@ public enum WorldInstallKind {
     /// <summary>The rules, the arena, the fields, the screens and, when the mutation reaches them, the population are
     /// rebuilt against the candidate.</summary>
     Full,
+    /// <summary>Only the grace period applied to future disconnects changes. Existing deadlines stand.</summary>
+    ReconnectGrace,
 }

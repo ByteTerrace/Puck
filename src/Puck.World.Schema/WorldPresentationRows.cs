@@ -6,19 +6,31 @@ using Puck.SignedDistance;
 namespace Puck.World;
 
 /// <summary>The rows that moved in a definition a stream already holds: creations replaced in its roster, changes to its
-/// metadata and shade table, placement rows replaced at their ordinals and placement holdings. A replica stream whose frame moved
+/// metadata, reconnect grace and shade table, placement rows replaced at their ordinals and placement holdings. A replica stream whose frame moved
 /// with values alone is handed its moved placement rows here rather than its whole document
 /// (<see cref="WorldDeliveryCursor.TryDeliverPlacements"/>).</summary>
 public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations, WorldPresentationShade[] Shades, bool HasCreations, bool HasShades) {
     private byte[]? m_payload;
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool ChangesProjectionDependencies { get; init; }
-    /// <summary>The document parts a presentation-row delivery can carry.</summary>
+    /// <summary>The sections a presentation install can replace. A reconnect edit carries
+    /// one scalar separately and never grants a replacement of the population section.</summary>
     public static WorldDocumentInputs Parts { get; } = WorldDocumentInputs.Of(WorldDocumentInput.Prototypes, WorldDocumentInput.Shades, WorldDocumentInput.Metadata);
     /// <summary>Gets the replica's replacement metadata. An absent edit keeps the old section.
     /// A present edit with a null section removes it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public WorldPresentationMetadata? Metadata { get; init; }
+    /// <summary>Gets the replica's new grace period for future disconnects, if it moved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public float? ReconnectGraceSeconds { get; init; }
+    private bool ValidGrace => ReconnectGraceSeconds is null or (>= 0f and <= WorldBodiesDefaults.MaximumReconnectGraceSeconds);
+
+    internal static bool CanAdvance(WorldDefinition before, WorldDefinition after) {
+        var extra = WorldDocumentInputs.Changed(before, after).Except(Parts);
+        return extra.IsEmpty || (extra == WorldDocumentInputs.Of(WorldDocumentInput.Bodies) &&
+            before.PopulationRaw is { } old && after.PopulationRaw is { } next && old.SameExceptReconnectGrace(next));
+    }
+
     /// <summary>Gets the placement rows replaced at their ordinals, in ascending ordinal order, each keeping the id the
     /// held row has there.</summary>
     public WorldPresentationPlacement[] Placements { get; init; } = [];
@@ -28,7 +40,7 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
     public WorldPresentationHolding[] Holdings { get; init; } = [];
     /// <summary>Gets the number of rows the delivery carries.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public int Count => Creations.Length + Shades.Length + Placements.Length + Holdings.Length + (Metadata is null ? 0 : 1);
+    public int Count => Creations.Length + Shades.Length + Placements.Length + Holdings.Length + (Metadata is null ? 0 : 1) + (ReconnectGraceSeconds.HasValue ? 1 : 0);
     /// <summary>Gets whether the delivery moves a placement row.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool MovesPlacements => ((Placements.Length + Holdings.Length) != 0);
@@ -67,6 +79,8 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
         shades.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Name, right.Name));
         return new([.. creations], [.. shades], after.CreationsRaw is not null, after.ShadesRaw is not null) {
             Metadata = ReferenceEquals(before.Metadata, after.Metadata) ? null : new(after.Metadata),
+            ReconnectGraceSeconds = before.Population.ReconnectGraceSeconds == after.Population.ReconnectGraceSeconds
+                ? null : after.Population.ReconnectGraceSeconds,
             ChangesProjectionDependencies = projectionDependencies
         };
     }
@@ -79,6 +93,7 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
     /// <summary>Applies a delivery to the same roster, preserving the recipient's other rows and state.</summary>
     public bool TryApply(WorldDefinition held, [NotNullWhen(true)] out WorldDefinition? changed) {
         changed = null;
+        if (!ValidGrace || (ReconnectGraceSeconds.HasValue && held.PopulationRaw is null)) { return false; }
         if ((!HasCreations && held.Creations.Count != 0) || (!HasShades && Shades.Any(static row => row.Definition is not null))) { return false; }
         if (MovesHoldingsOnly && HasCreations == (held.CreationsRaw is not null) && HasShades == (held.ShadesRaw is not null)) {
             return TryApplyPlacements(held, out changed);
@@ -96,6 +111,7 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
         }
         changed = held with {
             CreationsRaw = HasCreations ? creations ?? [] : null,
+            PopulationRaw = ReconnectGraceSeconds is { } grace ? held.Population with { ReconnectGraceSeconds = grace } : held.PopulationRaw,
             Metadata = Metadata is { } edit ? edit.Section : held.Metadata
         };
         // ShadesRaw reads the table the uses derive, so it is set only when the delivery moves it: setting it back
@@ -148,13 +164,13 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
     [System.Text.Json.Serialization.JsonIgnore]
     public ReadOnlyMemory<byte> Payload => m_payload ??= CanonicalJsonDocument.SerializeCompact(this, WorldJsonContext.Default.For<WorldPresentationRows>());
 
-    /// <summary>Reads a replica's row payload at the wire boundary. The wire carries creations, shades and metadata. A
+    /// <summary>Reads a replica's row payload at the wire boundary. The wire carries creations, shades, metadata and reconnect grace. A
     /// payload naming a placement row or holding is refused, since a placement crossing a process boundary arrives
     /// in a whole document, whose door resolves its state references.</summary>
     public static bool TryDeserialize(ReadOnlySpan<byte> payload, [NotNullWhen(true)] out WorldPresentationRows? rows) {
         try {
             rows = JsonSerializer.Deserialize(payload, WorldJsonContext.Untrusted.For<WorldPresentationRows>());
-            return rows is { Creations: not null, Shades: not null, Placements.Length: 0, Holdings.Length: 0 } &&
+            return rows is { Creations: not null, Shades: not null, Placements.Length: 0, Holdings.Length: 0 } && rows.ValidGrace &&
                 Array.TrueForAll(rows.Creations, static row => row is { Row: not null }) &&
                 Array.TrueForAll(rows.Shades, static row => row is { Name.Length: > 0 });
         } catch (Exception error) when (WorldJsonPayload.IsParseFailure(error)) {

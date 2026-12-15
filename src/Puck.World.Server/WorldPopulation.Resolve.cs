@@ -13,6 +13,9 @@ public sealed partial class WorldPopulation {
     // Compile the definition's sim-affecting sections to the fixed-point tables runtime simulation reads: the profileless
     // motion tuning, kit producer parameters, kit rows and their fixed compilations, and the resolved seat-kit row. Shared by the
     // constructor and Rebuild so a live retune quantizes through exactly the same path.
+    // A parked entry keeps its own deadline. Only a future disconnect consults this duration.
+    internal void AdoptReconnectGrace(WorldDefinition definition) => m_reconnectGraceTicks = definition.PopulationReconnectGraceTicks;
+
     private void CompileFixedTables(WorldDefinition definition, WorldSolidField? solids) {
         var previousNavigation = (m_navigation ?? null);
 
@@ -24,7 +27,7 @@ public sealed partial class WorldPopulation {
         m_peerVariation = definition.Population.PeerVariation;
         m_seatVariation = definition.Population.SeatVariation;
         m_peerColors = definition.Population.PeerColors;
-        m_reconnectGraceTicks = definition.PopulationReconnectGraceTicks;
+        AdoptReconnectGrace(definition);
         m_reconnect = definition.Population.ReconnectPolicy;
         // The validator admits only a floor that lands on a whole engine tick.
         _ = FixedTickConversion.TryDurationEngineTicksExact(

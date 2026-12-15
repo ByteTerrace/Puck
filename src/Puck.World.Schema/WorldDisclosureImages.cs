@@ -157,12 +157,20 @@ public sealed partial class WorldDisclosureImages {
         public void AdoptAppearance(WorldDefinition next, ContentPin before) {
             BeforeAppearance = before;
             BeforeAppearanceIdentity = Identity;
+            var graceChanged = Source.Population.ReconnectGraceSeconds != next.Population.ReconnectGraceSeconds;
             Source = next;
-            Composed = Composed with { CreationsRaw = next.CreationsRaw, ShadesRaw = next.ShadesRaw, Metadata = next.Metadata };
+            Composed = Refresh(Composed);
             FrameDocument = Composed with { StateRaw = FrameState };
-            if (Disclosed is { } held) {
-                Disclosed = held with { CreationsRaw = next.CreationsRaw, ShadesRaw = next.ShadesRaw, Metadata = next.Metadata };
-            }
+            if (Disclosed is { } held) { Disclosed = Refresh(held); }
+
+            WorldDefinition Refresh(WorldDefinition document) => document with {
+                CreationsRaw = next.CreationsRaw,
+                ShadesRaw = next.ShadesRaw,
+                Metadata = next.Metadata,
+                PopulationRaw = graceChanged && document.PopulationRaw is { } population
+                    ? population with { ReconnectGraceSeconds = next.Population.ReconnectGraceSeconds }
+                    : document.PopulationRaw,
+            };
         }
         public void AdoptValues(WorldDefinition next) => Source = next;
 
@@ -964,7 +972,7 @@ public sealed partial class WorldDisclosureImages {
         }
 
         if (ReferenceEquals(entry.Arena, view.Arena) && entry.Revision == view.Arena.DisclosureRevision &&
-            WorldDocumentInputs.Changed(entry.Source, source).Except(WorldPresentationRows.Parts).IsEmpty &&
+            WorldPresentationRows.CanAdvance(entry.Source, source) &&
             !FrameRowsMoved(audience, entry)) {
             entry.AdoptAppearance(source, FrameOf(entry));
             return entry;

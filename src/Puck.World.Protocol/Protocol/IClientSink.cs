@@ -24,7 +24,7 @@ public interface IClientSink {
     /// <param name="stream">The stamp of the record in its stream.</param>
     void DeliverDefinition(WorldDefinition definition, WorldDocumentVersion version, in WorldStreamStamp stream);
     /// <summary>Delivers rows that moved over the definition this stream already holds: replaced creations, shade
-    /// programs and placement rows, and placement holdings (<see cref="WorldPresentationRows"/>). The rows are the whole
+    /// programs, metadata, reconnect grace, placement rows and placement holdings (<see cref="WorldPresentationRows"/>). The rows are the whole
     /// delivery: a sink applies them to what it holds (<see cref="WorldPresentationRows.TryApply"/>) and is handed no
     /// other document, so no sink can take a definition the stream did not disclose to it.</summary>
     /// <param name="rows">The rows that moved.</param>

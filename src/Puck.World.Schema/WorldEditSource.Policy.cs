@@ -24,15 +24,7 @@ internal sealed partial class WorldEditSource {
         }
         if (changed.Contains(WorldDocumentInput.Bodies)) {
             if (before.PopulationRaw is not { } bodies || after.PopulationRaw is not { } next) { return false; }
-            var policy = bodies with {
-                ReconnectGraceSeconds = next.ReconnectGraceSeconds,
-                SleepAfterSeconds = next.SleepAfterSeconds,
-            };
-            // The population is a struct containing lists. Compare their canonical contents,
-            // including the complete arrival and placement policy, across a fresh parse.
-            var expected = WorldDefinitionSerialization.Serialize(new WorldDefinition { PopulationRaw = policy });
-            var actual = WorldDefinitionSerialization.Serialize(new WorldDefinition { PopulationRaw = next });
-            if (!expected.AsSpan().SequenceEqual(actual)) { return false; }
+            if (!(bodies with { SleepAfterSeconds = next.SleepAfterSeconds }).SameExceptReconnectGrace(next)) { return false; }
         }
         return true;
     }

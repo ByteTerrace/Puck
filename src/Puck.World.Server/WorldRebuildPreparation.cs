@@ -94,6 +94,13 @@ internal sealed record WorldRebuildPreparation(WorldRebuildRequest Request, Prin
                             reload = prepared with { Validated = true };
                         }
                         break;
+                    case WorldInstallKind.ReconnectGrace:
+                        if (!WorldDefinitionValidator.TryValidateReconnectGrace(prepared.Candidate.Population.ReconnectGraceSeconds, out var graceReason)) {
+                            failure = $"cross-document load proof failed before enqueue — {graceReason}";
+                        } else {
+                            reload = prepared with { Validated = true };
+                        }
+                        break;
                     case WorldInstallKind.Presentation:
                         if (!WorldDefinitionValidator.TryValidateChange(after: prepared.Candidate, before: Live, compilation: out _, machines: Machines, neighbours: Neighbours, proveNeighbours: true, reason: out var presentationReason)) {
                             failure = $"cross-document load proof failed before enqueue — {presentationReason}";
