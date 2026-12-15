@@ -64,7 +64,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     private static readonly Vector2[] Quarters = [new(x: 0.25f, y: 0.25f), new(x: 0.75f, y: 0.25f), new(x: 0.75f, y: 0.75f), new(x: 0.25f, y: 0.75f)];
 
     private readonly SdfContour m_contour;
-    internal (SdfFieldEvaluator Field, float Cell)? SeamField { get; init; }
+    internal (SdfFieldEvaluator Field, float Cell, int ProbeCost)? SeamField { get; init; }
     // The cut's state that stands across rounds is native storage charged to one owner, which Dispose releases.
     private readonly RentedScope m_scope;
     // Each vertex's site: the first vertex at its place, which the crease copies appended after it share.
@@ -635,9 +635,9 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                     m_phase = Phase.Seams;
                     return true;
                 case Phase.Seams:
-                    if (m_cut.SeamField is { } seams && m_positions.Length > m_cut.m_contour.VertexCount) {
+                    if (m_cut.SeamField is { } seams && (seams.Field.IndexesRegions || m_positions.Length > m_cut.m_contour.VertexCount)) {
                         m_seams ??= m_cut.m_contour.BeginSettleCut(m_positions.Memory, m_indices.Memory, m_sites.Memory,
-                            seams.Field, seams.Cell, m_scope.Allocator, m_scope.Owner);
+                            m_normals.Memory, m_indices.Length / 3 / seams.ProbeCost, seams.Field, seams.Cell, m_scope.Allocator, m_scope.Owner);
                         if (!m_seams.Advance(budget)) { return false; }
                         m_seams.Dispose();
                         m_seams = null;

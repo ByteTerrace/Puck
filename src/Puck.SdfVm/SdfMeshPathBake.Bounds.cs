@@ -37,6 +37,9 @@ public sealed partial class SdfMeshPathBake {
     private const int BoundBlock = SdfLatticeBand.Edge;
     // A lattice of fewer samples is sampled whole: its bounds would cost more walks than the samples they save.
     private const int BoundLeastSamples = 4096;
+    // A field below this cost is walked directly. Above it the projection keeps a
+    // regional index and the material cut limits its CPU probes to sparse candidates.
+    private const int DirectInstructions = 32;
     // The band, in cell diagonals, a sampled block's samples may lie within of the surface: the crossed cells' corners lie
     // within one diagonal of a zero, and their ring, sheet and gap tests read one more cell about them.
     private const float BoundBandDiagonals = 3f;
@@ -386,7 +389,7 @@ public sealed partial class SdfMeshPathBake {
             try {
                 var projection = SdfMeshAudit.Field(group: group, program: program);
                 yield return false;
-                var build = new SdfFieldEvaluator.ProjectionBuild(projection, SdfFieldReading.Render, regional: projection.InstructionCount > 32);
+                var build = new SdfFieldEvaluator.ProjectionBuild(projection, SdfFieldReading.Render, regional: projection.InstructionCount > DirectInstructions);
                 while (true) {
                     try {
                         if (build.Advance(StageJob.Budget)) { evaluator = build.Result; break; }

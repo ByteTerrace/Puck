@@ -94,9 +94,42 @@ public sealed class SdfLatticeRoundLawTests {
         var original = new SdfContour(MemoryMarshal.Cast<Vector3, float>(vertices.AsSpan(0, 3)).ToArray(),
             new float[9], new[] { 1, 0, 2, 2 }, new[] { material });
         uint[] triangles = [0, 1, 4, 1, 0, 2];
-        using var cut = original.BeginSettleCut(vertices, triangles, new[] { 0, 1, 2, 3, 3 }, field, 0.005f, null, null);
+        using var cut = original.BeginSettleCut(vertices, triangles, new[] { 0, 1, 2, 3, 3 },
+            ReadOnlyMemory<Vector3>.Empty, 0, field, 0.005f, null, null);
         while (!cut.Advance(WorkBudget.Until(1))) { }
         Assert.Equal(vertices[3], vertices[4]);
+        for (var i = 0; i < triangles.Length; i += 3) {
+            var a = vertices[triangles[i]];
+            Assert.True(Vector3.Cross(vertices[triangles[i + 1]] - a, vertices[triangles[i + 2]] - a).Z > 0f);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void AnIndexedRimUsesTheWholeWeldedSiteOrLeavesTheLatticePlacement(int limit) {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        using var field = new SdfFieldEvaluator(builder.Plane(Vector3.UnitZ, 0f, material).Build(),
+            SdfFieldReading.Render, regional: true);
+        Vector3[] vertices = [Vector3.Zero, new(0.01f, 0f, 0f), new(0.003f, -0.01f, 0f),
+            new(0.003f, -0.0005f, 0f), Vector3.Zero, new(0.01f, 0f, 0f)];
+        // Each face agrees perfectly with its own corners. Only the two copies at the
+        // crease reveal that the first triangle is on the wrong side of the field.
+        Vector3[] normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ];
+        var original = new SdfContour(MemoryMarshal.Cast<Vector3, float>(vertices.AsSpan()).ToArray(),
+            MemoryMarshal.Cast<Vector3, float>(normals.AsSpan()).ToArray(), new[] { 4, 5, 3, 3, 1, 0, 2, 2 }, new[] { material, material });
+        var before = vertices.ToArray();
+        uint[] triangles = [4, 5, 3, 1, 0, 2];
+        using var pass = original.BeginSettleCut(vertices, triangles, new[] { 0, 1, 2, 3, 0, 1 },
+            normals, limit, field, 0.005f, null, null);
+        while (!pass.Advance(WorkBudget.Until(1))) { }
+        if (limit == 1) {
+            Assert.Equal(before, vertices);
+            return;
+        }
+        Assert.Equal(vertices[0], vertices[4]);
+        Assert.Equal(vertices[1], vertices[5]);
         for (var i = 0; i < triangles.Length; i += 3) {
             var a = vertices[triangles[i]];
             Assert.True(Vector3.Cross(vertices[triangles[i + 1]] - a, vertices[triangles[i + 2]] - a).Z > 0f);

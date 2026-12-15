@@ -10,19 +10,22 @@ namespace Puck.SignedDistance.Baking;
 // with the same analytic field that placed the crossings. Use the welded fan before its
 // crease copies are made, so a placement changes every incident triangle together.
 public sealed partial record SdfContour {
-    /// <summary>Checks new triangles across a material seam against the original field. A cut welds
+    /// <summary>Checks triangles across material seams and sharp rims against the original field. A cut welds
     /// crease copies by position so the incident triangles on both sides follow any correction.</summary>
     /// <param name="vertices">All original and cut positions in vertex order.</param>
     /// <param name="indices">The material triangles.</param>
     /// <param name="sites">The first vertex at each welded position.</param>
+    /// <param name="normals">The shading normal at each original or cut position.</param>
+    /// <param name="indexedLimit">Maximum candidate faces for a field with a regional index.</param>
     /// <param name="field">The group's projected field.</param>
     /// <param name="cell">The finest spacing in metres.</param>
     /// <param name="allocator">The group's allocator.</param>
     /// <param name="workspace">The group's native charge.</param>
     /// <returns>Work resumed between fan and triangle checks.</returns>
     public SdfLatticeSteps BeginSettleCut(Memory<Vector3> vertices, ReadOnlyMemory<uint> indices, ReadOnlyMemory<int> sites,
-        SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) =>
-        new(SdfContourRims.SettleCut(this, vertices, indices, sites, field, cell, allocator, workspace));
+        ReadOnlyMemory<Vector3> normals, int indexedLimit, SdfFieldEvaluator field, float cell,
+        IAllocator? allocator, IAllocationObserver? workspace) =>
+        new(SdfContourRims.SettleCut(this, vertices, indices, sites, normals, indexedLimit, field, cell, allocator, workspace));
 }
 
 internal static class SdfContourRims {
@@ -46,22 +49,58 @@ internal static class SdfContourRims {
     }
 
     public static IEnumerable<bool> SettleCut(SdfContour contour, Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
-        ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) {
-        if (contour.VertexCount >= vertices.Length || !(cell > 0f)) { yield break; }
+        ReadOnlyMemory<int> sites, ReadOnlyMemory<Vector3> normals, int indexedLimit,
+        SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) {
+        var indexed = field.IndexesRegions;
+        if (!(cell > 0f) || (indexed ? indexedLimit < 1 : contour.VertexCount >= vertices.Length)) { yield break; }
         var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
         using var starts = new OwnedBuffer<int>(allocator, workspace);
         using var around = new OwnedBuffer<int>(allocator, workspace);
         var fan = new Fan(contour, default, default, starts, around, field, spacing, cell, vertices, indices, sites);
         using var turns = new OwnedBuffer<int>(allocator, workspace);
-        for (var i = 0; i < indices.Length; i += 3) {
-            if ((i & 31) == 0) { yield return false; }
-            if (indices.Span[i] < contour.VertexCount && indices.Span[i + 1] < contour.VertexCount &&
-                indices.Span[i + 2] < contour.VertexCount) { continue; }
-            if (fan.Reversed(fan.Cut(i / 3), out _)) { turns.Add(i / 3); }
+        if (indexed) {
+            // A smooth-looking face can lie on the opposite side of a thin sheet. Mark the
+            // entire welded site when two of its shading normals disagree across a crease.
+            // Use the incident offsets as marks until we know a fan will be needed.
+            starts.Resize(vertices.Length);
+            for (var i = 0; i < vertices.Length; i++) {
+                if ((i & 2047) == 0) { yield return false; }
+                var site = sites.Span[i];
+                if (site != i && Vector3.Dot(normals.Span[site], normals.Span[i]) < SdfContour.CreaseCosine) {
+                    starts[site] = 1;
+                }
+            }
+            for (var i = 0; i < indices.Length; i += 3) {
+                if ((i & 255) == 0) { yield return false; }
+                var a = (int)indices.Span[i];
+                var b = (int)indices.Span[i + 1];
+                var c = (int)indices.Span[i + 2];
+                if ((starts[sites.Span[a]] | starts[sites.Span[b]] | starts[sites.Span[c]]) == 0 &&
+                    Agrees(vertices.Span[a], vertices.Span[b], vertices.Span[c],
+                        normals.Span[a] + normals.Span[b] + normals.Span[c])) { continue; }
+                // Decide on the whole group before changing any vertex. A dense indexed
+                // field keeps the lattice placement, regardless of triangle order.
+                if (turns.Length >= indexedLimit) { yield break; }
+                turns.Add(i / 3);
+            }
+            starts.Clear();
+            var kept = 0;
+            for (var i = 0; i < turns.Length; i++) {
+                if ((i & 31) == 0) { yield return false; }
+                if (fan.Reversed(fan.Cut(turns[i]), out _)) { turns[kept++] = turns[i]; }
+            }
+            turns.Resize(kept);
+        } else {
+            for (var i = 0; i < indices.Length; i += 3) {
+                if ((i & 31) == 0) { yield return false; }
+                if (indices.Span[i] < contour.VertexCount && indices.Span[i + 1] < contour.VertexCount &&
+                    indices.Span[i + 2] < contour.VertexCount) { continue; }
+                if (fan.Reversed(fan.Cut(i / 3), out _)) { turns.Add(i / 3); }
+            }
         }
         if (turns.Length == 0) { yield break; }
 
-        // Build the incident lists only when a new seam triangle actually turned. Fill backwards,
+        // Build the incident lists only when a candidate triangle actually turned. Fill backwards,
         // leaving the prefix table at the first entry of each vertex.
         starts.Resize(vertices.Length + 1);
         around.Resize(indices.Length, clear: false, preserve: false);
@@ -89,6 +128,17 @@ internal static class SdfContourRims {
         }
     }
 
+    // At a crease the three measured normals can belong to different faces.
+    // Elsewhere omit a probe if their mean is within the shading crease
+    // tolerance of the face, including the loss of length from disagreement.
+    private static readonly float Agreement = (float)(1.0 + 2.0 * SdfContour.CreaseCosine);
+
+    private static bool Agrees(Vector3 a, Vector3 b, Vector3 c, Vector3 mean) {
+        var area = Vector3.Cross(b - a, c - a);
+        var dot = Vector3.Dot(mean, area);
+        return dot > 0f && dot * dot >= Agreement * Agreement * area.LengthSquared();
+    }
+
     private readonly record struct Triangle(int A, int B, int C);
 
     private sealed class Fan(SdfContour contour, Memory<int> quads, Memory<sbyte> axes, OwnedBuffer<int> starts,
@@ -105,23 +155,17 @@ internal static class SdfContourRims {
         private Vector3 Slope(Vector3 point) => field.TryGradient(Fixed(point), out var slope, spacing)
             ? slope.ToVector3() : Vector3.Zero;
 
-        // At a crease the three measured normals can belong to different faces.
-        // Elsewhere omit a probe if their mean is within the shading crease
-        // tolerance of the face, including the loss of length from disagreement.
-        private static readonly float Agreement = (float)(1.0 + 2.0 * SdfContour.CreaseCosine);
-
         public bool Reversed(Triangle t, out Vector3 normal) {
             normal = default;
             var a = Point(t.A);
             var b = Point(t.B);
             var c = Point(t.C);
-            var area = Vector3.Cross(b - a, c - a);
             if (vertices.IsEmpty) {
                 var mean = contour.NormalOf(t.A) + contour.NormalOf(t.B) + contour.NormalOf(t.C);
-                var dot = Vector3.Dot(mean, area);
-                if (dot > 0f && dot * dot >= Agreement * Agreement * area.LengthSquared() &&
+                if (Agrees(a, b, c, mean) &&
                     (!contour.HasFeatures || !(contour.Features.Span[t.A] || contour.Features.Span[t.B] || contour.Features.Span[t.C]))) { return false; }
             }
+            var area = Vector3.Cross(b - a, c - a);
             var slope = Slope((a + b + c) / 3f);
             if (!(Vector3.Dot(area, slope) < 0f)) { return false; }
             normal = Vector3.Normalize(slope);

@@ -49,7 +49,9 @@ Each group goes through five stages on the engine's job pool, as background `Bak
 
 An air gap can narrow to a line inside a cell. A thin solid can also end in a crease there. The two sharpest opposing tangent planes determine a common line. The contour joins the sides of a thin solid only if that line enters the cell.
 
-After welding a small field program, `SdfContourRims` checks suspect faces against the projected field at their centres. It tries moving one corner at a time, including along the tangent that increases signed area. Every proposed placement checks the triangles sharing that vertex against the lattice and the field before the contour splits the shading normals. Larger programs with regional indexes use their measured crossing normals throughout placement, welding and the choice of diagonal. This avoids a separate walk through a large instruction set at each trial point.
+After welding a small field program, `SdfContourRims` checks suspect faces against the projected field at their centres. It tries moving one corner at a time, including along the tangent that increases signed area. Every proposed placement checks the triangles sharing that vertex against the lattice and the field before the contour splits the shading normals. Larger programs with regional indexes use their measured crossing normals throughout placement, welding and the choice of diagonal.
+
+After the material cut, an indexed program checks faces whose corner normals disagree with the face or whose welded site carries normals on both sides of a crease. Each probe costs the number of 32-instruction walks needed to read the whole group. If the candidate list would cost more than one direct walk per triangle, the entire group keeps the lattice placement.
 
 A material cut can put the centre of a newly split triangle on the other side of a sharp rim. Compact fields check those triangles again after bisection. If a face turns inward, the cut builds the incident triangles for each welded position and tests each move against both sides of the seam. All shading copies of the position move together.
 
