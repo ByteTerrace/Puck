@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
@@ -482,8 +483,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     /// <summary>
     /// The build of a cut's mesh (<see cref="BeginBuild"/>) as resumable work, in phases: the weld of the contour's
     /// vertices into sites while it stands unfinished, the contour's vertices, each quad by the quarter rule or cut along
-    /// its boundary, the split of every triangle that holds a quartered edge whole, the copy of the lists into the mesh's
-    /// planes, and the mesh, whose constructor checks the planes whole in one step. Each phase keeps a cursor over its items
+    /// its boundary, the split of every triangle that holds a quartered edge whole, the closure of seams and
+    /// opposed fans, then the copy and validation of the final planes. Each phase keeps a cursor over its items
     /// and reads its budget every stride of them, and the build reads it between phases. The lists and tables are native
     /// working storage charged to the cut's owner, released once the mesh is made, the build fails, or it is disposed; the
     /// mesh's planes are the products' (managed without products), which the build never releases, so disposal after
@@ -546,6 +547,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         private SdfMesh? m_mesh;
         private SdfMesh.Construction? m_check;
         private SdfLatticeSteps? m_seams;
+        private StrongBox<bool>? m_moved;
 
         // The phases in order; a build past them has ended, its mesh taken or not, and one failed or disposed unfinished
         // runs no more.
@@ -556,6 +558,8 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             Splits,
             Seams,
             Topology,
+            Fans,
+            Codes,
             Copy,
             Mesh,
             Ended,
@@ -671,6 +675,31 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                     m_seams = null;
                     Within();
                     worked = true;
+                    m_phase = Phase.Fans;
+                    return true;
+                case Phase.Fans:
+                    // The closed shell now has all neighbours, including faces created at a split T.
+                    // Its incident lists replace the topology scratch and retire before the product copy.
+                    if (m_cut.SeamField is { } final) {
+                        m_moved ??= new StrongBox<bool>();
+                        m_seams ??= m_cut.m_contour.BeginSettleFans(m_positions.Memory, m_indices.Memory,
+                            m_sites.Memory, final.Field, final.Cell, m_scope.Allocator, m_scope.Owner, m_moved);
+                        if (!m_seams.Advance(budget)) { return false; }
+                        m_seams.Dispose();
+                        m_seams = null;
+                        worked = true;
+                    }
+                    m_phase = Phase.Codes;
+                    return true;
+                case Phase.Codes:
+                    // Even a move of less than a storage step can give two different sites one code.
+                    if (m_moved is { Value: true }) {
+                        m_seams ??= SdfMeshShell.BeginRecode(m_positions, m_sites, m_scope.Allocator, m_scope.Owner);
+                        if (!m_seams.Advance(budget)) { return false; }
+                        m_seams.Dispose();
+                        m_seams = null;
+                        worked = true;
+                    }
                     (m_phase, m_next) = (Phase.Copy, 0);
                     return true;
                 case Phase.Copy:

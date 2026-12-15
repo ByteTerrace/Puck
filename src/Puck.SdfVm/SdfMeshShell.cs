@@ -22,6 +22,17 @@ public static class SdfMeshShell {
         IAllocator? allocator, IAllocationObserver? owner) =>
         new(Close(positions, sites, indices, materials, normals, triangleLimit, vertexLimit, allocator, owner));
 
+    internal static Puck.SignedDistance.Baking.SdfLatticeSteps BeginRecode(OwnedBuffer<Vector3> positions,
+        OwnedBuffer<int> sites, IAllocator? allocator, IAllocationObserver? owner) =>
+        new(Recode(positions, sites, allocator, owner));
+
+    private static IEnumerable<bool> Recode(OwnedBuffer<Vector3> positions, OwnedBuffer<int> sites,
+        IAllocator? allocator, IAllocationObserver? owner) {
+        using var heads = OwnedBuffer<int>.OfLength(allocator, positions.Length, true, owner);
+        using var links = OwnedBuffer<int>.OfLength(allocator, positions.Length, true, owner);
+        foreach (var step in SeparateGridSites(positions, sites, heads, links)) { yield return step; }
+    }
+
     private static IEnumerable<bool> SeparateGridSites(OwnedBuffer<Vector3> positions, OwnedBuffer<int> sites,
         OwnedBuffer<int> buckets, OwnedBuffer<int> chain) {
         var low = new Vector3(float.PositiveInfinity);

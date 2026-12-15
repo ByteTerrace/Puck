@@ -30,6 +30,8 @@ public sealed partial class SdfMeshPathBake {
     // The cut writes temporary and final planes together. A material island inside a face needs a centre
     // and edge middles even if every corner agrees. Search and quartering use disjoint, welded edge keys.
     // The original weld table and the shared edge index are already charged to the group's holdings.
+    // Seam, topology and final fan lists reuse this peak in sequence. Each is released before the next
+    // one starts and before the cut copies the position, normal, site, index and material planes.
     private static long CutBytes(SdfContour contour, SdfMeshMaterialCut cut) =>
         96L * contour.VertexCount + 192L * contour.QuadCount + 232L * cut.Edges +
         128L * cut.QuarterEdges + 224L * cut.QuarterFaces;
