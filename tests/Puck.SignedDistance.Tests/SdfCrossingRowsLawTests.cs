@@ -92,7 +92,8 @@ public sealed class SdfCrossingRowsLawTests {
             for (var i = 0; i < values.Length; i++) {
                 values[i] = Field(origin + new Vector3(i % side, i / side % side, i / (side * side)));
             }
-            using var lattice = new SdfSampledLattice(origin, Vector3.One, side, side, side, values, new int[values.Length]);
+            var account = new Ledger();
+            using var lattice = new SdfSampledLattice(origin, Vector3.One, side, side, side, values, new int[values.Length], observer: account);
             for (var fine = lattice.Refine(8, [gap]); !fine.IsEmpty; fine = lattice.RefineNear()) {
                 var measured = new float[fine.Length];
                 for (var i = 0; i < fine.Length; i++) {
@@ -127,7 +128,18 @@ public sealed class SdfCrossingRowsLawTests {
                 }
             }, distance, answers, default, 1f);
             lattice.AnswerSurface(0, distance, answers);
-            return (points.ToArray(), edges.ToArray(), lattice.Contour());
+            var listed = (Points: points.ToArray(), Edges: edges.ToArray());
+            if (queued) {
+                var held = account.Bytes;
+                var samples = lattice.MostFineSamples;
+                using var release = lattice.BeginReleaseSurfaceRows();
+                while (!release.Advance(WorkBudget.Until(1))) { }
+                Assert.True(held - account.Bytes >= 32L * listed.Points.Length + 8L * samples);
+                Assert.True(lattice.ListedSurfaceRows.Points.IsEmpty);
+                Assert.Equal(samples, lattice.MostFineSamples);
+                Assert.Throws<InvalidOperationException>(() => lattice.PlanSurfaceRows());
+            }
+            return (listed.Points, listed.Edges, lattice.Contour());
         }
     }
 

@@ -3634,7 +3634,7 @@ public sealed partial class SdfMeshPathBake {
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled?.Refinement, Measured: final.Sampled?.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
 
         if (refusal is null && surface.Rows > 0) {
-            AwaitContourRoom(group, final, surface.Bytes);
+            AwaitSurfaceRoom(group, final, surface.Bytes);
             return;
         }
         var empty = refusal is not null || points.IsEmpty;
@@ -3764,7 +3764,6 @@ public sealed partial class SdfMeshPathBake {
     }
 
     private void AppliedFinal(Group group, FinalLattice final, int samples) {
-        var sampled = final.Sampled!;
         final.Answered += samples;
         Publish(group: group, site: BakeGate.Final, apply: () => {
             group.InFlight = false;
@@ -3782,7 +3781,7 @@ public sealed partial class SdfMeshPathBake {
                 return;
             }
 
-            ScheduleContour(group: group, lattice: sampled);
+            ScheduleContour(group, final);
         });
     }
     private void ChooseSurface(Group group, FinalLattice final) {
@@ -3804,14 +3803,13 @@ public sealed partial class SdfMeshPathBake {
             final.CrossingTicks = Account(detail: new(Count: rows, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
                 group: group, since: started, stage: BakeStage.Crossings);
             _ = Interlocked.Add(ref m_accounts.NearMissed, sampled.NearCells.Missed);
-            AwaitContourRoom(group, final, bytes);
+            AwaitSurfaceRoom(group, final, bytes);
         });
     }
 
-    // Both paths know the row and crossing counts now. Resize the admission before building the rows.
-    private void AwaitContourRoom(Group group, FinalLattice final, long rowBytes) =>
-        Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + rowBytes + final.Sampled!.ContourWorkspaceBytes +
-            (final.Sampled.Geometry is null ? 0L : SdfGeometryPackets.Bytes(SdfGeometryKind.Contour, SdfGeometryPackets.MaxContourRows))),
+    // Reserve only the writes that stand while a surface dispatch waits for its answers.
+    private void AwaitSurfaceRoom(Group group, FinalLattice final, long rowBytes) =>
+        Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + rowBytes),
             static (bake, group, final) => bake.PublishSurface(group, final));
 
     // The rows are resumable work (SdfSampledLattice.BeginSurfaceRows), run from resume points across the stage's units
@@ -3827,6 +3825,7 @@ public sealed partial class SdfMeshPathBake {
         _ = Interlocked.Add(ref m_accounts.CertifiedFine, sampled.CertifiedSamples);
         _ = Interlocked.Add(ref m_accounts.CertifiedGradientCells, sampled.CertifiedGradientCells);
         (final.Points, final.Edges) = sampled.ListedSurfaceRows;
+        group.Memory.Narrow(group.Memory.Bytes);
         final.Stage = FinalStage.Surface;
         var ticks = Account(detail: new(Count: final.Points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
             group: group, since: started, stage: BakeStage.Crossings);
@@ -3840,7 +3839,7 @@ public sealed partial class SdfMeshPathBake {
             if (final.Points.Length == 0) {
                 group.Next = null;
                 group.Contouring = true;
-                ScheduleContour(group: group, lattice: final.Sampled!);
+                ScheduleContour(group, final);
                 return;
             }
             group.Next = FinalChunk(final: final, group: group);
@@ -4089,7 +4088,19 @@ public sealed partial class SdfMeshPathBake {
     // closure on entry, before any early return, and the answer methods return early on every chunk but a round's last.
     private void ScheduleLoad(Group group) => ScheduleStage(group: group, work: () => Load(group: group));
     private void ScheduleChooseSurface(Group group, FinalLattice final) => ScheduleStage(group: group, work: () => ChooseSurface(final: final, group: group));
-    private void ScheduleContour(Group group, SdfSampledLattice lattice) => ScheduleStage(group: group, work: () => Contour(group: group, lattice: lattice));
+    // By the last answer every ticket has consumed both vectors. Release the input and the
+    // row-to-sample maps on a worker before growing this same admission for extraction.
+    private void ScheduleContour(Group group, FinalLattice final) => ScheduleStage(group, () => {
+        if (!RefinementIsCurrent(group, final)) { return; }
+        var lattice = final.Sampled!;
+        final.Points = final.Edges = default;
+        var release = lattice.BeginReleaseSurfaceRows();
+        Advance(release, () => {
+            var packet = lattice.Geometry is null ? 0L :
+                SdfGeometryPackets.Bytes(SdfGeometryKind.Contour, SdfGeometryPackets.MaxContourRows);
+            WithWorkspace(group, checked(lattice.ContourWorkspaceBytes + packet), () => Contour(group, lattice));
+        }, release.Dispose);
+    });
     private void ScheduleSplit(Group group) => ScheduleStage(group, () =>
         WithWorkspace(group, FinishBytes(group.Contour!), () => Split(group)));
     private void ScheduleAdvance(Group group) => ScheduleStage(group: group, work: () => Advance(group: group));
@@ -4139,10 +4150,10 @@ public sealed partial class SdfMeshPathBake {
     private void Materials(Group group, SdfContour contour, SdfMeshBakeReport.StageStart started, SdfFieldEvaluator? field) {
         var cut = new SdfMeshMaterialCut(allocator: group.Allocator, contour: contour, owner: group.Memory,
             uniform: group.MaterialOrder.Length == 1 && group.Geometry.MaterialsClosed ? group.MaterialOrder[0] : null) {
-            // Charge an indexed probe at the full cost of scanning the group's branches.
-            // The whole candidate list must fit one direct field pass over the triangles.
+            // Price all branches even when the index usually skips most of them.
+            // Use a quarter of a direct walk per face to leave room for placement trials.
             SeamField = field is null ? null : (field, VectorFunctions.MinComponent(group.DiagnosticCell),
-                1 + (Math.Max(1, group.FieldInstructions) - 1) / DirectInstructions),
+                1 + (Math.Max(1, group.FieldInstructions) - 1) / (DirectInstructions / 4)),
         };
 
         var remaining = 0;

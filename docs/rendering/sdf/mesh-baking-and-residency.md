@@ -51,7 +51,7 @@ An air gap can narrow to a line inside a cell. A thin solid can also end in a cr
 
 After welding a small field program, `SdfContourRims` checks suspect faces against the projected field at their centres. It tries moving one corner at a time, including along the tangent that increases signed area. Every proposed placement checks the triangles sharing that vertex against the lattice and the field before the contour splits the shading normals. Larger programs with regional indexes use their measured crossing normals throughout placement, welding and the choice of diagonal.
 
-After the material cut, an indexed program checks faces whose corner normals disagree with the face or whose welded site carries normals on both sides of a crease. Each probe costs the number of 32-instruction walks needed to read the whole group. If the candidate list would cost more than one direct walk per triangle, the entire group keeps the lattice placement.
+After the material cut, an indexed program checks faces whose corner normals disagree with the face or whose welded site carries normals on both sides of a crease. The check prices the full group program in blocks of eight instructions. The candidate list must fit one such block per triangle on average, leaving room for placement trials at the rim. A denser group keeps the lattice placement.
 
 A material cut can put the centre of a newly split triangle on the other side of a sharp rim. Compact fields check those triangles again after bisection. If a face turns inward, the cut builds the incident triangles for each welded position and tests each move against both sides of the seam. All shading copies of the position move together.
 
@@ -59,7 +59,9 @@ A material cut can put the centre of a newly split triangle on the other side of
 
 A group retains its refinement plan, sign blocks, sorted crossing keys and contour planes between worker turns. The same lattice and contour operations also run synchronously for offline consumers. Refinement follows the original cell order, including the sheet pass's sorted distinct revisit list. Crease projection builds adjacency once and moves vertices in order, so later projections see earlier moves.
 
-One iterator owns each geometry packet through submission, readback and consumption. It suspends with no worker held. The continuation keeps the stage's CPU clock across the device wait. At most 65,536 sign rows or 8,192 patch rows travel together, and the GPU service fits each kernel's cost to its measured time per row.
+One iterator owns each geometry packet through submission, readback and consumption. It suspends with no worker held. The continuation keeps the stage's CPU clock across the device wait. At most 65,536 sign rows or 8,192 patch rows travel together, and the GPU service fits each kernel's cost to its measured time per row. When a larger slot needs provisioning, the service retries the same packet under the next deadline. The residency census reports queued packets, the retry count and the oldest working group.
+
+The bake reserves the surface input and answer planes when their row counts are known. After the last answer it returns the input vectors, edge rows and sample keys on a worker. Extraction then asks the same workspace owner for the contour plane and geometry packet capacity. A refused increase holds only the live inputs and waits for the pool to admit the continuation.
 
 A bake group charges both scratch and completed planes to its memory owner. Welds, fan edges, reverse witnesses and sample tables belong to the stage that uses them. As each plane's count becomes known, the stage writes directly into `SdfMeshStorage`. The group keeps those native planes through publication, including any planes read from a checkpoint. Parallel pieces take child scopes so one worker can grow its tables without changing another worker's list of allocations.
 

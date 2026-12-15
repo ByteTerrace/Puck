@@ -923,6 +923,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     private readonly OwnedBuffer<Vector4> m_points;
     // The surface rows' edge rows (SdfEdgeRoot.EdgeRow), one a row of m_points, zero for a row searched for no root.
     private readonly OwnedBuffer<Vector4> m_surfaceEdges;
+    private bool m_surfaceRowsReleased;
 
     private bool m_crossingsPrepared;
     private int m_gradientBlockCount = -1;
@@ -1166,7 +1167,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     public bool NearPending => m_nearPending;
     /// <summary>Gets the most fine samples the lattice holds once every round is named: those named so far, or while a
     /// second round is still to choose, the plan's bound of both rounds together (<see cref="Plan"/>).</summary>
-    public long MostFineSamples => (m_nearPending ? Math.Max(val1: m_planFine, val2: m_fineKeys.Length) : m_fineKeys.Length);
+    public long MostFineSamples => m_surfaceRowsReleased ? m_fineValues.Length :
+        (m_nearPending ? Math.Max(val1: m_planFine, val2: m_fineKeys.Length) : m_fineKeys.Length);
     /// <summary>Gets the lattice's distinct sign-changing edges once its crossings are prepared (<see cref="SurfaceRows"/>),
     /// each of which the contour turns into one quad; zero before.</summary>
     public int CrossingEdgeCount => m_crossingKeys.Length;
@@ -2041,6 +2043,17 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public void Clear() {
             foreach (var page in m_pages) { page.Clear(); }
             Length = 0;
+        }
+
+        // Removing each page before yielding also leaves disposal safe on cancellation.
+        public IEnumerable<bool> Release() {
+            Length = 0;
+            while (m_pages.Count > 0) {
+                var last = m_pages.Count - 1;
+                m_pages[last].Dispose();
+                m_pages.RemoveAt(last);
+                if ((last & 31) == 0) { yield return false; }
+            }
         }
 
         public void Dispose() {
@@ -3802,6 +3815,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     public SdfLatticeSteps BeginSurfaceRowsPlan() => new(steps: SurfaceRowsPlanSteps(), phase: () => m_contourPhase) { Geometry = Geometry };
     // The listing's steps: the crossings' preparation, the gradient samples' list and their blocks' numbering.
     private IEnumerable<bool> SurfaceRowsPlanSteps() {
+        if (m_surfaceRowsReleased) { throw new InvalidOperationException("The surface rows have been released."); }
         if (m_gradientBlockCount >= 0) { yield break; }
         foreach (var _ in PrepareCrossingsSteps()) { yield return false; }
         m_contourPhase = "gradient-rows";
@@ -3812,6 +3826,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     /// Call after the last fine answer. The next <see cref="SurfaceRows"/> consumes this same ordering.</summary>
     /// <returns>The row count and additional live bytes needed to issue and answer the rows.</returns>
     public (int Rows, long Bytes) PlanSurfaceRows() {
+        if (m_surfaceRowsReleased) { throw new InvalidOperationException("The surface rows have been released."); }
         if (m_gradientBlockCount < 0) {
             RequireSynchronousGeometry(nameof(BeginSurfaceRowsPlan));
             foreach (var _ in SurfaceRowsPlanSteps()) { }
@@ -3836,8 +3851,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     /// 8,192th of the edge wide, in at most eleven rounds. Answer them with <see cref="AnswerSurface"/>.</summary>
     /// <returns>The rows' points, in the lattice's frame, with weight one, and their edge rows
     /// (<see cref="SdfEdgeRoot.EdgeRow"/>, lengths in the lattice's frame), one a point, in the order
-    /// <see cref="AnswerSurface"/> takes their answers. The memory is the lattice's, valid until the next round of points
-    /// is asked for or the lattice is disposed.</returns>
+    /// <see cref="AnswerSurface"/> takes their answers. The memory is the lattice's, valid until
+    /// <see cref="BeginReleaseSurfaceRows"/> or disposal.</returns>
     /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
     /// (<see cref="RefineNear"/>).</exception>
     public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) SurfaceRows() {
@@ -3852,14 +3867,33 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     /// <returns>The run.</returns>
     public SdfLatticeSteps BeginSurfaceRows() => new(steps: SurfaceRowsSteps()) { Geometry = Geometry };
     /// <summary>Gets the rows <see cref="SurfaceRows"/> (or a run <see cref="BeginSurfaceRows"/> began, once it has ended)
-    /// listed: the lattice's memory, valid until the next round of points is asked for or the lattice is disposed.</summary>
+    /// listed: valid until <see cref="BeginReleaseSurfaceRows"/> or disposal.</summary>
     public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) ListedSurfaceRows => (m_points.Memory, m_surfaceEdges.Memory);
+
+    /// <summary>Gives back the surface inputs after the last <see cref="AnswerSurface"/>. No caller
+    /// may still hold the rows or ask for them again. Contouring uses the answered planes and crossings.</summary>
+    /// <returns>The release, resumed between runs of native pages.</returns>
+    public SdfLatticeSteps BeginReleaseSurfaceRows() => new(ReleaseSurfaceRows());
+
+    private IEnumerable<bool> ReleaseSurfaceRows() {
+        if (m_gradientBlockCount < 0) { throw new InvalidOperationException("The surface rows have not been planned."); }
+        m_surfaceRowsReleased = true;
+        RefinedPoints = default;
+        m_points.Free();
+        m_surfaceEdges.Free();
+        foreach (var _ in m_gradientSamples.Release()) { yield return false; }
+        foreach (var _ in m_fineKeys.Release()) { yield return false; }
+    }
     // SurfaceRows' steps: the listing, the rows' storage, then each row, a resume point every CrossingWorkPerStep rows.
     private IEnumerable<bool> SurfaceRowsSteps() {
         foreach (var _ in SurfaceRowsPlanSteps()) { yield return false; }
 
         var (rows, _) = PlanSurfaceRows();
         var listed = m_gradientSamples.Length;
+        // The last fine sample was answered before planning. Return a short input
+        // before taking its larger replacement, so only the net growth is charged.
+        RefinedPoints = default;
+        if (m_points.Capacity < rows) { m_points.Free(); }
         foreach (var _ in Initialize(m_gradientBlocks, m_gradientBlockCount * SdfLatticeBand.BlockSamples)) { yield return false; }
         m_fineGradients.Resize(m_fineValues.Length, clear: false, preserve: false);
         foreach (var _ in Initialize(m_gradientAnswered, m_fineValues.Length.CeilingDivide(64), preserve: true)) { yield return false; }
@@ -3941,6 +3975,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     /// <exception cref="ArgumentException">The run reaches past the rows, its values and answers name different rows, or
     /// a searched crossing's value, position or flags are not finite or its position lies off its edge.</exception>
     public void AnswerSurface(int first, ReadOnlySpan<float> values, ReadOnlySpan<float> answers) {
+        if (m_surfaceRowsReleased) { throw new InvalidOperationException("The surface rows have been released."); }
         var words = (int)SdfEdgeRoot.AnswerWords;
         var listed = m_gradientSamples.Length;
         var cell = ContourCell;

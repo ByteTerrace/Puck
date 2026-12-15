@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using Puck.Testing;
@@ -6,6 +7,56 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfMeshPathBakeLawTests {
+    [Fact]
+    public void ThreeSurfaceAnswersCanGrowOnTheirOwnSlotsUnderPressure() {
+        var account = new MemoryAccount(availablePhysicalBytes: static () => null,
+            installedPhysicalBytes: 64L << 30, lowMemorySignaled: static () => false);
+        using var peer = account.CreateOwner("other producer", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier });
+        var bake = run.Bake;
+        // The first two boxes form a union. The others have independent geometry.
+        Shape[] shapes = [
+            new(Vector3.Zero, new(0.12f), Quaternion.Identity, 0),
+            new(new(0.1f, 0f, 0f), new(0.06f), Quaternion.Identity, 1),
+            new(Vector3.UnitX, new(0.10f, 0.11f, 0.12f), Turn, 0),
+            new(-Vector3.UnitX, new(0.11f, 0.12f, 0.13f), Turn, 0),
+        ];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(program, true, [], 0f) { FarDistance = 100f };
+        var held = new List<SdfMeshBakeBatch>();
+        TestLiveness.Until(reason: bake.Describe, step: () => {
+            var seen = SdfMeshPathBake.Progress;
+            _ = run.Dresser.Dress(frame);
+            if (bake.TryTake(bake.Program, out var batch, mostTaps: 1)) {
+                if (Assert.Single(batch.Lattices).Searches) { held.Add(batch); }
+                else { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            } else if (bake.WorkingGroups > 0) {
+                _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250));
+            }
+            return held.Count == 3 || !bake.Pending;
+        });
+        Assert.Equal(3, held.Count);
+        var owners = account.ReadOwners().Owners.Where(o => o.Name == "mesh-bake-group" && o.Owned > 0).ToArray();
+        Assert.Equal(3, owners.Length);
+        Assert.All(owners, o => Assert.Equal(o.Owned, o.ReservationPeak));
+
+        // Refuse every growth while a peer keeps its slot. The pending contours
+        // retain their inputs and can use the pool's progress admission one by one.
+        Assert.True(peer.TryReserve(1));
+        account.SetAuthoringOnPlayBar(true);
+        account.SetBudget(0);
+        var before = account.ReadAdmission(PhysicalMemory.Host);
+        foreach (var batch in held) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+        Drive(bake, run.Dresser, frame, materials, shapes);
+        Assert.True(bake.DrawsOwn);
+        var after = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.True(after.AuthoringWaits >= before.AuthoringWaits + held.Count);
+        Assert.True(after.Alone > before.Alone);
+        peer.ReleaseReservation();
+        var host = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal((0L, 0L), (host.AuthoringHeld, host.AuthoringPromised));
+    }
+
     // A crease request comes after extraction and before the split. Keep its ticket outstanding so no
     // worker can change the group's reservation while another producer attempts to start.
     [Theory]
