@@ -6,7 +6,7 @@ namespace Puck.World;
 
 // A receipt for preparing a source, never for admitting it. An edit that touches no input of the
 // placement expansion, reference resolution, first fills or boot settlement can keep their results.
-// The authority still validates the merged document. Nothing here holds the source bytes or a model.
+// The authority still validates the merged document. Only bounded host and population overlays retain section bytes.
 internal sealed partial class WorldEditSource(string identity, WorldDefinition? previous = null) {
     [SideTable(reason: "records the input digests and setup reads of a loaded source for the next edit")]
     private static readonly CodeDerivedTable<WorldDefinition, Receipt> Prepared = new();
@@ -58,7 +58,7 @@ internal sealed partial class WorldEditSource(string identity, WorldDefinition? 
 
     private bool Replace(ReadOnlyMemory<byte> bytes, string sourceName, string? directory,
         WorldDefinitionFileSource.Member[] members, Dictionary<string, byte[]> current, Receipt receipt,
-        [NotNullWhen(true)] out WorldDefinition? edited) {
+        [NotNullWhen(true)] out WorldDefinition? edited, Dictionary<string, byte[]>? overlays = null) {
         edited = null;
         if (previous is null) { return false; }
         // Ask the generated getter which inputs each changed member supplies, including split
@@ -67,7 +67,7 @@ internal sealed partial class WorldEditSource(string identity, WorldDefinition? 
         bool Independent(string name) {
             if (!WorldDefinitionMembers.IsModelMember(name)) { return false; }
             _ = WorldDocumentReads.Record(() => WorldDocumentWalker.ReadMember(previous, name), out var inputs);
-            return !inputs.IsEmpty && !inputs.Overlaps(receipt.Reads);
+            return !inputs.IsEmpty && !inputs.Except(PolicySections).Overlaps(receipt.Reads);
         }
         var changes = new List<WorldDefinitionFileSource.Member>();
         var names = new List<string>();
@@ -84,14 +84,18 @@ internal sealed partial class WorldEditSource(string identity, WorldDefinition? 
         }
         if (names.Count == 0) { edited = previous; }
         else {
-            var body = new byte[2 + changes.Sum(static item => item.Start - item.KeyStart + item.Length + 1)];
+            var body = new byte[2 + changes.Sum(item => item.Start - item.KeyStart +
+                (overlays?.GetValueOrDefault(item.Name)?.Length ?? item.Length) + 1)];
             var at = 1;
             body[0] = (byte)'{';
             foreach (var item in changes) {
                 if (at > 1) { body[at++] = (byte)','; }
-                var span = bytes.Span[item.KeyStart..(item.Start + item.Length)];
-                span.CopyTo(body.AsSpan(at));
-                at += span.Length;
+                var key = bytes.Span[item.KeyStart..item.Start];
+                key.CopyTo(body.AsSpan(at));
+                at += key.Length;
+                var value = overlays?.GetValueOrDefault(item.Name) is { } merged ? merged.AsSpan() : bytes.Span.Slice(item.Start, item.Length);
+                value.CopyTo(body.AsSpan(at));
+                at += value.Length;
             }
             body[at++] = (byte)'}';
             // Keep the same strict root parser and refusal checks. A changed member that requires
@@ -104,7 +108,8 @@ internal sealed partial class WorldEditSource(string identity, WorldDefinition? 
                 replacements.Add(name, value);
             }
             var candidate = WorldDefinitionMembers.With(previous, replacements, directory);
-            if (WorldDocumentInputs.Changed(previous, candidate).Overlaps(receipt.Reads)) { return false; }
+            var changed = WorldDocumentInputs.Changed(previous, candidate);
+            if (changed.Except(PolicySections).Overlaps(receipt.Reads) || !SameSetup(previous, candidate, changed)) { return false; }
             edited = candidate;
         }
         Prepared.AddOrUpdate(edited, receipt with { Members = current, Chain = m_chain });

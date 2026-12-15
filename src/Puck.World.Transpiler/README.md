@@ -114,7 +114,10 @@ straight into the new document. A prepared file revision also holds an independe
 composition's import reads and root member digests. When the imports still stand and only a section
 of opaque text written exclusively by the root has changed, the reader can take the new section
 directly from the compiled bytes. Its content pin covers the new root digest and every original
-import digest in chain order. The same model parser, preparation guards and authority checks apply.
+import digest in chain order. For a root override of a presentation or timeout setting, the receipt
+can retain the root and merged host or population sections up to 32 KiB each. It accepts an edit
+only if the same scalar position was already overridden by the root and all other setup inputs
+still match. The same model parser, preparation guards and authority checks apply.
 
 When the imports and root shape still match, the composer compares each changed section's declarations
 and ordered references before reusing the layer's namespace walk. A changed name repeats the walk.

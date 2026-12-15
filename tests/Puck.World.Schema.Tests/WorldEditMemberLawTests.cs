@@ -75,6 +75,28 @@ public sealed class WorldEditMemberLawTests(ITestOutputHelper output) {
     }
 
     [Fact]
+    public void PresentationAndTimeoutEditsRetainSetupButCannotChangeADrawInput() {
+        var source = Source(128) with {
+            Metadata = new WorldMetadataSection(Title: "Still here"),
+            PopulationRaw = new WorldBodiesDefaults(LocalSeatsRaw: 1, CapacityRaw: 8,
+                SeatSpawnsRaw: ["main"], SleepAfterSeconds: 120m, ReconnectGraceSeconds: 10),
+        };
+        var before = Read(WorldDefinitionSerialization.Serialize(source));
+        var next = source with {
+            HostRaw = source.Host with { Width = 1280, Height = 720, Fullscreen = true },
+            PopulationRaw = source.Population with { ReconnectGraceSeconds = 20, SleepAfterSeconds = 180m },
+        };
+        var bytes = WorldDefinitionSerialization.Serialize(next);
+        var edited = Read(bytes, before);
+        Assert.Same(before.Metadata, edited.Metadata);
+        Assert.Equal(WorldDefinitionSerialization.Serialize(Read(bytes)), WorldDefinitionSerialization.Serialize(edited));
+        var invalid = WorldDefinitionSerialization.Serialize(next with { HostRaw = next.Host with { BackendRow = "missing" } });
+        Assert.False(WorldDefinitionLoader.TryLoadForEdit(invalid, "edit", out _, out var refusal, previous: edited));
+        Assert.False(WorldDefinitionLoader.TryLoadForEdit(invalid, "edit", out _, out var fresh));
+        Assert.Equal(fresh, refusal);
+    }
+
+    [Fact]
     public void FileEditsReusePreparedSectionsWithoutLeakingFileProvenanceIntoWireEdits() {
         using var files = new TemporaryDirectory();
         var path = files.PathOf("edit.world.json");
