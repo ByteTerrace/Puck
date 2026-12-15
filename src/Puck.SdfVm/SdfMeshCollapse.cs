@@ -798,27 +798,6 @@ public static class SdfMeshCollapse {
         // No cached result ever accepts a collapse.
         private OwnedBuffer<int> m_revisions = null!;
 
-        // Keyed by the directed edge (from, to) and holding the two revisions it was refused at, each packed high then low.
-        private OwnedLongMap<long> m_rejected = null!;
-        // The refusals that read the neighbour's vertices (a corner's third face matched to one, CopyAt), keyed and packed
-        // as m_rejected's links are: each stands while both fans stand, and only through the level that made it, since
-        // the copy a face takes follows the level's normal bound. Run clears it as each level starts.
-        private OwnedLongMap<long> m_copiedRejected = null!;
-        // The refusals a few triangles of the place's fan decided (TriangleKeep), keyed by the directed edge: a fold reads
-        // one triangle, a facing test that triangle and the collapsed edge's two. Each stands, at every level its word
-        // allows, while every triangle it read keeps its stamp: Commit, the one writer of corners and of liveness,
-        // restamps every triangle whose corners it moves or removes, and a restamped triangle's places are all restamped
-        // too, which wakes the refused place.
-        private OwnedLongMap<TriangleKeep> m_triangleRejected = null!;
-        private OwnedBuffer<int> m_triangleStamps = null!;
-        // The try under way's refusal when its triangles alone decided it (RefusedBy ByFold or ByFacing): the triangle
-        // that refused, the collapsed edge's two triangles a facing refusal also read (-1 for a fold), and whether the
-        // refusal may be kept by their stamps (m_triangleRejected) rather than by the place's revision.
-        private int m_refusedTriangle;
-        private int m_refusedFirst;
-        private int m_refusedSecond;
-        private bool m_keptByTriangles;
-
         private int m_revision;
         private int m_budget;
         // Each level's distance budget and least normal cosine, finest first: both loosen level by level, so a sample
@@ -944,8 +923,9 @@ public static class SdfMeshCollapse {
         // the old target fan: every edge whose topology or endpoint quadric changed touches one of them.
         // Price lists are contiguous within a page. Repricing one growing fan never relocates the other
         // vertices' lists, and the merge scope releases the pages together.
-        private readonly List<OwnedBuffer<(double Cost, int Place)>> m_prices = [];
-        private OwnedBuffer<(int Page, int Start, int Capacity, int Count, bool Ready)> m_priceRuns = null!;
+        private readonly List<OwnedBuffer<Price>> m_prices = [];
+        private enum PriceState : byte { Missing, Current, Reprice }
+        private OwnedBuffer<(int Page, int Start, int Capacity, int Count, PriceState State)> m_priceRuns = null!;
         private OwnedBuffer<int> m_samples = null!;
         private OwnedBuffer<(int Triangle, double Distance)> m_choices = null!;
         private OwnedBuffer<int> m_lineNeighbours = null!;
@@ -1275,10 +1255,6 @@ public static class SdfMeshCollapse {
             var scope = m_scope;
             var vertices = m_heldPositions.Length;
 
-            m_rejected = scope.LongMap<long>(capacity: m_places);
-            m_copiedRejected = scope.LongMap<long>();
-            m_triangleRejected = scope.LongMap<TriangleKeep>();
-            m_triangleStamps = scope.Buffer<int>(length: m_triangles);
             m_fanStart = scope.Buffer<int>(length: (m_places + 1));
             m_fan = scope.Buffer<int>(length: (3 * m_triangles));
             m_filled = scope.Buffer<int>(length: m_places);
@@ -1295,7 +1271,7 @@ public static class SdfMeshCollapse {
             m_kind = scope.Buffer<byte>(length: m_places);
             m_slideTargets = scope.Buffer<int>(length: (SlideTargets * m_places));
             m_slideCounts = scope.Buffer<int>(length: m_places);
-            m_priceRuns = scope.Buffer<(int, int, int, int, bool)>(length: m_places);
+            m_priceRuns = scope.Buffer<(int, int, int, int, PriceState)>(length: m_places);
             m_candidateKeys = scope.Buffer<(double, int)>(length: m_places);
             m_candidateScratch = scope.Buffer<(double, int)>(length: m_places);
             m_quadrics = scope.Buffer<double>(length: (10 * m_places));
@@ -1339,7 +1315,6 @@ public static class SdfMeshCollapse {
                 }
                 if (m_cursor < m_triangles) {
                     var triangles = Math.Min(end, m_triangles) - m_cursor;
-                    m_triangleStamps.AsSpan(m_cursor, triangles).Clear();
                     m_tracked.AsSpan(m_cursor, triangles).Fill(-1);
                     m_stray.AsSpan(m_cursor, triangles).Clear();
                 }
@@ -1776,7 +1751,6 @@ public static class SdfMeshCollapse {
             // A refusal of the shape or the link reads no budget and stands into the next level while its revisions do;
             // a measured refusal stands through the budgets its measure showed cannot take it.
             m_budget = (level + 1);
-            m_copiedRejected.Clear();
             m_run = RunPhase.Pass;
         }
         // Collapses until no pass takes enough within the level's bounds, then makes the level the alive triangles make
@@ -2059,14 +2033,20 @@ public static class SdfMeshCollapse {
             var quiet = true;
             var through = int.MaxValue;
 
-            foreach (var (_, target) in Prices(place)) {
+            foreach (ref var price in Prices(place)) {
+                var target = price.Place;
                 if (m_touched[target] == m_pass) { quiet = false; continue; }
-                if (Refused(from: place, rejected: out var rejected, to: target)) {
-                    var low = PackedIntPair.Low(value: rejected);
-
-                    quiet &= (low < 0);
-                    through = ((low < AnyRevision) ? Math.Min(val1: through, val2: (AnyRevision - low)) : through);
+                var refusal = price.Refusal;
+                if (refusal < 0 && m_budget <= -refusal) {
+                    through = Math.Min(through, -refusal);
                     continue;
+                }
+                if (refusal > 0) {
+                    var neighbour = m_revisions[target] + 1;
+                    if (refusal == neighbour || refusal == CopiedAt(neighbour)) {
+                        quiet = false;
+                        continue;
+                    }
                 }
                 if (!prepared) { PrepareFrom(place); prepared = true; }
 
@@ -2078,38 +2058,15 @@ public static class SdfMeshCollapse {
                     return 1;
                 }
                 m_refusals[m_refusedBy]++;
-                // A refusal that read the neighbour's vertices (a corner's third face matched to one) is kept by both
-                // revisions, through this level alone (m_copiedRejected).
-                if (outcome == Outcome.RefusedCopied) {
-                    m_copiedRejected.Set(key: PackedIntPair.Pack(high: place, low: target), value: PackedIntPair.Pack(high: m_revisions[place], low: m_revisions[target]));
-                    quiet = false;
-                    continue;
-                }
                 var word = outcome switch {
-                    Outcome.RefusedLinks => m_revisions[target],
-                    Outcome.RefusedMeasure => MeasuredAt(budget: m_refusedThrough),
-                    _ => AnyRevision,
+                    Outcome.RefusedLinks => m_revisions[target] + 1,
+                    Outcome.RefusedCopied => CopiedAt(m_revisions[target] + 1),
+                    Outcome.RefusedMeasure => -m_refusedThrough,
+                    _ => -int.MaxValue,
                 };
-
-                // A fold or facing refusal stands while the triangles it read do (m_triangleRejected). Only the link test
-                // reads the neighbour's fan; every other refusal reads the place's own fan, its samples and lines, and
-                // the neighbour's fixed position, so it stands until the place's revision moves.
-                if (m_keptByTriangles) {
-                    m_triangleRejected.Set(key: PackedIntPair.Pack(high: place, low: target), value: new TriangleKeep(
-                        Triangle: m_refusedTriangle,
-                        Stamp: m_triangleStamps[m_refusedTriangle],
-                        First: m_refusedFirst,
-                        FirstStamp: ((m_refusedFirst < 0) ? 0 : m_triangleStamps[m_refusedFirst]),
-                        Second: m_refusedSecond,
-                        SecondStamp: ((m_refusedSecond < 0) ? 0 : m_triangleStamps[m_refusedSecond]),
-                        Word: word
-                    ));
-                }
-                else {
-                    m_rejected.Set(key: PackedIntPair.Pack(high: place, low: target), value: PackedIntPair.Pack(high: m_revisions[place], low: word));
-                }
-                quiet &= (outcome != Outcome.RefusedLinks);
-                through = ((outcome == Outcome.RefusedMeasure) ? Math.Min(val1: through, val2: m_refusedThrough) : through);
+                price.Refusal = word;
+                if (word > 0) { quiet = false; }
+                else { through = Math.Min(through, -word); }
             }
             if (quiet) {
                 m_quiet[place] = true;
@@ -2135,89 +2092,60 @@ public static class SdfMeshCollapse {
             m_refusedBy = test;
             return outcome;
         }
-        private ReadOnlySpan<(double Cost, int Place)> Prices(int place) {
+        private Span<Price> Prices(int place) {
             ref var run = ref m_priceRuns[place];
-            if (!run.Ready) {
+            if (run.State == PriceState.Missing) {
                 Targets(place);
                 var count = m_targetPlaces.Length;
                 if (count > run.Capacity) {
                     run.Capacity = Math.Max(count, 2 * run.Capacity);
                     if (m_prices.Count == 0 || m_prices[^1].Capacity - m_prices[^1].Length < run.Capacity) {
                         var capacity = Math.Max(run.Capacity, Math.Min(4096, 3 * m_triangles));
-                        m_prices.Add(m_scope.RentList<(double Cost, int Place)>(capacity));
+                        m_prices.Add(m_scope.RentList<Price>(capacity));
                     }
                     run.Page = m_prices.Count - 1;
                     run.Start = m_prices[run.Page].Length;
                     _ = m_prices[run.Page].Extend(count: run.Capacity);
                 }
                 run.Count = count;
-                run.Ready = true;
+                run.State = PriceState.Current;
                 if (count == 0) { return []; }
                 var prices = m_prices[run.Page].GetSpan().Slice(run.Start, count);
                 for (var index = 0; index < count; index++) {
                     var target = m_targetPlaces[index];
-                    prices[index] = (Cost(place, target), target);
+                    prices[index] = new Price(Cost(place, target), target);
                 }
-                prices.Sort(comparer: default(ItemThenIndexOrder<double>));
+                prices.Sort(comparer: default(PriceOrder));
+                return prices;
             }
-            return run.Count == 0 ? [] : m_prices[run.Page].GetSpan().Slice(run.Start, run.Count);
+            if (run.Count == 0) { return []; }
+            var held = m_prices[run.Page].GetSpan().Slice(run.Start, run.Count);
+            if (run.State == PriceState.Reprice) {
+                foreach (ref var price in held) { price.Cost = Cost(place, price.Place); }
+                held.Sort(comparer: default(PriceOrder));
+                run.State = PriceState.Current;
+            }
+            return held;
         }
 
-        // Whether a kept refusal of the edge still stands, with the word it was kept by.
-        private bool Refused(int from, int to, out long rejected) {
-            var key = PackedIntPair.Pack(high: from, low: to);
+        // Each row belongs to one directed edge. A refusal fits in the padding after Place.
+        // Zero means untested. A negative word names the last budget that refuses it, including
+        // permanent shape and fold refusals. Commit invalidates the source run whenever a triangle
+        // in its fan changes, so those decisions never survive a change to their inputs.
+        // A positive word also checks the neighbour's fan revision. Each commit removes two triangles,
+        // so every revision plus one fits below MaxTriangles. A copy additionally depends on this
+        // level's normal bound. Its word occupies that level's own range above the link words.
+        private int CopiedAt(int neighbour) => m_budget * SdfMesh.MaxTriangles + neighbour;
 
-            if (m_rejected.TryGetValue(key: key, value: out rejected) && (PackedIntPair.High(value: rejected) == m_revisions[from])) {
-                var low = PackedIntPair.Low(value: rejected);
-
-                // A measured refusal's word falls as its budget rises, so it stands while this level's budget is no higher.
-                if ((low < AnyRevision) ? (MeasuredAt(budget: m_budget) >= low) : ((low == AnyRevision) || (low == m_revisions[to]))) { return true; }
-            }
-
-            // A copied refusal's word is the neighbour's revision, which keeps the place listed (TryPlace) as a link's does.
-            if (m_copiedRejected.TryGetValue(key: key, value: out rejected) && (PackedIntPair.High(value: rejected) == m_revisions[from]) && (PackedIntPair.Low(value: rejected) == m_revisions[to])) { return true; }
-
-            // A fold or facing refusal reads no neighbour's fan, and every change to the triangles it read moves the
-            // place's revision, so it is worded as a shape or measured refusal of the place, which lets the place go quiet.
-            if (!m_triangleRejected.TryGetValue(key: key, value: out var kept) || !Stands(from: from, kept: kept, to: to)) { return false; }
-            rejected = PackedIntPair.Pack(high: m_revisions[from], low: kept.Word);
-            return true;
+        private struct Price(double cost, int place) {
+            public double Cost = cost;
+            public readonly int Place = place;
+            public int Refusal;
         }
-        // Whether a refusal its triangles decided would be refused again (TriangleKeep). Every triangle it read keeps
-        // its stamp, so its corners and liveness are unchanged; a facing refusal's edge triangles are still the ones
-        // TryCollapse would choose (the last of the place's fan, in its order, with the edge on each side), so the try
-        // reaches the refusing triangle with the same vertices at the neighbour, or is refused before it; and the
-        // level's budget is within the refusal's word.
-        private bool Stands(int from, int to, in TriangleKeep kept) {
-            if ((m_triangleStamps[kept.Triangle] != kept.Stamp) || ((kept.Word < AnyRevision) && (MeasuredAt(budget: m_budget) < kept.Word))) { return false; }
-            if (kept.First < 0) { return true; }
-            if ((m_triangleStamps[kept.First] != kept.FirstStamp) || (m_triangleStamps[kept.Second] != kept.SecondStamp)) { return false; }
 
-            var (first, second) = (-1, -1);
-
-            for (var at = m_fanStart[from]; (at < m_fanStart[(from + 1)]); at++) {
-                var triangle = m_fan[at];
-
-                if (!m_alive[triangle]) { continue; }
-
-                var (_, next, after) = Around(place: from, triangle: triangle);
-
-                if (next == to) { first = triangle; }
-                if (after == to) { second = triangle; }
-            }
-
-            return ((first == kept.First) && (second == kept.Second));
+        private readonly struct PriceOrder : IComparer<Price> {
+            public int Compare(Price x, Price y) => default(ItemThenIndexOrder<double>).Compare((x.Cost, x.Place), (y.Cost, y.Place));
         }
-        // A refusal kept by the triangles it read (m_triangleRejected): the refusing triangle and its stamp, the collapsed
-        // edge's two triangles and theirs (First -1 where only the refusing triangle was read), and the neighbour word
-        // the refusal would carry in m_rejected (AnyRevision, or MeasuredAt the budget it stands through).
-        private readonly record struct TriangleKeep(int Triangle, int Stamp, int First, int FirstStamp, int Second, int SecondStamp, int Word);
-        // The neighbour word of a refusal the level's distance and normal budgets decided, standing through a budget:
-        // below every other word.
-        private static int MeasuredAt(int budget) => (AnyRevision - budget);
-
-        // The neighbour revision a refusal that never read the neighbour's fan records; no revision is negative.
-        private const int AnyRevision = -1;
 
         private enum Outcome : byte { Taken, Refused, RefusedLinks, RefusedMeasure, RefusedCopied }
 
@@ -2463,7 +2391,6 @@ public static class SdfMeshCollapse {
             var secondAt = -1;
 
             m_refusedBy = ByShape;
-            m_keptByTriangles = false;
             for (var index = 0; (index < fan.Length); index++) {
                 ref readonly var original = ref m_previous[index];
 
@@ -2518,11 +2445,6 @@ public static class SdfMeshCollapse {
                 if (!(newLength > (1e-12 * oldLength)) ||
                     ((oldLength >= (0.05 * oldLongest)) && (newLength < (0.05 * newLongest))) ||
                     ((((ox * nx) + (oy * ny)) + (oz * nz)) < ((FlipCosine * oldLength) * newLength))) {
-                    // The fold reads this triangle alone. It is kept by the triangle's stamp unless the triangle also has
-                    // the collapsed edge (a non-manifold edge), where another commit could make it the edge's triangle,
-                    // which the try passes over.
-                    (m_refusedTriangle, m_refusedFirst, m_refusedSecond) = (triangle, -1, -1);
-                    m_keptByTriangles = ((original.Next != to) && (original.After != to));
                     return RefusedBy(outcome: Outcome.Refused, test: ByFold);
                 }
                 // The copy is chosen after the fold test, which reads no copy, so a folding triangle walks no neighbour's fan.
@@ -2542,12 +2464,10 @@ public static class SdfMeshCollapse {
                 var dotBefore = original.DotBefore;
                 var dotAfter = (((nx * after.X) + (ny * after.Y)) + (nz * after.Z));
                 // The facing test reads this triangle and, through Map, the vertex its moved corner takes at the
-                // neighbour: on either side of the edge, the edge's triangles' (kept by the three triangles' stamps), or
+                // neighbour: on either side of the edge, the edge's triangles' (kept by the source fan), or
                 // else a copy CopyAt chose from the neighbour's fan at the level's normal bound (kept as a copied refusal).
                 var copied = ((vertex != fromFirst) && (vertex != fromSecond));
 
-                (m_refusedTriangle, m_refusedFirst, m_refusedSecond) = (triangle, first, second);
-                m_keptByTriangles = !copied;
                 if ((dotBefore > 0.0) != (dotAfter > 0.0)) { return RefusedBy(outcome: (copied ? Outcome.RefusedCopied : Outcome.Refused), test: ByFacing); }
                 if (dotBefore > 0.0) {
                     var beforeLen = original.NormalSumLength;
@@ -2565,7 +2485,6 @@ public static class SdfMeshCollapse {
                         }
                     }
                 }
-                m_keptByTriangles = false;
             }
             // The link test walks the neighbour's fan, so it follows the turn and facing tests over the place's own fan,
             // which refuse most collapses; its refusal reads no other copy, so it is kept by the neighbour's revision.
@@ -3198,17 +3117,18 @@ public static class SdfMeshCollapse {
         private void Commit(OwnedBuffer<int> fan, int from, int to, int first, int second, int fromFirst, int toFirst, int toSecond) {
             m_revision++;
             // The target gains the source quadric even for neighbours outside the source fan.
+            // Those runs keep the same directed edges and source witnesses. Only the cost changes.
             for (var at = m_fanStart[to]; at < m_fanStart[to + 1]; at++) {
                 var triangle = m_fan[at];
                 if (!m_alive[triangle]) { continue; }
                 for (var corner = 3 * triangle; corner < 3 * triangle + 3; corner++) {
-                    m_priceRuns[m_cornerPlace[corner]].Ready = false;
+                    ref var run = ref m_priceRuns[m_cornerPlace[corner]];
+                    if (run.State == PriceState.Current) { run.State = PriceState.Reprice; }
                 }
             }
             foreach (var triangle in fan) {
-                m_triangleStamps[triangle] = m_revision;
                 for (var corner = (3 * triangle); (corner < ((3 * triangle) + 3)); corner++) {
-                    m_priceRuns[m_cornerPlace[corner]].Ready = false;
+                    m_priceRuns[m_cornerPlace[corner]].State = PriceState.Missing;
                     m_revisions[m_cornerPlace[corner]] = m_revision;
                     Wake(place: m_cornerPlace[corner]);
                 }

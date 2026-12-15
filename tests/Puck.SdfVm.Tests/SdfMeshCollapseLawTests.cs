@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -151,6 +152,29 @@ public sealed class SdfMeshCollapseLawTests {
         return edges.Where(predicate: static edge => (edge.Value == 1)).Select(selector: static edge => edge.Key).ToHashSet();
     }
 
+    [Fact]
+    public void RepricingAcrossResumePointsKeepsEveryLevelAndItsError() {
+        foreach (var mesh in new[] { Sphere(16), Cube(10), Plane(28) }) {
+            var uninterrupted = SdfMeshCollapse.Levels(mesh);
+            using var work = SdfMeshCollapse.BeginLevels(mesh);
+            var budget = WorkBudget.Until(deadline: 1);
+            var steps = 0;
+            while (!work.Advance(budget)) { steps++; }
+            Assert.True(steps > 1);
+            var resumed = work.Take();
+            Assert.NotEmpty(uninterrupted.Levels);
+            Assert.Equal(uninterrupted.Levels.Count, resumed.Levels.Count);
+            using var expected = uninterrupted.Hold();
+            using var actual = resumed.Hold();
+            Assert.True(expected.Positions.Span.SequenceEqual(actual.Positions.Span));
+            Assert.True(expected.Normals.Span.SequenceEqual(actual.Normals.Span));
+            for (var level = 1; level <= uninterrupted.Levels.Count; level++) {
+                Assert.Equal(uninterrupted.Levels[level - 1].Error, resumed.Levels[level - 1].Error);
+                Assert.True(expected.LevelIndices(level).Span.SequenceEqual(actual.LevelIndices(level).Span));
+                Assert.True(expected.LevelMaterials(level).Span.SequenceEqual(actual.LevelMaterials(level).Span));
+            }
+        }
+    }
     [Fact]
     public void ACurvedSurfaceThinsWithinItsRecordedErrors() {
         var sphere = Sphere(cells: 24);
