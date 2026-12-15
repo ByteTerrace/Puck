@@ -96,6 +96,19 @@ public interface IWorldViewScenes {
     /// <param name="metres">The distance the glass leads by, or <see cref="float.NaN"/> where its consumer's sight wants it.</param>
     /// <param name="displayed">The view is a display root, including a seat routed into another world.</param>
     void Want(string view, string consumer, string why, float metres, bool displayed = false) { }
+    /// <summary>Gets the additional approach horizon for a sleeping destination.</summary>
+    /// <param name="view">The window producer.</param>
+    /// <returns>The wake lead in seconds.</returns>
+    float WakeLead(string view) => 0f;
+    /// <summary>Maps a seat prediction into a currently disclosed destination.</summary>
+    /// <param name="view">The window producer.</param>
+    /// <param name="approach">The predicted source-side eye.</param>
+    /// <param name="arrival">The anticipated camera for mesh and light demand only.</param>
+    /// <returns>Whether the destination could be mapped.</returns>
+    bool TryArrival(string view, in WorldPortalApproach approach, out SdfVm.SdfViewSnapshot arrival) {
+        arrival = default;
+        return false;
+    }
     /// <summary>Finds the extent of what a source instance's image shows, when that differs from the extent the instance
     /// renders at: a window capture scales the captured window into its profile extent, and shows the window's own
     /// pixels at the window's own aspect ratio. A pane's published mapping is in these pixels.</summary>

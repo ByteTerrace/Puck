@@ -664,12 +664,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         // (the presentation's sight walk), after which a parked residency they want builds its tables below.
         ParkUnobserved();
         // A frame that ended before its readers were all prepared leaves captures of its own behind.
+        m_approaches.Clear();
         m_packsPending.Clear();
         m_capturesPending.Clear();
         m_captureReaders.Clear();
         if (m_host is { IsReleased: false } host) {
             using (HostFrameWork.Attribute(cause: HostPrepareCause.Host)) { CaptureForPack(residency: host, context: in context); }
         }
+        ResolveArrivals();
         // A parked residency the sight wanted, or a render asked for, builds its tables this frame whether or not anything
         // reads it, so its world and lighting stand before its glass is seen.
         using (HostFrameWork.Attribute(cause: HostPrepareCause.Wake)) {
@@ -690,7 +692,13 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         m_minimumServed.Clear();
         foreach (var residency in m_residencies.Keys) {
-            if (residency.IsReleased || ReferenceEquals(objA: residency, objB: m_host) || !residency.OwesPreparation) { continue; }
+            if (residency.IsReleased || ReferenceEquals(objA: residency, objB: m_host)) { continue; }
+            if (residency.ArrivalDemand && !residency.StandsParked) {
+                using (HostFrameWork.Attribute(cause: HostPrepareCause.Minimum)) { CaptureForPack(residency, in context); }
+                m_minimumServed.Add(residency);
+                continue;
+            }
+            if (!residency.OwesPreparation) { continue; }
             // A residency whose packed frame a reader refused is withheld from that reader until its replacement is packed,
             // so it is not left waiting for its turn.
             if (!rated || residency.PackRefused || residency.OwesUpload) {
@@ -750,6 +758,11 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             // A world the sight has let go (SdfWorldResidency.SightLetGo) is behind glass no rendering view sees or is led
             // to: nothing will show it before a view's approach wants it again, which wakes it, so it parks on the pressed
             // wait whatever the pool holds, its arrival included (it owes no preparation, so its bake waits for the wake).
+            if (residency.UnusedPrediction && residency.CanParkForPressure) {
+                candidate = residency;
+                longest = residency.UnobservedSeconds();
+                break;
+            }
             var letGo = residency.SightLetGo;
 
             // A world still making its arrival is not parked for idleness alone: a park stops its bake (a parked residency
@@ -775,7 +788,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             // A park hands the residency's tables to the device's retirement: named on stderr, so a frame that pays for the
             // release can be read against it.
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $"[sdf.residency] park residency={candidate.Name} why={(candidate.SightLetGo ? "let-go" : "idle")} unobserved={longest:0.0}s device-bytes={parked}"));
+                handler: $"[sdf.residency] park residency={candidate.Name} why={(candidate.UnusedPrediction ? "turn-away" : candidate.SightLetGo ? "let-go" : "idle")} unobserved={longest:0.0}s device-bytes={parked}"));
         }
     }
 

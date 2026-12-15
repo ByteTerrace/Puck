@@ -515,6 +515,23 @@ public sealed partial class WorldScreenBinder {
         residency?.Want(consumer: consumer, metres: metres, why: why, displayed: displayed);
     }
 
+    /// <inheritdoc/>
+    public float WakeLead(string view) => ResidencyOfFeed(view) is { IsParked: true } asleep ? asleep.WakeLeadSeconds : 0f;
+
+    /// <inheritdoc/>
+    public bool TryArrival(string view, in WorldPortalApproach approach, out Puck.SdfVm.SdfViewSnapshot arrival) {
+        arrival = default;
+        if (!m_feedsByName.TryGetValue(view, out var feed) || feed.Projection != WorldScreenProjection.Window ||
+            !Available(feed) || feed.Local() is not { } local ||
+            !WorldWindowFrustumFit.TryMapArrival(local, feed.Mirror.Definition, feed.ScreenIndex, feed.Destination,
+                in approach, out var eye)) { return false; }
+        arrival = new(eye, new(0f, 0f, 1f, 1f)) {
+            Audience = feed.Audience, DemandHeight = approach.PixelHeight, Source = feed.RegistrationName,
+            CutRevision = unchecked((long)feed.GenerationId),
+        };
+        return true;
+    }
+
     // FilmHomeViews gives a registered session a camera only when read. Its environment input
     // stays on the host's graph throughout, without binding an unfilmed camera or starting a feed.
     Puck.SdfVm.SdfWorldResidency? IWorldViewScenes.SharedEnvironment(string view) =>

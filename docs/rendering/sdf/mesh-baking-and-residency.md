@@ -260,6 +260,20 @@ After detail eviction, sustained pressure releases unseen worlds first (rung 4),
 
 For a contiguous region replacement, `gpu-carried` counts the live mesh bytes that follow the submitted device copy into the new buffer. A stale page lease or unfinished landing cannot follow that copy. `gpu-moved` counts moves within the region. Read both beside `written`, `owed`, `owed-frames` and `hole-frames` to distinguish relocation from a new landing.
 
+#### Approaching a portal
+
+`WorldPortalReach.TryForecast` intersects the seat's delivered velocity with the facing rectangle of a mapped door. The body must reach the opening within `render.residency.lookAheadSeconds` (default 1.5 seconds, zero disables the forecast). A parked destination gets extra wake time. A navigation domain that rules out the walk vetoes the prediction. Of several predicted crossings, the earliest one per seat wins.
+
+The window's route maps the predicted eye and basis by the crossing isometry. After host camera placement, `SdfWorldPasses` rechecks the delivery spans and appends the arrival to the destination's immutable demand snapshot. The rendered prefix still owns its camera slots. Mesh tiers and probe lighting read the additional eye in the destination's ordinary residency without a simulation step. The approach requests every probe level and full background weight while the window retains its actual display share for pressure decisions. A world with authored `render.residency` also projects its current seats ahead locally. Only the rendered eyes mark an area occupied.
+
+When a seat turns away, the next capture drops that prediction. Three seconds without another claim makes an unused predicted residency eligible for parking, even if idle parking is disabled. Its lighting can retire one second after parking. A rendered seat, another current reader or a shared bake can keep its work. `world.residency` reports `predictions`, `predicting`, `cancellations` and the latest wake reason. See the [controlled paintings walk](../../../worlds/debug/labs/README.md#paintings-walk).
+
+#### Authored residency areas
+
+Each `render.residency.areas` row has a world-space `center`, positive `halfSize` and a nonnegative `detailReach` margin, all in metres. A mesh box wholly inside an area beyond the margin asks for coarse detail. A camera inside or approaching protects detail. An overlapping area keeps the stronger claim. A mesh crossing a boundary keeps the ordinary demand, and a shared shape gives up detail only after every copy is in reserve. Occupied floors land first. Spare detail from distant areas gives way first under memory pressure. Visible boxes still use the drawable-floor check.
+
+Ambertide authors one such area around the waiting pool below the shore. Moving a unit onto the board restores ordinary projected detail without changing collision, play state or the scene's far plane.
+
 #### Routed scenes, demand snapshots, and draw replacement
 
 Routing, demand capture, far products, and staged replacements share one owner chain per invariant:
