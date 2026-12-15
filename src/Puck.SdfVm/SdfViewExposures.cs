@@ -41,6 +41,7 @@ public sealed class SdfViewExposures {
         internal float HeldEv;
         internal float MeterEv;
         internal bool Adapting;
+        internal bool Dormant;
         internal float Metered;
         internal string? MeterSource;
         internal ReferenceRevision Cut;
@@ -183,6 +184,10 @@ public sealed class SdfViewExposures {
             m_views[index].Cut = default;
         }
 
+        var demand = frame.DisplayDemand;
+        for (var index = 0; index < count; index++) {
+            if (!demand.Reads(index)) { m_views[index].Dormant = true; }
+        }
         m_count = count;
         m_frame = frame;
         m_exposure = frame.Exposure;
@@ -221,6 +226,11 @@ public sealed class SdfViewExposures {
             if ((view < m_readings.Length) && (m_readings[view] is { } reading)) { reading.Fresh = false; }
         }
     }
+    // A residency that vanished from sight may stage no frame while away. Defer
+    // the reset until a view actually comes back, preserving its standing image.
+    internal void Suspend() {
+        for (var index = 0; index < m_count; index++) { m_views[index].Dormant = true; }
+    }
     /// <summary>Holds every view's exposure through this frame: a locked tick whose geometry is still landing adapts
     /// nothing, and its reads take the exposures last staged.</summary>
     public void Hold() => m_open = false;
@@ -232,7 +242,9 @@ public sealed class SdfViewExposures {
         }
 
         var view = frame.Views[index];
-        if (m_views[index].Audience != view.Audience) {
+        var displayed = frame.DisplayDemand.Reads(index);
+        if (m_views[index].Audience != view.Audience || (displayed && m_views[index].Dormant)) {
+            m_views[index].Dormant = !displayed;
             Forget(index);
             m_views[index].Audience = view.Audience;
         }
@@ -253,7 +265,7 @@ public sealed class SdfViewExposures {
                 _ = m_views[index].Camera.TryReplace(irradiance: irradiance, value: (held with { TransitionAt = null }));
             }
         }
-        if (!frame.DisplayDemand.Reads(index)) {
+        if (!displayed) {
             var source = view.Elsewhere ? "elsewhere" : "undisplayed";
             m_views[index].SampleSource = source;
             m_views[index].MeterSource = source;

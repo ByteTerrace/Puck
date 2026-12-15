@@ -17,9 +17,10 @@ public sealed class SdfIrradianceExposureLawTests : SdfMeshIrradianceTestBase {
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ReturningToTheSameCameraDoesNotReviveAnOutstandingExposure(bool removed) {
+    [InlineData("removed")]
+    [InlineData("audience")]
+    [InlineData("hidden")]
+    public void ReturningToTheSameCameraDoesNotReviveAnOutstandingExposure(string change) {
         var initial = Frame();
         var frame = initial with {
             Exposure = SdfExposure.Default with { Mode = SdfExposureMode.Auto, Ev100 = 8f },
@@ -33,7 +34,11 @@ public sealed class SdfIrradianceExposureLawTests : SdfMeshIrradianceTestBase {
             return exposures.GenerationOf(0);
         }
         var first = Read(frame);
-        if (removed) { exposures.Stage(frame with { Views = [] }, volume, 1d); }
+        if (change == "removed") { exposures.Stage(frame with { Views = [] }, volume, 1d); }
+        else if (change == "hidden") {
+            // The hidden slot need never be read. Its first subsequent reading owes a new meter.
+            exposures.Stage(frame with { Views = [frame.Views[0] with { DisplayHeight = 0f }] }, volume, 1d);
+        }
         else { _ = Read(frame with { Views = [frame.Views[0] with { Audience = 1 }] }); }
         var returned = Read(frame);
         Assert.True(returned > first);

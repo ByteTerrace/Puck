@@ -112,6 +112,9 @@ public sealed partial class SdfWorldResidency {
     public bool PressureFallback { get; private set; }
 
     private void BeginObservation() {
+        // A held or rate-limited window is still sighted each turn. Only a
+        // departure from observation interrupts its exposure history.
+        if (Observed && !m_observed && m_sighted) { Exposures.Suspend(); }
         Occupied = m_displayed;
         Observed = m_observed;
         m_displayed = m_observed = false;
@@ -268,6 +271,7 @@ public sealed partial class SdfWorldResidency {
         m_parks++;
         GiveBack(tables: tables, device: device);
         MeshPathBake.ParkWorkspace();
+        Exposures.Suspend();
         ParkDemand();
 
         return true;
