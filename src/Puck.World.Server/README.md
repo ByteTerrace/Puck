@@ -2349,20 +2349,28 @@ the local client and authority simulation remain full-rate. For large remote
 crowds, combine cadence with `radius` or `selfOnly` disclosure rather than
 shipping every visible body unnecessarily.
 
-The server queries the tick's spatial index when a sample is due. A receiver
-acknowledges the stream stamp after applying the body image. Later frames
-name a retained baseline and carry the slots that left the view and the
-entries that changed. A missing baseline starts a full image. The body bytes
-are shared among peers with the same projected entries and baseline. Each
-peer's input, cues, cell writes and stamp travel separately from those bytes.
+The server queries the tick's spatial index when a sample is due. Each
+reliable stream holds the body table in its last queued sample. The first
+sample supplies a full table. Later samples name changed slots by ascending
+gaps, marking departures separately. Generated field masks preserve the
+exact words of the published pose and registers. Placement names are numbered
+in visible slot order. One-shot continuity events travel separately and never
+become a baseline. The reader checks a digest of the complete reconstructed
+table and its events before delivery. A missed write forces a new generation
+and primer before more changes can flow. Peers with the same projected entries
+and baseline share body bytes. Inputs, cues, cell writes and stamps remain
+specific to the recipient.
+
 A creation or shade edit reaches a primed replica stream as a
-`PresentationRows` record of the changed rows. It takes a stamp but retains no
-body image, so the next delta still names the snapshot the peer acknowledged.
+`PresentationRows` record of the changed rows. Its stamp advances the stream
+without replacing the held body table.
 A body policy that moves with the edit owes a cut, and the stream primes
 through its definition instead.
 The `world.tick.interest-bodies`, `world.tick.interest-bytes` and
 `world.tick.interest-candidates` counters measure body encoding and spatial
-queries. Body interest and acknowledgements.
+queries. `world.projection.samples-sent` counts completed sample writes.
+`world.projection.stalled-samples` counts writes overtaken by later ticks,
+and `world.projection.sample-age-ticks` sums how far they fell behind.
 
 A transferred seat instead opens `ObserveTraveler` with its source-scoped mobility
 credential. Its authenticated entry authority relays the current owner's

@@ -614,6 +614,9 @@ public ref struct WireReader {
     /// <summary>Reads one signed byte.</summary>
     /// <returns>The value, or zero once a refusal has latched.</returns>
     public sbyte ReadSByte() => unchecked((sbyte)ReadByte());
+    /// <summary>Reads one little-endian signed 16-bit integer.</summary>
+    /// <returns>The value, or zero once a refusal has latched.</returns>
+    public short ReadInt16() => unchecked((short)ReadUInt16());
     /// <summary>Reads one little-endian unsigned 16-bit integer.</summary>
     /// <returns>The value, or zero once a refusal has latched.</returns>
     public ushort ReadUInt16() {
@@ -700,6 +703,10 @@ public sealed class WireWriter : LittleEndianWriter {
         val1: capacity,
         val2: 16
     )) { }
+
+    /// <summary>Writes one little-endian signed 16-bit integer.</summary>
+    /// <param name="value">The value.</param>
+    public void WriteInt16(short value) => WriteUInt16(unchecked((ushort)value));
 
     /// <summary>Writes a declared-count array: the 32-bit count, then each item through
     /// <paramref name="writeItem"/>.</summary>

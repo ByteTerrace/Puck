@@ -87,13 +87,14 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             jobs: server.Jobs
         )
         : null);
-    private readonly WorldBodyHistory m_history = new();
+    private WorldBodySamples? m_samples;
+    private ulong m_latestTick;
     private readonly WorldOwnBodyStream m_ownBodies = new();
     // The field catalog the stream last wrote, which every run since names.
     private WorldFieldCatalog? m_catalogSent;
 
     private readonly record struct Record(WorldFederationResponse Kind, ReadOnlyMemory<byte> Head,
-        ReadOnlyMemory<byte> Bodies = default, ReadOnlyMemory<byte> Tail = default) {
+        ReadOnlyMemory<byte> Bodies = default, ReadOnlyMemory<byte> Tail = default, ulong? Tick = null) {
         public async Task WriteAsync(Stream output, CancellationToken ct) {
             var payloadLength = checked(Head.Length + Bodies.Length + Tail.Length);
             if (payloadLength <= 65536) {
@@ -203,6 +204,14 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     public async Task PumpAsync(Stream output, CancellationToken ct) {
         await foreach (var item in m_frames.Reader.ReadAllAsync(cancellationToken: ct).ConfigureAwait(continueOnCapturedContext: false)) {
             await item.WriteAsync(output, ct).ConfigureAwait(false);
+            if (item.Tick is { } sampled) {
+                var latest = Volatile.Read(ref m_latestTick);
+                WorldProjectionWork.Count(WorldProjectionWork.SamplesSent);
+                if (latest > sampled) {
+                    WorldProjectionWork.Count(WorldProjectionWork.StalledSamples);
+                    WorldProjectionWork.Count(WorldProjectionWork.SampleAgeTicks, (long)Math.Min(latest - sampled, long.MaxValue));
+                }
+            }
         }
     }
     /// <summary>Writes the record that ends a projection stream by name
@@ -220,10 +229,6 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             kind: WorldFederationResponse.ProjectionInvalidated,
             stream: output
         );
-    /// <summary>Takes the recipient's acknowledgement of one snapshot record this sink stamped, which later snapshots
-    /// are then sent as changes against. A stamp this sink did not issue is ignored.</summary>
-    /// <param name="stamp">The acknowledged stamp.</param>
-    public void Acknowledge(in WorldStreamStamp stamp) => m_history.Acknowledge(stamp: stamp);
     // Queues what the peer's feed owes it: a whole projection as a definition leaf, a delta as a projection delta leaf.
     private void Present(WorldProjectionDelivery delivery, WorldDocumentVersion version, ulong tick, ulong engineTick) {
         switch (delivery.Kind) {
@@ -277,7 +282,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         }
         m_manifestBasis = null;
         m_sampler = new WorldProjectionSampler(updateSeconds: disclosure().Policy.UpdateSeconds);
-        m_history.Clear();
+        m_samples = null;
         m_ownBodies.Clear();
         m_opening = true;
         // The peer drops the session table with the ended span, so the new generation relays it again even unchanged, and
@@ -357,9 +362,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     }
     private void Write(WorldFederationResponse kind, byte[] body) => Write(new Record(kind, body));
 
-    private void Write(Record record) {
+    private bool Write(Record record) {
         if (m_invalidated) {
-            return;
+            return false;
         }
         if (m_document is not null) {
             // Held behind a pending document, bounded as the wire queue is: past it the stream is behind and catches up
@@ -370,14 +375,13 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             } else {
                 m_heldBack.Add(item: record);
             }
-            return;
+            return !m_documentOverflow;
         }
         if (!WorldFederationCodec.WithinResponseCap(kind: record.Kind, length: (((long)record.Head.Length) + record.Bodies.Length + record.Tail.Length))) {
             // The peer's reader refuses a record over its kind's cap and drops the stream without a reason; detach by
             // name here so it reopens knowing why, rather than receiving a record it must refuse.
             End(reason: OversizeDetachReason);
-
-            return;
+            return false;
         }
         if (m_behind || !m_frames.Writer.TryWrite(record)) {
             // The stream's primer, definition revisions and authority route cannot be reconstructed from a lone latest
@@ -386,7 +390,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             // the cut that follows them.
             m_behind = true;
             m_routeOwed |= (record.Kind == WorldFederationResponse.Route);
+            return false;
         }
+        return true;
     }
 
     // Stamps a generation's first document now, at the tick its composition was asked at, and holds every later record
@@ -547,6 +553,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     void IWorldInterestSink.DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame, in WorldStreamStamp stream) => DeliverSnapshot(snapshot, frame);
 
     private void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) {
+        Volatile.Write(ref m_latestTick, snapshot.Tick);
         AdoptDocument();
         if (!Current()) {
             return;
@@ -692,22 +699,21 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         // The owner's own body travels as its difference from the continuation the recipient holds, whose digest the
         // snapshot's own check above was taken over whole.
         projected = projected with { OwnBodies = m_ownBodies.Write(bodies: projected.OwnBodies, stamp: stamp) };
-        var (ordinal, baseline) = m_history.Baseline(stamp);
-        var image = frame.Capture(projected.Entries);
-        var changes = frame.Changes(image, baseline);
+        // The reliable queue is the one door to the held table. A refused record ends this run of deltas.
+        var baseline = !projected.Entries.IsEmpty && m_samples is { Rows.Length: > 0 } ? m_samples : null;
+        var changes = frame.Changes(projected.Entries, baseline, out var next);
         var head = new WireWriter();
         head.WriteBytes(WorldFederationCodec.Stamped(stamp, []));
-        if (baseline is not null) {
-            head.WriteInt64(ordinal);
-            head.WriteInt32(changes.Removed.Length);
-            foreach (var slot in changes.Removed) { head.WriteInt32(slot); }
-        }
-        WorldFederationCodec.WriteSnapshotHeader(head, projected, changes.Count);
+        WorldFederationCodec.WriteSnapshotHeader(head, projected, next.Rows.Length);
         var tail = new WireWriter();
         WorldFederationCodec.WriteSnapshotTail(tail, projected);
-        m_history.Remember(stamp, image);
-        Write(new Record(baseline is null ? WorldFederationResponse.Snapshot : WorldFederationResponse.SnapshotDelta,
-            head.WrittenMemory, changes.Bytes, tail.WrittenMemory));
+        if (Write(new Record(baseline is null ? WorldFederationResponse.Snapshot : WorldFederationResponse.SnapshotDelta,
+            head.WrittenMemory, changes, tail.WrittenMemory, projected.Tick))) {
+            m_samples = next;
+        } else {
+            m_samples = null;
+            m_ownBodies.Clear();
+        }
         // The record holds what it carries of the cells the rows lent the snapshot.
         m_rows.Settle();
     }
@@ -739,12 +745,11 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_heldBack.Clear();
         m_documentOverflow = false;
         m_machineHold?.Dispose();
-        m_history.Clear();
+        m_samples = null;
         m_ownBodies.Clear();
         m_feed?.Release(); m_cursor.Release(); server?.DetachCursor(cursor: m_cursor, recipient: recipient);
     }
-    /// <summary>Serves the sink as a whole stream of its own: writes its records, reads the recipient's
-    /// acknowledgements, and ends the stream by name when the sink ends.</summary>
+    /// <summary>Writes the sink's reliable records and ends the stream by name when the sink ends.</summary>
     /// <param name="output">The recipient's connection.</param>
     /// <param name="ct">The stream's lifetime.</param>
     /// <returns>A task that completes when either half of the connection closes.</returns>
@@ -757,27 +762,16 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
                     await WriteEndAsync(ct: token, output: output, reason: DetachReason).ConfigureAwait(continueOnCapturedContext: false);
                 }
             },
-            (stamp, _, _) => { m_history.Acknowledge(stamp); return ValueTask.CompletedTask; },
             ct
         );
 }
 
-/// <summary>Pumps projection records and receives their acknowledgements until either half closes.</summary>
+/// <summary>Pumps projection records until either half closes. The recipient sends nothing after its request.</summary>
 internal static class WorldProjectionStream {
-    public static async Task RunAsync(Stream output, Func<CancellationToken, Task> produce,
-        Func<WorldStreamStamp, ReadOnlyMemory<byte>, CancellationToken, ValueTask> acknowledge, CancellationToken ct) {
+    public static async Task RunAsync(Stream output, Func<CancellationToken, Task> produce, CancellationToken ct) {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: ct);
         var pump = produce(lifetime.Token);
-        var closed = ReadAcknowledgements();
-        async Task ReadAcknowledgements() {
-            var bytes = new byte[WorldFederationCodec.StreamStampBytes];
-            while (!lifetime.IsCancellationRequested) {
-                try { await output.ReadExactlyAsync(bytes, lifetime.Token).ConfigureAwait(false); }
-                catch (EndOfStreamException) { return; }
-                if (!WorldFederationCodec.TryReadStamped(bytes, out var stamp, out _, out _)) { return; }
-                await acknowledge(stamp, bytes, lifetime.Token).ConfigureAwait(false);
-            }
-        }
+        var closed = output.ReadAsync(new byte[1], lifetime.Token).AsTask();
 
         await Task.WhenAny(
             task1: pump,

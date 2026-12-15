@@ -840,7 +840,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
         var hold = new WorldProjectionHold(basis: () => Definition, content: upstream.FetchedContent, fetch: Fetch, seed: seedDefinition);
         WorldDefinition? replica = null;
         WorldDocumentVersion replicaVersion = default;
-        var bodies = new WorldSnapshotReceiver();
+        var bodies = new WorldProjectionSamples();
         // The session's one door: every record it reads, a route included, passes this ingress on its stamp before
         // anything the record carries is decoded into the hold or published by this authority, and a record out of
         // order (another stream, an earlier generation, an ordinal not ahead) ends the session, which closes the
@@ -850,7 +850,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
         // records again across sessions.
         var ingress = new WorldStreamIngress(withdraw: () => {
             hold = new WorldProjectionHold(basis: () => Definition, content: upstream.FetchedContent, fetch: Fetch, seed: seedDefinition);
-            bodies = new WorldSnapshotReceiver();
+            bodies = new WorldProjectionSamples();
             replica = null;
             replicaVersion = default;
             // What the ended span's screens observed says nothing of the next span's: its stream relays the table again.
@@ -865,56 +865,8 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             return false;
         }
 
-        using var ackCts = CancellationTokenSource.CreateLinkedTokenSource(token: ct);
-        using var ackSignal = new SemaphoreSlim(initialCount: 0, maxCount: 1);
-        byte[]? latestAck = null;
-        // The acknowledgement writer shares the stream with the reader below, and a peer stream closes itself when a
-        // write fails part-way. The far end closes its side as it ends a projection, so an acknowledgement that meets
-        // the closing link takes the stream from under the reader, with the far end's last record, the reason it
-        // ended, unread. What the writer met is kept here, and the reader reports it as how the session ended.
-        Exception? ackFailure = null;
-        var ackTask = Task.Run(function: async () => {
-            try {
-                while (!ackCts.IsCancellationRequested) {
-                    await ackSignal.WaitAsync(cancellationToken: ackCts.Token).ConfigureAwait(continueOnCapturedContext: false);
-                    if (Interlocked.Exchange(location1: ref latestAck, value: null) is { } stampBytes) {
-                        await stream.WriteAsync(buffer: stampBytes, cancellationToken: ackCts.Token).ConfigureAwait(continueOnCapturedContext: false);
-                        await stream.FlushAsync(cancellationToken: ackCts.Token).ConfigureAwait(continueOnCapturedContext: false);
-                    }
-                }
-            } catch (OperationCanceledException) when (ackCts.IsCancellationRequested) {
-            } catch (Exception exception) when ((exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException)) {
-                Volatile.Write(location: ref ackFailure, value: exception);
-            }
-        });
-
-        try {
         while (!ct.IsCancellationRequested) {
-            WireFrameRead frame;
-
-            try {
-                frame = await WorldFederationCodec.ReadResponseAsync(
-                    ct: ct,
-                    stream: stream
-                ).ConfigureAwait(continueOnCapturedContext: false);
-            } catch (ObjectDisposedException) when (!ct.IsCancellationRequested) {
-                // Nothing but the acknowledgement writer closes this stream while the reader holds it. The writer is
-                // let finish, so what it met is known before it is read.
-                await ackCts.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
-                try { await ackTask.ConfigureAwait(continueOnCapturedContext: false); } catch { }
-                if (Volatile.Read(location: ref ackFailure) is not { } cause) {
-                    throw;
-                }
-                if (m_narrationHub is { HasNarrationSink: true } hub) {
-                    hub.Narrate(
-                        channel: "world.projection",
-                        text: $"[world.projection: remote observer '{Endpoint}' ended as its acknowledgement was written ({cause.GetType().Name}: {cause.Message.ReplaceLineEndings(replacementText: " ")}); the far end closed the stream and its last record was not read]"
-                    );
-                }
-                // The far end closes a traveler's stream when it ends the projection, which is observed again at
-                // once, as an invalidation that was read is. A far end that is gone refuses the next session's dial.
-                return m_submissionCredential.HasValue;
-            }
+            var frame = await WorldFederationCodec.ReadResponseAsync(ct: ct, stream: stream).ConfigureAwait(false);
 
             if (!frame.Ok) {
                 return false;
@@ -1078,7 +1030,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                     }
                 case WorldFederationResponse.Snapshot:
                 case WorldFederationResponse.SnapshotDelta: {
-                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out var snapshotStream, body: out var snapshotBody, failure: out var snapshotFailure) || !bodies.TryReceive(snapshotStream, (WorldFederationResponse)frame.Kind == WorldFederationResponse.SnapshotDelta, snapshotBody, out var snapshot)) {
+                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out var snapshotStream, body: out var snapshotBody, failure: out var snapshotFailure) || !bodies.TryReceive(snapshotStream, (WorldFederationResponse)frame.Kind == WorldFederationResponse.SnapshotDelta, snapshotBody, out var snapshot, out snapshotFailure)) {
                             if (m_narrationHub is { HasNarrationSink: true }) {
                                 m_narrationHub?.Narrate(
                                     channel: "world.projection",
@@ -1106,11 +1058,6 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                                 tick: snapshot.Tick
                             );
                         }
-                        _ = Interlocked.Exchange(
-                            location1: ref latestAck,
-                            value: frame.Body[..WorldFederationCodec.StreamStampBytes].ToArray()
-                        );
-                        try { _ = ackSignal.Release(); } catch (SemaphoreFullException) { }
                         break;
                     }
                 case WorldFederationResponse.Machines: {
@@ -1149,10 +1096,6 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             }
         }
         return false;
-        } finally {
-            ackCts.Cancel();
-            try { await ackTask.ConfigureAwait(continueOnCapturedContext: false); } catch { }
-        }
     }
     // Authority processes may start in any order. An adjacency is durable topology, so its observation channel
     // cannot become permanently CLOSED merely because the neighbour had not bound its socket on the first tick.

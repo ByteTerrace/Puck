@@ -389,12 +389,16 @@ public sealed partial class FederationTransferLawTests {
             Cells = [hidden.Cells![0] with { Value = CellValue.Vector(Aimed(body: 4).Memory) }]
         }));
         fixture.Step();
+        var samples = new WorldProjectionSamples();
         while (true) {
             var frame = await RequireFrameAsync(ct: ct, stream: lane);
             Assert.NotEqual((byte)WorldFederationResponse.ProjectionInvalidated, frame.Kind);
-            if (frame.Kind == (byte)WorldFederationResponse.Snapshot &&
-                WorldFederationCodec.TryDecodeSnapshot(frame.Body.Span[WorldFederationCodec.StreamStampBytes..], out var snapshot, out _) &&
-                snapshot.Tick >= fixture.Server.CompletedTick) { break; }
+            var kind = (WorldFederationResponse)frame.Kind;
+            if (kind is not (WorldFederationResponse.Snapshot or WorldFederationResponse.SnapshotDelta)) { continue; }
+            Assert.True(WorldFederationCodec.TryReadStamped(frame.Body.Span, out var stamp, out var body, out _));
+            Assert.True(samples.TryReceive(stamp, kind == WorldFederationResponse.SnapshotDelta, body,
+                out var snapshot, out var sampleFailure), sampleFailure.ToString());
+            if (snapshot.Tick >= fixture.Server.CompletedTick) { break; }
         }
 
         var loadedAt = ArenaTime.At(engineTick: 0UL, tick: 0UL);

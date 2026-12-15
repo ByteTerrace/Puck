@@ -29,6 +29,13 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     /// <see cref="Process"/>.</summary>
     public static WorldProjectionWork Current => (Attributed.Value ?? Process);
 
+    /// <summary>Number of sample records written to the transport.</summary>
+    public static WorkKind SamplesSent { get; } = Registry.Declare("world.projection.samples-sent", "count", WorkClass.Pacing);
+    /// <summary>Samples overtaken by a later authority tick before their transport write completed.</summary>
+    public static WorkKind StalledSamples { get; } = Registry.Declare("world.projection.stalled-samples", "count", WorkClass.Pacing);
+    /// <summary>Age in authority ticks summed over completed sample writes.</summary>
+    public static WorkKind SampleAgeTicks { get; } = Registry.Declare("world.projection.sample-age-ticks", "ticks", WorkClass.Pacing);
+
     /// <summary>Gets the kind counting whole projections delivered: a recipient's first, and every one a delta could not
     /// carry.</summary>
     public static WorkKind Documents { get; } = Registry.Declare(name: "world.projection.documents", unit: "count", workClass: WorkClass.Deterministic);

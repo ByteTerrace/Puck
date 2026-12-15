@@ -70,7 +70,6 @@ internal static class WorldTravelerProjection {
                     place = await OpenAsync(credentialIsCurrent: credentialIsCurrent, ct: token, endpoint: endpoint, request: request, server: server, session: session).ConfigureAwait(continueOnCapturedContext: false);
                 }
             },
-            session.AcknowledgeAsync,
             ct
         ).ConfigureAwait(continueOnCapturedContext: false);
         return null;
@@ -196,15 +195,7 @@ internal static class WorldTravelerProjection {
 
     private static async Task<WorldProjectionOutcome> ServeHereAsync(WorldServer server, WorldFederationProjectionSink sink, IDisposable lease, WorldProjectionSession session, CancellationToken ct) {
         try {
-            using (session.Receive(acknowledge: (stamp, _, _) => {
-                sink.Acknowledge(stamp: in stamp);
-                return ValueTask.CompletedTask;
-            })) {
-                await sink.PumpAsync(
-                    ct: ct,
-                    output: session.Output
-                ).ConfigureAwait(continueOnCapturedContext: false);
-            }
+            await sink.PumpAsync(ct: ct, output: session.Output).ConfigureAwait(false);
             if (sink.DetachReason == WorldFederationProjectionSink.MovedDetachReason) {
                 return WorldProjectionOutcome.Moved;
             }

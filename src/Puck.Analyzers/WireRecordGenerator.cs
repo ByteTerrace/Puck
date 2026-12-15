@@ -670,6 +670,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 case SpecialType.System_Boolean: return Bool.Instance;
                 case SpecialType.System_Byte: return new Scalar("byte", "WriteByte", "ReadByte", 1);
                 case SpecialType.System_SByte: return new Scalar("sbyte", "WriteSByte", "ReadSByte", 1);
+                case SpecialType.System_Int16: return new Scalar("short", "WriteInt16", "ReadInt16", 2);
                 case SpecialType.System_UInt16: return new Scalar("ushort", "WriteUInt16", "ReadUInt16", 2);
                 case SpecialType.System_Int32: return new Scalar("int", "WriteInt32", "ReadInt32", 4);
                 case SpecialType.System_UInt32: return new Scalar("uint", "WriteUInt32", "ReadUInt32", 4);
