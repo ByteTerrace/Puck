@@ -8,6 +8,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
     [Theory]
     [InlineData(1f)]
     [InlineData(3f)]
+    [InlineData(4f)]
     public void CoarseAnswersLeaveEverySlabCrossingAndItsNeighboursMeasured(float scale) {
         var coarse = new SdfMeshBakeRequest(new(-0.83f, -0.48f, -0.71f), new(0.08f, 0.06f, 0.09f), (21, 17, 17), -1, false);
         var final = new SdfMeshBakeRequest(new(-0.6f, -0.4f, -0.54f), new(0.02f, 0.018f, 0.016f), (61, 46, 67), -1, false);
@@ -18,9 +19,10 @@ public sealed partial class SdfMeshPathBakeLawTests {
 
         var skipped = 0;
         var measured = 0;
-        // A four-sample block's half extent plus a cell on every side. Test the full enclosure
-        // including a pulled-back block at each high end and coarse cells with unequal axes.
-        var radius = final.Cell * 2.5f;
+        // The three-diagonal band can cover the neighbours at moderate slopes.
+        // At steeper slopes the enclosure itself must extend one cell in every direction.
+        var incident = final.Cell * 2.5f;
+        var radius = scale <= 3f ? final.Cell * 1.5f : incident;
         for (var z = 0; z < final.Dims.Z; z += 4) {
             for (var y = 0; y < final.Dims.Y; y += 4) {
                 for (var x = 0; x < final.Dims.X; x += 4) {
@@ -35,6 +37,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
                     skipped++;
                     var nearest = Vector3.Max(Vector3.Abs(center) - radius, Vector3.Zero);
                     Assert.True(bound > 0f ? bound <= Value(nearest) : bound >= Value(Vector3.Abs(center) + radius));
+                    var closest = Vector3.Max(Vector3.Abs(center) - incident, Vector3.Zero);
+                    Assert.True(bound > 0f ? Value(closest) > 0f : Value(Vector3.Abs(center) + incident) < 0f);
                 }
             }
         }

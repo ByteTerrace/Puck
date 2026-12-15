@@ -26,8 +26,9 @@ namespace Puck.SdfVm;
 // band from zero with its true sign. Every reader of a lattice judges a sample near the surface only by a small value or
 // a sign change across a cell (Refine's narrowing, SdfSampledLattice's crossed cells, rings, sheet and gap tests), so it
 // judges the lattice exactly as it judges the fully sampled one. Enforced by the one descent that classifies a box
-// (BoundsDescent): its only skip is an enclosure that excludes [-band, band] over the block's samples widened by one cell on
-// every side and padded past every float position the kernel computes. The render reading's bounds take every
+// (BoundsDescent): its only skip is an enclosure that excludes [-band, band] over the block's samples, padded past
+// every float position the kernel computes. Where the band's step scale cannot already keep the incident cells
+// clear of zero, the enclosure covers an additional cell on every side. The render reading's bounds take every
 // parameter as the enclosure of the packed float the kernel reads (SdfFieldEvaluator's parameter enclosures), so the
 // enclosure holds the field over the kernel's parameters, not only over the raws the CPU's point walk rounds them to.
 // Where it stops: a group whose GPU field the CPU cannot read (glyph thickening, a sampled snapshot, slot lanes, an op
@@ -43,6 +44,10 @@ public sealed partial class SdfMeshPathBake {
     // The band, in cell diagonals, a sampled block's samples may lie within of the surface: the crossed cells' corners lie
     // within one diagonal of a zero, and their ring, sheet and gap tests read one more cell about them.
     private const float BoundBandDiagonals = 3f;
+    // At this field scale every reading past the band is at least one whole diagonal
+    // from a zero. Otherwise the box must also contain the incident cells.
+    private static Vector3 IncidentReach(float scale) =>
+        (double)scale * BoundBandDiagonals >= 1.0 ? Vector3.Zero : Vector3.One;
     // The affine walks a group's bounds take before judging whether they pay, and the affine walks each box they settle
     // past the interval reading may cost for the group to go on asking (BoundsDescent).
     private const int AffineTrialWalks = 64;
@@ -96,13 +101,13 @@ public sealed partial class SdfMeshPathBake {
         );
 
         // If the coarse search priced out the interval walk, its last answers can still enclose a whole block.
-        // Bound the farthest corner from a surrounding coarse sample, widening by a cell in each direction, then
-        // keep the same band as the interval walk. A skipped coarse block's conservative fill also suffices.
+        // Bound the farthest corner from a surrounding coarse sample with the same
+        // band as the interval walk. A skipped coarse block's conservative fill also suffices.
         // Visiting even the pulled-back final block by its actual corner preserves the overlap rule in Band.
         internal void CertifyLayer(in SdfMeshBakeRequest coarse, ReadOnlySpan<float> samples,
             in SdfMeshBakeRequest final, SdfFieldCertificate certificate, int z) {
             var half = (new Vector3(Size.X, Size.Y, Size.Z) - Vector3.One) * 0.5f;
-            var radius = (half + Vector3.One) * final.Cell;
+            var radius = (half + IncidentReach(certificate.StepScale)) * final.Cell;
             var band = BoundBand(final);
             certificate = certificate with { Padding = certificate.Padding + BoundsPad(coarse, coarse.Cell.Length()).Length() };
             for (var y = 0; y < Count.Y; y++) {
@@ -692,6 +697,7 @@ public sealed partial class SdfMeshPathBake {
         private readonly float m_band;
         private readonly Vector3 m_pad;
         private readonly Vector3 m_size;
+        private readonly Vector3 m_reach;
         private long m_count;
         private long m_affineCount;
         private long m_affineWins;
@@ -719,7 +725,8 @@ public sealed partial class SdfMeshPathBake {
             m_band = BoundBand(lattice);
             // Past every float position the kernel computes for a sample in the box (origin + index · cell, two roundings).
             m_pad = BoundsPad(lattice, m_cell.Length());
-            m_size = new Vector3(x: m_blocks.Size.X, y: m_blocks.Size.Y, z: m_blocks.Size.Z);
+            m_reach = IncidentReach((float)(double)evaluator.StepScale);
+            m_size = new Vector3(m_blocks.Size.X - 1, m_blocks.Size.Y - 1, m_blocks.Size.Z - 1) + m_reach;
             m_level = [new(Low: (0, 0, 0), High: m_blocks.Count)];
         }
 
@@ -849,10 +856,9 @@ public sealed partial class SdfMeshPathBake {
 
             return ((lower > m_band) ? lower : ((upper < -m_band) ? upper : float.NaN));
         }
-        // One cell past its blocks' samples on every side, so each lattice cell with a corner in a skipped block lies in
-        // that block's box: a zero between two skipped blocks' facing samples is in both boxes.
+        // Include the neighbouring cells where the field scale requires them.
         private (Vector3 Low, Vector3 High) Extent(BoundBox box) => (
-            ((m_origin + ((m_blocks.CornerOf(x: box.Low.X, y: box.Low.Y, z: box.Low.Z) - Vector3.One) * m_cell)) - m_pad),
+            ((m_origin + ((m_blocks.CornerOf(x: box.Low.X, y: box.Low.Y, z: box.Low.Z) - m_reach) * m_cell)) - m_pad),
             ((m_origin + ((m_blocks.CornerOf(x: (box.High.X - 1), y: (box.High.Y - 1), z: (box.High.Z - 1)) + m_size) * m_cell)) + m_pad)
         );
         // One walk over a box in a reading: its fill, or NaN where the walk refused it, and whether the enclosure is
