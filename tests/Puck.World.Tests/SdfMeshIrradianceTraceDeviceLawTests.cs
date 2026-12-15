@@ -166,7 +166,12 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
                 // Classify the same device hits on the CPU, isolating the sheet test from ray ties.
                 SdfMeshProbeDepth.Surfaces(scene, centre, row[..SdfMeshProbeDepth.HitWords], origin.W, depth, sheets: true);
                 var measured = row[SdfMeshProbeDepth.HitWords..^4];
-                for (var i = 0; i < SdfMeshProbeDepth.HitCount; i++) { Assert.Equal(depth[i], measured[i]); }
+                for (var i = 0; i < SdfMeshProbeDepth.HitCount; i++) {
+                    // The device's float-to-half conversion can choose the adjacent representable
+                    // distance. The normal and the sign identifying a miss must match exactly.
+                    Assert.Equal(depth[i] & 0xffff8000u, measured[i] & 0xffff8000u);
+                    Assert.InRange((int)(depth[i] & 0x7fffu) - (int)(measured[i] & 0x7fffu), -1, 1);
+                }
                 for (var i = SdfMeshProbeDepth.HitCount; i < depth.Length; i++) {
                     Assert.Equal(depth[i] & 0x10001u, measured[i] & 0x10001u);
                 }
