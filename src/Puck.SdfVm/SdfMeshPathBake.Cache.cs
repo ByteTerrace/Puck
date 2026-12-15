@@ -164,6 +164,9 @@ public sealed partial class SdfMeshPathBake {
 
             var seconds = Math.Min(val1: MostReloadSeconds, val2: (1 << Math.Min(val1: group.LoadRetries, val2: 5)));
 
+            // A store worker can finish before the plan opens its counters. Publish the decline
+            // with the held load under the same gate, after BeginAccounts has cleared the old bake.
+            m_accounts.LoadsDeclined++;
             group.LoadRetries++;
             m_reloads.Add(new(group, now, now + seconds * System.Diagnostics.Stopwatch.Frequency, epoch, shortfall));
         });
