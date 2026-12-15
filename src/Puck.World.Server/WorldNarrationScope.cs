@@ -1,3 +1,5 @@
+using Puck.Abstractions;
+
 namespace Puck.World.Server;
 
 /// <summary>
@@ -15,4 +17,9 @@ public static class WorldNarrationScope {
         get => CurrentValue.Value;
         set => CurrentValue.Value = value;
     }
+
+    // An active label flows to any asynchronous narration the row starts. Hosts with no tagged
+    // writer leave the logical call context alone, even when a wave spans many rows.
+    internal static AmbientScope<string?> Enter(string? name) =>
+        name is null ? default : AmbientScope<string?>.Enter(CurrentValue, name);
 }

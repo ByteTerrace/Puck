@@ -82,7 +82,7 @@ public sealed class WorldStepThread(WorldOutputHub? narration = null, WorldLinkB
             using var binding = Work.Bind();
             using var wave = (Parallel ? WorldServer.ExecuteInParallelWave(server: Prepared.Server!) : default);
 
-            if (Narration is not null) { WorldNarrationScope.Current = Narration; }
+            using var label = WorldNarrationScope.Enter(Narration);
             try {
                 Executed = WorldServerStepShell.Execute(prepared: in Prepared);
             } catch (Exception error) {

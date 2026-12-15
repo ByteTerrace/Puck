@@ -224,7 +224,7 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
             machineCatalog: m_machineCatalog,
             catalogFingerprint: m_catalogFingerprint,
             jobs: m_jobs
-        );
+        ) { LabelsNarration = true };
         if (ClosedGroupRewind) {
             if (definition.Worlds.Any(predicate: row => (!row.Pinned || (row.Owner != m_releaseManagement!.Owner)))) {
                 throw new InvalidDataException(message: "closed rewind group requires every declared world to be pinned under its owner");

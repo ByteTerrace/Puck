@@ -1467,8 +1467,16 @@ public sealed partial class WorldInstanceHost {
     // seat holding a transfer is not scanned again until that transfer resolves. Derived from the two live
     // collections rather than latched, so no resolution path can leak a stale hold: ApplyTransfer runs at the
     // drain point, never between a scan's read and its use.
-    private Dictionary<int, ulong> HeldCrossingSeats(WorldInstance instance) {
+    private IReadOnlyDictionary<int, ulong> HeldCrossingSeats(WorldInstance instance) {
+        if (m_pendingTransfers.Count == 0 && m_inDoubtTransfers.Count == 0) {
+            return System.Collections.ObjectModel.ReadOnlyDictionary<int, ulong>.Empty;
+        }
         var held = new Dictionary<int, ulong>();
+        ReadCrossingHolds(instance, held);
+        return held;
+    }
+    private void ReadCrossingHolds(WorldInstance instance, Dictionary<int, ulong> held) {
+        held.Clear();
 
         void Hold(in PendingTransfer transfer) {
             if (
@@ -1490,13 +1498,12 @@ public sealed partial class WorldInstanceHost {
             } else if (transfer.Allocation is { } parked) {
                 foreach (var slot in parked.Members) { held[slot] = transfer.TransferId; }
             } else if (transfer.FrozenCohortSlots is { } frozen) {
-                foreach (var slot in frozen) {
-                    held[slot] = transfer.TransferId;
+                for (var index = 0; index < frozen.Count; index++) {
+                    held[frozen[index]] = transfer.TransferId;
                 }
             } else if (transfer.Scope == TransferScope.Party) {
-                foreach (var slot in ActiveLocalSeats(server: instance.Server)) {
-                    held[slot] = transfer.TransferId;
-                }
+                VisitActiveLocalSeats(instance.Server, (Held: held, transfer.TransferId),
+                    static (work, slot) => work.Held[slot] = work.TransferId);
             } else {
                 held[transfer.SourceSlot] = transfer.TransferId;
             }
@@ -1511,8 +1518,6 @@ public sealed partial class WorldInstanceHost {
 
             Hold(transfer: in transfer);
         }
-
-        return held;
     }
     // Re-derives the FROZEN cohort's current membership from the source instance's live state — for the members
     // STILL ACTIVE only. A member no longer active contributes nothing here (it is refused individually, by name, at
@@ -2081,13 +2086,8 @@ public sealed partial class WorldInstanceHost {
                 m_pendingTransfers.Enqueue(transfer);
                 continue;
             }
-            WorldNarrationScope.Current = transfer.SourceInstance;
-
-            try {
-                ApplyTransfer(transfer: in transfer);
-            } finally {
-                WorldNarrationScope.Current = null;
-            }
+            using var label = WorldNarrationScope.Enter(LabelsNarration ? transfer.SourceInstance : null);
+            ApplyTransfer(transfer: in transfer);
         }
 
         SettleOwnHops();
