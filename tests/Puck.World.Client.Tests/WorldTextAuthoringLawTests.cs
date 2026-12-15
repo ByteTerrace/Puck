@@ -1,4 +1,6 @@
 using System.Numerics;
+using Puck.SdfVm;
+using Puck.Testing;
 using Puck.World.Authoring;
 using Puck.World.Protocol;
 using Puck.SignedDistance;
@@ -249,6 +251,70 @@ public sealed class WorldTextAuthoringLawTests {
         Source: source,
         Route: WorldScreenRoute.Passive
     );
+
+    [Fact]
+    public void RoutedTextFollowsSparseScreensDeliveredAfterTheSceneWasAttached() {
+        var mirror = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed);
+        using var scene = new WorldRoutedScene(mirror, "hall", "window", static () => null, new WorldValueDomainGuard());
+        var source = scene.FrameSource;
+        Assert.Empty(source.ScreenDecals!);
+
+        var screen = TextScreen(new WorldScreenSource.Text(Lines: ["NORTH HALL", "OPEN"], Columns: 10, Rows: 2)) with { Index = 17 };
+        var directory = RepositoryPaths.Resolve("worlds/standard");
+        const string Asset = "fonts/inter-regular.ttf";
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path.Combine(directory, Asset))));
+        var hall = Fixtures.BuildDocument() with {
+            DocumentDirectory = directory,
+            Text = new TextFontCatalogDefinition("body", [new TextFontDefinition("body", Asset, $"sha256/{hash}", ["U+0020-U+007E"])]),
+            ScreensRaw = [screen],
+        };
+        mirror.DeliverDefinition(hall, default, default);
+        var atlas = source.GlyphAtlas;
+        Assert.Null(scene.TextFault);
+        Assert.NotNull(atlas);
+        var providers = source.ScreenDecals!;
+        Assert.True(providers.TryGetValue(17, out var north));
+        var grid = Assert.IsType<SdfScreenDecalFrame>(north());
+        Assert.Equal((10, 2), (grid.Columns, grid.Rows));
+        Assert.NotEqual(grid.Cells.Span[0], grid.Cells.Span[1]);
+        Assert.Equal(grid.Cells.Span[5 * 4], grid.Cells.Span[5 * 4 + 1]);
+        Assert.Same(grid, source.ScreenDecals![17]());
+
+        // No image producer is bound to a text screen. Its grid alone has
+        // to win a screen slot in the routed residency.
+        var gpu = new FakeGpuDevice();
+        var context = SdfTestFrames.Context(gpu, 32);
+        using var residency = new SdfWorldResidency(
+            frameSource: source, height: 32, width: 32, kernels: SdfTestPipelines.Kernels(),
+            pipelines: SdfTestPipelines.Cache(), name: "routed", film: _ => { scene.Follow(); return true; });
+        residency.Until(reason: () => residency.NotReadyReason, step: () => {
+            _ = residency.Produce(context);
+            return residency.Tables is { } bound && bound.GlyphAtlasContent == atlas.Content;
+        });
+        var tables = Assert.IsType<SdfWorldTables>(residency.Tables);
+        Assert.True(tables.SlotOfScreen(17) >= 0);
+        Assert.Contains("text-grids=1 ", residency.DescribeParking());
+        var packed = Assert.Single(residency.DescribeResidency(1f), row => row.StartsWith("text-screen=", StringComparison.Ordinal));
+        Assert.Contains("text-screen=17 slot=0 map-word=1 grid=10x2 glyphs=13 half=1x1 ", packed);
+        var plan = SdfMeshBakeGroup.Plan(residency.Frame!.Program, residency.Frame.DynamicTransforms, 40,
+            static (slot, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: slot));
+        Assert.Contains(plan, group => group.MaterialOrder.AsSpan().SequenceEqual([SdfProgramBuilder.ScreenMaterialId + 1 + 17]));
+
+        var moved = hall with { ScreensRaw = [screen with { Index = 2 }] };
+        mirror.DeliverDefinition(moved, default, default);
+        var smaller = source.ScreenDecals!;
+        Assert.Equal(3, smaller.Count);
+        Assert.False(smaller.ContainsKey(17));
+        Assert.Null(north());
+        var next = Assert.IsType<SdfScreenDecalFrame>(smaller[2]());
+        Assert.True(next.Cells.Span.SequenceEqual(grid.Cells.Span));
+        Assert.Same(atlas, source.GlyphAtlas);
+
+        mirror.DeliverDefinition(WorldProjection.Undisclosed, default, default);
+        Assert.Empty(source.ScreenDecals!);
+        Assert.Null(source.GlyphAtlas);
+        Assert.Null(smaller[2]());
+    }
 
     [Fact]
     public void AnimatedTextPlacementValidates() {

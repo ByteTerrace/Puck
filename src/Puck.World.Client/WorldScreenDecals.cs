@@ -9,13 +9,13 @@ namespace Puck.World.Client;
 /// and the ink colors bound in the world's own state mirror, or <see langword="null"/> for a screen showing no text. The
 /// boot world's presentation and every world shown through a screen draw their text through one of these.
 /// <para>A provider bakes a screen's cells once and keeps them while the text, the catalog and the bound colors hold;
-/// <see cref="Invalidate"/> rebakes every screen. A slot is kept for every engine screen index, not only the screens
-/// declared now, so a removed text screen clears its decal rather than leaving its last text on a later screen.</para>
+/// <see cref="Reconcile"/> follows the delivered screen span and rebakes every screen. Slots within the span
+/// include gaps so a removed text screen clears its decal even when a later screen takes its place.</para>
 /// </summary>
 public sealed class WorldScreenDecals {
     private readonly Func<PackedFontAtlasCatalog?> m_catalog;
     private readonly WorldBakedColors m_colors;
-    private readonly Dictionary<int, Func<SdfScreenDecalFrame?>> m_providers = [];
+    private Dictionary<int, Func<SdfScreenDecalFrame?>> m_providers = [];
     private readonly Dictionary<int, (WorldScreenSource.Text Text, PackedFontAtlasCatalog Catalog, SdfScreenDecalFrame Frame)> m_cache = [];
     private readonly Func<int, WorldScreenSource.Text?> m_textAt;
 
@@ -36,22 +36,32 @@ public sealed class WorldScreenDecals {
         m_catalog = catalog;
         m_colors = colors;
 
-        ArgumentOutOfRangeException.ThrowIfNegative(value: screens);
-        for (var index = 0; (index < screens); index++) {
-            var screen = index;
-
-            m_providers[index] = () => Resolve(index: screen);
-        }
+        Reconcile(screens);
     }
 
     /// <summary>Gets the provider of every screen index that may show text, keyed by screen index.</summary>
     public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>> Providers => m_providers;
 
-    /// <summary>Rebakes every screen's decal at its next frame: a delivery may have changed its text.</summary>
-    public void Invalidate() {
+    /// <summary>Follows the delivered screen span and rebakes its decals at the next bind.</summary>
+    /// <param name="screens">One past the highest screen identity in the delivered scene.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="screens"/> is negative.</exception>
+    public void Reconcile(int screens) {
+        ArgumentOutOfRangeException.ThrowIfNegative(screens);
+        if (screens != m_providers.Count) {
+            // A delivery can arrive while a bind walks the old dictionary.
+            // Keep that enumeration intact. Its callbacks still resolve the
+            // current text, so a removed identity no longer returns a grid.
+            var next = new Dictionary<int, Func<SdfScreenDecalFrame?>>(screens);
+            for (var index = 0; index < screens; index++) {
+                next.Add(index, m_providers.TryGetValue(index, out var held) ? held : Provider(index));
+            }
+            m_providers = next;
+        }
         m_cache.Clear();
         m_colors.Begin();
     }
+
+    private Func<SdfScreenDecalFrame?> Provider(int index) => () => Resolve(index);
 
     // This frame's cells of a screen's text, baked once and kept while its text, catalog and bound colors hold.
     private SdfScreenDecalFrame? Resolve(int index) {

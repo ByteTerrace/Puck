@@ -610,6 +610,30 @@ public sealed partial class SdfWorldTables {
     // screens shading's light walk and the emission reduction run to.
     internal uint BoundScreenCount() => (uint)BitWords.Span(mask: (m_screenBound | m_screenEmitters));
 
+    // Inspect the actual staged words rather than the provider's intended
+    // frame. The mapping is one-based. The shader indexes the decal and
+    // face tables by the resulting zero-based slot.
+    internal string DescribeTextGrid(int screen) {
+        var slot = SlotOfScreen(screen);
+        if (slot < 0) { return $"text-screen={screen} slot=none"; }
+        var map = MemoryMarshal.Cast<byte, uint>(m_screenMappingRegion.Contents);
+        var mapped = map[ScreenSlotMapOffset / sizeof(uint) + screen];
+        var brightness = BitConverter.UInt32BitsToSingle(map[(slot * ScreenMappingStride + ScreenBoundOffset) / sizeof(uint) + 2]);
+        var surface = MemoryMarshal.Cast<byte, float>(m_screenSurfaceRegion.Contents)[(slot * ScreenSurfaceByteLength / sizeof(float))..];
+        var words = DecalWords;
+        var descriptor = slot * DecalWordsPerCell;
+        var columns = (int)words[descriptor];
+        var rows = (int)words[descriptor + 1];
+        var first = (int)words[descriptor + 2] * DecalWordsPerCell;
+        var glyphs = 0;
+        for (var cell = 0; cell < columns * rows; cell++) {
+            var offset = first + cell * DecalWordsPerCell;
+            if (words[offset] != words[offset + 1]) { glyphs++; }
+        }
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"text-screen={screen} slot={slot} map-word={mapped} grid={columns}x{rows} glyphs={glyphs} half={surface[3]:0.###}x{surface[7]:0.###} luminance={brightness:0.###}");
+    }
+
     // The decal table as the descriptor band + cell region's words.
     private ReadOnlySpan<uint> DecalWords => MemoryMarshal.Cast<byte, uint>(span: m_decalRegion.Contents);
 
