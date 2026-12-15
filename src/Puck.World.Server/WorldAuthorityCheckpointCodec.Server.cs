@@ -107,7 +107,8 @@ public static partial class WorldAuthorityCheckpointCodec {
             writer.EndBlock(start: start);
             WriteDrawHistory(writer, history);
         }
-        encoded = new(entry.Tick, entry.EngineTick, writer.ToArray(), ((history is null) ? WorldAuthorityJournalEntryKind.Mutation : WorldAuthorityJournalEntryKind.PrivateMutation));
+        encoded = new(entry.Tick, entry.EngineTick,
+            history is null ? WorldAuthorityJournalEntryKind.Mutation : WorldAuthorityJournalEntryKind.PrivateMutation, writer.ToArray());
         reason = string.Empty;
         return true;
     }

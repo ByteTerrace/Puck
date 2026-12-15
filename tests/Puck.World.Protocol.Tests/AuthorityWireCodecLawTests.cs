@@ -181,6 +181,28 @@ public sealed class AuthorityWireCodecLawTests {
         );
     }
     [Fact]
+    public void JournalSegmentKeepsItsVersionFourLayoutAndRefusesTruncation() {
+        var page = WorldAuthorityStoreWireCodec.EncodeJournalSegment([
+            new WorldAuthorityJournalEntry(3, 5, WorldAuthorityJournalEntryKind.Crossing, new byte[] { 0x44, 0x55 }),
+        ], previousSequence: 2, previousHash: "x");
+
+        // PJNL, version, predecessor and optional pin, then one crossing with separate tick coordinates.
+        Assert.Equal(Convert.FromHexString(
+            "504A4E4C04000000020000000000000001010078010000000300000000000000050000000000000001020000004455"), page);
+        Assert.True(WorldAuthorityStoreWireCodec.TryDecodeJournalSegment(page, out var entries, out var previous,
+            out var hash, out var reason), reason);
+        Assert.Equal(2, previous);
+        Assert.Equal("x", hash);
+        Assert.Equal(WorldAuthorityJournalEntryKind.Crossing, Assert.Single(entries).Kind);
+        for (var n = 0; n < page.Length; n++) {
+            Assert.False(WorldAuthorityStoreWireCodec.TryDecodeJournalSegment(page.AsSpan(0, n), out entries,
+                out _, out _, out _));
+            Assert.Empty(entries);
+        }
+        page[40] = byte.MaxValue;
+        Assert.False(WorldAuthorityStoreWireCodec.TryDecodeJournalSegment(page, out _, out _, out _, out _));
+    }
+    [Fact]
     public void JournalPageRefusesAForeignMagic() {
         var corrupted = WorldAuthorityStoreWireCodec.EncodeJournalSegment(entries: [new WorldAuthorityJournalEntry(
             Encoded: new byte[] { 1 },

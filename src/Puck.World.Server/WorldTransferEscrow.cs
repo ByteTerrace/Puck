@@ -87,7 +87,11 @@ public enum WorldCompanionRefusal : byte {
 /// <param name="MemberId">The refused member's request-local id.</param>
 /// <param name="Reason">Why.</param>
 /// <param name="Detail">The refusal's text.</param>
-public readonly record struct WorldMemberRefusal(int MemberId, WorldCompanionRefusal Reason, string Detail);
+[WireRecord]
+public readonly partial record struct WorldMemberRefusal(
+    [WireSent] int MemberId,
+    [WireSent] WorldCompanionRefusal Reason,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Detail);
 /// <summary>The destination's binding reservation request. The deadline is stated in the source authority's own
 /// simulation ticks; the destination converts the remaining interval through the exact 50400 engine-tick bridge.</summary>
 /// <param name="TransferId">The transfer key's id: allocated durably by its source before this request is sent, and
