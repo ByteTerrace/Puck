@@ -40,29 +40,17 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 4: Residency
 
-### 19. Step 4b: Same-frame capture closure, read-only portal occlusion, catch-up, and disclosure enforcement
-- **Delivers:** `RenderGraphRuntimeNode.ProduceFrame` and `WorldViewGraphHost.RootFilmedViews` seal after root camera placement and close same-frame producer discovery (`WorldScreenBinder.FitNestedCameraSkies`) to fixed point; `SdfWorldPasses.PortalOccluded` reads completed occlusion evidence without preparing residencies mid-capture; skipped residencies catch up by input kind (time seek, distance-accumulated `WorldGaitDrivers`, exposure reset on return); camera-sample and occlusion history key by view identity and binding generation; and disclosure is enforced on every bind and async GPU job install.
-- **Done when:** Laws verify first-turn filming-camera discovery, sky-screen discovery during pending graph replacement, distance-exact out-and-back gait catch-up, generation-guarded exposure and occlusion readbacks across slot reuse, and 0 forbidden frames or lighting installed after disclosure narrowing or revocation.
-- **Touches:** `RenderGraphRuntime`, `RenderGraphRuntimeNode`, `WorldViewGraphHost`, `WorldScreenBinder`, `SdfWorldPasses`, `WorldSessionFrameSource`, `WorldGaitDrivers`, `SdfViewExposures`, `WorldDisclosureImages`.
-- **After:** none.
-
 ### 20. Step 4c: Fitted window slivers, nested-view quality transitions, and standing still feeds
 - **Delivers:** `WorldWindowFrustumFit.TryFitWindow` clips each window's image to its visible screen sliver snapped to a glass-fixed grid and publishes crop, projection, and opening mapping together for sharing, picking, and near-plane crossing; `WorldNestedViewQuality` thresholds align to extent steps with smooth probe transitions and memory-refusal fallback keeping the standing graph; and named still feeds stand with zero redundant renders once settled.
 - **Done when:** Laws verify multi-viewer sliver crops, edge-mark picks across the near plane, memory-refused quality-change retention, and 0 renders on a settled still feed (waking on external frame, exposure change, or re-converging lighting); and `worlds/gallery/gallery.puck` captures match root views through full-size portals and cameras on Direct3D 12 and Vulkan.
 - **Touches:** `WorldWindowFrustumFit`, `WorldPortalVisibility`, `WorldRenderSettings`, `WorldNestedViewQuality`, `RenderGraphRuntime`.
-- **After:** 19.
-
-### 22. Step 7b: Physical sparse-page compaction (M6) and Vulkan accessing-stage bind waits (L3)
-- **Delivers:** A pre-admitted single-page scratch buffer compacts fragmented sparse blocks in place—queue-sealing readers without unpublishing mesh rows, copying out, rebinding unchanged virtual addresses into existing holes, copying back, restoring reader barriers, and freeing emptied blocks through `GpuMemoryPool.Trim` with zero new device allocation—and Vulkan waits on sparse binds at the first accessing stage (transfer or compute) instead of all commands.
-- **Done when:** Laws with delayed readers, deferred batches, fragmented blocks, and device loss pass showing readback-verified words at unchanged addresses, 0 new device allocations during trim or compaction, 0 kept empty blocks after relief, and explicit obstruction reporting when workspace or live tails prevent release.
-- **Touches:** `GpuMappedBuffer`, `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `GpuMemoryPool`, `GpuDeviceRetirement`, `GpuRegion`.
 - **After:** none.
 
 ### 23. Step 7c: Sparse backing hardware qualification and L2 driver-overhead reservation
 - **Delivers:** Sparse mapped backing is hardware-qualified on Direct3D 12 and Vulkan (verifying page alignment, separate binding queue, enhanced-barrier physical reuse, ray-query BLAS reads over sparse mesh regions, and measured L2 per-virtual-page driver overhead reserved in the workspace class).
 - **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) and the RTX 2060 warm player build (Direct3D 12 and Vulkan), the full-pool two-half budget-drop check passes: the releasable half lowers ledger held native bytes after fences with 0 new device allocations and 0 kept empty blocks, the obstructed half accounts for every pinned byte, `world.rows check on` is clean, and captures show 0 holes.
 - **Touches:** `DirectXGpuMappedBuffer`, `VulkanGpuMappedBuffer`, `VulkanLogicalDevice`, `DirectXHeapArena`, `VulkanMemoryArena`, `GpuMemoryPool`, `SdfMeshRegionStore`.
-- **After:** 22.
+- **After:** none.
 
 ### 28. Step 10a: Predicted portal arrival, residency areas, velocity lookahead, and Ambertide distance bound
 - **Delivers:** Predicted portal arrival (prototyped on paintings with unstored destination and marker, carrying matching lighting without advancing simulation), velocity-led lookahead demand with wake lead for parked worlds and turn-away cancellation, authored residency areas (occupied floors first, unoccupied evicting first), and distance-bounded residency on `worlds/concept/ambertide/ambertide.puck` bounding parked-reserve mesh tiers at strategy-camera distance.
