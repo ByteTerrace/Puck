@@ -537,9 +537,10 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         Assert.Equal(expected: vertexMembers, actual: reloaded.VertexMembers.ToArray());
     }
     [Theory]
-    [InlineData(0.004f)]
-    [InlineData(0f)]
-    public void SharedClosingPlanesMergeOnlyBuriedCellsAndLeaveTheExteriorClosed(float detail) {
+    [InlineData(0.004f, 0.15f)]
+    [InlineData(0f, 0.15f)]
+    [InlineData(0f, 0.028f)]
+    public void SharedClosingPlanesMergeOnlyBuriedCellsAndLeaveTheExteriorClosed(float detail, float plate) {
         var half = new Vector3(0.12f, 0.18f, 0.18f);
         var plane = new Vector3(half.X, -half.Y, -half.Z);
 
@@ -549,15 +550,16 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
             var program = builder.BeginInstance(boundCenter: Vector3.Zero, boundRadius: 0.4f,
                     box: (-half, half), detail: detail)
                 .PushField(compose: SdfBlendOp.Union)
-                .ResetPoint().Box(halfExtents: new Vector3(0.3f, 0.15f, 0.15f), material: material, round: 0f)
+                .ResetPoint().Box(halfExtents: new Vector3(0.3f, plate, 0.15f), material: material, round: 0f)
                 .EndBoxedInstance(material, shared ? [(plane, half)] : []).Build();
             var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], 100f,
                 static (selector, dynamic) => new SdfMeshBakeGroup(selector: selector, dynamic: dynamic)));
             var caps = 0;
             var contours = 0;
+            var cell = Vector3.Zero;
             using var run = new MeshBakeTestRun(new SdfMeshPathBake {
                 PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "closing",
-                RefinementObserver = (_, map) => (caps, contours) = (map.ClosingCells, map.ContourVertices),
+                RefinementObserver = (_, map) => (caps, contours, cell) = (map.ClosingCells, map.ContourVertices, map.Cell),
             });
             var field = new SdfMeshCpuField(SdfMeshAudit.Field(program, group));
             var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
@@ -578,6 +580,12 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
             var (open, nonManifold, _) = SdfMeshAudit.EdgeCounts(mesh);
             Assert.Equal(0, open);
             Assert.Equal(0, nonManifold);
+            // The two exposed faces can end anywhere inside the sibling rectangle.
+            // Preserve one whole cell next to each. Even a long strip of buried cells
+            // must not be merged all the way to the tilted or clipped part of its rim.
+            var rows = Math.Max(0, (int)MathF.Floor(2f * plate / cell.Y) - 2);
+            var columns = Math.Max(0, (int)MathF.Floor(0.3f / cell.Z) - 2);
+            Assert.InRange(caps, 0, rows * columns);
             var positions = mesh.Positions.ToArray();
             // The downstream planar simplifier also removes flat interiors on the untiled
             // mesh. Compare the actual contours, then the final untouched exterior.

@@ -604,27 +604,40 @@ public sealed partial class SdfMeshPathBake {
                 pending.Push(halves.Low);
             }
 
-            // Interval subdivision follows the terrain. Retile its certified mask independently
-            // so a failed test near a rim never leaves a staircase of tiny blocks across a plane.
+            // A certified strip can be one cell wide and dozens long. One vertex for
+            // that strip would fan triangles from its centre across adjacent creases.
+            // A block needs half its span of certified surface on all four sides.
+            // Split the longest run until it fits, leaving at least one complete cell
+            // around the uncertain rim to the regular solver.
             var stepU = Math.Max(1, (int)MathF.Floor(coarsest / cell[u]));
             var stepV = Math.Max(1, (int)MathF.Floor(coarsest / cell[v]));
-            (int X, int Y, int Z) Point(int i, int j, int depth) => axis switch {
-                0 => (depth, low[u] + i, low[v] + j),
-                1 => (low[v] + j, depth, low[u] + i),
-                _ => (low[u] + i, low[v] + j, depth),
-            };
-            for (var y = 0; y < height; y++) {
+            if ((stepU == 1 && stepV == 1) || width < 3 || height < 3) { continue; }
+            pending.Push(new((low[0], low[1], low[2]), (high[0], high[1], high[2])));
+            while (pending.TryPop(out var tile)) {
                 yield return false;
-                for (var x = 0; x < width; x++) {
-                    if (mask[x + width * y] == 0) { continue; }
-                    var end = x + 1;
-                    while (end < width && end - x < stepU && mask[end + width * y] != 0) { end++; }
-                    var top = y + 1;
-                    while (top < height && top - y < stepV && !mask.AsSpan(x + width * top, end - x).Contains((byte)0)) { top++; }
-                    for (var row = y; row < top; row++) { mask.AsSpan(x + width * row, end - x).Clear(); }
-                    _ = final.Sampled!.TryCloseFace(Point(x, y, low[axis]), Point(end, top, high[axis]), axis, positive);
-                    x = end - 1;
+                if (tile.Single) { continue; }
+                var x = At(tile.Low, u) - low[u];
+                var y = At(tile.Low, v) - low[v];
+                var right = At(tile.High, u) - low[u];
+                var bottom = At(tile.High, v) - low[v];
+                var span = right - x;
+                var rows = bottom - y;
+                var any = false;
+                for (var row = y; row < bottom && !any; row++) {
+                    any = mask.AsSpan(x + width * row, span).Contains((byte)1);
                 }
+                if (!any) { continue; }
+
+                var rim = Math.Max(span, rows) / 2;
+                var buried = span <= stepU && rows <= stepV &&
+                    x >= rim && y >= rim && right + rim <= width && bottom + rim <= height;
+                for (var row = y - rim; buried && row < bottom + rim; row++) {
+                    buried = !mask.AsSpan(x - rim + width * row, span + 2 * rim).Contains((byte)0);
+                }
+                if (buried && final.Sampled!.TryCloseFace(tile.Low, tile.High, axis, positive)) { continue; }
+                var halves = tile.Halves();
+                pending.Push(halves.High);
+                pending.Push(halves.Low);
             }
         }
     }
