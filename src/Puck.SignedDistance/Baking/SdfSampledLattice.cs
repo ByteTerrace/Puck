@@ -3882,11 +3882,19 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // Whether a coarse cell whose closed box holds the fine sample at (x, y, z) lies in MarkCells' mixed plane, where values
     // of both signs may lie. Every holder of a measured sample is refined, since it touches the cell that measured it, and
     // CloseSample keeps the plane a superset as it closes samples.
-    private bool HeldByMixed(int x, int y, int z) {
+    private bool HeldByMixed(int x, int y, int z, out int preceding) {
         var mixed = CellPlane(plane: MixedPlane);
-
-        foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
-            if (((mixed[CellWord(x: cx, y: cy, z: cz)] >> (cx & 63)) & 1UL) != 0UL) { return true; }
+        var (cx, cy, cz, lx, ly, lz) = FineCell(x, y, z);
+        var onX = OnCellFace(lx, m_factors.X);
+        var onY = OnCellFace(ly, m_factors.Y);
+        var onZ = OnCellFace(lz, m_factors.Z);
+        // A slit is read by its first non-coarse corner. A neighbour one step
+        // back on either axis therefore has to be coarse. This fine sample
+        // can have at most one such neighbour.
+        preceding = lx == 1 && onY && onZ ? 1 : ly == 1 && onX && onZ ? 4 : lz == 1 && onX && onY ? 16 : 0;
+        if (!onX && !onY && !onZ) { return ((mixed[CellWord(cx, cy, cz)] >> (cx & 63)) & 1UL) != 0; }
+        foreach (var (hx, hy, hz) in HoldersOf(cx, cy, cz, lx, ly, lz)) {
+            if (((mixed[CellWord(x: hx, y: hy, z: hz)] >> (hx & 63)) & 1UL) != 0UL) { return true; }
         }
 
         return false;
@@ -4588,17 +4596,21 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var neighbour = new int[3];
         // A measured neighbour contributes to the slope. All six neighbours, including
         // any interpolated just beyond the measured grid, contribute to the inside depth.
-        (float Slope, float Deepest) Neighbours(Span<int> at, float value) {
+        (float Slope, float Deepest) Neighbours(Span<int> at, float value, int read = -1,
+            (bool Measured, float Value) low = default, (bool Measured, float Value) high = default) {
             var slope = 0f;
             var deepest = 0f;
             for (var axis = 0; axis < 3; axis++) {
                 for (var direction = -1; direction <= 1; direction += 2) {
-                    neighbour[0] = at[0];
-                    neighbour[1] = at[1];
-                    neighbour[2] = at[2];
-                    neighbour[axis] += direction;
-                    if (!Within(neighbour)) { continue; }
-                    var sample = Sample(neighbour[0], neighbour[1], neighbour[2]);
+                    var sample = direction < 0 ? low : high;
+                    if (axis != read) {
+                        neighbour[0] = at[0];
+                        neighbour[1] = at[1];
+                        neighbour[2] = at[2];
+                        neighbour[axis] += direction;
+                        if (!Within(neighbour)) { continue; }
+                        sample = Sample(neighbour[0], neighbour[1], neighbour[2]);
+                    }
                     deepest = MathF.Min(deepest, sample.Value);
                     if (sample.Measured) { slope = MathF.Max(slope, MathF.Abs(value - sample.Value) / spacing[axis]); }
                 }
@@ -4626,16 +4638,16 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 side[1] = at[1];
                 side[2] = at[2];
                 side[axis]--;
-                var low = (Within(at: side) ? FineValue(x: side[0], y: side[1], z: side[2]) : -1f);
-
-                if (!(low > clear)) { continue; }
+                if (!Within(side)) { continue; }
+                var low = Sample(side[0], side[1], side[2]);
+                if (!(low.Value > clear)) { continue; }
                 side[axis] += 2;
-                var high = (Within(at: side) ? FineValue(x: side[0], y: side[1], z: side[2]) : -1f);
+                if (!Within(side)) { continue; }
+                var high = Sample(side[0], side[1], side[2]);
+                if (!(high.Value > clear) || (thinner && !((-value / (low.Value - value)) + (-value / (high.Value - value)) < 1f))) { continue; }
+                if (float.IsNaN(deepest)) { (slope, deepest) = Neighbours(at, value, axis, low, high); }
 
-                if (!(high > clear)) { continue; }
-                if (float.IsNaN(deepest)) { (slope, deepest) = Neighbours(at, value); }
-
-                if ((deepest > -MathF.Max(x: low, y: high)) && (!thinner || (((-value / (low - value)) + (-value / (high - value))) < 1f)) &&
+                if ((deepest > -MathF.Max(x: low.Value, y: high.Value)) &&
                     (continuing || !Thickens(at: at, axis: axis, first: (at[axis] - 1), last: (at[axis] + 1)))) {
                     return true;
                 }
@@ -4697,23 +4709,23 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 var centre = at[axis];
                 if (centre == 0 || centre + 1 >= fine[axis]) { continue; }
                 at[axis] = centre - 1;
-                var low = Sample(at[0], at[1], at[2]);
+                var measuredLow = TrySampleValue(at[0], at[1], at[2], out var low);
                 at[axis] = centre + 1;
-                var high = Sample(at[0], at[1], at[2]);
+                var measuredHigh = TrySampleValue(at[0], at[1], at[2], out var high);
                 at[axis] = centre;
-                if (!low.Measured || !high.Measured || low.Value >= 0f || high.Value >= 0f) { continue; }
+                if (!measuredLow || !measuredHigh || low >= 0f || high >= 0f) { continue; }
 
-                var direction = low.Value > high.Value ? -1 : 1;
-                var next = MathF.Max(low.Value, high.Value);
-                var reach = value - MathF.Min(low.Value, high.Value);
+                var direction = low > high ? -1 : 1;
+                var next = MathF.Max(low, high);
+                var reach = value - MathF.Min(low, high);
                 if (!float.IsFinite(reach) || !(reach + value + next > 0f)) { continue; }
                 var beyond = centre + 2 * direction;
                 if (beyond < 0 || beyond >= fine[axis]) { continue; }
                 at[axis] = beyond;
-                var far = Sample(at[0], at[1], at[2]);
+                var measuredFar = TrySampleValue(at[0], at[1], at[2], out var far);
                 at[axis] = centre;
-                var other = next - far.Value;
-                if (!far.Measured || !(other > 0f && other <= reach) || (other == reach && direction < 0)) { continue; }
+                var other = next - far;
+                if (!measuredFar || !(other > 0f && other <= reach) || (other == reach && direction < 0)) { continue; }
 
                 var point = m_origin + cell * new Vector3(x, y, z);
                 point[axis] += direction * spacing[axis] * (0.5f + 0.5f * (next - value) / reach);
@@ -4773,8 +4785,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     if (!other.Measured || !(outer.Value > value)) { continue; }
                     p[axis] = centre + 2 * direction;
                     if (p[axis] < 0 || p[axis] >= fine[axis]) { continue; }
-                    var far = FineValue(p[0], p[1], p[2]);
-                    if (!(far > other.Value)) { continue; }
+                    var far = Sample(p[0], p[1], p[2]);
+                    if (!(far.Value > other.Value)) { continue; }
 
                     p[axis] = centre + direction;
                     var otherKey = -1L;
@@ -4786,15 +4798,18 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     }
                     var firstKey = forward ? key : otherKey;
                     var secondKey = forward ? otherKey : key;
-                    var before = forward ? low.Value : far;
+                    var before = forward ? low : far;
                     var first = forward ? value : low.Value;
                     var second = forward ? high.Value : value;
-                    var further = forward ? far : high.Value;
+                    var further = forward ? far : high;
+                    // PassesBetween uses a fraction clamped to [0, 1]. Even the full fall
+                    // must take the first value below zero before either stencil can help.
+                    if (!(first < before.Value - first)) { continue; }
 
                     p[axis] = forward ? centre : centre - 1;
-                    var (firstSlope, firstDepth) = Neighbours(p, first);
+                    var (firstSlope, firstDepth) = Neighbours(p, first, axis, before, (true, second));
                     p[axis]++;
-                    var (secondSlope, secondDepth) = Neighbours(p, second);
+                    var (secondSlope, secondDepth) = Neighbours(p, second, axis, (true, first), further);
                     var deepest = MathF.Min(firstDepth, secondDepth);
 
                     // The final two falls must meet inside. The positive allowance used to ask for more
@@ -4804,7 +4819,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     // When both rows already enter the solid on an adjacent line, they bound a side
                     // wall. Closing the outside pair would push a strip beyond that wall.
                     var reach = spacing[axis] * MathF.Max(firstSlope, secondSlope);
-                    if (deepest < -0.5f * reach || !PassesBetween(before, first, second, further, reach, tolerance: 0f) ||
+                    if (deepest < -0.5f * reach || !PassesBetween(before.Value, first, second, further.Value, reach, tolerance: 0f) ||
                         Thickens(p, axis, p[axis] - 1, p[axis], adjacentPair: true)) {
                         continue;
                     }
@@ -4814,7 +4829,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     // equally near. Use its measured slope only as far as both falls agree.
                     if (first == second) {
                         var shared = MathF.Min(MathF.Max(firstSlope, secondSlope),
-                            MathF.Min(before - first, further - second) / spacing[axis]);
+                            MathF.Min(before.Value - first, further.Value - second) / spacing[axis]);
                         firstSlope = MathF.Max(firstSlope, shared);
                         secondSlope = MathF.Max(secondSlope, shared);
                     }
@@ -4826,7 +4841,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     // Continue the opposite fall through its zero to the nearer endpoint. Mirroring the near value
                     // alone puts the crossing on the wrong side of the sheet where its two slopes differ.
                     if (nearer.Key >= 0 && nearer.Value <= 0.5f * spacing[axis] * nearer.Slope) {
-                        var depth = takeFirst ? further - 2f * second : before - 2f * first;
+                        var depth = takeFirst ? further.Value - 2f * second : before.Value - 2f * first;
                         Close(nearer.Key, nearer.Slope, MathF.Max(nearer.Value, depth));
                     }
                 }
@@ -4855,7 +4870,17 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var chosenAt = new int[3];
         var keys = new long[4];
         var values = new float[4];
-        var signs = new bool[4];
+        // Only a face with four real samples can close. A known sign is enough
+        // to reject a neighbour. On a miss read only measured or coarse values:
+        // interpolating a missing corner cannot turn it into a real sample.
+        bool Different(long key, int x, int y, int z, bool inside) {
+            if (m_cacheFineSigns) {
+                var word = (int)key >> 6;
+                var bit = 1UL << ((int)key & 63);
+                if ((m_signKnown[word] & bit) != 0) { return ((m_signInside[word] & bit) != 0) != inside; }
+            }
+            return TrySampleValue(x, y, z, out var value) && (value < 0f) != inside;
+        }
         // The second pass visits only the measured samples within one step of a sample the first closed, in slot order,
         // which is m_fineKeys' order. A closing turns an outside sample inside and lowers the values interpolated from
         // it, which only ever makes Sheet false where it was true, so a face none of whose corners closed reads as the
@@ -4875,28 +4900,30 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                 // A resume point before every CloseVisitsPerStep-th visit, which every visit's end reaches.
                 if ((visit > 0) && ((visit % CloseVisitsPerStep) == 0)) { yield return false; }
 
-                var key = m_fineKeys[((pass == 0) ? visit : revisit[visit])];
+                var sample = pass == 0 ? visit : revisit[visit];
+                var key = m_fineKeys[sample];
                 var (x, y, z) = FineCoordinates(key: key);
 
                 // Each of the sample's six neighbours lies in the closed box of a cell holding the sample, and a cell
                 // outside MarkCells' mixed plane holds values of one sign there, the sample's: a sample no mixed cell
                 // holds is a corner of no alternating face, and its neighbours are not read.
-                if (!HeldByMixed(x: x, y: y, z: z)) { continue; }
+                if (!HeldByMixed(x, y, z, out var preceding)) { continue; }
 
                 // The sample's six neighbours whose sign differs from its own, a bit each at 2 * axis + (1 for the step
                 // up): a face alternates in sign only where both of the sample's neighbours on it differ from the
                 // sample, so a face missing either is passed before any of its corners is read.
-                var inside = MeasuredValue(pass == 0 ? visit : revisit[visit]) < 0f;
+                var inside = MeasuredValue(sample) < 0f;
                 var differs = 0;
 
-                if ((x > 0) && (FineInside(key: (key - 1)) != inside)) { differs |= 1; }
-                if (((x + 1) < fine[0]) && (FineInside(key: (key + 1)) != inside)) { differs |= 2; }
-                if ((y > 0) && (FineInside(key: (key - fine[0])) != inside)) { differs |= 4; }
-                if (((y + 1) < fine[1]) && (FineInside(key: (key + fine[0])) != inside)) { differs |= 8; }
+                if (preceding == 1 && Different(key - 1, x - 1, y, z, inside)) { differs |= 1; }
+                if (x + 1 < fine[0] && Different(key + 1, x + 1, y, z, inside)) { differs |= 2; }
+                if (preceding == 4 && Different(key - fine[0], x, y - 1, z, inside)) { differs |= 4; }
+                if (y + 1 < fine[1] && Different(key + fine[0], x, y + 1, z, inside)) { differs |= 8; }
                 // Z alone cannot supply both differing neighbours.
                 if (differs == 0) { continue; }
-                if ((z > 0) && (FineInside(key: (key - ((long)fine[0] * fine[1]))) != inside)) { differs |= 16; }
-                if (((z + 1) < fine[2]) && (FineInside(key: (key + ((long)fine[0] * fine[1]))) != inside)) { differs |= 32; }
+                var plane = (long)fine[0] * fine[1];
+                if (preceding == 16 && Different(key - plane, x, y, z - 1, inside)) { differs |= 16; }
+                if (z + 1 < fine[2] && Different(key + plane, x, y, z + 1, inside)) { differs |= 32; }
                 // An alternating face needs differing neighbours on two distinct axes.
                 if (((differs & 3) == 0) ? (((differs & 12) == 0) || ((differs & 48) == 0)) : ((differs & 60) == 0)) { continue; }
 
@@ -4914,30 +4941,6 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                             corner[2] = z;
                             corner[u] += du;
                             corner[v] += dv;
-
-                            // The corners' signs alone, from FineInside, settle most faces: one whose signs cannot
-                            // alternate around it is passed before any of its slots is looked up.
-                            var alternates = true;
-
-                            for (var at = 0; ((at < 4) && alternates); at++) {
-                                p[0] = corner[0];
-                                p[1] = corner[1];
-                                p[2] = corner[2];
-                                p[u] += at & 1;
-                                p[v] += (at >> 1);
-                                if (!Within(at: p)) {
-                                    alternates = false;
-                                    break;
-                                }
-                                signs[at] = FineInside(x: p[0], y: p[1], z: p[2]);
-                                alternates = (at switch {
-                                    1 => (signs[1] != signs[0]),
-                                    2 => (signs[2] == signs[1]),
-                                    3 => (signs[3] == signs[0]),
-                                    _ => true,
-                                });
-                            }
-                            if (!alternates) { continue; }
 
                             // The face's corners in order: (0, 0), (1, 0), (0, 1), (1, 1) along (u, v). A face is read
                             // only while its corners can still alternate in sign around it: the first two differ, the
@@ -5164,21 +5167,39 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     CrossCoarseCell(at: at, bit: bit, batch: batch);
                     work++;
                 } else {
-                    // A refined cell's fine cells (CrossFineRow), row by row through its marked sign blocks.
+                    // Visit only occupied block planes and rows. Fine Z still precedes
+                    // block Y, so each packet sees the original z, y, x cell order.
                     var blocks = m_signBlocks[listed++];
-                    if (!m_mayMerge && blocks.Mixed != 0 &&
-                        (!m_measured[blocks.Index] || StrideOf(blocks.Index) != SdfLatticeAxes.One)) { m_mayMerge = true; }
-
-                    for (var row = 0; (row < FineRows(blocks: blocks)); row++) {
-                        if (batch is not null && batch.Available < m_factors.X * m_factors.Y) {
-                            foreach (var _ in batch.Flush(this)) { yield return false; }
-                        }
-                        var visited = CrossFineRow(at: at, bit: bit, blocks: blocks, row: row, batch: batch, window: window);
-                        if (!m_measured[blocks.Index]) { RingCellsVisited += visited; }
-                        work += visited + 1;
-                        if (work >= CrossingWorkPerStep) {
-                            work = 0;
-                            yield return false;
+                    var measured = m_measured[blocks.Index];
+                    if (!m_mayMerge && blocks.Mixed != 0 && (!measured || StrideOf(blocks.Index) != SdfLatticeAxes.One)) { m_mayMerge = true; }
+                    var size = m_factors / blocks.Side;
+                    var (x, y, z, _) = CellAt(at, bit);
+                    var block = m_cellBlocks.Length == 0 ? -1 : m_cellBlocks[blocks.Index];
+                    work++;
+                    for (var planes = blocks.Mixed; planes != 0;) {
+                        var bz = BitOperations.TrailingZeroCount(planes) / (MostSignBlocks * MostSignBlocks);
+                        var planeShift = SignBlockBit(0, 0, bz);
+                        var plane = (planes >> planeShift) & SignBlockPlane;
+                        planes &= ~(SignBlockPlane << planeShift);
+                        for (var lz = bz * size.Z; lz < (bz + 1) * size.Z; lz++) {
+                            for (var rows = plane; rows != 0;) {
+                                var by = BitOperations.TrailingZeroCount(rows) / MostSignBlocks;
+                                var rowShift = SignBlockBit(0, by, 0);
+                                var columns = (rows >> rowShift) & SignBlockRow;
+                                rows &= ~(SignBlockRow << rowShift);
+                                for (var ly = by * size.Y; ly < (by + 1) * size.Y; ly++) {
+                                    if (batch is not null && batch.Available < m_factors.X) {
+                                        foreach (var _ in batch.Flush(this)) { yield return false; }
+                                    }
+                                    var visited = CrossFineRow(x, y, z, ly, lz, columns, size.X, block, measured, batch, window);
+                                    if (!measured) { RingCellsVisited += visited; }
+                                    work += visited + 1;
+                                    if (work >= CrossingWorkPerStep) {
+                                        work = 0;
+                                        yield return false;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -5210,14 +5231,35 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
         return ((((at - (row * m_cellRowWords)) << 6) + bit), (row % cellsY), (row / cellsY), row);
     }
-    // The four signs on an X face, in the low-X bits of a corner mask. Adjacent fine cells in a row share this exact face.
-    // Signs are fixed after CloseSheets, and the row keeps the face only until its next cell.
-    private int CrossingFace(long key) {
-        var dy = (long)m_fineRowLength;
-        var dz = (long)m_fineRowLength * m_fineColumnLength;
-
-        return (FineInside(key: key) ? 1 : 0) | (FineInside(key: (key + dy)) ? 4 : 0) |
-            (FineInside(key: (key + dz)) ? 16 : 0) | (FineInside(key: ((key + dy) + dz)) ? 64 : 0);
+    // One run of at most 64 consecutive X samples. MarkCells already wrote measured signs.
+    // Between sheet closure and contouring the crossing walk has the planes to itself,
+    // so it can fill the missing signs one word at a time without atomic publication.
+    private ulong CrossingSigns(long key, int count, int x, int y, int z, int lx, int ly, int lz, int block) {
+        var word = (int)key >> 6;
+        var shift = (int)key & 63;
+        var split = shift + count > 64;
+        var known = m_signKnown[word] >> shift;
+        var signs = m_signInside[word] >> shift;
+        if (split) {
+            known |= m_signKnown[word + 1] << (64 - shift);
+            signs |= m_signInside[word + 1] << (64 - shift);
+        }
+        var missing = count.LowMask<ulong>() & ~known;
+        if (missing == 0) { return signs; }
+        var interior = ly > 0 && ly < m_factors.Y && lz > 0 && lz < m_factors.Z;
+        for (var rest = missing; rest != 0; rest &= rest - 1) {
+            var i = BitOperations.TrailingZeroCount(rest);
+            var value = interior && lx + i > 0 && lx + i < m_factors.X
+                ? InteriorValue(block, x + i, y, z, lx + i, ly, lz) : FineValue(x + i, y, z);
+            if (value < 0f) { signs |= 1UL << i; }
+        }
+        m_signInside[word] |= signs << shift;
+        m_signKnown[word] |= missing << shift;
+        if (split) {
+            m_signInside[word + 1] |= signs >> (64 - shift);
+            m_signKnown[word + 1] |= missing >> (64 - shift);
+        }
+        return signs;
     }
     // A sign read between rows is stable from CloseSheets until the crossing walk
     // finishes. Store its complete fine key so disjoint visits, packet suspensions
@@ -5292,72 +5334,76 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var answer = CrossingsOf(input);
         if (answer != AnsweredCell) { AddCoarseCrossing(cell, FineKey(x * m_factors.X, y * m_factors.Y, z * m_factors.Z), answer); }
     }
-    // The fine cells along each axis of a refined cell's sign blocks; and the rows of them its walk takes (CrossFineRow),
-    // one for each fine z and sign block along y.
-    private SdfLatticeAxes SignBlockSize(SignBlocks blocks) => (m_factors / blocks.Side);
-    private int FineRows(SignBlocks blocks) => (m_factors.Z * blocks.Side.Y);
-    // Lists the crossing edges of one row of a refined cell's fine cells in its marked sign blocks (MarkSignBlocks lists
-    // the walked refined cells in this order): its fine z (row / blocks along y) and its sign block along y (row % blocks
-    // along y), so the rows run in z, y, x order across the whole cell, no fine cell of an unmarked block changing sign.
-    // Answers the fine cells it walked.
-    private int CrossFineRow(int at, int bit, SignBlocks blocks, int row, CrossingBatch? batch, OwnedBuffer<long>? window) {
+    // Each marked run of X blocks shares its sample rows. A transition ring can
+    // trim interior spans, but its outer faces can read another holder's values.
+    private int CrossFineRow(int x, int y, int z, int localY, int localZ, ulong columns, int width, int block,
+        bool measured, CrossingBatch? batch, OwnedBuffer<long>? window) {
         var factor = m_factors;
-        var size = SignBlockSize(blocks: blocks);
-        var (x, y, z, _) = CellAt(at: at, bit: bit);
-        var fz = ((z * factor.Z) + (row / blocks.Side.Y));
-        var bz = ((row / blocks.Side.Y) / size.Z);
-        var by = (row % blocks.Side.Y);
-        var plane = ((blocks.Mixed >> SignBlockBit(x: 0, y: 0, z: bz)) & SignBlockPlane);
-        var columns = ((plane >> SignBlockBit(x: 0, y: by, z: 0)) & SignBlockRow);
         var walked = 0;
-
-        if (columns == 0UL) { return 0; }
+        var fy = y * factor.Y + localY;
+        var fz = z * factor.Z + localZ;
         var first = x * factor.X;
         var end = first + factor.X;
-        var localZ = fz - z * factor.Z;
-        var block = window is null || m_cellBlocks.Length == 0 ? -1 : m_cellBlocks[blocks.Index];
-        // On an outer face another holder may supply arbitrary fine values. Only the interior rows
-        // of an unmeasured cell have four strictly affine X lines between their end faces.
-        var ring = !m_measured[blocks.Index] && m_finiteValues && factor.X >= 8 && localZ > 0 && localZ + 1 < factor.Z;
-        for (var fy = ((y * factor.Y) + (by * size.Y)); (fy < ((y * factor.Y) + ((by + 1) * size.Y))); fy++) {
-            var (left, leftAt) = (0, -1);
-            var localY = fy - y * factor.Y;
-            var trim = ring && localY > 0 && localY + 1 < factor.Y;
-            var (low, high) = trim ? RingSpan(x, y, z, localY, localZ) : (0, factor.X);
-
-            for (var column = columns; (column != 0UL); column &= (column - 1UL)) {
-                var start = first + BitOperations.TrailingZeroCount(value: column) * size.X;
-                var stop = start + size.X;
-                if (low == 0 && high == factor.X) { Visit(start, stop); continue; }
-                if (start == first) { Visit(first, first + 1); }
-                Visit(Math.Max(start, first + Math.Max(1, low)), Math.Min(stop, first + Math.Min(factor.X - 1, high)));
-                if (stop == end) { Visit(end - 1, end); }
-            }
-
-            void Visit(int start, int stop) {
-                if (start >= stop) { return; }
-                var key = FineKey(start, fy, fz);
-                if (start != leftAt) {
-                    left = window is null ? CrossingFace(key) : WindowFace(window, key, start, fy, fz, start - first, localY, localZ, block);
-                }
-                for (var fx = start; fx < stop; fx++, key++) {
-                    var right = window is null ? CrossingFace(key + 1) :
-                        WindowFace(window, key + 1, fx + 1, fy, fz, fx + 1 - first, localY, localZ, block);
-                    var outer = (fx + 1 == end ? 1 : 0) | (localY + 1 == factor.Y ? 2 : 0) | (localZ + 1 == factor.Z ? 4 : 0);
-                    var input = CrossingInput(left, right, outer);
-                    left = right;
-                    if (batch is not null) {
-                        batch.Append(key, input);
-                        continue;
-                    }
-                    var answer = CrossingsOf(input);
-                    if (answer != AnsweredCell) { AddFineCrossing(key, answer); }
-                }
-                leftAt = stop;
-                walked += stop - start;
-            }
+        var highFace = (localY + 1 == factor.Y ? 2 : 0) | (localZ + 1 == factor.Z ? 4 : 0);
+        var trim = !measured && m_finiteValues && factor.X >= 8 && localZ > 0 && localZ + 1 < factor.Z &&
+            localY > 0 && localY + 1 < factor.Y;
+        var (low, high) = trim ? RingSpan(x, y, z, localY, localZ) : (0, factor.X);
+        while (columns != 0) {
+            var left = BitOperations.TrailingZeroCount(columns);
+            var right = left + BitOperations.TrailingZeroCount(~(columns >> left));
+            columns &= ~right.LowMask<ulong>();
+            var start = first + left * width;
+            var stop = first + right * width;
+            if (low == 0 && high == factor.X) { Visit(start, stop); continue; }
+            if (start == first) { Visit(first, first + 1); }
+            Visit(Math.Max(start, first + Math.Max(1, low)), Math.Min(stop, first + Math.Min(factor.X - 1, high)));
+            if (stop == end) { Visit(end - 1, end); }
         }
         return walked;
+
+        void Visit(int start, int stop) {
+            if (start >= stop) { return; }
+            walked += stop - start;
+            var key = FineKey(start, fy, fz);
+            if (window is not null) {
+                var left = WindowFace(window, key, start, fy, fz, start - first, localY, localZ, block);
+                for (var fx = start; fx < stop; fx++, key++) {
+                    var right = WindowFace(window, key + 1, fx + 1, fy, fz, fx + 1 - first, localY, localZ, block);
+                    if (left != right || left is not (0 or 0x55)) { Emit(key, fx, left, right); }
+                    left = right;
+                }
+                return;
+            }
+
+            // Four rows give the eight signs for up to 63 cells. Reject only cells
+            // with every corner outside or every corner inside. Mixed cells still
+            // require a mask even when every edge belongs to a neighbour.
+            var dy = (long)m_fineRowLength;
+            var dz = dy * m_fineColumnLength;
+            while (start < stop) {
+                var count = Math.Min(63, stop - start);
+                var lx = start - first;
+                var a = CrossingSigns(key, count + 1, start, fy, fz, lx, localY, localZ, block);
+                var b = CrossingSigns(key + dy, count + 1, start, fy + 1, fz, lx, localY + 1, localZ, block);
+                var c = CrossingSigns(key + dz, count + 1, start, fy, fz + 1, lx, localY, localZ + 1, block);
+                var d = CrossingSigns(key + dy + dz, count + 1, start, fy + 1, fz + 1, lx, localY + 1, localZ + 1, block);
+                var any = a | b | c | d;
+                var all = a & b & c & d;
+                var mixed = (any | (any >> 1)) & ~(all & (all >> 1)) & count.LowMask<ulong>();
+                for (; mixed != 0; mixed &= mixed - 1) {
+                    var i = BitOperations.TrailingZeroCount(mixed);
+                    var mask = (int)(((a >> i) & 3) | (((b >> i) & 3) << 2) | (((c >> i) & 3) << 4) | (((d >> i) & 3) << 6));
+                    Emit(key + i, start + i, mask & 0x55, (mask >> 1) & 0x55);
+                }
+                start += count;
+                key += count;
+            }
+        }
+        void Emit(long key, int fx, int left, int right) {
+            var input = CrossingInput(left, right, highFace | (fx + 1 == end ? 1 : 0));
+            if (batch is not null) { batch.Append(key, input); }
+            else { AddFineCrossing(key, CrossingsOf(input)); }
+        }
     }
     // Each line of interior samples in a transition ring reads its coarse cell's trilinear field.
     // The minimum and maximum of the four lines at each X face interpolate to bounds on every line
@@ -6442,7 +6488,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public bool CrossingNormals => true;
 
         // A closed sheet retains its displaced crossing and a searched root stays on its edge.
-        public bool TryCrossingNormal(int index, double wx, double wy, double wz, out double nx, out double ny, out double nz) {
+        public bool? TryCrossingNormal(int index, out double nx, out double ny, out double nz) {
             if (index >= 0) {
                 ref readonly var crossing = ref owner.m_crossingData[index];
                 if (crossing.RejectNormal) {
@@ -6454,7 +6500,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
                     return true;
                 }
             }
-            return TryNormal(nx: out nx, ny: out ny, nz: out nz, x: wx, y: wy, z: wz);
+            nx = ny = nz = 0.0;
+            return null;
         }
         public bool TryNormal(double x, double y, double z, out double nx, out double ny, out double nz) {
             var cell = m_cell;

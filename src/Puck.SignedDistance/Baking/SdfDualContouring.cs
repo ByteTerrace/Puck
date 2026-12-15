@@ -66,8 +66,9 @@ internal interface ISdfContourLattice : ISdfCornerSigns {
     double Crossing(int x, int y, int z, int axis, int length, out int index);
     (double X, double Y, double Z) World(double x, double y, double z);
     bool TryNormal(double x, double y, double z, out double nx, out double ny, out double nz);
-    // The unit normal of a crossing on its searched edge or displaced by sheet closure.
-    bool TryCrossingNormal(int index, double wx, double wy, double wz, out double nx, out double ny, out double nz);
+    // True supplies the unit normal on the searched edge or displaced sheet. False rejects
+    // a tangent plane. Only null needs a world-space point for interpolation (TryNormal).
+    bool? TryCrossingNormal(int index, out double nx, out double ny, out double nz);
     // How far past its cell, in cells, a sharp feature its patch's tangent planes all meet at may lie: a feature whose
     // crossings this cell sees and its neighbour, which holds it, does not. A straight one keeps its vertex there, a curved
     // convex crease moves onto the neighbour's vertex (SdfDualContouring.HandOff). Zero clamps every vertex into
@@ -1056,9 +1057,7 @@ internal static partial class SdfDualContouring {
                     }
                     if (answer[3] != 0x80000000u) { throw new InvalidOperationException("Missing contour kernel result."); }
                     input = default;
-                } else {
-                    input.Clear();
-                }
+                } else if (!input.IsEmpty) { input[3] = 0f; }
                 var (edges, facing) = patches[patch];
 
                 // A fine vertex its cell merges keeps its crossings' tangent planes for the merged vertex's placement.
@@ -1077,7 +1076,10 @@ internal static partial class SdfDualContouring {
 
                 (m_anchors[(3 * vertex)], m_anchors[((3 * vertex) + 1)], m_anchors[((3 * vertex) + 2)]) = (ax, ay, az);
                 (m_patches[(3 * vertex)], m_patches[((3 * vertex) + 1)], m_patches[((3 * vertex) + 2)]) = (tx, ty, tz);
-                (m_positions[(3 * vertex)], m_positions[((3 * vertex) + 1)], m_positions[((3 * vertex) + 2)]) = (wx, wy, wz);
+                if (!deferred) {
+                    (m_positions[(3 * vertex)], m_positions[((3 * vertex) + 1)], m_positions[((3 * vertex) + 2)]) = (wx, wy, wz);
+                    m_solveds[vertex] = solved;
+                }
                 (m_normals[(3 * vertex)], m_normals[((3 * vertex) + 1)], m_normals[((3 * vertex) + 2)]) = (nx, ny, nz);
                 // A vertex its cell merges hands no crease over: its piece does, as one vertex (Merge).
                 if ((owner < 0) && (beyond is var (bx, by, bz))) {
@@ -1089,7 +1091,6 @@ internal static partial class SdfDualContouring {
                 }
                 m_owners[vertex] = owner;
                 m_features[vertex] = feature;
-                m_solveds[vertex] = solved;
                 m_besides[vertex] = beside;
             }
             if (packed != 0) { m_cells[at] = m_cells[at] with { DevicePatches = packed }; }
@@ -2262,7 +2263,35 @@ internal static partial class SdfDualContouring {
         }
 
         return ((((x * x) + (y * y)) + (z * z)) > 1e-12) ? (x, y, z) : all;
-    }    // The vertex of the patch whose cube edges are `edges` (one bit an edge), in cell-local coordinates: the least-squares
+    }
+
+    // A tangent plane with a stored normal needs its world point only for merges and
+    // creases. ClosingWalls needs the local points of just the most opposed pair.
+    private readonly record struct PlaneRoot(int Edge, int Index, double Fraction) {
+        public (double X, double Y, double Z) Point() {
+            var (a, b) = CellEdges[Edge];
+            return Point(a, b);
+        }
+        public (double X, double Y, double Z) Point(int a, int b) {
+            var (ax, ay, az) = Offset(a);
+            var (bx, by, bz) = Offset(b);
+            return (ax + Fraction * (bx - ax), ay + Fraction * (by - ay), az + Fraction * (bz - az));
+        }
+    }
+
+    private static void WorldCrossings<TLattice>(TLattice grid, int x, int y, int z, SdfLatticeAxes stride,
+        ReadOnlySpan<PlaneRoot> roots, ReadOnlySpan<double> normals, Span<double> data, CrossingPlanes? worldPlanes)
+        where TLattice : ISdfContourLattice {
+        for (var i = 0; i < roots.Length; i++) {
+            var (px, py, pz) = roots[i].Point();
+            var row = data.Slice(PlaneStride * i, PlaneStride);
+            (row[0], row[1], row[2]) = (normals[3 * i], normals[3 * i + 1], normals[3 * i + 2]);
+            (row[3], row[4], row[5]) = grid.World(x + px * stride.X, y + py * stride.Y, z + pz * stride.Z);
+            worldPlanes?.Add(roots[i].Index, row);
+        }
+    }
+
+    // The vertex of the patch whose cube edges are `edges` (one bit an edge), in cell-local coordinates: the least-squares
     // point of the crossings' tangent planes, solved by Cramer's rule over the 3x3 normal equations with the mean-point
     // bias on the diagonal. A cell `stride` lattice cells wide (a coarse cell of a refined lattice) reads its corners
     // `stride` samples apart; the vertex is still in the cell's own unit coordinates. `crossingNormal` is the sum of the
@@ -2271,19 +2300,20 @@ internal static partial class SdfDualContouring {
     // wz each) for Merge. `anchor` is the crossings' mean, which lies in the cell.
     private static (double X, double Y, double Z) Place<TLattice>(TLattice grid, int mask, int edges, int x, int y, int z, out (double X, double Y, double Z) crossingNormal, out bool feature, out bool flat, out bool solved, out (double X, double Y, double Z)? beyond, out sbyte beside, out (double X, double Y, double Z) anchor, SdfLatticeAxes stride, CrossingPlanes? worldPlanes = null, Span<float> packed = default) where TLattice : ISdfContourLattice {
         double sxMean = 0, syMean = 0, szMean = 0;
-        var crossings = 0;
+        var crossings = BitOperations.PopCount((uint)edges);
         beyond = null;
         beside = 0;
-        Span<double> planes = stackalloc double[(4 * CellEdges.Length)];
-        Span<double> crossingData = stackalloc double[(PlaneStride * CellEdges.Length)];
-        // Each plane's unit normal in world space, which the vertex normal reads (NearNormal).
-        Span<double> crossingNormals = stackalloc double[(3 * CellEdges.Length)];
-        // Each plane's point on the surface, in the cell's unit coordinates (ClosingWalls).
-        Span<double> crossingPoints = stackalloc double[(3 * CellEdges.Length)];
+        // Most patches have four edges. Size the plane equations and world normals together
+        // from the patch's mask, retaining only accepted planes in their original order.
+        Span<double> scratch = stackalloc double[7 * crossings];
+        var planes = scratch[..(4 * crossings)];
+        var crossingNormals = scratch[(4 * crossings)..];
+        Span<PlaneRoot> roots = stackalloc PlaneRoot[crossings];
         var planeCount = 0;
-        var lowWorld = grid.World(x: x, y: y, z: z);
-        var highWorld = grid.World(x: (x + stride.X), y: (y + stride.Y), z: (z + stride.Z));
-        var cellWorld = (X: (highWorld.X - lowWorld.X), Y: (highWorld.Y - lowWorld.Y), Z: (highWorld.Z - lowWorld.Z));
+        var extent = grid.CellExtent;
+        if (extent is { } size && (stride.X != stride.Y || stride.Y != stride.Z)) {
+            extent = (size.X * stride.X, size.Y * stride.Y, size.Z * stride.Z);
+        }
 
         crossingNormal = (0.0, 0.0, 0.0);
         feature = false;
@@ -2293,39 +2323,23 @@ internal static partial class SdfDualContouring {
             var edge = BitOperations.TrailingZeroCount((uint)remaining);
             var (a, b) = CellEdges[edge];
             var t = Crossing(index: out var crossingIndex, a: a, b: b, grid: grid, stride: stride, x: x, y: y, z: z);
-
-            var (ax, ay, az) = Offset(corner: a);
-            var (bx, by, bz) = Offset(corner: b);
-            var px = (ax + (t * (bx - ax)));
-            var py = (ay + (t * (by - ay)));
-            var pz = (az + (t * (bz - az)));
-
-            var (wx, wy, wz) = grid.World(x: (x + (px * stride.X)), y: (y + (py * stride.Y)), z: (z + (pz * stride.Z)));
+            var root = new PlaneRoot(edge, crossingIndex, t);
+            var (px, py, pz) = root.Point(a, b);
 
             sxMean += px;
             syMean += py;
             szMean += pz;
-            crossings++;
-            if (!grid.TryCrossingNormal(
-                index: crossingIndex,
-                nx: out var nx,
-                ny: out var ny,
-                nz: out var nz,
-                wx: wx,
-                wy: wy,
-                wz: wz
-            )) {
-                continue;
+            var indexed = grid.TryCrossingNormal(crossingIndex, out var nx, out var ny, out var nz);
+            if (indexed is false) { continue; }
+            if (indexed is null) {
+                var (wx, wy, wz) = grid.World(x + px * stride.X, y + py * stride.Y, z + pz * stride.Z);
+                if (!grid.TryNormal(wx, wy, wz, out nx, out ny, out nz)) { continue; }
             }
 
-            var (onX, onY, onZ) = (wx, wy, wz);
             var (wnx, wny, wnz) = (nx, ny, nz);
 
             // The tangent planes are solved in cell coordinates: a world normal there is scaled by each axis's cell size.
-            if (grid.CellExtent is var (ex, ey, ez)) {
-                if (stride.X != stride.Y || stride.Y != stride.Z) {
-                    (ex, ey, ez) = ((ex * stride.X), (ey * stride.Y), (ez * stride.Z));
-                }
+            if (extent is var (ex, ey, ez)) {
                 (nx, ny, nz) = ((nx * ex), (ny * ey), (nz * ez));
 
                 var length = Math.Sqrt(d: (((nx * nx) + (ny * ny)) + (nz * nz)));
@@ -2344,40 +2358,48 @@ internal static partial class SdfDualContouring {
             crossingNormals[((3 * planeCount) + 1)] = wny;
             crossingNormals[((3 * planeCount) + 2)] = wnz;
 
-            var dataAt = (PlaneStride * planeCount);
-
-            crossingData[dataAt] = wnx;
-            crossingData[(dataAt + 1)] = wny;
-            crossingData[(dataAt + 2)] = wnz;
-            crossingData[(dataAt + 3)] = onX;
-            crossingData[(dataAt + 4)] = onY;
-            crossingData[(dataAt + 5)] = onZ;
-            worldPlanes?.Add(crossingIndex, crossingData.Slice(dataAt, PlaneStride));
-
+            roots[planeCount] = root;
             planes[(4 * planeCount)] = nx;
             planes[((4 * planeCount) + 1)] = ny;
             planes[((4 * planeCount) + 2)] = nz;
             planes[((4 * planeCount) + 3)] = d;
-            crossingPoints[(3 * planeCount)] = px;
-            crossingPoints[((3 * planeCount) + 1)] = py;
-            crossingPoints[((3 * planeCount) + 2)] = pz;
             planeCount++;
         }
 
         var mean = (X: sxMean / crossings, Y: syMean / crossings, Z: szMean / crossings);
         anchor = mean;
+        var cellPlanes = planes[..(4 * planeCount)];
+        // The strongest turn also selects the walls of a closing gap. Resolve ties once,
+        // with the same strict comparison and edge order for every use.
+        var (first, second) = ExtremePair(cellPlanes, 4, out var turn);
+        var (faceA, faceB) = grid.FeatureReach > 0.0 ? (first, second) : (-1, -1);
+        var hasCreaseTurn = faceA >= 0;
+        flat = Flat(crossingNormals[..(3 * planeCount)]);
+        var cellCrossings = (hasCreaseTurn || worldPlanes is not null)
+            ? stackalloc double[PlaneStride * planeCount] : Span<double>.Empty;
+        if (!cellCrossings.IsEmpty) {
+            WorldCrossings(grid, x, y, z, stride, roots[..planeCount], crossingNormals, cellCrossings, worldPlanes);
+        }
         // A smooth cell with at most six good crossing planes can solve its dual on the device. A sharp cell,
         // a closing pair and a cell that needs a bounded solve retain the CPU placement below.
-        if (!packed.IsEmpty && grid.FeatureReach > 0.0 && planeCount == crossings && planeCount is >= 3 and <= 6 &&
-            Flat(crossingNormals[..(3 * planeCount)]) && Faces(planes[..(4 * planeCount)]).A < 0) {
+        var device = !packed.IsEmpty && grid.FeatureReach > 0.0 && planeCount == crossings &&
+            planeCount is >= 3 and <= 6 && flat && !hasCreaseTurn;
+        (double X, double Y, double Z) lowWorld = default, cellWorld = default;
+        if (device || hasCreaseTurn) {
+            lowWorld = grid.World(x, y, z);
+            var highWorld = grid.World(x + stride.X, y + stride.Y, z + stride.Z);
+            cellWorld = (highWorld.X - lowWorld.X, highWorld.Y - lowWorld.Y, highWorld.Z - lowWorld.Z);
+        }
+        if (device) {
             (packed[0], packed[1], packed[2], packed[3]) = ((float)mean.X, (float)mean.Y, (float)mean.Z, planeCount);
             (packed[4], packed[5], packed[6]) = ((float)cellWorld.X, (float)cellWorld.Y, (float)cellWorld.Z);
+            packed[7] = 0f;
+            packed[(8 + 4 * planeCount)..].Clear();
             for (var i = 0; i < 4 * planeCount; i += 4) {
                 var (nx, ny, nz) = (planes[i], planes[i + 1], planes[i + 2]);
                 (packed[8 + i], packed[9 + i], packed[10 + i]) = ((float)nx, (float)ny, (float)nz);
                 packed[11 + i] = (float)(planes[i + 3] - (nx * mean.X + ny * mean.Y + nz * mean.Z));
             }
-            flat = true;
             return mean;
         }
         // The CPU solve alone needs the normal equations. Preserve crossing order for its double sums.
@@ -2389,11 +2411,9 @@ internal static partial class SdfDualContouring {
             b0 += (nx * d); b1 += (ny * d); b2 += (nz * d);
         }
         var cell = new CellSolve(A00: a00, A01: a01, A02: a02, A11: a11, A12: a12, A22: a22, B0: b0, B1: b1, B2: b2, Mean: mean);
-        var cellPlanes = planes[..(4 * planeCount)];
-        var cellCrossings = crossingData[..(PlaneStride * planeCount)];
         var result = mean;
         var ownFace = -1;
-        var closes = ClosingWalls(planes: cellPlanes, points: crossingPoints[..(3 * planeCount)], firstWall: out var firstWall, secondWall: out var secondWall, gap: out var gap);
+        var closes = ClosingWalls(cellPlanes, roots[..planeCount], first, second, turn, out var firstWall, out var secondWall, out var gap);
 
         if (closes) {
             var bounds = Clear(edges: edges, mean: mean);
@@ -2429,16 +2449,16 @@ internal static partial class SdfDualContouring {
             // point inside it already lies on stays this cell's: handed over, it would drag the neighbour's vertex along
             // the crease and leave the two a sliver apart. A curved face's crossings that turn more (a tube a cell or two
             // across) do not all pass through one point, and none of this applies.
-            var planarMeets = ((planeCount >= 4) && (grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var pfx, y: out var pfy, z: out var pfz) && Meets(x: pfx, y: pfy, z: pfz, planes: cellPlanes));
-            var (faceA, faceB) = grid.FeatureReach > 0.0 ? Faces(cellPlanes) : (-1, -1);
-            var hasCreaseTurn = faceA >= 0;
+            double fx = 0, fy = 0, fz = 0;
+            var meetsFeature = grid.FeatureReach > 0.0 && cell.Solve(FeatureBias, out fx, out fy, out fz) &&
+                Meets(x: fx, y: fy, z: fz, planes: cellPlanes);
             // Taken, and so zeroed, only for a cell with a crease to fit: zeroing its 4.6 KB costs more than placing a vertex
             // on a face.
             var extraBuffer = (hasCreaseTurn ? stackalloc double[(PlaneStride * 96)] : Span<double>.Empty);
             var extraLength = (hasCreaseTurn ? GatherNeighbourCrossings(buffer: extraBuffer, grid: grid, stride: stride, x: x, y: y, z: z) : 0);
 
             if (hasCreaseTurn && TryCurvedCrease(
-                alreadyPlanar: planarMeets,
+                alreadyPlanar: planeCount >= 4 && meetsFeature,
                 concave: out var curvedConcave,
                 convex: out var curvedConvex,
                 crease: out var curved,
@@ -2478,8 +2498,7 @@ internal static partial class SdfDualContouring {
                     result = BesideCurvedCrease(crease: curved, extent: cellWorld, held: cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz), high: highClear, low: lowClear, mean: mean, ownFace: out ownFace, patchA: patchA, patchB: patchB, scale: scale);
                     placed = true;
                 }
-            } else if ((grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var fx, y: out var fy, z: out var fz) &&
-                Meets(x: fx, y: fy, z: fz, planes: cellPlanes)) {
+            } else if (meetsFeature) {
                 var past = (Math.Max(val1: Math.Abs(value: (fx - 0.5)), val2: Math.Max(val1: Math.Abs(value: (fy - 0.5)), val2: Math.Abs(value: (fz - 0.5)))) - 0.5);
 
                 feature = (faceA >= 0);
@@ -2531,7 +2550,7 @@ internal static partial class SdfDualContouring {
         } else {
             crossingNormal = NearNormal(all: crossingNormal, normals: crossingNormals[..(3 * planeCount)], planes: planes[..(4 * planeCount)], point: result);
         }
-        flat = ((ownFace >= 0) || Flat(normals: crossingNormals[..(3 * planeCount)]));
+        flat |= ownFace >= 0;
 
         return result;
     }
@@ -2603,26 +2622,18 @@ internal static partial class SdfDualContouring {
     // thin solid. Their most opposed normals turn within thirty degrees of opposite.
     // Every other crossing must face one of them. The two signed distances to the other
     // wall's plane distinguish an air gap from the interior of a blade.
-    private static bool ClosingWalls(ReadOnlySpan<double> planes, ReadOnlySpan<double> points, out Vector4 firstWall, out Vector4 secondWall, out bool gap) {
+    private static bool ClosingWalls(ReadOnlySpan<double> planes, ReadOnlySpan<PlaneRoot> roots,
+        int first, int second, double turn, out Vector4 firstWall, out Vector4 secondWall, out bool gap) {
         firstWall = secondWall = Vector4.Zero;
         gap = false;
+        if (turn >= -CreaseCosine) { return false; }
         var count = (planes.Length / 4);
-        var (first, second, opposed) = (-1, -1, -CreaseCosine);
 
-        for (var a = 0; (a < count); a++) {
-            for (var b = (a + 1); (b < count); b++) {
-                var dot = (((planes[(4 * a)] * planes[(4 * b)]) + (planes[((4 * a) + 1)] * planes[((4 * b) + 1)])) + (planes[((4 * a) + 2)] * planes[((4 * b) + 2)]));
+        static double Front(ReadOnlySpan<double> planes, int plane, (double X, double Y, double Z) point) =>
+            planes[4 * plane] * point.X + planes[4 * plane + 1] * point.Y + planes[4 * plane + 2] * point.Z - planes[4 * plane + 3];
 
-                if (dot < opposed) { (first, second, opposed) = (a, b, dot); }
-            }
-        }
-        if (first < 0) { return false; }
-
-        static double Front(ReadOnlySpan<double> planes, ReadOnlySpan<double> points, int plane, int point) =>
-            ((((planes[(4 * plane)] * points[(3 * point)]) + (planes[((4 * plane) + 1)] * points[((3 * point) + 1)])) + (planes[((4 * plane) + 2)] * points[((3 * point) + 2)])) - planes[((4 * plane) + 3)]);
-
-        var aToB = Front(plane: first, planes: planes, point: second, points: points);
-        var bToA = Front(plane: second, planes: planes, point: first, points: points);
+        var aToB = Front(planes, first, roots[second].Point());
+        var bToA = Front(planes, second, roots[first].Point());
         gap = aToB + bToA > 0.0;
         if (!gap && (aToB >= 0.0 || bToA >= 0.0)) { return false; }
 
@@ -3664,7 +3675,8 @@ internal static partial class SdfDualContouring {
                         var pz = (a[2] + ((axis == 2) ? (t * stride[axis]) : 0.0));
                         var (wx, wy, wz) = grid.World(x: px, y: py, z: pz);
 
-                        if (!grid.TryCrossingNormal(index: crossingIndex, nx: out var nx, ny: out var ny, nz: out var nz, wx: wx, wy: wy, wz: wz)) {
+                        if (!(grid.TryCrossingNormal(crossingIndex, out var nx, out var ny, out var nz) ??
+                            grid.TryNormal(wx, wy, wz, out nx, out ny, out nz))) {
                             continue;
                         }
 

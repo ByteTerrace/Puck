@@ -9,12 +9,14 @@ namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfContourPacketLawTests {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SmoothPacketsKeepTheHostTopologyAndMetricPositionsAcrossCellScales(bool returnToHost) {
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void SmoothPacketsKeepTheHostTopologyAndMetricPositionsAcrossCellScales(bool returnToHost, bool interpolate) {
         var account = new Account();
-        using (var host = Plane(account))
-        using (var stepped = Plane(account)) {
+        using (var host = Plane(account, interpolate: interpolate))
+        using (var stepped = Plane(account, interpolate: interpolate)) {
             var reference = host.Contour();
             var packets = new SdfGeometryPackets(observer: account);
             stepped.Geometry = packets;
@@ -34,6 +36,14 @@ public sealed class SdfContourPacketLawTests {
                     Assert.Equal(2f, planes[4]);
                     Assert.Equal(0.5f, planes[5]);
                     Assert.Equal(0.25f, planes[6]);
+                    Assert.Equal(0u, cell[7]);
+                    for (var at = 8; at < 24; at += 4) {
+                        Assert.Equal(1f, planes[at]);
+                        Assert.Equal(0f, planes[at + 1]);
+                        Assert.Equal(0f, planes[at + 2]);
+                        Assert.Equal(0f, planes[at + 3]);
+                    }
+                    Assert.False(cell[24..].ContainsAnyExcept(0u));
                     cell[..3].CopyTo(answer);
                     answer[3] = returnToHost ? 0x80000000u : 0x80000001u;
                     Assert.InRange(SdfGeometryPackets.ContourError(cell, answer), 0.0, 0.000001);
@@ -199,16 +209,26 @@ public sealed class SdfContourPacketLawTests {
         Assert.Equal(0L, account.Bytes);
     }
 
-    private static SdfSampledLattice Plane(Account account, bool split = false) {
+    private static SdfSampledLattice Plane(Account account, bool split = false, bool interpolate = false) {
         var distances = new float[2 * 33 * 33];
         for (var i = 0; i < distances.Length; i++) { distances[i] = 2 * (i & 1) - 1f; }
-        var lattice = new SdfSampledLattice(Vector3.Zero, new(2f, 0.5f, 0.25f), 2, 33, 33, distances,
+        var origin = interpolate ? new Vector3(5f, 0f, 0f) : Vector3.Zero;
+        var lattice = new SdfSampledLattice(origin, new(2f, 0.5f, 0.25f), 2, 33, 33, distances,
             new int[distances.Length], observer: account);
-        var (points, _) = lattice.SurfaceRows();
+        var (points, edges) = lattice.SurfaceRows();
         var answers = new float[points.Length * (int)SdfEdgeRoot.AnswerWords];
         for (var i = 0; i < points.Length; i++) {
             var answer = answers.AsSpan(i * (int)SdfEdgeRoot.AnswerWords);
-            answer[0] = split && points.Span[i].Y == 4f ? -1f : 1f;
+            if (interpolate) {
+                // A missing crossing gradient must read the corner gradients at the world
+                // root. Their opposite Y components cancel only at that midpoint.
+                if (edges.Span[i] == Vector4.Zero) {
+                    answer[0] = 1f;
+                    answer[1] = points.Span[i].X - (origin.X + 1f);
+                }
+            } else {
+                answer[0] = split && points.Span[i].Y == 4f ? -1f : 1f;
+            }
             answer[3] = split && points.Span[i].Y > 4f ? 0.625f : 0.5f;
             answer[4] = SdfEdgeRoot.BracketedFlag;
         }

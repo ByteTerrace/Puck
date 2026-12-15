@@ -26,7 +26,7 @@ public sealed partial class SdfSampledLattice {
         get {
             if (Geometry is null) { return 0; }
             var split = SdfLatticeAxes.MaxOf(m_planFactors, m_factors);
-            // CrossFineRow visits at most one XY plane, and a packet never splits a row.
+            // Bound by the entire refined volume, reserving enough to pack a complete X row.
             var plane = (long)split.X * split.Y;
             if (plane > SdfGeometryPackets.MaxRows) { return 0; }
             var cells = Math.Min(m_band.CellCapacity, (m_samplesX - 1) * (m_samplesY - 1) * (m_samplesZ - 1));
@@ -73,17 +73,10 @@ public sealed partial class SdfSampledLattice {
                 signs.GetSpan()[..Count].CopyTo(packet.Input.Span);
                 packet.Submit();
                 yield return false;
-                var output = packet.Output;
-                for (var i = 0; i < Count; i++) {
-                    var answer = output.Span[i];
-                    if (answer != AnsweredCell) {
-                        // Reject a missing answer, reserved bits, or a uniform mask carrying edges.
-                        if ((answer & 0xf0ccaa00u) != AnsweredCell || (answer & 255u) is 0 or 255) {
-                            throw new InvalidOperationException($"Invalid crossing answer 0x{answer:x8} at row {i}.");
-                        }
-                        lattice.AcceptCrossing(keys[i], answer);
-                    }
-                    if ((i + 1) % CrossingWorkPerStep == 0) { yield return false; }
+                for (var first = 0; first < Count; first += CrossingWorkPerStep) {
+                    var stop = Math.Min(first + CrossingWorkPerStep, Count);
+                    Accept(lattice, packet.Output.Span, keys.GetSpan(), first, stop);
+                    if (stop - first == CrossingWorkPerStep) { yield return false; }
                 }
             } else {
                 for (var i = 0; i < Count; i++) {
@@ -93,6 +86,18 @@ public sealed partial class SdfSampledLattice {
                 }
             }
             Count = 0;
+        }
+
+        // A compacted packet contains only mixed cells. A uniform answer would silently
+        // erase a crossing, even if none of its edges were owned by this particular cell.
+        private static void Accept(SdfSampledLattice lattice, ReadOnlySpan<uint> output, ReadOnlySpan<long> keys, int first, int stop) {
+            for (var i = first; i < stop; i++) {
+                var answer = output[i];
+                if ((answer & 0xf0ccaa00u) != AnsweredCell || (answer & 255u) is 0 or 255) {
+                    throw new InvalidOperationException($"Invalid crossing answer 0x{answer:x8} at row {i}.");
+                }
+                lattice.AcceptCrossing(keys[i], answer);
+            }
         }
     }
 
