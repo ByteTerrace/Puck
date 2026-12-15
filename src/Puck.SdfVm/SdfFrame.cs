@@ -33,6 +33,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// the residency's own viewers, otherwise a viewer of another disclosure, whose view selects the neutral draws and
     /// those tagged for its audience alone.</summary>
     public byte Audience { get; init; }
+    /// <summary>Gets the settled product this view alone draws from its world's shared tables. A regular view reads
+    /// only the world's rows. A product view reads only the overlay rows, independently of its audience.</summary>
+    public SdfFarProduct? FarOverlay { get; init; }
 
     /// <summary>The screen bindings selected for this view at capture.</summary>
     public ISdfViewScreens? ScreenBindings { get; init; }

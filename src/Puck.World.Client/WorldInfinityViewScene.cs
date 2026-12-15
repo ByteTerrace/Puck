@@ -79,6 +79,7 @@ public sealed class WorldInfinityViewScene : ISdfFrameDresser {
             m_fittedViews.Add(item: view with {
                 Quality = QualityOf(levers: m_spec.Levers) with {
                     GeometryOnly = m_spec.Covers,
+                    SkyFieldScale = view.Quality.SkyFieldScale,
                 },
             });
         }

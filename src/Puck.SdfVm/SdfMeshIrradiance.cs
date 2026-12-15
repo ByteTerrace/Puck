@@ -1094,7 +1094,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfWorldTables tables, SdfIndirectTier tier, bool bakePending) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         ArgumentNullException.ThrowIfNull(argument: tables);
-        var demand = tables.Grant.Demand;
+        var demand = tables.Grant.Selector.LightingDemand(tables.Grant);
 
         // The writer is one delegate to a method of this instance, so a steady frame allocates nothing here.
         m_writeTables = tables;
@@ -2829,10 +2829,17 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private ulong MaterialsKey(SdfProgram program) {
         if (ReferenceEquals(objA: program.Appearance, objB: m_materialsAppearance) && ReferenceEquals(objA: m_scene, objB: m_materialsScene)) { return m_materialsKey; }
 
-        var hash = ProbeHash.Create();
-        var materials = program.Appearance.Materials;
+        m_materialsKey = HashMaterials(program.Appearance, m_scene?.Materials ?? []);
+        m_materialsAppearance = program.Appearance;
+        m_materialsScene = m_scene;
+        return m_materialsKey;
+    }
 
-        foreach (var id in (m_scene?.Materials ?? [])) {
+    internal static ulong HashMaterials(SdfAppearance appearance, ReadOnlySpan<int> ids) {
+        var hash = ProbeHash.Create();
+        var materials = appearance.Materials;
+
+        foreach (var id in ids) {
             hash.Add(value: unchecked((uint)id));
             if ((id < 0) || (id >= materials.Count)) {
                 hash.Add(value: 0U);
@@ -2852,11 +2859,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             hash.Add(value: (material.EmissiveLane.HasValue ? 1U : 0U));
             hash.Add(value: unchecked((uint)material.EmissiveLane.GetValueOrDefault()));
         }
-        m_materialsAppearance = program.Appearance;
-        m_materialsScene = m_scene;
-        m_materialsKey = hash.Value;
-
-        return m_materialsKey;
+        return hash.Value;
     }
     // Folds a light whole, with its index: its explicit 64-byte record has no padding, so its bytes are its fields.
     private static void AddLight(ref ProbeHash hash, int index, in SdfLight light) {

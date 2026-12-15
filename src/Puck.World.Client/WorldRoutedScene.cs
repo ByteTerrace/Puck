@@ -31,6 +31,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         m_emitter.Dispose();
         FrameSource.Dispose();
         m_frameWriter.Release();
+        m_overlay.Dispose();
     }
     /// <summary>Reads this authority's last presented shadow slots.</summary>
     /// <param name="authority">The queried authority's document version.</param>
@@ -38,6 +39,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     public string? DescribeShadowSlots(Puck.World.Protocol.WorldDocumentVersion authority) => m_emitter.DescribeShadowSlots(authority: authority);
 
     private readonly WorldSessionSceneEmitter m_emitter;
+    private readonly WorldFarOverlay m_overlay = new();
     /// <summary>The body presentation registrations of this routed authority.</summary>
     public WorldCreationInstances BodyStamps => m_emitter.BodyStamps;
     /// <summary>Gets the world read as the source its stamps are rooted on (<see cref="WorldSessionSceneEmitter.Source"/>).</summary>
@@ -110,10 +112,11 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         ) { SkyLayers = skyLayers, Session = session };
         FrameSource = new SdfCompositionFrameSource(
             dresser: this,
-            emitters: [m_emitter],
+            emitters: endpoint is null ? [m_emitter] : [m_emitter, m_overlay],
             jobs: jobs,
             storage: SdfCompositionFrameSource.ProcessStorage
         );
+        m_overlay.Source = FrameSource;
         m_stamper = new WorldFrameStamper(read: () => (Mirror.Span, Mirror.Tick, Mirror.Revision), source: FrameSource);
     }
 
@@ -149,6 +152,20 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     public int ViewCount => m_views.Count;
     /// <summary>Gets how many windows are attached to the scene.</summary>
     public int WindowCount => m_windows.Count;
+    /// <summary>Checks the scene inputs a settled layer cannot use. The product shares the world's authored
+    /// lights. A light following a live slot, a face light, analytic occluders, volumes or particles require its own scene.</summary>
+    /// <param name="frame">The authority's delivered frame.</param>
+    /// <returns>Whether the product can read this frame's environment.</returns>
+    public static bool CanOverlayProduct(SdfFrame frame) {
+        ArgumentNullException.ThrowIfNull(frame);
+        // Geometry-only composition still integrates a medium over the covered part of a ray. Even a shadowless
+        // product would otherwise see volumes positioned by live bodies and lit from the shared probe table.
+        if (frame.Volumes.Count != 0 || frame.Particles.Count != 0 || frame.Occluders.Count != 0) { return false; }
+        foreach (ref readonly var light in frame.Lights.Records) {
+            if (light.RidesSlot || light.Kind == SdfLightKind.Face) { return false; }
+        }
+        return true;
+    }
     private SdfDisplayDemand m_displayDemand = SdfDisplayDemand.Empty;
     /// <summary>Gets or sets what films the world's cameras into each dressed frame: handed the frame's views, the seats'
     /// and windows' first, it adds a view of each camera of the world a screen shows, at an index the caller records.
@@ -198,7 +215,15 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         foreach (var window in m_latchedWindows) { window.LatchedOrder = -1; }
         m_latchedWindows.Clear();
         m_latchedWindows.AddRange(collection: m_windows);
-        for (var order = 0; (order < m_latchedWindows.Count); order++) { m_latchedWindows[order].LatchedOrder = order; }
+        SdfFarProduct? overlay = null;
+        for (var order = 0; (order < m_latchedWindows.Count); order++) {
+            var window = m_latchedWindows[order];
+            window.LatchedOrder = order;
+            overlay ??= window.View?.FarOverlay;
+        }
+        // Only an authority has a product. If a new product supplants one still latched, the old view is withheld
+        // by its frame proof until the next latch. It can never read another product's rows.
+        m_overlay.Set(Endpoint is null ? null : overlay);
     }
     /// <inheritdoc/>
     /// <remarks>The session emitter dresses first, so its stamp pool advances and its dressed definition is retained
@@ -322,7 +347,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     // reference.
     private readonly record struct DressRecord(
         bool Dressed, int Definition, int Composing, int Snapshot, int Bodies,
-        WorldStateMirror? State, int StateRevision, int StateColors, int StateGeneration, int Session, int Sky);
+        WorldStateMirror? State, int StateRevision, int StateColors, int StateGeneration, int Session, int Sky,
+        SdfFarProduct? Overlay);
 
     private DressRecord m_dressRecord;
     private Puck.World.Protocol.WorldDeliveredDocument? m_dressedDocument;
@@ -349,6 +375,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             Composing: Mirror.ComposingRevision,
             Definition: Mirror.DefinitionRevision,
             Dressed: true,
+            Overlay: m_overlay.Product,
             Session: (m_emitter.Session?.Revision ?? 0),
             Sky: (m_emitter.SkyLayers?.Revision ?? 0),
             Snapshot: Mirror.SnapshotRevision,
@@ -371,10 +398,11 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
 
         foreach (var window in m_latchedWindows) {
             share = MathF.Max(x: share, y: window.DisplayShare);
+            if (window.View?.FarOverlay is not null) { continue; }
             levels = (((window.IndirectLevels <= 0) || (levels == 0)) ? 0 : Math.Max(val1: levels, val2: window.IndirectLevels));
         }
 
-        return (settings with { DisplayShare = share, IndirectLevels = levels });
+        return (settings with { DisplayShare = share, IndirectLevels = Math.Max(0, levels) });
     }
 
     private readonly SdfFrame.Writer m_frameWriter = new();
@@ -496,6 +524,23 @@ public sealed class WorldRoutedWindow : IDisposable {
     /// <summary>Gets the window's index in its scene's frames as the presenter latched this frame, after the seats'
     /// views; -1 before its first latch or once the window is disposed.</summary>
     public int Index => (m_scene?.IndexOf(window: this) ?? -1);
+    /// <summary>Checks that this window's slot and the overlay at the end of the composed draw list both name
+    /// the requested product. While a latch or material build is pending the window stays withheld.</summary>
+    /// <param name="frame">The capture or packed frame the view may draw.</param>
+    /// <param name="product">The current product of this authority.</param>
+    /// <returns>Whether the view in this frame draws the requested product.</returns>
+    public bool DrawsProduct(SdfFrame frame, SdfFarProduct product) {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(product);
+        var index = Index;
+        if ((uint)index >= (uint)frame.Views.Count || View is not { } requested || frame.MeshDraws.Count == 0) { return false; }
+        ref readonly var held = ref frame.ViewAt(index);
+        if (!ReferenceEquals(requested.FarOverlay, product) || !ReferenceEquals(held.FarOverlay, product) ||
+            !ReferenceEquals(held.Source, requested.Source) || held.Audience != requested.Audience) { return false; }
+        var last = frame.MeshDraws[^1];
+        return last.FarOverlay && ReferenceEquals(last.Identity, product) &&
+            last.Material + product.Materials.Count <= frame.Program.Appearance.Materials.Count;
+    }
     /// <summary>Gets or sets the view the window renders: its camera, framed in the scene world's own coordinates, and its
     /// quality. <see langword="null"/>, the default, renders the world's default projection at a nested view's quality
     /// (<see cref="Puck.World.WorldRenderSettings.NestedViewQuality"/>).</summary>

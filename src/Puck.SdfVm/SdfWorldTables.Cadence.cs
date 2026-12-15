@@ -183,7 +183,7 @@ public sealed partial class SdfWorldTables {
     private ViewInputs MasksOf(SdfFrame frame, int view) {
         var index = frame.ViewIndex(view: view);
         var inputs = ViewInputsOf(index: index);
-        var exposure = (PassValues.Exposures?.MultiplierOf(view: index) ?? 1f);
+        var exposure = SdfFrameBlock.ExposureOf(frame, index, PassValues.Exposures);
 
         if (!ReferenceEquals(objA: inputs.MaskFrame, objB: frame) || (inputs.MaskEpoch != m_viewInputsEpoch)
             || (BitConverter.SingleToUInt32Bits(value: inputs.MaskExposure) != BitConverter.SingleToUInt32Bits(value: exposure))) {
@@ -191,7 +191,8 @@ public sealed partial class SdfWorldTables {
             ref readonly var snapshot = ref frame.ViewAt(index);
             var camera = snapshot.Camera;
             var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
-            inputs.Lights = SdfLightSelection.SelectView(camera: in camera, count: out var count, exposure: exposure, far: far, lights: m_shadedLights, occluders: frame.Occluders, selected: ref inputs.SelectedLights);
+            inputs.Lights = SdfLightSelection.SelectView(camera: in camera, count: out var count, exposure: exposure, far: far,
+                lights: snapshot.FarOverlay is null ? m_shadedLights : frame.Lights, occluders: frame.Occluders, selected: ref inputs.SelectedLights);
 
             var frameCount = 0;
 

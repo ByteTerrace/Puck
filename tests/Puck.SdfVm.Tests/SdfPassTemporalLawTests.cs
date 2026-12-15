@@ -10,7 +10,7 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed class SdfPassTemporalLawTests : SdfWorldPassesTestBase {
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CompactTemporalHistory")]
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CompactDeviceTargets")]
     private static extern bool Compact(SdfResidencySelector selector);
 
     [Theory]

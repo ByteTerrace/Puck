@@ -55,8 +55,8 @@ public sealed partial class SdfWorldPasses {
         }
         // The ceiling the graph's storage is allocated at, which the revision covers with the fragment's choice; the grid
         // moves inside it (CurrentScale). It follows the ceiling the view asks for (SdfViewSnapshot.RenderCeiling) up at
-        // once, and down only while the device's pool stands past its limit (SdfResidencySelector.Excess, the signal a
-        // residency parks on): a ceiling below what the graph holds moves the grid and rebuilds nothing, as the dynamic
+        // once, and down on compact devices or while the device's pool stands past its limit. Otherwise a ceiling
+        // below what the graph holds moves the grid and rebuilds nothing, as the dynamic
         // resolution's grid does, and a rebuild, which allocates every storage again and restarts the view's history,
         // is paid only when the device needs the bytes it gives back. A view whose fragment changes with the ceiling (one
         // that does not reconstruct over time leaves its native fragment for the reconstructing one,
@@ -77,7 +77,7 @@ public sealed partial class SdfWorldPasses {
                     if (unresolved) { return ((m_allocated > 0d) ? m_allocated : asked); }
                     if ((m_allocated <= 0d) || (temporal != m_allocatedTemporal) || (!temporal && (reconstructs != m_allocatedReconstructs)) || (asked > m_allocated)) {
                         (m_allocated, m_allocatedTemporal, m_allocatedReconstructs) = (asked, temporal, reconstructs);
-                    } else if ((asked < m_allocated) && ((excess = DeviceExcess()) > 0L)) {
+                    } else if ((asked < m_allocated) && ((excess = DeviceExcess()) > 0L || CompactTargets)) {
                         shrunk = m_allocated;
                         (m_allocated, m_allocatedReconstructs) = (asked, reconstructs);
                     }
@@ -87,7 +87,7 @@ public sealed partial class SdfWorldPasses {
                 // restarted. Named on stderr, outside the gate, so a frame that pays for it can be read against it.
                 if (shrunk > 0d) {
                     EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-                        handler: $"[world.render] allocation-shrink residency={(View?.Residency.Name ?? "none")} ceiling={shrunk:0.###}->{allocated:0.###} for device pressure: the pool stands {excess}B past its limit"));
+                        handler: $"[world.render] allocation-shrink residency={(View?.Residency.Name ?? "none")} ceiling={shrunk:0.###}->{allocated:0.###} compact={CompactTargets} excess={excess}B"));
                 }
                 return allocated;
             }
@@ -139,16 +139,17 @@ public sealed partial class SdfWorldPasses {
         public double RenderedScale { get; set; }
         // Whether the resolved view asks for temporal reconstruction, which chooses its fragment as the ceiling does.
         public bool RequestsTemporal => Snapshot.Quality.Temporal;
-        private bool CompactHistory => RequestsTemporal && View?.Residency.Tables?.Grant.Selector.CompactTemporalHistory == true;
+        private bool CompactTargets => View?.Residency.Tables?.Grant.Selector.CompactDeviceTargets == true;
+        private bool CompactHistory => RequestsTemporal && CompactTargets;
         // Whether the view's program holds a glass shape, so the view runs the glass passes and allocates their
         // storages (SdfWorldPackage.WithGlass); a view of any other program pays nothing for them.
-        private bool RequestsGlass => (View?.Residency.Frame?.Program.HasGlass ?? false);
+        private bool RequestsGlass => Snapshot.FarOverlay is null && (View?.Residency.Frame?.Program.HasGlass ?? false);
         // A temporal view needs the same bins for a plain tile as for a programmed one.
         private bool RequestsBins => View?.Residency is { ShadesInBins: true } residency &&
             (RequestsTemporal || residency.ShadeTier != SdfShadeTier.Neutral);
         // Whether the view shows a field view (the proximity debug view or a slicing plane), so it runs the field pass and
         // allocates its colours (SdfWorldPackage.WithField); a view showing neither pays nothing for them.
-        private bool RequestsField => (View?.Residency.ShowsField ?? false);
+        private bool RequestsField => Snapshot.FarOverlay is null && (View?.Residency.ShowsField ?? false);
 
         // Whether the view's surface pass surveys its tiles (SdfWorldPackage.WithRate): a temporal view that shades in
         // bins. Whether a tile may hold is the quality's interval, which the pass block carries (SdfViewsRate.Interval);

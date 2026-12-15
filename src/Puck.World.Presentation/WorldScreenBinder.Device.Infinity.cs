@@ -137,6 +137,9 @@ public sealed partial class WorldScreenBinder {
         foreach (var row in root.Skies) {
             if (!ReferenceEquals(objA: row.Mirror.Definition.Render?.Sky, objB: row.Sky)) { return true; }
         }
+        foreach (var entry in root.Entries.Values) {
+            if (entry.Far is not null && !ReferenceEquals(entry.Endpoint, InfinityEndpointOf(entry.Planned, entry.Hosted, entry.Far))) { return true; }
+        }
         foreach (var row in root.Observations) {
             var hosted = Observations.Infinity(layer: row.Layer, owner: row.Owner);
 
@@ -381,8 +384,18 @@ public sealed partial class WorldScreenBinder {
     private static WorldAuthorityEndpoint? WholeEndpointOf(WorldObservedSession? hosted) =>
         hosted?.Observation is { Ended: false, CanObserve: true, Window: { } endpoint, Proof.SharesAuthority: true } ? endpoint : null;
 
-    private WorldAuthorityEndpoint? InfinityEndpointOf(WorldInfinityView planned, WorldObservedSession? hosted, SdfFarProduct? far) =>
-        far is null && planned.Spec.Kind == InfinityViewKind.World && Presenter is not null ? WholeEndpointOf(hosted) : null;
+    private WorldAuthorityEndpoint? InfinityEndpointOf(WorldInfinityView planned, WorldObservedSession? hosted, SdfFarProduct? far) {
+        if (planned.Spec.Kind != InfinityViewKind.World || Presenter is null || WholeEndpointOf(hosted) is not { } endpoint) { return null; }
+        if (far is null) { return endpoint; }
+        // A settled layer may join an already rendered authority of the same version. Keep its dedicated source
+        // when the layer needs its own shadows, atmosphere, animated lights or particles, or is the only reader.
+        if (!planned.Spec.Covers || planned.Spec.Levers != InfinityViewLevers.None || ReferenceEquals(endpoint, Observations.BootEndpoint) ||
+            hosted?.InstanceName is not { } instance || !ReferenceEquals(FarProductOf(instance, hosted.Mirror), far) ||
+            m_farProducts[instance].Revision != endpoint.Mirror.Document.Version || hosted.Mirror.Document.Version != endpoint.Mirror.Document.Version ||
+            FarSourceOf(instance, hosted) is not { } source || source.Residency.PressureFallback ||
+            source.Residency.CapturedFrame is not { } frame || !WorldRoutedScene.CanOverlayProduct(frame)) { return null; }
+        return endpoint;
+    }
 
     private SdfWorldResidency? InfinityResidencyOf(InfinityEntry entry) {
         if (entry.Endpoint is not null) {

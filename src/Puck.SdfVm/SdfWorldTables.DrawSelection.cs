@@ -83,7 +83,7 @@ public sealed partial class SdfWorldTables {
                 // rendered eye can protect a draw even outside the current view frustum.
                 var priority = float.PositiveInfinity;
                 var distance = 0f;
-                if (demand is not null && SdfMeshDemand.BoxOf(draw, frame.DynamicTransforms, out var center, out var half)) {
+                if (!draw.FarOverlay && demand is not null && SdfMeshDemand.BoxOf(draw, frame.DynamicTransforms, out var center, out var half)) {
                     // Use the common bound for both tiers of this placement. A reach cut through
                     // a group must never keep the detail's record and drop its floor's rows.
                     if (draw.Band is { Role: not SdfMeshBandRole.None } band) {

@@ -1196,7 +1196,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
     // The mask buffer the World sets still bind while a grown one replaces it, or null where they bind the keyed one or
     // none.
-    private IGpuBuffer? TrailingLights => (((m_tables.BoundMeshIrradianceLights is { } bound) && !ReferenceEquals(objA: bound, objB: m_lights.Buffer)) ? bound : null);
+    private bool m_detached;
+    private IGpuBuffer? TrailingLights => !m_detached && m_tables.BoundMeshIrradianceLights is { } bound &&
+        !ReferenceEquals(bound, m_lights.Buffer) ? bound : null;
+    internal IGpuBuffer? DetachLights() {
+        var trailing = TrailingLights;
+        m_detached = true;
+        return trailing;
+    }
     // Grows the mask buffer to hold `bytes`. A replaced buffer the World sets bind trails until the job that keys its
     // replacement completes and the next upload binds it; one they never bound retires behind the jobs submitted before it.
     private void FitLights(ulong bytes) {
@@ -1605,11 +1612,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var device = 0UL;
             var host = m_directions.SizeBytes + m_zero.SizeBytes + m_scatter.OwnedBytes.HostVisible;
             device += m_feedback?.OwnedBytes.DeviceLocal ?? 0;
-            device += (m_hitCache.Buffer?.SizeBytes ?? 0) + (m_cameraSampleCache.Buffer?.SizeBytes ?? 0) + StageBytes + (m_lights.Buffer?.SizeBytes ?? 0) + (ulong)Math.Max(val1: 0L, val2: Volatile.Read(location: ref m_structureBytes));
+            device += HitBytes + (m_cameraSampleCache.Buffer?.SizeBytes ?? 0) + StageBytes + (m_lights.Buffer?.SizeBytes ?? 0) + (ulong)Math.Max(val1: 0L, val2: Volatile.Read(location: ref m_structureBytes));
             host += m_feedback?.OwnedBytes.HostVisible ?? 0;
             return new GpuMemoryBytes(DeviceLocal: device, HostVisible: host);
         }
     }
+    internal ulong HitBytes => m_hitCache.Buffer?.SizeBytes ?? 0;
+
     // The device bytes of the stages the relight batches fill.
     private ulong StageBytes {
         get {

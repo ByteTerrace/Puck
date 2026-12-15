@@ -40,11 +40,31 @@ public sealed class SdfSelectionFeedbackLawTests {
     private static void Advance(SdfWorldTables tables, int uploads = SdfWorldTables.SelectionMarkFrames) {
         for (var i = 0; i < uploads; i++) { tables.SubmitUpload(); }
     }
-    private static void BlankWindow(SdfWorldTables tables, uint[] marks, SdfSelectionConsumer consumer) {
+    private static void BlankWindow(SdfWorldTables tables, uint[] marks, SdfSelectionConsumer consumer, bool farOverlay = false) {
         for (var elapsed = 0; elapsed <= SdfWorldTables.SelectionWindowUploads; elapsed += SdfWorldTables.SelectionMarkFrames) {
             if (elapsed != 0) { Advance(tables); }
-            Observe(tables, tables, "view", new(tables, consumer, tables.MeshDrawCount), marks, []);
+            Observe(tables, tables, "view", new(tables, consumer, tables.MeshDrawCount, farOverlay), marks, []);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AProductAndItsWorldSelectDisjointRowsAndOnlyProveDisuseOfTheirOwn(bool overlay) {
+        using var rig = new Rig(1);
+        var live = HostDraw("world", 1);
+        var product = HostDraw("settled", 2) with { FarOverlay = true };
+        Assert.False(product.IsStatic);
+        Assert.Equal(SdfMeshDrawDifference.Content, product.StagedDifference(product with { FarOverlay = false }));
+        LandRootCut(rig, Frame(rig.LiveProgram, 0, Transforms(1)) with { MeshDraws = [live, product] });
+        var records = MemoryMarshal.Cast<byte, uint>(rig.Gpu.DeviceLocalOf("mesh-draws").AsSpan());
+        var flags = records[SdfMeshRecord.DrawWords + SdfMeshRecord.SelectionFlagsWord];
+        var isolation = SdfMeshRecord.DynamicFlag | SdfMeshRecord.FarOverlayFlag | SdfMeshRecord.NoShadowFlag;
+        Assert.Equal(isolation, flags & isolation);
+        Assert.Equal(0u, records[SdfMeshRecord.SelectionFlagsWord] & SdfMeshRecord.FarOverlayFlag);
+        BlankWindow(rig.Engine, Marks(rig), SdfSelectionConsumer.Opaque, overlay);
+        Assert.Equal(SdfSelectionUse.Unused, Use(rig.Engine, overlay ? product.Mesh : live.Mesh, out _));
+        Assert.Equal(SdfSelectionUse.Unknown, Use(rig.Engine, overlay ? live.Mesh : product.Mesh, out _));
     }
 
     [Fact]

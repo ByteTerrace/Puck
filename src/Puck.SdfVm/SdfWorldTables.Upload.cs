@@ -267,7 +267,7 @@ public sealed partial class SdfWorldTables {
         var unbinding = new UnboundTable(buffer: buffer);
 
         m_meshIrradianceUnbinding = unbinding;
-        m_retired.Hold(item: item, pendingUse: () => (m_uploadedBindingRevision < unbinding.Revision));
+        m_retired.Hold(item: item, pendingUse: () => m_uploadedBindingRevision < unbinding.Revision || Grant.Selector.KeepsLight(buffer));
     }
     // A retired background region. Its release is a cause that can give the quiescent background work something to take
     // (a client that waited for the room or the retirement, as the probe service's relayout does), so it wakes the work

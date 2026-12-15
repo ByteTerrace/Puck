@@ -35,13 +35,53 @@ public sealed class WorldFarProductEmitter : ISdfSceneEmitter {
     public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
         ArgumentNullException.ThrowIfNull(argument: builder);
 
-        var materialBase = builder.MaterialCount;
-
-        foreach (var material in Product.Materials) { _ = builder.AddMaterial(material: material); }
+        var materialBase = AddPalette(builder, Product);
         if (materialBase != m_materialBase) {
             m_materialBase = materialBase;
             m_draws = Product.DrawsAt(identity: this, materialBase: materialBase);
             MeshDrawsRevision++;
         }
     }
+
+    internal static int AddPalette(SdfProgramBuilder builder, SdfFarProduct product) {
+        var materialBase = builder.MaterialCount;
+        foreach (var material in product.Materials) { _ = builder.AddMaterial(material); }
+        return materialBase;
+    }
+}
+
+// The last segment of a routed scene. Append the product once for all its readers. Emission may run before the
+// new program lands, so its draws enter the frame only once the composition holds the matching material table.
+internal sealed class WorldFarOverlay : ISdfSceneEmitter, IDisposable {
+    private SdfMeshDraw[] m_draws = [];
+    private int m_revision;
+
+    internal SdfCompositionFrameSource? Source { get; set; }
+    internal SdfFarProduct? Product { get; private set; }
+
+    internal void Set(SdfFarProduct? product) {
+        if (ReferenceEquals(Product, product)) { return; }
+        _ = product?.Mesh.Acquire();
+        Product?.Mesh.Release();
+        Product = product;
+        m_draws = [];
+        m_revision++;
+        MeshDrawsRevision++;
+    }
+
+    public int RevisionComponentCount => 1;
+    public void WriteRevision(Span<int> destination) => destination[0] = m_revision;
+    public IReadOnlyList<SdfMeshDraw> MeshDraws => Source is { Building: false } ? m_draws : [];
+    public long MeshDrawsRevision { get; private set; }
+    public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
+        if (Product is not { } product) { return; }
+        var materialBase = WorldFarProductEmitter.AddPalette(builder, product);
+        m_draws = product.DrawsAt(materialBase, product);
+        for (var piece = 0; piece < m_draws.Length; piece++) {
+            m_draws[piece] = m_draws[piece] with { FarOverlay = true, Incidental = true, CastsNoShadow = true };
+        }
+        MeshDrawsRevision++;
+    }
+
+    public void Dispose() => Set(null);
 }

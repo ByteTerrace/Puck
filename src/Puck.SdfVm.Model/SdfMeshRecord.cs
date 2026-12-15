@@ -80,7 +80,7 @@ public static class SdfMeshRecord {
     public const int ThinWord = 33;
     /// <summary>The draw's selection flags: <see cref="UnboxedFlag"/>, <see cref="GlassFlag"/>,
     /// <see cref="WindingFlag"/>, <see cref="DynamicFlag"/>, <see cref="SlotBoxFlag"/>, <see cref="NoShadowFlag"/>,
-    /// <see cref="PreviewFlag"/>, <see cref="SkinBoundFlag"/> and the audience from <see cref="AudienceShift"/>.</summary>
+    /// <see cref="PreviewFlag"/>, <see cref="SkinBoundFlag"/>, <see cref="FarOverlayFlag"/> and the audience from <see cref="AudienceShift"/>.</summary>
     public const int SelectionFlagsWord = 35;
     /// <summary>The draw's generation: nonzero, stepped by every change of what copy, slot interpretation, clip, carry,
     /// flags or entry index the row draws (<c>SdfMeshHistory.Observe</c>). Every history keys on it plus its entry's
@@ -134,6 +134,8 @@ public static class SdfMeshRecord {
     public const int AudienceShift = 8;
     /// <summary>The selection flag of a skinned draw, whose bound words hold its placed world bound.</summary>
     public const uint SkinBoundFlag = (1u << 16);
+    /// <summary>The row belongs exclusively to a settled product view of this world.</summary>
+    public const uint FarOverlayFlag = (1u << 17);
     /// <summary>The object key bit a bake group's key carries and a placed copy's never does: the keys split the range in
     /// two halves (<c>SdfMeshDresser</c>), so a kernel tells a rigid copy's draw from a group's by its key alone.</summary>
     public const uint GroupObjectKeyBit = ((ObjectKeyMask >> 1) + 1u);

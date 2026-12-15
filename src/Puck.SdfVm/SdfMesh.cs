@@ -583,7 +583,7 @@ public readonly record struct SdfMeshDraw {
         ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (Preview == other.Preview) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
         CarryTranslation.Equals(other: other.CarryTranslation) && CarryScale.Equals(obj: other.CarryScale) && ClipPlane.Equals(other: other.ClipPlane) &&
-        (Displacement == other.Displacement) && (Bend == other.Bend) && (Thin == other.Thin) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
+        (Displacement == other.Displacement) && (Bend == other.Bend) && (Thin == other.Thin) && (Band == other.Band) && (Audience == other.Audience) && (FarOverlay == other.FarOverlay) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
     /// <summary>Returns a hash of the fields <see cref="Equals(SdfMeshDraw)"/> compares.</summary>
     /// <returns>The hash.</returns>
     public override int GetHashCode() =>
@@ -595,7 +595,7 @@ public readonly record struct SdfMeshDraw {
             ClipPlane,
             Band,
             EdgeKey,
-            HashCode.Combine(Bend, Thin, m_entry)
+            HashCode.Combine(Bend, Thin, m_entry, FarOverlay)
         );
 
     /// <summary>Gets a stable surface identity for motion history when the picking identity also carries changing pose metadata.</summary>
@@ -612,7 +612,10 @@ public readonly record struct SdfMeshDraw {
     /// nothing.</summary>
     public bool IsStatic => StaticWith(mesh: Mesh);
     // Whether the draw is static where it draws a mesh: a draw naming an entry asks with its look's mesh.
-    internal bool StaticWith(SdfMesh? mesh) => ((mesh is not null) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
+    internal bool StaticWith(SdfMesh? mesh) => ((mesh is not null) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && !FarOverlay && (Audience == SdfMeshAudience.Neutral));
+    /// <summary>Gets whether the draw belongs to the settled product beside the regular scene. Only a view of
+    /// that product selects it. The regular scene's probes and shadows never read it.</summary>
+    public bool FarOverlay { get; init; }
     /// <summary>Gets the draw's root-relative presentation bend.</summary>
     public SdfMeshBend Bend { get; init; }
     /// <summary>Gets how a view thins the draw by its distance (<see cref="SdfMeshThin"/>): a presentation cut each view
@@ -746,6 +749,7 @@ public readonly record struct SdfMeshDraw {
             (Preview != other.Preview) ||
             (IsDynamic != other.IsDynamic) ||
             (Audience != other.Audience) ||
+            (FarOverlay != other.FarOverlay) ||
             (Displacement != other.Displacement) ||
             (Band != other.Band) ||
             (BitConverter.SingleToInt32Bits(value: CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale))
@@ -822,6 +826,7 @@ public readonly record struct SdfMeshDraw {
             (this.ObjectKey != other.ObjectKey) ||
             (this.EdgeKey != other.EdgeKey) ||
             (this.Audience != other.Audience) ||
+            (this.FarOverlay != other.FarOverlay) ||
             !Equals(objA: this.MotionIdentity, objB: other.MotionIdentity) ||
             (BitConverter.SingleToInt32Bits(value: this.CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale)) ||
             (this.Displacement != other.Displacement) ||

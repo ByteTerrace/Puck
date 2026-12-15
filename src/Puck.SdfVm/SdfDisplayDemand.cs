@@ -15,6 +15,7 @@ public readonly record struct SdfDisplayObserver(CameraSnapshot Camera, float Pi
     SdfDisplayDemandKind Kind, int View, object? Source, long CutRevision, byte Audience, bool ReadsShadows, long CameraRevision = 0L) {
     /// <summary>Pixels a metre covers one metre from the eye. With distance, this gives scene work its priority.</summary>
     public float Priority => MathF.Max(1f, PixelHeight) * 0.5f / Camera.TanHalfFieldOfView;
+    internal ulong LightingReader { get; init; }
 }
 
 /// <summary>The immutable demand of a scene capture.</summary>
@@ -58,6 +59,44 @@ public sealed class SdfDisplayDemand {
 
     public static SdfDisplayDemand Capture(SdfFrame frame, uint height, SdfDisplayDemand? previous = null) =>
         Capture(frame.Views, height, frame.FarDistance, previous ?? Empty, frame.Content.AnticipatedViews);
+
+    // Only the light volume consumes this combined snapshot. Preserve the rendered
+    // prefix so every eye receives a camera sample, including cuts on a follower.
+    internal static SdfDisplayDemand WithReaders(SdfDisplayDemand own, List<(ulong Id, SdfDisplayDemand Demand)> readers, SdfDisplayDemand? previous) {
+        if (readers.Count == 0) { return own; }
+        var count = own.Observers.Length;
+        foreach (var reader in readers) { count += reader.Demand.Observers.Length; }
+        var index = 0;
+        var held = previous?.Observers ?? [];
+        var changed = count == held.Length ? null : new SdfDisplayObserver[count];
+        AppendKind(rendered: true);
+        var rendered = index;
+        AppendKind(rendered: false);
+        if (changed is null && previous is not null) { return previous; }
+        var primary = own.RenderedCount > 0 || rendered == 0 ? own.PrimaryIndex : 0;
+        return new(ImmutableCollectionsMarshal.AsImmutableArray(changed!), rendered, primary,
+            Math.Max(own.CameraRevision, previous?.CameraRevision ?? 0L) + 1);
+
+        void AppendKind(bool rendered) {
+            Copy(0, own, rendered);
+            foreach (var reader in readers) { Copy(reader.Id, reader.Demand, rendered); }
+        }
+
+        void Copy(ulong id, SdfDisplayDemand demand, bool rendered) {
+            var start = rendered ? 0 : demand.RenderedCount;
+            var end = rendered ? demand.RenderedCount : demand.Observers.Length;
+            for (var i = start; i < end; i++) { Append(demand.Observers[i] with { LightingReader = id }); }
+        }
+
+        void Append(SdfDisplayObserver observer) {
+            if (changed is null && (held[index] != observer || !ReferenceEquals(held[index].Source, observer.Source))) {
+                changed = new SdfDisplayObserver[count];
+                held.AsSpan(0, index).CopyTo(changed);
+            }
+            if (changed is not null) { changed[index] = observer; }
+            index++;
+        }
+    }
 
     /// <summary>Whether a view changed cuts without its new camera already
     /// supplying demand through an earlier rendered or anticipated view.</summary>
@@ -103,8 +142,10 @@ public sealed class SdfDisplayDemand {
         return new(observers, rendered, primary,
             previous.CameraRevision + (camerasMoved || count != held.Length ? 1 : 0));
 
+        // A product is already settled. Its camera reads neither the live world's detail nor its light volume.
+        // Keep each remaining observer's original view index below, including gaps left by product readers.
         static bool Displays(in SdfViewSnapshot view) =>
-            (view.HasDisplayDemand && (view.Camera.TanHalfFieldOfView > 0f) && float.IsFinite(view.Camera.Position.X));
+            (view.FarOverlay is null && view.HasDisplayDemand && (view.Camera.TanHalfFieldOfView > 0f) && float.IsFinite(view.Camera.Position.X));
 
         static int Count(IReadOnlyList<SdfViewSnapshot> source) {
             var total = 0;

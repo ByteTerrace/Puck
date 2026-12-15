@@ -29,10 +29,18 @@ public sealed class SdfLightingHold : IDisposable {
     private readonly MemoryAccount.DeviceReservation m_device;
     private bool m_disposed;
 
-    private SdfMeshIrradiance.TraceEstimate Trace { get; }
+    private readonly SdfLightingGeometry m_geometry;
+    private SdfMeshIrradiance.TraceEstimate Trace { get; set; }
+    internal void StandDown() {
+        Trace.Clear();
+        Trace = new SdfMeshIrradiance.TraceEstimate(m_geometry);
+        _ = m_device.TryReserve(0);
+        TableBytes = CacheBytes = TraceBytes = 0;
+    }
     internal long TraceBytesFor(SdfFrame frame) => checked(Trace.Update(frame.DrawRows) * sizeof(uint));
     internal SdfLightingHold(MemoryAccount account, MemoryAccount.DeviceReservation device, SdfLightingGeometry geometry) {
         m_account = account;
+        m_geometry = geometry;
         m_device = device;
         Trace = new SdfMeshIrradiance.TraceEstimate(geometry);
     }

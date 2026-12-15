@@ -32,7 +32,8 @@ public readonly struct SdfSelectionBatch {
     /// <param name="tables">The owner of the staged rows.</param>
     /// <param name="consumer">The consumer that will select from them.</param>
     /// <param name="draws">The number of rows in the selection.</param>
-    public SdfSelectionBatch(SdfWorldTables tables, SdfSelectionConsumer consumer, uint draws) {
+    /// <param name="farOverlay">Whether only the settled product rows can be selected.</param>
+    public SdfSelectionBatch(SdfWorldTables tables, SdfSelectionConsumer consumer, uint draws, bool farOverlay = false) {
         ArgumentNullException.ThrowIfNull(tables);
         Tables = tables;
         Epoch = tables.MeshRowEpoch;
@@ -40,6 +41,7 @@ public readonly struct SdfSelectionBatch {
         Upload = tables.Uploads;
         Consumer = consumer;
         Draws = draws;
+        FarOverlay = farOverlay;
         Summarized = tables.MarksSelections;
     }
 
@@ -48,6 +50,7 @@ public readonly struct SdfSelectionBatch {
     internal ulong Upload { get; }
     internal long Epoch { get; }
     internal uint Draws { get; }
+    internal bool FarOverlay { get; }
     internal SdfSelectionConsumer Consumer { get; }
     internal bool Summarized { get; }
     internal bool Surveyed => Summarized && Consumer == SdfSelectionConsumer.Opaque;
@@ -222,7 +225,8 @@ public sealed partial class SdfWorldTables {
                 ForgetRowSelection(draw);
                 continue;
             }
-            var considers = !shadow && (batch.Consumer == SdfSelectionConsumer.Glass) == m_glassIndices.Contains(draw);
+            var considers = !shadow && batch.FarOverlay == m_stagedDraws[draw].FarOverlay &&
+                (batch.Consumer == SdfSelectionConsumer.Glass) == m_glassIndices.Contains(draw);
             if (!considers && phases == 0) { continue; }
             ref var item = ref m_rowSelections[draw];
             if (item.Window != SelectionWindow || item.Record != record || item.Entry != entry) {

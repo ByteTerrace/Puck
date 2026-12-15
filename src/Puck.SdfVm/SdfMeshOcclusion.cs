@@ -267,7 +267,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // has no default; a cascade passes its residency's caster audience (SdfWorldShadows.Decide). A cascade that stops
     // what falls rather than what shines (the cover entry, glassCasts) draws every glass draw into its depth as an opaque
     // caster, since a pane keeps the rain off as a slate does, and draws no extinction.
-    public void Stage(SdfWorldTables tables, int slot, uint count, uint width, uint height, in SdfMeshCull cull, in SdfMeshDetail detail, bool held, bool glass, bool occlude, byte audience, bool splitExit = false, bool skipsDepth = false, bool skipsExit = false, Puck.Abstractions.Cameras.CameraSnapshot camera = default, SdfMeshMotion motion = SdfMeshMotion.Any, int slice = 0, int slices = 1, long tag = 0L, bool glassCasts = false) {
+    public void Stage(SdfWorldTables tables, int slot, uint count, uint width, uint height, in SdfMeshCull cull, in SdfMeshDetail detail, bool held, bool glass, bool occlude, byte audience, bool splitExit = false, bool skipsDepth = false, bool skipsExit = false, Puck.Abstractions.Cameras.CameraSnapshot camera = default, SdfMeshMotion motion = SdfMeshMotion.Any, int slice = 0, int slices = 1, long tag = 0L, bool glassCasts = false, bool farOverlay = false) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: slices, other: 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: slices, other: MaxSlices);
         ArgumentOutOfRangeException.ThrowIfNegative(value: slice);
@@ -294,7 +294,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         if (markDue) { m_stagesSinceMark = 0; }
         m_marking = markDue && count != 0;
         var consumer = splitExit ? SdfSelectionConsumer.Shadow : glass ? SdfSelectionConsumer.Glass : SdfSelectionConsumer.Opaque;
-        m_batch = m_marking ? new(tables, consumer, count) : default;
+        m_batch = m_marking ? new(tables, consumer, count, farOverlay) : default;
         var sightSlot = m_readbackSlots[slot];
         Span<System.Numerics.Vector4> rows = stackalloc System.Numerics.Vector4[SdfKernelInterfaces.MeshSightRow + (4 * SdfPortalSight.Capacity)];
         rows.Clear();
@@ -334,6 +334,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
 
         words[(SdfKernelInterfaces.MeshCommandRow * 4)] = m_storage.Commands;
         words[(SdfKernelInterfaces.MeshCommandRow * 4) + 1] = chainWords;
+        words[(SdfKernelInterfaces.MeshCommandRow * 4) + 3] = farOverlay ? SdfMeshRecord.FarOverlayFlag : 0u;
         words[compact] = m_storage.Capacity;
         words[compact + 1] = CompactFirstWord;
         words[compact + 2] = GroupFirstWord;

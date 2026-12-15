@@ -177,11 +177,16 @@ public sealed partial class WorldScreenBinder {
                 if (index == entry.Views.Count) { entry.Views.Add(item: SdfViewSnapshot.None); }
             }
             var extent = view.OutputExtent!.Value;
+            var resolution = ResolutionOf(view.Name, (uint)extent.Width, (uint)extent.Height);
 
             var snapshot = new SdfViewSnapshot(Camera: (frame.Visible ? frame.Camera : consumer.Viewer.Camera), Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)) {
-                Quality = WorldInfinityViewScene.QualityOf(levers: planned.Spec.Levers) with { GeometryOnly = planned.Spec.Covers },
+                Quality = resolution.Dress(WorldInfinityViewScene.QualityOf(levers: planned.Spec.Levers) with { GeometryOnly = planned.Spec.Covers }),
+                RenderScale = resolution.RenderScaleOr(own: 1f),
+                ResolvedRenderScale = resolution.ResolvedRenderScaleOr(own: 0f),
+                UpscaleSharpness = resolution.UpscaleSharpnessOr(own: 0f),
                 FarDistance = planned.Spec.FarDistance,
                 Audience = consumer.Viewer.Audience,
+                FarOverlay = entry.Endpoint is null ? null : entry.Far,
                 DemandHeight = extent.Height,
                 DisplayHeight = frame.Visible ? extent.Height : 0f,
                 Source = consumer,

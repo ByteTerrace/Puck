@@ -836,7 +836,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         // Every shadow drawing is a split-exit staging (SdfWorldShadows.Stage), and none of them selects a draw that casts
         // no shadow (SdfMeshRecord.NoShadowFlag); it keeps its history as a filtered draw does. A view leaves out a draw
         // its thinning stands at nothing (sdfMeshThinScale; a shadow drawing thins nothing) the same way.
-        bool filtered = (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((flags & SDF_MESH_GLASS_FLAG) == 0u)) ||
+        // A settled product and the live world are mutually exclusive, even for neutral rows.
+        bool filtered = (flags & SDF_MESH_FAR_OVERLAY_FLAG) != sdfMeshOcclusionCandidates[SDF_COMMAND_ROW].w ||
+            (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((flags & SDF_MESH_GLASS_FLAG) == 0u)) ||
             ((drawAudience != 0u) && (drawAudience != audience)) || (splitExit && ((flags & SDF_MESH_NO_SHADOW_FLAG) != 0u)) ||
             (sdfMeshThinScale(record, SDF_THIN_VIEWER) == 0.0);
         if (absent || filtered) {

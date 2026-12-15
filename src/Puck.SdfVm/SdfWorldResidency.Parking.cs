@@ -301,6 +301,7 @@ public sealed partial class SdfWorldResidency {
     // prepared (EnsureTables).
     private void GiveBack(SdfWorldTables tables, IGpuDeviceContext device) {
         var bytes = ParkableBytes;
+        tables.Grant.Selector.ForgetLighting(tables.Grant);
         // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
         // is coming (WaitTablesAsync, WaitReadyTablesAsync).
         ResetReady();
@@ -308,6 +309,8 @@ public sealed partial class SdfWorldResidency {
         Volatile.Write(location: ref m_tables, value: null);
         MeshPathBake.ForgetTables(tables: tables);
         m_probeTables = null;
+        m_probeWork = null;
+        m_drainingLight = false;
         ForgetContent();
         // The clients unwind now, so the lighting's worker waiting on a job the given-back tables will never pump lets go
         // before the retirement disposes them.

@@ -130,7 +130,7 @@ When pixel shading dominates frame time, rendering the 3D scene on a smaller int
 
 Each view separates two independent sizes:
 
-- **Render-scale ceiling:** Derived from `tolerance.edges` (one sample per `2 × edges` display pixels along each axis), or chosen directly via named tiers—`native` (100% pixels), `three-quarter` (~76%), `half` (~56%), `quarter` (~32%), and `eighth` (~14%)—quantized to 16 dyadic steps per power-of-two octave. Changing the ceiling allocates scratch buffers at the new size and rebuilds the view's graph asynchronously beside the active one.
+- **Render-scale ceiling.** The view derives its ceiling from `tolerance.edges` (one sample per `2 × edges` display pixels along each axis) or a named tier. The tiers are `native`, `three-quarter`, `half`, `quarter` and `eighth`. The renderer quantizes the ceiling to 16 steps per power-of-two octave.
 - **Live render grid:** Bounded by the ceiling and adjustable every frame by dynamic resolution or layout-transition dips. Moving the live grid changes only dispatch counts and strides—zero buffers reallocate, no graph rebuilds, and temporal history stays intact.
 
 | View configuration | Compiled fragment | Scratch allocation | Reconstruction |
@@ -140,6 +140,12 @@ Each view separates two independent sizes:
 | Any ceiling (native or reduced), temporal | Temporal fragment | Ceiling extent | `resolve` reconstructs full output color, surface transport, and temporal history across frames. |
 
 When a view's output extent matches its display rectangle (such as a full-screen view or an even split-screen), the root graph's `place` pass copies it 1:1 without resampling.
+
+### Sizing render targets
+
+`SdfWorldPasses` grows the scratch allocation when the ceiling rises. When the ceiling falls, the view can run a smaller grid inside its existing buffers. It takes the smaller allocation when the device pool is over budget, when its positive limit is at most 4,608 MiB, or when the ceiling change also switches the reconstruction path. The replacement graph builds beside the active graph. Installing the new allocation restarts temporal history. A temporary change to the live grid leaves the allocation and history intact.
+
+Sky layers use the same named resolution controls as other nested views. The layer's fitted image determines its output extent. The presenter's ceiling, live grid and sky-field scale determine the work inside that extent. A [routed far product](mesh-baking-and-residency.md#drawing-a-far-product-in-a-routed-residency) omits the live scene's glass buffers and field pass, even when a portal into the same world needs them.
 
 ### Dynamic resolution
 

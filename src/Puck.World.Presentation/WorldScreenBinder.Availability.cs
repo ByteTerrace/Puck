@@ -256,10 +256,23 @@ public sealed partial class WorldScreenBinder {
             !ReferenceEquals(entry.Endpoint, WholeEndpointOf(entry.Hosted)) ||
             InfinityResidencyOf(entry) is not { PressureFallback: false } residency) { return false; }
         if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
-        return Covers(residency.CapturedFrame) && Covers(residency.PackedFrame);
+        if (entry.Far is not null && !ReferenceEquals(entry.Endpoint, InfinityEndpointOf(entry.Planned, entry.Hosted, entry.Far))) { return false; }
+        if (!Covers(residency.CapturedFrame)) { return false; }
+        if (Covers(residency.PackedFrame)) { return true; }
+        // No withheld view prepares its residency. Ask for the covered capture to replace the stale tables.
+        residency.RefusePackedFrame();
+        return false;
 
-        bool Covers(SdfFrame? frame) => frame is null ||
-            (frame.Settings.Delivery is WorldFrameDelivery delivery && proof.Names(frame: delivery) && proof.CoversWhole(frame: delivery));
+        bool Covers(SdfFrame? frame) {
+            if (frame is null) { return true; }
+            if (frame.Settings.Delivery is not WorldFrameDelivery delivery || !proof.Names(frame: delivery) || !proof.CoversWhole(frame: delivery)) { return false; }
+            if (entry.Far is not { } product) { return true; }
+            if (!WorldRoutedScene.CanOverlayProduct(frame)) { return false; }
+            foreach (var window in entry.Windows.Values) {
+                if (!window.DrawsProduct(frame, product)) { return false; }
+            }
+            return true;
+        }
     }
 
     private bool m_bindingFrame;

@@ -66,7 +66,15 @@ The two brightest emitting directional lights automatically claim the primary an
 | **Distant** | Primary light (optional) | Authored (`render.distantShadows`, `1200 m` standard) | Single world anchor; static casters only; sliced multi-frame redraws. |
 | **Cover** | Shelter (non-light) | Landing particle field cell | Eye-anchored along precipitation velocity (including glass); drives `surface.sheltered` and audio shelter. |
 
-Cascade resolution scales in powers of two from `2048` texels per side at `high`, to `1024` at `medium`, to `512` at `low`. Every light entry rasterizes reversed linear depth with a vertex-only pipeline into two depth layers—an **entry layer** (nearest front faces) and an **exit layer** (nearest back faces leaving closed solids)—followed by a block-bounds reduction pass.
+The device table sets the full cascade side through `shadowTexels`. The default is 2,048 texels and the RTX 2060 profile requests 1,024. Each view takes the full side, half or a quarter according to its shadow resolution. Every light entry rasterizes reversed linear depth into an **entry layer** for the nearest front faces and an **exit layer** for the nearest back faces leaving closed solids. A reduction pass computes block bounds for the pair.
+
+### Fitting shadow layers to the device budget
+
+Before creating layers, `SdfResidencySelector.FitShadowLayers` prices all active anchors together. Each near, far and secondary entry needs a depth pair, block bounds and any glass extinction and color planes. A cover map needs a pair and bounds. All anchors share one distant map. The reservation also includes the two largest pairs a sliced redraw can borrow while readers still use the previous maps.
+
+The memory account considers the requested side, half that side and a quarter of it. A map at least 256 texels wide stays at or above 256, and a smaller request keeps its size. The same step applies to every active map in the residency. The renderer snaps the cameras again at the chosen texel size, preserving light roles and coverage. Stepping back up requires twice the extra room the finer maps would consume.
+
+In `world.residency`, `layer-rung` reports the selected step from 0 to 2, `layer-peak` reports its reserved bytes and `bytes` counts allocated layers including spares. An unused entry on a live anchor gives back its layers after 16 uploads without a reader. This also covers a secondary light going out or precipitation ending while the main shadows remain visible.
 
 Redrawing every cascade every frame would waste vertex bandwidth in steady scenes. An entry redraws whole only when its anchor crosses a grid cell, its resolution changes, or its light turns past its angular tolerance (an authored `turnDegrees`, or 25% of soft penumbra width plus one texel). Whole redraws slice cleanly across frames under a 4-million-vertex per-upload budget using at most two spare layer pairs, swapping atomically when the final slice lands so no view ever reads a half-drawn shadow map. Between whole redraws, moving casters that shift more than **1 shadow texel** queue old and new footprints merged into at most **4 dirty rectangles** redrawn in place—ignoring sub-texel foliage sway completely.
 
@@ -224,6 +232,8 @@ Each probe cleanly separates **geometry tracing** from **relighting**:
 3. **Probe storage:** Each probe stores two 6-axis ambient cubes—**sky-light radiance** (preserving directional horizon color through low windows) and **bounced surface radiance**—plus a separate list of up to **16 nearest traced lights** compacted into per-probe occluded-light masks (lights past 16 evaluate unoccluded).
 
 The selector supplies rendered and anticipated eyes to the volume. A world without an observer can defer its first allocation. `world.wait residency` includes trace scene builds, device publication, the first visible light and required relights. Later history sweeps can continue after that wait returns.
+
+The selector groups matching static casters, materials, lights, sky, openings and probe settings. One producer considers the group's observers and publishes the irradiance table and light masks. A follower binds that publication through its own tables, checking its delivery latch again after parallel frame preparation. A change to the lighting inputs or loss of the producer ends the sharing. `world.residency` names the producer under `lighting-follower` and reports local hit storage under `trace-hits-device-bytes`. Once the follower's previous work has drained, its local hit storage is zero.
 
 Both GPU trace paths place probes against the exported triangle hierarchy. The trace returns hit records, a clearance trial and the surface map with its curvature and sheet classification. The diagnostic reader asks the same device for hits and visibility. The CPU implementation supplies the reference for device tests and headless measurements. A second device can still require the CPU export hierarchy after the first device releases it.
 

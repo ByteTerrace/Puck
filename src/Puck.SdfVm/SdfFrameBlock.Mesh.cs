@@ -5,6 +5,22 @@ using static Puck.Shaders.ShaderParameterWriter;
 namespace Puck.SdfVm;
 
 public static partial class SdfFrameBlock {
+    /// <summary>Writes the lighting this view may sample. A settled product reads neither the live world's
+    /// shadow layers nor its irradiance volume, even when its coarsest level is all that remains.</summary>
+    /// <param name="block">The pass block.</param>
+    /// <param name="view">The selected view in the frame.</param>
+    /// <param name="volume">The residency's published light volume.</param>
+    /// <param name="cascades">The view's shared shadow cameras.</param>
+    public static void WriteSceneLighting(Span<byte> block, in SdfViewSnapshot view, in SdfMeshIrradianceParameters volume, in SdfMeshShadowCascades cascades) {
+        if (view.FarOverlay is null) {
+            WriteMeshIrradiance(block, in volume);
+            WriteMeshShadows(block, in cascades);
+        } else {
+            WriteMeshIrradiance(block, default);
+            WriteMeshShadows(block, default);
+        }
+    }
+
     private static readonly int MeshShadowCascadesOffset = Offset(member: SdfWorldPackage.MeshShadowCascades);
     private static readonly int MeshShadowCountOffset = Offset(member: SdfWorldPackage.MeshShadowCount);
     private static readonly int MeshShadowParametersOffset = Offset(member: SdfWorldPackage.MeshShadowParameters);
