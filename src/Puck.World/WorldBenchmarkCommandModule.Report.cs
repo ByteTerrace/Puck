@@ -326,6 +326,8 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["stateCheck"] = chapter.StateCheck?.DeepClone(),
             ["disturbed"] = Strings(values: Disturbances(chapter: chapter, statistics: statistics)),
             ["ticksShed"] = chapter.Shed,
+            ["sound"] = chapter.MixEnd is { } endMix && chapter.MixBegin is { } beginMix
+                ? endMix.Since(beginMix) : null,
             ["firstIteration"] = chapter.BeginIndex,
             ["endIteration"] = chapter.EndIndex,
             ["settledAtBegin"] = chapter.SettledAtBegin,

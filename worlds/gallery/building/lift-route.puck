@@ -13,16 +13,26 @@ function liftWalkStep(car, across, level, along, pace = "walk", within = 0.3) = 
   true
 )
 
+// Cross continuously. Posing a body on the far side would skip the threshold frame.
+function galleryThreshold(point, pace, within = 0.3) = ((pace == "flight") ? [
+  fly([point[0], (point[1] + 0.45), point[2]], "", within)
+  fly(point, "", lands: true)
+  consoleLine("body.press flight")
+  stand(0.3)
+] : [goTo(point, pace, within, true)])
+
 // The walker calls the car at its landing plate, boards, presses the floor button from the rail and walks out.
 // At toybox size the threshold is several body lengths, so the walker runs through the door while it is open.
-function rideLift(car, from, to, pace, callSeconds = 3, doorsSeconds = 4, aisle = null) = concat(
+function rideLift(car, from, to, pace, callSeconds = 3, doorsSeconds = 4, aisle = null, thresholdPace = null) = concat(
   (aisle == null ? [] : [liftWalkStep(car, liftPanelAcross, from, (liftFront - aisle), pace)]),
   [
     goTo(liftWalkPoint(car, liftPanelAcross, from, (liftFront - 0.6)), pace, 0.15, (aisle != null))
     face(liftLandingYaw(car), 0.5)
     press("interact", callSeconds)
     liftWalkStep(car, 0, from, (liftFront - 0.6), (from == toyboxLevel ? "run" : "walk"), 0.18)
-    liftWalkStep(car, 0, from, -0.45, (from == toyboxLevel ? "run" : "walk"))
+  ],
+  galleryThreshold(liftWalkPoint(car, 0, from, -0.45), (thresholdPace ?? (from == toyboxLevel ? "run" : "walk"))),
+  [
     liftWalkStep(car, carPads[to].x, from, 0.95, "walk", 0.12)
     face(liftLandingYaw(car), 0.5)
     { $type: "press", action: "interact", until: galleryPlaceRegion(galleryStoreyId(to)), seconds: 40 }

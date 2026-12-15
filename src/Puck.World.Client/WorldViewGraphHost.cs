@@ -1790,6 +1790,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             (m_sightFrontier, m_sightNext) = (m_sightNext, m_sightFrontier);
             m_sightNext.Clear();
         }
+        Pickers?.ForecastHome();
     }
     // Wants the world a session view renders when its consumer sees the glass it shows on (an occluded glass is not seen,
     // PortalSightOf), its sight is not known, or the glass leads (WorldPortalReach); a view that is no portal is wanted
@@ -1806,6 +1807,16 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             return true;
         }
         var coverage = frame.PortalCoverage(coverage: out _, edge: edge, glass: out _);
+        // A visible window can still need a different camera at crossing.
+        // Collect only. Resolving its residency waits until host capture ends.
+        if (!topology.Portal[topology.Consumer[edge]] && Pickers is { } passes &&
+            m_cameras.TryGetValue(consumer, out var eye) &&
+            scenes.PortalGlass(consumer, producer, out var opening, out var local) == WorldPortalGlass.Found &&
+            opening is not null && local is not null &&
+            m_portalReach.TryApproach(consumer, local, opening, in eye, scenes.WakeLead(producer), out var approach) &&
+            scenes.TryArrival(producer, in approach, out var arrival) && scenes.AccessOf(producer) is { Available: true } access) {
+            passes.Forecast(producer, consumer, in arrival, approach.Metres, approach.Seconds, access.Route, scenes.SharedEnvironment(producer));
+        }
 
         switch (m_edgeSights[edge].PresentedSight ?? coverage) {
             case PortalSight.Seen:

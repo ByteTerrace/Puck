@@ -754,6 +754,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public void BeginFrame(double frameSeconds = 0) {
         JoinPack();
         BeginObservation();
+        BeginArrivals();
         if (m_begun && !m_captured) {
             m_skippedSeconds += m_frameSeconds;
             // A frame nothing read shows the player nothing of the residency: its background work takes the least weight.
@@ -1019,10 +1020,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // The background work draws on the presentation's budget by the share of the display the frame is shown over, and
         // the bake's work is ordered against other residencies' by it on the workers and the memory room they share.
         if (m_frame is { } shown) {
-            MeshPathBake.Weight = shown.DisplayAreaShare;
+            // Give an approaching seat full background weight without changing
+            // the window area that pressure and presentation actually see.
+            var share = shown.DisplayDemand.HasArrival ? 1f : shown.DisplayAreaShare;
+            MeshPathBake.Weight = share;
             if (m_tables is { } weighed) {
                 weighed.Grant.Minimum = Minimum;
-                weighed.GpuWork.Weigh(share: shown.DisplayAreaShare);
+                weighed.GpuWork.Weigh(share: share);
                 weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
             }
         }
@@ -1732,7 +1736,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         // Every view draws the program's baked meshes, landed first where its views stand.
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
-        var demand = frame.CaptureDemandIfNeeded(height: m_height, previous: m_lastDisplayDemand);
+        var demand = CaptureDemand(frame);
         if (demand.UnpredictedCutFrom(m_lastDisplayDemand)) { m_cutPending = true; }
         m_lastDisplayDemand = demand;
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();

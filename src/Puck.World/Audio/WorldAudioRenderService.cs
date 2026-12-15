@@ -38,6 +38,9 @@ internal sealed class WorldAudioRenderService : IHostedService {
     private string? m_fault;
     private long m_fillFaults;
     private long m_framesDelivered;
+    private long m_mixedFrames;
+    private long m_silentFrames;
+    private long m_unavailableFrames;
     private int m_rebindAttempts;
     private Thread? m_thread;
 
@@ -77,10 +80,21 @@ internal sealed class WorldAudioRenderService : IHostedService {
     // silence while nothing is published or the mixer is between attaches. The platform pump catches any escaped
     // exception (silent quantum + a counted fill fault), so a mixer defect can never kill the stream.
     private void Fill(Span<short> interleavedStereo) {
+        var frames = interleavedStereo.Length / 2;
         if (!m_director.TryMixBlock(stereoInterleaved: interleavedStereo)) {
             interleavedStereo.Clear();
+            Interlocked.Add(ref m_unavailableFrames, frames);
+        } else if (interleavedStereo.ContainsAnyExcept((short)0)) {
+            Interlocked.Add(ref m_mixedFrames, frames);
+        } else {
+            Interlocked.Add(ref m_silentFrames, frames);
         }
     }
+
+    // Each callback advances exactly one counter. A quiet mix is a successful delivery.
+    internal WorldMixReading ReadMix() => new(
+        StateToken, Interlocked.Read(ref m_mixedFrames), Interlocked.Read(ref m_silentFrames),
+        Interlocked.Read(ref m_unavailableFrames), FillFaults, RebindAttempts);
     // The governor: open → attach → watch → (fault) detach → rebind, until stop. Runs on its own thread so a slow
     // endpoint open (or a wedged driver's bounded join) never touches the window pump.
     private void Govern() {

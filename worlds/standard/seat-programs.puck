@@ -25,7 +25,8 @@ template panSeatProgram(name = "panner", brake = 30) {
 // stands as far below, each let go in time to coast to a stop at `brake` metres a second squared, and Left Shift (the
 // sprint on foot, the boost in the air) through the `boost` pace. A landing comes down onto a point of the ground until
 // the body, or the craft it rides, stands on it.
-template flightSeatProgram(name = "flier", brake = 10, band = 3) {
+// A jetpack can bind rise without also jumping. In that case supply its dedicated press.
+template flightSeatProgram(name = "flier", brake = 10, band = 3, riseSource = "keyboard.space") {
   seatPrograms [
     {
       name: name
@@ -34,7 +35,7 @@ template flightSeatProgram(name = "flier", brake = 10, band = 3) {
         { $type: "turn", source: "gamepad.rightStick", gain: 0.5, deadbandDegrees: 1 }
         { $type: "hold", source: "keyboard.shiftLeft", paces ["boost"] }
         { $type: "tap", action: "interact", source: "gamepad.rightShoulder" }
-        { $type: "rise", source: "keyboard.space", toward: Up, band: band, brake: brake }
+        { $type: "rise", source: riseSource, toward: Up, band: band, brake: brake }
         { $type: "rise", source: "gamepad.buttonEast", toward: Down, band: band, brake: brake }
       ]
     }

@@ -1,3 +1,5 @@
+using System.Numerics;
+using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.Shaders;
 using System.Runtime.CompilerServices;
@@ -111,6 +113,109 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         Assert.Null(@object: rig.Passes.FindPicker(instance: RoutedInstance));
     }
 
+    [Fact]
+    public void AnUnseenArrivalUsesTheDestinationDemandAndReleasesOnTurnAway() {
+        using var rig = new Rig(displayed: true, parking: null);
+        rig.UntilTablesBuilt();
+        using var destination = rig.NewResidency("garden", share: 0.01f, levels: 1);
+        rig.Routed = destination;
+        var eye = SdfTestFrames.View(Extent) with { DemandHeight = 1080f, Source = "through-glass" };
+        var route = new DeliverySpanSource();
+        var label = DeliveryLabel.Of(route.Span);
+        rig.Placed = () => {
+            rig.Passes.Forecast(RoutedInstance, "seat", eye, 5f, 1f, label);
+            rig.Passes.Forecast(RoutedInstance, "seat", eye with { DemandHeight = 540f }, 9f, 2f, label);
+        };
+        destination.Until(step: () => { rig.Frame(); return destination.Tables is not null; }, reason: () => destination.NotReadyReason);
+
+        var demand = destination.DisplayDemand;
+        Assert.Equal(1, demand.RenderedCount);
+        Assert.Equal(2, demand.Observers.Length);
+        Assert.Equal(SdfDisplayDemandKind.Arrival, demand.Observers[1].Kind);
+        Assert.Equal(1080f, demand.Observers[1].PixelHeight);
+        Assert.Single(destination.Frame!.Views);
+        Assert.Equal(0, destination.Frame.IndirectLevels);
+        Assert.Equal(0.01f, destination.Frame.DisplayAreaShare);
+        Assert.Same(demand, destination.Frame.DisplayDemand);
+        Assert.False(rig.Passes.HasRenderedResolvedView(RoutedInstance));
+        var time = destination.Frame.Time;
+        rig.Placed = null;
+        rig.Frame();
+        Assert.Single(destination.DisplayDemand.Observers);
+        Assert.Equal(time, destination.Frame!.Time);
+        Assert.Equal(1, destination.Frame.IndirectLevels);
+        rig.Frames(5 * 60);
+        Assert.True(destination.IsParked, destination.DescribeParking());
+        Assert.Null(destination.Tables);
+
+        // A stale callback cannot wake a route now withheld from this audience.
+        route.Close();
+        rig.Placed = () => rig.Passes.Forecast(RoutedInstance, "seat", eye, 5f, 1f, label);
+        rig.Frame();
+        Assert.True(destination.StandsParked);
+    }
+
+    [Fact]
+    public void AnUnfilmedReturnWakesTheHostWithinItsOwnCapture() {
+        using var rig = new Rig(displayed: false);
+        rig.UntilTablesBuilt();
+        rig.Frames(PressedFrames);
+        Assert.True(rig.Host.IsParked);
+        Assert.Equal(1.5f, rig.Host.WakeLeadSeconds);
+        var label = DeliveryLabel.Of(new DeliverySpanSource().Span);
+        rig.Placed = () => {
+            rig.Passes.Forecast("unfilmed", "returning", SdfTestFrames.View(Extent), 3f, 1f, label, rig.Host);
+            rig.Passes.ForecastHome();
+        };
+        rig.Frame();
+        Assert.False(rig.Host.StandsParked);
+        Assert.Equal(SdfDisplayDemandKind.Arrival, rig.Host.DisplayDemand.Observers[^1].Kind);
+        Assert.Null(rig.Passes.FindPicker("unfilmed"));
+    }
+
+    [Fact]
+    public void TheLocalVelocityEyeIsAdditionalAndChangesDirectionAsSoonAsTheSeatDoes() {
+        var seat = SdfTestFrames.View(720) with { DemandLead = new Vector3(0, 0, 4) };
+        var moving = SdfDisplayDemand.Capture([seat], 720);
+        Assert.Equal(1, moving.RenderedCount);
+        Assert.Equal(2, moving.Observers.Length);
+        Assert.Equal(seat.Camera, moving.Observers[0].Camera);
+        Assert.Equal(seat.Camera.Position + seat.DemandLead, moving.Observers[1].Camera.Position);
+        var turned = SdfDisplayDemand.Capture([seat with { DemandLead = -seat.DemandLead }], 720);
+        Assert.Equal(seat.Camera.Position - seat.DemandLead, turned.Observers[1].Camera.Position);
+        Assert.Single(SdfDisplayDemand.Capture([seat with { DemandLead = default }], 720).Observers);
+    }
+
+    private sealed record Area(Vector3 Center, Vector3 HalfSize, float DetailReach) : ISdfResidencyArea;
+
+    [Fact]
+    public void ReserveDetailReturnsForAnApproachingEyeAndTheOccupiedAreaWins() {
+        var frame = SdfTestFrames.Of(SdfTestFrames.UnitSphere(), 1080);
+        var reserve = new Area(Vector3.Zero, Vector3.One, 1f);
+        var occupied = new Area(new Vector3(0f, 0f, -4f), new Vector3(1.5f), 0f);
+        frame = frame with { Settings = frame.Settings with { ResidencyAreas = [reserve, occupied] } };
+        var demand = new SdfMeshDemand();
+        var half = new Vector3(0.3f);
+        var far = SdfDisplayDemand.Capture(frame, 1080);
+        demand.Observe(far);
+        var distant = demand.PixelAt(Vector3.Zero, half);
+        Assert.True(distant >= 0.6f);
+        Assert.Equal(0f, demand.Priority(Vector3.Zero, half));
+        Assert.True(demand.Priority(occupied.Center, half) > 1f);
+        // A shape straddling the edge of a reserve is never demoted by it.
+        Assert.True(demand.PixelAt(new Vector3(0.9f, 0f, 0f), half) < distant);
+
+        var camera = Puck.Abstractions.Cameras.CameraSnapshot.LookAt(position: new Vector3(0f, 0f, -2f), target: Vector3.Zero, fieldOfViewRadians: 1f, viewportWidth: 1080, viewportHeight: 1080);
+        var arrival = frame.Views[0] with { Camera = camera };
+        var approaching = SdfDisplayDemand.Capture(frame, 1080, far, [arrival]);
+        demand.Observe(approaching);
+        Assert.True(demand.PixelAt(Vector3.Zero, half) < distant);
+        Assert.True(demand.Priority(Vector3.Zero, half) > 1f);
+        Assert.False((frame with { Views = [arrival] }).CaptureDisplayDemand(1080, approaching).UnpredictedCutFrom(approaching));
+        demand.Observe(far);
+        Assert.Equal(distant, demand.PixelAt(Vector3.Zero, half));
+    }
+
     private const string RoutedInstance = "routed$a$camera$0";
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "RespondToPressure")]
@@ -197,9 +302,10 @@ public sealed class SdfWorldPassesHostParkingLawTests {
     }
 
     // Wants the host from inside its capture while the frame displays it, as the World's sight walk does.
-    private sealed class DisplayingFrameSource(SdfFrame frame, Func<SdfWorldResidency?> host, Func<bool> displayed) : ISdfFrameSource {
+    private sealed class DisplayingFrameSource(SdfFrame frame, Func<SdfWorldResidency?> host, Func<bool> displayed, Action placed) : ISdfFrameSource {
         public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
             if (displayed() && (host() is { } wanted)) { wanted.Want(consumer: "world", why: "displayed", displayed: true); }
+            placed();
             return frame;
         }
     }
@@ -224,7 +330,7 @@ public sealed class SdfWorldPassesHostParkingLawTests {
             SdfWorldResidency? host = null;
 
             Host = host = new SdfWorldResidency(
-                frameSource: new DisplayingFrameSource(frame: frame, host: () => host, displayed: () => Displayed),
+                frameSource: new DisplayingFrameSource(frame: frame, host: () => host, displayed: () => Displayed, placed: () => Placed?.Invoke()),
                 height: Extent,
                 kernels: SdfTestPipelines.Kernels(),
                 name: "world",
@@ -241,6 +347,7 @@ public sealed class SdfWorldPassesHostParkingLawTests {
 
         public SdfWorldResidency Host { get; }
         public bool Displayed { get; set; }
+        public Action? Placed { get; set; }
         // The residency the routed instance resolves to, or none.
         public SdfWorldResidency? Routed { get; set; }
         public SdfWorldPasses Passes => m_passes;
@@ -249,9 +356,9 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         private readonly SdfFrame m_frame;
 
         // A residency of its own rendering the rig's frame, as a routed world's would.
-        public SdfWorldResidency NewResidency(string name, float share = 1f) => new(
+        public SdfWorldResidency NewResidency(string name, float share = 1f, int levels = 0) => new(
             frameSource: new FixedFrameSource(frame: m_frame with {
-                Settings = m_frame.Settings with { DisplayAreaShare = share, FarDistance = 40f, InteractionReach = 8f },
+                Settings = m_frame.Settings with { DisplayAreaShare = share, IndirectLevels = levels, FarDistance = 40f, InteractionReach = 8f },
             }),
             height: Extent,
             kernels: SdfTestPipelines.Kernels(),

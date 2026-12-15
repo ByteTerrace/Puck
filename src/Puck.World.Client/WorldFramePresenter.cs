@@ -2221,6 +2221,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 CutRevision = ViewCut(index: m_views.Count, source: m_seatCameraRigs[slot]!, revision: m_roster.Seat(slot: slot)!.View.CutRevision),
                 Source = m_seatCameraRigs[slot],
                 Elsewhere = (presentedElsewhere is not null),
+                DemandLead = m_graphs?.PortalReach.MotionOf(slot) ?? default,
                 Grid = editing.Grid,
                 // The seat's preview of what it would place, drawn in this view alone: a view of another world's scene
                 // draws none, since the copy stands in this one.

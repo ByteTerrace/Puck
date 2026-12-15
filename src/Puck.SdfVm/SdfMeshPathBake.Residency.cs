@@ -982,6 +982,21 @@ public sealed partial class SdfMeshPathBake {
     private float m_namedReach = float.PositiveInfinity;
     private long m_reachRevision;
 
+    // A template gives back detail only after its last active copy has
+    // returned to the reserve. Copies on the field keep their own demand.
+    private bool InReserve(Group group) {
+        if (!Demand.HasAreas || !group.HasDemandBox) { return false; }
+        if (CopiesOf(group) is not { } copies) {
+            var (center, half) = WorldBox(group);
+            return Demand.AreaOf(center, half) == SdfAreaUse.Reserve;
+        }
+        for (var i = 0; i < copies.Count; i++) {
+            var (center, half, _) = CopyBox(group.DemandCenter, group.DemandHalf, copies[i]);
+            if (Demand.AreaOf(center, half) != SdfAreaUse.Reserve) { return false; }
+        }
+        return copies.Count != 0;
+    }
+
     // A shared template can have copies on both sides of the haze.
     // Hold its floor if any copy can still be drawn by a rendered eye.
     private bool BeyondReach(Group group, SdfResidencyGrant grant) =>

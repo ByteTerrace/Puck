@@ -1,0 +1,123 @@
+// The controlled paintings walk. Both openings use the same world-space plane,
+// so the seat can keep walking north after the change of authority.
+schema: "puck.world.definition.v1"
+documentId: "lab-paintings"
+
+import "../../gallery/set" defaults
+import "../still-noon"
+import "lab-standard"
+import "../../gallery/player"
+import "../../standard/portal"
+import "lab-kit"
+import "../../standard/inter"
+import "../../standard/visitors"
+import "../../standard/benchmark"
+import "../../standard/route-steps"
+import "../../standard/seat-programs"
+
+metadata {
+  title: "Paintings walk"
+  description: "A measured approach, a crossing and a separate retreat from the same window."
+}
+
+labFloor(halfX: 12, halfZ: 20, color: "#A9A59D")
+interText()
+
+let doors = [
+  portalOf(
+    id: "painting",
+    x: 0,
+    z: 0,
+    yaw: 180,
+    look: portalStanding(color: labFrameColor, roughness: 0.4, specular: 0.3, post: labFramePost),
+    to: portalEntry(destination: "garden", document: "paintings-garden", title: "GARDEN", arrival: "painting/glass")
+  )
+]
+portalsPlaced(portals: doors)
+admission [
+  sessionAdmissionRow(domain: "*")
+  visitorAdmissionRow(domain: "*")
+]
+
+views {
+  portalLead: 0.5
+  nestingDepth: 1
+}
+render {
+  residency {
+    lookAheadSeconds: 2
+  }
+  parking {
+    pressedSeconds: 3
+    idleSeconds: 6
+    forgetLightingSeconds: 1
+    wakeHoldSeconds: 0.5
+  }
+}
+
+spawnPoints [{ id: "start", position [0, 0, 14], yawDegrees: 180 }]
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  arrivals {
+    bodies: visitorBodies(4, 12)
+  }
+  seatSpawns [start]
+}
+
+let beginWalk = [spawnAt("start"), consoleLine("player.camera.view first"), stand(1)]
+flightSeatProgram(name: "painting-flier", brake: 30, band: 0.12, riseSource: "gamepad.rightStickPress")
+function paintingGroundRoute(pace) = {
+  name: $"paintings-{pace}"
+  program: "walker"
+  chapters [
+    { name: "staging", steps: beginWalk }
+    { name: "approach", steps [goTo([0, 0, 2.5], pace, 0.3, true)] }
+    { name: "crossing", steps [crossing(0, pace, 4)] }
+    { name: "marker", steps [
+      (goTo([0, 0, -2.5], "walk", 0.5, true) with { world: "lab-paintings-garden" })
+      stand(2)
+    ] }
+  ]
+}
+routes [
+  paintingGroundRoute("run")
+  paintingGroundRoute("dash")
+  {
+    name: "paintings-flight"
+    program: "painting-flier"
+    chapters [
+      { name: "staging", steps: beginWalk }
+      { name: "approach", steps [fly([0, 0.45, 2.5], "", 0.4)] }
+      { name: "crossing", steps [
+        (fly([0, 0.45, -1.5], "", 0.35) with { enters: "lab-paintings-garden" })
+      ] }
+      { name: "marker", steps [
+        (fly([0, 0, -2.5], "", lands: true) with { world: "lab-paintings-garden" })
+        consoleLine("body.press flight")
+        stand(2)
+      ] }
+    ]
+  }
+  {
+    name: "paintings"
+    program: "walker"
+    chapters [
+      { name: "staging", steps: beginWalk }
+      { name: "approach", steps [goTo([0, 0, 0.75], "walk", 0.15, true)] }
+      { name: "crossing", steps [crossing(0, "walk", 2)] }
+      { name: "marker", steps [stand(2)] }
+    ]
+  }
+  {
+    name: "paintings-retreat"
+    program: "walker"
+    chapters [
+      { name: "staging", steps: beginWalk }
+      { name: "approach", steps [goTo([0, 0, 3], "walk", 0.15, true)] }
+      { name: "turn-away", steps [face(180, 0.4), goTo([0, 0, 14], "walk", 0.25, true)] }
+      { name: "release", steps [stand(10)] }
+    ]
+  }
+]

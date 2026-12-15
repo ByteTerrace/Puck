@@ -72,6 +72,8 @@ public readonly record struct SdfFrameSettings {
     /// <summary>The device table's residency-parking timings (<c>render.parking</c> or the device table's row). Absent
     /// runs <see cref="SdfResidencyParking.None"/> (no timer parking, no lighting drop, no wake hold).</summary>
     public SdfResidencyParking? Parking { get; init; }
+    /// <summary>Scene-local residency boxes. Only geometry wholly inside a distant box gives up detail.</summary>
+    public IReadOnlyList<ISdfResidencyArea>? ResidencyAreas { get; init; }
     /// <summary>The display transform every view of the frame that converts for the display puts its exposed light
     /// through before the encode (<c>render.tone</c>, the display pass); the default applies no curve.</summary>
     public SdfToneCurve Tone { get; init; }

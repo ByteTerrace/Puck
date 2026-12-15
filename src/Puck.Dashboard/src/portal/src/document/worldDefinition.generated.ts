@@ -14871,6 +14871,10 @@ export type WorldRenderDefaults = {
    */
   parking?: SdfResidencyParking | null;
   /**
+   * The world's velocity lookahead and optional residency areas, in its own coordinates.
+   */
+  residency?: WorldRenderResidency | null;
+  /**
    * How far the world's views may stand from their reference (SdfTolerance): the pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and the frames a standing pixel's shading may wait. The look's own statement of what it can lose, which a quality table scales (ToleranceScale) or replaces. Absent runs Bound, what the display itself resolves.
    */
   tolerance?: SdfTolerance | null;
@@ -15607,6 +15611,17 @@ export type WorldRenderParticles = {
    * The shade program whose particle phase gives the light each particle returns, written once a particle (its light, what every texel of its streak adds at full coverage) from its particle.* members: the light arriving at it, the share of the exposure a texel holds it for, its speed, place, age and piece, and Scatter and Emission. Absent, a particle returns its emission and its scatter of the light arriving at it, each spread over its streak by that share, as a drop does.
    */
   shade?: ShadeReference;
+};
+
+export type WorldRenderResidency = {
+  /**
+   * How far to project seat velocity toward an opening, in seconds. Zero disables prediction.
+   */
+  lookAheadSeconds?: number;
+  /**
+   * Boxes in the scene. Overlapping boxes keep the strongest claim.
+   */
+  areas?: (WorldResidencyArea | null)[] | null;
 };
 
 /**
@@ -16581,6 +16596,21 @@ export type WorldRenderSkyTwinkle = {
    * The fundamental scintillation rate in hertz. A rate: it keys only on a tick clock, and binds no state row.
    */
   rate?: BindableScalar;
+};
+
+export type WorldResidencyArea = {
+  /**
+   * The center, in world metres.
+   */
+  center: DocumentVector3;
+  /**
+   * Positive half extents along the world axes.
+   */
+  halfSize: DocumentVector3;
+  /**
+   * Distance from the box over which a camera or an anticipated eye keeps detail.
+   */
+  detailReach?: number;
 };
 
 export type WorldResponseHolding = number[];

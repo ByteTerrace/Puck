@@ -21,6 +21,19 @@ architecture pass routes the gallery's portals to the labs through their
 panels, gives each lab its way back and gives the portal lab its library of
 labs.
 
+## Paintings walk
+
+[Paintings](paintings.puck) and its [garden](paintings-garden.puck) put two mapped frames on the same plane. Every route starts 14 metres from the opening. `paintings` walks through toward the sign named `arrival-marker`. `paintings-retreat` turns at three metres and walks back to the start. `paintings-run`, `paintings-dash` and `paintings-flight` take the same crossing at speed. The marker step requires the garden authority. Start each route in its own boot.
+
+Run each leg with its own fresh, empty cache directory. Use a new directory on every repeat to keep the destination and marker unstored. These commands use Direct3D 12 on a quiet Windows host with a built World.
+
+```powershell
+puck lease quiet -- puck benchmark --world worlds/debug/labs/paintings.puck --route paintings --backend directx --cache-dir obj/paintings/cross-01 --output obj/paintings/results
+puck lease quiet -- puck benchmark --world worlds/debug/labs/paintings.puck --route paintings-retreat --backend directx --cache-dir obj/paintings/retreat-01 --output obj/paintings/results
+```
+
+Compare the slowest work time of the `crossing` chapter with `approach` and the 16.67 ms frame budget. Check a separate visual run at the first garden frame against the settled marker. For the retreat, compare `world.residency` and `host.memory owners` at the turn and ten seconds later. Look for the arrival demand to leave, the unused garden tables to park and their device bytes to retire. A held window image can outlive those tables. A headless walk can verify routing but cannot measure the renderer.
+
 ## Booting a lab
 
 Start a lab directly with the `puck` server: `puck_world_start` with

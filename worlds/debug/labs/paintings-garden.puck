@@ -1,0 +1,66 @@
+// The controlled paintings walk. Both openings use the same world-space plane,
+// so the seat can keep walking north after the change of authority.
+schema: "puck.world.definition.v1"
+documentId: "lab-paintings-garden"
+
+import "../../gallery/set" defaults
+import "../still-noon"
+import "lab-standard"
+import "../../gallery/player"
+import "../../standard/portal"
+import "lab-kit"
+import "../../standard/inter"
+import "../../standard/visitors"
+
+metadata {
+  title: "Paintings garden"
+  description: "The far side of the painting and its arrival marker."
+}
+
+labFloor(halfX: 12, halfZ: 20, color: "#719D76")
+interText()
+
+labSign(id: "arrival-marker", title: "GARDEN", note: "You have passed through the painting.", x: 0, z: -5)
+
+let doors = [
+  portalOf(
+    id: "painting",
+    x: 0,
+    z: 0,
+    yaw: 0,
+    look: portalStanding(color: labFrameColor, roughness: 0.4, specular: 0.3, post: labFramePost),
+    to: portalEntry(destination: "home", document: "paintings", title: "HOME", arrival: "painting/glass")
+  )
+]
+portalsPlaced(portals: doors)
+admission [
+  sessionAdmissionRow(domain: "*")
+  visitorAdmissionRow(domain: "*")
+]
+
+views {
+  portalLead: 0.5
+  nestingDepth: 1
+}
+render {
+  residency {
+    lookAheadSeconds: 2
+  }
+  parking {
+    pressedSeconds: 3
+    idleSeconds: 6
+    forgetLightingSeconds: 1
+    wakeHoldSeconds: 0.5
+  }
+}
+
+spawnPoints [{ id: "start", position [0, 0, -3], yawDegrees: 180 }]
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  arrivals {
+    bodies: visitorBodies(4, 12)
+  }
+  seatSpawns [start]
+}
