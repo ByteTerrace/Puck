@@ -156,8 +156,8 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
                 ))}]");
         }
 
-        if (read is not null) {
-            foreach (var projection in read.Projections.Where(predicate: static projection => !projection.Direct)) {
+        if (read is { } held) {
+            foreach (var projection in held.Projections.Where(predicate: static projection => !projection.Direct)) {
                 any = true;
                 var addresses = new List<string>();
 
