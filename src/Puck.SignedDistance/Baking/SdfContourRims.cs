@@ -9,6 +9,22 @@ namespace Puck.SignedDistance.Baking;
 // along its lattice edge but lie on the other branch of the field. Check such triangles
 // with the same analytic field that placed the crossings. Use the welded fan before its
 // crease copies are made, so a placement changes every incident triangle together.
+public sealed partial record SdfContour {
+    /// <summary>Checks new triangles across a material seam against the original field. A cut welds
+    /// crease copies by position so the incident triangles on both sides follow any correction.</summary>
+    /// <param name="vertices">All original and cut positions in vertex order.</param>
+    /// <param name="indices">The material triangles.</param>
+    /// <param name="sites">The first vertex at each welded position.</param>
+    /// <param name="field">The group's projected field.</param>
+    /// <param name="cell">The finest spacing in metres.</param>
+    /// <param name="allocator">The group's allocator.</param>
+    /// <param name="workspace">The group's native charge.</param>
+    /// <returns>Work resumed between fan and triangle checks.</returns>
+    public SdfLatticeSteps BeginSettleCut(Memory<Vector3> vertices, ReadOnlyMemory<uint> indices, ReadOnlyMemory<int> sites,
+        SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) =>
+        new(SdfContourRims.SettleCut(this, vertices, indices, sites, field, cell, allocator, workspace));
+}
+
 internal static class SdfContourRims {
     public static IEnumerable<bool> Settle(SdfContour contour, Memory<int> quads, Memory<sbyte> axes,
         OwnedBuffer<int> starts, OwnedBuffer<int> around, SdfFieldEvaluator field, float cell) {
@@ -29,10 +45,61 @@ internal static class SdfContourRims {
         }
     }
 
+    public static IEnumerable<bool> SettleCut(SdfContour contour, Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
+        ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell, IAllocator? allocator, IAllocationObserver? workspace) {
+        if (contour.VertexCount >= vertices.Length || !(cell > 0f)) { yield break; }
+        var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
+        using var starts = new OwnedBuffer<int>(allocator, workspace);
+        using var around = new OwnedBuffer<int>(allocator, workspace);
+        var fan = new Fan(contour, default, default, starts, around, field, spacing, cell, vertices, indices, sites);
+        using var turns = new OwnedBuffer<int>(allocator, workspace);
+        for (var i = 0; i < indices.Length; i += 3) {
+            if ((i & 31) == 0) { yield return false; }
+            if (indices.Span[i] < contour.VertexCount && indices.Span[i + 1] < contour.VertexCount &&
+                indices.Span[i + 2] < contour.VertexCount) { continue; }
+            if (fan.Reversed(fan.Cut(i / 3), out _)) { turns.Add(i / 3); }
+        }
+        if (turns.Length == 0) { yield break; }
+
+        // Build the incident lists only when a new seam triangle actually turned. Fill backwards,
+        // leaving the prefix table at the first entry of each vertex.
+        starts.Resize(vertices.Length + 1);
+        around.Resize(indices.Length, clear: false, preserve: false);
+        for (var i = 0; i < indices.Length; i++) {
+            if ((i & 2047) == 0) { yield return false; }
+            starts[sites.Span[(int)indices.Span[i]]]++;
+        }
+        for (var i = 1; i < starts.Length; i++) {
+            if ((i & 2047) == 0) { yield return false; }
+            starts[i] += starts[i - 1];
+        }
+        for (var i = indices.Length - 1; i >= 0; i--) {
+            if ((i & 2047) == 0) { yield return false; }
+            around[--starts[sites.Span[(int)indices.Span[i]]]] = i / 3;
+        }
+        for (var i = 0; i < turns.Length; i++) {
+            var t = fan.Cut(turns[i]);
+            if (fan.Reversed(t, out var normal)) {
+                foreach (var _ in fan.Place(t, normal)) { yield return false; }
+            }
+        }
+        for (var i = 0; i < vertices.Length; i++) {
+            if ((i & 2047) == 0) { yield return false; }
+            vertices.Span[i] = vertices.Span[sites.Span[i]];
+        }
+    }
+
     private readonly record struct Triangle(int A, int B, int C);
 
     private sealed class Fan(SdfContour contour, Memory<int> quads, Memory<sbyte> axes, OwnedBuffer<int> starts,
-        OwnedBuffer<int> around, SdfFieldEvaluator field, FixedQ4816 spacing, float cell) {
+        OwnedBuffer<int> around, SdfFieldEvaluator field, FixedQ4816 spacing, float cell, Memory<Vector3> vertices = default,
+        ReadOnlyMemory<uint> indices = default, ReadOnlyMemory<int> sites = default) {
+        public Triangle Cut(int triangle) {
+            var corners = indices.Span.Slice(3 * triangle, 3);
+            return new(sites.Span[(int)corners[0]], sites.Span[(int)corners[1]], sites.Span[(int)corners[2]]);
+        }
+
+        private Vector3 Point(int vertex) => vertices.IsEmpty ? contour.PositionOf(vertex) : vertices.Span[vertex];
         private static FixedPosition Fixed(Vector3 point) => FixedPosition.FromLocal(FixedVector3.FromVector3(point));
 
         private Vector3 Slope(Vector3 point) => field.TryGradient(Fixed(point), out var slope, spacing)
@@ -45,14 +112,16 @@ internal static class SdfContourRims {
 
         public bool Reversed(Triangle t, out Vector3 normal) {
             normal = default;
-            var a = contour.PositionOf(t.A);
-            var b = contour.PositionOf(t.B);
-            var c = contour.PositionOf(t.C);
+            var a = Point(t.A);
+            var b = Point(t.B);
+            var c = Point(t.C);
             var area = Vector3.Cross(b - a, c - a);
-            var mean = contour.NormalOf(t.A) + contour.NormalOf(t.B) + contour.NormalOf(t.C);
-            var dot = Vector3.Dot(mean, area);
-            if (dot > 0f && dot * dot >= Agreement * Agreement * area.LengthSquared() &&
-                (!contour.HasFeatures || !(contour.Features.Span[t.A] || contour.Features.Span[t.B] || contour.Features.Span[t.C]))) { return false; }
+            if (vertices.IsEmpty) {
+                var mean = contour.NormalOf(t.A) + contour.NormalOf(t.B) + contour.NormalOf(t.C);
+                var dot = Vector3.Dot(mean, area);
+                if (dot > 0f && dot * dot >= Agreement * Agreement * area.LengthSquared() &&
+                    (!contour.HasFeatures || !(contour.Features.Span[t.A] || contour.Features.Span[t.B] || contour.Features.Span[t.C]))) { return false; }
+            }
             var slope = Slope((a + b + c) / 3f);
             if (!(Vector3.Dot(area, slope) < 0f)) { return false; }
             normal = Vector3.Normalize(slope);
@@ -60,9 +129,9 @@ internal static class SdfContourRims {
         }
 
         public IEnumerable<bool> Place(Triangle t, Vector3 normal) {
-            var a = contour.PositionOf(t.A);
-            var b = contour.PositionOf(t.B);
-            var c = contour.PositionOf(t.C);
+            var a = Point(t.A);
+            var b = Point(t.B);
+            var c = Point(t.C);
             var area = Vector3.Cross(b - a, c - a);
             yield return false;
 
@@ -76,8 +145,8 @@ internal static class SdfContourRims {
             var current = t;
             for (var i = 0; i < 3; i++) {
                 var vertex = current.A;
-                var start = contour.PositionOf(vertex);
-                var across = contour.PositionOf(current.B) - contour.PositionOf(current.C);
+                var start = Point(vertex);
+                var across = Point(current.B) - Point(current.C);
                 var direction = Vector3.Cross(across, normal);
                 var magnitude = direction.LengthSquared();
                 // A surface branch can curve back over the tangent intersection.
@@ -125,6 +194,10 @@ internal static class SdfContourRims {
                 }
             }
             if (chosen >= 0) {
+                if (!vertices.IsEmpty) {
+                    vertices.Span[chosen] = move;
+                    yield break;
+                }
                 var positions = contour.Positions.Span.Slice(3 * chosen, 3);
                 (positions[0], positions[1], positions[2]) = (move.X, move.Y, move.Z);
             }
@@ -133,10 +206,14 @@ internal static class SdfContourRims {
         private bool Fits(int vertex, Vector3 point) {
             if (!field.TryDistance(Fixed(point), out var value, out _)) { return false; }
             if (Math.Abs((double)value) > 0.15 * cell &&
-                (!field.TryDistance(Fixed(contour.PositionOf(vertex)), out var before, out _) ||
+                (!field.TryDistance(Fixed(Point(vertex)), out var before, out _) ||
                 Math.Abs((double)value) >= Math.Abs((double)before))) { return false; }
             for (var at = starts[vertex]; at < starts[vertex + 1]; at++) {
                 var quad = around[at];
+                if (!vertices.IsEmpty) {
+                    if (!Outward(Cut(quad), vertex, point, 0, neighbour: true)) { return false; }
+                    continue;
+                }
                 var corners = quads.Span.Slice(4 * quad, 4);
                 var axis = quad < axes.Length ? axes.Span[quad] : (sbyte)0;
                 if (!Outward(new(corners[0], corners[1], corners[2]), vertex, point, axis, neighbour: true) ||
@@ -147,9 +224,9 @@ internal static class SdfContourRims {
 
         private bool Outward(Triangle t, int vertex, Vector3 point, sbyte axis, bool neighbour = false) {
             if (t.A != vertex && t.B != vertex && t.C != vertex) { return true; }
-            var a = t.A == vertex ? point : contour.PositionOf(t.A);
-            var b = t.B == vertex ? point : contour.PositionOf(t.B);
-            var c = t.C == vertex ? point : contour.PositionOf(t.C);
+            var a = t.A == vertex ? point : Point(t.A);
+            var b = t.B == vertex ? point : Point(t.B);
+            var c = t.C == vertex ? point : Point(t.C);
             var area = Vector3.Cross(b - a, c - a);
             var length = area.Length();
             if (!(length > 0f)) { return false; }
@@ -166,9 +243,9 @@ internal static class SdfContourRims {
             // Two adjacent triangles can straddle the same crease. A move can
             // leave an already reversed neighbour for its own turn to correct,
             // provided its alignment improves and no sound neighbour turns.
-            a = contour.PositionOf(t.A);
-            b = contour.PositionOf(t.B);
-            c = contour.PositionOf(t.C);
+            a = Point(t.A);
+            b = Point(t.B);
+            c = Point(t.C);
             var before = Vector3.Cross(b - a, c - a);
             return along * before.Length() > Vector3.Dot(before, Slope((a + b + c) / 3f)) * length;
         }

@@ -4090,11 +4090,14 @@ public sealed partial class SdfMeshPathBake {
         var field = group.CreaseIso == 0f && group.TryGetProjectedEvaluator(group.FieldCount, out var projected) &&
             projected is { IndexesRegions: false } ? projected : null;
         var finishing = group.Contour!.BeginFinish(group.DiagnosticCell, group.Memory, group.Allocator, field);
-        Advance(finishing, () => Materials(group, finishing.Take(), started), finishing.Dispose);
+        Advance(finishing, () => Materials(group, finishing.Take(), started, field), finishing.Dispose);
     }
 
-    private void Materials(Group group, SdfContour contour, SdfMeshBakeReport.StageStart started) {
-        var cut = new SdfMeshMaterialCut(allocator: group.Allocator, contour: contour, owner: group.Memory, uniform: (((group.MaterialOrder.Length == 1) && group.Geometry.MaterialsClosed) ? group.MaterialOrder[0] : null));
+    private void Materials(Group group, SdfContour contour, SdfMeshBakeReport.StageStart started, SdfFieldEvaluator? field) {
+        var cut = new SdfMeshMaterialCut(allocator: group.Allocator, contour: contour, owner: group.Memory,
+            uniform: group.MaterialOrder.Length == 1 && group.Geometry.MaterialsClosed ? group.MaterialOrder[0] : null) {
+            SeamField = field is null ? null : (field, VectorFunctions.MinComponent(group.DiagnosticCell)),
+        };
 
         var remaining = 0;
         group.Cut = cut;

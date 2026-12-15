@@ -9,6 +9,25 @@ namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
     [Fact]
+    public void AReversedMaterialSeamKeepsItsWeldedCopiesTogether() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        var field = new SdfFieldEvaluator(builder.Plane(Vector3.UnitZ, 0f, material).Build());
+        Vector3[] vertices = [Vector3.Zero, new(0.01f, 0f, 0f), new(0.003f, -0.01f, 0f),
+            new(0.003f, -0.0005f, 0f), new(0.003f, -0.0005f, 0f)];
+        var original = new SdfContour(MemoryMarshal.Cast<Vector3, float>(vertices.AsSpan(0, 3)).ToArray(),
+            new float[9], new[] { 1, 0, 2, 2 }, new[] { material });
+        uint[] triangles = [0, 1, 4, 1, 0, 2];
+        using var cut = original.BeginSettleCut(vertices, triangles, new[] { 0, 1, 2, 3, 3 }, field, 0.005f, null, null);
+        while (!cut.Advance(WorkBudget.Until(1))) { }
+        Assert.Equal(vertices[3], vertices[4]);
+        for (var i = 0; i < triangles.Length; i += 3) {
+            var a = vertices[triangles[i]];
+            Assert.True(Vector3.Cross(vertices[triangles[i + 1]] - a, vertices[triangles[i + 2]] - a).Z > 0f);
+        }
+    }
+
+    [Fact]
     public void AReversedRimCanMoveItsTipWithoutTurningTheAdjacentFace() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(new(Vector3.One));

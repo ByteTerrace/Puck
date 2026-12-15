@@ -3,6 +3,7 @@ using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance.Baking;
+using Puck.SignedDistance.Queries;
 
 namespace Puck.SdfVm;
 
@@ -63,6 +64,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     private static readonly Vector2[] Quarters = [new(x: 0.25f, y: 0.25f), new(x: 0.75f, y: 0.25f), new(x: 0.75f, y: 0.75f), new(x: 0.25f, y: 0.75f)];
 
     private readonly SdfContour m_contour;
+    internal (SdfFieldEvaluator Field, float Cell)? SeamField { get; init; }
     // The cut's state that stands across rounds is native storage charged to one owner, which Dispose releases.
     private readonly RentedScope m_scope;
     // Each vertex's site: the first vertex at its place, which the crease copies appended after it share.
@@ -525,6 +527,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         private Memory<int> m_sitePlane;
         private SdfMesh? m_mesh;
         private SdfMesh.Construction? m_check;
+        private SdfLatticeSteps? m_seams;
 
         // The phases in order; a build past them has ended, its mesh taken or not, and one failed or disposed unfinished
         // runs no more.
@@ -533,6 +536,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
             Vertices,
             Quads,
             Splits,
+            Seams,
             Copy,
             Mesh,
             Ended,
@@ -624,10 +628,21 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                 case Phase.Quads:
                     if (!Quads(budget: budget, worked: ref worked)) { return false; }
                     // Only a quartered edge leaves a triangle to split.
-                    (m_phase, m_next, m_meshed) = (((m_quartered.Count > 0) ? Phase.Splits : Phase.Copy), 0, (m_indices.Length / 3));
+                    (m_phase, m_next, m_meshed) = (((m_quartered.Count > 0) ? Phase.Splits : Phase.Seams), 0, (m_indices.Length / 3));
                     return true;
                 case Phase.Splits:
                     if (!Splits(budget: budget, worked: ref worked)) { return false; }
+                    m_phase = Phase.Seams;
+                    return true;
+                case Phase.Seams:
+                    if (m_cut.SeamField is { } seams && m_positions.Length > m_cut.m_contour.VertexCount) {
+                        m_seams ??= m_cut.m_contour.BeginSettleCut(m_positions.Memory, m_indices.Memory, m_sites.Memory,
+                            seams.Field, seams.Cell, m_scope.Allocator, m_scope.Owner);
+                        if (!m_seams.Advance(budget)) { return false; }
+                        m_seams.Dispose();
+                        m_seams = null;
+                        worked = true;
+                    }
                     (m_phase, m_next) = (Phase.Copy, 0);
                     return true;
                 case Phase.Copy:
@@ -842,6 +857,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         }
         // Releases the working storage; the mesh's planes are the products'.
         private void Release() {
+            m_seams?.Dispose();
             m_addedSites?.Dispose();
             m_scope.Dispose();
         }

@@ -51,6 +51,8 @@ An air gap can narrow to a line inside a cell. A thin solid can also end in a cr
 
 After welding a small field program, `SdfContourRims` checks suspect faces against the projected field at their centres. It tries moving one corner at a time, including along the tangent that increases signed area. Every proposed placement checks the triangles sharing that vertex against the lattice and the field before the contour splits the shading normals. Larger programs with regional indexes use their measured crossing normals throughout placement, welding and the choice of diagonal. This avoids a separate walk through a large instruction set at each trial point.
 
+A material cut can put the centre of a newly split triangle on the other side of a sharp rim. Compact fields check those triangles again after bisection. If a face turns inward, the cut builds the incident triangles for each welded position and tests each move against both sides of the seam. All shading copies of the position move together.
+
 ### Work across bake units
 
 A group retains its refinement plan, sign blocks, sorted crossing keys and contour planes between worker turns. The same lattice and contour operations also run synchronously for offline consumers. Refinement follows the original cell order, including the sheet pass's sorted distinct revisit list. Crease projection builds adjacency once and moves vertices in order, so later projections see earlier moves.

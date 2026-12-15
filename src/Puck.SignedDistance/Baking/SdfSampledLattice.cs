@@ -19,7 +19,7 @@ namespace Puck.SignedDistance.Baking;
 /// <param name="Normals">Three floats per vertex: the unit outward normal.</param>
 /// <param name="Quads">Four vertex indices per quad.</param>
 /// <param name="QuadMaterials">One material per quad.</param>
-public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, Memory<int> Quads, Memory<int> QuadMaterials) {
+public sealed partial record SdfContour(Memory<float> Positions, Memory<float> Normals, Memory<int> Quads, Memory<int> QuadMaterials) {
     private Memory<float> m_positions = Positions;
     private Memory<int> m_quads = Quads;
     /// <summary>Gets the counted position plane, independent of its backing buffer's capacity.</summary>
