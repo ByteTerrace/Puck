@@ -358,7 +358,8 @@ public static partial class BenchmarkCommand {
 
         var shape = (headless ? WorldShape.Headless : WorldShape.Windowed);
 
-        if (!WorldLaunch.TryResolve(Verb, root, directory, parse.GetValue(options.Artifact), backends.Any(predicate: backend => WorldLaunch.NeedsSpirv(shape, backend)), out var build, out var error, cancellationToken: token)) {
+        if (!WorldLaunch.TryResolve(Verb, root, directory, parse.GetValue(options.Artifact), backends.Any(predicate: backend => WorldLaunch.NeedsSpirv(shape, backend)), out var build, out var error,
+            cancellationToken: token, requiresVulkan: backends.Contains(WorldBackendPreference.Vulkan))) {
             return CliExit.Refuse(Verb, "build", error);
         }
 

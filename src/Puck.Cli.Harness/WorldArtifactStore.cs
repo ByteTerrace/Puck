@@ -19,7 +19,7 @@ public sealed record WorldArtifact(string Path, string Key, bool Reused, FileStr
 /// <summary>
 /// The exclusive right to build one key of one <see cref="WorldArtifactStore"/>: the held <c>&lt;key&gt;.build.lock</c>.
 /// Only <see cref="WorldArtifactStore.AcquireBuild"/> makes one, and a build directory is created and published only
-/// through one, so a key's unpublished build directories exist only while its claim is held.
+/// through one. A replaced directory can outlive the claim while an earlier user holds a lease.
 /// </summary>
 public sealed class WorldArtifactBuildClaim : IDisposable {
     private readonly FileStream m_lock;
@@ -212,16 +212,21 @@ public sealed class WorldArtifactStore(string root) {
             _ = RunDirectory.TryDelete(path: staging);
         }
     }
+    private static string? MissingFile(string directory, string artifactName, bool spirv) {
+        if (!File.Exists(Path.Combine(directory, artifactName))) { return artifactName; }
+        return spirv && !Puck.SdfVm.SdfKernelInterfaces.HasVulkanShaders(directory) ? "sdf-mesh.frag.spv" : null;
+    }
     /// <summary>Takes the finished build of <paramref name="key"/> when the store holds one.</summary>
     /// <param name="key">The key to look up.</param>
     /// <param name="artifactName">The artifact's file name inside a build.</param>
     /// <param name="reused">The value the returned artifact reports as <see cref="WorldArtifact.Reused"/>.</param>
+    /// <param name="spirv">Whether a build must also carry the Vulkan mesh fragment stage.</param>
     /// <param name="clock">The run's clock.</param>
     /// <param name="budget">How long the run may wait for the store lock, measured on <paramref name="clock"/>.</param>
     /// <param name="cancellationToken">Cancels the store lock wait.</param>
     /// <returns>The leased artifact, or <see langword="null"/> when no finished build exists or the store lock could
     /// not be taken in time.</returns>
-    public WorldArtifact? TryTake(string key, string artifactName, bool reused, Stopwatch clock, TimeSpan budget, CancellationToken cancellationToken = default) {
+    public WorldArtifact? TryTake(string key, string artifactName, bool reused, Stopwatch clock, TimeSpan budget, bool spirv = false, CancellationToken cancellationToken = default) {
         _ = Directory.CreateDirectory(path: Root);
 
         using var store = AcquireStore(budget: budget, cancellationToken: cancellationToken, clock: clock);
@@ -233,14 +238,16 @@ public sealed class WorldArtifactStore(string root) {
         return TakeLocked(
             artifactName: artifactName,
             key: key,
-            reused: reused
+            reused: reused,
+            spirv: spirv
         );
     }
-    /// <summary>Publishes a finished build directory as the build of the claimed key and takes it. When the key is
-    /// already published, the directory is deleted and the published build is taken.</summary>
+    /// <summary>Publishes a finished build directory as the build of the claimed key and takes it. An existing
+    /// complete build wins and the redundant staging directory is discarded.</summary>
     /// <param name="claim">The held claim the directory was made under.</param>
     /// <param name="staging">The build directory, from <see cref="CreateStaging"/>.</param>
     /// <param name="artifactName">The artifact's file name inside a build.</param>
+    /// <param name="spirv">Whether a build must also carry the Vulkan mesh fragment stage.</param>
     /// <param name="clock">The run's clock.</param>
     /// <param name="budget">How long the run may wait for the store lock, measured on <paramref name="clock"/>.</param>
     /// <param name="cancellationToken">Cancels the store lock wait.</param>
@@ -248,7 +255,8 @@ public sealed class WorldArtifactStore(string root) {
     /// <exception cref="ObjectDisposedException"><paramref name="claim"/> was released.</exception>
     /// <exception cref="ArgumentException"><paramref name="claim"/> was taken in another store, or
     /// <paramref name="staging"/> is not one of its key's build directories.</exception>
-    public WorldArtifact? Publish(WorldArtifactBuildClaim claim, string staging, string artifactName, Stopwatch clock, TimeSpan budget, CancellationToken cancellationToken = default) {
+    /// <exception cref="FileNotFoundException">The publisher did not produce a required file.</exception>
+    public WorldArtifact? Publish(WorldArtifactBuildClaim claim, string staging, string artifactName, Stopwatch clock, TimeSpan budget, bool spirv = false, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(argument: claim);
         claim.ThrowUnlessHeldIn(root: Root);
 
@@ -267,12 +275,16 @@ public sealed class WorldArtifactStore(string root) {
             return null;
         }
 
-        if (PublishedDirectory(key: key) is { } published) {
-            // A published key keeps the build every earlier taker is running from; this run's build is discarded.
+        if (PublishedDirectory(key: key) is { } published && MissingFile(published, artifactName, spirv) is null) {
             if (!Puck.Abstractions.PuckPaths.Comparer.Equals(x: published, y: directory)) {
                 _ = RunDirectory.TryDelete(path: directory);
             }
         } else {
+            if (MissingFile(directory, artifactName, spirv) is { } missing) {
+                throw new FileNotFoundException($"Puck.World publish is missing {missing}.");
+            }
+            // Retarget the entry only. A run may still hold the previous directory's lease.
+            // PruneLocked reclaims that directory once the key's claim and leases are free.
             AtomicFile.WriteAllText(
                 contents: name,
                 path: Sibling(
@@ -285,21 +297,13 @@ public sealed class WorldArtifactStore(string root) {
         return TakeLocked(
             artifactName: artifactName,
             key: key,
-            reused: false
+            reused: false,
+            spirv: spirv
         );
     }
 
-    private WorldArtifact? TakeLocked(string key, string artifactName, bool reused) {
-        if (PublishedDirectory(key: key) is not { } directory) {
-            return null;
-        }
-
-        var artifact = Path.Combine(
-            path1: directory,
-            path2: artifactName
-        );
-
-        if (!File.Exists(path: artifact)) {
+    private WorldArtifact? TakeLocked(string key, string artifactName, bool reused, bool spirv) {
+        if (PublishedDirectory(key: key) is not { } directory || MissingFile(directory, artifactName, spirv) is not null) {
             return null;
         }
 
@@ -330,7 +334,7 @@ public sealed class WorldArtifactStore(string root) {
         return new WorldArtifact(
             Key: key,
             Lease: lease,
-            Path: artifact,
+            Path: Path.Combine(directory, artifactName),
             Reused: reused
         );
     }
@@ -387,9 +391,8 @@ public sealed class WorldArtifactStore(string root) {
             _ = FileRemoval.TryDelete(path: leasePath);
         }
 
-        // Build directories exist unpublished only while their key's claim is held (CreateStaging takes the claim, and
-        // Publish names a directory under the store lock this run holds), and a run uses a published one only under its
-        // lease. Holding both proves an unnamed directory abandoned, whatever its age.
+        // An unnamed directory may be a build in progress or an earlier publication still in use after a repair.
+        // Holding the key's claim and lease exclusively proves the directory abandoned, whatever its age.
         foreach (var group in Directory.EnumerateDirectories(path: Root)
             .GroupBy(keySelector: directory => KeyOf(name: Path.GetFileName(path: directory)), comparer: StringComparer.Ordinal)) {
             var current = PublishedDirectory(key: group.Key);

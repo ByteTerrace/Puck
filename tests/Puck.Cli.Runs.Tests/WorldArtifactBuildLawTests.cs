@@ -13,6 +13,28 @@ namespace Puck.Cli.Runs.Tests;
 public sealed class WorldArtifactBuildLawTests {
     private const string LibrarySource = "src/Puck.Library/Library.cs";
 
+    [Fact]
+    public void VulkanPreflightsANamedPlayerBeforeStartingIt() {
+        using var directory = new TemporaryDirectory();
+        var player = directory.PathOf("Puck.World.dll");
+        File.WriteAllBytes(player, []);
+
+        bool Resolve(bool vulkan, out string error) {
+            var resolved = WorldLaunch.TryResolve("benchmark", directory.RootPath, directory.RootPath,
+                player, true, out var build, out error, TestContext.Current.CancellationToken, requiresVulkan: vulkan);
+            build?.Dispose();
+            return resolved;
+        }
+
+        Assert.True(Resolve(false, out var error), error);
+        Assert.False(Resolve(true, out error));
+        Assert.Contains("sdf-mesh.frag.spv", error);
+        Assert.Contains("-p:PuckShaderSpirvEnabled=true", error);
+        var passes = Directory.CreateDirectory(Path.Combine(directory.RootPath, "Assets", "Shaders", "Sdf", "passes"));
+        File.WriteAllBytes(Path.Combine(passes.FullName, "sdf-mesh.frag.spv"), [3, 2, 35, 7]);
+        Assert.True(Resolve(true, out error), error);
+    }
+
     private sealed class Checkout : IDisposable {
         private readonly TemporaryDirectory m_directory = new();
 
@@ -111,7 +133,16 @@ public sealed class WorldArtifactBuildLawTests {
                 text: text
             );
     }
-    private sealed class CountingBuilder(Action? entered = null) {
+    private static string VulkanShader(string directory) =>
+        Path.Combine(directory, "Assets", "Shaders", "Sdf", "passes", "sdf-mesh.frag.spv");
+
+    private static void WriteVulkanShader(string directory) {
+        var shader = VulkanShader(directory);
+        Directory.CreateDirectory(Path.GetDirectoryName(shader)!);
+        File.WriteAllBytes(shader, [3, 2, 35, 7]);
+    }
+
+    private sealed class CountingBuilder(Action? entered = null, bool omitVulkanShader = false) {
         private int m_builds;
 
         public int Builds => Volatile.Read(location: ref m_builds);
@@ -121,6 +152,9 @@ public sealed class WorldArtifactBuildLawTests {
 
             _ = Interlocked.Increment(location: ref m_builds);
             entered?.Invoke();
+            if (!omitVulkanShader && arguments.Contains("-p:PuckShaderSpirvEnabled=true")) {
+                WriteVulkanShader(outputDirectory);
+            }
             File.WriteAllText(
                 contents: Guid.NewGuid().ToString(format: "N"),
                 path: Path.Combine(
@@ -132,7 +166,7 @@ public sealed class WorldArtifactBuildLawTests {
         }
     }
 
-    private static WorldArtifact Resolve(Checkout checkout, WorldArtifactStore store, CountingBuilder builder, Action? waiting = null, bool agility = false) {
+    private static WorldArtifact Resolve(Checkout checkout, WorldArtifactStore store, CountingBuilder builder, Action? waiting = null, bool agility = false, bool spirv = false) {
         Assert.True(
             condition: WorldArtifactBuild.TryResolve(
             agility: agility,
@@ -142,6 +176,7 @@ public sealed class WorldArtifactBuildLawTests {
             error: out var error,
             logDirectory: checkout.LogDirectory,
             repositoryRoot: checkout.Root,
+            spirv: spirv,
             store: store,
             timeout: TestLiveness.Bound,
             verb: "law",
@@ -151,6 +186,50 @@ public sealed class WorldArtifactBuildLawTests {
         );
 
         return artifact;
+    }
+
+    [Fact]
+    public void AVulkanPublishWithoutItsShaderLeavesNoEntryOrStagingDirectory() {
+        using var checkout = new Checkout();
+        var store = checkout.Store;
+        var incomplete = new CountingBuilder(omitVulkanShader: true);
+        Assert.False(WorldArtifactBuild.TryResolve("law", checkout.Root, store, incomplete.Build,
+            checkout.LogDirectory, TestLiveness.Bound, out var artifact, out var error, spirv: true,
+            cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Null(artifact);
+        Assert.Contains("sdf-mesh.frag.spv", error);
+        Assert.Empty(Directory.EnumerateFiles(store.Root, "*.entry"));
+        Assert.Empty(Directory.EnumerateDirectories(store.Root));
+
+        using var complete = Resolve(checkout, store, new CountingBuilder(), spirv: true);
+        Assert.False(complete.Reused);
+        Assert.True(File.Exists(VulkanShader(Path.GetDirectoryName(complete.Path)!)));
+    }
+
+    [Fact]
+    public void AMissingVulkanStageRebuildsOnceWhileAnEarlierRunKeepsItsLease() {
+        using var checkout = new Checkout();
+        var store = checkout.Store;
+        var builder = new CountingBuilder();
+        string previous;
+        using (var held = Resolve(checkout, store, builder, spirv: true)) {
+            previous = held.Path;
+            File.Delete(VulkanShader(Path.GetDirectoryName(previous)!));
+            using var repaired = Resolve(checkout, store, builder, spirv: true);
+            Assert.Equal(held.Key, repaired.Key);
+            Assert.NotEqual(previous, repaired.Path);
+            Assert.False(repaired.Reused);
+            Assert.True(File.Exists(VulkanShader(Path.GetDirectoryName(repaired.Path)!)));
+
+            using var again = Resolve(checkout, store, builder, spirv: true);
+            Assert.True(again.Reused);
+            Assert.Equal(repaired.Path, again.Path);
+            Assert.Equal(2, builder.Builds);
+            Assert.True(File.Exists(previous));
+        }
+        // A take of another key can now prune the old directory.
+        using var plain = Resolve(checkout, store, builder);
+        Assert.False(File.Exists(previous));
     }
 
     [Fact]
@@ -558,6 +637,7 @@ public sealed class WorldArtifactBuildLawTests {
 
             if (arguments.Contains(value: "-p:PuckShaderSpirvEnabled=true")) {
                 _ = Interlocked.Increment(location: ref spirvArguments);
+                WriteVulkanShader(arguments[^1]);
             }
 
             Thread.Sleep(millisecondsTimeout: 400);

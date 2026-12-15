@@ -1747,11 +1747,10 @@ environment.
 
 ### Where the World artifact is built
 
-`puck canary`, `puck counters`, `puck test`,
+`puck benchmark`, `puck canary`, `puck counters`, `puck test`,
 `puck docs citations` and the MCP adapter's `puck_world_start` boot the Release build of `src/Puck.World`. They share one store of these builds, one
-per source state, and build only when the store has no build for the
-checkout's current sources. A second run over an unchanged checkout builds
-nothing. `puck test --world-artifact <dll>` and `puck canary --world-artifact
+per source state, and build only when the store has no complete build for the
+checkout's current sources. `puck test --world-artifact <dll>` and `puck canary --world-artifact
 <dll>` bypass the store and launch the named entry assembly as given, which is
 how `puck qualify` runs canaries on a published package, or how a run boots a
 build made some other way.
@@ -1803,8 +1802,13 @@ unchanged. Worktrees whose World sources are identical share a build. Outside a 
 checkout, no key can be computed, so the run builds under a name that no later
 run can reuse.
 
-On a miss, the run publishes the World into a sibling directory of the store
-and renames it into place once the publish succeeds. The closure builds into
+On a miss, the run publishes the World into a new directory in the store.
+The store checks for `Puck.World.dll` and, when SPIR-V is requested, the Vulkan
+mesh stage `Assets/Shaders/Sdf/passes/sdf-mesh.frag.spv` before publishing or
+reusing a build. A missing file in the cache triggers a rebuild. A publish
+that omits either required file fails without changing the entry. A successful publish
+atomically updates the entry for that key. Any earlier directory stays in place
+until its leases are released. The closure builds into
 the checkout's own `bin` and `obj` directories, exactly as `dotnet build
 src/Puck.World -c Release` does, so sources an earlier run or a developer
 already compiled compile nothing; only the published files go into the store,
@@ -3429,7 +3433,10 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   delivery schedule (`Puck.World`'s `--peer-jitter-ms` and `--peer-jitter-seed`): messages held up to `n` ms, bursts
   after a held read, and write stalls, in order. `--jitter-seed` names the schedule, and each process derives its own
   seed from it, so a loaded host's or a wide-area link's delivery, and a failure under it, reproduces.
-- **Player builds.** `--world-artifact` names any World build: a player install's self-contained `Puck.World.dll` is
+- **Player builds.** A checkout benchmark that requests Vulkan publishes with `-p:PuckShaderSpirvEnabled=true`.
+  For an explicit Vulkan leg the launcher checks for `sdf-mesh.frag.spv` before starting the benchmark. When
+  `--world-artifact` points to a Direct3D-only build, republish with that property or omit the option.
+  A player install's self-contained `Puck.World.dll` is
   started through its own host (`WorldLaunchRequest.SelfContainedHost`), with `--world` and `--cache-dir` naming the
   install's package and prewarmed caches. `puck benchmark fold <run.json or its directory>...` folds runs typed into a
   World by hand (`world.benchmark run debug` in a player build's console) into a report and `summary.md` whose

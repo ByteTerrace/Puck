@@ -177,14 +177,27 @@ public sealed class WorldLaunch : IDisposable {
     /// <param name="agility">Whether the checkout's build must carry the Direct3D 12 Agility SDK in its <c>D3D12</c>
     /// folder (<see cref="WorldArtifactBuild.BuildProperties"/>); a different source state, so the store keeps it apart
     /// from a build without.</param>
+    /// <param name="requiresVulkan">Whether the run includes an explicit Vulkan leg. A request to include SPIR-V in
+    /// a checkout build alone can also mean the document selects the backend at boot.</param>
     /// <returns><see langword="true"/> when a build is available.</returns>
-    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, string? named, bool spirv, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldBuild? build, out string error, CancellationToken cancellationToken = default, bool agility = false) {
-        if (!WorldArtifactBuild.TryResolveNamed(agility: agility, cancellationToken: cancellationToken, error: out error, lease: out var lease, logDirectory: logDirectory, named: named, path: out var path, repositoryRoot: repositoryRoot, spirv: spirv, timeout: WorldArtifactBuild.BuildTimeout, verb: verb)) {
+    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, string? named, bool spirv, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldBuild? build, out string error, CancellationToken cancellationToken = default, bool agility = false, bool requiresVulkan = false) {
+        if (!WorldArtifactBuild.TryResolveNamed(agility: agility, cancellationToken: cancellationToken, error: out error, lease: out var lease, logDirectory: logDirectory, named: named, path: out var path, repositoryRoot: repositoryRoot, spirv: spirv || requiresVulkan, timeout: WorldArtifactBuild.BuildTimeout, verb: verb)) {
             build = null;
 
             return false;
         }
 
+        // A named player bypasses the checkout's build properties. Check the same deployed stage as the
+        // host before opening a window or spending a route command's measurement reservation.
+        if (requiresVulkan && !Puck.SdfVm.SdfKernelInterfaces.HasVulkanShaders(Path.GetDirectoryName(path)!)) {
+            lease?.Dispose();
+            build = null;
+            error = $"{path} has no Vulkan SPIR-V (missing sdf-mesh.frag.spv). " +
+                (named is null
+                    ? "Publish Puck.World with -p:PuckShaderSpirvEnabled=true."
+                    : "Republish --world-artifact with -p:PuckShaderSpirvEnabled=true or omit --world-artifact for a checkout build.");
+            return false;
+        }
         build = new WorldBuild(lease: lease, path: path);
 
         return true;

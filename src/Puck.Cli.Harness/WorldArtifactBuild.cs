@@ -6,11 +6,11 @@ using Puck.Hosting;
 namespace Puck.Cli;
 
 /// <summary>
-/// Resolves the real <c>Puck.World</c> executable for a verb that boots it, building it in Release only when no run
-/// has built the checkout's current sources before.
+/// Resolves the real <c>Puck.World</c> executable for a verb that boots it, building it in Release only when
+/// the store lacks a complete build of the checkout's current sources.
 /// <para>
 /// Each build is keyed by <see cref="WorldArtifactKey"/> and kept in a <see cref="WorldArtifactStore"/> under the
-/// user's local application data. A run whose key the store already holds builds nothing. A run that finds another
+/// user's local application data. A run whose key has a complete entry builds nothing. A run that finds another
 /// run building the same key waits for it and takes its build. A build publishes the World into the store
 /// (<see cref="Command"/>): the closure builds into the checkout's own outputs, exactly as an ordinary
 /// <c>dotnet build</c> of <c>Puck.World</c> does, so a build of sources an earlier build or a developer already compiled
@@ -256,7 +256,8 @@ public static class WorldArtifactBuild {
                 cancellationToken: cancellationToken,
                 clock: queue,
                 key: key,
-                reused: true
+                reused: true,
+                spirv: spirv
             ) is { } stored) {
                 Console.Error.WriteLine(value: $"{verb}: reusing the Puck.World build of source state {key}.");
                 artifact = stored;
@@ -290,7 +291,8 @@ public static class WorldArtifactBuild {
                 cancellationToken: cancellationToken,
                 clock: queue,
                 key: key,
-                reused: true
+                reused: true,
+                spirv: spirv
             ) is { } awaited) {
                 Console.Error.WriteLine(value: $"{verb}: reusing the Puck.World build of source state {key}.");
                 artifact = awaited;
@@ -355,6 +357,7 @@ public static class WorldArtifactBuild {
                     budget: limit,
                     claim: claim,
                     clock: Stopwatch.StartNew(),
+                    spirv: spirv,
                     staging: staging
                 );
 
