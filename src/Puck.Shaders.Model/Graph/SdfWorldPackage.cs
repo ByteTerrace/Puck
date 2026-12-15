@@ -60,8 +60,8 @@ public static partial class SdfWorldPackage {
     public const string Jitter = "jitter";
     /// <summary>The number of preceding rendered samples in the current history epoch (<c>uint</c>).</summary>
     public const string HistoryFrames = "historyFrames";
-    /// <summary>The pass-group value set to one when the view runs <see cref="TemporalFragment"/>: the views pass
-    /// then writes the reactivity buffer and the resolve reconstructs over time (<c>uint</c>).</summary>
+    /// <summary>The live jitter cycle and moving saturation weight in samples for a temporal view, zero when the
+    /// view keeps no temporal history (<c>uint</c>).</summary>
     public const string Temporal = "temporal";
     /// <summary>The pass-group value set to one while a temporal view settles from a change that moved only draws it shows,
     /// the shadow layers it reads or the lights (<c>SdfTemporalHistory.Moving</c>): the resolve then restarts the window and

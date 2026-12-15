@@ -1,0 +1,278 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Puck.Abstractions.Memory;
+using Puck.Hosting;
+using Puck.Testing;
+using Xunit;
+using static Puck.SdfVm.Tests.SdfWorldTablesUploadLawTests;
+
+namespace Puck.SdfVm.Tests;
+
+public sealed partial class SdfMeshPathBakeLawTests {
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_LandsAhead")]
+    private static extern void LandAhead(SdfMeshPathBake bake, bool value);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ExchangeAhead")]
+    private static extern bool Exchange(SdfMeshPathBake bake, SdfWorldTables tables, SdfMeshDresser dresser);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ServiceMemoryTrim")]
+    private static extern bool ServiceRetirements(SdfWorldTables tables);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "TryPlacement")]
+    private static extern bool Placement(SdfMeshRegionStore store, SdfMesh mesh, out SdfMeshRegionMesh placement);
+
+    [Fact]
+    public void AFinishedExchangePackKeepsTheOldSurfaceUntilItsSubmissionAndRetiresOnTheFence() {
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
+        using var rig = new Rig(slots: 3, selector: selector, clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { PlannedTier = static group => group.FloorTier });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        var program = FormsProgram();
+        var owner = new object();
+        var previous = new SdfMeshForm(owner) { Drawn = true };
+        var next = new SdfMeshForm(owner);
+        var frame = FormsFrame(program, previous, next) with { Views = [ViewAt(new Vector3(0f, 0f, 3f))] };
+        var meshes = new SdfMesh[3];
+        foreach (var group in SdfMeshBakeGroup.Plan(program, FormPoses, frame.FarDistance,
+            static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector), tier: static group => group.FloorTier)) {
+            var vertices = new Vector3[group.Slot == 0 ? 64 : 3];
+            vertices[1] = Vector3.UnitX;
+            vertices[2] = Vector3.UnitY;
+            var mesh = new SdfMesh(vertices, new uint[] { 0, 1, 2 });
+            meshes[group.Slot] = bake.Library.Store(group.Sealed, mesh, group.MaterialOrder);
+        }
+        rig.Engine.UploadProgram(program);
+        rig.Engine.ForceMeshLimit((ulong)SdfMeshRegion.PlacedBytesOf(meshes[0]));
+        LandRootCut(rig, run.Dresser.Dress(frame));
+        rig.Engine.GpuWork.Pump(rig.Engine);
+        bake.ObserveResidency(rig.Engine);
+        Assert.True(rig.Engine.MeshStands(meshes[0]));
+        Assert.True(rig.Engine.RefusesAhead(meshes[1]));
+        Assert.True(rig.Engine.RefusesAhead(meshes[2]));
+        var baseline = account.ReadAdmission(PhysicalMemory.Host);
+        account.SetBudget(account.Headroom + baseline.Held + baseline.Promised);
+        Assert.False(Exchange(bake, rig.Engine, run.Dresser));
+        Assert.Contains("exchange-refusals=1 ", rig.Engine.DescribeLanding());
+        Assert.True(rig.Engine.MeshStands(meshes[0]));
+        Assert.Equal(baseline.Promised, account.ReadAdmission(PhysicalMemory.Host).Promised);
+
+        var upload = SdfMeshRegion.PlacedBytesOf(meshes[1]) + SdfMeshRegion.PlacedBytesOf(meshes[2]);
+        account.SetBudget(account.Headroom + baseline.Held + baseline.Promised + upload);
+        Assert.False(Exchange(bake, rig.Engine, run.Dresser));
+        TestLiveness.Until(reason: rig.Engine.DescribeLanding,
+            step: () => rig.Engine.DescribeLanding().Contains("exchange-packed=1 ", StringComparison.Ordinal));
+        // Keep the pack waiting longer than the refusal interval. The old rows and all staged
+        // bytes still belong to this exchange until the frame queue accepts its whole copy.
+        for (var at = 0; at < 5 * SdfMeshTier.HandFrames; at++) {
+            bake.ObserveResidency(rig.Engine);
+            Assert.True(previous.Drawn);
+            Assert.False(next.Drawn);
+            Assert.True(rig.Engine.MeshStands(meshes[0]));
+            Assert.False(rig.Engine.DrawsAwaitMeshes);
+        }
+        Assert.True(Exchange(bake, rig.Engine, run.Dresser), rig.Engine.DescribeLanding());
+        Assert.False(previous.Drawn);
+        Assert.True(next.Drawn);
+        Assert.Equal(upload, account.ReadAdmission(PhysicalMemory.Host).Retired);
+        RenderRootCut(rig, run.Dresser.Dress(frame));
+        bake.ObserveResidency(rig.Engine);
+        Assert.True(rig.Engine.MeshStands(meshes[1]));
+        Assert.True(rig.Engine.MeshStands(meshes[2]));
+        Assert.False(rig.Engine.DrawsAwaitMeshes);
+        _ = ServiceRetirements(rig.Engine);
+        var after = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal((baseline.Promised, 0L), (after.Promised, after.Retired));
+    }
+
+    [Fact]
+    public void ARefusedNativePublicationGivesItsStandingFloorBackAndUnblocksLighting() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-refused-copy-", bestEffortDelete: true);
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        var store = new SdfMeshStore(scratch.PathOf("meshes"), time: clock,
+            readVolume: static _ => new HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: 14L << 30)) { Account = account };
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
+        using var rig = new Rig(slots: 1, selector: selector, clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account, Library = new SdfMeshLibrary(store, allocator: new SystemAllocator()),
+            Identity = new(7), Residency = "refused-copy",
+        });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        Shape[] shapes = [Shapes[2] with { Half = new Vector3(0.125f) }];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, 2f))]) { FarDistance = 100f };
+        bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        SdfMesh? floor = null;
+        TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+            var dressed = run.Dresser.Dress(frame);
+            if (dressed.DressedDraws().FirstOrDefault().Mesh is { } surface) {
+                floor = surface;
+                LandRootCut(rig, dressed);
+                bake.ObserveResidency(rig.Engine);
+                return true;
+            }
+            if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            return false;
+        });
+        Assert.NotNull(floor);
+        Assert.True(rig.Engine.MeshStands(floor));
+        // Authoring can finish. Play cannot acquire any part of the finer native copy.
+        account.SetHostBar(1);
+        TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+            var dressed = run.Dresser.Dress(frame);
+            Assert.Same(floor, dressed.DressedDraws().Single(draw => draw.Mesh is not null).Mesh);
+            if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            bake.ObserveResidency(rig.Engine);
+            return !bake.Pending && !bake.IrradiancePending && bake.DetailSettled;
+        });
+        var report = bake.DescribeResidency(100f);
+        Assert.Contains("copy-refusals=1 parked-copies=0 ", report);
+        Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
+        Assert.True(rig.Engine.MeshStands(floor));
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
+    }
+
+    [Fact]
+    public void AOneBufferHostCapLandsEverySliceAndReturnsTheReservation() {
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
+        using var rig = new Rig(slots: 1, selector: selector, clock: clock);
+        var vertices = Enumerable.Range(0, 4096).Select(i => new Vector3(i, i % 2, i % 3)).ToArray();
+        var mesh = new SdfMesh(vertices, new uint[] { 0, 1, 2, 2, 3, 0 }, triangleMaterials: new uint[] { 0, 1 },
+            normals: Enumerable.Repeat(Vector3.UnitY, vertices.Length).ToArray(),
+            members: new[] { new SdfMeshMember(0, Vector3.Zero, Quaternion.Identity) },
+            vertexMembers: new byte[vertices.Length]) {
+            Levels = [new SdfMeshLevel(new uint[] { 2, 3, 0 }, new uint[] { 1 }, 0.25f)],
+            Clusters = new SdfMeshClusters([vertices[0], vertices[2]], [vertices[2], vertices[3]], [1, 1]),
+        };
+        var draw = HostDraw("sliced", 0) with { Mesh = mesh, FrameSlot = 0 };
+        var baseline = account.ReadAdmission(PhysicalMemory.Host);
+        // An odd word count cuts through packed vertices and four-word skin records.
+        const int SliceBytes = 4093 * sizeof(uint);
+        account.SetBudget(account.Headroom + baseline.Held + baseline.Promised + SliceBytes);
+        var total = SdfMeshRegion.WordsOf(mesh);
+        var bytes = total * sizeof(uint);
+        Assert.True(bytes > 2 * SliceBytes);
+        rig.Land(0f, [draw]);
+        rig.Engine.GpuWork.Pump(rig.Engine);
+
+        var report = rig.Engine.DescribeLanding();
+        Assert.Contains($"landing-jobs={(bytes + SliceBytes - 1) / SliceBytes} ", report);
+        Assert.Contains($"landing-most={SliceBytes}B ", report);
+        Assert.Contains($"landing-bytes={bytes}B ", report);
+        Assert.Contains("landing-stale=0 ", report);
+        Assert.Contains("owed=0B ", report);
+        Assert.True(rig.Engine.MeshStands(mesh));
+        Assert.True(Placement(rig.Engine.MeshStore, mesh, out var layout));
+        var actual = MemoryMarshal.Cast<byte, uint>(rig.Gpu.DeviceLocalOf(part: "mesh-region").AsSpan()).Slice(layout.VertexWord, total);
+        var expected = new uint[total];
+        using var held = mesh.Hold();
+        SdfMeshRegion.WriteMesh(in held, layout with {
+            VertexWord = 0, MaterialWord = layout.MaterialWord - layout.VertexWord,
+            IndexWord = layout.IndexWord - layout.VertexWord, SkinWord = layout.SkinWord - layout.VertexWord,
+        }, expected);
+        Assert.Equal(expected, actual.ToArray());
+        var after = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal((baseline.Held, baseline.Promised, 0L), (after.Held, after.Promised, after.OverLimit));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AColdBakeLandsUnderAHostCapWithoutWaitingForStoreSpace(bool writable) {
+        using var scratch = new TemporaryDirectory(prefix: "puck-cold-landing-", bestEffortDelete: true);
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        account.SetBudget(account.Headroom + (4L << 20));
+        var space = new HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: (writable ? 17L : 14L) << 30);
+        var store = new SdfMeshStore(scratch.PathOf("meshes"), readVolume: _ => space, time: clock) { Account = account };
+        var allocator = new SystemAllocator();
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
+        using var rig = new Rig(slots: 1, selector: selector, clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account, Library = new SdfMeshLibrary(store, allocator: allocator),
+            Identity = new(7), Residency = "cold-landing",
+        });
+        Shape[] shapes = [Shapes[2] with { Half = new Vector3(0.125f) }];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, 2f))]) { FarDistance = 100f };
+        var bake = run.Bake;
+        bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        Assert.Empty(store.EntryPaths());
+        TestLiveness.Until(step: () => {
+            Drive(bake, run.Dresser, frame, materials, shapes);
+            return bake.DetailSettled && bake.DescribeFloors().Contains("trace-judging=0 ", StringComparison.Ordinal);
+        }, reason: bake.DescribeFloors);
+
+        var settled = run.Dresser.Dress(frame);
+        var rows = settled.DressedDraws();
+        var detail = rows.Single(row => row.Band.Role == SdfMeshBandRole.Fine);
+        var floor = rows.Single(row => row.Band.IsFloor);
+        Assert.True(detail.Tier < floor.Tier);
+        LandRootCut(rig, settled);
+        bake.ObserveResidency(rig.Engine);
+        rig.Engine.GpuWork.Pump(rig.Engine);
+        Assert.True(rig.Engine.MeshStands(floor.Mesh));
+        Assert.True(rig.Engine.MeshStands(detail.Mesh));
+        Assert.Contains("owed=0B ", rig.Engine.DescribeLanding());
+        Assert.True(SdfMeshStore.WaitForWrites(TestLiveness.Bound));
+        if (writable) {
+            Assert.Contains("store-finished-skipped=0 ", store.DescribeReads());
+            var plan = Assert.Single(SdfMeshBakeGroup.Plan(program, frame.DynamicTransforms, frame.FarDistance,
+                static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector), tier: _ => detail.Tier));
+            using var fresh = new SdfMeshLibrary(store, allocator: allocator);
+            Assert.True(fresh.TryLoad(7, plan.Sealed, plan.MaterialOrder, out var reused, out var refusal, out _), refusal);
+            try { Assert.Equal(detail.Mesh.TriangleCount, reused!.TriangleCount); }
+            finally { reused?.Release(); }
+            return;
+        }
+
+        Assert.Empty(store.EntryPaths());
+        Assert.Contains("store-volume-shortfall=2147483648B", store.DescribeReads());
+        Assert.Contains("store-finished-written=0 ", store.DescribeReads());
+        Assert.DoesNotContain("store-finished-skipped=0 ", store.DescribeReads());
+        // Keep the whole admitted roster but leave no room even for the next staging word. No
+        // disk read, larger cap, device pressure or camera movement can bail this handoff out.
+        var held = account.ReadAdmission(PhysicalMemory.Host);
+        account.SetBudget(account.Headroom + held.Held + held.Promised);
+        Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).Room);
+        Assert.Equal(0L, selector.Excess);
+        var extra = HostDraw("arrival", 8f);
+        var arrived = frame with { MeshDraws = [extra], MeshDrawsRevision = 1 };
+        RenderRootCut(rig, run.Dresser.Dress(arrived));
+        Assert.True(rig.Engine.RefusesMesh(extra.Mesh), rig.Engine.DescribeLanding());
+        Assert.True(rig.Engine.MeshStands(detail.Mesh));
+        Assert.True(rig.Engine.MeshStands(floor.Mesh));
+        Assert.True(account.ReadAdmission(PhysicalMemory.Host).Refusals > held.Refusals);
+        bake.ObserveResidency(rig.Engine);
+
+        TestLiveness.Within(frames: 64, building: () => rig.Engine.MeshesPacking,
+            reason: () => $"{rig.Engine.MeshResidencyPending()} {rig.Engine.DescribeLanding()} {bake.DescribeUnsettled()} lighting pending={bake.IrradiancePending}", step: () => {
+            clock.Advance(VirtualClock.Frame);
+            RenderRootCut(rig, run.Dresser.Dress(arrived));
+            _ = ServiceRetirements(rig.Engine);
+            bake.ObserveResidency(rig.Engine);
+            Assert.True(rig.Engine.MeshStands(floor.Mesh));
+            Assert.False(MissingVisibleMeshes(bake));
+            return rig.Engine.MeshesResident && !bake.IrradiancePending && !bake.Pending;
+        });
+        Assert.True(rig.Engine.MeshStands(extra.Mesh));
+        Assert.False(rig.Engine.DrawsAwaitMeshes);
+        Assert.Contains(" evicted=1 ", bake.DescribeFloors());
+        Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
+        Assert.Contains("owed=0B ", rig.Engine.DescribeLanding());
+        Assert.Contains("landing-blocked=0B ", rig.Engine.DescribeLanding());
+        Assert.Empty(store.EntryPaths());
+        var after = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.True(after.Held < held.Held);
+        Assert.Equal(0L, after.OverLimit);
+        Assert.Equal(0L, after.AuthoringPromised);
+    }
+}

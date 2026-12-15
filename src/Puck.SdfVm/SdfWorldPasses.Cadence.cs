@@ -115,9 +115,9 @@ public sealed partial class SdfWorldPasses {
             // puts it inside one, which takes as many shifts again. The view renders that long after its last change
             // before cadence lets it stand, so a standing picture holds no phase older than the change. A new epoch has
             // no window to hold and fills on every frame.
-            if (view.Residency.ShadesInBins && (entry.Temporal.Frames >= SdfWorldPackage.TemporalPeriod) &&
+            if (view.Residency.ShadesInBins && (entry.Temporal.Frames >= entry.Temporal.Period) &&
                 (entry.Temporal.Epoch.ViewsRate is { Interval: > 1 } held) && (held == frame.Settings.ViewsRate)) {
-                lingers = Math.Max(val1: lingers, val2: (SdfWorldPackage.TemporalPeriod * (uint)held.Interval * (uint)held.Interval));
+                lingers = Math.Max(val1: lingers, val2: (entry.Temporal.Period * (uint)held.Interval * (uint)held.Interval));
             }
             entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz, lingers: lingers);
         }

@@ -1323,8 +1323,10 @@ public sealed class SdfMeshDresser : IDisposable {
                 m_materialOffset = offset;
                 // A group's copy's material word is its palette offset, which its entry's material is offset by; a copy's
                 // own mesh's is its whole material.
+                // A moving copy's slot supplies the rotation. Recovering SlotScale from the rotated matrix would round it
+                // differently as the copy turns, even though the copy's scale and revision stand.
                 m_draw = new SdfMeshDraw(identity: m_pickIdentity, material: (((m_group is null) ? copy.Material : 0) + offset),
-                    mesh: m_ownMesh!, objectToWorld: copy.Matrix) {
+                    mesh: m_ownMesh!, objectToWorld: (copy.IsDynamic ? Matrix4x4.CreateScale(scale: copy.Scale) : copy.Matrix)) {
                     Audience = copy.Audience,
                     MaterialIndices = materialIndices,
                     FrameSlot = copy.FrameSlot,

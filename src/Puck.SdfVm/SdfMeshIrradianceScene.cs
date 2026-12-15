@@ -430,6 +430,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             content.Instances.Reserve(statics);
 
             var materials = new HashSet<int>();
+            var reused = 0;
             for (var index = 0; (index < draws.Count); index++) {
                 var draw = draws[index];
 
@@ -438,13 +439,22 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 // A draw whose mesh read as nothing when its geometry was built has none, and is left out.
                 if (!geometries.TryGetValue(key: GeometryKey.Of(error: traceError, mesh: draw.Mesh), value: out var geometry)) { continue; }
 
-                if (Instance.TryCreate(draw: in draw, geometry: geometry, instance: out var instance)) {
-                    content.Instances.Add(in instance);
-                    foreach (var offset in draw.Mesh.MaterialOffsets(geometry.Level)) {
-                        materials.Add(draw.Material + (int)offset);
-                    }
+                // Stable rows retain the transform inverse, normal matrix and error bound.
+                // Recheck geometry and placement even at an unchanged ordinal. A cut, duplicate
+                // or omitted mesh may have changed the order of the compact instance array.
+                Instance instance;
+                if (previous is not null && index < previous.DrawCount &&
+                    previous.m_content.Instances[index].TryReuse(in draw, geometry, out instance)) {
+                    reused++;
+                } else if (!Instance.TryCreate(in draw, geometry, out instance)) {
+                    continue;
+                }
+                content.Instances.Add(in instance);
+                foreach (var offset in draw.Mesh.MaterialOffsets(geometry.Level)) {
+                    materials.Add(draw.Material + (int)offset);
                 }
             }
+            counters?.Add(SdfMeshIrradiance.ReusedPlacements, reused);
             var order = content.Memory.AllocateArray<int>(materials.Count);
             materials.CopyTo(order);
 
@@ -967,6 +977,16 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         // The contour's precision about a triangle: half the bake cell's diagonal, and the error of the level the geometry
         // traces in place of the mesh's own triangles, each carried out through the draw's transform.
         public float BakeHalfDiagonal { get; init; }
+
+        public bool TryReuse(in SdfMeshDraw draw, Geometry geometry, out Instance instance) {
+            if (!ReferenceEquals(Geometry, geometry) || !ReferenceEquals(Mesh, draw.Mesh) ||
+                ObjectToWorld != draw.FixedPlacement) {
+                instance = default;
+                return false;
+            }
+            instance = this with { Draw = draw, Material = draw.Material, Solid = draw.EnclosesSolid };
+            return true;
+        }
 
         // A draw whose transform has no inverse (a zero scale) draws nothing a ray can meet.
         public static bool TryCreate(in SdfMeshDraw draw, Geometry geometry, out Instance instance) {

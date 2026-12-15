@@ -13,6 +13,27 @@ namespace Puck.Hosting.Tests;
 /// </summary>
 public sealed class MemoryAdmissionLawTests {
     [Fact]
+    public void AFixedReplacementCanSpendHeldDetailOnceAndNeverItsFloor() {
+        var (account, ledger, segments) = Discrete();
+        Budget(account, segments, 2L * Gibibyte, 1UL);
+        var limit = account.ReadAdmission(PhysicalMemory.Device).Limit!.Value;
+        using var region = account.ReserveDevice(memoryClass: MemoryClass.Elastic, owner: RegionOwner, pool: PhysicalMemory.Device);
+        using var first = account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: "graph-a", pool: PhysicalMemory.Device);
+        using var other = account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: "graph-b", pool: PhysicalMemory.Device);
+        Assert.True(region.TryReserve(limit));
+        Assert.False(first.TryReserveReplacement(Mebibyte));
+        Assert.True(Allocate(ledger, 1, limit, RegionFamily));
+        account.RecordFloor(bytes: limit - Mebibyte, pool: PhysicalMemory.Device);
+        Assert.False(first.TryReserveReplacement(Mebibyte + 1));
+        Assert.True(first.TryReserveReplacement(Mebibyte));
+        Assert.Equal(Mebibyte, account.ReadAdmission(PhysicalMemory.Device).Promised);
+        Assert.False(other.TryReserveReplacement(1L));
+        Assert.True(first.TryReserve(0L));
+        Assert.True(other.TryReserveReplacement(Mebibyte));
+        Assert.True(ledger.CountReleased(allocation: 1, device: Device));
+    }
+
+    [Fact]
     public void NativePoolTrimSubscriptionFollowsTheAccountAndEndsAtTeardown() {
         var (account, ledger, _) = Discrete();
         var freed = new List<int>();

@@ -547,6 +547,7 @@ public sealed partial class SdfWorldTables : IDisposable {
 
         // No idle wait: the views' submissions, which the tables' own fences cannot see, read every table, so the owner
         // disposes the tables only once they have completed (the residency through GpuDeviceRetirement) or after a loss.
+        Grant.Selector.ForgetLighting(Grant);
         m_gpuWork.Dispose();
         m_lighting.Dispose();
         SdfProgram.Exchange(held: ref m_backgroundProgram, next: null);

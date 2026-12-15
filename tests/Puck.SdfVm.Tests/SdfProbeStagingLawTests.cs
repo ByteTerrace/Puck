@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Reflection;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
@@ -28,6 +29,15 @@ public sealed class SdfProbeStagingLawTests : SdfMeshIrradianceTestBase {
         Assert.Same(first, Input(0, 17));
         Assert.Equal(17 * SdfMeshProbeRelight.InputWords, first.Length);
         Assert.False(first.GetSpan().ContainsAnyExcept(0u));
+        var prior = owner.Bytes;
+        var place = answers.GetType().GetMethod("BeginPlacement", Private)!;
+        var (origins, parameters, slots) = Assert.IsType<(Memory<Vector4>, Memory<Vector4>, Memory<uint>)>(
+            place.Invoke(answers, [8192]));
+        Assert.Equal(8192, origins.Length);
+        Assert.Equal(8192, parameters.Length);
+        Assert.Equal(8192, slots.Length);
+        Assert.False(origins.Span.Overlaps(parameters.Span));
+        Assert.True(owner.Bytes >= prior + 8192L * (8 * sizeof(float) + sizeof(uint)));
         answers.GetType().GetMethod("Free", Private)!.Invoke(answers, null);
         Assert.Equal(0, first.Capacity);
         Assert.Equal(0, second.Capacity);

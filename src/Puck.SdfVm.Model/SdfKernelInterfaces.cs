@@ -94,7 +94,8 @@ public sealed class SdfKernelInterfaces {
     /// compact list after the counts of the groups before it, and the last group writes the phase's draw count.</summary>
     public const int MeshOcclusionCompactStep = 8;
     /// <summary>The command row: the commands each phase's compact list holds, past the one each candidate's slot holds by
-    /// the clusters a view draws a draw in (<see cref="SdfMeshRecord.MostClusters"/>), then the words of one depth chain.</summary>
+    /// the clusters a view draws a draw in (<see cref="SdfMeshRecord.MostClusters"/>), then the words of one depth chain
+    /// and the optional triangle and pixel survey's base word, zero without a survey.</summary>
     public const int MeshCommandRow = 14;
     /// <summary>The compaction row: the command slots a phase holds, the first word of the compact lists, the first word
     /// of the group counts and the groups a phase counts.</summary>
@@ -163,10 +164,11 @@ public sealed class SdfKernelInterfaces {
     /// window's first texel, and a negative depth for a texel past the layer's edge.</summary>
     public const string ShadowWindowWritten = "shadowWindowRW";
     /// <summary>The first selection mark word in the raster selection's counts, past every portal sight verdict (one a
-    /// screen), the drawn-triangle words and the vertex words. A view counts triangles, winning pixels and subpixel
-    /// hits in three words per draw. A cascade packs each level plus one into <see cref="MeshMarkBits"/> bits.</summary>
+    /// screen), the drawn-triangle words and the vertex words. Three words per draw hold record and entry generations
+    /// and a phase mask with the shadow level above its low byte. A diagnostic view appends three more words per draw
+    /// for triangles, winning pixels and subpixel hits.</summary>
     public const int MeshMarkBase = ((MeshLevelTriangleBase + MeshLevelTriangleWords) + (2 * MeshShadowPhases));
-    /// <summary>The bits one draw's selection mark takes: its level plus one, a level past the field's largest value marked
+    /// <summary>The bits the level in one draw's selection mark takes, a level past the field's largest value marked
     /// as that value. Four bits name every level of a mesh's chain (<c>SdfMeshCollapse.CellShares</c>) apart.</summary>
     public const int MeshMarkBits = 4;
     /// <summary>The selection dispatch's groups per row, within both backends' per-axis limit.</summary>

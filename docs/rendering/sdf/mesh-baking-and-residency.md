@@ -86,6 +86,8 @@ By default, the store leaves a sixteenth of its volume free, up to 16 GiB. Below
 
 In `world.residency`, `store-finished-written` counts completed file writes, `store-finished-skipped` counts writes skipped for the volume reserve, and `store-finished-failed` counts failed attempts. `store-volume-available`, `store-volume-reserve` and `store-volume-shortfall` report the last volume reading in bytes. `store-writes-dropped` counts discarded background work such as sampling and contour checkpoints. It cannot tell whether a finished mesh was saved.
 
+When a write is skipped the host can hold the entire mesh. The selector includes outstanding copy requests in host demand. If the host cannot admit one, unstored detail can yield to a standing floor even before its own landing completes. The library releases its cache claim after the replacement takes the floor. Draw and transfer leases retain the old payload through their last reader. `evicted-unstored` counts the bytes offered back through these replacements.
+
 Cache-only native planes count as cached memory. A residency claim moves them to live memory. Trimming removes the cache claim while leaving the mesh discoverable for as long as another consumer holds it, even with a zero-byte retention budget. The library shares in-flight disk reads across trims. The counter `sdf.mesh-cache.duplicate-decodes` records any completed decode that finds the geometry already published.
 
 A landing holds a need on its planes until the copy finishes. Released planes return in place. The frame pump requests missing planes and continues with ready work. A refusal of scratch memory or destination planes leaves the entry valid and queues a retry under memory admission. A missing or damaged entry invalidates the geometry. `world.residency` reports restore deferrals, misses and frame waits separately.
@@ -147,6 +149,16 @@ Below `SdfMeshTier.Floor`, the ladder continues to `SdfMeshTier.Coarsest`. Each 
 
 `world.residency` reports groups still awaiting their floor in `floor-not-ready`, terminal bake failures in `floor-bake-failed`, refused floor placements in `floor-evicted` and coverage promotions in `floor-promoted`. A device loss clears the old tables' resident counts and completion stamps. The CPU products remain available for landing on the next device.
 
+#### Choosing the static geometry that probes trace
+
+The lighting check first tests the group's existing floor against the finer surface. A static, opaque, non-emitting shape whose floor fails can keep one additional mesh for lighting, **trace tier B**. The bake picks a cell at most a quarter of the smallest spacing of the finest probe window whose rays reach the group's box. Before publication it uses the finest configured level. The candidate must be finer than the rejected floor and stay on the shape's available ladder. It can skip several rungs.
+
+The bake reuses an available product or fills the requested rung behind visible work. The candidate has to pass the same two-way witness check as the original floor, including the quarter-metre tolerance and witness limit. It gets no display row. The trace scene uses the drawn mesh until every piece of the accepted candidate stands in the mesh region. A failed check, an unavailable candidate or a reclaimed placement leaves the drawn mesh available to lighting. A camera-driven change of display tier carries the checked product with the same shape when the material numbering still matches.
+
+In `world.residency`, `trace-admitted` and `trace-declined` count lighting verdicts on ordinary floors. `trace-tier-b` counts groups using the alternative and `trace-tier-b-bytes` counts their distinct mesh payloads. `trace-tier-b-pending` counts groups awaiting a product, verdict or placement. `trace-tier-b-refused` counts refused placements. The separate `trace-tier-b-admitted`, `trace-tier-b-declined` and `trace-tier-b-unavailable` counts distinguish successful checks, failed checks and missing products.
+
+#### Device pressure
+
 The region budget moves demand in half-rung steps up to the floor. `SdfMeshTier.BiasQuietFrames` is the quiet interval before the bias steps down. `SdfMeshPathBake.TakeLandedRungs` adopts a finer rung only after the bake lands it.
 
 - **Parking and budget split:** `SdfWorldPasses.ParkUnobserved` parks unobserved residencies (`SdfWorldResidency.Park`) through the device-loss table-release path after `SdfResidencyParking.IdleSeconds` (or `SdfWorldResidency.PressedParkAfter` under pool pressure), keeping last images while waking. The parked bake keeps completed meshes and returns interrupted replacements to their last complete draw. Unless another residency still depends on the work, it retires unfinished groups and releases their reservations when the last job or GPU ticket returns, even if no further frame arrives. Waking replans the missing groups. `SdfResidencySelector` divides elastic room under `MemoryAccount.SpendLimitOf` (9/10 of a segment's budget) by what each residency last asked for (`SdfResidencyGrant.Wanted`, evenly when none asked), while `SdfMeshStore.RetainedSets` retains the 4 most recently used sets whole.
@@ -156,7 +168,7 @@ The region budget moves demand in half-rung steps up to the floor. `SdfMeshTier.
 Regardless of how many seats, portals, or diegetic screens view a world, each distinct geometry occupies GPU memory once through four mechanisms:
 
 1. **One shared mesh buffer per device:** Every residency attaches to the same presentation mesh region and owns only its own lightweight draw records and look entries.
-2. **Unified scene demand:** Routed scenes aggregate visibility demand across all seats, windows, and infinity sky layers before choosing tiers.
+2. **Unified scene demand.** Routed scenes choose tiers from all seats, windows and sky layers that draw the live scene. A camera reading a settled far product adds no demand for live detail.
 3. **Material-only renumbering:** When a second program assigns different palette IDs to an already-resident mesh, only its triangle material words are uploaded; vertices, indices, and skins reuse the resident words.
 4. **Live revival:** Even after the RAM cache evicts an entry, lookups check meshes still resident in any active world before decoding a duplicate from disk.
 
@@ -182,14 +194,42 @@ Every placement and eviction runs through one strict priority order:
 
 Unreferenced meshes remain as retained slack up to **32 MiB** so returning bodies reuse them without re-uploading, and arena compaction moves at most **32 MiB** per plan.
 
+When a fixed pipeline replacement needs room, the account can promise it the held elastic bytes above the floor once. The region counts the union of required draw meshes and kept floors, including shared geometry. Each bake offers its lowest-ranked replaceable detail to `SdfResidencySelector`. A winning bake exchanges only as far as the next world's offer and only while both the detail and its floor have current device placements. The floor remains drawable through the change.
+
+Every eighth upload, opaque, glass and shadow consumers return selection marks keyed by table epoch, row and entry generation. A selection by any consumer protects the mesh. The view that could draw each placement must report 128 uploads of continuous disuse before that detail becomes speculative. Dropped or stale evidence returns the classification to unknown. The rendered eyes protect nearby geometry in every direction.
+
+The selector budgets observed tiers first. Only a standing detail with a drawable floor can offer its bytes back. A mesh shared with another client or a floor contributes no reclaimable bytes. Speculative detail yields first, and returns only when spare capacity has covered its footprint for twice the bias quiet period. Each repeated eviction doubles that wait. Entering reach or using the surface in a new view restores observed demand. Read `speculative-bytes`, `speculative-evictions` and `speculative-returns` alongside `detail-bias`.
+
+If either the draw or look table cannot grow, the tables keep the highest-priority placements, breaking ties by distance and then source row. They compact rows and shared looks together. Pick readbacks retain the original row map. `draws-shed` counts missing capacity, and `reach-shed` counts rows entirely outside the occupied reach.
+
+After detail eviction, sustained pressure releases unseen worlds first (rung 4), then observed windows in increasing order of display area (5). Their consumers see the authored fallback. A displayed root protects its world even when a seat has crossed into a routed scene. Pressure then shortens the occupied world's reach from the outside in (6). The outer fifth fades into sky haze, leaving the document's interaction and targeting range clear. At the minimum (7) the selector retains coverage and reports `minimum-shortfall` in bytes. Queued retirements reduce the outstanding pressure. Recovery restores occupied reach before windows, with a quiet interval between returns.
+
+For a contiguous region replacement, `gpu-carried` counts the live mesh bytes that follow the submitted device copy into the new buffer. A stale page lease or unfinished landing cannot follow that copy. `gpu-moved` counts moves within the region. Read both beside `written`, `owed`, `owed-frames` and `hole-frames` to distinguish relocation from a new landing.
+
 #### Routed scenes, demand snapshots, and draw replacement
 
 Routing, demand capture, far products, and staged replacements share one owner chain per invariant:
 
 - **One routed scene per authority and disclosure class:** `WorldFramePresenter.AttachWindow` and `AttachSharedWindow` route seats, windows, cameras, and full-scene skies through one registry; `WorldScreenBinder.FramesShared` (`CoversDrawnFrames`, `CoversInfinityFrames`) gates every draw on its delivery proof, and `WorldScreenBinder.GroupSharedScenes` keys shared scenes by authority proof within one policy generation (`WorldDisclosureClass.Holds`, `WorldRecipientView.DisclosureClass`, `WorldDisclosureImages.PolicyGeneration`).
-- **Far products require whole-scene access:** `ReplanInfinity`, `FarWindowOf`, `InfinityContent`, and `FarProductOf` admit far-tier draws only when delivery sees the whole scene, binding far entries private to each disclosed root and withdrawing retained images immediately when observation narrows.
+- **Far products require whole-scene access.** A product can include every static placement in the world. `ReplanInfinity` and `FarWindowOf` require proof that the session receives the whole scene. If access narrows, the viewer loses the product and can draw only what the current delivery permits.
 - **Immutable demand snapshots and hold suppression:** `SdfDisplayDemand.Capture` publishes one observer snapshot from the views and anticipated cameras of the scene itself; `SdfMeshDemand.Observe`, `ApplyStaged`, and `FrustumMotion` update demand only when the snapshot changes (`SdfWorldResidency.PublishCaptured`, `ParkDemand`). `SdfMeshPathBake.StoodHold`, `SdfResidencySelector.Decide` (`FallPending` / `DetailHold`), and `SdfMeshRegionStore.MemoryRefused` distinguish waiting provisioning threads from true memory refusals and prevent still views from thrashing tiers.
 - **Single-door replacement and exchange packs:** `SdfMeshBakeShare` shares one CPU bake attempt and `SdfProductOutcome` across waiters (`HasSharedDemand`) until leader retirement; `SdfMeshPathBake` decides draws through one path with at most one CPU retry (keeping a compatible predecessor), confirmed placement refusal that coarsens or retains the coarsest name ahead, and timeout-free form handovers. Per-client exchange packs in `SdfMeshRegionStore` pack into the landing pool without pre-reserving destination ranges, re-prove exclusive range use at submission, and swap rows atomically. `SdfResidencyReadiness` (`SdfLightingReadiness.CameraRevision`), parked-table retirement, shader-reload following (`FollowShaderReload`), and `TryHoldContent` keep bindings, kernel generations, and source revisions synchronized across park and wake.
+
+#### Drawing a far product in a routed residency
+
+While the sky waits for its first CPU mesh, the producer shares the minimum scheduling turn with visible surfaces. This also applies when a different residency is baking that mesh for the same library. The request ends when the product is available or its reader withdraws. It needs neither a live camera nor a device placement.
+
+If the host refuses a readback window, the GPU work service checks again at the account's sampling interval. An increase in available memory can restart the bake even when its tables are still and no other job finishes.
+
+A portal and a sky layer can show the same destination at different distances. In the debug world, a portal can show people moving on the moon while `sky$moon` draws its settled ground. If a seat or window already holds that destination's authority, `WorldRoutedScene` can append the product's palette and mesh draws once for all compatible sky views. The sky view keeps its own camera, far distance and output. Closing the last live reader lets the routed residency go.
+
+The product must match the authority's current document version. A viewing session may lag an install within the same activation if the authority's whole-scene proof covers both frames it reads. `WorldScreenBinder.InfinityEndpointOf` checks that the layer requests geometry coverage with shadows and ambient occlusion off. Bounded media, particles, analytic occluders and lights attached to slots or faces require a dedicated product source. Even a geometry-only view integrates media along the ray up to the surface. A layer without a suitable live reader also keeps a dedicated source. A product never opens an authority residency on its own.
+
+After the views latch, `WorldRoutedWindow.DrawsProduct` checks the product identity, reader, audience and material range. `CoversInfinityFrames` checks both the captured frame and the frame the GPU tables hold. If only the packed frame is stale, the view stays withheld and the residency prepares a replacement. This prevents a window whose index just changed from displaying another reader's view.
+
+The mesh selection pass compares `SdfMeshRecord.FarOverlayFlag` with the view's requested layer before emitting any draw. Even neutral draws belong to exactly one layer. Product rows contribute neither casters nor probes to the live world. The product view uses the destination's authored lights and leaves the background and exposure to the consuming sky. It reads no live screen lights, shadow maps, camera meter or irradiance levels, including when the residency shares a lighting table. Its selection feedback applies only to product rows.
+
+To check a shared view, find its `overlay=` line under far products in `world.budget`. The `residency=` and `view=` fields identify the routed table and slot. `captured=True` and `packed=True` show agreement on the product in both frames. A `dedicated=` line gives the reason a layer still needs its own source. Check `world.residency` for the corresponding residency and its allocation totals.
 
 ### Staging without a view
 
@@ -225,7 +265,7 @@ world.screenshot glacier.png presented
 world.wait captures 60
 ```
 
-Read `detail-bias`, `over-limit` and `region-refused` at each stop and inspect the water from `glacier`. The RTX 2060 warm player at `ca460676ec` fits the original set under 4,096 MiB. At `meadow` it settled with `over-limit=0B` and `region-refused=0`, and the lake drew from `glacier`. This reading did not exercise coarsening. A lower limit can exercise the transition to coarser meshes. For example, `host.memory budget device 3288334336` sets a 3,136 MiB limit.
+Read `detail-bias`, `over-limit` and `region-refused` at each stop and inspect the water from `glacier`. The RTX 2060 benchmark build at `ca460676ec` started with an empty cache. The original set fit under 4,096 MiB. At `meadow` it settled with `over-limit=0B` and `region-refused=0`, and the lake drew from `glacier`. This reading did not exercise coarsening. A lower limit can exercise the transition to coarser meshes. For example, `host.memory budget device 3288334336` sets a 3,136 MiB limit.
 
 ### The mesh region's mapped backing
 

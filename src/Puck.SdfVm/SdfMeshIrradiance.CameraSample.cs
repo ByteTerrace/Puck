@@ -21,7 +21,7 @@ public sealed partial class SdfMeshIrradiance {
     // asked again once it has.
     private Vector3[] m_gpuCameraSampleAsked = [];
     private int[] m_gpuCameraSampleAskedRows = [];
-    private (int View, ReferenceRevision Cut)[] m_gpuCameraSampleAskedViews = [];
+    private (ulong Reader, int View, ReferenceRevision Cut)[] m_gpuCameraSampleAskedViews = [];
     private (int Geometry, int Window, int Lighting, int Publication, long Shown) m_gpuCameraSampleKey;
     private SdfMeshIrradianceScene? m_gpuCameraSampleScene;
     private SdfMeshProbeGpuWork? m_gpuCameraSampleAskedOf;
@@ -31,7 +31,7 @@ public sealed partial class SdfMeshIrradiance {
     private bool m_gpuCameraSampleSteady;
     // The rendered demand as the latest Stage saw it. A row keeps its original view index across sparse captures.
     private Vector3[] m_gpuCameraSampleViewPositions = [];
-    private (int View, ReferenceRevision Cut)[] m_gpuCameraSampleViews = [];
+    private (ulong Reader, int View, ReferenceRevision Cut)[] m_gpuCameraSampleViews = [];
     // The frame thread's scratch for a schedule's distinct positions and each view's row among them.
     private Vector3[] m_gpuCameraSamplePositions = [];
     private int[] m_gpuCameraSampleRows = [];
@@ -42,7 +42,7 @@ public sealed partial class SdfMeshIrradiance {
     // publication stands (TryGpuCameraSample), since nothing accepted under an ended one may reach a reader.
     // AskedAt is the Time timestamp it was asked at.
     private sealed record GpuCameraSampleReading(SdfMeshProbeGpuWork Client, uint[] Words, Vector3[] Positions, int[] Rows,
-        (int View, ReferenceRevision Cut)[] Views, int Publication, long AskedAt);
+        (ulong Reader, int View, ReferenceRevision Cut)[] Views, int Publication, long AskedAt);
 
     // Enqueue after dropping the volume gate: service admission takes its own gate before reading this volume.
     // A converged frame also awaits its final camera sample, so its lighting never depends on asynchronous progress.
@@ -52,7 +52,7 @@ public sealed partial class SdfMeshIrradiance {
         Snapshot snapshot;
         Vector3[] positions;
         int[] rows;
-        (int View, ReferenceRevision Cut)[] views;
+        (ulong Reader, int View, ReferenceRevision Cut)[] views;
         Vector4[] origins;
         long[] rays;
         ReadOnlyMemory<Vector4> lighting;
@@ -63,12 +63,12 @@ public sealed partial class SdfMeshIrradiance {
             var count = demand.RenderedCount;
             if (m_gpuCameraSampleViewPositions.Length != count) {
                 m_gpuCameraSampleViewPositions = new Vector3[count];
-                m_gpuCameraSampleViews = new (int, ReferenceRevision)[count];
+                m_gpuCameraSampleViews = new (ulong, int, ReferenceRevision)[count];
             }
             for (var view = 0; view < count; view++) {
                 var reader = demand.Observers[view];
                 m_gpuCameraSampleViewPositions[view] = reader.Camera.Position;
-                m_gpuCameraSampleViews[view] = (reader.View, new(reader.Source, reader.CutRevision));
+                m_gpuCameraSampleViews[view] = (reader.LightingReader, reader.View, new(reader.Source, reader.CutRevision));
             }
             if (count == 0) { return; }
             // A scene the probe service could not bind binds no camera sample either: the sample waits for the rebuild that
@@ -155,7 +155,7 @@ public sealed partial class SdfMeshIrradiance {
     // locals makes the compiler allocate their closure on entry, on every frame, though most frames return before they
     // are set.
     private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, SdfMeshProbeGpuWork.CameraSampleAnswer answer, Vector3[] positions, int[] rows,
-        (int View, ReferenceRevision Cut)[] views, uint[] result, long askedAt) {
+        (ulong Reader, int View, ReferenceRevision Cut)[] views, uint[] result, long askedAt) {
         try {
             await answer.Completion.ConfigureAwait(false);
             // Admission checked the scene and the publication (KeepsGpuCommit), and the device read the volume they stood

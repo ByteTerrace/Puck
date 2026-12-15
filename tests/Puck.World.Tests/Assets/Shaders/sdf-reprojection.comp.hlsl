@@ -25,6 +25,7 @@ struct MotionPass {
     float4 previousView[6];
     uint meshDraws;
     uint meshEntries;
+    uint temporal;
     uint4 poseOverlay;
     float flowClock;
     float4 previousFlowLanes;

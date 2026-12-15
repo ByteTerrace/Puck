@@ -141,7 +141,7 @@ public sealed class SdfResolveDeviceLawTests {
             void Float(string member, float value, int lane = 0) => Word(member: member, value: BitConverter.SingleToUInt32Bits(value: value), lane: lane);
 
             Word(member: SdfWorldPackage.Temporal, value: 1u);
-            Word(member: SdfWorldPackage.HistoryFrames, value: (stationaryPhase is { } phase ? (SdfWorldPackage.TemporalPeriod + phase) : 1u));
+            Word(member: SdfWorldPackage.HistoryFrames, value: (stationaryPhase is { } phase ? (SdfWorldPackage.NativeTemporalPeriod + phase) : 1u));
             Float(member: SdfWorldPackage.ViewRight, value: 1f);
             Float(lane: 1, member: SdfWorldPackage.ViewUp, value: 1f);
             Float(lane: 2, member: SdfWorldPackage.ViewForward, value: 1f);
@@ -201,7 +201,7 @@ public sealed class SdfResolveDeviceLawTests {
 
                     BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: Address(word: 0u)), value: (displacedCamera ? 1u : 0u));
                     BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: Address(word: 2u)), value: uint.MaxValue);
-                    for (var phase = 0u; phase < SdfWorldPackage.TemporalPeriod; phase++) {
+                    for (var phase = 0u; phase < SdfWorldPackage.NativeTemporalPeriod; phase++) {
                         Write(word: phase, value: SharedExponentGray(gray: (phase / 7f)));
                     }
                 }

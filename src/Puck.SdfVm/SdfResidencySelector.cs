@@ -64,7 +64,7 @@ public readonly record struct SdfDetailReport(bool Over, bool AnySpare, bool Can
 /// </para>
 /// <para>Thread-safe: the frame thread registers, reports and decides; any thread reads the bias and the line.</para>
 /// </summary>
-public sealed class SdfResidencySelector {
+public sealed partial class SdfResidencySelector {
     /// <summary>The owner every mesh region's buffers are named under (<see cref="GpuObjectName.Owner"/>), apart from
     /// the tables' other objects, so the account reserves and classes the regions on their own.</summary>
     public const string RegionOwner = "sdf.mesh-region";
@@ -134,12 +134,15 @@ public sealed class SdfResidencySelector {
         Pool = pool;
         Time = (time ?? TimeProvider.System);
         Work = new SdfGpuWorkBudget(time: Time);
+        LightingGeometry = new SdfLightingGeometry(account, pool);
+        TraceBottoms = new SdfMeshTraceBottoms(LightingGeometry);
     }
 
     /// <summary>Gets the half rungs every residency's bake coarsens its demand by. Safe to read from any thread.</summary>
     public int Bias => Volatile.Read(location: ref m_bias);
     /// <summary>Gets the pool the mesh regions lie in.</summary>
     public PhysicalMemory Pool { get; }
+    public long? DeviceLimitBytes => m_account.TryReadTotals(Pool, out var limit, out _, out _) ? limit : null;
     /// <summary>Gets the bytes the pool the mesh regions lie in holds and has promised past its limit, which follows the
     /// system's budget for the process less the usage the ledgers do not hold (<see cref="MemoryAccount.Record"/>), and a
     /// profile's bar; zero while the pool fits its limit or nothing bounds it. Past it, storage the account admitted
@@ -155,7 +158,8 @@ public sealed class SdfResidencySelector {
     /// <summary>Gets the one budget of GPU time and upload bytes the presentation's background GPU work draws on.</summary>
     public SdfGpuWorkBudget Work { get; }
     /// <summary>Gets the device's bottom-level trace structures, which every residency's lighting claims by geometry.</summary>
-    internal SdfMeshTraceBottoms TraceBottoms { get; } = new();
+    internal SdfMeshTraceBottoms TraceBottoms { get; }
+    internal SdfLightingGeometry LightingGeometry { get; }
     /// <summary>Gets the device's measured probe job rates, which every residency's lighting prices its jobs by.</summary>
     internal SdfMeshProbeGpuWork.Rates ProbeRates { get; } = new();
 
@@ -193,6 +197,7 @@ public sealed class SdfResidencySelector {
     /// <returns>The reservation, holding nothing; disposing it releases it.</returns>
     public SdfLightingHold ReserveLighting() => new(
         account: m_account,
+        geometry: LightingGeometry,
         device: m_account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: LightingOwner, pool: Pool)
     );
     /// <summary>Registers a residency: its grant, which budgets its detail. The residency's meshes lie in the
@@ -270,6 +275,8 @@ public sealed class SdfResidencySelector {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"selector pool={((Pool == PhysicalMemory.Device) ? "device" : "host")} residencies={m_grants.Count} limit={Bytes(bytes: admission.Limit)} held={admission.Held}B promised={admission.Promised}B over-limit={admission.OverLimit}B");
             // The regions are reserved as elastic storage whole; the draw records in them are the residencies' floors.
             var floors = FloorsOf();
+            DescribePressure(line);
+            _ = line.Append(LightingGeometry.Describe());
 
             for (var index = 0; (index < MemoryClasses.Count); index++) {
                 var bytes = ((admission.ClassHeld[index] + admission.ClassPromised[index]) + (((MemoryClass)index) switch {
@@ -289,7 +296,7 @@ public sealed class SdfResidencySelector {
                 var share = Whole(budget: budget);
 
                 if (share != long.MaxValue) { granted += share; }
-                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | grant {grant.Name}={((share == long.MaxValue) ? "unbounded" : $"{share}B")} named={grant.Named}B filled={grant.Filled}B wanted={WantedOf(grant: grant, now: Time.GetTimestamp())}B");
+                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | grant {grant.Name}={((share == long.MaxValue) ? "unbounded" : $"{share}B")} named={grant.Named}B filled={grant.Filled}B wanted={WantedOf(grant: grant, now: Time.GetTimestamp())}B speculative={grant.Speculative}B");
             }
             if (m_region is { } region) {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | region-limit={Bytes(bytes: ((region.LimitBytes == long.MaxValue) ? null : region.LimitBytes))} region-held-limit={Bytes(bytes: ((region.HeldLimitBytes == long.MaxValue) ? null : region.HeldLimitBytes))} region-held={region.Capacity}B region-reserved={region.Reserved}B region-retiring={region.Retiring}B region-spare={m_spare}B");
@@ -331,9 +338,99 @@ public sealed class SdfResidencySelector {
         PublishFloors();
     }
 
+    // Each residency offers its cheapest visible loss first. Only the selector
+    // compares offers from different authorities. Do not enter a bake or read
+    // its mutable groups from another residency's staging thread.
+    internal long DetailShortfall {
+        get {
+            var excess = Excess;
+            if (excess == 0) { return 0; }
+            lock (m_gate) { return Math.Max(0, excess - (m_region?.Retiring ?? 0L)); }
+        }
+    }
+
+    // The bias prices observed work. Optional admissions must also fit the actual store, after
+    // every observer's in-flight and waiting work. Debit each admission before the next observer
+    // can spend the same spare bytes, even if the product takes many frames to arrive.
+    private long SpeculativeRoom(long? usable, out long speculative) {
+        var capacity = Math.Min(usable ?? long.MaxValue, m_region?.LimitBytes ?? long.MaxValue);
+        var room = capacity == long.MaxValue ? capacity : capacity / 8L * SdfMeshTier.BudgetEighths;
+        var now = Time.GetTimestamp();
+        speculative = 0;
+        foreach (var peer in m_grants) {
+            speculative += peer.Speculative;
+            room = room.AddSaturating(-peer.Filled).AddSaturating(-WantedOf(peer, now));
+        }
+        return room;
+    }
+
+    internal long SpeculativeShortfall {
+        get {
+            var bounded = m_account.TryReadTotals(Pool, out var limit, out var held, out var promised);
+            lock (m_gate) {
+                var room = SpeculativeRoom(bounded ? UsableOf(limit, held, promised) : null, out var speculative);
+                return room < 0 ? -Math.Max(-speculative, room) : 0;
+            }
+        }
+    }
+
+    internal long SpareForDetail(SdfResidencyGrant grant, long filled, long wanted) {
+        var bounded = m_account.TryReadTotals(Pool, out var limit, out var held, out var promised);
+        lock (m_gate) {
+            grant.Filled = Math.Max(grant.Named, filled);
+            grant.Wanted = wanted;
+            if (BelowMinimum) { return 0L; }
+            return SpeculativeRoom(bounded ? UsableOf(limit, held, promised) : null, out _);
+        }
+    }
+
+    private long m_pressureSince;
+    private int m_offers;
+    private long m_lastOffer;
+    internal bool HasOffers => Volatile.Read(ref m_offers) != 0 &&
+        Time.GetElapsedTime(Volatile.Read(ref m_lastOffer)).TotalSeconds <= FreshSeconds;
+
+    internal bool Offer(SdfResidencyGrant grant, float priority, out float next) {
+        var now = Time.GetTimestamp();
+        lock (m_gate) {
+            next = float.PositiveInfinity;
+            if (m_pressureSince == 0) { m_pressureSince = now; }
+            grant.Offered = priority;
+            grant.OfferedAt = now;
+            var fresh = (long)(FreshSeconds * Time.TimestampFrequency);
+            SdfResidencyGrant? selected = null;
+            var pending = false;
+            foreach (var peer in m_grants) {
+                if (peer.OfferedAt < m_pressureSince || now - peer.OfferedAt > fresh) {
+                    pending |= peer.Named > 0L && peer.ReportedAt != 0 && now - peer.ReportedAt <= fresh && now - m_pressureSince < fresh;
+                    continue;
+                }
+                if (!float.IsFinite(peer.Offered)) { continue; }
+                if (selected is null || peer.Offered < selected.Offered) { selected = peer; }
+                if (peer != grant) { next = Math.Min(next, peer.Offered); }
+            }
+            Volatile.Write(ref m_lastOffer, now);
+            Volatile.Write(ref m_offers, selected is not null || pending ? 1 : 0);
+            if (pending || selected != grant) { return false; }
+            grant.OfferedAt = 0;
+            return true;
+        }
+    }
+
+    internal void EndPressure() {
+        if (Volatile.Read(ref m_pressureSince) == 0) { return; }
+        lock (m_gate) {
+            m_pressureSince = 0;
+            foreach (var grant in m_grants) { grant.OfferedAt = 0; }
+            Volatile.Write(ref m_offers, 0);
+        }
+    }
+
     internal void ForgetDemand(SdfResidencyGrant grant) {
         lock (m_gate) {
             grant.ReportedAt = 0;
+            grant.OfferedAt = 0;
+            grant.Speculative = 0;
             if (grant.BounceRevision >= 0) { m_fallLevel = m_bounceLevel = -1; }
         }
     }
@@ -360,7 +457,7 @@ public sealed class SdfResidencySelector {
 
     // Under m_gate.
     private long FloorsOf() {
-        var floors = 0L;
+        var floors = m_region?.FloorBytes ?? 0L;
 
         foreach (var grant in m_grants) { floors += grant.FloorBytes; }
 
@@ -383,15 +480,19 @@ public sealed class SdfResidencySelector {
         }
     }
     // The bytes a bake may fill, for a residency that names, expects and asks for the given bytes.
-    internal long Budget(SdfResidencyGrant grant, long named, long filled, long wanted) {
+    internal long Budget(SdfResidencyGrant grant, long named, long filled, long wanted, long speculative) {
         var bounded = m_account.TryReadTotals(held: out var held, limit: out var limit, pool: Pool, promised: out var promised);
 
         lock (m_gate) {
             grant.Named = named;
+            grant.Speculative = Math.Clamp(speculative, 0L, named);
             grant.Filled = Math.Max(val1: named, val2: filled);
             grant.Wanted = Math.Max(val1: 0L, val2: wanted);
 
-            return BudgetOf(grant: grant, usable: (bounded ? UsableOf(held: held, limit: limit, promised: promised) : null));
+            var budget = BudgetOf(grant: grant, usable: (bounded ? UsableOf(held: held, limit: limit, promised: promised) : null));
+            // Only the detail allowance contracts. Required placements still use the
+            // actual region limit, including exchanges that can replace a standing form.
+            return BelowMinimum ? Math.Min(budget, named - grant.Speculative) : budget;
         }
     }
 
@@ -422,19 +523,20 @@ public sealed class SdfResidencySelector {
         var now = Time.GetTimestamp();
 
         foreach (var other in m_grants) {
-            filled += other.Filled;
+            filled += other.Filled - other.Speculative;
             wanted = wanted.AddSaturating(right: WantedOf(grant: other, now: now));
         }
 
+        var observed = grant.Filled - grant.Speculative;
         var room = (budget - filled);
 
         if (room >= 0L) {
-            return (grant.Filled + ((wanted > 0L)
+            return (observed + ((wanted > 0L)
                 ? ((long)((((Int128)room) * WantedOf(grant: grant, now: now)) / wanted))
                 : (room / Math.Max(val1: 1, val2: m_grants.Count))));
         }
 
-        return Math.Max(val1: 0L, val2: (grant.Filled + ((long)((((double)room) * grant.Filled) / Math.Max(val1: 1L, val2: filled)))));
+        return Math.Max(val1: 0L, val2: (observed + ((long)((((double)room) * observed) / Math.Max(val1: 1L, val2: filled)))));
     }
     // Under m_gate: the bytes a residency asked the room for, while its last report counts (FreshSeconds); a residency no
     // frame decides any more asks for nothing, so its last ask does not hold room another could fill.
@@ -466,14 +568,14 @@ public sealed class SdfResidencySelector {
             // budget, presses the one bias even when another residency names more and decides. Each such report
             // presses one decision; one made before the limit was raised (a cap lifted, a budget restored) presses
             // none, since it judged a budget that no longer stands.
-            var over = report.Over;
+            var over = report.Over || BelowMinimum;
             var anySpare = false;
             var canLower = true;
             var coarsens = false;
             var named = 0L;
 
             foreach (var other in m_grants) {
-                named += other.Named;
+                named += other.Named - other.Speculative;
                 if ((other.ReportedAt == 0) || ((now - other.ReportedAt) > fresh)) { continue; }
                 if (other.Named > primary.Named) { primary = other; }
                 if ((other.ReportSerial > m_decidedSerial) && (other.ReportLimit >= limitNow)) { over |= other.Report.Over; }
@@ -578,7 +680,7 @@ public enum SdfResidencyMinimum : byte {
 /// </para>
 /// Called on the frame thread, apart from the reads the selector's line makes.
 /// </summary>
-public sealed class SdfResidencyGrant : IDisposable {
+public sealed partial class SdfResidencyGrant : IDisposable {
     // The region's reservation; null for a residency's grant, which budgets detail and reserves nothing.
     private readonly MemoryAccount.DeviceReservation? m_reservation;
     private readonly SdfResidencySelector m_selector;
@@ -602,11 +704,15 @@ public sealed class SdfResidencyGrant : IDisposable {
     public int Bias => m_selector.Bias;
     /// <summary>Gets or sets the residency's name, which the selector's line prints.</summary>
     public string Name { get; set; }
+    internal float Offered;
+    internal long OfferedAt;
     /// <summary>Gets the selector the grant belongs to.</summary>
     public SdfResidencySelector Selector => m_selector;
 
     /// <summary>Demand points from the latest admitted capture.</summary>
     public SdfDisplayDemand Demand { get; internal set; } = SdfDisplayDemand.Empty;
+    /// <summary>Maximum distance in metres for occupied draws. Infinity keeps the authored reach.</summary>
+    public float ResidentReach { get; internal set; } = float.PositiveInfinity;
     /// <summary>Readers with outstanding minimum service on this grant.</summary>
     public SdfResidencyMinimum Minimum { get; internal set; }
     /// <summary>Gets or sets whether the residency's region is mapped (<see cref="GpuRegion.Mapped"/>): it grows and
@@ -624,6 +730,7 @@ public sealed class SdfResidencyGrant : IDisposable {
     // What the residency's draws name and what they are expected to name once its finer tiers land; written under the
     // selector's gate.
     internal long Named;
+    internal long Speculative;
     internal long Filled;
     // The bytes the finer tiers its budget held back at its last decision would add: what it asks of the room.
     internal long Wanted;
@@ -773,8 +880,9 @@ public sealed class SdfResidencyGrant : IDisposable {
     /// <param name="wanted">The bytes the finer tiers the budget held back at the residency's last decision would add;
     /// zero when it held none back. Negative reads as zero.</param>
     /// <returns>The budget, in bytes.</returns>
-    public long Budget(long named, long filled, long wanted = 0L) {
-        var budget = m_selector.Budget(filled: filled, grant: this, named: named, wanted: wanted);
+    /// <param name="speculative">Named bytes held solely for optional detail beyond the selection grace period.</param>
+    public long Budget(long named, long filled, long wanted = 0L, long speculative = 0L) {
+        var budget = m_selector.Budget(filled: filled, grant: this, named: named, wanted: wanted, speculative: speculative);
         var limit = m_selector.RegionLimitBytes;
 
         return ((limit == long.MaxValue) ? budget : Math.Min(val1: budget, val2: ((limit / 8L) * SdfMeshTier.BudgetEighths)));

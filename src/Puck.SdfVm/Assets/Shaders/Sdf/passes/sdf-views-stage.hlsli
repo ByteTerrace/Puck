@@ -173,6 +173,14 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     if (s.hit) {
         SdfAir air = sdfAirAlong(p.rayOrigin, p.rayDirection, s.t, true);
 
+        // The outer shell of a pressure-limited view fades into the same
+        // skylight the composite uses for haze. Leave nearer air intact.
+        if (passGroup.viewClip.w > 0.0) {
+            float fade = smoothstep(passGroup.viewClip.w, passGroup.farDistance, s.t);
+            air.weights.y += air.transmittance * fade;
+            air.transmittance *= 1.0 - fade;
+        }
+
         transmittance = air.transmittance;
         sampleAir = sdfPackSampleAir(air, s.t);
     }

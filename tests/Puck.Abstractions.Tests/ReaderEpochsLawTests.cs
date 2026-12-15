@@ -52,6 +52,36 @@ public sealed class ReaderEpochsLawTests {
     }
 
     [Fact]
+    public void AWorkerCanSleepUntilAReaderLeavesItsRetirementBucket() {
+        var epochs = new ReaderEpochs<Block>();
+        var reclaimed = new List<int>();
+        Assert.False(epochs.CanReclaim);
+        var earlier = epochs.Enter();
+        epochs.Retire(new Block(1));
+        Assert.False(epochs.CanReclaim);
+        Assert.Equal(0, epochs.Reclaim(item => reclaimed.Add(item.Id)));
+
+        var later = epochs.Enter();
+        epochs.Retire(new Block(2));
+        Assert.False(epochs.CanReclaim);
+        earlier.Dispose();
+        Assert.True(epochs.CanReclaim);
+        Assert.Equal(1, epochs.Reclaim(item => reclaimed.Add(item.Id)));
+        Assert.Equal([1], reclaimed);
+        Assert.False(epochs.CanReclaim);
+
+        later.Dispose();
+        Assert.True(epochs.CanReclaim);
+        Assert.Equal(1, epochs.Reclaim(item => reclaimed.Add(item.Id)));
+        Assert.False(epochs.CanReclaim);
+        epochs.Retire(new Block(3));
+        Assert.True(epochs.CanReclaim);
+        Assert.Equal(1, epochs.Reclaim(item => reclaimed.Add(item.Id)));
+        Assert.Equal([1, 2, 3], reclaimed);
+        Assert.False(epochs.CanReclaim);
+    }
+
+    [Fact]
     public async Task ConcurrentReadersNeverSeeABlockReclaimedUnderThem() {
         var epochs = new ReaderEpochs<Block>();
         var current = new Block(id: 0);

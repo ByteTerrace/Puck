@@ -266,7 +266,7 @@ public sealed partial class SdfWorldTables {
         ShadeDefaultReady: m_shadeDefaultReady,
         ShadeViews: m_shadeViewFirsts,
         ShadeGlosses: m_shadeGlossFirsts
-    );
+    ) { ResidentReach = Grant.ResidentReach };
 
     // Frames still to prepare with the hit door's bound forced to zero, and whether the frame being prepared is one.
     private int m_hitBoundArmed;

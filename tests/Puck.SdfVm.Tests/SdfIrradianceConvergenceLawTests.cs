@@ -217,6 +217,7 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         var words = Array.Empty<uint>();
         var parameters = default(SdfMeshIrradianceParameters);
         var phases = 0;
+        var writes = 0;
         var stages = new HashSet<SdfMeshConvergenceStage>();
         SdfMeshConvergence? interrupted = null;
 
@@ -228,9 +229,13 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
 
                 Step(volume);
                 phases++;
-                parameters = volume.Stage(bakePending: false, frame: (dimming ? dimmed : frame), tier: SdfIndirectTier.High, write: memory => words = memory.ToArray());
+                parameters = volume.Stage(bakePending: false, frame: (dimming ? dimmed : frame), tier: SdfIndirectTier.High, write: memory => {
+                    writes++;
+                    words = memory.ToArray();
+                });
 
                 var convergence = volume.Convergence;
+                if (convergence.Stage != SdfMeshConvergenceStage.None) { Assert.Equal(0, writes); }
 
                 _ = stages.Add(item: convergence.Stage);
                 if ((interrupted is null) && (convergence is { Stage: SdfMeshConvergenceStage.Drain, Done: > 0 })) {
@@ -250,7 +255,39 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         Assert.False(condition: volume.Settling);
         Assert.Equal(expected: SdfMeshConvergenceStage.None, actual: volume.Convergence.Stage);
         Assert.True(condition: (phases > 2), userMessage: $"phases={phases}");
+        Assert.Equal(1, writes);
         Assert.DoesNotContain(collection: expired.AsSpan(start: 0, length: count).ToArray(), filter: static record => (record.Reason.Subsystem == SdfMeshIrradiance.SourceName) && record.OnPump);
         AssertReadAlike(frame: dimmed, expected: (fresh, freshParameters, expected), actual: (volume, parameters, words));
+    }
+
+    [Fact]
+    public void AnOrdinaryFramePublishesTheSlotsOfAWithheldDrain() {
+        var frame = Frame() with { ConvergesLighting = true, IndirectLevels = 1 };
+        var volume = Volume();
+        // Hand the drain to the worker. It can finish between iterations, but only a staging publishes.
+        TestLiveness.Until(reason: volume.Describe, step: () => {
+            try {
+                HostWaits.BeginPumpIteration(TimeSpan.Zero);
+                Step(volume);
+                _ = volume.Stage(frame, SdfIndirectTier.Medium, bakePending: false,
+                    write: static _ => Assert.Fail("A suspended drain wrote its table."));
+            } finally {
+                HostWaits.EndPump();
+            }
+            if (volume.Convergence.Stage != SdfMeshConvergenceStage.Drain) { return false; }
+            TestLiveness.Until(step: () => !volume.HostWorking, reason: volume.Describe);
+            return volume.SettlingNow.HasFlag(SdfMeshSettling.Unpublished);
+        });
+
+        Step(volume);
+        var writes = 0;
+        var parameters = volume.Stage(frame with { ConvergesLighting = false }, SdfIndirectTier.Medium,
+            bakePending: false, write: words => {
+                Assert.False(words.IsEmpty);
+                writes++;
+            });
+        Assert.Equal(1, writes);
+        Assert.True(parameters.Enabled);
+        Assert.Equal(SdfMeshConvergenceStage.None, volume.Convergence.Stage);
     }
 }

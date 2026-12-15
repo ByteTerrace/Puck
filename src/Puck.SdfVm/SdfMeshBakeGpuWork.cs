@@ -153,6 +153,11 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     }
 
     /// <inheritdoc/>
+    public TimeSpan? UntilDue => m_bake.AdmissionBlocked
+        ? TimeSpan.FromSeconds((double)MemoryAccount.AvailableInterval / System.Diagnostics.Stopwatch.Frequency)
+        : null;
+
+    /// <inheritdoc/>
     /// <remarks>Prices each lattice by its field work and dispatches consecutive sample windows when a whole
     /// lattice would exceed the allowance.</remarks>
     public bool TryTake(SdfWorldTables tables, int uploadBytes, SdfGpuWorkAllowance allowance, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out double estimatedSeconds) =>

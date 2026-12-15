@@ -29,6 +29,7 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 - **After:** none.
 
 ### 2. Row-level document manifest delivery
+- **Finding:** A live `world.load worlds/gallery/gallery.puck force` from a small World sends a 36,083,705-byte rebuild. The 16 MiB limit in `WorldFrameCodec.MaxPayloadBytes` rejects it with `PayloadTooLarge`. The original World keeps running. A direct gallery boot succeeds.
 - **Delivers:** Shape and definition changes travel as row records encoded once per audience and audio/assets resolve strictly by content pins instead of sending whole root-member `WorldDocumentManifest` payloads per sink.
 - **Done when:** On a debug-world loopback pair booting matching packages, initial delivery bytes equal the manifest size, a single-row `world.row.set` edit sends bytes proportional to that row per sink with no record exceeding one row.
 - **Touches:** `WorldDocument`, `WorldOutputHub`, `WorldDeliveryCursor`, `WorldDocumentManifest`, `WorldDisclosureImages`, `IClientSink`.
@@ -99,6 +100,9 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 - **After:** none.
 
 ### 13. One observation stream and mirror per client per world, onward handoff, seat-masked panes, per-viewport destinations, and local disclosure
+
+**Finding.** Under concurrent verification and a debug World bake, `ATravelerWalksToAThirdProcessAndBackOnOneObservation` observed three document openings for two handoffs. It reported no stream cut, closure or refusal. All six traveler laws passed in isolation. Record projection queue lapses alongside the stream generation on recurrence to distinguish an overflow re-prime from a duplicate handoff.
+
 - **Delivers:** `WorldFederationRequest` bundles route credentials per client per world into one union `WorldRecipientView` stream with per-row seat visibility masks and per-client member caps; onward single-seat handoffs keep co-seats uninterrupted while upgrading the moved seat from guest on challenge reply; per-viewport screen destinations allow seat-specific portal/panel views; and the confirmed defect where authority-local views draw hidden card hands and diegetic game-station prompts face up is fixed by filtering local views by `WorldStateDisclosure.Disclose` and `SdfMeshAudience`.
 - **Done when:** 4 co-located remote seats open 1 observation stream and 1 client mirror near 1-seat egress, onward handoffs trigger 0 re-primes on the origin host, capped secret worlds refuse a second co-seat, split-screen local and remote views show hidden card hands only in their owning panes, and 4-pane routes support independent per-viewport portal targets.
 - **Touches:** `WorldFederationCodec`, `WorldRecipientView`, `WorldSeatAuthorityRouter`, `WorldStateDisclosure`, `WorldPlacementDeal`, `SdfMeshAudience`, `WorldViewGraphHost`, `worlds/standard/games/cards/card-station.puck`.

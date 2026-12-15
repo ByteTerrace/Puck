@@ -133,8 +133,8 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);
         WriteWorldBuffer(buffer: m_entryRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshEntries, set: set);
         WriteWorldBuffer(buffer: m_dummyBuffer, member: SdfWorldPackage.MeshBakePoints, set: set);
-        WriteWorldBuffer(buffer: m_meshIrradiance ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradiance, set: set);
-        WriteWorldBuffer(buffer: m_meshIrradianceLights ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradianceLights, set: set);
+        WriteWorldBuffer(buffer: MeshIrradianceTable ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradiance, set: set);
+        WriteWorldBuffer(buffer: (m_followsLighting ? m_lightOverlay.Lights : m_meshIrradianceLights) ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradianceLights, set: set);
         WriteWorldBuffer(buffer: m_dummyBuffer, member: SdfWorldPackage.SampledValues, set: set);
         WriteWorldBuffer(buffer: m_frameSampledRegion.Buffer(slot: slot), member: SdfWorldPackage.FrameSampled, set: set);
         WriteWorldBuffer(buffer: m_fieldEntriesRegion.Buffer(slot: slot), member: SdfWorldPackage.FieldEntries, set: set);

@@ -41,9 +41,20 @@ public sealed partial class SdfMeshPathBake {
         return held;
     }
     // Whether a refused window has been reported since one was last held, and the room epoch at which the account last
-    // refused it. Read and written by the take alone, under the gate.
+    // refused it. Written by the take under the gate, sampled by the recording thread when it rests.
     private bool m_readbackReported;
     private long m_readbackRefusedEpoch = -1L;
+    private bool m_workspaceBlocked;
+
+    // A denied reservation can outlive the last running job. Give a sleeping client a chance to
+    // observe memory another process releases even when its own tables have nothing left to upload.
+    internal bool AdmissionBlocked => (Volatile.Read(ref m_readbackRefusedEpoch) >= 0 || Volatile.Read(ref m_workspaceBlocked)) && Pending;
+
+    private void RefreshReadbackRoom() {
+        if (m_readbackRefusedEpoch >= 0 && m_readbackRefusedEpoch != HostAccount.PollRoomEpoch()) {
+            Volatile.Write(ref m_readbackRefusedEpoch, -1L);
+        }
+    }
 
     // Promises the readback a take's lattices answer with: the bytes granted, and `taking`, everything the take has taken
     // or is about to take that is not granted yet, which ReadbackRoom keeps within the window. False when the bake holds
@@ -59,12 +70,13 @@ public sealed partial class SdfMeshPathBake {
 
         if (epoch == m_readbackRefusedEpoch) { return false; }
         if (!ReadbackOwner.TryReserveStanding(peak: ReadbackBytes)) {
-            m_readbackRefusedEpoch = epoch;
+            Volatile.Write(ref m_readbackRefusedEpoch, epoch);
             if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: ReadbackBytes); m_readbackReported = true; }
             m_accounts.ReadbackWaits++;
             return false;
         }
         m_readbackReported = false;
+        Volatile.Write(ref m_readbackRefusedEpoch, -1L);
         m_tally.Open(owner: ReadbackOwner, taking: taking);
         return true;
     }

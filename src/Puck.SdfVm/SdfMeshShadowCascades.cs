@@ -245,10 +245,11 @@ public readonly struct SdfMeshShadowCascades {
     /// for the view's <see cref="SdfViewQuality.ShadowResolution"/>.</param>
     /// <param name="distantTexels">The texels along each side of the distant map's depth, or <see langword="null"/> for the
     /// frame's distant map at the view's shadow resolution (<see cref="SdfDistantShadows.TexelsAt"/>).</param>
+    /// <param name="coverTexels">The side of the cover map, or the landing field's authored side when omitted.</param>
     /// <returns>The set; it holds no light entry when no slotted directional light emits (no primary role) or the view
     /// skips shadows, and no cover entry when the frame carries no landing field (<see cref="CoverOf"/>).</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
-    public static SdfMeshShadowCascades Fit(SdfFrame frame, int view, int? texels = null, int? distantTexels = null) {
+    public static SdfMeshShadowCascades Fit(SdfFrame frame, int view, int? texels = null, int? distantTexels = null, int? coverTexels = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Fits);
 
@@ -258,15 +259,15 @@ public readonly struct SdfMeshShadowCascades {
         var eye = snapshot.Camera.Position;
         var casters = frame.ShadowCoverage.Casters;
         var landing = CoverOf(frame: frame);
+        var coverSide = landing is { } held ? coverTexels ?? held.Texels : 0;
         var cover = ((landing is { } field)
-            ? new SdfMeshShadowEntry(Camera: Anchored(casters: casters, eye: eye, forward: field.Forward, reach: field.Reach, texels: field.Texels), Role: CoverRole, Slope: 0f)
+            ? new SdfMeshShadowEntry(Camera: Anchored(casters: casters, eye: eye, forward: field.Forward, reach: field.Reach, texels: coverSide), Role: CoverRole, Slope: 0f)
             : default);
-        var coverTexels = ((landing is { } held) ? held.Texels : 0);
         var lights = frame.Lights;
         var key = lights.RoleLight(role: SdfShadowSlots.Primary);
 
         if (snapshot.Quality.DisableSoftShadows || (key < 0) || !frame.ShadowCoverage.IsActive) {
-            return new SdfMeshShadowCascades(count: 0, cover: cover, coverTexels: coverTexels, distant: default, distantTexels: 0, far: default, near: default, second: default, texels: 0);
+            return new SdfMeshShadowCascades(count: 0, cover: cover, coverTexels: coverSide, distant: default, distantTexels: 0, far: default, near: default, second: default, texels: 0);
         }
 
         var quality = TexelsFor(frame: frame, view: view);
@@ -293,7 +294,7 @@ public readonly struct SdfMeshShadowCascades {
         return new SdfMeshShadowCascades(
             count: ((distant.Camera.HalfHeight > 0f) ? 4 : ((fill >= 0) ? 3 : 2)),
             cover: cover,
-            coverTexels: coverTexels,
+            coverTexels: coverSide,
             distant: distant,
             distantTexels: ((distant.Camera.HalfHeight > 0f) ? distantSide : 0),
             far: new SdfMeshShadowEntry(Camera: Anchored(casters: casters, eye: eye, forward: forward, reach: ReachOf(frame: frame, index: FarEntry), texels: side), Role: SdfShadowSlots.Primary, Slope: slope),

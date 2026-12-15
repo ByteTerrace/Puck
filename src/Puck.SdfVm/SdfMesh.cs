@@ -457,6 +457,11 @@ public readonly record struct SdfMeshDisplacement(int Handle, SdfDisplacement So
 /// transforms places it on the CPU as the kernels place it on the GPU (<c>sdfMeshPoseOf</c>). Such a draw compares
 /// equal, and stages the same content, wherever its slot moves, so a body that only moved changes no draw.</remarks>
 public readonly record struct SdfMeshDraw {
+    // The generated record formatter would follow WithoutLook recursively.
+    /// <inheritdoc/>
+    public override string ToString() =>
+        $"SdfMeshDraw {{ Entry = {Entry}, Piece = {Piece}, Tier = {Tier}, Band = {Band.Role}, Material = {Material}, Triangles = {(Mesh?.IndexCount ?? 0) / 3} }}";
+
     /// <summary>Initializes a new instance of the <see cref="SdfMeshDraw"/> struct.</summary>
     /// <param name="mesh">The triangles to draw: one piece, never a chunked mesh (<see cref="Mesh"/>).</param>
     /// <param name="objectToWorld">The object-to-world transform, in the row-vector convention of
@@ -578,7 +583,7 @@ public readonly record struct SdfMeshDraw {
         ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (Preview == other.Preview) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
         CarryTranslation.Equals(other: other.CarryTranslation) && CarryScale.Equals(obj: other.CarryScale) && ClipPlane.Equals(other: other.ClipPlane) &&
-        (Displacement == other.Displacement) && (Bend == other.Bend) && (Thin == other.Thin) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
+        (Displacement == other.Displacement) && (Bend == other.Bend) && (Thin == other.Thin) && (Band == other.Band) && (Audience == other.Audience) && (FarOverlay == other.FarOverlay) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
     /// <summary>Returns a hash of the fields <see cref="Equals(SdfMeshDraw)"/> compares.</summary>
     /// <returns>The hash.</returns>
     public override int GetHashCode() =>
@@ -590,7 +595,7 @@ public readonly record struct SdfMeshDraw {
             ClipPlane,
             Band,
             EdgeKey,
-            HashCode.Combine(Bend, Thin, m_entry)
+            HashCode.Combine(Bend, Thin, m_entry, FarOverlay)
         );
 
     /// <summary>Gets a stable surface identity for motion history when the picking identity also carries changing pose metadata.</summary>
@@ -607,7 +612,10 @@ public readonly record struct SdfMeshDraw {
     /// nothing.</summary>
     public bool IsStatic => StaticWith(mesh: Mesh);
     // Whether the draw is static where it draws a mesh: a draw naming an entry asks with its look's mesh.
-    internal bool StaticWith(SdfMesh? mesh) => ((mesh is not null) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
+    internal bool StaticWith(SdfMesh? mesh) => ((mesh is not null) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && !FarOverlay && (Audience == SdfMeshAudience.Neutral));
+    /// <summary>Gets whether the draw belongs to the settled product beside the regular scene. Only a view of
+    /// that product selects it. The regular scene's probes and shadows never read it.</summary>
+    public bool FarOverlay { get; init; }
     /// <summary>Gets the draw's root-relative presentation bend.</summary>
     public SdfMeshBend Bend { get; init; }
     /// <summary>Gets how a view thins the draw by its distance (<see cref="SdfMeshThin"/>): a presentation cut each view
@@ -741,6 +749,7 @@ public readonly record struct SdfMeshDraw {
             (Preview != other.Preview) ||
             (IsDynamic != other.IsDynamic) ||
             (Audience != other.Audience) ||
+            (FarOverlay != other.FarOverlay) ||
             (Displacement != other.Displacement) ||
             (Band != other.Band) ||
             (BitConverter.SingleToInt32Bits(value: CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale))
@@ -817,6 +826,7 @@ public readonly record struct SdfMeshDraw {
             (this.ObjectKey != other.ObjectKey) ||
             (this.EdgeKey != other.EdgeKey) ||
             (this.Audience != other.Audience) ||
+            (this.FarOverlay != other.FarOverlay) ||
             !Equals(objA: this.MotionIdentity, objB: other.MotionIdentity) ||
             (BitConverter.SingleToInt32Bits(value: this.CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale)) ||
             (this.Displacement != other.Displacement) ||
@@ -1185,96 +1195,12 @@ public static partial class SdfMeshRegion {
     /// <exception cref="ArgumentNullException">The hold names no mesh.</exception>
     /// <exception cref="ArgumentException">A level or cluster would use a reserved indirect draw segment.</exception>
     public static void WriteMesh(in SdfMesh.Held held, SdfMeshRegionMesh placement, Span<uint> destination) {
-        var mesh = held.Mesh;
-
-        ArgumentNullException.ThrowIfNull(argument: mesh, paramName: nameof(held));
-
-        // The highest identity bit names an instanced command. The last segment below it is SdfMeshRelativeGlass.
-        const int RelativeGlass = ((1 << (31 - SdfKernelInterfaces.MeshLevelShift)) - 1);
-        var last = mesh.Levels.Count + (mesh.Clusters is { } partition ? partition.Count * partition.Levels : 0);
-        if (last >= RelativeGlass) {
-            throw new ArgumentException(message: "The mesh's levels and clusters exceed the indirect draw identity.", paramName: nameof(held));
-        }
-
-        var positions = held.Positions.Span;
-        var normals = held.Normals.Span;
-        var grid = mesh.VertexGrid;
-        var section = destination[placement.VertexWord..];
-
-        grid.WriteHeader(words: section);
-        section = section[SdfMeshVertexGrid.HeaderWords..];
-        for (var vertex = 0; (vertex < positions.Length); vertex++) {
-            grid.WriteVertex(
-                normal: (normals.IsEmpty ? 0u : SdfMeshVertexGrid.NormalCode(normal: normals[vertex])),
-                position: positions[vertex],
-                words: section.Slice(length: SdfMeshRecord.VertexWords, start: (vertex * SdfMeshRecord.VertexWords))
-            );
-        }
-
-        var materialWord = placement.MaterialWord;
-        var indexWord = placement.IndexWord;
-
-        for (var level = 0; (level <= mesh.Levels.Count); level++) {
-            var levelMaterials = held.LevelMaterials(level: level).Span;
-            var levelIndices = held.LevelIndices(level: level).Span;
-
-            levelMaterials.CopyTo(destination: destination[materialWord..]);
-            levelIndices.CopyTo(destination: destination[indexWord..]);
-            materialWord += levelMaterials.Length;
-            indexWord += levelIndices.Length;
-        }
-        // A shared table after this mesh's indices, independent of draw count, then the clusters' table.
-        var firstTriangle = 0;
-        Span<int> levelFirst = stackalloc int[SdfMeshClusters.MostLevels];
-
-        for (var level = 0; (level <= mesh.Levels.Count); level++) {
-            var triangles = ((level == 0) ? mesh.TriangleCount : mesh.Levels[(level - 1)].TriangleCount);
-
-            if (level < levelFirst.Length) { levelFirst[level] = firstTriangle; }
-            destination[indexWord++] = ((uint)firstTriangle);
-            destination[indexWord++] = ((uint)(3 * triangles));
-            destination[indexWord++] = BitConverter.SingleToUInt32Bits(value: ((level == 0) ? 0f : mesh.Levels[(level - 1)].Error));
-            firstTriangle += triangles;
-        }
-        if (mesh.Clusters is { } clusters) {
-            clusters.Write(destination: destination.Slice(start: indexWord, length: clusters.TableWords), levelFirst: levelFirst);
-            indexWord += clusters.TableWords;
-        } else {
-            destination[indexWord++] = 0u;
-            destination[indexWord++] = 0u;
-        }
-        if (mesh.VertexMembers.IsEmpty) { return; }
-
-        var members = mesh.Members.Span;
-        var skin = destination[placement.SkinWord..];
-
-        skin[0] = ((uint)members.Length);
-        for (var member = 0; (member < members.Length); member++) {
-            var words = skin.Slice(length: SdfMeshRecord.MemberWords, start: (1 + (member * SdfMeshRecord.MemberWords)));
-
-            var (offset, position, orientation) = members[member];
-
-            words[0] = unchecked((uint)offset);
-            words[1] = BitConverter.SingleToUInt32Bits(value: position.X);
-            words[2] = BitConverter.SingleToUInt32Bits(value: position.Y);
-            words[3] = BitConverter.SingleToUInt32Bits(value: position.Z);
-            words[4] = BitConverter.SingleToUInt32Bits(value: orientation.X);
-            words[5] = BitConverter.SingleToUInt32Bits(value: orientation.Y);
-            words[6] = BitConverter.SingleToUInt32Bits(value: orientation.Z);
-            words[7] = BitConverter.SingleToUInt32Bits(value: orientation.W);
-        }
-
-        var vertexMembers = mesh.VertexMembers.Span;
-        var perVertex = skin[(1 + (members.Length * SdfMeshRecord.MemberWords))..];
-
-        for (var vertex = 0; (vertex < vertexMembers.Length); vertex++) {
-            var influence = (mesh.Influences.IsEmpty ? SdfMeshInfluence.Rigid : mesh.Influences.Span[vertex]);
-
-            perVertex[(SdfMeshRecord.SkinVertexWords * vertex)] = vertexMembers[vertex];
-            perVertex[((SdfMeshRecord.SkinVertexWords * vertex) + 1)] = influence.Blend;
-            perVertex[((SdfMeshRecord.SkinVertexWords * vertex) + 2)] = influence.GradientXY;
-            perVertex[((SdfMeshRecord.SkinVertexWords * vertex) + 3)] = influence.GradientZ;
-        }
+        ArgumentNullException.ThrowIfNull(held.Mesh, nameof(held));
+        _ = destination.Slice(placement.VertexWord, VertexWordsOf(held.Mesh));
+        _ = destination.Slice(placement.MaterialWord, MaterialWordsOf(held.Mesh));
+        _ = destination.Slice(placement.IndexWord, IndexWordsOf(held.Mesh));
+        if (!held.Mesh.VertexMembers.IsEmpty) { _ = destination.Slice(placement.SkinWord, SkinWordsOf(held.Mesh)); }
+        WriteMeshSlice(in held, placement, 0, destination);
     }
 
     private static void RequireDestination(Span<uint> destination, SdfMeshRegionLayout layout) {

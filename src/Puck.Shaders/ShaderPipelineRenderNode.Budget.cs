@@ -67,7 +67,8 @@ public sealed partial class ShaderPipelineRenderNode {
     private bool TryReserveMore(ulong bytes, bool least = false) {
         var peak = ReservedPeak(more: bytes);
 
-        return Reservation.TryReserve(floor: ((m_ready && !least) ? 0L : peak), peak: peak);
+        return m_ready && !least ? Reservation.TryReserveReplacement(peak) :
+            Reservation.TryReserve(floor: peak, peak: peak);
     }
     // Sets the reservation to what the instance owns and has been promised, after a promise ended or objects were
     // released. It restates what was already admitted, so it is stated as the floor and is never refused.

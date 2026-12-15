@@ -49,13 +49,24 @@ public sealed partial class SdfMeshIrradiance {
     private bool m_withdrawOwed;
     // How many withdrawals the volume has made: a camera sample scheduled under an earlier count is discarded as it lands.
     private int m_withdrawals;
-    // The camera samples' reach, from one: moves with every drop of the samples (DropCameraSamples). Written under the gate.
-    private long m_cameraSampleReach = 1L;
+    // A reader may follow a different producer while keeping its cache. Allocate reaches across all volumes so the
+    // new producer cannot validate a sample read from the old one, even when both are still in their first era.
+    private static long CameraSampleReaches;
+    private long m_cameraSampleReach = NextCameraSampleReach();
 
-    /// <summary>Gets the camera samples' reach: a count, from one, that moves each time the volume drops its camera
-    /// samples, at an epoch era's start and at a withdrawal of its light. A value derived from a sample read under an
-    /// earlier reach describes light no reader may see (<see cref="SdfCameraSampleHold{T}"/> refuses it).</summary>
+    /// <summary>Gets a nonzero stamp unique to this volume and its current camera samples. An epoch era's start and a
+    /// withdrawal of light each replace it. <see cref="SdfCameraSampleHold{T}"/> refuses values from another producer
+    /// or from samples this volume has dropped.</summary>
     public long CameraSampleReach => Volatile.Read(location: ref m_cameraSampleReach);
+
+    private static long NextCameraSampleReach() {
+        long reach;
+
+        do {
+            reach = Interlocked.Increment(location: ref CameraSampleReaches);
+        } while (reach == 0L);
+        return reach;
+    }
     // The bits of a lighting epoch below its era: an era is a quarter of the wrapped epoch's range, so two epochs of one
     // era, or an era's epoch and the floor, which never stands before its era, differ by less than half of it.
     /// <summary>The bits of a lighting epoch below its era in production: an era is a quarter of the wrapped epoch's range.</summary>
@@ -97,7 +108,7 @@ public sealed partial class SdfMeshIrradiance {
     // (SdfCameraSampleHold.TryRead): the readers' caches (SdfViewExposures, SdfVolumeLight) are dropped with the
     // volume's own, without this naming them.
     private void DropCameraSamples() {
-        Volatile.Write(location: ref m_cameraSampleReach, value: (m_cameraSampleReach + 1L));
+        Volatile.Write(location: ref m_cameraSampleReach, value: NextCameraSampleReach());
         m_gpuCameraSample = null;
         m_gpuCameraSampleAskedOf = null;
         Array.Clear(array: m_cameraSamples);

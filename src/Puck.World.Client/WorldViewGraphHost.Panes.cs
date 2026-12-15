@@ -92,7 +92,8 @@ public interface IWorldViewScenes {
     /// <param name="consumer">The instance whose sight wants it.</param>
     /// <param name="why">Why, a constant word <c>world.residency</c> names.</param>
     /// <param name="metres">The distance the glass leads by, or <see cref="float.NaN"/> where its consumer's sight wants it.</param>
-    void Want(string view, string consumer, string why, float metres) { }
+    /// <param name="displayed">The view is a display root, including a seat routed into another world.</param>
+    void Want(string view, string consumer, string why, float metres, bool displayed = false) { }
     /// <summary>Finds the extent of what a source instance's image shows, when that differs from the extent the instance
     /// renders at: a window capture scales the captured window into its profile extent, and shows the window's own
     /// pixels at the window's own aspect ratio. A pane's published mapping is in these pixels.</summary>

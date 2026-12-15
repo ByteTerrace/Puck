@@ -35,7 +35,7 @@ public abstract partial class SdfWorldPassesTestBase {
         private long m_index;
         private ulong m_rendered;
 
-        public TemporalRig(int views, bool cadence = false, bool feed = false, bool secondResidency = false, bool temporal = false, float renderScale = 1f, Puck.SignedDistance.SdfLights? lights = null, Action<SdfSky>? sky = null, bool environment = false, bool glass = false, int displayHertz = 0) {
+        public TemporalRig(int views, bool cadence = false, bool feed = false, bool secondResidency = false, bool temporal = false, float renderScale = 1f, Puck.SignedDistance.SdfLights? lights = null, Action<SdfSky>? sky = null, bool environment = false, bool glass = false, int displayHertz = 0, SdfMeshLibrary? meshLibrary = null) {
             m_gpu = new UploadModelGpu(clock: m_clock);
             // The residencies, the runtime and the feed own native storage that has no finalizer, so a construction that throws
             // (a volume that never settles) releases what it built before it propagates.
@@ -117,7 +117,7 @@ public abstract partial class SdfWorldPassesTestBase {
 
                 SdfWorldResidency Residency(string name) => new(
                     frameSource: new CapturingFrameSource(capture: () => m_sourceFrame),
-                    height: Extent, kernels: SdfTestPipelines.Kernels(), name: name, pipelines: pipelines, width: Extent);
+                    height: Extent, kernels: SdfTestPipelines.Kernels(), meshLibrary: meshLibrary, name: name, pipelines: pipelines, width: Extent);
             }
             catch {
                 Dispose();
@@ -202,7 +202,8 @@ public abstract partial class SdfWorldPassesTestBase {
         public void RefuseBackgroundSubmission() => m_gpu.BackgroundSubmissionsBeforeRefusal = 0;
         public bool RefusedBackgroundSubmission => (m_gpu.BackgroundSubmissionsBeforeRefusal < 0);
         public uint HistoryFrames() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.HistoryFrames));
-        public bool Temporal() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.Temporal)) != 0u);
+        public uint Period() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.Temporal));
+        public bool Temporal() => Period() != 0u;
         // Whether the latest render settled from a moved change, the resolve's phase restart armed (passGroup.temporalMoved).
         public bool TemporalMoved() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.TemporalMoved)) != 0u);
         public Vector2 Jitter() {

@@ -57,16 +57,28 @@ public static partial class SdfWorldPackage {
     /// history comes from its own position, so no invocation reads a word another invocation of the same dispatch writes;
     /// a pixel whose history comes from anywhere else restarts its window at this frame's phase.</summary>
     public const string HistoryWindowWritten = "historyWindowRW";
-    /// <summary>The number of jitter phases in a complete temporal sample window.</summary>
-    public const uint TemporalPeriod = 8;
+    /// <summary>The native grid's jitter cycle in samples.</summary>
+    public const uint NativeTemporalPeriod = 8;
+    /// <summary>The number of color words a compact stationary history keeps per pixel.</summary>
+    public const uint CompactTemporalPeriod = 4;
+    /// <summary>Returns the number of samples that bring a reduced grid up to the native sampling density.
+    /// A quarter-size grid is the lowest supported scale.</summary>
+    /// <param name="renderScale">The live render grid as a fraction of the display on each axis.</param>
+    /// <returns>The nearest whole number of samples for a complete jitter cycle.</returns>
+    public static uint TemporalPeriod(double renderScale) {
+        var scale = Math.Clamp(renderScale, 0.25d, 1d);
+        return (uint)Math.Round(NativeTemporalPeriod / (scale * scale), MidpointRounding.AwayFromZero);
+    }
     /// <summary>The renders a temporal view takes from a restarted history until every phase of its window holds a render
     /// that read a preceding one: a period and one more. An epoch's first render has no preceding frame, so it reflects
     /// nothing on screen (the reflection pass reads the preceding frame's history colour); the render a period later
     /// takes its phase. A view stands, and a capture that restarts a history converges, only after this many.</summary>
-    public const uint ConvergedRenders = (TemporalPeriod + 1);
+    public const uint ConvergedRenders = (NativeTemporalPeriod + 1);
     /// <summary>The words one output pixel holds in the stationary window: a word a jitter phase and the air's two words.
     /// SdfIsaHlsl generates it into the kernels as <c>SDF_HISTORY_WINDOW_WORDS</c>.</summary>
-    public const uint HistoryWindowWords = (TemporalPeriod + 2);
+    public const uint HistoryWindowWords = (NativeTemporalPeriod + 2);
+    /// <summary>Color accumulator and air words in the compact resolve.</summary>
+    public const uint CompactHistoryWindowWords = (CompactTemporalPeriod + 2);
     /// <summary>The stationary window of a footprint that shows glass, which the opaque window cannot hold since the
     /// opaque history must stay the opaque image for reprojection and reflections: a temporal resolve with glass keeps one
     /// in place, pooled by output tile (<see cref="ShaderPipelineStorageCounts.TileEdge"/> pixels a side). The buffer
@@ -81,11 +93,15 @@ public static partial class SdfWorldPackage {
     /// <summary>The words one output pixel holds in a slot of <see cref="GlassWindowWritten"/>: a jitter phase's
     /// premultiplied color, a shared-exponent word, per phase, its alpha as a half float two phases a word, and the word of
     /// the phases it holds. The glass image's alpha is not a coverage the opaque window's codes round without loss.</summary>
-    public const uint GlassWindowPixelWords = (TemporalPeriod + (TemporalPeriod / 2) + 1);
+    public const uint GlassWindowPixelWords = (NativeTemporalPeriod + (NativeTemporalPeriod / 2) + 1);
     /// <summary>The words of one slot of <see cref="GlassWindowWritten"/>: the owner word, then
     /// <see cref="GlassWindowPixelWords"/> for each pixel of an output tile. SdfIsaHlsl generates it as
     /// <c>SDF_GLASS_WINDOW_SLOT_WORDS</c>.</summary>
     public const uint GlassWindowSlotWords = (1 + (GlassWindowPixelWords * ShaderPipelineStorageCounts.TileEdge * ShaderPipelineStorageCounts.TileEdge));
+    /// <summary>The compact resolve's glass slot. It holds four sum words, two words for the last completed mean
+    /// and one word of cycle state per pixel.</summary>
+    public const uint CompactGlassWindowSlotWords = 1 + ((CompactTemporalPeriod + (CompactTemporalPeriod / 2) + 1) *
+        ShaderPipelineStorageCounts.TileEdge * ShaderPipelineStorageCounts.TileEdge);
 
     /// <summary>The resolve interface: the common frame values, the render-grid color, the resolved lit image and surface
     /// transport it writes, the visibility records it reads the render grid through, and what the
@@ -147,6 +163,9 @@ public static partial class SdfWorldPackage {
     /// the history: it is evaluated and composited after the resolve. The preceding frame's history color is also what a
     /// reflecting view's reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
     public static RenderGraphPackageFragment TemporalFragment => TemporalDeclaration.Value;
+    /// <summary>The temporal fragment with the compact resolve's stationary window. The window's declared size
+    /// selects its compiled kernel, even when the device budget changes during a graph build.</summary>
+    public static RenderGraphPackageFragment CompactTemporalFragment => TemporalDeclaration.Compact;
 
     public static partial class Parts {
         /// <summary>One word per output tile, written by the resolve.</summary>
@@ -334,6 +353,12 @@ public static partial class SdfWorldPackage {
                 }),
             ]
         );
+
+        internal static readonly RenderGraphPackageFragment Compact = Value with {
+            Resources = [.. Value.Resources.Select(static resource => resource.Name == Parts.HistoryWindow
+                ? resource with { Count = [Term(CompactHistoryWindowWords, ShaderPipelineCountBasis.Extent, ShaderPipelineCountBasis.Viewports)] }
+                : resource)],
+        };
 
         // One float a render-extent pixel.
         private static IReadOnlyList<ShaderPipelineCountTerm> ReactivityCount => [Term(1, ShaderPipelineCountBasis.RenderExtent, ShaderPipelineCountBasis.Viewports)];

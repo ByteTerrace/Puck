@@ -236,6 +236,9 @@ public sealed partial class ShaderPipelineRenderNode {
         if (error is not null) {
             // A build that failed allocates nothing more: its promise ends here, and only the installed graph is kept.
             EndBuildPromise();
+            // A frame-scoped binding can disappear after preparation. Leave the candidate pending, just as
+            // when its package withheld the render before this build could start.
+            if (error is RenderGraphPackagePendingException) { return; }
             if (!key.Candidate) {
                 ExceptionDispatchInfo.Throw(source: error);
             }

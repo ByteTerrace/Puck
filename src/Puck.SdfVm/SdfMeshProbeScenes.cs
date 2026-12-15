@@ -64,6 +64,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
     private long m_begun;
     private long m_rooted;
     private long m_withdrawn;
+    private long m_faulted;
     private long m_recorded;
     private long m_landed;
     private long m_recordedBytes;
@@ -149,7 +150,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         lock (m_gate) {
             if (upload.Withdrawn || m_disposed) { throw new OperationCanceledException(); }
             m_coverOwed = true;
-            return upload.Scene.CreateGpuExport(placements: upload.Placements, arena: m_arena, claimant: upload.Claimant);
+            return upload.Export = upload.Scene.CreateGpuExport(placements: upload.Placements, arena: m_arena, claimant: upload.Claimant);
         }
     }
     /// <summary>Publishes a rooted upload's export for its claimant in place of the export it published before: frees
@@ -167,7 +168,8 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
     /// <summary>Withdraws an upload its claimant will not publish: no chunk of it is taken again, and its prefix is freed.
     /// A chunk already owed in the region still lands. The claimant keeps its claims on the geometries.</summary>
     /// <param name="upload">The upload.</param>
-    internal void Withdraw(Upload upload) {
+    /// <param name="published">The last complete export to retain if the next export failed.</param>
+    internal void Withdraw(Upload upload, SdfMeshIrradianceScene.GpuExport? published = null) {
         lock (m_gate) {
             if (upload.Withdrawn) { return; }
             upload.Withdrawn = true;
@@ -175,6 +177,10 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
             m_withdrawn++;
             _ = m_uploads.Remove(item: upload);
             if (!m_disposed && (upload.Export is { } export)) { m_arena.Abandon(export: export); m_coverOwed = true; }
+            if (!m_disposed && upload.Work.IsFaulted) {
+                m_arena.Unclaim(upload.Claimant, published);
+                m_coverOwed = true;
+            }
         }
     }
     /// <summary>Lets go of everything a claimant holds: its published prefix and its claims. Called once its
@@ -377,7 +383,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 shared++;
                 sharedWords += geometry.GpuWords;
             }
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-scenes device-bytes={bytes.DeviceLocal} upload-bytes={bytes.HostVisible} words={m_arena.Words} live-bytes={m_arena.LiveWords * sizeof(uint)} unmapped-bytes={m_unmappedBytes} geometries={m_arena.Geometries.Count} geometries-shared={shared} shared-bytes={sharedWords * sizeof(uint)} uploads={m_begun} rooted={m_rooted} withdrawn={m_withdrawn} pending={m_uploads.Count} chunks={m_recorded} recorded-bytes={m_recordedBytes} largest-take={m_largestTake} slot-misses={m_slotMisses} refusals={m_refusals}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-scenes device-bytes={bytes.DeviceLocal} upload-bytes={bytes.HostVisible} words={m_arena.Words} live-bytes={m_arena.LiveWords * sizeof(uint)} unmapped-bytes={m_unmappedBytes} geometries={m_arena.Geometries.Count} geometries-shared={shared} shared-bytes={sharedWords * sizeof(uint)} uploads={m_begun} rooted={m_rooted} withdrawn={m_withdrawn} faulted={Interlocked.Read(ref m_faulted)} pending={m_uploads.Count} chunks={m_recorded} recorded-bytes={m_recordedBytes} largest-take={m_largestTake} slot-misses={m_slotMisses} refusals={m_refusals}");
         }
     }
 
@@ -494,7 +500,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         internal SdfMeshIrradianceScene Scene { get; }
         internal long PlacementVersion { get; }
         internal IReadOnlyDictionary<SdfMesh, SdfMeshRegionMesh> Placements { get; }
-        internal SdfMeshIrradianceScene.GpuExport? Export { get; private set; }
+        internal SdfMeshIrradianceScene.GpuExport? Export { get; set; }
         // The bytes recorded for the upload, under the store's gate.
         internal long Bytes { get; set; }
         // Whether the claimant withdrew it, under the store's gate.
@@ -519,11 +525,11 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
             try {
                 m_cancel.Token.ThrowIfCancellationRequested();
                 if (Export is null) {
-                    Export = m_store.CreateExport(upload: this);
+                    _ = m_store.CreateExport(upload: this);
                     if (unit.Spent) { return JobStep.Continue; }
                 }
 
-                var export = Export;
+                var export = Export!;
 
                 while (true) {
                     m_cancel.Token.ThrowIfCancellationRequested();
@@ -566,7 +572,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 End(fault: null);
                 return JobStep.Done;
             } catch (Exception exception) {
-                End(fault: exception);
+                End(fault: (exception is OperationCanceledException && m_cancel.IsCancellationRequested) ? null : exception);
                 return JobStep.Done;
             }
         }
@@ -598,7 +604,8 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         // Ends the cut, cancelled or with a fault: the chunk it held goes, and the work completes.
         private void End(Exception? fault) {
             Interlocked.Exchange(ref m_pending, null)?.Dispose();
-            _ = ((fault is null) ? m_work.TrySetCanceled(cancellationToken: m_cancel.Token) : m_work.TrySetException(exception: fault));
+            if (fault is null) { _ = m_work.TrySetCanceled(cancellationToken: m_cancel.Token); }
+            else if (m_work.TrySetException(exception: fault)) { _ = Interlocked.Increment(ref m_store.m_faulted); }
         }
         // Wakes a cut parked behind the full channel once a take has made room.
         private void Woken() {

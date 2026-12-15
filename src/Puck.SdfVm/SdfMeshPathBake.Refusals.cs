@@ -9,12 +9,43 @@ public sealed partial class SdfMeshPathBake {
     // storage is authoring storage, which the account never refuses once the group holds a slot (MemoryAccount.Owner.
     // TryAcquire), so a stage or an answer meets no refusal of its own. Play's storage can still refuse: a sample set the
     // store keeps or reads past play's room is dropped or missed (SdfMeshStore.KeepSamples, TryReadSamples), and a copy
-    // into the library (a landing's published mesh, a follower's renumbered take of its leader's) waits parked until
-    // play has room for it (Park, ResumeParked).
+    // into the library waits parked while a residency offers its unstored detail to make room. If
+    // the minimum still cannot fit, return the draws to the predecessor or try the next coarser rung.
 
     // The work whose copy into the library the account refused, each with its group, the bytes the copy needs and the
     // owner that reserves them in the copy's own allowance, waiting for room (ResumeParked). Under the gate.
     private readonly List<(Group Group, long Bytes, MemoryAccount.Owner Room, Action Work)> m_parked = [];
+    private long m_copyRefusals;
+
+    // Count prepared frames, not a worker's attempts to take a job. A burst of denied copies gets
+    // the same exchange interval as a denied placement. PrepareFrame has joined demand before a
+    // terminal copy can mark the group done and change its attention or priority.
+    private void ObserveCopies(SdfResidencyGrant grant) {
+        var request = 0L;
+        for (var index = m_parked.Count - 1; index >= 0; index--) {
+            var (group, bytes, room, _) = m_parked[index];
+            if (group.Retired || !GroupList.Holds(group)) {
+                m_parked.RemoveAt(index);
+                room.Dispose();
+                continue;
+            }
+            if (++group.RefusedFrames < MostAheadFrames) {
+                request = Math.Max(request, bytes);
+                continue;
+            }
+            m_parked.RemoveAt(index);
+            room.Dispose();
+            m_copyRefusals++;
+            group.Contouring = false;
+            group.Joined = null;
+            group.Waiter = null;
+            var retry = !group.Fill && group.Tier < group.CoarsestTier &&
+                group.Replaces is not { DrawsOwn: true, Shown: not null };
+            CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: "host refused mesh publication");
+            if (retry) { QueueDrawRetry(group, m_preparedFrames); }
+        }
+        Volatile.Write(ref grant.HostCopyRequest, request);
+    }
 
     // Parks a group's copy into the library that the account refused, to run again as `work` once `bytes` can be
     // reserved; the group waits where it stands, neither offering a lattice nor done. A group the bake no longer holds

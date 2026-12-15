@@ -63,6 +63,40 @@ public sealed class SdfIrradianceEraLawTests : SdfMeshIrradianceTestBase {
         Assert.False(condition: medium.TryRead(irradiance: volume, value: out _));
     }
 
+    /// <summary>A view and a bounded medium cannot keep the previous producer's light while waiting for the first
+    /// reading from a new producer, even with both volumes in the same era.</summary>
+    [Fact]
+    public void ChangingProducerDropsHeldCameraAndMediumLight() {
+        var first = Volume();
+        var next = Volume();
+        var frame = Frame();
+
+        _ = Trace(frame: frame, volume: first);
+        Assert.Equal(expected: first.Era, actual: next.Era);
+
+        var exposures = new SdfViewExposures();
+        Span<Vector4> rows = stackalloc Vector4[6];
+        var medium = new SdfCameraSampleHold<int>();
+
+        exposures.Stage(frame: frame, irradiance: first, seconds: 0.1d);
+        exposures.LightOf(rows: rows, view: 0);
+        Assert.Equal(expected: 1f, actual: rows[0].W);
+        medium.Hold(reach: first.CameraSampleReach, value: 7);
+        Assert.True(condition: medium.TryRead(irradiance: first, value: out _));
+
+        exposures.Stage(frame: frame, irradiance: next, seconds: 0.1d);
+        exposures.LightOf(rows: rows, view: 0);
+        foreach (var row in rows) { Assert.Equal(expected: Vector4.Zero, actual: row); }
+        Assert.Equal(expected: 0f, actual: exposures.AirLightOf(view: 0));
+        Assert.False(condition: medium.TryRead(irradiance: next, value: out _));
+        Assert.False(condition: medium.TryRead(irradiance: first, value: out _));
+
+        medium.Hold(reach: next.CameraSampleReach, value: 9);
+        Assert.True(condition: medium.TryRead(irradiance: next, value: out var reading));
+        Assert.Equal(expected: 9, actual: reading);
+        Assert.False(condition: medium.TryRead(irradiance: first, value: out _));
+    }
+
     // Relights the one light a step at a time, one lighting jump (one epoch) each, until a staging's capture crosses the
     // era's end; returns the frame that staging took.
     private static SdfFrame CrossEra(SdfMeshIrradiance volume, SdfFrame frame, bool moveCamera) {

@@ -1313,6 +1313,14 @@ public sealed class MemoryAccount {
     }
     private long m_roomEpoch;
 
+    /// <summary>Checks the machine for room after a refusal, even when nothing else asks for admission.
+    /// Reuses the account's reading for <see cref="AvailableInterval"/> ticks. Call outside scheduler locks.</summary>
+    /// <returns>The room epoch after the check.</returns>
+    public long PollRoomEpoch() {
+        RefreshAvailable();
+        return RoomEpoch;
+    }
+
     // Wakes the owners waiting for room and moves the room epoch; called with the account's lock held or not.
     private void SignalRoom() {
         _ = Interlocked.Increment(location: ref m_roomEpoch);
@@ -2192,13 +2200,21 @@ public sealed class MemoryAccount {
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> or <paramref name="floor"/> is
         /// negative.</exception>
         /// <exception cref="ObjectDisposedException">The reservation is disposed.</exception>
-        public bool TryReserve(long peak, long floor = 0L) {
+        public bool TryReserve(long peak, long floor = 0L) => Reserve(peak, floor, replacing: false);
+
+        /// <summary>Reserves a fixed replacement beside the graph still drawing. A
+        /// shortfall may displace held elastic detail above the pool's floor. A
+        /// second replacement sees the first one's full price in the pool.</summary>
+        public bool TryReserveReplacement(long peak) => Reserve(peak, 0L, replacing: true);
+
+        private bool Reserve(long peak, long floor, bool replacing) {
             ArgumentOutOfRangeException.ThrowIfNegative(peak);
             ArgumentOutOfRangeException.ThrowIfNegative(floor);
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(condition: m_closed, instance: this);
-                if (!ReserveLocked(floor: floor, peak: peak)) { return false; }
+                if (replacing && m_entry.Class != MemoryClass.Fixed) { throw new InvalidOperationException("Only a fixed allocation can displace elastic detail."); }
+                if (!ReserveLocked(floor: floor, peak: peak, replacing: replacing)) { return false; }
                 // A peak reserved apart from a ladder leaves the ladder: no rung is held and nothing is given back.
                 SetRung(rung: 0, key: null);
                 m_givenBack = 0L;
@@ -2209,9 +2225,15 @@ public sealed class MemoryAccount {
         // what the holder cannot run without and is never refused; past the floor it gives way, and the bar and the pool's
         // room both count (AdmitPastLimit). The extra is the rise of the owner's promise (FamilyEntry.Promise, which grants
         // drawn and not yet named still hold), so a peak no higher than the one held never asks for room.
-        private bool ReserveLocked(long peak, long floor) {
+        private bool ReserveLocked(long peak, long floor, bool replacing = false) {
             var extra = (Math.Max(val1: 0L, val2: (((m_entry.Peak + (peak - m_peak)) - m_entry.Held) - m_entry.Pending)) - m_entry.Promise);
 
+            if (replacing && extra > 0 && m_account.RoomOf(m_entry.Pool) is { } room && room < extra) {
+                var pool = m_entry.Pool;
+                var held = m_account.m_familyHeld[ClassIndex(pool, MemoryClass.Elastic)];
+                var detail = Math.Max(0L, held - m_account.m_pools[(int)pool].Floor);
+                if (room >= extra - detail) { floor = peak; }
+            }
             if ((!m_account.FitsHostBar(extra: extra, pool: m_entry.Pool) || !m_account.Fits(extra: extra, pool: m_entry.Pool)) &&
                 !m_account.AdmitPastLimit(bytes: extra, givesWay: (peak > floor), pool: m_entry.Pool, promise: true, taker: Owner)) {
                 return false;

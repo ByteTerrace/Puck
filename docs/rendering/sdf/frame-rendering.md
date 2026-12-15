@@ -132,7 +132,7 @@ When pixel shading dominates frame time, rendering the 3D scene on a smaller int
 
 Each view separates two independent sizes:
 
-- **Render-scale ceiling:** Derived from `tolerance.edges` (one sample per `2 × edges` display pixels along each axis), or chosen directly via named tiers—`native` (100% pixels), `three-quarter` (~76%), `half` (~56%), `quarter` (~32%), and `eighth` (~14%)—quantized to 16 dyadic steps per power-of-two octave. Changing the ceiling allocates scratch buffers at the new size and rebuilds the view's graph asynchronously beside the active one.
+- **Render-scale ceiling.** The view derives its ceiling from `tolerance.edges` (one sample per `2 × edges` display pixels along each axis) or a named tier. The tiers are `native`, `three-quarter`, `half`, `quarter` and `eighth`. The renderer quantizes the ceiling to 16 steps per power-of-two octave.
 - **Live render grid:** Bounded by the ceiling and adjustable every frame by dynamic resolution or layout-transition dips. Moving the live grid changes only dispatch counts and strides—zero buffers reallocate, no graph rebuilds, and temporal history stays intact.
 
 | View configuration | Compiled fragment | Scratch allocation | Reconstruction |
@@ -142,6 +142,12 @@ Each view separates two independent sizes:
 | Any ceiling (native or reduced), temporal | Temporal fragment | Ceiling extent | `resolve` reconstructs full output color, surface transport, and temporal history across frames. |
 
 When a view's output extent matches its display rectangle (such as a full-screen view or an even split-screen), the root graph's `place` pass copies it 1:1 without resampling.
+
+### Sizing render targets
+
+`SdfWorldPasses` grows the scratch allocation when the ceiling rises. When the ceiling falls, the view can run a smaller grid inside its existing buffers. It takes the smaller allocation when the device pool is over budget, when its positive limit is at most 4,608 MiB, or when the ceiling change also switches the reconstruction path. The replacement graph builds beside the active graph. Installing the new allocation restarts temporal history. A temporary change to the live grid leaves the allocation and history intact.
+
+Sky layers use the same named resolution controls as other nested views. The layer's fitted image determines its output extent. The presenter's ceiling, live grid and sky-field scale determine the work inside that extent. A [routed far product](mesh-baking-and-residency.md#drawing-a-far-product-in-a-routed-residency) omits the live scene's glass buffers and field pass, even when a portal into the same world needs them.
 
 ### Dynamic resolution
 
@@ -161,7 +167,7 @@ Real-time aliasing comes from two separate sources: **geometric coverage** at ob
 
 Puck rasterizes **one sample per render pixel** and solves both aliasing sources cleanly across the pipeline:
 
-- **Geometric coverage (`resolve`):** Temporal views (`world.temporal`, default on at `medium` and `high` for player, operator, and layout cameras; off for filmed screen cameras and sessions) jitter the camera ray across an **8-phase centered Halton (2, 3) sequence** (phase `0` sits exactly at `(0, 0)`) and accumulate those samples over time to antialias silhouettes, recover sub-pixel trims, and upscale reduced render grids.
+- **Geometric coverage** uses a centered Halton (2, 3) jitter sequence with phase zero at the pixel center. `SdfWorldPackage.TemporalPeriod` scales the jitter cycle and moving-history saturation by inverse squared render scale, giving eight samples at native resolution and fourteen at 0.75. `views` tags ink edges so resolve can preserve their authored width during motion. Temporal sampling defaults on at medium and high quality for player, operator and layout cameras. Filmed screen cameras and sessions default to off.
 - **Surface filtering (`views`):** Because `views` runs in compute shaders over binned tiles, it has no hardware 2×2 pixel-quad derivatives (`ddx`/`ddy`). Instead, Puck computes an **explicit analytic pixel footprint** at every hit, $\text{footprintDiameter} = \frac{2 \tan(\text{fov}_y / 2)}{\text{extent}_y} \cdot t$, so screen texel-edge antialiasing, CRT scanline fade (fading grilles cleanly between 4 and 2 pixels per source row), and multi-channel glyph ink coverage behave identically on Direct3D 12 and Vulkan. Strongly minified diegetic screens still sample mip 0 without ray-differential mip selection (an open quality gap).
 
 > [!NOTE]
@@ -174,9 +180,9 @@ Before views run, the residency upload runs a quick stillness pass that tags unm
 1. **Gather and reproject:** Loads a 4×4 render-color apron and 3×3 surface neighborhood into group-shared memory once, weighting this frame's 3×3 render samples by a Gaussian centered on the output pixel. The nearest-depth sample in the 3×3 neighborhood reprojects back through its draw's prior pose and the prior camera (or camera rotation alone for sky).
 2. **Reject disocclusions:** Discards reprojected history whenever the stored visibility identity disagrees or the ray distance along the output pixel's unjittered ray differs by more than **5%**, restarting cleanly from this frame's spatial filter. Inspect reprojection vectors live with `world.debug-view motion`.
 3. **Variance clip moving history:** Samples moving history with 9-tap Catmull-Rom filtering and clamps it in YCoCg space to Salvi's variance box (neighborhood mean ± **1.25σ** intersected with min/max) using brightness-weighted blending ($1 / (1 + \text{exposed})$) so stale reflections cannot ghost and bright moving edges do not flicker. Diegetic screen interiors write `reactivity = 1.0` and sample along unjittered rays so pixel text stays rock-steady (while keeping screen borders non-reactive so bezels antialias smoothly).
-4. **Stationary 8-phase window:** When a non-reactive pixel moves less than **0.05 output pixels**, it updates its current phase slot inside a retained in-place window buffer (10 planar words per output pixel). Once all 8 phases are populated, the pixel outputs their exact equal-weight **1/8 mean** (summing in full once per period on staggered 8×8 groups and updating incrementally in between), preserving tiny sub-pixel details like power LEDs with zero exponential decay bias.
+4. **Stationary pixels** moving less than **0.05 output pixels** with no reactivity accumulate an equal-weight mean. The standard resolve kernel stores eight phase slots and two state words per output pixel. At device limits up to 4,608 MiB, the compact kernel stores four slots and two state words. A jitter cycle longer than the available slots accumulates as a complete cycle.
 
-Because glass combines refracted background motion, reflections, and multiple layers in one pixel, **opaque history stays completely pure** for reprojection and screen-space reflections. Wherever glass touches an output footprint, `resolve` writes glass to a separate overlay buffer—and maintains a pooled 8-phase stationary **glass window** for stationary footprints within 3×3 jitter reach of glass (see [Lighting and shading](lighting-and-shading.md#glass)).
+Glass combines refracted background motion, reflections and multiple layers in one pixel. Resolve keeps opaque history separate for reprojection and screen-space reflections. It writes glass to an overlay and maintains a pooled stationary [glass window](lighting-and-shading.md#glass) within 3×3 jitter reach of glass. Each tile uses 833 words in the standard layout or 449 in the compact layout.
 
 ### Variable-rate tile shading (`viewsRate`)
 
