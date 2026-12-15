@@ -2,6 +2,7 @@ using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance.Queries;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Puck.SignedDistance.Baking;
 
@@ -26,6 +27,22 @@ public sealed partial record SdfContour {
         ReadOnlyMemory<Vector3> normals, int indexedLimit, SdfFieldEvaluator field, float cell,
         IAllocator? allocator, IAllocationObserver? workspace) =>
         new(SdfContourRims.SettleCut(this, vertices, indices, sites, normals, indexedLimit, field, cell, allocator, workspace));
+
+    /// <summary>Checks opposed faces of the final welded mesh against the projected field. Includes
+    /// triangles and sites added after the material cut, irrespective of the contour's original size.</summary>
+    /// <param name="vertices">The mesh positions, including all shading copies.</param>
+    /// <param name="indices">Three vertex indices per triangle.</param>
+    /// <param name="sites">The first vertex at each welded position.</param>
+    /// <param name="field">The group's projected field.</param>
+    /// <param name="cell">The finest spacing in metres.</param>
+    /// <param name="allocator">The group's allocator.</param>
+    /// <param name="workspace">The group's native charge.</param>
+    /// <param name="moved">Set to true if a welded position changes.</param>
+    /// <returns>Work resumed between fan and triangle checks.</returns>
+    public SdfLatticeSteps BeginSettleFans(Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
+        ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell,
+        IAllocator? allocator, IAllocationObserver? workspace, StrongBox<bool>? moved = null) =>
+        new(SdfContourRims.SettleFans(this, vertices, indices, sites, field, cell, allocator, workspace, moved));
 }
 
 internal static class SdfContourRims {
@@ -100,9 +117,56 @@ internal static class SdfContourRims {
         }
         if (turns.Length == 0) { yield break; }
 
-        // Build the incident lists only when a candidate triangle actually turned. Fill backwards,
-        // leaving the prefix table at the first entry of each vertex.
-        starts.Resize(vertices.Length + 1);
+        foreach (var _ in Index(starts, around, vertices.Length, indices, sites)) { yield return false; }
+        foreach (var _ in Correct(fan, turns, vertices, sites)) { yield return false; }
+    }
+
+    public static IEnumerable<bool> SettleFans(SdfContour contour, Memory<Vector3> vertices, ReadOnlyMemory<uint> indices,
+        ReadOnlyMemory<int> sites, SdfFieldEvaluator field, float cell,
+        IAllocator? allocator, IAllocationObserver? workspace, StrongBox<bool>? moved) {
+        if (!(cell > 0f) || indices.IsEmpty) { yield break; }
+        var spacing = FixedQ4816.FromDouble(Math.Clamp(0.125f * cell, 8f / 65536f, 0.001f));
+        using var starts = new OwnedBuffer<int>(allocator, workspace);
+        using var around = new OwnedBuffer<int>(allocator, workspace);
+        foreach (var _ in Index(starts, around, vertices.Length, indices, sites)) { yield return false; }
+        var fan = new Fan(contour, default, default, starts, around, field, spacing, cell, vertices, indices, sites);
+        using var turns = OwnedBuffer<int>.OfLength(allocator, indices.Length / 3, clear: true, workspace);
+
+        // Shading copies and material boundaries can each hide a closing wall. Compare the
+        // actual faces meeting at a welded position, then visit marked triangles once in order.
+        for (var vertex = 0; vertex < vertices.Length; vertex++) {
+            if ((vertex & 127) == 127) { yield return false; }
+            var start = starts[vertex];
+            var count = starts[vertex + 1] - start;
+            if (count < 2) { continue; }
+            if (count <= LocalFan) {
+                fan.MarkOpposed(around.AsSpan(start, count), turns.GetSpan());
+            } else {
+                // At a large transition fan it costs fewer tests to check the faces
+                // themselves. Keep that walk bounded even for a merged planar region.
+                for (var i = 0; i < count; i++) {
+                    if ((i & 2047) == 2047) { yield return false; }
+                    turns[around[start + i]] = 1;
+                }
+            }
+        }
+        var kept = 0;
+        for (var i = 0; i < turns.Length; i++) {
+            if ((i & 63) == 63) { yield return false; }
+            if (turns[i] != 0 && fan.Reversed(fan.Cut(i), out _)) { turns[kept++] = i; }
+        }
+        if (kept == 0) { yield break; }
+        turns.Resize(kept);
+        foreach (var _ in Correct(fan, turns, vertices, sites)) { yield return false; }
+        if (moved is not null && fan.Moves != 0) { moved.Value = true; }
+    }
+
+    private const int LocalFan = 32;
+
+    // Fill backwards, leaving the prefix table at the first entry of each welded site.
+    private static IEnumerable<bool> Index(OwnedBuffer<int> starts, OwnedBuffer<int> around, int vertexCount,
+        ReadOnlyMemory<uint> indices, ReadOnlyMemory<int> sites) {
+        starts.Resize(vertexCount + 1);
         around.Resize(indices.Length, clear: false, preserve: false);
         for (var i = 0; i < indices.Length; i++) {
             if ((i & 2047) == 0) { yield return false; }
@@ -116,12 +180,26 @@ internal static class SdfContourRims {
             if ((i & 2047) == 0) { yield return false; }
             around[--starts[sites.Span[(int)indices.Span[i]]]] = i / 3;
         }
-        for (var i = 0; i < turns.Length; i++) {
-            var t = fan.Cut(turns[i]);
-            if (fan.Reversed(t, out var normal)) {
+    }
+
+    private static IEnumerable<bool> Correct(Fan fan, OwnedBuffer<int> turns, Memory<Vector3> vertices, ReadOnlyMemory<int> sites) {
+        // A later move can release an earlier blocked corner. Revisit only blocked
+        // faces once, without recomputing the candidate set or walking the entire mesh.
+        for (var pass = 0; pass < 2 && turns.Length > 0; pass++) {
+            var blocked = 0;
+            var before = fan.Moves;
+            for (var i = 0; i < turns.Length; i++) {
+                if ((i & 31) == 31) { yield return false; }
+                var t = fan.Cut(turns[i]);
+                if (!fan.Reversed(t, out var normal)) { continue; }
+                var moves = fan.Moves;
                 foreach (var _ in fan.Place(t, normal)) { yield return false; }
+                if (fan.Moves == moves) { turns[blocked++] = turns[i]; }
             }
+            if (fan.Moves == before) { break; }
+            turns.Resize(blocked);
         }
+        if (fan.Moves == 0) { yield break; }
         for (var i = 0; i < vertices.Length; i++) {
             if ((i & 2047) == 0) { yield return false; }
             vertices.Span[i] = vertices.Span[sites.Span[i]];
@@ -153,6 +231,24 @@ internal static class SdfContourRims {
 
         private Vector3 Point(int vertex) => vertices.IsEmpty ? contour.PositionOf(vertex) : vertices.Span[vertex];
         private static FixedPosition Fixed(Vector3 point) => FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+
+        public int Moves { get; private set; }
+
+        public void MarkOpposed(ReadOnlySpan<int> incident, Span<int> turns) {
+            Span<Vector3> areas = stackalloc Vector3[LocalFan];
+            for (var i = 0; i < incident.Length; i++) {
+                var t = Cut(incident[i]);
+                var a = Point(t.A);
+                var area = Vector3.Cross(Point(t.B) - a, Point(t.C) - a);
+                areas[i] = area;
+                for (var j = 0; j < i; j++) {
+                    if (Vector3.Dot(area, areas[j]) < 0f) {
+                        turns[incident[i]] = 1;
+                        turns[incident[j]] = 1;
+                    }
+                }
+            }
+        }
 
         private Vector3 Slope(Vector3 point) => field.TryGradient(Fixed(point), out var slope, spacing)
             ? slope.ToVector3() : Vector3.Zero;
@@ -296,6 +392,8 @@ internal static class SdfContourRims {
         }
 
         private void Put(int vertex, Vector3 point) {
+            if (point == Point(vertex)) { return; }
+            Moves++;
             if (!vertices.IsEmpty) {
                 vertices.Span[vertex] = point;
                 return;

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Jobs;
 using Puck.SignedDistance.Baking;
@@ -357,6 +358,39 @@ public sealed class SdfLatticeRoundLawTests {
         for (var i = 0; i < triangles.Length; i += 3) {
             var a = vertices[triangles[i]];
             Assert.True(Vector3.Cross(vertices[triangles[i + 1]] - a, vertices[triangles[i + 2]] - a).Z > 0f);
+        }
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(6, false)]
+    public void TheFinalFanChecksOpposedCopiesRegardlessOfTheOriginalVertexCount(int originals, bool indexed) {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new(Vector3.One));
+        using var field = new SdfFieldEvaluator(builder.Plane(Vector3.UnitZ, 0f, material).Build(),
+            SdfFieldReading.Render, regional: indexed);
+        Vector3[] vertices = [Vector3.Zero, new(0.01f, 0f, 0f), new(0.003f, -0.01f, 0f),
+            new(0.003f, -0.0005f, 0f), Vector3.Zero, new(0.01f, 0f, 0f)];
+        var original = new SdfContour(MemoryMarshal.Cast<Vector3, float>(vertices.AsSpan(0, originals)).ToArray(),
+            new float[3 * originals], new[] { 1, 0, 2, 2 }, new[] { material });
+        uint[] triangles = [4, 5, 3, 1, 0, 2];
+        int[] sites = [0, 1, 2, 3, 0, 1];
+        Assert.True(Check());
+        Assert.Equal(vertices[0], vertices[4]);
+        Assert.Equal(vertices[1], vertices[5]);
+        for (var i = 0; i < triangles.Length; i += 3) {
+            var a = vertices[triangles[i]];
+            Assert.True(Vector3.Cross(vertices[triangles[i + 1]] - a, vertices[triangles[i + 2]] - a).Z > 0f);
+        }
+        var settled = vertices.ToArray();
+        Assert.False(Check());
+        Assert.Equal(settled, vertices);
+
+        bool Check() {
+            var moved = new StrongBox<bool>();
+            using var pass = original.BeginSettleFans(vertices, triangles, sites, field, 0.005f, null, null, moved);
+            while (!pass.Advance(WorkBudget.Until(1))) { }
+            return moved.Value;
         }
     }
 
