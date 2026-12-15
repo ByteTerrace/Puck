@@ -113,6 +113,8 @@ public interface IWorldStampSource : IWorldCarriers {
     /// <param name="index">The 0-based entity index.</param>
     /// <returns>The epoch.</returns>
     int PoseEpoch(int index);
+    /// <summary>Reads cumulative travel at the displayed pose, or null for a pose measured locally.</summary>
+    WorldBodyTravel? Travel(int index) => null;
 
     /// <summary>Gets the in-place portal crossings each entity has made
     /// (<see cref="EntityContinuityKind.Carry"/>): a consumer that latched a world-space pose for an entity at one

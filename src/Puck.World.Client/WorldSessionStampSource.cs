@@ -269,6 +269,12 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     public int PoseEpoch(int index) => (TryBody(index: index, body: out var body) ? body.PoseEpoch : 0);
 
     /// <inheritdoc/>
+    public WorldBodyTravel? Travel(int index) =>
+        !m_mirror.TryPresentedPose(index, out _) && TryBody(index, out var body) && body.Active
+            ? body.Travel.At(body.CurrentPosition - body.PreviousPosition, Alpha)
+            : null;
+
+    /// <inheritdoc/>
     public WorldPoseCarries Carries => m_mirror.Carries;
 
     /// <inheritdoc/>

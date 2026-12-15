@@ -55,6 +55,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         public readonly Vector3[] BodyColor = new Vector3[length];
         public readonly BodyFacts[] Facts = new BodyFacts[length];
         public readonly int[] Generation = new int[length];
+        public readonly WorldBodyTravel[] Travel = new WorldBodyTravel[length];
+        public readonly WorldBodyTravel[] StartTravel = new WorldBodyTravel[length];
         public readonly float[] Heading = new float[length];
         public readonly byte[] Kit = new byte[length];
         public readonly ushort[] Look = new ushort[length];
@@ -72,6 +74,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             BodyColor.CopyTo(array: grown.BodyColor, index: 0);
             Facts.CopyTo(array: grown.Facts, index: 0);
             Generation.CopyTo(array: grown.Generation, index: 0);
+            Travel.CopyTo(grown.Travel, 0);
+            StartTravel.CopyTo(grown.StartTravel, 0);
             Heading.CopyTo(array: grown.Heading, index: 0);
             Kit.CopyTo(array: grown.Kit, index: 0);
             Look.CopyTo(array: grown.Look, index: 0);
@@ -787,7 +791,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 Contact: (entry.Kit < Contacts.Length) ? Contacts[entry.Kit] : WorldBodyContactMode.Overlap,
                 Wears: entry.Wears,
                 Facts: entry.Facts
-            );
+            ) { Travel = entry.Travel };
         }
         // Reads one slot into bodies and notes it in changed when it differs from the base's, reporting whether its
         // active flag moved.
@@ -910,7 +914,10 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     public readonly record struct Body(bool Active, WorldEntityAddress Address, int PoseEpoch, string? PlacementId,
         Vector3 PreviousPosition, Quaternion PreviousOrientation, Vector3 CurrentPosition, Quaternion CurrentOrientation,
         Vector3 Color, WorldLook Look, FixedWorldCollider? Collider, WorldBodyContactMode Contact, ReadOnlyMemory<short> Wears = default,
-        BodyFacts Facts = default);
+        BodyFacts Facts = default) {
+        /// <summary>The path travelled through the current pose, including deliveries no frame read.</summary>
+        public WorldBodyTravel Travel { get; init; }
+    }
 
     // Publishes the entity table, inputs and arrival history as one complete image (see m_images). Called by a writer
     // holding m_snapshotWriteGate once its writes are done.
@@ -973,7 +980,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         PoseEpoch: m_poses.PoseEpoch(index: index),
         PreviousOrientation: m_poses.PreviousOrientation(index: index),
         PreviousPosition: m_poses.PreviousPosition(index: index),
-        Wears: extras.Wears[index]
+        Wears: extras.Wears[index],
+        Travel: extras.Travel[index]
     );
     // Grows the pose table and the extras to hold a slot before a writer touches it, and returns the extras the writer
     // writes. Under m_snapshotWriteGate; the index is a body index (WorldBodiesLimits.IsBodyIndex).
@@ -1012,7 +1020,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         byte Kit,
         float Heading,
         BodyFacts Facts,
-        short[]? Wears
+        short[]? Wears,
+        WorldBodyTravel Travel
     );
     private sealed class SnapshotImage(long arrivalTimestamp) {
         public ImageEntry[] Entries = [];
@@ -1373,6 +1382,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                     (extras.Heading[index] != entry.Heading) ||
                     !string.Equals(a: m_poses.PlacementId(index: index), b: entry.PlacementId, comparisonType: StringComparison.Ordinal)
                 );
+                var replaced = extras.Generation[index] != entry.Generation;
                 var woreOther = !entry.Wears.Span.SequenceEqual(other: extras.Wears[index]);
 
                 moved |= woreOther;
@@ -1399,6 +1409,18 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                     easeCorrections: false,
                     entry: in entry
                 );
+                if (admitted) {
+                    // The interval's previous endpoint already includes any portal carry. An edit
+                    // at the same tick replaces its last leg, and a cut starts a new path.
+                    var held = extras.Travel[index];
+                    if (replaced || admission.Step == WorldPoseStep.Seeded || !entry.Active) {
+                        extras.StartTravel[index] = extras.Travel[index] = default;
+                    } else {
+                        if (elapsed) { extras.StartTravel[index] = held; }
+                        extras.Travel[index] = extras.StartTravel[index].Advance(entry.Position - m_poses.PreviousPosition(index));
+                    }
+                    moved |= held != extras.Travel[index];
+                }
                 if (moved || (admitted && (admission.Step != WorldPoseStep.Interpolated))) {
                     _ = m_deliveredChanges.Add(index: index);
                 }

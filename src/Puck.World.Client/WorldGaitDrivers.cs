@@ -73,9 +73,10 @@ public static class WorldGaitDrivers {
     /// <see langword="null"/>, which leaves both unscaled.</param>
     /// <param name="led">Set, per driver row, to whether a state-cell driver read the presenting seat's guess on its lead
     /// this frame in place of its cell; empty records nothing.</param>
+    /// <param name="path">Travel through accepted pose intervals since the previous read, when available.</param>
     /// <returns>The work performed and whether a later positive-time advance remains eligible, independently of
     /// output pose equality.</returns>
-    public static Activity Advance(CreationRig? rig, Span<float> phases, Span<float> weights, float deltaSeconds, BodyFacts facts, Vector3 position, Quaternion orientation, ref Vector3 lastPosition, ref Quaternion lastOrientation, ref bool seeded, ref WorldEntityAddress lastAddress, ref float easedSpeed, WorldEntityAddress address, WorldRigReads? reads = null, WorldGaitKinematics? kinematics = null, WorldDefinition? definition = null, Span<bool> led = default) {
+    public static Activity Advance(CreationRig? rig, Span<float> phases, Span<float> weights, float deltaSeconds, BodyFacts facts, Vector3 position, Quaternion orientation, ref Vector3 lastPosition, ref Quaternion lastOrientation, ref bool seeded, ref WorldEntityAddress lastAddress, ref float easedSpeed, WorldEntityAddress address, WorldRigReads? reads = null, WorldGaitKinematics? kinematics = null, WorldDefinition? definition = null, Span<bool> led = default, WorldBodyTravel? path = null) {
         var drivers = rig?.Drivers;
 
         if (
@@ -105,7 +106,7 @@ public static class WorldGaitDrivers {
         // The eased speed is latched whether or not the creation declares any driver, so a look gaining one mid-run
         // reads a settled speed rather than a cold zero. It is ground speed: a jump or a fall is not a step, so
         // vertical travel never opens a stride or reads as cruising.
-        var groundTravel = new Vector2(
+        var groundTravel = path is { } measured ? (float)measured.Planar : new Vector2(
             x: travel.X,
             y: travel.Z
         ).Length();
@@ -133,14 +134,10 @@ public static class WorldGaitDrivers {
             return default;
         }
 
-        var planar = MathF.Min(
-            x: groundTravel,
-            y: MaxTravelPerFrame
-        );
-        var total = MathF.Min(
-            x: travel.Length(),
-            y: MaxTravelPerFrame
-        );
+        // The cap guards a single unobserved pose jump. A delivered path has already
+        // excluded discontinuities and can contain many complete, reversing strides.
+        var planar = path.HasValue ? groundTravel : MathF.Min(groundTravel, MaxTravelPerFrame);
+        var total = path is { } distance ? (float)distance.Total : MathF.Min(travelLength, MaxTravelPerFrame);
         // A zero delta reads no rate, never an infinite one.
         var perSecond = ((deltaSeconds > 0f)
             ? (1f / deltaSeconds)
