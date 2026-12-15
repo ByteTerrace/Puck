@@ -34,6 +34,8 @@ namespace Puck.SdfVm;
 /// entry to.</param>
 public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null, IReadOnlyList<uint>? ShadeGlosses = null, uint MeshEntries = 0u) {
     internal float ResidentReach { get; init; }
+    /// <summary>Distance to opaque haze over missing first floors, in metres. Null once coverage stands.</summary>
+    public float? LandingReach { get; init; }
 
     /// <summary>Returns the first vector of the binding table a view wears (<c>SdfWorldPackage.ShadeView</c>).</summary>
     /// <param name="view">The view's index in the frame.</param>
@@ -335,6 +337,9 @@ public static partial class SdfFrameBlock {
             far = tables.ResidentReach;
             haze = MathF.Max(frame.Settings.InteractionReach, 0.8f * far);
         }
+        // Positive W fades surfaces at the granted horizon. Negative W covers all layers,
+        // including a ray that would otherwise see sky through a missing first floor.
+        if (tables.LandingReach is { } landing) { haze = -MathF.Max(0.0001f, MathF.Min(landing, far)); }
         var quality = snapshot.Quality;
         var rate = (frame.Settings.ViewsRate ?? SdfViewsRate.Full);
 

@@ -127,7 +127,17 @@ public sealed partial class SdfMeshPathBake {
 
         _ = Interlocked.Increment(location: ref LiveStageCount);
         if (!urgent) { _ = Interlocked.Increment(location: ref QueuedStageCount); }
-        SubmitJob(admission: admission, job: new StageJob(bake: this, drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work, clock: clock));
+        var stage = new StageJob(bake: this, drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work, clock: clock);
+        // The pool's last-job rule can run a job above its budget. An interactive
+        // bake can yield a tier instead, so it owns admission through that decision.
+        if (admission.Memory is not null && LandsAhead && HostAccount.BoundsAuthoring) {
+            if (!group.Memory.TryReserve(admission.Peak)) {
+                ParkStage(group, stage, admission.Peak);
+                return;
+            }
+            admission = default;
+        }
+        SubmitJob(admission: admission, job: stage);
     }
 
     // A resume point of a stage: runs `next` now, or, when the stage's unit has held its worker for the pool's bound

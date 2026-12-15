@@ -190,7 +190,7 @@ public sealed class MemoryAdmissionLawTests {
     [Theory]
     [InlineData(2, 5)]
     [InlineData(5, 2)]
-    public void APlayerPaysForTheLargerProcessFootprintOnce(int residentGiB, int committedGiB) {
+    public void AProfileChargesResidentBytesAndReportsCommitSeparately(int residentGiB, int committedGiB) {
         var account = new MemoryAccount(installedPhysicalBytes: 32 * Gibibyte, clock: static () => 1,
             lowMemorySignaled: static () => false, availablePhysicalBytes: static () => 16 * Gibibyte,
             processUsage: () => (residentGiB * Gibibyte, committedGiB * Gibibyte));
@@ -198,18 +198,18 @@ public sealed class MemoryAdmissionLawTests {
         using var held = account.CreateOwner("scene");
         held.Change(Gibibyte, MemoryBacking.Managed);
         account.SetHostBar(6 * Gibibyte);
-        var limit = 2 * Gibibyte - account.Headroom;
+        var limit = (7 - residentGiB) * Gibibyte - account.Headroom;
         Assert.True(SpinWait.SpinUntil(() =>
             account.TryReadTotals(PhysicalMemory.Host, out var read, out _, out _) && read == limit,
             TimeSpan.FromSeconds(10)));
         var measured = account.ReadAdmission(PhysicalMemory.Host);
         Assert.Equal(residentGiB * Gibibyte, measured.PrivateResidentPeak);
         Assert.Equal(committedGiB * Gibibyte, measured.PrivateCommitPeak);
-        Assert.Equal(4 * Gibibyte, measured.PlayBeyondHeld);
-        Assert.Equal(5 * Gibibyte, measured.BarHeld);
+        Assert.Equal((residentGiB - 1) * Gibibyte, measured.PlayBeyondHeld);
+        Assert.Equal(residentGiB * Gibibyte, measured.BarHeld);
 
         using var work = account.CreateOwner("read", memoryClass: MemoryClass.Workspace);
-        var room = Gibibyte - account.Headroom;
+        var room = limit - Gibibyte;
         Assert.False(work.TryReserve(room + 1));
         Assert.True(work.TryReserve(room));
         using var copy = account.CreateOwner("copy", memoryClass: MemoryClass.Elastic);
@@ -219,7 +219,7 @@ public sealed class MemoryAdmissionLawTests {
     }
 
     [Fact]
-    public void DeviceGrowthAndHostReservationsSharePlayerCommitmentBetweenReadings() {
+    public void DeviceGrowthForecastCannotSpendResidentRoom() {
         var now = 1L;
         var commit = 4 * Gibibyte;
         var account = new MemoryAccount(installedPhysicalBytes: 32 * Gibibyte, clock: () => now,
@@ -237,15 +237,14 @@ public sealed class MemoryAdmissionLawTests {
 
         using var work = account.CreateOwner("read", memoryClass: MemoryClass.Workspace);
         using var region = account.ReserveDevice(RegionOwner, PhysicalMemory.Device, MemoryClass.Elastic);
-        var free = 2 * Gibibyte - account.Headroom;
-        Assert.True(work.TryReserve(free - Gibibyte));
-        Assert.False(region.TryReserve(3 * Gibibyte + 1));
+        var free = 4 * Gibibyte - account.Headroom;
+        Assert.True(work.TryReserve(free));
         Assert.True(region.TryReserve(3 * Gibibyte));
-        Assert.False(work.TryReserve(free - Gibibyte + 1));
+        Assert.False(work.TryReserve(free + 1));
         Assert.Equal(Gibibyte, account.ReadAdmission(PhysicalMemory.Host).DeviceCommitGrowth);
         Assert.True(Allocate(ledger, 2, Gibibyte, RegionFamily));
         var standing = account.ReadAdmission(PhysicalMemory.Host);
-        Assert.Equal(5 * Gibibyte, standing.BarHeld);
+        Assert.Equal(2 * Gibibyte, standing.BarHeld);
         Assert.Equal(Gibibyte, standing.DeviceCommitGrowth);
 
         // The same device byte moves from forecast to measured once, even if host pages never became resident.
@@ -263,7 +262,7 @@ public sealed class MemoryAdmissionLawTests {
         Assert.True(region.TryReserve(0L));
         Assert.True(ledger.CountReleased(allocation: 2, device: Device));
         Assert.True(ledger.CountReleased(allocation: 1, device: Device));
-        Assert.Equal(5 * Gibibyte, account.ReadAdmission(PhysicalMemory.Host).BarHeld);
+        Assert.Equal(2 * Gibibyte, account.ReadAdmission(PhysicalMemory.Host).BarHeld);
         work.ReleaseReservation();
     }
 
@@ -550,6 +549,26 @@ public sealed class MemoryAdmissionLawTests {
         Assert.Equal(230 * Mebibyte, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
         Assert.True(first.TryReserveWorkspace(351 * Mebibyte, Window));
         Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).PastPool);
+    }
+
+    [Fact]
+    public void AProfileBoundsColdBakeSlotsEvenWithOnlyAStandingReadback() {
+        var account = PoolAccount();
+        Assert.False(account.BoundsAuthoring);
+        account.SetHostBar(2 * Gibibyte, includeAuthoring: true);
+        Assert.True(account.BoundsAuthoring);
+        using var readback = Authoring(account, "readback");
+        using var slab = Authoring(account, "first slab");
+        Assert.True(readback.TryReserveStanding(64 * Mebibyte));
+        Assert.False(slab.TryReserveWorkspace(2 * Gibibyte, long.MaxValue));
+        Assert.True(slab.TryReserveWorkspace(64 * Mebibyte, long.MaxValue));
+        Assert.False(slab.TryReserve(2 * Gibibyte));
+        var before = account.ReadAdmission(PhysicalMemory.Host);
+        Assert.Equal(128 * Mebibyte, before.Promised);
+        Assert.Equal(0L, before.PastPool);
+        account.SetHostBar(null);
+        Assert.False(account.BoundsAuthoring);
+        Assert.True(slab.TryReserve(2 * Gibibyte));
     }
 
     [Fact]

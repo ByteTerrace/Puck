@@ -77,6 +77,7 @@ public sealed partial class SdfMeshPathBake {
             if (!interrupted) { return; }
             Volatile.Write(ref m_unattended, true);
             m_reloads.Clear();
+            DropWaitingStages();
             foreach (var (_, _, room, _) in m_parked) { room.Dispose(); }
             m_parked.Clear();
             if (m_detail is { } grant) { Volatile.Write(ref grant.HostCopyRequest, 0L); }
@@ -100,7 +101,7 @@ public sealed partial class SdfMeshPathBake {
 
     // The cut can be shown once its first complete set of draws stands.
     // An optional finer replacement does not hold a view with a usable floor.
-    internal bool MissingVisibleMeshes => m_holes > 0 || Volatile.Read(ref m_unshown) > 0;
+    internal bool MissingVisibleMeshes => m_waitingFloors > 0 || Volatile.Read(ref m_unshown) > 0;
 
     internal void ForgetTables(SdfWorldTables tables) {
         using (EnterGate(site: BakeGate.Observe)) {
@@ -121,7 +122,7 @@ public sealed partial class SdfMeshPathBake {
     // The counts of the groups still baking that each take reads.
     private readonly GroupTally m_tally = new();
     // The groups still baking that have nothing to draw, are demanded past a pixel and are not retired, as the latest
-    // Prioritize measured them; the holes of a bake before its meshes land (ObserveResidency counts the rest).
+    // Prioritize measured them. ObserveResidency also checks meshes with transfers outstanding.
     private int m_unshown;
 
     // What the bake counts for its done line, and what that line says (SdfMeshBakeReport, outside the bake's code identity):
@@ -636,6 +637,7 @@ public sealed partial class SdfMeshPathBake {
             }
             foreach (var (_, _, room, _) in m_parked) { room.Dispose(); }
             m_parked.Clear();
+            DropWaitingStages();
             m_drawRetries.Clear();
             m_reloads.Clear();
             if (m_detail is { } grant) { Volatile.Write(ref grant.HostCopyRequest, 0L); }
@@ -700,6 +702,34 @@ public sealed partial class SdfMeshPathBake {
         return result;
     }
 
+    // Only the presented cameras set the haze limit. A leader may have several distant copies.
+    // Keep the demand and the selector's grant intact so the hidden geometry keeps loading.
+    private float FloorDistance(Group group) {
+        if (CopiesOf(group) is not { } copies) {
+            var (center, half) = WorldBox(group);
+            return Demand.Display.DistanceTo(center, half);
+        }
+        var nearest = float.PositiveInfinity;
+        for (var at = 0; at < copies.Count; at++) {
+            var (center, half) = TransformDemandBox(group, m_copyPoses[copies[at]].Matrix);
+            nearest = MathF.Min(nearest, Demand.Display.DistanceTo(center, half));
+        }
+        return nearest;
+    }
+
+    private void SetLandingCoverage(SdfWorldTables tables, int missing, float nearest) {
+        m_waitingFloors = missing;
+        tables.LandingReach = missing == 0 ? null : float.IsFinite(nearest) ? nearest : 0f;
+    }
+
+    internal void ObserveCoverage(float? landingReach, bool withheld) {
+        m_holes = 0;
+        if (withheld || Demand.Display.RenderedCount == 0 || !MissingVisibleMeshes) { return; }
+        if (landingReach is >= 0f && float.IsFinite(landingReach.Value)) { m_hazeFrames++; return; }
+        m_holes = Math.Max(m_waitingFloors, Volatile.Read(ref m_unshown));
+        m_holeFrames++;
+    }
+
     /// <summary>Stamps, on the frame's thread after the frame's mesh region is staged, each group the bake has finished and
     /// each whose mesh's words the region holds, which <see cref="DescribeResidency"/> times from the bake's start,
     /// reads what the frame's draws ask of the region and the meshes it refuses, which the next frame's tiers are
@@ -714,7 +744,10 @@ public sealed partial class SdfMeshPathBake {
 
         // A mutable local, not a using variable, which reads each part of the hold under its own site (Continue). A gate
         // another thread holds defers the observation to a later frame rather than hold the frame behind it.
-        if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_observeDeferred, scope: out var scope)) { return; }
+        if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_observeDeferred, scope: out var scope)) {
+            if (MissingVisibleMeshes || tables.DrawsAwaitMeshes) { tables.LandingReach = 0f; }
+            return;
+        }
 
         try {
             if (!ReferenceEquals(m_observedTables, tables)) {
@@ -738,7 +771,7 @@ public sealed partial class SdfMeshPathBake {
             }
             if (m_evictions.Count == 0) { OfferDetail(tables); }
             if (m_allResident && m_landed.IsEmpty) {
-                m_holes = 0;
+                SetLandingCoverage(tables, 0, float.PositiveInfinity);
                 return;
             }
             // The groups that landed or were drawn again since the last frame join the set walked here.
@@ -746,7 +779,15 @@ public sealed partial class SdfMeshPathBake {
 
             var now = Stopwatch.GetTimestamp();
             var dressed = m_dressedRevision == m_productRevision && tables.MeshReadiness.Outcome != SdfProductOutcome.Pending;
-            var holes = Volatile.Read(location: ref m_unshown);
+            var missing = Volatile.Read(ref m_unshown);
+            var nearest = float.PositiveInfinity;
+            if (missing > 0) {
+                foreach (var group in m_groups) {
+                    if (group.HoleEpoch != m_holeEpoch || (group.HoleBits & 2) == 0) { continue; }
+                    nearest = MathF.Min(nearest, FloorDistance(group));
+                    if (nearest == 0f) { break; }
+                }
+            }
 
             for (var at = (m_unresident.Count - 1); (at >= 0); at--) {
                 var group = m_unresident[at];
@@ -757,6 +798,13 @@ public sealed partial class SdfMeshPathBake {
                 }
                 if (group.LandedAt == 0) { group.LandedAt = now; }
                 var owesMesh = group.Mesh is { } mesh && AnyPiece(mesh, tables, static (region, piece) => region.OwesMesh(piece));
+                // Test the displayed mesh before placement can defer or refuse the incoming product.
+                // A standing predecessor covers the whole exchange, even while its successor owes words.
+                if (group.InView && group.HasDemandBox && group.Priority > 1f && !Dormant(group) &&
+                    group.Shown is { } shown && AnyPiece(shown, tables, static (region, piece) => region.OwesMesh(piece))) {
+                    missing++;
+                    nearest = MathF.Min(nearest, FloorDistance(group));
+                }
                 var awaited = AwaitedByStandIn(group);
                 if (!group.NamesAhead && group.CpuOutcome == SdfProductOutcome.Ready && group.Mesh is { } product &&
                     (awaited || ((refused > 0 || owesMesh || group.RefusedFrames > 0) && DressedCopiesOf(group) is not { Count: 0 }))) {
@@ -766,17 +814,13 @@ public sealed partial class SdfMeshPathBake {
                     }
                     if (state == AheadState.Refused || (awaited && state == AheadState.Landing)) { continue; }
                 }
-                // A landed group in reach whose drawn mesh's words the region owes is a hole, as is one still bringing its
-                // first mesh (m_unshown).
-                if (!group.Retired && group.InView && !Dormant(group: group) && group.HasDemandBox && (group.Shown is { } shown) && AnyPiece(mesh: shown, tables: tables, test: static (region, piece) => region.OwesMesh(mesh: piece)) && (group.Priority > 1f)) { holes++; }
                 // A mesh is resident once the frame's draws name it and the region owes none of its words; one the
                 // current draws do not name (a template no copy draws) costs the region nothing and counts too.
                 if (!group.PlacementRefused && group.Mesh is not null && (!dressed || owesMesh)) { continue; }
                 group.ResidentAt = now;
                 DropUnresident(at: at);
             }
-            m_holes = holes;
-            if (holes > 0) { m_holeFrames++; }
+            SetLandingCoverage(tables, missing, nearest);
             m_allResident = ((m_unresident.Count == 0) && (DoneThrough() >= m_groups.Count));
         } finally {
             scope.Dispose();
@@ -863,6 +907,7 @@ public sealed partial class SdfMeshPathBake {
     private void RetryDraws(SdfFrame frame) {
         var request = ResumeReloads();
         if (!LandsAhead) { return; }
+        request = Math.Max(request, ResumeStages());
         if (m_detail is { } grant) { ObserveCopies(grant, request); }
         var started = 0;
         for (var at = m_drawRetries.Count - 1; at >= 0 && started < SdfMeshTier.FirstsPerFrame; at--) {
@@ -1312,7 +1357,7 @@ public sealed partial class SdfMeshPathBake {
             // The detail budget's debt (SdfMeshTier): the groups that still owe a finer tier, the worst
             // such group's cell in display pixels and the longest wait, now and since the bake started, the finer tiers
             // landed, and the resident triangles by the tier they were baked at.
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" copy-refusals={m_copyRefusals} parked-copies={m_parked.Count}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" copy-refusals={m_copyRefusals} parked-copies={m_parked.Count} workspace-refusals={m_workspaceRefusals} parked-stages={m_waitingStages.Count}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name

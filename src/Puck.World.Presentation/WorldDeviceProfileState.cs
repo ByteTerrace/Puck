@@ -140,7 +140,7 @@ public sealed class WorldDeviceProfileState {
     // one whose bars the account holds.
     private Selection ApplyLocked(WorldDeviceProfile? profile, string source, string? adapter, string? table) {
         MemoryAccount.Shared.SetDeviceBar(bytes: profile?.DeviceMemoryBytes);
-        MemoryAccount.Shared.SetHostBar(bytes: profile?.HostMemoryBytes);
+        MemoryAccount.Shared.SetHostBar(bytes: profile?.HostMemoryBytes, includeAuthoring: true);
 
         var selection = new Selection(Profile: profile?.Name, Source: source, Adapter: adapter, Table: table, DeviceMemoryBytes: profile?.DeviceMemoryBytes, HostMemoryBytes: profile?.HostMemoryBytes);
 

@@ -243,6 +243,8 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, bool o
         weights *= (1.0 - fidelity);
 
         float3 kinds = max(weights, skyAir.weights);
+        float landing = -passGroup.viewClip.w;
+        if (landing > 0.0) { kinds.y = 1.0; }
         // The sky and the bodies light the air only as far as the air about the camera sees them open (airLight): a
         // closed room's air is not lit by the sky outside it, and a view whose camera sample is unknown lights none.
         float airLight = saturate(passGroup.airLight);
@@ -299,6 +301,13 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, bool o
         // through it; the recorder binds the light only while the frame flies any.
         if (!geometryOnly && sdfParticleLightBound()) {
             color += (sdfParticleLightOf((float2(id.xy) + 0.5), SdfParticleLightDirect) + sdfCompositeParticlesBehind(id.xy));
+        }
+        // The first visible floor can be nearer than interaction reach. Preserve
+        // foreground hits and cover even a complete miss at the landing boundary.
+        if (landing > 0.0) {
+            float fade = (t > 0.0) ? smoothstep(0.8 * landing, landing, t) : 1.0;
+            color = lerp(color, hazeColor, fade);
+            if (geometryOnly) { litColor.a = lerp(coverage, 1.0, fade); }
         }
 #ifndef SDF_COMPOSITE_ORDINARY
         if (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST) {

@@ -14,7 +14,7 @@ namespace Puck.SdfVm;
 // demand asks a tier past its floor (SdfMeshBakeGroup.AtFloor) draws that coarser lattice and keeps no floor beside
 // it: its own product is the coarsest thing it shows.
 //
-// The invariant: a group in reach either draws a mesh whose words stand, or is counted as a hole (ObserveResidency, with Prioritize's count of those still bringing a first mesh). The one
+// A group in reach draws a standing mesh, keeps its last complete view, or lies behind the first landing's haze. The one
 // door every drawn mesh passes is Group.Shown, read by the dresser through FrameAccess.MeshOf; the floor reaches it as
 // the arrival's own product, as the replaced group's shown mesh while a finer tier lands ahead (ShowReplaced, the one
 // place a replacement keeps its predecessor's floor), and as the product an eviction puts in a refused group's place.
@@ -34,6 +34,8 @@ public sealed partial class SdfMeshPathBake {
     private long m_unstoredEvicted;
     private long m_evicted;
     private long m_evictedBytes;
+    private int m_waitingFloors;
+    private long m_hazeFrames;
     private int m_holes;
     private long m_holeFrames;
 
@@ -494,7 +496,7 @@ public sealed partial class SdfMeshPathBake {
                 } else { traced++; }
             }
             judging = (Volatile.Read(location: ref m_judgeOwner)?.Unsettled ?? 0);
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-not-ready={notReady} floor-bake-failed={bakeFailed} floor-evicted={evicted} floor-promoted={Interlocked.Read(ref m_promotedFloors)} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B evicted-unstored={m_unstoredEvicted}B holes={m_holes} hole-frames={m_holeFrames}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-not-ready={notReady} floor-bake-failed={bakeFailed} floor-evicted={evicted} floor-promoted={Interlocked.Read(ref m_promotedFloors)} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B evicted-unstored={m_unstoredEvicted}B floor-missing={m_waitingFloors} haze-frames={m_hazeFrames} holes={m_holes} hole-frames={m_holeFrames}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-floor={traced} trace-drawn={drawn} trace-admitted={Interlocked.Read(location: ref m_admittedFloors)} trace-declined={Interlocked.Read(location: ref m_declinedFloors)} trace-kept={Interlocked.Read(location: ref m_keptVerdicts)} trace-judging={judging}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-tier-b={alternatives} trace-tier-b-pending={tracePending} trace-tier-b-refused={traceRefused} trace-tier-b-bytes={traceBytes}B trace-tier-b-admitted={Interlocked.Read(ref m_traceAdmitted)} trace-tier-b-declined={Interlocked.Read(ref m_traceDeclined)} trace-tier-b-unavailable={m_traceUnavailable}");
             for (var kind = 0; (kind < bytes.Length); kind++) {

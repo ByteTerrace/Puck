@@ -485,6 +485,18 @@ public sealed class SdfFrameBlockLawTests {
             );
         }
     }
+    [Theory]
+    [InlineData(0f, -0.0001f)]
+    [InlineData(2f, -2f)]
+    [InlineData(null, 0f)]
+    public void FirstLandingCoversTheEyeAndClearsWhenTheFloorStands(float? distance, float encoded) {
+        var block = new byte[SdfFrameBlock.SizeBytes];
+        var tables = new SdfPassValues(0, 1, 0, 0) { LandingReach = distance };
+        SdfFrameBlock.Write(block, tables, Frame(), 0, 300u, 200u);
+        var offset = (int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(SdfWorldPackage.ViewClip);
+        Assert.Equal(encoded, BitConverter.ToSingle(block, offset + 3 * sizeof(float)));
+    }
+
     // A view's grid is its own: of two views of one frame, the one that draws a grid carries it in its block and the other
     // carries no flags, so one seat can build on a grid while another plays.
     [Fact]

@@ -75,7 +75,8 @@ public static partial class SdfWorldPackage {
     public const string HistoryTrail = "historyTrail";
     /// <summary>The pass-group value holding the view's clip (<c>SdfViewClip</c>): the volume about the view's centre ray
     /// whose surfaces the mesh raster discards, x its depth along the forward axis from the eye, zero for a view that
-    /// clips nothing, y its radius at the eye and z the radius it gains a unit of depth, in world units
+    /// clips nothing, y its radius at the eye and z the radius it gains a unit of depth. Positive w starts the
+    /// residency horizon fade. Negative w gives the negated distance to full first-landing haze. All use world units
     /// (<c>float4</c>).</summary>
     public const string ViewClip = "viewClip";
     /// <summary>The pass-group value holding the forward distance of the view camera's own near plane, in world units,

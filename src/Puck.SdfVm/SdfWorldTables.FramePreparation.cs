@@ -246,6 +246,7 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets or sets the exposures of the views of the latest packed frame, which their pass blocks carry; none
     /// exposes every view by one.</summary>
     public SdfViewExposures? ViewExposures { get; set; }
+    internal float? LandingReach { get; set; }
     /// <summary>Gets what every pass block of the latest packed frame takes from the tables: the bound screens, the
     /// instance-mask width, the mesh draws (the bound of the mesh hit door, zero on a frame <see cref="ForceHitBound"/>
     /// armed), the look entries (the bound of every look-entry word read), the debug view mode, the views' exposures, the field views, the lights the residency shades
@@ -266,7 +267,7 @@ public sealed partial class SdfWorldTables {
         ShadeDefaultReady: m_shadeDefaultReady,
         ShadeViews: m_shadeViewFirsts,
         ShadeGlosses: m_shadeGlossFirsts
-    ) { ResidentReach = Grant.ResidentReach };
+    ) { ResidentReach = Grant.ResidentReach, LandingReach = LandingReach };
 
     // Frames still to prepare with the hit door's bound forced to zero, and whether the frame being prepared is one.
     private int m_hitBoundArmed;

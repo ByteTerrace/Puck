@@ -16,6 +16,74 @@ public sealed partial class SdfMeshPathBake {
     // owner that reserves them in the copy's own allowance, waiting for room (ResumeParked). Under the gate.
     private readonly List<(Group Group, long Bytes, MemoryAccount.Owner Room, Action Work)> m_parked = [];
     private long m_copyRefusals;
+    private long m_workspaceRefusals;
+    private readonly List<(Group Group, StageJob Stage, long Peak, long Since)> m_waitingStages = [];
+    private Group? m_waitingSlab;
+    private long m_waitingSlabPeak;
+    private long m_waitingSlabSince;
+    private bool m_waitingReadback;
+
+    private void AwaitWorkspace(Group group, long peak, bool readback) {
+        if (!LandsAhead || m_waitingSlab is not null || !HostAccount.BoundsAuthoring) { return; }
+        m_waitingSlab = group;
+        m_waitingSlabPeak = peak;
+        m_waitingSlabSince = m_preparedFrames;
+        m_waitingReadback = readback;
+    }
+
+    // The stage owns one work reference until it is submitted or discarded. Its inputs
+    // stay charged, but the unused portion of the preceding stage's reservation goes back.
+    private void ParkStage(Group group, StageJob stage, long peak) {
+        group.Memory.Narrow(group.Memory.Bytes);
+        Publish(group: group, site: BakeGate.Land, apply: () => {
+            if (group.Retired || !GroupList.Holds(group) || m_unattended) { stage.Discard(); return; }
+            m_waitingStages.Add((group, stage, peak, m_preparedFrames));
+        });
+    }
+
+    private void DropWaitingStages() {
+        foreach (var wait in m_waitingStages) { wait.Stage.Discard(); }
+        m_waitingStages.Clear();
+        m_waitingSlab = null;
+    }
+
+    private long ResumeStages() {
+        var request = 0L;
+        for (var at = m_waitingStages.Count - 1; at >= 0; at--) {
+            var (group, stage, peak, since) = m_waitingStages[at];
+            var current = !group.Retired && GroupList.Holds(group);
+            if (current && group.Memory.TryReserve(peak)) {
+                m_waitingStages.RemoveAt(at);
+                SubmitJob(stage);
+                continue;
+            }
+            if (current && m_preparedFrames - since < MostAheadFrames) {
+                request = Math.Max(request, peak - group.Memory.Bytes);
+                continue;
+            }
+            m_waitingStages.RemoveAt(at);
+            stage.Discard();
+            if (current) { RefuseWorkspace(group); }
+        }
+        if (m_waitingSlab is { } slab) {
+            var waiting = m_waitingReadback ? Volatile.Read(ref m_readbackRefusedEpoch) >= 0 : Volatile.Read(ref m_workspaceBlocked);
+            if (slab.Retired || !GroupList.Holds(slab) || slab.Admitted || slab.Done || slab.Next is null ||
+                (m_waitingReadback ? !waiting : slab.Next.Value.Slab != 0)) {
+                m_waitingSlab = null;
+            } else if (waiting && m_preparedFrames - m_waitingSlabSince >= MostAheadFrames) {
+                m_waitingSlab = null;
+                RefuseWorkspace(slab);
+            } else {
+                request = Math.Max(request, m_waitingReadback ? m_waitingSlabPeak : m_waitingSlabPeak - slab.Memory.Bytes);
+            }
+        }
+        return request;
+    }
+
+    private void RefuseWorkspace(Group group) {
+        m_workspaceRefusals++;
+        RefuseHostProduct(group, stored: false, workspace: true);
+    }
 
     // Count prepared frames, not a worker's attempts to take a job. A burst of denied copies gets
     // the same exchange interval as a denied placement. PrepareFrame has joined demand before a
@@ -43,12 +111,12 @@ public sealed partial class SdfMeshPathBake {
     // A refused replacement gives back its predecessor through FinishReplacements. An arrival
     // with no coverage can try a cheaper rung. Never start a fresh bake for a sound stored entry
     // whose read was refused, since the bake needs more memory than the read.
-    private void RefuseHostProduct(Group group, bool stored) {
+    private void RefuseHostProduct(Group group, bool stored, bool workspace = false) {
         group.Contouring = false;
         group.Joined = null;
         group.Waiter = null;
         CompleteDraw(group, SdfProductOutcome.ShapeRefused,
-            reason: stored ? "host refused stored mesh" : "host refused mesh publication");
+            reason: workspace ? "host refused bake workspace" : stored ? "host refused stored mesh" : "host refused mesh publication");
         if (group.Fill || group.Replaces is { DrawsOwn: true, Shown: not null }) { return; }
         for (var tier = group.Tier + 1; tier <= group.CoarsestTier; tier++) {
             if (stored && StoresRung(group, tier, group.Identity) != true) { continue; }

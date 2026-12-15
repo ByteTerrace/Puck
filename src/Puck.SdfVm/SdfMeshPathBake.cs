@@ -1697,6 +1697,7 @@ public sealed partial class SdfMeshPathBake {
                 var answers = ((readback + next.OutputBytes) <= ReadbackRoom);
 
                 if (!answers || !PromiseReadback(taking: (readback + next.OutputBytes))) {
+                    if (answers && m_readbackRefusedEpoch >= 0) { AwaitWorkspace(group, ReadbackBytes, readback: true); }
                     startersWait |= (finisher && TakeOrder.Urgent(rank: rank));
                     stop = 4;
                     continue;
@@ -1724,6 +1725,7 @@ public sealed partial class SdfMeshPathBake {
                     if (peak >= leastDeferred) { continue; }
                     if (!group.Memory.TryReserveWorkspace(peak, SdfGpuWork.WorkspaceWindow)) {
                         leastDeferred = peak;
+                        AwaitWorkspace(group, peak, readback: false);
                         if (!group.DeferredReported) {
                             SdfMeshBakeReport.Deferred(account: HostAccount, admitted: admitted, peak: peak, residency: Residency, selector: group.Selector);
                             group.DeferredReported = true;

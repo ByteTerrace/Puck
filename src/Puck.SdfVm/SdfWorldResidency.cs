@@ -1226,6 +1226,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             return false;
         }
 
+        MeshPathBake.ObserveCoverage(tables.PassValues.LandingReach, HoldingCut || FrameWithheld || SourceWaiting is not null || Waking is not null);
         NoteFrameShown();
         _ = Volatile.Read(location: ref m_ready).TrySetResult();
 

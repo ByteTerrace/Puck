@@ -19,12 +19,9 @@ public enum MemoryCategory {
     Metadata,
 }
 /// <summary>
-/// Which allowance a host owner's storage draws on. A device profile's authored host bar
-/// (<see cref="MemoryAccount.SetHostBar"/>) is a play budget: it bounds what a player's process holds while playing. Work
-/// a player never does (a bake's workspaces, its readback, the store's writes of what it baked) draws on the machine's
-/// measured headroom instead, as an engine cooks offline on a workstation and a player never pays the cook. A player's
-/// build never bakes; if it ever did, its authoring work falls back to the play bar
-/// (<see cref="MemoryAccount.SetAuthoringOnPlayBar"/>) and degrades there, never failing.
+/// Which allowance a host owner's storage draws on. Offline authoring uses measured machine headroom.
+/// A player or an active device profile charges the bake, its readback and store writes to play's
+/// host budget alongside the world it is preparing.
 /// </summary>
 public enum MemoryAllowance {
     /// <summary>The play working set: resident meshes, region copies, staging, caches, store reads, the lighting. Held to
@@ -184,22 +181,27 @@ public sealed class MemoryAccount {
     private long HostBudget => Math.Min(m_hostBar ?? DefaultBudget, m_budget ?? DefaultBudget);
     // A player has one process budget. Leave the sampled part no owner paid for out of both
     // the promises it can make and the remaining room for a direct charge.
-    // A discrete block can have a private, nonresident driver mapping as large as the block.
-    // The process reading already paid for the standing blocks. Price growth since then at
-    // one byte per new byte, including unredeemed grants and reservations. A returned block
-    // never lowers the measured process footprint before the next reading.
+    // Discrete growth forecasts driver commitment between samples. The resident
+    // bar charges host-visible blocks and the measured excess over host owners.
     private long? m_deviceAtSample;
     private long m_heldAtCommitPeak;
     private long m_deviceAtCommitPeak;
-    private bool MirrorsDevice => m_authoringOnPlayBar && m_hostBar is not null && m_deviceAtSample.HasValue;
+    private bool MirrorsDevice => AuthoringOnPlayBar && m_hostBar is not null && m_deviceAtSample.HasValue;
     private long DeviceGrowth(long promised) => MirrorsDevice
         ? Math.Max(0L, HeldOf(PhysicalMemory.Device) + promised - m_deviceAtSample.GetValueOrDefault())
         : 0L;
-    private long PlayOverhead => m_authoringOnPlayBar && m_hostBar is not null
-        ? m_playBeyondHeld + DeviceGrowth(PlayPromisedOf(PhysicalMemory.Device))
+    private long PlayOverhead => AuthoringOnPlayBar && m_hostBar is not null
+        ? m_playBeyondHeld
         : 0L;
     // Whether a player's build counts authoring owners (MemoryAllowance.Authoring) as play.
-    private bool m_authoringOnPlayBar;
+    private bool m_playerBudget;
+    private bool m_profileBudget;
+    private bool AuthoringOnPlayBar => m_playerBudget || m_profileBudget;
+
+    /// <summary>Whether a visible bake must settle within an active host bar.</summary>
+    public bool BoundsAuthoring {
+        get { lock (m_gate) { return AuthoringOnPlayBar && m_hostBar.HasValue; } }
+    }
     private long m_negativeResiduals;
 
     // The account owns its rows from RecordCurrent through the next publication. Only the immutable
@@ -399,7 +401,7 @@ public sealed class MemoryAccount {
         var allocated = GC.GetTotalAllocatedBytes(precise: false);
 
         lock (m_gate) {
-            if (m_authoringOnPlayBar) { return false; }
+            if (AuthoringOnPlayBar) { return false; }
         }
         ReturningAllocator?.Collect();
         lock (m_gate) {
@@ -476,18 +478,19 @@ public sealed class MemoryAccount {
     public void SetBudget(long? bytes) => SetBudget(bytes: bytes, pool: PhysicalMemory.Host);
     /// <summary>Selects the profile's host bar, the play budget: play admissions (<see cref="MemoryAllowance.Play"/>)
     /// count what play owners hold and are promised against it less the headroom; fixed play storage may spend the
-    /// headroom. A player's admissions include the excess of resident holdings or private commit
-    /// over what the owners already name. Source builds count the resident excess for pressure
-    /// (<see cref="ServicePressure"/>). Authoring owners never count against it unless the process is a player's
-    /// (<see cref="SetAuthoringOnPlayBar"/>). Selecting a profile restores its budget after an operator override.</summary>
+    /// headroom. A player's admissions include the excess of private resident bytes over host owners.
+    /// A profile can bring a checkout's authoring work under the same limit for the duration of that profile.
+    /// Selecting a profile restores its budget after an operator override.</summary>
     /// <param name="bytes">The authored bar in bytes, or null to return to machine-derived admission.</param>
-    public void SetHostBar(long? bytes) {
+    /// <param name="includeAuthoring">Count authoring owners while this bar is active.</param>
+    public void SetHostBar(long? bytes, bool includeAuthoring = false) {
         if (bytes is < 0) { throw new ArgumentOutOfRangeException(nameof(bytes)); }
         bool lowered;
         lock (m_availableGate) {
             lock (m_gate) {
                 var before = HostBudget;
                 m_hostBar = bytes;
+                m_profileBudget = includeAuthoring && bytes.HasValue;
                 m_budget = null;
                 Volatile.Write(ref m_availableAt, 0);
                 if (bytes is null) {
@@ -509,13 +512,11 @@ public sealed class MemoryAccount {
         }
         LimitChanged(lowered: lowered);
     }
-    /// <summary>Sets whether authoring owners (<see cref="MemoryAllowance.Authoring"/>) count as play: a player's build
-    /// sets it, since it never bakes and, if it ever did, its work must degrade under the play bar rather than draw on
-    /// headroom the player never offered. Otherwise authoring draws on the machine's room alone.</summary>
+    /// <summary>Sets whether authoring owners count as play even without a device profile.</summary>
     /// <param name="onPlayBar">Whether authoring storage is held to the play bar.</param>
     public void SetAuthoringOnPlayBar(bool onPlayBar) {
         lock (m_gate) {
-            m_authoringOnPlayBar = onPlayBar;
+            m_playerBudget = onPlayBar;
             NotePressure(pool: PhysicalMemory.Host);
         }
         SignalRoom();
@@ -839,7 +840,8 @@ public sealed class MemoryAccount {
         lock (m_gate) {
             // TryReserveWithin can reserve scratch alone. That exception never grants the
             // destination the extra bytes its elastic owner will ask for during the decode.
-            if (m_lowMemory || (m_reserved > 0 && !Fits(PhysicalMemory.Host, workspace))) { return false; }
+            if (m_lowMemory || (m_reserved > 0 && !Fits(PhysicalMemory.Host, workspace)) ||
+                (AuthoringOnPlayBar && !FitsHostBar(PhysicalMemory.Host, workspace))) { return false; }
             return elastic == 0 || FitsHostBar(PhysicalMemory.Host, workspace + elastic);
         }
     }
@@ -1022,17 +1024,15 @@ public sealed class MemoryAccount {
             lock (m_gate) {
                 // A bar lifted while the read ran leaves nothing to record against (SetHostBar cleared it).
                 if (m_hostBar is null) { return; }
-                var charged = m_authoringOnPlayBar ? Math.Max(bytes, process.PrivateCommit ?? 0L) : bytes;
                 var before = PlayOverhead;
                 var device = Math.Min(deviceBefore, HeldOf(PhysicalMemory.Device));
                 m_deviceAtSample = process.PrivateCommit.HasValue ? device : null;
-                RecordBeyond(Math.Max(0L, charged - Math.Min(hostOwnersBefore, HeldOf(PhysicalMemory.Host))));
+                RecordBeyond(Math.Max(0L, bytes - Math.Min(hostOwnersBefore, HeldOf(PhysicalMemory.Host))));
                 if (process.PrivateCommit is { } peak && peak > m_privateCommitPeak) {
                     m_privateCommitPeak = peak;
                     m_heldAtCommitPeak = bytes;
                     m_deviceAtCommitPeak = device;
                 }
-                if (MirrorsDevice) { NotePressure(pool: PhysicalMemory.Device); }
                 if (PlayOverhead < before) { SignalRoom(); }
                 // Each peak keeps who held what at its sample, so a peak past the budget names its part.
                 if ((bytes > m_privateResidentPeak) || (committed > m_allocatorPeakSplit.AllocatorCommitted)) {
@@ -1053,7 +1053,7 @@ public sealed class MemoryAccount {
     private void RecordBeyond(long beyond) {
         m_privateBeyondHeld = beyond;
         m_authoringRan |= ((AuthoringSum(bytes: m_ownerHeld) + AuthoringSum(bytes: m_ownerPromised)) != 0L);
-        if (m_authoringOnPlayBar || !m_authoringRan) {
+        if (AuthoringOnPlayBar || !m_authoringRan) {
             m_preAuthoringBeyond = beyond;
             m_playBeyondHeld = beyond;
         } else {
@@ -1065,7 +1065,7 @@ public sealed class MemoryAccount {
     // play holds in the host pool and play's part of the private bytes beyond it. A process's working set is not it: that
     // counts shared images and mapped files, and in a developer's process the bake's authoring storage, none of which the
     // bar bounds.
-    private long BarHeld => PlayHeldOf(PhysicalMemory.Host) + m_playBeyondHeld + DeviceGrowth(0L);
+    private long BarHeld => PlayHeldOf(PhysicalMemory.Host) + m_playBeyondHeld;
     // The most BarHeld and the bytes the process holds as its own have read at a sample of the bytes beyond (ReadBeyond),
     // since the bar was set; zero without one.
     private long m_barPeak;
@@ -1096,8 +1096,8 @@ public sealed class MemoryAccount {
     }
     // Under m_gate: what authoring owners hold and have promised apart from play; nothing in a player's build, whose
     // authoring counts as play.
-    private long AuthoringHeld => (m_authoringOnPlayBar ? 0L : AuthoringSum(bytes: m_ownerHeld));
-    private long AuthoringPromised => (m_authoringOnPlayBar ? 0L : AuthoringSum(bytes: m_ownerPromised));
+    private long AuthoringHeld => (AuthoringOnPlayBar ? 0L : AuthoringSum(bytes: m_ownerHeld));
+    private long AuthoringPromised => (AuthoringOnPlayBar ? 0L : AuthoringSum(bytes: m_ownerPromised));
     private static long AuthoringSum(long[] bytes) {
         var sum = 0L;
 
@@ -1108,7 +1108,7 @@ public sealed class MemoryAccount {
     // An owner's index in the by-allowance-and-class arrays.
     private static int OwnerIndexOf(MemoryAllowance allowance, MemoryClass memoryClass) => ByClass(major: ((int)allowance), memoryClass: memoryClass);
     // Under m_gate: whether an owner's allowance draws on the machine's room apart from the play bar.
-    private bool Apart(MemoryAllowance allowance) => ((allowance == MemoryAllowance.Authoring) && !m_authoringOnPlayBar);
+    private bool Apart(MemoryAllowance allowance) => ((allowance == MemoryAllowance.Authoring) && !AuthoringOnPlayBar);
     // Under m_gate: what play holds and has promised in a pool: everything but authoring's.
     private long PlayHeldOf(PhysicalMemory pool) => (HeldOf(pool: pool) - ((pool == PhysicalMemory.Host) ? AuthoringHeld : 0L));
     private long PlayPromisedOf(PhysicalMemory pool) => (PromisedOf(pool: pool) - ((pool == PhysicalMemory.Host) ? AuthoringPromised : 0L));
@@ -1147,7 +1147,7 @@ public sealed class MemoryAccount {
     // total capacity for progress, so readback and small starters can still share the other half.
     // A player spends the same bar as play and keeps the full reserve.
     private const long MaxProgressBytes = 1L << 30;
-    private long ProgressBytes => m_authoringOnPlayBar ? MaxProgressBytes : Math.Min(MaxProgressBytes, m_poolBudget / 2);
+    private long ProgressBytes => AuthoringOnPlayBar ? MaxProgressBytes : Math.Min(MaxProgressBytes, m_poolBudget / 2);
     private bool m_poolCarved;
     private long m_poolBudget;
     private long m_poolBudgetPeak;
@@ -1189,7 +1189,7 @@ public sealed class MemoryAccount {
 
     // The existing account is the pool. A slot has no free list or rounded capacity of its own.
     private long SlotRoomLocked() {
-        if (m_authoringOnPlayBar) { return RoomOf(PhysicalMemory.Host) ?? 0L; }
+        if (AuthoringOnPlayBar) { return RoomOf(PhysicalMemory.Host) ?? 0L; }
         var room = AuthoringRoomLocked();
         var budget = Math.Max(0L, room + AuthoringHeld + AuthoringPromised);
         if (budget != m_poolBudget) {
@@ -1226,8 +1226,14 @@ public sealed class MemoryAccount {
         var reserve = first && (optional || active != 0) ? ProgressBytes : 0L;
 
         if (extra > 0 && extra > room - reserve) {
+            // A standing readback and a last runnable group may use headroom,
+            // but a profiled producer cannot take a new slot past the resident bar.
+            if (!force && AuthoringOnPlayBar && !FitsHostBar(PhysicalMemory.Host, extra)) {
+                Press(cause: PastLimit);
+                return false;
+            }
             if (force) {
-                // Admitted past the pool whatever else waits.
+                // A non-degradable job admitted for progress.
             } else if (first) {
                 // A readback window and one job must fit even on a machine below the working minimum.
                 if (optional || (owner.Standing ? m_slotsHeld != 0 : active != 0 || m_standing == 0)) { return false; }
@@ -1239,7 +1245,7 @@ public sealed class MemoryAccount {
             m_aloneAdmissions++;
             m_pastPool++;
             m_pastPoolLargest = Math.Max(m_pastPoolLargest, extra - room);
-            if (m_authoringOnPlayBar) { Press(cause: PastLimit); }
+            if (AuthoringOnPlayBar) { Press(cause: PastLimit); }
         }
         if (first) { CountHolderLocked(owner, 1); }
         SetDoorWaitingLocked(owner, false);
@@ -1293,14 +1299,6 @@ public sealed class MemoryAccount {
         var caps = m_pools[((int)pool)];
 
         if (caps.Bar is { } deviceBar) { limit = Math.Min(val1: SpendLimitOf(budget: deviceBar), val2: (limit ?? long.MaxValue)); }
-        if (MirrorsDevice) {
-            // Price both pools against the same remaining commitment. Do not subtract the
-            // device promises here as RoomOf already deducts them from this limit.
-            var host = PlayHeldOf(PhysicalMemory.Host) + PlayPromisedOf(PhysicalMemory.Host);
-            var roomForGrowth = HostBudget - Headroom - m_playBeyondHeld - host;
-            var ceiling = Math.Max(0L, m_deviceAtSample.GetValueOrDefault() + roomForGrowth);
-            limit = Math.Min(limit ?? long.MaxValue, ceiling);
-        }
 
         return (caps.BudgetOverride is { } cap) ? Math.Min(val1: cap, val2: (limit ?? cap)) : limit;
     }
@@ -1468,8 +1466,8 @@ public sealed class MemoryAccount {
             var play = OwnerIndexOf(allowance: MemoryAllowance.Play, memoryClass: ((MemoryClass)index));
             var authoring = OwnerIndexOf(allowance: MemoryAllowance.Authoring, memoryClass: ((MemoryClass)index));
 
-            held[index] = (family + ((pool == PhysicalMemory.Host) ? (m_ownerHeld[play] + (m_authoringOnPlayBar ? m_ownerHeld[authoring] : 0L)) : 0L));
-            promised[index] = (m_familyPromised[ClassIndex(memoryClass: ((MemoryClass)index), pool: pool)] + ((pool == PhysicalMemory.Host) ? (m_ownerPromised[play] + (m_authoringOnPlayBar ? m_ownerPromised[authoring] : 0L)) : 0L));
+            held[index] = (family + ((pool == PhysicalMemory.Host) ? (m_ownerHeld[play] + (AuthoringOnPlayBar ? m_ownerHeld[authoring] : 0L)) : 0L));
+            promised[index] = (m_familyPromised[ClassIndex(memoryClass: ((MemoryClass)index), pool: pool)] + ((pool == PhysicalMemory.Host) ? (m_ownerPromised[play] + (AuthoringOnPlayBar ? m_ownerPromised[authoring] : 0L)) : 0L));
         }
         // The device blocks no reserving family names are fixed: targets, tables, the room inside shared blocks.
         held[((int)MemoryClass.Fixed)] += (m_deviceBlocks[((int)pool)] - families);
@@ -1496,7 +1494,7 @@ public sealed class MemoryAccount {
             Retired: (state.Retiring + (host ? m_bytes[((int)MemoryCategory.Retirement)] : 0L))
         ) {
             AuthoringHeld = (host ? AuthoringHeld : 0L),
-            AuthoringOnPlayBar = (host && m_authoringOnPlayBar),
+            AuthoringOnPlayBar = (host && AuthoringOnPlayBar),
             AuthoringPromised = (host ? AuthoringPromised : 0L),
             LastRefusedOwner = state.LastRefusedOwner,
             RefusedBy = [.. state.RefusedBy
@@ -1510,7 +1508,7 @@ public sealed class MemoryAccount {
             AuthoringBudgetPeak = (host ? m_poolBudgetPeak : 0L),
             AuthoringSlots = ((host && m_poolCarved) ? DescribeSlotsLocked() : string.Empty),
             Carvings = (host ? m_carvings : 0L),
-            AuthoringRoom = (host ? (m_authoringOnPlayBar ? 0L : Math.Max(val1: 0L, val2: AuthoringRoomLocked())) : null),
+            AuthoringRoom = (host ? (AuthoringOnPlayBar ? 0L : Math.Max(val1: 0L, val2: AuthoringRoomLocked())) : null),
             OverLimitTakers = [.. state.OverLimitBy
                 .Select(selector: static taker => new MemoryOverLimitTaker(Bytes: taker.Value.Bytes, Grants: taker.Value.Grants, Taker: taker.Key))
                 .OrderByDescending(keySelector: static taker => taker.Bytes)
@@ -1893,7 +1891,7 @@ public sealed class MemoryAccount {
                 _ = ReserveOnce(peak, alone: true);
                 return;
             }
-            if (!m_account.m_authoringOnPlayBar) { m_account.CarveIfIdle(); }
+            if (!m_account.AuthoringOnPlayBar) { m_account.CarveIfIdle(); }
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(m_closed, this);
@@ -1920,7 +1918,7 @@ public sealed class MemoryAccount {
         private bool Reserve(long peak, bool alone, bool optional = false, long workspaceWindow = long.MaxValue) {
             ArgumentOutOfRangeException.ThrowIfNegative(peak);
             if (!Pooled) { return ReserveOnce(peak, alone: false) || (alone && ReserveOnce(peak, alone: true)); }
-            if (!m_account.m_authoringOnPlayBar) { m_account.CarveIfIdle(); }
+            if (!m_account.AuthoringOnPlayBar) { m_account.CarveIfIdle(); }
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(m_closed, this);

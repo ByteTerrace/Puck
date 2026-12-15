@@ -12,6 +12,8 @@ namespace Puck.SdfVm.Tests;
 public sealed partial class SdfMeshPathBakeLawTests {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_LandsAhead")]
     private static extern void LandAhead(SdfMeshPathBake bake, bool value);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ObserveCoverage")]
+    private static extern void ObserveCoverage(SdfMeshPathBake bake, float? landingReach, bool withheld);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ExchangeAhead")]
     private static extern bool Exchange(SdfMeshPathBake bake, SdfWorldTables tables, SdfMeshDresser dresser);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ServiceMemoryTrim")]
@@ -169,6 +171,36 @@ public sealed partial class SdfMeshPathBakeLawTests {
     }
 
     [Fact]
+    public void FirstLandingHidesAbsentGeometryUntilItsFloorStands() {
+        using var rig = new Rig(slots: 1);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "first-floor", PlannedTier = group => group.CoarsestTier });
+        var bake = run.Bake;
+        Shape[] shapes = [Shapes[2]];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(shapes[0].Center + 2f * Vector3.UnitZ)]) { FarDistance = 100f };
+        bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        _ = run.Dresser.Dress(frame);
+        bake.ObserveResidency(rig.Engine);
+        Assert.True(MissingVisibleMeshes(bake));
+        var landing = rig.Engine.PassValues.LandingReach;
+        Assert.NotNull(landing);
+        Assert.InRange(landing.Value, 0f, 2f);
+        Assert.Equal(float.PositiveInfinity, rig.Engine.Grant.ResidentReach);
+        ObserveCoverage(bake, null, withheld: true);
+        ObserveCoverage(bake, landing, withheld: false);
+        Assert.Contains("haze-frames=1 holes=0 hole-frames=0", bake.DescribeFloors());
+
+        Drive(bake, run.Dresser, frame, materials, shapes);
+        LandRootCut(rig, run.Dresser.Dress(frame));
+        bake.ObserveResidency(rig.Engine);
+        Assert.Null(rig.Engine.PassValues.LandingReach);
+        Assert.False(MissingVisibleMeshes(bake));
+        Assert.Contains("holes=0 hole-frames=0", bake.DescribeFloors());
+    }
+
+    [Fact]
     public void ARefusedStoredDetailLeavesItsStandingFloorAndEndsTheHandoff() {
         using var directory = new TemporaryDirectory(prefix: "puck-stored-detail-", bestEffortDelete: true);
         var clock = VirtualClock.ForDevice();
@@ -221,8 +253,10 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
     }
 
-    [Fact]
-    public void ARefusedNativePublicationGivesItsStandingFloorBackAndUnblocksLighting() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARefusedColdBakeReturnsItsStandingFloorAndUnblocksLighting(bool includeAuthoring) {
         using var scratch = new TemporaryDirectory(prefix: "puck-refused-copy-", bestEffortDelete: true);
         var clock = VirtualClock.ForDevice();
         var account = SdfTestMemory.Account();
@@ -256,8 +290,9 @@ public sealed partial class SdfMeshPathBakeLawTests {
         });
         Assert.NotNull(floor);
         Assert.True(rig.Engine.MeshStands(floor));
-        // Authoring can finish. Play cannot acquire any part of the finer native copy.
-        account.SetHostBar(1);
+        // Offline authoring can finish and meet refusal at publication. The same
+        // run under a profile has to give up the workspace itself.
+        account.SetHostBar(1, includeAuthoring: includeAuthoring);
         TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
             var dressed = run.Dresser.Dress(frame);
             Assert.Same(floor, dressed.DressedDraws().Single(draw => draw.Mesh is not null).Mesh);
@@ -266,7 +301,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             return !bake.Pending && !bake.IrradiancePending && bake.DetailSettled;
         });
         var report = bake.DescribeResidency(100f);
-        Assert.Contains("copy-refusals=1 parked-copies=0 ", report);
+        Assert.Contains(includeAuthoring ? "workspace-refusals=1 parked-stages=0" : "copy-refusals=1 parked-copies=0 ", report);
         Assert.Contains("holes=0 hole-frames=0 ", bake.DescribeFloors());
         Assert.True(rig.Engine.MeshStands(floor));
         Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
