@@ -392,6 +392,13 @@ public static partial class WorldDefinitionFileSource {
 
         var bytes = read!;
 
+        if (source is not null && documents is not null && source.TryReadComposition(
+                bytes, path, shown, documents, catalog, out definition, out contentHash)) {
+            if (string.Equals(contentHash, unchangedFrom, StringComparison.Ordinal)) { definition = null; }
+            reason = string.Empty;
+            return true;
+        }
+
         ReadOnlyMemory<byte> json;
 
         try {

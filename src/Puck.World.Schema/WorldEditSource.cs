@@ -7,10 +7,10 @@ namespace Puck.World;
 // A receipt for preparing a source, never for admitting it. An edit that touches no input of the
 // placement expansion, reference resolution, first fills or boot settlement can keep their results.
 // The authority still validates the merged document. Nothing here holds the source bytes or a model.
-internal sealed class WorldEditSource(string identity, WorldDefinition? previous = null) {
+internal sealed partial class WorldEditSource(string identity, WorldDefinition? previous = null) {
     [SideTable(reason: "records the input digests and setup reads of a loaded source for the next edit")]
     private static readonly CodeDerivedTable<WorldDefinition, Receipt> Prepared = new();
-    private sealed record Receipt(string Identity, Dictionary<string, byte[]> Members, WorldDocumentInputs Reads);
+    private sealed record Receipt(string Identity, Dictionary<string, byte[]> Members, WorldDocumentInputs Reads, Composition? Chain);
 
     // A compiled definition can have answered a draw before this process started recording its
     // reads. The source of those decisions and the cells they touched must still be read afresh.
@@ -29,7 +29,7 @@ internal sealed class WorldEditSource(string identity, WorldDefinition? previous
         // A host override is local to the boot. A private stream has a different sampler on an
         // editing host. Neither installed value can stand in for a new source read.
         if (m_members is null || overridden || prepared.AuthoredState.Any(static row => row?.Draw?.PrivateStream == true)) { return; }
-        Prepared.AddOrUpdate(prepared, new(identity, m_members, Boot | ParseReads | reads));
+        Prepared.AddOrUpdate(prepared, new(identity, m_members, Boot | ParseReads | reads, m_chain));
     }
 
     public static void Carry(WorldDefinition source, WorldDefinition revision) {
@@ -47,11 +47,20 @@ internal sealed class WorldEditSource(string identity, WorldDefinition? previous
             if (!current.TryAdd(item.Name, SHA256.HashData(bytes.Span.Slice(item.Start, item.Length)))) { return false; }
         }
         m_members = current;
+        m_chain = CompositionOf(bytes);
         if (previous is null || !Prepared.TryGetValue(previous, out var receipt) ||
             receipt.Identity != identity || directory != previous.DocumentDirectory) {
             return false;
         }
 
+        return Replace(bytes, sourceName, directory, members, current, receipt, out edited);
+    }
+
+    private bool Replace(ReadOnlyMemory<byte> bytes, string sourceName, string? directory,
+        WorldDefinitionFileSource.Member[] members, Dictionary<string, byte[]> current, Receipt receipt,
+        [NotNullWhen(true)] out WorldDefinition? edited) {
+        edited = null;
+        if (previous is null) { return false; }
         // Ask the generated getter which inputs each changed member supplies, including split
         // sections like state. Extensions take the whole path. The strict root parser supplies
         // the same default for an omitted member as for a fresh load.
@@ -98,7 +107,7 @@ internal sealed class WorldEditSource(string identity, WorldDefinition? previous
             if (WorldDocumentInputs.Changed(previous, candidate).Overlaps(receipt.Reads)) { return false; }
             edited = candidate;
         }
-        Prepared.AddOrUpdate(edited, receipt with { Members = current });
+        Prepared.AddOrUpdate(edited, receipt with { Members = current, Chain = m_chain });
         WorldDocumentReads.Note(receipt.Reads);
         Reused = true;
         return true;

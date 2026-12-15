@@ -37,7 +37,8 @@ public static partial class WorldDefinitionFileSource {
     // The path index may be stale. Its layers are suitable as operands of the old merge, and a current slot can
     // reuse one only when it computes that same input and code key. Layer entries go through the compile store's
     // key and integrity checks before the index can supply them.
-    internal sealed record LayerIndex(bool HasImports, (WorldImport Import, string Key)[] Imports, string OwnKey, Member[] Composed) {
+    internal sealed record LayerIndex(bool HasImports, (WorldImport Import, string Key)[] Imports, string OwnKey, Member[] Composed,
+        string[] OwnOnly, CompileInput[] ImportInputs) {
         public ComposedLayers? Load(IWorldCompositionStore store, byte[] ownBytes) {
             if (ReadCachedLayer(store: store, key: OwnKey) is not { } own) { return null; }
             var layers = new ComposedLayer[Imports.Length];
@@ -50,7 +51,7 @@ public static partial class WorldDefinitionFileSource {
                 layers[index] = layer;
                 entries[index] = import;
             }
-            return new ComposedLayers(ownBytes, HasImports, entries, layers, own, Composed);
+            return new ComposedLayers(ownBytes, HasImports, entries, layers, own, Composed, ImportInputs);
         }
     }
 
@@ -64,7 +65,12 @@ public static partial class WorldDefinitionFileSource {
             imports[index] = (new WorldImport(reader.ReadString(), BinaryCacheEntry.ReadOptionalText(reader), reader.ReadBoolean()), ReadKey(reader));
         }
         if (!hasImports && (imports.Length != 0)) { throw new InvalidDataException("A composition index has unlisted imports."); }
-        return new LayerIndex(hasImports, imports, ReadKey(reader), ReadMembers(reader, json));
+        var ownKey = ReadKey(reader);
+        var members = ReadMembers(reader, json);
+        var ownOnly = BinaryCacheEntry.ReadTexts(reader);
+        var inputs = new CompileInput[BinaryCacheEntry.ReadCount(reader)];
+        for (var index = 0; index < inputs.Length; index++) { inputs[index] = BinaryCacheEntry.ReadInput(reader); }
+        return new LayerIndex(hasImports, imports, ownKey, members, ownOnly, inputs);
     }
 
     internal static void WriteLayerIndex(BinaryWriter writer, ComposedLayers? layers) {
@@ -84,6 +90,9 @@ public static partial class WorldDefinitionFileSource {
         }
         writer.Write(layers.Own.Key!);
         WriteMembers(writer, layers.Composed);
+        WriteNames(writer, layers.OwnOnly());
+        writer.Write(layers.ImportInputs.Count);
+        foreach (var input in layers.ImportInputs) { BinaryCacheEntry.WriteInput(writer, input); }
     }
 
     private static ComposedLayer? ReadCachedLayer(IWorldCompositionStore store, string key) {

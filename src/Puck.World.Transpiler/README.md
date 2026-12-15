@@ -101,6 +101,13 @@ hold. The compiler can then emit just the changed strings and adjust their posit
 escaped or repeated value, a changed import, or an edit outside those spans takes the ordinary compile
 path. Requests for source maps and diagnostics keep using the full compilation.
 
+A persisted literal edit reads the old indexed values for the proof and streams unchanged ranges
+straight into the new document. A prepared file revision also holds an independent record of the
+composition's import reads and root member digests. When the imports still stand and only a section
+of opaque text written exclusively by the root has changed, the reader can take the new section
+directly from the compiled bytes. Its content pin covers the new root digest and every original
+import digest in chain order. The same model parser, preparation guards and authority checks apply.
+
 When the imports and root shape still match, the composer compares each changed section's declarations
 and ordered references before reusing the layer's namespace walk. A changed name repeats the walk.
 `world.boot.compiled-literals` counts the values emitted from the proved edits.

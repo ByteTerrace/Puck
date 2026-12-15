@@ -61,8 +61,12 @@ public static partial class WorldDefinitionFileSource {
         IReadOnlyList<WorldImport> Imports,
         ComposedLayer[] ImportLayers,
         ComposedLayer Own,
-        Member[] Composed
-    );
+        Member[] Composed,
+        IReadOnlyList<CompileInput> ImportInputs
+    ) {
+        public string[] OwnOnly() => [.. Own.Members.Where(member => ImportLayers.All(layer => layer.IndexOf(member.Name) < 0))
+            .Select(static member => member.Name)];
+    }
 
     // Each document's root members by the array holding its bytes, read once per array: a held composition's image is
     // one array every read shares and none writes, so a source reading one member of its basis on every edit slices
@@ -387,8 +391,12 @@ public static partial class WorldDefinitionFileSource {
         var nextAncestors = ((IReadOnlyList<string>)[.. ancestors, resolvedPath]);
         var imports = new List<Slot>();
         var entries = new List<WorldImport>();
+        // Record imports independently, even when the root compiler read a file too. A shared
+        // dependency invalidates the import proof as well as the root compilation.
+        var dependencies = (recordsInputs && byLayer && hasImports) ? new CompileInputLog() : null;
 
         if (hasImports) {
+            using var record = dependencies is null ? default : CompileInputs.Record(dependencies);
             IReadOnlyList<WorldImport> authored;
 
             if (sameRoot || edited is not null) {
@@ -654,6 +662,7 @@ public static partial class WorldDefinitionFileSource {
                         Composed: composedMembers!,
                         HasImports: hasImports,
                         ImportLayers: [.. imports.Select(selector: static slot => slot.Held!)],
+                        ImportInputs: dependencies?.Inputs ?? [],
                         Imports: entries,
                         Own: own.Held!,
                         OwnBytes: bytes
