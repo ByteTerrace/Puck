@@ -26,10 +26,12 @@ public sealed partial class SdfMeshPathBakeLawTests {
                 for (var x = 0; x < final.Dims.X; x += 4) {
                     var first = new Vector3(Math.Min(x, final.Dims.X - 4), Math.Min(y, final.Dims.Y - 4), Math.Min(z, final.Dims.Z - 4));
                     var center = final.Origin + (first + new Vector3(1.5f)) * final.Cell;
-                    if (!coarse.TryEnclose(answers, certificate, center, radius, out var bound) || MathF.Abs(bound) <= 3f * final.Cell.Length()) {
+                    var band = 3f * final.Cell.Length();
+                    if (!coarse.TryEnclose(answers, certificate, center, radius, out var bound, band)) {
                         measured++;
                         continue;
                     }
+                    Assert.True(MathF.Abs(bound) > band);
                     skipped++;
                     var nearest = Vector3.Max(Vector3.Abs(center) - radius, Vector3.Zero);
                     Assert.True(bound > 0f ? bound <= Value(nearest) : bound >= Value(Vector3.Abs(center) + radius));
@@ -37,6 +39,23 @@ public sealed partial class SdfMeshPathBakeLawTests {
             }
         }
         Assert.True(skipped > measured / 3 && measured > 0);
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(-1f)]
+    public void ASecondCornerCanClearTheBandWhenTheNearestReadingCannot(float sign) {
+        var coarse = new SdfMeshBakeRequest(Vector3.Zero, Vector3.One, (2, 2, 2), -1, false);
+        var samples = Enumerable.Range(0, 8).Select(i => sign * (1.66f - coarse.SampleAt(i).X)).ToArray();
+        var center = new Vector3(0.54f, 0f, 0f);
+        var half = new Vector3(0.1f, 0.02f, 0.02f);
+        var certificate = new SdfFieldCertificate(1f, 0.001f);
+        // X=1 is closest. Its lower bound clears zero but not the band.
+        Assert.True(coarse.TryEnclose(samples, certificate, center, half, out var nearest));
+        Assert.InRange(sign * nearest, 0f, 0.2f);
+        Assert.True(coarse.TryEnclose(samples, certificate, center, half, out var stronger, 0.2f));
+        Assert.InRange(sign * stronger, 1f, 1.66f - center.X - half.X);
+        Assert.False(coarse.TryEnclose(samples, certificate, center, half, out _, 1.02f));
     }
 
     [Fact]

@@ -166,17 +166,18 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
         return (Origin + (new Vector3(x: (local % Dims.X), y: ((local / Dims.X) % Dims.Y), z: ((local / (Dims.X * Dims.Y)) + Math.Max(val1: 0, val2: Slab))) * Cell));
     }
 
-    /// <summary>Bounds every value in an axis-aligned box from the nearest grid sample to its centre. A
+    /// <summary>Bounds every value in an axis-aligned box from the grid corners around its centre. A
     /// point list, a partial grid, or a box that may touch the surface yields no bound.</summary>
     /// <param name="samples">The coarse grid's signed field values, X first.</param>
     /// <param name="certificate">The field's step scale and the spatial error allowance for both lattices.</param>
     /// <param name="center">Centre of the target box, in this grid's frame.</param>
     /// <param name="half">Half extent of the target box, including the neighbours that could read it.</param>
     /// <param name="value">On success, a bound with the common sign and no greater magnitude than any value in the box.</param>
-    /// <returns>Whether the whole box is on one side of the surface.</returns>
-    public bool TryEnclose(ReadOnlySpan<float> samples, SdfFieldCertificate certificate, Vector3 center, Vector3 half, out float value) {
+    /// <param name="band">Minimum field magnitude the bound must clear.</param>
+    /// <returns>Whether the whole box is on one side of the surface and clear of the band.</returns>
+    public bool TryEnclose(ReadOnlySpan<float> samples, SdfFieldCertificate certificate, Vector3 center, Vector3 half, out float value, float band = 0f) {
         value = default;
-        if (!Points.IsEmpty || !Blocks.IsEmpty || Window.First != 0 || Slab >= 0 ||
+        if (!certificate.Enabled || !(band >= 0f) || !Points.IsEmpty || !Blocks.IsEmpty || Window.First != 0 || Slab >= 0 ||
             samples.Length != (long)Dims.X * Dims.Y * Dims.Z || samples.IsEmpty ||
             !Vector3.GreaterThanAll(Cell, Vector3.Zero) || !Vector3.GreaterThanOrEqualAll(half, Vector3.Zero)) { return false; }
         var maximum = new Vector3(Dims.X - 1, Dims.Y - 1, Dims.Z - 1);
@@ -185,7 +186,32 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
         var nearest = Vector3.Clamp(Vector3.Round(grid), Vector3.Zero, maximum);
         var source = (int)nearest.X + Dims.X * ((int)nearest.Y + Dims.Y * (int)nearest.Z);
         var displacement = Vector3.Abs(center - (Origin + nearest * Cell));
-        return certificate.TryCertified(samples[source], (displacement + half).Length(), 0f, out value);
+        var sample = samples[source];
+        if (!float.IsFinite(sample)) { return false; }
+        if (certificate.TryCertified(sample, (displacement + half).Length(), 0f, out value) && MathF.Abs(value) > band) { return true; }
+
+        // The nearest reading bounds the magnitude at the closest point in the box
+        // from above. If that point cannot clear the band, no corner can prove it.
+        var shortfall = (band - MathF.Abs(sample)) * certificate.StepScale - certificate.Padding;
+        if (shortfall >= 0f && Vector3.Max(Vector3.Zero, displacement - half).LengthSquared() <= shortfall * shortfall) { return false; }
+
+        // The next sample can be farther from the surface as well as farther from
+        // the box. Require a single reading to cover the entire padded box.
+        var toward = grid - nearest;
+        var other = Vector3.Clamp(nearest + new Vector3(MathF.Sign(toward.X), MathF.Sign(toward.Y), MathF.Sign(toward.Z)), Vector3.Zero, maximum);
+        var same = (nearest.X == other.X ? 1 : 0) | (nearest.Y == other.Y ? 2 : 0) | (nearest.Z == other.Z ? 4 : 0);
+        for (var corner = 1; corner < 8; corner++) {
+            if ((corner & same) != 0) { continue; }
+            var at = new Vector3((corner & 1) == 0 ? nearest.X : other.X,
+                (corner & 2) == 0 ? nearest.Y : other.Y, (corner & 4) == 0 ? nearest.Z : other.Z);
+            sample = samples[(int)at.X + Dims.X * ((int)at.Y + Dims.Y * (int)at.Z)];
+            var room = (MathF.Abs(sample) - band) * certificate.StepScale - certificate.Padding;
+            if (!(room > 0f)) { continue; }
+            var farthest = Vector3.Abs(center - (Origin + at * Cell)) + half;
+            if (farthest.LengthSquared() < room * room && certificate.TryCertified(sample, farthest.Length(), 0f, out value) &&
+                MathF.Abs(value) > band) { return true; }
+        }
+        return false;
     }
 
     /// <summary>Gets the surface points a points lattice samples, one a sample, in place of a grid, in the frame

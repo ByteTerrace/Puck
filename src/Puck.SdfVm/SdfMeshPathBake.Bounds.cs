@@ -96,7 +96,7 @@ public sealed partial class SdfMeshPathBake {
         );
 
         // If the coarse search priced out the interval walk, its last answers can still enclose a whole block.
-        // Bound the farthest corner from the nearest coarse sample, widening by a cell in each direction, then
+        // Bound the farthest corner from a surrounding coarse sample, widening by a cell in each direction, then
         // keep the same band as the interval walk. A skipped coarse block's conservative fill also suffices.
         // Visiting even the pulled-back final block by its actual corner preserves the overlap rule in Band.
         internal void CertifyLayer(in SdfMeshBakeRequest coarse, ReadOnlySpan<float> samples,
@@ -108,7 +108,7 @@ public sealed partial class SdfMeshPathBake {
             for (var y = 0; y < Count.Y; y++) {
                 for (var x = 0; x < Count.X; x++) {
                     var center = final.Origin + (CornerOf(x, y, z) + half) * final.Cell;
-                    if (coarse.TryEnclose(samples, certificate, center, radius, out var value) && MathF.Abs(value) > band) {
+                    if (coarse.TryEnclose(samples, certificate, center, radius, out var value, band)) {
                         Fill[Index(x, y, z)] = value;
                     } else {
                         Fill[Index(x, y, z)] = float.NaN;
