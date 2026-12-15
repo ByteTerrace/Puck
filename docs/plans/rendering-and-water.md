@@ -18,8 +18,9 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 ## Stream 1: Rendering passes, colour, sky, and air lighting
 
 ### 1. RTX 2060 prewarmed player frame bar and shadow-update qualification
-- **Delivers:** Hardware profiling of the prewarmed RTX 2060 player build over the gallery route (`table=rtx2060`, Direct3D 12 and Vulkan) confirms `PreparedShaderBindings` shading without JIT shader compilation, attributes `views` and `surface` occupancy/spills (`views-bins` `rate-held`), adds a compact render-resolution `views` epilogue for `sdf-resolve.comp.hlsl` if capture limits prove register/memory-op bound rather than bandwidth bound, and qualifies shared shadow cascade timing and dirty-rect updates.
-- **Done when:** On the RTX 2060 warm player build at 1920x1080 high quality, worst frame < 16.7 ms on both backends with 0 runtime shader compiles, `world.residency` shadow GPU time < 2 ms/frame on RTX 4070 and RTX 2060 (`shadow-<entry>.static` whole redraws only on turn tolerance/cell cross/static change, `.live` rects only on motion, secondary views draw no shadow pass, and no partial sliced redraws appear).
+
+Cold RTX 4070 debug shadow updates average 2.347 ms over 3,079 updates on Direct3D 12 and 1.909 ms over 3,688 on Vulkan, with maxima of 37.388 and 42.904 ms. Measure warm shadows per frame (<2 ms on both cards), check static redraws, live dirty rectangles and secondary-view reuse, and profile `views` and `surface` occupancy and spills on a prewarmed RTX 2060 high-quality 1080p gallery run with worst frame <16.7 ms and zero runtime shader compiles on each backend.
+
 - **Touches:** `PreparedShaderBindings`, `worlds/standard/quality.puck`, `SdfWorldShadows`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-world-views.comp.hlsl`.
 - **After:** none.
 
@@ -31,9 +32,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 ### 3. Verify temporal reconstruction and ink on the RTX 2060
 
-Compare a pan across thin geometry at native resolution and at 0.75 render scale. The lower scale uses a 14-sample jitter period and its moving history must saturate over that period. Check for the same temporal stability as at native resolution. Moving inked outlines must keep their authored pixel width without shimmering.
-
-The 2060 Vulkan forecourt reading at `fc80c83abb` remains open. At 1920×1080, 46,720–48,899 pixels changed by more than four luma levels between still frames at 0.75 versus 4,217 at native with temporal off. The pans framed different scenes. Repeat the same camera path with temporal on at both scales, retaining native with temporal off as a control. Read `world.temporal` after each grid settles and `world.counters gpu pass sdf.world$resolve` during the pan. Compare `history-moving` saturated pixels (steps) with eligible pixels (texels) and check the moving outlines.
+At 1080p the RTX 2060 Vulkan forecourt uses the correct 14-frame period but has 46,720–48,899 still pixels changing by >4 luma at 0.75 versus 4,217 at native with temporal off (peak mean change 0.085–0.087 versus 0.027), while the RTX 4070 ink probe with distinct-phase accumulation shows 0–1 at 0.75, 0–3 at native on and zero at native off across 15 pairs. Repeat matched stills and pans on the 2060 with native pin 1 and 0.75, check native stability and continuous constant-width ink, and verify the live period in `world.temporal` and moving history saturation against eligible pixels over that period in `world.counters gpu pass sdf.world$resolve`.
 
 ### 4. Celestial sky bodies (`render.sky.bodies`) and infinity-view external verification
 - **Delivers:** Authored `render.sky.bodies` simulates discs, crescents, and rings bound to named lights illuminating one another while deleting legacy fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`), and `InfinityViewFrame` qualifies live external sources against capture fills.
@@ -69,10 +68,8 @@ The 2060 Vulkan forecourt reading at `fc80c83abb` remains open. At 1920×1080, 4
 
 ### 9. Package/install cache split, sub-cell contour fixes, and whole-world stored-mesh audit
 
-At `3e108dd835` the RTX 4070 audits all 14 blend prototypes on both backends. Direct3D 12 has no flips. Vulkan reports one on `shape-blend-xor` shape `361e357e` at tier 11. The earlier two-flip report was at tier 10. The boot pair has three flips on Direct3D 12 and four on Vulkan. Both shin and pod pairs have zero. Each audit covers 1,390 groups with 28 unstored and 29 empty, with no missing extent.
+The package and install caches are separate, and both RTX 4070 audits cover 1,390 groups with 28 unstored, 29 empty and no missing extent. Direct3D 12 passes all 14 blends, Vulkan has one `shape-blend-xor` flip (`361e357e`, tier 11), boots have three and four flips respectively and shins and pods have zero, leaving zero reversals on blends, no new flips on rims or wedges, full authored extents and unchanged or improved cold timing to verify.
 
-- **Delivers:** `SdfMeshStore` separates read-only package caches from per-version writable install caches; contour placement fixes blended-gradient crossings and sub-cell faces closing to one crease (resolving groove/box junctions, smooth-subtraction rims, shin blades, thin sheets, and remaining boot/wedge reversals while verifying finest refinement splits are never skipped); and the whole-world stored-mesh audit classifies glyphs, sampled regions, unstored groups, and audited groups separately.
-- **Done when:** Zero rightly-facing regressions, zero wrongly-facing triangles across the 14 blend exhibits, improved/clean mech-suit rim and wedge reversals on both Direct3D 12 and Vulkan stored-mesh audits with authored-bounds deviation tracking missing geometry, and unchanged/improved cold-bake timing.
 - **Touches:** `SdfMeshStore`, `SdfSampledLattice`, `SdfDualContouring`, `SdfMeshPathBake`, `SdfMeshAudit`, `MeshCommand`.
 - **After:** none.
 

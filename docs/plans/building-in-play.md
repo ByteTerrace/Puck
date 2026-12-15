@@ -65,13 +65,13 @@ Record cold bake times for `worlds/debug/labs/highland.puck` and `worlds/moon/mo
 - **Delivers:** Source tiles certified single-crossing by `SdfFieldEvaluator.ChartSlopeBounds` publish displaced 2D height grids with hole masks unified with `WorldFieldsSection` and `SdfHeightField` (`SdfMeshDisplaced` path), deleting `SdfHeightField`'s baked column mesh while keeping analytic contact and exact height-grid cut/fill volume sums.
 - **Done when:** Certified tiles on `worlds/debug/labs/highland.puck` and `worlds/moon/moon.puck` match contoured surface error on both Direct3D 12 and Vulkan with exact cut/fill volume conservation, 0 seam cracks beside uncertified contoured tiles, and reduced `worlds/moon/moon.puck` cold-bake time on the RTX 4070.
 - **Touches:** `SdfFieldEvaluator`, `SdfMeshPathBake`, `SdfHeightField`, `SdfSheetDisplacement`, `WorldFieldsSection`, `WorldPlacementStamper`.
-- **After:** 6, system-unification 2, system-unification 3.
+- **After:** 6.
 
 ### 9. Dirty-page lattice edit cache and certified interval cut/fill volumes
 - **Delivers:** Hard cut/fill terrain edits update only overlapped pages in `SdfSampledLattice` keyed by ordered edit content (landing only when matched A/B/B/A runs beat narrowed whole-tile installs), and rules read exact interval-subdivision cut/fill volumes on general SDF edits.
 - **Done when:** Matched A/B/B/A construction-lab runs on the RTX 4070 improve edit-to-first-presented-frame time over the narrowed whole-tile baseline with 0 seam errors and stale-job suppression across undo/restore, and interval-volume laws verify exact lower/upper bounds on cuts and fills.
 - **Touches:** `SdfSampledLattice`, `SdfMeshPathBake`, `SdfFieldEvaluator`, `WorldSolidField`, `WorldRuleHost`.
-- **After:** 7, bake-and-residency 11, system-unification 2, system-unification 3.
+- **After:** 7, bake-and-residency 11.
 
 ## Stream 3: Moving and player-placed portals
 
