@@ -20,7 +20,7 @@ The RTX 4070 at `3e108dd835` meets the Vulkan kernel limits. Water-arc and all t
 
 ### 11. Coarse-level skipping in the sparse final lattice
 
-The dense crossing law passes. In the RTX 4070 Direct3D 12 cold debug bake, the 07:34 control `267b87daac` disables the clear-cell return in `CurvedSplit`. At `3e108dd835` the two residencies refined 3.51% fewer cells, but total fine samples rose from 186,877,798 to 188,072,317, up 0.64%. The counters at bake completion rose from 178,139,755 to 179,948,077. Thin-sheet and gap samples grew by more than the savings in regional detail.
+The dense crossing law passes. In the RTX 4070 Direct3D 12 cold debug bake, the control disables the clear-cell return in `CurvedSplit`. With skipping enabled the two residencies refined 3.51% fewer cells, but total fine samples rose from 186,877,798 to 188,072,317, up 0.64%. The counters at bake completion rose from 178,139,755 to 179,948,077. Thin-sheet and gap samples grew by more than the savings in regional detail.
 
 Both audits matched all 1,390 audited groups by geometry and tier. Five groups gained flips even though total flips fell from 11,948 to 11,817 and uncovered crossings fell from 189 to 186. The builds also differ in contour and vertex-grid work. The remaining target is at least 25% fewer fine samples and zero per-group audit regressions, with no missed crossings.
 
@@ -36,9 +36,9 @@ Both audits matched all 1,390 audited groups by geometry and tier. Five groups g
 
 The GPU crossing and contour path uses the CPU contour as its replay oracle. Keep the 0.1 mm oracle bound. For each device, measure both Direct3D 12 and Vulkan. The targets are 60 s cold and less than 50% of stage CPU in crossings and contour together.
 
-At `3e108dd835` the RTX 4070 cold debug bake under `puck bench startup worlds/debug --bake` took 350.236 s on Direct3D 12 and 512.656 s on Vulkan. Crossings and contour used 27.78% and 28.63% of stage CPU. Both audits had zero open and non-manifold edges. Timed crossing and contour kernels across the debug and moon completion reports totalled 0.980 s on Direct3D 12 and 1.150 s on Vulkan. GPU field work and indirect lighting have separate counters.
+The RTX 4070 cold debug bake under `puck bench startup worlds/debug --bake` took 350.236 s on Direct3D 12 and 512.656 s on Vulkan. Crossings and contour used 27.78% and 28.63% of stage CPU. Both audits had zero open and non-manifold edges. Timed crossing and contour kernels across the debug and moon completion reports totalled 0.980 s on Direct3D 12 and 1.150 s on Vulkan. GPU field work and indirect lighting have separate counters.
 
-On the RTX 2060, compare the same [official world](../../worlds/official/official.puck) at 1920 × 1080 with the `rtx2060` profile, a writable empty store and a published player with SPIR-V. Vulkan finished in 1,373.6 s at `fc80c83abb`. At `ea892fd500` it was still running at 4,497 s with 1,205 of 1,424 groups landed, 218 baking and three first details owed. Device use was 99% with two jobs in flight. Capture the Direct3D 12 comparison and identify the regression on both backends. Compare GPU time at matched progress for the crossing and contour kernels, field queries including fan checks, GI trace, relight and structure builds, and the remaining frame passes. Admission wait sums across waiting jobs. Lighting overdue measures age. Neither measures GPU service time.
+On the RTX 2060, compare the same [official world](../../worlds/official/official.puck) at 1920 × 1080 with the `rtx2060` profile, a writable empty store and a published player with SPIR-V. The Vulkan baseline finished in 1,373.6 s. With the GPU packet changes it was still running at 4,497 s with 1,205 of 1,424 groups landed, 218 baking and three first details owed. Device use was 99% with two jobs in flight. Capture the Direct3D 12 comparison and identify the regression on both backends. Compare GPU time at matched progress for the crossing and contour kernels, field queries including fan checks, GI trace, relight and structure builds, and the remaining frame passes. Admission wait sums across waiting jobs. Lighting overdue measures age. Neither measures GPU service time.
 
 - **After:** 11, 13.
 
@@ -124,7 +124,7 @@ These phases exclude the authority's validation and install. For a one-value edi
 
 ### Other stored debug mesh findings
 
-- The [debug](../../worlds/debug/debug.puck) Direct3D 12 audit at `3e108dd835` has 21 flips on each `toybox-television` shape `fe3c531c` at tier 4, up from 7 at `267b87daac`.
+- The [debug](../../worlds/debug/debug.puck) Direct3D 12 audit has 21 flips on each `toybox-television` shape `fe3c531c` at tier 4, up from 7 in the coarse-skip control.
 - The same [debug](../../worlds/debug/debug.puck) comparison gives 19 flips on `gallery-bay` shape `04d4aefa` tier 3, up from 18.
 - The same [debug](../../worlds/debug/debug.puck) comparison gives one flip on `gallery-lift-shaft-south` shape `a964e359` tier 5, up from zero.
 
