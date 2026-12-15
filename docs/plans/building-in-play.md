@@ -55,7 +55,7 @@ This finite work list consolidates the remaining unbuilt work for declarative mo
 - **Delivers:** `WorldPlacementStamper.SourceTilesOf` tiles contour closing faces shared with sibling tiles at each tile's coarsest tier while keeping fine exterior cells in the same mesh and certifying burial from the tile's padded field alone.
 - **Done when:** `puck mesh audit` reports 0 open or non-manifold edges on `worlds/debug/labs/highland.puck` and `worlds/moon/moon.puck` source tiles, with cold-bake timing recorded on the RTX 4070 and RTX 2060.
 - **Touches:** `WorldPlacementStamper`, `SdfSampledLattice`, `SdfDualContouring`, `SdfMeshPathBake`.
-- **After:** bake-and-residency 12.
+- **After:** none.
 
 ### 7. Rebuild construction tool on aims and delete legacy C# `build.*` tool
 - **Delivers:** Construction moves onto `worlds/standard/editor.puck` aims (`aimPlace`, `aimMove`, `aimRemove`) with socket rest, mount, dig effects, refused preview tint, and Puck state cells, then deletes `WorldEditorCommandModule.Construction.cs`, `WorldEditorCommandModule.Pending.cs`, `WorldEditorEditQueue`, `WorldBuildTargets`, construction state in `WorldEditorSeats`, and the construction code in `WorldFramePresenter.Editor.cs`.

@@ -20,6 +20,60 @@ public sealed class MeshCommandTests {
         ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: args));
 
     [Fact]
+    public void AGapNarrowerThanTheLatticeAuditsAsAClosedManifold() {
+        // 4.5 mm of air is wider than this group's 4 mm finest tier, but narrower than its lattice.
+        // Different heights keep the two box faces explicit when the creation is compiled.
+        using var directory = new TemporaryDirectory(prefix: "puck-mesh-gap-");
+        var world = directory.WriteText(name: "gap.puck", text: """
+            schema: "puck.world.definition.v1"
+            documentId: "gap"
+            placements {
+              policy {
+                authoringHeadroomInstances: 0
+                authoringHeadroomScreens: 0
+                candidateCap: 1
+                candidateRadius: 1
+                maxPlacementScale: 1
+                minPlacementScale: 1
+                previewDeadlineFrames: 1
+              }
+              placement "pair" {
+                prototype: "pair"
+                position [0, 0, 0]
+                yawDegrees: 0
+              }
+            }
+            prototypes {
+              prototype "pair" {
+                document {
+                  name: "pair"
+                  palette [{ color: "#FAEACF" }]
+                  schema: "puck.creation.v2"
+                  shape Box "left" {
+                    material: 0
+                    position [-0.31225, 0, 0]
+                    scale [0.31, 0.023, 0.018]
+                  }
+                  shape Box "right" {
+                    material: 0
+                    position [0.31225, 0, 0]
+                    scale [0.31, 0.021, 0.018]
+                  }
+                }
+              }
+            }
+            """);
+        var (code, output) = Invoke("mesh", "audit", "--world", world, "--cpu", "--prototype", "pair");
+        Assert.True(code == 0, output);
+        Assert.True(output.Contains("gap regions admitted at requested spacing: 1/1", StringComparison.Ordinal), output);
+        var line = Assert.Single(output.Split('\n'), static line => MeshAuditLines.TryReadTopology(line, out _));
+        Assert.True(MeshAuditLines.TryReadTopology(line, out var topology));
+        Assert.True(topology.Crossings > 0);
+        Assert.Equal(0, topology.OpenEdges);
+        Assert.Equal(0, topology.NonManifoldEdges);
+    }
+
+    [Fact]
     public void ARigidLookNamesItsSharedTemplateAndMapsItsLocalGeometryToTheBody() {
         var canonical = CreationCanonicalizer.Canonicalize(new CreationDocument(CreationDocument.CurrentSchema, "rigid", null,
             [new ShapeDocument(0, "tip", SdfSolidPrimitive.Sphere, new Vector3(x: 0, y: 2, z: 0), Quaternion.Identity, Vector3.One, 0, SdfBlendOp.Union, 0, 0)], null));

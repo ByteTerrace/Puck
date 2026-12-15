@@ -123,6 +123,10 @@ Inside a sub-cell of edge lengths *h*ₐ, trilinear interpolation error is bound
 
 In periodic stacks of slats or planks separated by narrow gaps, opposing field kinks inside neighboring solids can cancel out in Round 1 second differences. Gap regions therefore carry an explicit geometric support, and Round 2 measures every sub-cell intersecting that support while applying the second-difference test everywhere else.
 
+The planner reserves essential cells and finds the finest common split that serves every region within `SdfSampledLattice.MaxFineSamples`. Spare samples go to finer gaps first, then smaller regions in order of cell count. Each upgrade doubles the available grid along each axis while keeping coarser grids nested. The planner counts shared samples once for equal grids. Rejecting an upgrade restores the earlier strides, including finer splits already admitted for overlapping regions.
+
+The unmeasured ring around a finer region contours on the same grid. Its outer faces can contain a neighbour's measured samples, so the crossing walk tests those faces directly. Inside, each of the four lines bounding a row interpolates linearly along X. The walk uses their minima and maxima at each end to skip spans that cannot cross zero, with a margin for rounding. The remaining work scales with the shell and the crossed surface. `SdfSampledLattice.RingCellsVisited` counts the fine cells it tests.
+
 Three invariants keep two-round refinement crack-free:
 
 1. Sheet-closing passes never read or modify interpolated samples; thin-sheet cells always refine densely.

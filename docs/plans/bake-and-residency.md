@@ -38,12 +38,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Touches:** `SdfSampledLattice`, `SdfMeshPathBake`.
 - **After:** none.
 
-### 12. Graded lattice splits and surface-proportional gap transition rings
-- **Delivers:** `SdfSampledLattice.Plan` serves every region at the best shared split before spending remaining `SdfSampledLattice.MaxFineSamples` budget on finer regions (gaps first), and contours gap transition rings in work proportional to crossed surface instead of rejecting splits at the flat `SdfSampledLattice.MaxGapContourCells` cap.
-- **Done when:** Laws in `Puck.SignedDistance.Tests` prove a small gap reaches its requested spacing beside coarser neighbors without hitting `SdfSampledLattice.MaxGapContourCells` and produces 0 open or non-manifold edges in `puck mesh audit`.
-- **Touches:** `SdfSampledLattice`, `SdfDualContouring`.
-- **After:** 11.
-
 ### 13. Certified skipping in the main bake
 - **Delivers:** Per-vertex field certification from `SdfMeshPathBake.TryCertified` extends from field levels into the main bake's refinement and crossing stages, skipping GPU samples where coarser certified bounds prove the surface cannot enter.
 - **Done when:** A law proves matching topology and <= 0.1 mm *(proposed)* surface deviation against uncertified baking, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts total GPU bake samples by >= 15% *(proposed)* with 0 `puck mesh audit` open or uncovered-surface errors.
@@ -54,7 +48,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Moves surface-row crossing selection (`Crossings` stage) and dual contouring (`Contour` stage) onto GPU compute kernels, keeping CPU `SdfDualContouring` as the `puck mesh replay-bake` oracle. Condition holds today (`crossings` + `contour` exceed 50% of bake stage CPU seconds and `worlds/debug/debug.puck` cold bake stands at 71 s vs the 60 s bar on the RTX 4070); close without implementing GPU contouring only if items 10–13 bring `puck bench startup worlds/debug --bake` to <= 60 s on both backends and `crossings` + `contour` below 50% of stage CPU seconds.
 - **Done when:** `puck bench startup worlds/debug --bake` finishes in <= 60 s on the RTX 4070 on both Direct3D 12 and Vulkan, and `puck mesh audit` confirms 0 open or non-manifold edges matching the CPU oracle within 0.1 mm *(proposed)*.
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`, `SdfDualContouring`, `SdfKernelSet`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-surface.comp.hlsl`.
-- **After:** 11, 12, 13.
+- **After:** 11, 13.
 
 ## Stream 4: Residency
 
@@ -122,7 +116,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Terrain source tiles (`WorldPlacementStamper.SourceTilesOf`) reach authored 1.56 m relief spacing cleanly across the valley/north-west wall with verified mixed-tier seams; routed moon residency (`worlds/moon/moon.puck`) runs on the unified area/tier pipeline; and the benchmark crossing route drives free-flight and mixed-sound recording across all three crossings.
 - **Done when:** `puck mesh audit` reads 0 open and 0 non-manifold edges on all source-tile tiers with 0 rim or flight border cracks under mixed neighbor tiers; and the full seam walk (forecourt-to-gallery, painting-to-garden/routed world, gallery lift at walk, run, dash, and free flight) on the RTX 4070 (Direct3D 12 and Vulkan) and RTX 2060 warm player build passes with worst frame <= 16.67 ms, `steps.shed=0`, every residency degradation counter equal to 0, held plus reserved within device bars (4070: 8192 MiB host and device; 2060: 6144 MiB host and 4608 MiB device), 0 audio cuts or restarts, 0 dropped controls, 0 visual seams against settled captures, and `world.nesting`, `world.residency`, `host.memory owners`, plus `world.wait residency` confirming a seat, window, and full-scene sky with equivalent delivery share one routed destination.
 - **Touches:** `WorldPlacementStamper`, `SdfWorldResidency`, `WorldBenchmarks`, `worlds/moon/moon.puck`, `worlds/debug/debug.puck`.
-- **After:** 12, 20, 23, 25, 28.
+- **After:** 20, 23, 25, 28.
 
 ### 34. Parked text-bearing routed world across two kernel reloads
 - **Delivers:** A parked text-bearing routed world adopts two successive kernel reloads on wake, rebinds its glyph atlas, and draws current geometry and kernel generations.
