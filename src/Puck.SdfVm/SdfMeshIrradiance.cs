@@ -116,8 +116,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Whether a publish step accepted under `publication` may still run: the publication stands. It asks no scene, since
     // the step copies what the volume already accepted, whatever scene is installed since.
-    internal bool KeepsGpuPublication(int publication) {
-        lock (m_gate) { return (!m_disposed && (m_publication == publication)); }
+    internal bool KeepsGpuPublication(int publication, int withdrawals) {
+        lock (m_gate) { return !m_disposed && m_publication == publication && CanInstallLight(withdrawals); }
     }
     // Whether the installed scene names a mesh its residency no longer places or whose words no longer stand, so no query
     // of it can be admitted (SdfWorldTables.TryProbeScene): a scene is built only from meshes that stand (TraceDraws), and
@@ -1482,6 +1482,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     internal void NotePublished(SdfMeshProbePublishStep step) {
         lock (m_gate) {
             if (m_disposed || (step.Publication != m_publication)) { return; }
+            if (!CanInstallLight(step.Withdrawals)) {
+                // The copy may have touched the device plane already. A fresh
+                // publication prevents subsequent reads of any of its rows.
+                EndPublication();
+                return;
+            }
             // Steps run on the device in order, and two in flight may be answered out of it: the later one's answer
             // already proves the earlier ran.
             ShowGeneration(step.Generation);
@@ -3391,6 +3397,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         ref readonly var snapshot = ref batch.Snapshot;
         var step = m_steps.Rent();
 
+        step.Withdrawals = snapshot.Withdrawals;
         (step.Publication, step.Generation, step.Stage, step.Count, step.VolumeWords, step.HitCapacity, step.LightTables) = (snapshot.Publication, 0L, batch.Index, batch.Count, batch.VolumeWords, batch.HitCapacity, batch.LightTables);
         (step.Moved, step.Traced, step.Retraced) = (false, false, false);
         ArrayCapacity.EnsureLength(ref step.Destinations, batch.Count);
@@ -3443,7 +3450,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var (candidates, first, count, pass, results) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Results);
         ref readonly var snapshot = ref batch.Snapshot;
 
-        if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) {
+        if (!PublicationStands(publication: snapshot.Publication, era: batch.Era) || !CanInstallLight(snapshot.Withdrawals)) {
             refusedDeadline = batch.Deadline;
             return;
         }

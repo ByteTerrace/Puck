@@ -44,7 +44,7 @@ public sealed partial class WorldScreenBinder {
         );
         emitter.FitSkyViews = (views, sky, width, height) => FitSessionSky(feed: feed, height: height, sky: sky, views: views, width: width);
         emitter.SetWindowFit(fit: feed.WindowFit);
-        emitter.ViewerPixelsPerMetre = () => (m_viewports?.ViewerPixelsPerMetre ?? 0f);
+        emitter.ViewerPixelsPerMetre = () => ViewerDensity(feed);
         // The session's frames take the presentation's levers, and its stamp pool packs by its rates and views.
         emitter.HostFrame = () => Presenter?.DressedFrame;
         emitter.PresentStamps = pool => Presenter?.PresentStamps(pool: pool);
@@ -72,11 +72,12 @@ public sealed partial class WorldScreenBinder {
     // of the world the glass stands in renders with in this same frame (the boot world's viewer, the first seat presented
     // in a routed world, or the camera of the window one level up), the apertures that world's face and the counterpart
     // the destination's mirror declares, and the glass that world's row.
-    private static Func<WorldWindowFit?> FitWindow(SessionFeed feed) => WorldWindowFrustumFit.FitFrom(
+    private Func<WorldWindowFit?> FitWindow(SessionFeed feed) => WorldWindowFrustumFit.FitFrom(
         destination: () => feed.Mirror.Definition,
         local: feed.Local,
         observed: feed.Destination,
         screen: feed.Row,
+        shared: feed.Depth == 1 && feed.ParentInfinity is null ? () => new WorldWindowViewers(m_viewports, feed.RootScene?.Authority) : null,
         viewer: feed.Viewer
     );
     // Settles every session's and infinity layer's access, then every session's route, for the frame being prepared,
@@ -268,7 +269,7 @@ public sealed partial class WorldScreenBinder {
         var height = ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight));
         var resolution = ResolutionOf(name: feed.RegistrationName, width: width, height: height);
         var display = feed.Projection == WorldScreenProjection.Window
-            ? WorldWindowFrustumFit.DisplayDemand(fit, m_viewports?.ViewerPixelsPerMetre ?? 0f, resolution.DisplayHeight)
+            ? WorldWindowFrustumFit.DisplayDemand(fit, ViewerDensity(feed), resolution.DisplayHeight)
             : resolution.DisplayHeight;
 
         return new SdfViewSnapshot(
@@ -294,10 +295,14 @@ public sealed partial class WorldScreenBinder {
     // projected sizes in; zero until a dress has published a viewer. A window
     // one level down fits to the camera of the window above it, whose rays are the viewer's own, so every level
     // measures by the one viewer.
-    private float WindowDemandOf(in CameraSnapshot fitted) => WorldWindowFrustumFit.ShownHeight(
+    private float WindowDemandOf(SessionFeed feed, in CameraSnapshot fitted) => WorldWindowFrustumFit.ShownHeight(
         fitted: in fitted,
-        viewerPixelsPerMetre: (m_viewports?.ViewerPixelsPerMetre ?? 0f)
+        viewerPixelsPerMetre: ViewerDensity(feed)
     );
+    private float ViewerDensity(SessionFeed feed) {
+        while (feed.ParentFeed is { } parent) { feed = parent; }
+        return m_viewports?.PixelsPerMetreOf(feed.RootScene?.Authority) ?? 0f;
+    }
     // Frames every session joined to a routed scene for the frame its residency is about to capture, after the world's
     // own capture has resolved this frame's seat cameras.
     private void FitRoutedWindows(WorldRoutedScene scene) {

@@ -18,6 +18,8 @@ public readonly record struct WorldSeatView(
     uint Width,
     uint Height
 ) {
+    /// <summary>The routed world this eye belongs to, or null for the boot world.</summary>
+    public string? RoutedAuthority { get; init; }
     /// <summary>Gets the resolved camera source: seat, framing or override.</summary>
     public string Source { get; init; } = "seat";
     /// <summary>Gets the authored camera name when a named camera supplies the view.</summary>
@@ -36,6 +38,11 @@ public readonly record struct WorldSeatView(
     /// <c>world.view.camera</c> and a presentation observation (<c>world.view.trace</c>) both report.</summary>
     public float VerticalFieldOfView => (2f * MathF.Atan(x: Camera.TanHalfFieldOfView));
 }
+/// <summary>The seats whose eyes lie in one window's source world.</summary>
+/// <param name="Seats">The presentation's current viewports.</param>
+/// <param name="Authority">The routed authority, or null for the boot world.</param>
+public readonly record struct WorldWindowViewers(WorldSeatViewports? Seats, string? Authority = null);
+
 /// <summary>Where a client-pixel pointer position lies relative to one seat's view.</summary>
 public enum WorldSeatPointerPlace : byte {
     /// <summary>Inside the seat's viewport rect.</summary>
@@ -57,6 +64,12 @@ public enum WorldSeatPointerPlace : byte {
 public sealed class WorldSeatViewports {
     private readonly WorldSeatView[] m_seats = new WorldSeatView[PlayerRoster.MaxSlots];
 
+    internal ReadOnlySpan<WorldSeatView> Seats => m_seats;
+    private long m_revision;
+    private int m_present;
+    // With one viewer the ordinary camera key already covers every input.
+    internal long Revision => m_present > 1 ? m_revision : 0;
+
     private CameraSnapshot m_firstView;
     private float m_firstViewHeight;
     private bool m_hasFirstView;
@@ -66,18 +79,18 @@ public sealed class WorldSeatViewports {
     /// <summary>Gets the live OS client-area width, px — 0 until the first frame publishes it.</summary>
     public uint ClientWidth { get; private set; }
     /// <summary>Gets the camera the frame just dressed renders its viewer with, which a window fits its eye to: the
-    /// view of the lowest seat slot that resolved one, or, when no seat did, the camera the frame's first view renders
+    /// view of the lowest seat slot in the boot world, or, when no seat resolved a view, the camera the frame's first view renders
     /// with (<see cref="PublishFirstView"/>: a fixed-camera slot, or the no-local-seats spectator).
     /// <see langword="null"/> when the frame published neither.</summary>
     public CameraSnapshot? Viewer {
         get {
             foreach (ref readonly var seat in m_seats.AsSpan()) {
-                if (seat.Present) {
+                if (seat.Present && seat.RoutedAuthority is null) {
                     return seat.Camera;
                 }
             }
 
-            return (m_hasFirstView
+            return (m_hasFirstView && m_present == 0
                 ? m_firstView
                 : null);
         }
@@ -86,18 +99,20 @@ public sealed class WorldSeatViewports {
     /// its view is high over the tangent of half its field of view. A window's view is that view carried through its
     /// glass, so it resolves what the viewer does (<see cref="WorldWindowFrustumFit.ShownHeight"/>). Zero when the frame
     /// published no viewer.</summary>
-    public float ViewerPixelsPerMetre {
-        get {
-            foreach (ref readonly var seat in m_seats.AsSpan()) {
-                if (seat.Present) {
-                    return PixelsPerMetre(camera: seat.Camera, height: (seat.Region.Height * seat.Height));
-                }
-            }
+    public float ViewerPixelsPerMetre => PixelsPerMetreOf(null);
 
-            return (m_hasFirstView
-                ? PixelsPerMetre(camera: in m_firstView, height: m_firstViewHeight)
-                : 0f);
+    /// <summary>Finds the pixel density of the eye fitting windows in one world.</summary>
+    /// <param name="authority">The routed world, or null for the boot world.</param>
+    /// <returns>The projected pixels per metre at one metre, or zero without a viewer.</returns>
+    public float PixelsPerMetreOf(string? authority) {
+        foreach (ref readonly var seat in m_seats.AsSpan()) {
+            if (seat.Present && seat.RoutedAuthority == authority) {
+                return PixelsPerMetre(camera: seat.Camera, height: (seat.Region.Height * seat.Height));
+            }
         }
+        return authority is null && m_present == 0 && m_hasFirstView
+            ? PixelsPerMetre(camera: in m_firstView, height: m_firstViewHeight)
+            : 0f;
     }
 
     private static float PixelsPerMetre(in CameraSnapshot camera, float height) => ((camera.TanHalfFieldOfView > 0f)
@@ -108,6 +123,8 @@ public sealed class WorldSeatViewports {
     /// frame stays absent. The client extent is NOT cleared: it is a window fact, not a per-seat one, and the freshest
     /// publication stays valid until the next one lands.</summary>
     public void BeginFrame() {
+        m_revision++;
+        m_present = 0;
         Array.Clear(array: m_seats);
         m_hasFirstView = false;
     }
@@ -132,15 +149,18 @@ public sealed class WorldSeatViewports {
     /// <param name="source">The resolved camera source.</param>
     /// <param name="cameraName">The camera row's name, when named.</param>
     /// <param name="target">The point the resolved camera was aimed at.</param>
-    public void Publish(int slot, NormalizedRect region, in CameraSnapshot camera, uint width, uint height, string? renderInstance = null, bool aimsByEye = false, string source = "seat", string? cameraName = null, Vector3 target = default) {
+    /// <param name="routedAuthority">The authority whose scene shows this seat, or null in the boot world.</param>
+    public void Publish(int slot, NormalizedRect region, in CameraSnapshot camera, uint width, uint height, string? renderInstance = null, bool aimsByEye = false, string source = "seat", string? cameraName = null, Vector3 target = default, string? routedAuthority = null) {
         if (((uint)slot) < ((uint)m_seats.Length)) {
+            m_revision++;
+            if (!m_seats[slot].Present) { m_present++; }
             m_seats[slot] = new WorldSeatView(
                 Camera: camera,
                 Height: height,
                 Present: true,
                 Region: region,
                 Width: width
-            ) { AimsByEye = aimsByEye, RenderInstance = renderInstance, Source = source, CameraName = cameraName, Target = target };
+            ) { RoutedAuthority = routedAuthority, AimsByEye = aimsByEye, RenderInstance = renderInstance, Source = source, CameraName = cameraName, Target = target };
         }
     }
     /// <summary>Publishes the live OS client-area extent — the space pointer positions arrive in, distinct from the

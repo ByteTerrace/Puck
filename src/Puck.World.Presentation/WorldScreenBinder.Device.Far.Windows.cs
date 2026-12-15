@@ -62,7 +62,7 @@ public sealed partial class WorldScreenBinder {
     // over the share of the glass's height the fit's window covers, so a glass partly out of the viewer's image measures
     // as all of it; zero while the window has no fit.
     private float GlassSpanOf(SessionFeed feed) => ((feed.WindowFit?.Invoke() is { } fit)
-        ? (WindowDemandOf(fitted: fit.Camera) / MathF.Max(x: (fit.Window.W - fit.Window.Y), y: WorldPortalVisibility.WindowStep))
+        ? (WindowDemandOf(feed: feed, fitted: fit.Camera) / MathF.Max(x: (fit.Window.W - fit.Window.Y), y: WorldPortalVisibility.WindowStep))
         : 0f);
     // Settles what a window draws this frame. Its own frame source goes when it was built to draw another product, or the
     // world while the window draws a product, so it neither keeps a product's claim nor draws what the window no longer

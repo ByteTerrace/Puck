@@ -12,6 +12,8 @@ namespace Puck.SdfVm;
 internal sealed class SdfMeshProbePublishStep {
     /// <summary>The publication the rows were accepted under (<see cref="SdfMeshIrradiance"/>'s <c>m_publication</c>).</summary>
     internal int Publication;
+    // The withdrawal count captured with the relight, valid through completion.
+    internal int Withdrawals;
     /// <summary>The generation the step makes the device show: one more than the step before it, from one in each
     /// publication.</summary>
     internal long Generation;
@@ -76,7 +78,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
     private bool TryTakeStep(Job pending, SdfMeshProbePublishStep step, SdfGpuWorkAllowance allowance, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out object? job, out double estimatedSeconds) {
         job = null;
         estimatedSeconds = 0;
-        if (!m_volume.KeepsGpuPublication(publication: step.Publication) || !Stands(step: step)) {
+        if (!m_volume.KeepsGpuPublication(publication: step.Publication, withdrawals: step.Withdrawals) || !Stands(step: step)) {
             Unqueue(pending: pending);
             m_waiting = null;
             m_feedbackRefusedAt = null;

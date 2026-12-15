@@ -1413,7 +1413,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
         var captured = CapturedInstance();
         var overlay = new RenderGraphOrdinalOverlay {
             Rerender = CollectRerenders(captured: captured),
-            Sources = CollectSourceStates(),
+            Sources = CollectSourceStates(in frame, captured),
             Stale = StaleOrdinals,
             Unchanged = CollectUnchanged(
                 captured: captured,

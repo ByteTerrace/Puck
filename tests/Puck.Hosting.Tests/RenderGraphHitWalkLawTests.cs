@@ -217,6 +217,26 @@ public sealed class RenderGraphHitWalkLawTests {
         );
     }
     [Fact]
+    public void AHitFollowsTheRenderedSliverAcrossTheNearPlane() {
+        var set = Set(Instance("main", new RenderGraphRead(Producer: "room")), Instance("room"));
+        RenderGraphHitPath Pick(bool mirrored, float near) => RenderGraphHitWalk.Walk(
+            instance: Main, maxDepth: set.NestingDepth, set: set,
+            // A mark near the glass's right edge, 0.890625 across the glass,
+            // lands at 0.5625 across the image rendered for its right quarter.
+            ray: Ray(0.59765625, 0.5),
+            scene: new Scene(placements: [
+                [Screen(SourceHandle.Instance("room"))],
+                [Screen(SourceHandle.Producer("mark"))],
+            ], near: near, crop: mirrored ? new Vector4(1f, 0f, 0.75f, 1f) : new Vector4(0.75f, 0f, 1f, 1f)));
+
+        foreach (var mirrored in new[] { false, true }) {
+            var before = Pick(mirrored, 3.9375f);
+            Assert.Equal(RenderGraphHitEnd.Producer, before.End);
+            Assert.Equal(FixedQ4816.FromInteger(mirrored ? 64 : 192), before.Steps[^1].Hit.Coordinate.X);
+            Assert.Equal(RenderGraphHitEnd.World, Pick(mirrored, 4.1f).End);
+        }
+    }
+    [Fact]
     public void TheWalkStopsAtTheDepthLimit() {
         var set = Set(
             Instance(
@@ -511,7 +531,11 @@ public sealed class RenderGraphHitWalkLawTests {
         );
     }
 
-    private sealed class Scene(IReadOnlyList<SourceMapping>[] placements, bool camera = true, FixedVector3? surface = null, float near = 0f) : IRenderGraphHitScene {
+    private sealed class Scene(IReadOnlyList<SourceMapping>[] placements, bool camera = true, FixedVector3? surface = null, float near = 0f, Vector4? crop = null) : IRenderGraphHitScene {
+        public bool TrySurfaceCamera(int instance, out CameraSnapshot snapshot, out Vector4 window) {
+            window = crop ?? new Vector4(0f, 0f, 1f, 1f);
+            return TryCamera(instance, out snapshot);
+        }
         public IReadOnlyList<SourceMapping> Placements(int instance) => placements[instance];
         public bool TryCamera(int instance, out CameraSnapshot snapshot) {
             snapshot = (Camera with { Near = near });

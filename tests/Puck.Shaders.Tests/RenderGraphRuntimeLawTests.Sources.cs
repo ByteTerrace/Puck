@@ -78,6 +78,42 @@ public sealed partial class RenderGraphRuntimeLawTests {
     }
 
     [Fact]
+    public void ANamedViewWithAHeldUploadStandsUntilANewImageArrives() {
+        var gpu = new FakePipelineGpu();
+        var recorders = new Recorders();
+        var viewing = new ReadingPackage(samples: true) { WatchUpload = true, Takes = true };
+        var upload = new FakeUpload(ImagePixelFormat.B8G8R8A8Unorm);
+        SourceConversionPackage.RegisterAll(recorders.Registry);
+        recorders.Registry.RegisterSource(factory: _ => upload, package: Upload);
+        recorders.Registry.Register(factory: viewing, package: Camera);
+        using var runtime = Runtime(gpu, recorders, Set(
+            RenderGraphInstance.Source(ReadSource, "test"),
+            Instance(name: "view", reads: new RenderGraphRead(Producer: ReadSource))
+        ), "view", null!, Graph(CameraGraph()));
+
+        var index = 0L;
+        var tick = 0L;
+        void ProduceNamed() {
+            var frame = new RenderGraphFrame(DisplayHeight: Display, DisplayHertz: 60, DisplayWidth: Display,
+                Footprints: [new RenderGraphFootprint(Consumer: "view", Height: 1d, Producer: ReadSource, Width: 1d)],
+                Index: index++, Named: ["view"], Roots: [new RenderGraphRoot(Height: 1d, Instance: "view", Width: 1d)], Tick: tick);
+            _ = runtime.ProduceFrame(context: default, frame: in frame);
+        }
+        TestLiveness.Until(step: () => { ProduceNamed(); return viewing.Seen.Count > 0; });
+        var draws = viewing.Seen.Count;
+        var writes = upload.Writes;
+        for (var i = 0; i < 12; i++) { ProduceNamed(); }
+        Assert.Equal(draws, viewing.Seen.Count);
+        Assert.Equal(writes, upload.Writes);
+        tick++;
+        ProduceNamed();
+        Assert.Equal(draws + 1, viewing.Seen.Count);
+        Assert.Equal(writes + 1, upload.Writes);
+        ProduceNamed();
+        Assert.Equal(draws + 1, viewing.Seen.Count);
+    }
+
+    [Fact]
     public void TwoConsumersOfOneSourceRunOneConversionPerTickCountedThroughItsWork() {
         var gpu = new FakePipelineGpu();
 

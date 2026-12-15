@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Maths;
@@ -31,6 +32,9 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     // The screen reduction's copy back to the tables whose openings light the room through the irradiance volume
     // (SdfWorldTables.ReadScreenMeans); null for the sky parts.
     private readonly RenderGraphSlotReadback<SdfWorldTables.ScreenMeansReading>? m_means;
+    // The picture measured by a reduction may still be in flight after the
+    // camera has moved. Its own slot keeps its crop until the copy lands.
+    private readonly Vector4[][]? m_windows;
     // The publication's copy of the map it published back to the tables, whose irradiance volume lights its probes' open
     // rays by it (SdfWorldTables.ReadSkyEnvironment, SkyReading); null for the other parts.
     private readonly RenderGraphSlotReadback<SdfWorldTables.SkyMapReading>? m_map;
@@ -57,8 +61,9 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
             _ => throw new InvalidOperationException(message: $"The environment fragment has no part '{context.Part}'."),
         };
         if (m_part == Part.Screens) {
+            m_windows = new Vector4[context.InFlightFrames][];
             m_means = new RenderGraphSlotReadback<SdfWorldTables.ScreenMeansReading>(context: context, sizeBytes: SdfScreenEmission.Bytes, detail: "screen-means",
-                complete: static (bytes, reading) => reading.Tables.ReadScreenMeans(bytes: bytes, label: reading.Label));
+                complete: static (bytes, reading) => reading.Tables.ReadScreenMeans(bytes: bytes, label: reading.Label, windows: reading.Windows));
         } else if (m_part == Part.Publish) {
             m_map = new RenderGraphSlotReadback<SdfWorldTables.SkyMapReading>(context: context, sizeBytes: SdfWorldTables.SkyReadingBytes, detail: "sky-map",
                 complete: static (bytes, reading) => reading.Tables.ReadSkyEnvironment(bytes: bytes, label: reading.Label, sequence: reading.Sequence));
@@ -181,8 +186,10 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
             if (tables.ReadsScreenMeans) {
                 foreach (var output in recording.Outputs) {
                     if ((output.Buffer is { } buffer) && (buffer.BufferHandle == tables.ScreenEmission.BufferHandle)) {
+                        var windows = m_windows![recording.Slot] ??= new Vector4[SdfWorldTables.MaxScreenSurfaces];
+                        m_views.ScreenWindowsOf(m_built.Residency, tables, m_view, windows);
                         m_means!.Prepare(slot: recording.Slot, version: output.Version, sourceOffsetBytes: 0UL,
-                            state: new SdfWorldTables.ScreenMeansReading(Label: tables.ScreenEmissionOpeningLabel, Tables: tables));
+                            state: new SdfWorldTables.ScreenMeansReading(Label: tables.ScreenEmissionOpeningLabel, Tables: tables, Windows: windows));
                         break;
                     }
                 }

@@ -20,6 +20,7 @@ public readonly record struct SdfOpeningLight(SdfMeshEmitter Patch, Vector3 Radi
 // volume's own lag far exceeds.
 public sealed partial class SdfWorldTables {
     private readonly Vector3[] m_screenMeans = new Vector3[MaxScreenSurfaces];
+    private readonly Vector4[] m_openingWindows = new Vector4[MaxScreenSurfaces];
     // The label of what the means were reduced from in the openings' slots: the copy read back last carries it
     // (ReadScreenMeans), and the settle clears the means with it when the latch refuses it (SettleLightingPublications).
     private DeliveryLabel m_screenMeansLabel = DeliveryLabel.ForSource(source: DeliveryPublicSource.Host);
@@ -41,13 +42,15 @@ public sealed partial class SdfWorldTables {
     internal bool ReadsScreenMeans => ((m_screenOpenings & m_screenBound) != UInt128.Zero);
 
     // What a copy of the screens' means is read against: the tables it lands in and the label of the reduction it copied.
-    internal readonly record struct ScreenMeansReading(SdfWorldTables Tables, DeliveryLabel Label);
+    internal readonly record struct ScreenMeansReading(SdfWorldTables Tables, DeliveryLabel Label, Vector4[] Windows);
 
     // Reads a completed copy of the screens' emission reduction (SdfScreenEmission: one float4 a slot, its mean in nits),
     // which replaces every slot's mean, so the means carry that reduction's label alone.
-    internal void ReadScreenMeans(ReadOnlySpan<byte> bytes, DeliveryLabel label) {
+    internal void ReadScreenMeans(ReadOnlySpan<byte> bytes, DeliveryLabel label, ReadOnlySpan<Vector4> windows) {
         const int Stride = (4 * sizeof(float));
 
+        if (!label.Allows(DeliveryLatch.Capture())) { return; }
+        windows.CopyTo(m_openingWindows);
         m_screenMeansLabel = label;
         for (var slot = 0; (slot < m_screenMeans.Length) && (((slot + 1) * Stride) <= bytes.Length); slot++) {
             var record = bytes.Slice(start: (slot * Stride), length: Stride);
@@ -70,7 +73,12 @@ public sealed partial class SdfWorldTables {
             var (origin, right, up, extent) = ScreenFrameOf(screen: slot);
             var facing = Vector3.Cross(vector1: right, vector2: up);
             var length = facing.Length();
-            var area = ((4f * extent.X) * extent.Y);
+            // Each mean describes the rendered part of this opening. Mirroring
+            // changes its sampling direction, never the emitter's facing.
+            var window = m_openingWindows[slot];
+            origin += right * (extent.X * (window.X + window.Z - 1f))
+                - up * (extent.Y * (window.Y + window.W - 1f));
+            var area = 4f * extent.X * extent.Y * MathF.Abs(window.Z - window.X) * (window.W - window.Y);
 
             if (!(length > 0f) || !(area > 0f)) { continue; }
             m_openingLights[count++] = new SdfOpeningLight(Patch: new SdfMeshEmitter(Area: area, Centroid: origin, Material: -1, Normal: ((facing / length) * area)), Radiance: mean);
