@@ -112,12 +112,14 @@ public sealed partial class SdfFieldEvaluator {
         FixedQ4816 Least(FixedQ4816 shell) => FixedQ4816.Min(x: Exp(value: (shell * ratio.Lower)), y: Exp(value: (shell * ratio.Upper)));
         FixedQ4816 Greatest(FixedQ4816 shell) => FixedQ4816.Max(x: Exp(value: (shell * ratio.Lower)), y: Exp(value: (shell * ratio.Upper)));
         // A shell either side, since the rounding of the folded logarithm can land a point on a neighbour.
-        var scales = new FixedInterval(
-            lower: FixedQ4816.Max(x: FixedQ4816.Zero, y: (Least(shell: (lowShell - FixedQ4816.One)) - RenderBoundSlack)),
-            upper: (Greatest(shell: (highShell + FixedQ4816.One)) + RenderBoundSlack)
+        // Exp saturates on the outer shells visited by the frame search. Add the rounding allowance as
+        // an interval so an unrepresentable upper bound makes the search try a smaller frame.
+        var shells = new FixedInterval(
+            lower: Least(shell: (lowShell - FixedQ4816.One)),
+            upper: Greatest(shell: (highShell + FixedQ4816.One))
         );
-        var outer = (Greatest(shell: Half) + RenderBoundSlack);
-        var folded = new FixedInterval(lower: -outer, upper: outer);
+        var scales = FixedInterval.Max(first: Point(FixedQ4816.Zero), second: (shells + Point(RenderBoundSlack).SymmetricHull()));
+        var folded = Spread(magnitude: Point(Greatest(shell: Half)));
 
         distanceScale *= scales;
 

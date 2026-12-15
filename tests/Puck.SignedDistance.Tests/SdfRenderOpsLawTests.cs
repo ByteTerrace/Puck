@@ -242,6 +242,15 @@ public sealed class SdfRenderOpsLawTests {
         AssertBoundsEnclose(program: program);
         AssertContactRefuses(program: program);
     }
+    // The frame search visits powers of two out to the fixed-point limit. On the outermost shell the
+    // exponential can saturate even when the radius itself fits. The smaller cells still have useful bounds.
+    [Fact]
+    public void LogSphereKeepsItsLocalBoundsWhenTheOuterShellSaturates() {
+        var program = Program(chain: static builder => builder.LogSphere(shellRatio: 2f, twist: 0.6f)
+            .Translate(offset: new Vector3(x: 0.9f, y: 0f, z: 0f)).Scale(scale: new Vector3(value: 0.07f)));
+
+        AssertBoundsEnclose(program: program);
+    }
     [Fact]
     public void LogSphereFoldsTheRadiusToItsShell() {
         const float Ratio = 3f;
