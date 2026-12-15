@@ -13,6 +13,25 @@ public sealed class GpuMemoryReadingRefreshLawTests {
         [.. segments.Segments.Select(selector: segment => new GpuSegmentReading(AvailableForReservation: null, Budget: budget, CurrentReservation: null, Segment: segment, Usage: usage))];
 
     [Fact]
+    public void AnIdenticalReadingAdvancesTheClockWithoutCopyingTheSegments() {
+        var segments = GpuMemorySegments.FromDirectX(profile: default);
+        var refresh = new GpuMemoryReadingRefresh(serial: 0);
+        var work = Readings(segments, 1000, 23);
+        var first = refresh.Publish(GpuMemoryReading.Absent, segments, work, false, 0);
+        var interval = GpuMemoryReadingRefresh.Interval;
+        Assert.Equal(0L, Puck.Abstractions.Counting.AllocationWindow.Least(() => {
+            _ = refresh.Publish(first, segments, work, false, interval);
+        }));
+        Assert.False(refresh.Due(interval, false));
+
+        work[0] = work[0] with { CurrentReservation = 42UL };
+        var next = refresh.Publish(first, segments, work, false, interval * 2);
+        Assert.Null(first.Segments[0].CurrentReservation);
+        Assert.Equal(42UL, next.Segments[0].CurrentReservation);
+        Assert.Equal(first.Serial, next.Serial);
+    }
+
+    [Fact]
     public void UsageIsReadEachIntervalAndOnlyBudgetsMoveTheSerial() {
         var segments = GpuMemorySegments.FromDirectX(profile: default);
         var refresh = new GpuMemoryReadingRefresh(serial: 7UL);

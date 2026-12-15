@@ -22,6 +22,7 @@ namespace Puck.DirectX;
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe class DirectXVideoMemory : IDisposable {
     private readonly GpuMemorySegments m_segments;
+    private readonly GpuSegmentReading[] m_readings;
 
     private nint m_adapter;
     private uint m_cookie;
@@ -62,6 +63,7 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
 
         m_adapter = adapter;
         m_segments = segments;
+        m_readings = new GpuSegmentReading[segments.Segments.Count];
         m_refresh = new GpuMemoryReadingRefresh(serial: serial);
         m_event = PInvoke.CreateEvent(
             bInitialState: true,
@@ -110,7 +112,7 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
 
         m_stale = false;
 
-        var readings = new GpuSegmentReading[m_segments.Segments.Count];
+        var readings = m_readings;
 
         for (var index = 0; (index < readings.Length); index++) {
             var segment = m_segments.Segments[index];

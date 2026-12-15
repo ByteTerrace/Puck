@@ -391,7 +391,7 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
             [.. Enumerable.Range(count: 55, start: 0).Select(selector: index => ((index is 4 or 26 or 29 or 32 or 34 or 35 or 37 or 40) || (IndirectDraws && (index is 9 or 10))))];
         public GpuMemorySegments GetMemorySegments(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemoryProfile profile) =>
             GpuMemorySegments.FromVulkan(memoryHeaps: [], memoryTypes: [], profile: profile);
-        public GpuSegmentReading[] ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemorySegments segments, bool budgetEnabled, out bool estimated) =>
+        public void ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemorySegments segments, bool budgetEnabled, Span<GpuSegmentReading> readings, out bool estimated) =>
             throw new NotSupportedException();
         public GpuMemoryProfile GetMemoryProfile(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
             default;

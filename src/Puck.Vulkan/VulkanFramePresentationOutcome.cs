@@ -6,7 +6,7 @@ namespace Puck.Vulkan;
 /// </summary>
 /// <param name="Result">The outcome category.</param>
 /// <param name="ImageIndex">The index of the presented swapchain image, or <see langword="null"/> when no frame was presented.</param>
-public sealed record VulkanFramePresentationOutcome(VulkanFramePresentationResult Result, uint? ImageIndex) {
+public readonly record struct VulkanFramePresentationOutcome(VulkanFramePresentationResult Result, uint? ImageIndex) {
     /// <summary>Creates an outcome carrying a result category but no image index.</summary>
     /// <param name="result">The outcome category.</param>
     /// <returns>An outcome with the given result and a <see langword="null"/> image index.</returns>

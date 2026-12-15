@@ -60,7 +60,7 @@ public static class HostWaits {
 
     // Every served thread, kept for the life of the process so that its wake event is never finalized: a native
     // completion registered on the event's handle (a Direct3D 12 fence's) may set it after its service is gone.
-    private static readonly List<ServedThread> ServedThreads = [];
+    private static ServedThread[] ServedThreads = [];
 
     /// <summary>The shortest delay a service may ask to run again by (<see cref="Serve"/>): half a millisecond, the
     /// platform's high-resolution timer's own granularity. A service that asks for less is run again no sooner, so a
@@ -450,7 +450,7 @@ public static class HostWaits {
 
         if (slot.Served is not { } served) {
             slot.Served = served = new ServedThread();
-            lock (RegistryGate) { ServedThreads.Add(item: served); }
+            lock (RegistryGate) { Volatile.Write(ref ServedThreads, [.. ServedThreads, served]); }
         }
 
         return served.Add(reason: in reason, service: service);
@@ -604,9 +604,7 @@ public static class HostWaits {
     /// <param name="reason">The overrunning service's reason, or <see langword="null"/> when none has overrun.</param>
     /// <returns>The overrun since the last take, zero when no service has overrun.</returns>
     public static TimeSpan TakeServiceOverrun(out string? reason) {
-        ServedThread[] served;
-
-        lock (RegistryGate) { served = [.. ServedThreads]; }
+        var served = Volatile.Read(ref ServedThreads);
 
         var most = TimeSpan.Zero;
 
