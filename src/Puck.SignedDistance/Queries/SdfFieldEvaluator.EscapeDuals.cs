@@ -48,8 +48,9 @@ public sealed partial class SdfFieldEvaluator {
 
     // SdfPolygon2D over a dual point: the least distance to an edge, by the envelope of the nearest edge's projection,
     // negated by the crossing parity the point reading counts.
-    private static FixedGradient DualPolygon2D<TEdges>(FixedGradient2 p, TEdges edges) where TEdges : struct, IEdges, allows ref struct {
+    private FixedGradient DualPolygon2D<TEdges>(FixedGradient2 p, TEdges edges) where TEdges : struct, IEdges, allows ref struct {
         var d = (FixedGradient)FarDistance;
+        var normal = FixedVector2.Zero;
         var negate = false;
         var point = p.Value;
 
@@ -59,18 +60,36 @@ public sealed partial class SdfFieldEvaluator {
             var w = FixedGradients.Subtract(a: p, b: a);
             var t = FixedGradients.SegmentParameter(p: w, s: e);
 
-            d = FixedGradients.Min(a: d, b: FixedGradients.Length(a: FixedGradients.Subtract(a: w, b: FixedGradients.Multiply(a: e, b: t))));
+            var candidate = FixedGradients.Length(a: FixedGradients.Subtract(a: w, b: FixedGradients.Multiply(a: e, b: t)));
 
             var offset = w.Value;
             var c1 = (point.Y >= a.Y);
             var c2 = (point.Y < b.Y);
             var c3 = (((((Int128)e.X.Value) * offset.Y.Value) - (((Int128)e.Y.Value) * offset.X.Value)) > Int128.Zero);
 
+            if (candidate.Value < d.Value) {
+                d = candidate;
+                // At a render hit the rounded projection residual can be exactly
+                // zero. On an open segment the distance still slopes across the
+                // edge. On the line, parity takes the non-positive side of the
+                // cross product, or the upper side of a horizontal edge.
+                normal = m_reading != SdfFieldReading.Render || t.Value <= FixedQ4816.Zero || t.Value >= FixedQ4816.One
+                    ? FixedVector2.Zero
+                    : e.Y == FixedQ4816.Zero && offset.Y == FixedQ4816.Zero ? new(FixedQ4816.Zero, FixedQ4816.One)
+                    : c3 ? new(-e.Y, e.X) : new(e.Y, -e.X);
+            }
+
             if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) {
                 negate = !negate;
             }
         }
 
+        if (normal != FixedVector2.Zero) {
+            // Length contracts the point Jacobian with the unit edge normal.
+            // Keep the point reader's distance and the contact reading intact.
+            var slope = FixedGradients.Length(new FixedGradient2(new(normal.X, p.X.Gradient), new(normal.Y, p.Y.Gradient)));
+            d = new(d.Value, slope.Gradient);
+        }
         return (negate ? FixedGradients.Negate(a: d) : d);
     }
     // SdfPathStrokeEdge over a dual point: the hull of the two end disks, the larger alone when it holds the other.

@@ -57,6 +57,49 @@ public sealed class ProfileGradientLawTests {
             }
         }
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExactPathEdgeHitsKeepTheOutwardSlopeOnBothSidesOfAHole(bool clockwise) {
+        SdfPathContour Square(float r) => clockwise
+            ? new(new(-r, -r), [new(new(-r, r)), new(new(r, r)), new(new(r, -r))])
+            : new(new(-r, -r), [new(new(r, -r)), new(new(r, r)), new(new(-r, r))]);
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        builder.Path(new([Square(0.5f), Square(0.25f)]), Vector2.One, 0.125f, material);
+        var program = builder.Build();
+        using var field = new SdfFieldEvaluator(program, SdfFieldReading.Render);
+        using var contact = new SdfFieldEvaluator(program, SdfFieldReading.Contact);
+        foreach (var axis in new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY }) {
+            Check(0.5f * axis, axis);
+            Check(0.25f * axis, -axis);
+        }
+
+        void Check(Vector3 hit, Vector3 outward) {
+            var point = Position(hit.X, hit.Y, hit.Z);
+            Assert.True(field.TryDistance(point, out var distance, out _));
+            Assert.Equal(FixedQ4816.Zero, distance);
+            Assert.True(field.TryGradient(point, out var gradient));
+            Assert.Equal(outward, gradient.ToVector3());
+            Assert.True(contact.TryGradient(point, out var original));
+            Assert.Equal(FixedVector3.Zero, original);
+        }
+    }
+
+    [Fact]
+    public void ASlantedPolygonSlopeRemainsNormalEvenAtOneRawOfClearance() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        builder.ConvexPolygon([new(-0.5f, 0f), new(0f, 0.5f), new(0.5f, 0f), new(0f, -0.5f)],
+            0f, SdfLift.Extrude, 0.125f, material);
+        using var field = new SdfFieldEvaluator(builder.Build(), SdfFieldReading.Render);
+        for (var raw = -2; raw <= 2; raw++) {
+            Assert.True(field.TryGradient(Position(0.25, 0.25 + raw / 65536d, 0), out var gradient));
+            Assert.InRange(gradient.ToVector3().Length(), 0.999f, 1.001f);
+            AssertAligned(new Vector3(1f, 1f, 0f), gradient.ToVector3());
+        }
+    }
+
     // A regular hexagon prism's field within a centimetre of a side slopes along that side's normal.
     [Fact]
     public void AConvexPolygonsFieldSlopesAlongItsSideNearIt() {
