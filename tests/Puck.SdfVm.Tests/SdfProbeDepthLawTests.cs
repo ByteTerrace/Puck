@@ -8,7 +8,7 @@ public sealed class SdfProbeDepthLawTests : SdfMeshIrradianceTestBase {
     [Fact]
     public void ASparselySampledSphereKeepsItsVisibleSurfaceLit() {
         var centre = new Vector3(x: 0f, y: 0f, z: 2f);
-        var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Sphere(centre: centre, radius: 0.5f))]);
+        using var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Sphere(centre: centre, radius: 0.5f))], account: Account);
         var depth = new uint[SdfMeshIrradianceProbe.DepthWords];
 
         foreach (var origin in new Vector3[] { new(x: 2f, y: -0.2f, z: 1f), new(x: 2f, y: 1.8f, z: 1f), new(x: -0.165f, y: 1.8f, z: 1f) }) {
@@ -79,7 +79,7 @@ public sealed class SdfProbeDepthLawTests : SdfMeshIrradianceTestBase {
     [Fact]
     public void AVisibleCurvedSurfaceIsNotShadowedByItsNeighboursTangentPlanes() {
         var centre = new Vector3(x: 0f, y: 0f, z: 2f);
-        var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Sphere(centre: centre, radius: 0.75f))]);
+        using var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Sphere(centre: centre, radius: 0.75f))], account: Account);
         var depth = new uint[SdfMeshIrradianceProbe.DepthWords];
 
         _ = SdfMeshProbeDepth.Trace(scene, Vector3.Zero, 5.25f, depth, false);
@@ -99,7 +99,7 @@ public sealed class SdfProbeDepthLawTests : SdfMeshIrradianceTestBase {
     }
     [Fact]
     public void AFlatSurfaceStaysVisibleAtGrazingAnglesBesideTheDepthReach() {
-        var scene = SdfMeshIrradianceScene.Build(draws: [Draw(mesh: Box(low: new Vector3(x: -20f, y: -1.2f, z: -20f), high: new Vector3(x: 20f, y: -1f, z: 20f)))]);
+        using var scene = SdfMeshIrradianceScene.Build(draws: [Draw(mesh: Box(low: new Vector3(x: -20f, y: -1.2f, z: -20f), high: new Vector3(x: 20f, y: -1f, z: 20f)))], account: Account);
         var depth = new uint[SdfMeshIrradianceProbe.DepthWords];
 
         _ = SdfMeshProbeDepth.Trace(scene: scene, origin: Vector3.Zero, reach: 5.25f, sheets: false, surfaces: depth);
@@ -115,7 +115,7 @@ public sealed class SdfProbeDepthLawTests : SdfMeshIrradianceTestBase {
     }
     [Fact]
     public void AReceiverBehindAnOccluderBesideAnOpenEdgeStaysDark() {
-        var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Box(new Vector3(x: 1f, y: -10f, z: -10f), new Vector3(x: 1.1f, y: 0.11f, z: 10f)))]);
+        using var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Box(new Vector3(x: 1f, y: -10f, z: -10f), new Vector3(x: 1.1f, y: 0.11f, z: 10f)))], account: Account);
         var depth = new uint[SdfMeshIrradianceProbe.DepthWords];
 
         Assert.InRange(SdfMeshProbeDepth.Trace(scene, Vector3.Zero, 2.65f, depth, false), 1, 256);
@@ -134,7 +134,7 @@ public sealed class SdfProbeDepthLawTests : SdfMeshIrradianceTestBase {
         using var scene = SdfMeshIrradianceScene.Build([
             Draw(mesh: Box(low: new Vector3(x: -20f, y: -1.3f, z: -20f), high: new Vector3(x: -1f, y: -1f, z: 20f))),
             Draw(mesh: Sphere(centre: new Vector3(x: 60f, y: 0f, z: 0f), radius: 50f)),
-        ]);
+        ], account: Account);
         var surfaces = new uint[SdfMeshIrradianceProbe.DepthWords];
         var directions = SdfMeshProbeDepth.RayDirections;
         var slab = 0;

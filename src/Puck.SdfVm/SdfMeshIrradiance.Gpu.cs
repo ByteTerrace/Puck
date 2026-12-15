@@ -71,7 +71,7 @@ public sealed partial class SdfMeshIrradiance {
     // answer into: sized at a listing's first call, freed as the run leaves the listing (TryFinishAhead) and disposed only
     // once the run has stopped (ReleaseScene), so no client's retirement frees a buffer the run reads; a run the volume's
     // disposal stops with parts in flight hands them to the probe service (AbandonTrace).
-    private SdfMeshProbeGpuWork.Answers GpuAnswer => (m_gpuAnswer ??= new SdfMeshProbeGpuWork.Answers(allocator: m_allocator));
+    private SdfMeshProbeGpuWork.Answers GpuAnswer => (m_gpuAnswer ??= new SdfMeshProbeGpuWork.Answers(allocator: m_allocator, account: m_volumeOwner.Account));
     private uint[] m_gpuFresh = [];
     // The candidate each row of a selection answers for (BeginSelectBatch), and the rows the selection in flight asked.
     private int[] m_gpuSelectRows = [];

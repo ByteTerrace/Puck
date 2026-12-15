@@ -9,14 +9,17 @@ namespace Puck.SdfVm.Tests;
 
 /// <summary>Provides a probe volume, its clock and test geometry. Each law owns and disposes its volumes.</summary>
 public abstract class SdfMeshIrradianceTestBase : IDisposable {
-    // The volumes this law made (Volume), disposed when it ends: a volume subscribes to the shared memory account's trim
-    // event, which otherwise holds it and every probe it traced for the rest of the run.
+    // The volume, its own trace scene and the law's independent geometry queries share a single budget.
+    private protected Puck.Hosting.Jobs.MemoryAccount Account { get; } = SdfTestMemory.TraceAccount();
     private readonly List<SdfMeshIrradiance> m_volumes = [];
 
     /// <summary>Disposes the volumes the law made.</summary>
     public void Dispose() {
         foreach (var volume in m_volumes) { volume.Dispose(); }
         m_volumes.Clear();
+        // A job or a reader it served can hold the last scene past the volume's disposal.
+        TestLiveness.Until(step: () => Account.ReadOwners().Owners.Count == 0,
+            reason: () => $"The trace still holds {string.Join(", ", Account.ReadOwners().Owners.Select(owner => owner.Name))}.");
     }
     // A volume the law owns, disposed with it, on a clock the law steps by frames (Step), so the grants its budget makes
     // are the frames the law drives, never the wall time they take.
@@ -25,7 +28,7 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
     private static readonly Puck.Abstractions.Memory.GuardedAllocator Native = new(inner: new Puck.Abstractions.Memory.SystemAllocator(), quarantineBytes: (64L << 20));
 
     protected SdfMeshIrradiance Volume(int? eraBits = null) {
-        var volume = new SdfMeshIrradiance(allocator: Native, eraBits: eraBits) { Time = VirtualClock.ForDevice() };
+        var volume = new SdfMeshIrradiance(allocator: Native, eraBits: eraBits, account: Account) { Time = VirtualClock.ForDevice() };
 
         m_volumes.Add(item: volume);
         return volume;

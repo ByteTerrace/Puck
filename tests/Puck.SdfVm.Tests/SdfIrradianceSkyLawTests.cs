@@ -68,7 +68,7 @@ public sealed class SdfIrradianceSkyLawTests : SdfMeshIrradianceTestBase {
 
         var read = (Vector3)arguments[6]!;
 
-        using var scene = SdfMeshIrradianceScene.Build(draws: draws);
+        using var scene = SdfMeshIrradianceScene.Build(draws: draws, account: Account);
         var layers = new SdfSkyLayer[SdfSky.MaxLayers];
 
         sky.Pack(lights: new SdfLights(), farDistance: frame.FarDistance, details: new SdfSkyDetails(), block: out var block, layers: layers);
