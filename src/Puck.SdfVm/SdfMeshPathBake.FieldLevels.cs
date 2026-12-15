@@ -270,13 +270,10 @@ public sealed partial class SdfMeshPathBake {
         var z = Math.Clamp(value: (int)MathF.Round(x: local.Z), min: 0, max: (coarser.Dims.Z - 1));
         var index = (x + (coarser.Dims.X * (y + (coarser.Dims.Y * z))));
         var near = coarser.Values[index];
-        // The field changes by at most the distance over the step scale between the two samples.
-        var reach = (Vector3.Distance(value1: at, value2: (coarser.Origin + (new Vector3(x: x, y: y, z: z) * coarser.Cell))) / scale);
+        var distance = Vector3.Distance(at, coarser.Origin + new Vector3(x, y, z) * coarser.Cell);
 
         material = coarser.Materials[index];
-        value = ((near > 0f) ? (near - reach) : (near + reach));
-
-        return (float.IsFinite(f: near) && ((near > 0f) ? ((value * scale) > offset) : (value < 0f)));
+        return new SdfFieldCertificate(scale).TryCertified(near, distance, offset, out value);
     }
     private static Vector3[] Xyz(ReadOnlySpan<Vector4> points) {
         var xyz = new Vector3[points.Length];

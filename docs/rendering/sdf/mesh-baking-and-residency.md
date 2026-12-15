@@ -133,6 +133,8 @@ Three invariants keep two-round refinement crack-free:
 2. Glyph-bearing bound regions, thin or multi-patch cells, cells touching thin cells, and single-round splits never take the two-round path.
 3. Every fine cell the surface can enter has all eight corners measured within the sub-cell bound, and sign-block marking stays a strict superset aligned to whole sub-cells.
 
+The main bake and the field-level oracle share `SdfFieldCertificate`. A coarse sample can answer a fine vertex when the field's reciprocal Lipschitz bound, after rounding allowance, proves its sign through every incident edge. The planner keeps exact queries for thin sheets, multiple patches, glyphs, interpolation grids and first-round stencils. A compact list maps the remaining GPU replies back to shared sample slots. At crossing selection, a refined cell with the same certified sign throughout its interpolation support needs no gradient rows of its own. The bake report's `certified` counts the omitted fine queries and uniform cells separately.
+
 Remaining volumetric sampling improvements are tracked in [Bake and residency](../../plans/bake-and-residency.md#stream-3-bake-throughput).
 
 ### Floors, eviction and one placement per world

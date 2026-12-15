@@ -3440,8 +3440,7 @@ public sealed partial class SdfMeshPathBake {
         // constant fill of a skipped block keeps its certified sign.
         IEnumerable<bool> OffsetFloor() {
             var lattice = final.Lattice;
-            var sampled = final.Sampled = new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
-                cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!);
+            var sampled = final.Sampled = SampledLattice(group, final);
             using var slope = sampled.BeginSurfaceSlope();
             while (!slope.Advance(StageJob.Budget)) { yield return false; }
             var iso = final.Iso = 0.5f * lattice.Cell.Length() * sampled.SurfaceSlope();
@@ -3506,13 +3505,26 @@ public sealed partial class SdfMeshPathBake {
             static (bake, group, final) => bake.Prepare(group, final));
     }
 
+    private SdfSampledLattice SampledLattice(Group group, FinalLattice final) {
+        var lattice = final.Lattice;
+        var certificate = default(SdfFieldCertificate);
+        if (!group.Geometry.ContainsGlyph && !group.Geometry.ReadsOperands && group.SampledSnapshots.Length == 0 &&
+            ClaimProgram(group, group.FieldCount) is { } program) {
+            try {
+                certificate = new(program.StepScale, BoundsPad(lattice, lattice.Cell.Length()).X);
+            } finally {
+                program.Release();
+            }
+        }
+        return new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
+            cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!) { Certificate = certificate };
+    }
+
     private void PlanRefinement(Group group, FinalLattice final, Action then) {
         var started = SdfMeshBakeReport.StageStart.Now();
         SdfLatticeSteps? steps = null;
         try {
-            var lattice = final.Lattice;
-            final.Sampled ??= new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
-                cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!);
+            final.Sampled ??= SampledLattice(group, final);
             var (factor, axis) = FactorOf(final: final);
             if (factor >= 2) {
                 steps = final.Sampled.BeginPlan(factor, axis, final.Regions, ThinSplit(final: final, factor: factor), AdmissionOf(group));
@@ -3617,7 +3629,7 @@ public sealed partial class SdfMeshPathBake {
     // rounds' points. The fine estimate includes up to four slots per sample: one per holder along a coarse edge.
     private const long WorkspaceBytesPerStoredSample = (sizeof(float) + sizeof(int));
     private const long WorkspaceBytesPerCell = 88;
-    private const long WorkspaceBytesPerFineSample = WorkspaceBytesPerStoredSample + WorkspaceBytesPerCell + 3 * sizeof(int);
+    private const long WorkspaceBytesPerFineSample = WorkspaceBytesPerStoredSample + WorkspaceBytesPerCell + 4 * sizeof(int);
 
     // Let detected sheets use a finer split when a part's ordinary grid still leaves room above the bake's fine spacing.
     // A finer virtual grid also subdivides transition cells, so keep a lattice already near that spacing on its own grid.
@@ -3751,6 +3763,8 @@ public sealed partial class SdfMeshPathBake {
     }
     private void SurfaceListed(Group group, FinalLattice final, SdfMeshBakeReport.StageStart started) {
         var sampled = final.Sampled!;
+        _ = Interlocked.Add(ref m_accounts.CertifiedFine, sampled.CertifiedSamples);
+        _ = Interlocked.Add(ref m_accounts.CertifiedGradientCells, sampled.CertifiedGradientCells);
         (final.Points, final.Edges) = sampled.ListedSurfaceRows;
         final.Stage = FinalStage.Surface;
         var ticks = Account(detail: new(Count: final.Points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),

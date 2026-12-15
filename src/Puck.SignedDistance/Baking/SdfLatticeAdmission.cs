@@ -2,6 +2,21 @@ using System.Numerics;
 
 namespace Puck.SignedDistance.Baking;
 
+/// <summary>The reciprocal Lipschitz bound and spatial rounding allowance of a sampled field.
+/// A default certificate keeps every query.</summary>
+public readonly record struct SdfFieldCertificate(float StepScale, float Padding = 0f) {
+    /// <summary>Whether this field provides a finite, positive scale.</summary>
+    public bool Enabled => StepScale > 0f && float.IsFinite(StepScale) && Padding >= 0f;
+
+    /// <summary>Bounds the signed value at a neighbour from a sample at the given distance.
+    /// A positive bound must also clear the outward offset, in spatial units.</summary>
+    public bool TryCertified(float sample, float distance, float offset, out float value) {
+        var reach = (distance + Padding) / StepScale;
+        value = sample > 0f ? sample - reach : sample + reach;
+        return Enabled && float.IsFinite(sample) && (sample > 0f ? value * StepScale > offset : value < 0f);
+    }
+}
+
 /// <summary>Which lattice cells a mesh bake admits as ones the surface can enter, by the field's local modulus over each
 /// cell: the most the field changes between two points of the cell a radius apart, from the shapes and the reliefs that
 /// reach the cell (<see cref="SdfAdmissionProfile"/>). A cell the surface enters has a point of value zero within the

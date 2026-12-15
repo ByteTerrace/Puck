@@ -878,7 +878,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private readonly OwnedBuffer<SubCellSlots> m_nearTables;
     private readonly OwnedBuffer<int> m_nearSlots;
 
-    private readonly record struct SlotBlock(int First, int Width, int Height, int GridShifts, int StrideShifts, int NearWord, bool AllNear) {
+    private readonly record struct SlotBlock(int First, int Width, int Height, int GridShifts, int StrideShifts, int NearWord, bool AllNear, bool Protected) {
         public bool InterpolatesNear => NearWord >= 0 && !AllNear;
         public SdfLatticeAxes Stride => UnpackStride(StrideShifts);
     }
@@ -890,6 +890,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // Whether some cell waits for its second round (RefineNear), and the slot of the current round's first fine sample,
     // which AnswerRefinement's runs count from.
     private bool m_nearPending;
+    // Index each issued point back into the round's shared sample slots. Certified points keep
+    // their slot, so every neighbouring cell still sees one answer and one ordering.
+    private readonly OwnedBuffer<int> m_roundSlots;
     private int m_roundStart;
     private readonly SampleKeys m_fineKeys;
     private readonly OwnedBuffer<float> m_fineValues;
@@ -1025,6 +1028,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_thin = new(allocator: allocator, observer: observer);
         m_refined = new(allocator: allocator, observer: observer);
         m_fineKeys = new(allocator: allocator, observer: observer);
+        m_roundSlots = new(allocator: allocator, observer: observer);
         m_gradientKeys = new(allocator: allocator, observer: observer);
         m_points = new(allocator: allocator, observer: observer);
         m_fineGradients = new(allocator, observer);
@@ -1052,6 +1056,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public void Dispose() {
         if (m_ownsSamples) { m_samples.Dispose(); }
         m_measured.Dispose(); m_thin.Dispose(); m_refined.Dispose(); m_fineKeys.Dispose();
+        m_roundSlots.Dispose();
         m_crossingData.Dispose(); m_gradientAnswered.Dispose(); m_fineGradients.Dispose();
         m_gradientKeys.Dispose(); m_points.Dispose(); m_surfaceEdges.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose(); m_crossedCoarseCells.Dispose();
         m_gradientBlocks.Dispose();
@@ -1081,6 +1086,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <summary>Gets the fine cells along each axis of a coarse cell: one until <see cref="Refine"/> refines the
     /// lattice.</summary>
     public int Refinement => m_factors.Max;
+    /// <summary>Field bound used to certify fine samples and omit gradients in uniform-sign cells.</summary>
+    public SdfFieldCertificate Certificate { get; init; }
+    /// <summary>Fine vertices whose values did not require a field query, across both rounds.</summary>
+    public long CertifiedSamples { get; private set; }
+    /// <summary>Refined cells with no gradient request because every sample certifies the same sign.</summary>
+    public long CertifiedGradientCells { get; private set; }
     /// <summary>Gets the coarse cells <see cref="Refine"/> measured at the fine spacing.</summary>
     public int MeasuredCells { get; private set; }
     /// <summary>Gets the coarse cells contoured at the fine spacing: the measured cells and every cell touching one.</summary>
@@ -2038,13 +2049,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // region's included, at an even split of four or more, which no bound region holds and no thin cell shares a face or
         // edge with (the run of a thin sheet past the line that caught it is measured whole, as the thin split's reach
         // measures it). Every other measured cell measures its split in one round.
-        bool TwoRound(int cell, NearShape shape) {
-            if (essential[cell] || thinSplit[cell] != 0 || ((m_planHeld[cell] & HeldByBound) != 0)) { return false; }
-
-            if (shape.Step == shape.Stride) { return false; }
-
-            return !TouchesThin(cell);
-        }
+        bool Protected(int cell) => essential[cell] || thinSplit[cell] != 0 ||
+            (m_planHeld[cell] & HeldByBound) != 0 || TouchesThin(cell);
 
         m_factors = m_planFactors;
         Divide(factor: m_factors);
@@ -2065,12 +2071,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
                 var axes = UnpackStride(m_planStrides[cell]);
                 var shape = NearShape.Of(split, axes);
-                var twoRound = TwoRound(cell, shape);
+                var preserve = Protected(cell);
+                var twoRound = !preserve && shape.Step != shape.Stride;
                 var gridStride = twoRound ? shape.Step : axes;
                 var count = split / gridStride;
 
                 m_cellBlocks[cell] = blocks;
-                m_blocks[blocks] = new SlotBlock(gridSlots, count.X + 1, count.Y + 1, PackStride(gridStride), PackStride(axes), twoRound ? nearWords : -1, false);
+                m_blocks[blocks] = new SlotBlock(gridSlots, count.X + 1, count.Y + 1, PackStride(gridStride), PackStride(axes), twoRound ? nearWords : -1, false, preserve);
                 gridSlots += GridPlaces(count);
                 if (twoRound) { nearWords += shape.Words; }
                 if ((m_planHeld[cell] & HeldByGap) != 0) { BitWords.Add(index: blocks, words: m_blockGaps.GetSpan()); }
@@ -2540,18 +2547,59 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         foreach (var _ in Initialize(m_fineValues, fineSamples, preserve: true)) { yield return false; }
         foreach (var _ in Initialize(m_fineMaterials, fineSamples, preserve: true)) { yield return false; }
         m_points.Resize(clear: false, length: count, preserve: false);
+        if (Certificate.Enabled) { m_roundSlots.Resize(count, clear: false, preserve: false); }
 
         yield return false;
         var fine = ContourCell;
+        var issued = 0;
 
         for (var at = 0; (at < count); at++) {
             var (fx, fy, fz) = FineCoordinates(key: m_fineKeys[(first + at)]);
 
-            if ((at & 1023) == 0) { yield return false; }
-            m_points[at] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
+            if ((at & 255) == 0) { yield return false; }
+            if (Certificate.Enabled) {
+                if (CertifyFine(fx, fy, fz, first + at, fine, first == 0)) { continue; }
+                m_roundSlots[issued] = first + at;
+            }
+            m_points[issued++] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
         }
 
-        RefinedPoints = m_points.Memory;
+        CertifiedSamples += count - issued;
+        RefinedPoints = m_points.Memory[..issued];
+    }
+
+    // A signed distance bound is sufficient only when every incident edge stays clear. A shared
+    // sample on an interpolated grid could affect another edge as well, and a first-round value
+    // controls the curvature test for the next round. Keep exact values for both, and for the
+    // sheets, glyphs and multiple patches whose topology is decided by the full stencil.
+    private bool CertifyFine(int fx, int fy, int fz, int slot, Vector3 fine, bool first) {
+        var (x, y, z, lx, ly, lz) = FineCell(fx, fy, fz);
+        foreach (var (cx, cy, cz) in HoldersOf(x, y, z, lx, ly, lz)) {
+            var block = BlockOfCell(cx, cy, cz);
+            if (block < 0) { return false; }
+            ref readonly var holder = ref m_blocks[block];
+            if (holder.Protected || holder.Stride != SdfLatticeAxes.One || (first && holder.NearWord >= 0)) { return false; }
+        }
+        var factors = m_factors;
+        var local = new Vector3(lx, ly, lz) * fine;
+        var clear = VectorFunctions.MaxComponent(fine);
+        var closest = (2 * lx >= factors.X ? 1 : 0) | (2 * ly >= factors.Y ? 2 : 0) | (2 * lz >= factors.Z ? 4 : 0);
+        for (var index = 0; index < 8; index++) {
+            var corner = index ^ closest;
+            var (dx, dy, dz) = (corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+            var near = ValueAt(x + dx, y + dy, z + dz);
+            var room = MathF.Abs(near) * Certificate.StepScale - clear - Certificate.Padding;
+            if (!(room > 0f)) { continue; }
+            var delta = local - new Vector3(dx, dy, dz) * m_cell;
+            if (delta.LengthSquared() >= room * room ||
+                !Certificate.TryCertified(near, delta.Length(), 0f, out var value) ||
+                !(MathF.Abs(value) * Certificate.StepScale > clear)) { continue; }
+
+            m_fineValues[slot] = value;
+            m_fineMaterials[slot] = MaterialOf(x + dx, y + dy, z + dz);
+            return true;
+        }
+        return false;
     }
     // The order Plan serves regions in: gap regions first, then by fewest cells, then by index.
     private readonly record struct RegionOrder(bool[] Gaps, List<int>[] Cells) : IComparer<int> {
@@ -3175,15 +3223,16 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <exception cref="ArgumentException">The run's arrays differ in length or reach past the round's fine
     /// samples.</exception>
     public void AnswerRefinement(int first, ReadOnlySpan<float> values, ReadOnlySpan<int> materials, float iso = 0f) {
-        if ((values.Length != materials.Length) || (first < 0) || ((first + values.Length) > (m_fineValues.Length - m_roundStart))) {
+        if ((values.Length != materials.Length) || (first < 0) || (first > RefinedPoints.Length - values.Length)) {
             throw new ArgumentException(message: "A refinement answer holds one value and material per fine sample it names.");
         }
 
         var start = (m_roundStart + first);
 
         for (var index = 0; (index < values.Length); index++) {
-            m_fineValues[(start + index)] = values[index] - iso;
-            m_fineMaterials[(start + index)] = materials[index];
+            var slot = Certificate.Enabled ? m_roundSlots[first + index] : start + index;
+            m_fineValues[slot] = values[index] - iso;
+            m_fineMaterials[slot] = materials[index];
         }
         m_signKnown.Resize(0);
         m_signInside.Resize(0);
@@ -3197,6 +3246,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private IEnumerable<bool> PrepareCrossingsSteps(Func<bool>? helpersIdle) {
         if (m_nearPending) { throw new InvalidOperationException(message: "The lattice's second round of fine samples is still to choose (RefineNear)."); }
         if (m_crossingsPrepared) { yield break; }
+        m_roundSlots.Free();
         m_contourPhase = "size-signs";
         SizeSigns();
         yield return false;
@@ -3934,9 +3984,16 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var words = CellPlane(plane: CrossedPlane).Length;
         var work = 0;
 
-        // The crossed and refined cells (MarkCells), in index order.
+        // A certified sign at every holder also certifies their interpolation. A refined cell
+        // outside that mixed set contributes no fine crossing and needs no gradient of its own.
         for (var at = 0; (at < words); at++) {
-            for (var walk = (CellPlane(plane: CrossedPlane)[at] | CellPlane(plane: RefinedPlane)[at]); (walk != 0UL); walk &= (walk - 1UL)) {
+            var cells = CellPlane(CrossedPlane)[at] | CellPlane(RefinedPlane)[at];
+            if (Certificate.Enabled) {
+                var relevant = CrossingCells(at);
+                CertifiedGradientCells += BitOperations.PopCount(cells & ~relevant);
+                cells = relevant;
+            }
+            for (var walk = cells; (walk != 0UL); walk &= (walk - 1UL)) {
                 var bit = BitOperations.TrailingZeroCount(value: walk);
                 var (x, y, z, _) = CellAt(at: at, bit: bit);
 

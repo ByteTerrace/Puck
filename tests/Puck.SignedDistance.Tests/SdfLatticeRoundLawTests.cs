@@ -7,6 +7,71 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class SdfLatticeRoundLawTests {
+    // Exercise both a single dense round and a measured second round, with replies split in
+    // reverse order to catch a compacted GPU range accidentally treated as consecutive slots.
+    [Theory]
+    [InlineData(3)]
+    [InlineData(8)]
+    public void CoarserCertificatesPreserveTheUncertifiedSurface(int factor) {
+        const int Side = 11;
+        var cell = new Vector3(0.125f);
+        var origin = new Vector3(-0.625f);
+        var centre = new Vector3(0.023f, -0.017f, 0.031f);
+        var values = new float[Side * Side * Side];
+        for (var i = 0; i < values.Length; i++) {
+            values[i] = Field(origin + new Vector3(i % Side, i / Side % Side, i / (Side * Side)) * cell);
+        }
+
+        var expected = Extract(default);
+        var actual = Extract(new SdfFieldCertificate(1f, 0.00004f));
+        Assert.True(actual.Fine < expected.Fine);
+        Assert.True(actual.Rows < expected.Rows);
+        Assert.Equal(expected.Mesh.Quads.ToArray(), actual.Mesh.Quads.ToArray());
+        Assert.Equal(expected.Mesh.QuadMaterials.ToArray(), actual.Mesh.QuadMaterials.ToArray());
+        Assert.Equal(expected.Mesh.VertexCount, actual.Mesh.VertexCount);
+        var exact = MemoryMarshal.Cast<float, Vector3>(expected.Mesh.Positions.Span);
+        var certified = MemoryMarshal.Cast<float, Vector3>(actual.Mesh.Positions.Span);
+        for (var i = 0; i < exact.Length; i++) {
+            Assert.InRange(Vector3.Distance(exact[i], certified[i]), 0f, 0.0001f);
+        }
+
+        float Field(Vector3 p) => Vector3.Distance(p, centre) - 0.426f;
+
+        (SdfContour Mesh, int Fine, int Rows) Extract(SdfFieldCertificate certificate) {
+            using var lattice = new SdfSampledLattice(cell: cell, origin: origin,
+                samplesX: Side, samplesY: Side, samplesZ: Side, values: values, materials: new int[values.Length]) {
+                Certificate = certificate,
+            };
+            var count = 0;
+            for (var points = lattice.Refine(factor, [new(origin, -origin)]); !points.IsEmpty; points = lattice.RefineNear()) {
+                var distances = new float[points.Length];
+                var materials = new int[points.Length];
+                count += points.Length;
+                for (var i = 0; i < points.Length; i++) {
+                    var p = points.Span[i];
+                    distances[i] = Field(new Vector3(p.X, p.Y, p.Z));
+                    materials[i] = p.X < 0 ? 1 : 2;
+                }
+                var half = distances.Length / 2;
+                lattice.AnswerRefinement(half, distances.AsSpan(half), materials.AsSpan(half));
+                lattice.AnswerRefinement(0, distances.AsSpan(0, half), materials.AsSpan(0, half));
+            }
+            var (rows, edges) = lattice.SurfaceRows();
+            Assert.Equal(lattice.MostFineSamples, count + lattice.CertifiedSamples);
+            Assert.Equal(certificate.Enabled, lattice.CertifiedSamples > 0 && lattice.CertifiedGradientCells > 0);
+            var roots = new float[rows.Length];
+            var planes = new float[rows.Length * (int)SdfEdgeRoot.AnswerWords];
+            _ = SdfEdgeRoot.Search(rows.Span, edges.Span, (points, probed, gradients, _) => {
+                for (var i = 0; i < points.Length; i++) {
+                    probed[i] = Field(points[i]);
+                    gradients[i] = Vector3.Normalize(points[i] - centre);
+                }
+            }, roots, planes, default, 1f);
+            lattice.AnswerSurface(0, roots, planes);
+            return (lattice.Contour().Finished(lattice.ContourCell), count, rows.Length);
+        }
+    }
+
     // An off-centre ball, its complement and a scaled field. A bound region forces the oracle to
     // sample every candidate densely, including the cells where a tangency misses all coarse corners.
     [Theory]
