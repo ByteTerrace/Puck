@@ -1170,8 +1170,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// surface patch, and
     /// every cell the surface can enter (a corner within half the cell's diagonal of it, so reading within the field's
     /// local modulus at that distance, <paramref name="admission"/>) that overlaps one of
-    /// <paramref name="regions"/> and whose samples show the surface turning (a plane's field is affine and contours
-    /// exactly), split no finer than its turn needs to contour smooth (<see cref="RoundCell"/>) or its regions ask; in a
+    /// <paramref name="regions"/> and whose samples show the surface turning. The second-difference test of
+    /// <see cref="RefineNear"/> also runs on the coarse corners of ordinary region cells away from thin features.
+    /// Cells split no finer than their turn needs to contour smooth (<see cref="RoundCell"/>) or their regions ask; in a
     /// region whose field is a bound (<see cref="SdfLatticeRegion.Bound"/>), every such cell, split as the region asks.
     /// <para>The essential cells split <paramref name="factor"/> times. A detected thin sheet or gap splits
     /// <paramref name="thinFactor"/> times, and so does every measured cell sharing a face or an edge with one: a sheet
@@ -1413,100 +1414,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
 
-        // Each region's cells the surface can enter: a corner lies within half the cell's diagonal of it, so it reads no
-        // more than the field's modulus at that distance over the cell (SdfLatticeAdmission), or the distance itself for a
-        // field no admission describes.
-        var regionCells = new List<int>[regions.Length];
-        var gapFactor = factor;
-        // Each region cell's requests by reference axis. A member region's curvature chooses its split once, before
-        // the plan maps its spacing to the three axes. Gaps and bound regions supply their split directly.
-        using var wanted = new OwnedBuffer<SdfLatticeAxes>(allocator: m_allocator, observer: m_observer);
-        foreach (var _ in Initialize(wanted, cellCount)) { yield return false; }
-        using var curvature = OwnedBuffer<byte>.OfLength(length: regions.IsEmpty ? 0 : cellCount, clear: true, allocator: m_allocator, observer: m_observer);
-        var detailAxis = VectorFunctions.ComponentAxis(m_cell, VectorFunctions.MaxComponent(m_cell));
-
-        var supports = new List<(GapSupport Support, (int X, int Y, int Z) Low, (int X, int Y, int Z) High)>();
-
-        if (!regions.IsEmpty) {
-            var reach = (0.5f * m_cell.Length());
-            // The modulus at that reach over each block of cells; a bound region's field is no distance past its band, so
-            // its cells keep the reach.
-            var admitted = admission?.Cells(cell: m_cell, cells: (cellsX, cellsY, cellsZ), origin: m_origin, radius: reach);
-
-            for (var r = 0; (r < regions.Length); r++) {
-                var region = regions.Span[r];
-                var cellsOf = new List<int>();
-                var gap = region.Gap;
-                var asked = gap.HasValue ? Math.Clamp(region.Factor, 2, MaxGapSplit)
-                    : ((region.Factor > 0) ? Math.Clamp(value: region.Factor, min: 2, max: factor) : factor);
-                var axes = gap is { Normal: var normal }
-                    ? new SdfLatticeAxes(normal.X != 0f ? asked : 0, normal.Y != 0f ? asked : 0, normal.Z != 0f ? asked : 0)
-                    : default;
-                var support = (gap is { } oriented ? GapSupport.Of(gap: oriented) : default);
-                var gapReach = (gap.HasValue ? support.Reach(half: (0.5f * m_cell)) : default);
-                var from = ((region.Low - m_origin) / m_cell);
-                var to = ((region.High - m_origin) / m_cell);
-
-                var (x0, x1) = (Math.Max(val1: 0, val2: (((int)MathF.Floor(x: from.X)) - 1)), Math.Min(val1: (cellsX - 1), val2: (((int)MathF.Floor(x: to.X)) + 1)));
-                var (y0, y1) = (Math.Max(val1: 0, val2: (((int)MathF.Floor(x: from.Y)) - 1)), Math.Min(val1: (cellsY - 1), val2: (((int)MathF.Floor(x: to.Y)) + 1)));
-                var (z0, z1) = (Math.Max(val1: 0, val2: (((int)MathF.Floor(x: from.Z)) - 1)), Math.Min(val1: (cellsZ - 1), val2: (((int)MathF.Floor(x: to.Z)) + 1)));
-
-                for (var z = z0; (z <= z1); z++) {
-                    for (var y = y0; (y <= y1); y++) {
-                        for (var x = x0; (x <= x1); x++) {
-                            if ((++progress & 127) == 0) { yield return false; }
-                            // Every corner of a cell whose lowest corner lies in a skipped block reads at least the band
-                            // from zero, past the reach: the whole run of such cells along X is passed by. (Each test
-                            // here only passes a cell by, so their order chooses nothing.)
-                            if (m_band.SkippedAt(x: x, y: y, z: z)) {
-                                x |= SdfLatticeBand.Mask;
-                                continue;
-                            }
-
-                            var low = (m_origin + (new Vector3(x: x, y: y, z: z) * m_cell));
-                            var high = (low + m_cell);
-
-                            if (!((low.X <= region.High.X) && (high.X >= region.Low.X) &&
-                                (low.Y <= region.High.Y) && (high.Y >= region.Low.Y) &&
-                                (low.Z <= region.High.Z) && (high.Z >= region.Low.Z))) {
-                                continue;
-                            }
-
-                            if (gap.HasValue && !support.Meets(center: (low + (0.5f * m_cell)), reach: gapReach)) { continue; }
-
-                            var nearest = float.PositiveInfinity;
-
-                            for (var offset = 0; (offset < 8); offset++) {
-                                nearest = MathF.Min(x: nearest, y: MathF.Abs(x: ValueAt(x: (x + (offset & 1)), y: (y + ((offset >> 1) & 1)), z: (z + ((offset >> 2) & 1)))));
-                            }
-                            if (nearest > ((region.Bound || (admitted is null)) ? reach : admitted.At(x: x, y: y, z: z))) { continue; }
-
-                            var cell = CellIndex(x: x, y: y, z: z);
-                            var split = asked;
-                            if (!gap.HasValue && !region.Bound) {
-                                // Reuse the stencil where two authored regions meet this cell.
-                                ref var bend = ref curvature[cell];
-                                if (bend == 0) { bend = (byte)CurvedSplit(x, y, z); }
-                                split = Math.Min(asked, bend);
-                                if (split < 2) { continue; }
-                            }
-                            wanted[cell] = SdfLatticeAxes.MaxOf(wanted[cell], gap.HasValue ? axes : Along(detailAxis, split));
-                            cellsOf.Add(item: cell);
-                            held[cell] |= (byte)((gap.HasValue ? HeldByGap : 0) | (region.Bound ? HeldByBound : 0));
-                        }
-                    }
-                }
-                regionCells[r] = cellsOf;
-                if (gap.HasValue && (cellsOf.Count > 0)) {
-                    m_gapRequests++;
-                    gapFactor = Math.Max(gapFactor, asked);
-                    supports.Add(item: (support, (x0, y0, z0), (x1, y1, z1)));
-                }
-                any |= (cellsOf.Count > 0);
-            }
-        }
-        m_gapSupports = [.. supports];
-
         // Thin sheets and gaps along each axis, a line's values read at once (a line no stored block crosses holds no test
         // below, as a sample of a block that stores none holds neither).
         var line = new float[Math.Max(val1: m_samplesX, val2: Math.Max(val1: m_samplesY, val2: m_samplesZ))];
@@ -1599,6 +1506,100 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 }
             }
         }
+
+        // Each region's cells the surface can enter: a corner lies within half the cell's diagonal of it, so it reads no
+        // more than the field's modulus at that distance over the cell (SdfLatticeAdmission), or the distance itself for a
+        // field no admission describes.
+        var regionCells = new List<int>[regions.Length];
+        var gapFactor = factor;
+        // Each region cell's requests by reference axis. A member region's curvature chooses its split once, before
+        // the plan maps its spacing to the three axes. Gaps and bound regions supply their split directly.
+        using var wanted = new OwnedBuffer<SdfLatticeAxes>(allocator: m_allocator, observer: m_observer);
+        foreach (var _ in Initialize(wanted, cellCount)) { yield return false; }
+        using var curvature = OwnedBuffer<byte>.OfLength(length: regions.IsEmpty ? 0 : cellCount, clear: true, allocator: m_allocator, observer: m_observer);
+        var detailAxis = VectorFunctions.ComponentAxis(m_cell, VectorFunctions.MaxComponent(m_cell));
+
+        var supports = new List<(GapSupport Support, (int X, int Y, int Z) Low, (int X, int Y, int Z) High)>();
+
+        if (!regions.IsEmpty) {
+            var reach = (0.5f * m_cell.Length());
+            // The modulus at that reach over each block of cells; a bound region's field is no distance past its band, so
+            // its cells keep the reach.
+            var admitted = admission?.Cells(cell: m_cell, cells: (cellsX, cellsY, cellsZ), origin: m_origin, radius: reach);
+
+            for (var r = 0; (r < regions.Length); r++) {
+                var region = regions.Span[r];
+                var cellsOf = new List<int>();
+                var gap = region.Gap;
+                var asked = gap.HasValue ? Math.Clamp(region.Factor, 2, MaxGapSplit)
+                    : ((region.Factor > 0) ? Math.Clamp(value: region.Factor, min: 2, max: factor) : factor);
+                var axes = gap is { Normal: var normal }
+                    ? new SdfLatticeAxes(normal.X != 0f ? asked : 0, normal.Y != 0f ? asked : 0, normal.Z != 0f ? asked : 0)
+                    : default;
+                var support = (gap is { } oriented ? GapSupport.Of(gap: oriented) : default);
+                var gapReach = (gap.HasValue ? support.Reach(half: (0.5f * m_cell)) : default);
+                var from = ((region.Low - m_origin) / m_cell);
+                var to = ((region.High - m_origin) / m_cell);
+
+                var (x0, x1) = (Math.Max(val1: 0, val2: (((int)MathF.Floor(x: from.X)) - 1)), Math.Min(val1: (cellsX - 1), val2: (((int)MathF.Floor(x: to.X)) + 1)));
+                var (y0, y1) = (Math.Max(val1: 0, val2: (((int)MathF.Floor(x: from.Y)) - 1)), Math.Min(val1: (cellsY - 1), val2: (((int)MathF.Floor(x: to.Y)) + 1)));
+                var (z0, z1) = (Math.Max(val1: 0, val2: (((int)MathF.Floor(x: from.Z)) - 1)), Math.Min(val1: (cellsZ - 1), val2: (((int)MathF.Floor(x: to.Z)) + 1)));
+
+                for (var z = z0; (z <= z1); z++) {
+                    for (var y = y0; (y <= y1); y++) {
+                        for (var x = x0; (x <= x1); x++) {
+                            if ((++progress & 127) == 0) { yield return false; }
+                            // Every corner of a cell whose lowest corner lies in a skipped block reads at least the band
+                            // from zero, past the reach: the whole run of such cells along X is passed by. (Each test
+                            // here only passes a cell by, so their order chooses nothing.)
+                            if (m_band.SkippedAt(x: x, y: y, z: z)) {
+                                x |= SdfLatticeBand.Mask;
+                                continue;
+                            }
+
+                            var low = (m_origin + (new Vector3(x: x, y: y, z: z) * m_cell));
+                            var high = (low + m_cell);
+
+                            if (!((low.X <= region.High.X) && (high.X >= region.Low.X) &&
+                                (low.Y <= region.High.Y) && (high.Y >= region.Low.Y) &&
+                                (low.Z <= region.High.Z) && (high.Z >= region.Low.Z))) {
+                                continue;
+                            }
+
+                            if (gap.HasValue && !support.Meets(center: (low + (0.5f * m_cell)), reach: gapReach)) { continue; }
+
+                            var nearest = float.PositiveInfinity;
+
+                            for (var offset = 0; (offset < 8); offset++) {
+                                nearest = MathF.Min(x: nearest, y: MathF.Abs(x: ValueAt(x: (x + (offset & 1)), y: (y + ((offset >> 1) & 1)), z: (z + ((offset >> 2) & 1)))));
+                            }
+                            if (nearest > ((region.Bound || (admitted is null)) ? reach : admitted.At(x: x, y: y, z: z))) { continue; }
+
+                            var cell = CellIndex(x: x, y: y, z: z);
+                            var split = asked;
+                            if (!gap.HasValue && !region.Bound) {
+                                // Reuse the stencil where two authored regions meet this cell.
+                                ref var bend = ref curvature[cell];
+                                if (bend == 0) { bend = (byte)CurvedSplit(x, y, z, cell, nearest, hasThin); }
+                                split = Math.Min(asked, bend);
+                                if (split < 2) { continue; }
+                            }
+                            wanted[cell] = SdfLatticeAxes.MaxOf(wanted[cell], gap.HasValue ? axes : Along(detailAxis, split));
+                            cellsOf.Add(item: cell);
+                            held[cell] |= (byte)((gap.HasValue ? HeldByGap : 0) | (region.Bound ? HeldByBound : 0));
+                        }
+                    }
+                }
+                regionCells[r] = cellsOf;
+                if (gap.HasValue && (cellsOf.Count > 0)) {
+                    m_gapRequests++;
+                    gapFactor = Math.Max(gapFactor, asked);
+                    supports.Add(item: (support, (x0, y0, z0), (x1, y1, z1)));
+                }
+                any |= (cellsOf.Count > 0);
+            }
+        }
+        m_gapSupports = [.. supports];
 
         if (!any) {
             FreePlan();
@@ -1991,18 +1992,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
             if (shape.Step == shape.Stride) { return false; }
 
-            var (x, y, z) = m_band.CellOf(index: cell);
-
-            for (var dz = Math.Max(val1: 0, val2: (z - 1)); (dz <= Math.Min(val1: (cellsZ - 1), val2: (z + 1))); dz++) {
-                for (var dy = Math.Max(val1: 0, val2: (y - 1)); (dy <= Math.Min(val1: (cellsY - 1), val2: (y + 1))); dy++) {
-                    for (var dx = Math.Max(val1: 0, val2: (x - 1)); (dx <= Math.Min(val1: (cellsX - 1), val2: (x + 1))); dx++) {
-                        // A cell meeting this one at a corner alone shares only a coarse sample.
-                        if (((((dx != x) ? 1 : 0) + ((dy != y) ? 1 : 0) + ((dz != z) ? 1 : 0)) < 3) && m_thin[CellIndex(x: dx, y: dy, z: dz)] != 0) { return false; }
-                    }
-                }
-            }
-
-            return true;
+            return !TouchesThin(cell);
         }
 
         m_factors = m_planFactors;
@@ -2394,7 +2384,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     }
 
                     // A comparison with a value that is not finite fails, and measures the sub-cell.
-                    if ((signs[sub] == (NearInside | NearOutside)) || !(smallest[sub] > (NearBendShare * ((bendX + bendY) + bendZ)))) { BitWords.Add(index: sub, words: near); }
+                    if (MayCross(signs[sub], smallest[sub], bendX, bendY, bendZ)) { BitWords.Add(index: sub, words: near); }
                 }
             }
         }
@@ -2437,9 +2427,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
     }
-    // The share of the summed second differences about a sub-cell that bounds how far its field may dip from the
-    // interpolation of its corners (RefineNear): four times the smooth field's eighth.
-    private const float NearBendShare = 0.5f;
+    // Use the same test before both refinement rounds. Only a box of one sign whose closest sample
+    // clears four times the estimated smooth interpolation error can skip its next grid.
+    private static bool MayCross(byte signs, float nearest, float bendX, float bendY, float bendZ) =>
+        signs == (NearInside | NearOutside) || !(nearest > 0.5f * (bendX + bendY + bendZ));
     // Whether a place along one axis of a cell, 0 through `factor`, lies on one of the cell's two faces across that axis.
     private static bool OnCellFace(int at, int factor) => ((at == 0) || (at == factor));
     // Whether a measured cell beside two-round cell `cell`, across a face, edge or corner, measures at a stride finer than
@@ -2964,11 +2955,22 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// about 0.4 m.</summary>
     public const float SilhouetteError = 2.0e-4f;
 
+    // A sheet can continue into a neighbour across a face or edge. A corner alone shares only a coarse sample.
+    private bool TouchesThin(int cell) {
+        var (x, y, z) = m_band.CellOf(cell);
+        foreach (var (i, j, k) in CellsAround(cell)) {
+            if ((i == x || j == y || k == z) && m_thin[CellIndex(i, j, k)] != 0) { return true; }
+        }
+        return false;
+    }
+
     // Use each axis's step to estimate how much the surface turns within the cell. A turn anywhere sets the region's
     // split. A flat stencil on another axis cannot rule out a crease between its samples.
-    private int CurvedSplit(int x, int y, int z) {
+    private int CurvedSplit(int x, int y, int z, int cell, float nearest, bool hasThin) {
         var bend = Vector3.Zero;
         var edgeBend = Vector3.Zero;
+        var fieldBend = Vector3.Zero;
+        byte signs = 0;
         // Stencils in the short axis's surface band track the zero surface. Farther out, a plate's field bends
         // around its edge even though the plate faces themselves are flat.
         var halfCell = (0.5f * m_cell);
@@ -2981,6 +2983,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var (dx, bx, crossX) = Stencil(value, ValueAt(Math.Max(sx - 1, 0), sy, sz), ValueAt(Math.Min(sx + 1, m_samplesX - 1), sy, sz), sx, m_samplesX, sx == x);
             var (dy, by, crossY) = Stencil(value, ValueAt(sx, Math.Max(sy - 1, 0), sz), ValueAt(sx, Math.Min(sy + 1, m_samplesY - 1), sz), sy, m_samplesY, sy == y);
             var (dz, bz, crossZ) = Stencil(value, ValueAt(sx, sy, Math.Max(sz - 1, 0)), ValueAt(sx, sy, Math.Min(sz + 1, m_samplesZ - 1)), sz, m_samplesZ, sz == z);
+            // Compare all eight stencils in field units, including corners outside the spatial surface band.
+            // The split itself still uses the local slope to convert the turning radius to world units.
+            signs |= NearSign(value);
+            var second = new Vector3(bx, by, bz);
+            if (!float.IsFinite(bx + by + bz)) { return 64; }
+            fieldBend = Vector3.Max(fieldBend, second);
             // Scopes scale a displaced field for tracing. Curvature and the surface band need spatial units even
             // when the field is scaled, and a nearly stationary sample with bends needs the finest requested split.
             var slope = (new Vector3(dx, dy, dz) / m_cell).Length();
@@ -2998,11 +3006,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 }
                 continue;
             }
-            var second = new Vector3(bx, by, bz);
             if (slope > 0f) { bend = Vector3.Max(bend, second / slope); }
             else if (second != Vector3.Zero) { return 64; }
         }
 
+        if (bend == Vector3.Zero && edgeBend == Vector3.Zero) { return 1; }
+        if (!MayCross(signs, nearest, fieldBend.X, fieldBend.Y, fieldBend.Z) &&
+            !(hasThin && TouchesThin(cell))) { return 1; }
         return Math.Max(Split(bend), Math.Min(2, Split(edgeBend)));
 
         int Split(Vector3 second) =>

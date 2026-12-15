@@ -112,6 +112,8 @@ A coarse cell beside a relieved wall therefore admits by the relief's true swing
 
 ### A region cell in two rounds
 
+Before reserving fine samples, `SdfSampledLattice.Plan` uses the curvature stencils of ordinary detail regions to test for a crossing inside each coarse cell that passed the modulus test. If the corners agree on the sign and their smallest magnitude exceeds half the sum of the largest absolute second differences on each axis, the cell requests no fine samples. The comparison uses field units, so scaling the field also scales the threshold. Detected thin sheets and gaps, their face and edge neighbours, multi-patch cells, glyph bounds and explicit gap supports keep their own sampling rules.
+
 When a coarse cell is marked for refinement solely because it overlaps a detail region, fine union member, or narrow gap—with no thin sheet or multi-patch topology detected at coarse spacing—most of its interior is usually empty air or deep solid. Evaluating every fine sample inside it wastes GPU work, so eligible region cells refine in **two rounds**:
 
 1. **Round 1:** Halves every axis whose split is even and at least 4 (keeping full splits on smaller axes) and samples the corners of the resulting sub-cells.
