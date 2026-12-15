@@ -298,10 +298,7 @@ public sealed class WorldScreenCarryLawTests {
                     routes,
                     new NoNeighbours()
                 ),
-                text: new WorldTextCatalog(source: new(
-                    Definition: definition,
-                    SourcePath: "unused.world.json"
-                ))
+                text: new WorldTextCatalog()
             );
             m_frames = new SdfCompositionFrameSource(
                 dresser: new BareDresser(),

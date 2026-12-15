@@ -759,51 +759,23 @@ public sealed class TextContractTests {
         );
     }
     [Fact]
-    public void PinnedResolutionReadsBesideTheDocumentAndChecksContent() {
-        var basePath = Path.GetFullPath(path: Path.Combine(
-            path1: Path.GetTempPath(),
-            path2: "puck-text-contained-resolution"
-        ));
-        var resolvedPath = Path.Combine(
-            path1: basePath,
-            path2: "fonts",
-            path3: "body.ttf"
-        );
-        var siblingPath = Path.GetFullPath(path: Path.Combine(
-            path1: basePath,
-            path2: "..",
-            path3: "sibling.ttf"
-        ));
-        byte[] fontBytes = [1, 2, 3, 4];
-        var source = new MemoryAssetSource(assets: new Dictionary<string, byte[]>(comparer: StringComparer.Ordinal) {
-            [resolvedPath] = fontBytes,
-            [siblingPath] = fontBytes,
-        });
+    public void BothLocalAndDeliveredCatalogsResolveOnlyRegisteredPins() {
+        var file = Path.Combine(AppContext.BaseDirectory, "Fonts", "JetBrainsMono-Regular.ttf");
+        var pin = ContentPin.OfFile(file);
+        var pins = new ContentResolver();
+        pins.Register(pin, file);
         var resolver = new FontAtlasSourceResolver(
             fontAtlasGenerator: new StubFontAtlasGenerator(),
-            assetSource: source
-        );
-        var expectedHash = ContentPin.Compute(content: fontBytes).ToString();
-
-        _ = resolver.ResolvePinned(
-            fontPath: "fonts/body.ttf",
-            expectedHash: expectedHash,
-            generationOptions: new FontAtlasGenerationOptions(),
-            basePath: basePath
-        );
-
-        _ = resolver.ResolvePinned(
-            fontPath: "../sibling.ttf",
-            expectedHash: expectedHash,
-            generationOptions: new FontAtlasGenerationOptions(),
-            basePath: basePath
-        );
-        _ = Assert.Throws<InvalidDataException>(testCode: () => resolver.ResolvePinned(
-            fontPath: "fonts/body.ttf",
-            expectedHash: "sha256/0000000000000000000000000000000000000000000000000000000000000000",
-            generationOptions: new FontAtlasGenerationOptions(),
-            basePath: basePath
-        ));
+            assetSource: new MemoryAssetSource(new Dictionary<string, byte[]>()),
+            pinned: pins);
+        var font = new TextFontDefinition("body", "not-a-local-path.ttf", pin.ToString(), ["U+0041"]);
+        var catalog = new TextFontCatalogDefinition("body", [font]);
+        foreach (var delivered in new[] { false, true }) {
+            var atlas = resolver.ResolveCatalog(catalog, delivered);
+            Assert.NotNull(atlas.Resolve("body"));
+            var missing = font with { Hash = ContentPin.Compute("other"u8).ToString(), Source = file };
+            Assert.Throws<InvalidDataException>(() => resolver.ResolveCatalog(catalog with { Fonts = [missing] }, delivered));
+        }
     }
     [Fact]
     public void PrebakedCacheKeepsResolvedImagePathInItsIdentity() {

@@ -192,10 +192,7 @@ public sealed partial class WorldRenderEnvelopeLawTests {
                 routes,
                 new NoNeighbours()
             ),
-            new(source: new(
-                Definition: definition,
-                SourcePath: "unused.world.json"
-            ))
+            new()
         ));
     }
 }

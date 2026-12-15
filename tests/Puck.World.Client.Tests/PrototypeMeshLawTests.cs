@@ -310,10 +310,7 @@ public sealed class PrototypeMeshLawTests {
                     routes,
                     new NoNeighbours()
                 ),
-                text: new WorldTextCatalog(source: new(
-                    Definition: definition,
-                    SourcePath: "unused.world.json"
-                ))
+                text: new WorldTextCatalog()
             );
             m_frames = new SdfCompositionFrameSource(
                 dresser: m_dresser,

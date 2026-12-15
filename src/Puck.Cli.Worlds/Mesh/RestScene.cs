@@ -199,9 +199,8 @@ public sealed class RestScene {
         // hold the attachment compositions it will read. A later arrival would wait for a worker to warm its look.
         var composed = Compositions(definition: client.Definition, entries: entries);
         var pool = new WorldCreationInstances();
-        var text = new WorldTextCatalog(source: new WorldDefinitionSource(Definition: definition, SourcePath: sourcePath));
-
-        text.Reconcile(definition: definition);
+        var text = new WorldTextCatalog();
+        text.Reconcile(definition with { DocumentDirectory = WorldDocumentPaths.DirectoryOf(sourcePath) });
         var emitter = new WorldSceneEmitter(
             animator: pool,
             client: client,

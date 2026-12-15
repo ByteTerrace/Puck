@@ -172,10 +172,7 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
                     routes,
                     new NoNeighbours()
                 ),
-                text: new WorldTextCatalog(source: new(
-                    Definition: definition,
-                    SourcePath: "unused.world.json"
-                ))
+                text: new WorldTextCatalog()
             );
             m_frames = new SdfCompositionFrameSource(
                 dresser: m_dresser,

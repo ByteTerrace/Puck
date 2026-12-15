@@ -24,6 +24,29 @@ public sealed class ProjectionPrototypeLawTests {
         Assert.True(condition: hold.TryHold(utf8Json: delivery.Payload, definition: out _, reason: out var reason), userMessage: reason);
     }
 
+    [Theory]
+    [InlineData(WorldDisclosureTier.Presentation)]
+    [InlineData(WorldDisclosureTier.Replica)]
+    public async Task TheSameContentDoorServesFontsOnlyWhileTheirRowsAreDisclosed(WorldDisclosureTier tier) {
+        var root = RepositoryPaths.Resolve("worlds/standard");
+        const string FontFile = "fonts/inter-regular.ttf";
+        var path = Path.Combine(root, FontFile);
+        var pin = ContentPin.OfFile(path);
+        var font = new Puck.Text.TextFontDefinition("body", FontFile, pin.ToString(), ["U+0020-U+007E"]);
+        var document = Fixtures.BuildDocument() with {
+            Admission = [Fixtures.AnyAuthorityArrivals()],
+            DocumentDirectory = root,
+            Text = new Puck.Text.TextFontCatalogDefinition("body", [font]),
+        };
+        using var authored = Fixtures.FreshServer(document);
+        using var absent = Fixtures.FreshServer(document with { Text = null });
+        var bytes = await WorldProjectionPrototypeFetch.FetchAsync(authored.Server, pin, "viewer", tier);
+        Assert.NotNull(bytes);
+        Assert.Equal(pin, ContentPin.Compute(bytes));
+        Assert.Null(await WorldProjectionPrototypeFetch.FetchAsync(absent.Server, pin, "viewer", tier));
+        Assert.Null(await WorldProjectionPrototypeFetch.FetchAsync(authored.Server, pin, "viewer", WorldDisclosureTier.Frames));
+    }
+
     [Fact]
     public void A_changed_prototype_fetches_one_body_and_a_bad_pin_preserves_the_hold() {
         using var directory = new TemporaryDirectory(prefix: "puck-protoref-change-");

@@ -19,8 +19,8 @@ namespace Puck.Text;
 /// <param name="fontAtlasGenerator">The generator invoked to produce an atlas on a cache miss.</param>
 /// <param name="assetSource">The source from which font bytes are read.</param>
 /// <param name="maxCachedPixelBytes">The maximum retained decoded pixel bytes. Oversized atlases are returned without caching. Zero disables pixel retention.</param>
-/// <param name="pinned">Where a hash-pinned font's bytes are looked for by pin before its path is read, and where a
-/// font read by path is registered under its pin; <see langword="null"/> reads by path alone.</param>
+/// <param name="pinned">The reader for catalog pins. Unpinned standalone fonts and prebaked images use
+/// <paramref name="assetSource"/>.</param>
 /// <exception cref="ArgumentNullException"><paramref name="fontAtlasGenerator"/> or <paramref name="assetSource"/> is <see langword="null"/>.</exception>
 /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCachedPixelBytes"/> is negative.</exception>
 public sealed class FontAtlasSourceResolver(
@@ -263,23 +263,20 @@ public sealed class FontAtlasSourceResolver(
             generationOptions: generationOptions
         );
     }
-    /// <summary>Resolves and packs an entire hash-pinned font catalog: beside one document directory, or, for a
-    /// document that has none because another process delivered it, by each font's pin alone and inside the ceilings
-    /// a delivered catalog is held to (<see cref="TextFontCatalogLimits.Delivered"/>).</summary>
-    /// <param name="definition">The catalog.</param>
-    /// <param name="basePath">The containing document directory, or <see langword="null"/> for a delivered
-    /// document.</param>
+    /// <summary>Resolves every font by content pin and packs the catalog into one atlas.</summary>
+    /// <param name="definition">The catalog, with files already indexed by the owning document.</param>
+    /// <param name="delivered">Whether to charge each font against the ceilings for a remote catalog.</param>
     /// <returns>The packed catalog.</returns>
     /// <exception cref="InvalidDataException">A font name is duplicated, a font fails its pin or is not held, or a
     /// delivered catalog is past a ceiling.</exception>
-    public PackedFontAtlasCatalog ResolveCatalog(TextFontCatalogDefinition definition, string? basePath) {
+    public PackedFontAtlasCatalog ResolveCatalog(TextFontCatalogDefinition definition, bool delivered) {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: definition.DefaultFont);
         ArgumentNullException.ThrowIfNull(definition.Fonts);
 
         DeliveredBudget? budget = null;
 
-        if (basePath is null) {
+        if (delivered) {
             // Everything the rows alone decide is refused here, before a font is read or a glyph rasterized.
             TextFontCatalogLimits.Delivered.Admit(definition: definition);
             budget = new DeliveredBudget(limits: TextFontCatalogLimits.Delivered);
@@ -298,21 +295,14 @@ public sealed class FontAtlasSourceResolver(
                 throw new InvalidDataException(message: $"Font name '{row.Name}' is duplicated.");
             }
 
-            fonts.Add(
-                key: row.Name,
-                value: ((budget is null)
-                    ? ResolvePinned(
-                        fontPath: row.Source,
-                        expectedHash: row.Hash,
-                        generationOptions: row.ToGenerationOptions(),
-                        basePath: basePath
-                    )
-                    : LoadDelivered(
-                        budget: budget,
-                        expectedHash: row.Hash,
-                        generationOptions: row.ToGenerationOptions()
-                    ))
-            );
+            var options = row.ToGenerationOptions();
+            if (budget is not null) {
+                fonts.Add(row.Name, LoadDelivered(row.Hash, options, budget));
+            } else if (TryReadPinned(row.Hash, out var font)) {
+                fonts.Add(row.Name, LoadFromFont(font, options));
+            } else {
+                throw new InvalidDataException(UnheldMessage(row.Hash));
+            }
         }
 
         return FontAtlasCatalogPacker.Pack(
@@ -320,56 +310,7 @@ public sealed class FontAtlasSourceResolver(
             fonts: fonts
         );
     }
-    /// <summary>Resolves a hash-pinned font beside <paramref name="basePath"/>; the pin, not the directory, is what
-    /// admits its bytes.</summary>
-    /// <param name="fontPath">The font asset path, relative to <paramref name="basePath"/> unless rooted.</param>
-    /// <param name="expectedHash">The canonical <c>sha256/{64 lowercase hex}</c> content pin.</param>
-    /// <param name="generationOptions">The generation options.</param>
-    /// <param name="basePath">The containing document directory, or <see langword="null"/> for a document another
-    /// process delivered: its path is then a label that is never opened, and the font is read by its pin from what this
-    /// process already holds, inside the ceilings a delivered catalog is held to.</param>
-    /// <returns>The font's atlas.</returns>
-    /// <exception cref="InvalidDataException">The file does not hash to its pin, or the document has no directory and
-    /// this process holds no content under the pin or the font is past a delivered catalog's ceiling.</exception>
-    public FontAtlas ResolvePinned(string fontPath, string expectedHash, FontAtlasGenerationOptions generationOptions, string? basePath) {
-        ArgumentException.ThrowIfNullOrWhiteSpace(argument: fontPath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(argument: expectedHash);
-        ArgumentNullException.ThrowIfNull(generationOptions);
-
-        if (basePath is null) {
-            return LoadDelivered(
-                budget: new DeliveredBudget(limits: TextFontCatalogLimits.Delivered),
-                expectedHash: expectedHash,
-                generationOptions: generationOptions
-            );
-        }
-
-        var resolvedPath = Path.GetFullPath(path: ResolveAgainstBase(
-            basePath: basePath,
-            path: fontPath
-        ));
-        var fontBytes = m_assetSource.Read(path: resolvedPath);
-        var actualHash = ContentPin.Compute(content: fontBytes.Span).ToString();
-
-        if (!string.Equals(
-            a: actualHash,
-            b: expectedHash,
-            comparisonType: StringComparison.Ordinal
-        )) {
-            throw new InvalidDataException(message: $"Font asset '{fontPath}' has content hash '{actualHash}', not its declared '{expectedHash}'.");
-        }
-        // The file now answers its pin for a document that names the same font and has no directory.
-        if ((pinned is not null) && ContentPin.TryParse(pin: out var registered, text: expectedHash)) {
-            pinned.Register(path: resolvedPath, pin: registered);
-        }
-
-        return LoadFromFont(
-            fontBytes: fontBytes,
-            generationOptions: generationOptions
-        );
-    }
-    /// <summary>Reads a font by its pin from what this process holds, the one read a document with no directory
-    /// takes: nothing is rasterized and no path is opened.</summary>
+    /// <summary>Reads a registered or cached font by its exact content pin without rasterizing it.</summary>
     /// <param name="expectedHash">The canonical <c>sha256/{64 lowercase hex}</c> content pin.</param>
     /// <param name="font">The font's bytes, which hash to the pin, when this returns <see langword="true"/>.</param>
     /// <param name="maximumBytes">The most bytes the caller admits, never more than

@@ -4,36 +4,16 @@ using Puck.Text;
 
 namespace Puck.World.Client;
 
-/// <summary>Resolves a world's hash-pinned font assets and exposes their one packed GPU atlas: the boot world's, or a
-/// world shown through a screen, which draws its own text with its own fonts. A world loaded from a file reads its
-/// fonts beside its document. A world another authority delivered has no directory, so each font is read by its pin
-/// from what this process already holds (<see cref="WorldProjectionContent.Resolver"/>).</summary>
+/// <summary>Resolves a world's text by pin and exposes its packed atlas. The directory of a local document
+/// supplies the index of available pins. Delivered documents never contribute a path.</summary>
 public sealed class WorldTextCatalog {
     // One resolver for the process: every catalog shares its atlas cache, which is keyed by font content, so a world
     // shown through five screens rasterizes each font once. The cache is not thread-safe, hence the gate.
     private static readonly FontAtlasSourceResolver Fonts = new(assetSource: new FileSystemAssetSource(), pinned: WorldProjectionContent.Resolver);
     private static readonly Lock FontsGate = new();
 
-    // The directory a definition's font assets resolve beside, or null for a delivered definition, which has none.
-    private readonly Func<WorldDefinition, string?> m_directory;
-
     private TextFontCatalogDefinition? m_definition;
-    private string? m_resolvedDirectory;
-
-    /// <summary>Initializes a new instance of the <see cref="WorldTextCatalog"/> class for the booted world, whose font
-    /// assets resolve beside the document it booted from.</summary>
-    /// <param name="source">The booted document and its path.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
-    public WorldTextCatalog(WorldDefinitionSource source) {
-        ArgumentNullException.ThrowIfNull(argument: source);
-
-        m_directory = _ => WorldDocumentPaths.DirectoryOf(documentPath: source.SourcePath);
-    }
-    /// <summary>Initializes a new instance of the <see cref="WorldTextCatalog"/> class for a world this process did not
-    /// boot: one it loaded from a file resolves its fonts beside that file
-    /// (<see cref="WorldDefinition.DocumentDirectory"/>), and one delivered from another authority resolves them by
-    /// pin.</summary>
-    public WorldTextCatalog() => m_directory = static definition => definition.DocumentDirectory;
+    private bool m_delivered;
 
     private static void PreflightContent(WorldDefinition definition, PackedFontAtlasCatalog catalog) {
         foreach (var creation in definition.Creations) {
@@ -119,11 +99,9 @@ public sealed class WorldTextCatalog {
         ));
         PackedFontAtlasCatalog catalog;
 
+        if (directory is not null) { WorldContentIndex.RegisterFonts(text, directory); }
         lock (FontsGate) {
-            catalog = Fonts.ResolveCatalog(
-                basePath: directory,
-                definition: text
-            );
+            catalog = Fonts.ResolveCatalog(text, delivered: directory is null);
         }
 
         PreflightContent(
@@ -134,8 +112,7 @@ public sealed class WorldTextCatalog {
         return catalog;
     }
 
-    /// <summary>Reconciles a newly delivered definition against where its font assets resolve: beside its directory,
-    /// or by pin when it has none.</summary>
+    /// <summary>Reconciles a definition using the process's content resolver.</summary>
     /// <param name="definition">The delivered definition.</param>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">A font asset row is invalid.</exception>
@@ -145,28 +122,17 @@ public sealed class WorldTextCatalog {
         ArgumentNullException.ThrowIfNull(definition);
 
         var text = definition.Text;
-        var directory = m_directory(arg: definition);
+        var directory = definition.DocumentDirectory;
 
         if (text is null) {
             Catalog = null;
             GlyphAtlas = null;
             m_definition = null;
-            m_resolvedDirectory = directory;
 
             return;
         }
 
-        if (
-            ReferenceEquals(
-            objA: text,
-            objB: m_definition
-        ) &&
-            string.Equals(
-            a: directory,
-            b: m_resolvedDirectory,
-            comparisonType: StringComparison.Ordinal
-        )
-        ) {
+        if (ReferenceEquals(text, m_definition) && m_delivered == (directory is null)) {
             // The expensive atlas is catalog-identity cached, but a definition revision may change creation runs,
             // screen rows, or creation-face overrides while preserving the exact same text catalog record. Re-run
             // content coverage so a live mutation cannot turn an unselected scalar into a silently blank glyph.
@@ -191,7 +157,7 @@ public sealed class WorldTextCatalog {
             Content: catalog.ImageData.ContentHash.Value
         );
         m_definition = text;
-        m_resolvedDirectory = directory;
+        m_delivered = directory is null;
     }
     /// <summary>Returns why the fonts of a document another authority delivered cannot all be read, or
     /// <see langword="null"/> when this process holds every one: the ceiling the catalog is past
