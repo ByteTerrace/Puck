@@ -114,6 +114,29 @@ public static class WorldBootComposition {
         host.RenderSettings = sp.GetService<WorldRenderSettings>();
         return host;
     }
+    // Both presentation modes use the same capture target and crossing observer. Headless hosts have neither.
+    private static void AddRenderProbe(IServiceCollection services) {
+        services.AddSingleton(implementationFactory: static sp => new WorldRenderProbe());
+        // The capture world.screenshot <path> crossing arms for the first frame a seat presents after its route moves.
+        services.AddSingleton(implementationFactory: static sp => new WorldCrossingCapture(
+            captureTarget: () => sp.GetRequiredService<WorldRenderProbe>().Root,
+            continuum: sp.GetRequiredService<WorldContinuum>(),
+            routes: sp.GetRequiredService<WorldSeatAuthorityRouter>(),
+            viewports: sp.GetRequiredService<WorldSeatViewports>()
+        ));
+        services.AddSingleton<IGpuWorkRegistry>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>());
+        // The engine readiness world.wait ready waits on and a scheduled capture's hold reads.
+        services.AddSingleton<IWorldEngineReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>());
+        services.AddSingleton<IWorldBakeReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldScreenBinder>());
+        services.AddSingleton<IWorldIterationReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldIterationClock>());
+        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().Transforms);
+        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshInputs);
+        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshSkin);
+        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshShares);
+        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshCache);
+        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshIrradiance);
+    }
+
     // Both GPU shapes inspect their actual composed view through one cursor feed and picker. Offscreen has no
     // window observer or overlay; its console override supplies the point and its HUD store stays empty.
     private static void AddWorldInspection(IServiceCollection services) {
@@ -1635,25 +1658,7 @@ public static class WorldBootComposition {
         // The render probe, and the plain per-frame state a bare world render (no overlay) still composes through:
         // per-seat viewport rects, markers, the icon table (the SDF document emitter's material palette reads it),
         // and the SDF document intake itself. None of these touch a window or the GPU.
-        services.AddSingleton(implementationFactory: static sp => new WorldRenderProbe());
-        // The capture world.screenshot <path> crossing arms for the first frame a seat presents after its route moves.
-        services.AddSingleton(implementationFactory: static sp => new WorldCrossingCapture(
-            captureTarget: () => sp.GetRequiredService<WorldRenderProbe>().Root,
-            continuum: sp.GetRequiredService<WorldContinuum>(),
-            routes: sp.GetRequiredService<WorldSeatAuthorityRouter>(),
-            viewports: sp.GetRequiredService<WorldSeatViewports>()
-        ));
-        services.AddSingleton<IGpuWorkRegistry>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>());
-        // The engine readiness world.wait ready waits on and a scheduled capture's hold reads.
-        services.AddSingleton<IWorldEngineReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>());
-        services.AddSingleton<IWorldBakeReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldScreenBinder>());
-        services.AddSingleton<IWorldIterationReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldIterationClock>());
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().Transforms);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshInputs);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshSkin);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshShares);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshCache);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshIrradiance);
+        AddRenderProbe(services);
         AddWorldInspection(services: services);
         services.AddSingleton(implementationFactory: static sp => new WorldEditorPointer(client: sp.GetRequiredService<WorldClient>(), continuum: sp.GetRequiredService<WorldContinuum>(), presenter: sp.GetRequiredService<WorldFramePresenter>, viewports: sp.GetRequiredService<WorldSeatViewports>()));
         services.AddSingleton<MarkerStore>();
@@ -2051,18 +2056,7 @@ public static class WorldBootComposition {
 
         // The render probe the world.debug-view verb and world.counters' gpu section read the live render nodes
         // through — a mutable holder the render-root factory below fills in once the world's residency exists.
-        services.AddSingleton(implementationFactory: static sp => new WorldRenderProbe());
-        services.AddSingleton<IGpuWorkRegistry>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>());
-        // The engine readiness world.wait ready waits on and a scheduled capture's hold reads.
-        services.AddSingleton<IWorldEngineReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>());
-        services.AddSingleton<IWorldBakeReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldScreenBinder>());
-        services.AddSingleton<IWorldIterationReadiness>(implementationFactory: static sp => sp.GetRequiredService<WorldIterationClock>());
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().Transforms);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshInputs);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshSkin);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshShares);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshCache);
-        services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderProbe>().MeshIrradiance);
+        AddRenderProbe(services);
 
         // The first-party puck.sdf.v1 geometry-document emitter (world.sdf.load) — a singleton so the command
         // module and the render-root factory below share the SAME instance regardless of resolution order.

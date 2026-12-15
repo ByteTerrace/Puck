@@ -90,8 +90,10 @@ public sealed partial class WorldRenderProbe : IGpuWorkRegistry, IWorldEngineRea
     public SdfWorldResidency? Residency { get; set; }
     /// <summary>The live instance-to-optical-view mapping used by render diagnostics.</summary>
     public SdfWorldPasses? Views { get; set; }
+    /// <summary>Capture waiting for a seat to change authority before the render graph can serve it.</summary>
+    public WorldCrossingCapture? CrossingCapture { get; set; }
     /// <inheritdoc/>
-    public bool CapturesSettled => (Root?.PendingCapturePath is null);
+    public bool CapturesSettled => CrossingCapture?.PendingPath is null && Root?.PendingCapturePath is null;
     /// <inheritdoc/>
     /// <remarks>Ready once every condition holds and the root has produced a frame since a read first found them held
     /// (<see cref="WorldReadinessLatch"/>).</remarks>

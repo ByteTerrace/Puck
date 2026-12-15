@@ -377,6 +377,7 @@ public static class WorldRenderRoot {
         probe.Device = device;
         probe.Residency = residency;
         probe.Views = host.Pickers;
+        probe.CrossingCapture = binder.CrossingCapture;
         probe.MeshIrradiance.Retarget(target: residency.MeshIrradiance.Counters);
         probe.Root = root;
         probe.Settings = sp.GetService<WorldRenderSettings>();

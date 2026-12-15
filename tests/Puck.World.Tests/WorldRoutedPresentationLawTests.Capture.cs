@@ -24,6 +24,8 @@ public sealed partial class WorldRoutedPresentationLawTests {
         PublishSeat(viewports: viewports);
         _ = routes.Publish(endpoint: north, entity: north.Mirror.Address(index: 0), slot: 0);
         Assert.True(condition: await Task.Run(function: () => capture.TryArm(reason: out _, request: request, slot: 0)));
+        var probe = new WorldRenderProbe { CrossingCapture = capture };
+        Assert.False(probe.CapturesSettled);
         capture.Present(previousFrame: FrameRender.Rendered);
         Assert.Null(@object: target.Request);
         continuum.EndFrame();
@@ -42,6 +44,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         capture.Present(previousFrame: FrameRender.Rendered);
         Assert.Same(expected: request, actual: target.Request);
         Assert.Null(@object: capture.PendingPath);
+        Assert.True(probe.CapturesSettled);
         continuum.EndFrame();
 
         // A completed crossing frame that did not serve the request must not turn into a capture of a later one.

@@ -8,6 +8,17 @@ namespace Puck.World.Tests;
 
 [Collection(SceneProbeCollection.Name)]
 public sealed class WorldBootCompositionLawTests {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BothRenderHostsRegisterOneCrossingCapture(bool offscreen) {
+        var services = new ServiceCollection();
+        if (offscreen) { services.AddWorldOffscreenPresentation(hostsOnDirectX: true); }
+        else { services.AddWorldPresentation(hostsOnDirectX: true, physicalDevices: false); }
+        var capture = Assert.Single(services, static service => service.ServiceType == typeof(WorldCrossingCapture));
+        Assert.Equal(ServiceLifetime.Singleton, capture.Lifetime);
+    }
+
     // A headless boot registers no pointer, cursor or presentation service, so every console module must activate
     // without one: the boot builds its command registry from these at start.
     [Fact]

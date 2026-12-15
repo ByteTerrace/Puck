@@ -25,6 +25,19 @@ labs.
 
 [Paintings](paintings.puck) and its [garden](paintings-garden.puck) put two mapped frames on the same plane. Every route starts 14 metres from the opening. `paintings` walks through toward the sign named `arrival-marker`. `paintings-retreat` turns at three metres and walks back to the start. `paintings-run`, `paintings-dash` and `paintings-flight` take the same crossing at speed. The marker step requires the garden authority. Start each route in its own boot.
 
+To compare the first garden frame with the settled marker, run a separate windowed or offscreen session of this lab with a fresh cache. Arm the capture before starting the route. The first wait covers the seat transfer and the first frame the garden presents. A timed-out wait or a refused capture leaves the comparison incomplete.
+
+```text
+world.wait ready 180
+world.screenshot crossing.png crossing 1
+world.benchmark run paintings - timeout 120
+world.wait captures 150
+world.wait 200
+world.wait residency 180
+world.screenshot settled.png
+world.wait captures 60
+```
+
 Run each leg with its own fresh, empty cache directory. Use a new directory on every repeat to keep the destination and marker unstored. These commands use Direct3D 12 on a quiet Windows host with a built World.
 
 ```powershell
