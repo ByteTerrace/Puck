@@ -30,6 +30,10 @@ public sealed partial class SdfMeshIrradiance {
     private static readonly object TraceRunning = new();
     private static readonly object TraceDriven = new();
     private static readonly object TraceParked = new();
+    private static readonly object TraceInterrupted = new();
+    // A wake can arrive before the parking job settles. Reserve room for both submissions.
+    private TraceJob? m_traceSpare;
+    private TraceJob? m_traceOverlap;
     // A pool unit's bound in Stopwatch ticks.
     private static readonly long UnitTicks = (long)(JobPool.UnitBound.TotalSeconds * Stopwatch.Frequency);
     // The probes a fork of a batch's relights (Process) or of a placement's CPU traces runs between two looks at the
@@ -37,8 +41,8 @@ public sealed partial class SdfMeshIrradiance {
     private const int ProcessRun = 512;
     private const int PlaceRun = 32;
 
-    // Who holds the run: null while none stands; the TraceJob queued to run its next unit (or one the pool cancelled, which
-    // leaves the run to the next driver); TraceRunning while a pool worker runs a unit; TraceDriven while a thread runs it
+    // Who holds the run: null while none stands; the TraceJob queued to run its next unit; TraceInterrupted after the
+    // pool cancelled it; TraceRunning while a pool worker runs a unit; TraceDriven while a thread runs it
     // inline (a lighting-converged frame's, a disposal's); TraceParked while it waits for m_traceAwaited. Only
     // CompareExchange moves it out of TraceParked or a job, and only the holding thread moves it out of TraceRunning or
     // TraceDriven, under the gate where it ends the run (EndTrace), so a staging that reads it under the gate reads whether
@@ -134,6 +138,25 @@ public sealed partial class SdfMeshIrradiance {
         public int Rank => TraceRank;
 
         protected override JobStep RunUnit(JobUnit unit) => volume.RunTraceUnit(job: this, unit: unit);
+        protected override void OnSettled() => volume.SettleTraceJob(job: this);
+    }
+
+    // Only a job with no outstanding submission can be taken here. In particular a parked run can wake before
+    // the worker which parked it returns. Only the pool's settlement hands that worker's job back.
+    private TraceJob TakeTraceJob() =>
+        Interlocked.Exchange(location1: ref m_traceSpare, value: null) ??
+        Interlocked.Exchange(location1: ref m_traceOverlap, value: null) ?? new TraceJob(volume: this);
+
+    private void ReturnTraceJob(TraceJob job) {
+        if (Interlocked.CompareExchange(location1: ref m_traceSpare, value: job, comparand: null) is not null) {
+            _ = Interlocked.CompareExchange(location1: ref m_traceOverlap, value: job, comparand: null);
+        }
+    }
+    private void SettleTraceJob(TraceJob job) {
+        // A cancelled submission can still be the holder. Detach it before reuse so a late kick can never
+        // mistake a borrowed job's previous settled status for the status of the submission about to start.
+        _ = Interlocked.CompareExchange(location1: ref m_traceHolder, value: TraceInterrupted, comparand: job);
+        ReturnTraceJob(job: job);
     }
 
     // Whether a run stands: queued, running, driven or parked. Safe to read from any thread; under the gate it is exact.
@@ -157,19 +180,17 @@ public sealed partial class SdfMeshIrradiance {
             return;
         }
 
-        var job = new TraceJob(volume: this);
-
-        Volatile.Write(location: ref m_traceHolder, value: job);
-        SubmitTrace(job: job);
+        ResumeOnPool();
     }
     // Submits the job that runs the run's next unit; the holder is that job. A pool that takes no job (it settles, or the
-    // volume's owner retired with it) leaves the run with the cancelled job, for the next driver: a lighting-converged
+    // volume's owner retired with it) leaves the run interrupted for the next driver: a lighting-converged
     // frame's staging (KickTrace, TryTakeTrace) or the volume's disposal (CancelTrace). Never waits, and takes no lock but
     // the pool's, so any thread may call it.
     private void SubmitTrace(TraceJob job) {
         try {
             m_tracePool!.Submit(channel: null, job: job, owner: m_traceOwner!);
         } catch (ObjectDisposedException) {
+            SettleTraceJob(job: job);
         }
     }
     // One unit of the run on a pool worker, at Lighting.
@@ -218,9 +239,16 @@ public sealed partial class SdfMeshIrradiance {
     internal void WakeTrace() {
         if (!ReferenceEquals(objA: Volatile.Read(location: ref m_traceHolder), objB: TraceParked) || (Volatile.Read(location: ref m_traceAwaited) is not { IsCompleted: true })) { return; }
 
-        var job = new TraceJob(volume: this);
+        TryResumeTrace(expected: TraceParked);
+    }
+    private void TryResumeTrace(object expected) {
+        var job = TakeTraceJob();
 
-        if (ReferenceEquals(objA: Interlocked.CompareExchange(location1: ref m_traceHolder, value: job, comparand: TraceParked), objB: TraceParked)) { SubmitTrace(job: job); }
+        if (ReferenceEquals(objA: Interlocked.CompareExchange(location1: ref m_traceHolder, value: job, comparand: expected), objB: expected)) {
+            SubmitTrace(job: job);
+        } else {
+            ReturnTraceJob(job: job);
+        }
     }
     // Resumes a run nothing else will: one parked on a task that completed with no wake reaching it, or one left with a job
     // the pool cancelled (KickTrace's two cases). A staging's safety net, outside the gate.
@@ -231,11 +259,7 @@ public sealed partial class SdfMeshIrradiance {
             WakeTrace();
             return;
         }
-        if ((holder is TraceJob { IsSettled: true } left) && !m_traceCancelled) {
-            var job = new TraceJob(volume: this);
-
-            if (ReferenceEquals(objA: Interlocked.CompareExchange(location1: ref m_traceHolder, value: job, comparand: left), objB: left)) { SubmitTrace(job: job); }
-        }
+        if (ReferenceEquals(objA: holder, objB: TraceInterrupted) && !m_traceCancelled) { TryResumeTrace(expected: TraceInterrupted); }
     }
     // Takes the run over for the calling thread, which then drives it (DriveTrace): a parked run, or one whose job no worker
     // has taken, which is cancelled (a worker that takes it meanwhile finds the run held and runs nothing). False while a
@@ -281,7 +305,7 @@ public sealed partial class SdfMeshIrradiance {
     }
     // Hands a run the calling thread drives to the pool, where it goes on as a Lighting job.
     private void ResumeOnPool() {
-        var job = new TraceJob(volume: this);
+        var job = TakeTraceJob();
 
         Volatile.Write(location: ref m_traceHolder, value: job);
         SubmitTrace(job: job);

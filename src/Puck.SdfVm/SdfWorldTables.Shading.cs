@@ -163,7 +163,7 @@ public sealed partial class SdfWorldTables {
         if (m_glassSelectionKey != key) {
             var identities = bindings.Glass;
 
-            m_glassSelection = Array.FindAll(array: ready, match: unit => (unit.Holds(kernel: SdfKernel.Glass) && unit.Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity))));
+            m_glassSelection = Array.FindAll(array: ready, match: unit => ShadesGlass(unit, identities));
             m_glassSelectionKey = key;
         }
         return m_glassSelection;
@@ -176,7 +176,16 @@ public sealed partial class SdfWorldTables {
         if (selection.Count != 1) { return false; }
         var identities = BindingsOf(frame).Glass;
 
-        return ((identities.Count == 1) && selection[0].Holds(kernel: SdfKernel.Glass) && selection[0].Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity)));
+        return (identities.Count == 1) && ShadesGlass(selection[0], identities);
+    }
+    private static bool ShadesGlass(SdfShadePipelines unit, HashSet<string> identities) {
+        if (!unit.Holds(kernel: SdfKernel.Glass)) { return false; }
+        var programs = unit.Request.Programs;
+
+        for (var index = 0; index < programs.Count; index++) {
+            if (identities.Contains(item: programs[index].Identity)) { return true; }
+        }
+        return false;
     }
     internal void InvalidateShadeSelection() => m_programRevision++;
     // Readiness is presentation data in the ring-uploaded material rows, never in the authored program's words: a word a

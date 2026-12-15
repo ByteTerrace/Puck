@@ -173,6 +173,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// epoch past an era's end without millions of lighting jumps passes a smaller one.</param>
     /// <param name="account">The host account for the volume, its probes and their trace scenes. Defaults to the process account.</param>
     public SdfMeshIrradiance(IAllocator? allocator = null, int? eraBits = null, MemoryAccount? account = null) {
+        m_traceSpare = new TraceJob(volume: this);
+        m_traceOverlap = new TraceJob(volume: this);
         m_eraBits = (eraBits ?? DefaultEraBits);
         m_allocator = allocator;
         m_levels = CreateLevels(allocator: (allocator ?? ProcessAllocator.Current), blocks: m_blocks, counters: Counters);
