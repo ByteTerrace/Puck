@@ -6,13 +6,14 @@ documentId: "lab-paintings"
 import "../../gallery/set" defaults
 import "../still-noon"
 import "lab-standard"
-import "../../standard/walker"
+import "../../gallery/player"
 import "../../standard/portal"
 import "lab-kit"
 import "../../standard/inter"
 import "../../standard/visitors"
 import "../../standard/benchmark"
 import "../../standard/route-steps"
+import "../../standard/seat-programs"
 
 metadata {
   title: "Paintings walk"
@@ -66,7 +67,39 @@ bodies {
 }
 
 let beginWalk = [spawnAt("start"), consoleLine("player.camera.view first"), stand(1)]
+flightSeatProgram(name: "painting-flier", brake: 30, band: 0.12, riseSource: "gamepad.rightStickPress")
+function paintingGroundRoute(pace) = {
+  name: $"paintings-{pace}"
+  program: "walker"
+  chapters [
+    { name: "staging", steps: beginWalk }
+    { name: "approach", steps [goTo([0, 0, 2.5], pace, 0.3, true)] }
+    { name: "crossing", steps [crossing(0, pace, 4)] }
+    { name: "marker", steps [
+      (goTo([0, 0, -2.5], "walk", 0.5, true) with { world: "lab-paintings-garden" })
+      stand(2)
+    ] }
+  ]
+}
 routes [
+  paintingGroundRoute("run")
+  paintingGroundRoute("dash")
+  {
+    name: "paintings-flight"
+    program: "painting-flier"
+    chapters [
+      { name: "staging", steps: beginWalk }
+      { name: "approach", steps [fly([0, 0.45, 2.5], "", 0.4)] }
+      { name: "crossing", steps [
+        (fly([0, 0.45, -1.5], "", 0.35) with { enters: "lab-paintings-garden" })
+      ] }
+      { name: "marker", steps [
+        (fly([0, 0, -2.5], "", lands: true) with { world: "lab-paintings-garden" })
+        consoleLine("body.press flight")
+        stand(2)
+      ] }
+    ]
+  }
   {
     name: "paintings"
     program: "walker"

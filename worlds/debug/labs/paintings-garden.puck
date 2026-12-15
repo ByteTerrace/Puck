@@ -6,7 +6,7 @@ documentId: "lab-paintings-garden"
 import "../../gallery/set" defaults
 import "../still-noon"
 import "lab-standard"
-import "../../standard/walker"
+import "../../gallery/player"
 import "../../standard/portal"
 import "lab-kit"
 import "../../standard/inter"

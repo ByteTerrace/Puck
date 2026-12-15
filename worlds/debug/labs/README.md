@@ -23,7 +23,7 @@ labs.
 
 ## Paintings walk
 
-[Paintings](paintings.puck) and its [garden](paintings-garden.puck) put two mapped frames on the same plane. Both routes start 14 metres from the opening. `paintings` walks through toward the sign named `arrival-marker`. `paintings-retreat` turns at three metres and walks back to the start.
+[Paintings](paintings.puck) and its [garden](paintings-garden.puck) put two mapped frames on the same plane. Every route starts 14 metres from the opening. `paintings` walks through toward the sign named `arrival-marker`. `paintings-retreat` turns at three metres and walks back to the start. `paintings-run`, `paintings-dash` and `paintings-flight` take the same crossing at speed. The marker step requires the garden authority. Start each route in its own boot.
 
 Run each leg with its own fresh, empty cache directory. Use a new directory on every repeat to keep the destination and marker unstored. These commands use Direct3D 12 on a quiet Windows host with a built World.
 

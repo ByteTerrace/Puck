@@ -166,7 +166,6 @@ from the building plan and uses the lift buttons to move between storeys.
 |---|---|
 | `gallery` | Start outside the entrance. Walk the north aisle, ground-floor displays and paintings, then ride up to the toybox, both rows of board-game tables, and the upper painting galleries and terrace. |
 | `gallery-quick` | Start each chapter at a bookmark: before the first level-3 portal, the tree's barrier on the north balcony, the south row of tables, and the arcade cabinets at night. |
-
 | `gallery-seams-walk`, `gallery-seams-run`, `gallery-seams-dash` | Cross the entrance from the forecourt and board the north lift at the named pace. |
 | `gallery-seams-flight` | Use the jetpack over each threshold. Land and switch it off before using the lift controls. |
 
