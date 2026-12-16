@@ -114,7 +114,10 @@ call finds a new `puck-build-ready` stamp, the front runs that build's own
 `mcp install` once and reads the activated version from its standard
 output, so the record, the stub (a running stub's image is moved aside, not
 overwritten) and the worker the stub launches next all come from one build. A
-refused build is not offered again until the next stamp. The front opens a
+refused build, or one whose `mcp install` fails, is not offered again until the
+next stamp, and the session keeps the release that serves it (the adapter log
+names why), so its Worlds stay reachable; only a session with no live worker
+yet answers the failure as the call's error. The front opens a
 backend through the stub when the activated version changes. A backend that
 dies before it answers names its exit code and its last standard-error lines
 (a stub or registration refusal) in the call's error. The client keeps its connection and

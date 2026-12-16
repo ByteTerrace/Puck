@@ -85,7 +85,15 @@ public static class OperatorMcpFront {
         string? current = null;
 
         async Task<Worker> Active(CancellationToken token) {
-            var version = await activate(token).ConfigureAwait(continueOnCapturedContext: false);
+            string version;
+
+            // A build that cannot activate leaves the session on the release that serves it, with every World it owns
+            // still reachable; only a session with no live worker yet has nothing to fall back on.
+            try { version = await activate(token).ConfigureAwait(continueOnCapturedContext: false); } catch (Exception error) when (
+                Faulted(error: error, token: token) && (current is not null) && workers.TryGetValue(key: current, value: out var serving) && !serving.Exited.IsCompleted) {
+                AdapterLog.Write(line: $"[mcp.worker] kept release {current}: {error.Message}");
+                version = current;
+            }
 
             if (workers.TryGetValue(key: version, value: out var ended) && ended.Exited.IsCompleted) {
                 Detach(worker: ended);

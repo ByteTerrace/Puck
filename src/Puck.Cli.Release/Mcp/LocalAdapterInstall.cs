@@ -122,6 +122,9 @@ internal static class LocalAdapterInstall {
             var printed = CliText.Lines(text: answer.Stdout).LastOrDefault()?.Trim();
 
             if ((answer.ExitCode != 0) || string.IsNullOrEmpty(value: printed)) {
+                // Its activation is not run again for every call: the front keeps the release it serves, and the next
+                // completed build is offered anew.
+                activated = stamp;
                 throw new IOException(message: $"build {stamp} at {build} could not activate itself (its `mcp install` exited {answer.ExitCode}): " +
                     CliText.Tail(count: 4, text: answer.Stderr));
             }

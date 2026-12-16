@@ -72,6 +72,40 @@ public sealed class OperatorMcpFrontLawTests {
             await run.WaitAsync(Guard, Token);
         }
     }
+    // Law: a build that cannot activate leaves the session on the release that serves it: calls keep reaching that
+    // release's worker, so the Worlds it owns stay reachable, rather than every call failing until the next build.
+    [Fact]
+    public async Task ABuildThatCannotActivateKeepsTheServingRelease() {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+        var input = new Pipe();
+        var output = new Pipe();
+        var backends = new List<Backend>();
+        var broken = 0;
+        var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
+            _ => ((Volatile.Read(location: ref broken) == 0) ? Task.FromResult(result: "1") : Task.FromException<string>(exception: new IOException(message: "build 2 could not activate itself"))),
+            async token => {
+                var backend = new Backend();
+
+                backends.Add(item: backend);
+                return (await backend.ConnectAsync(token: token), backend.StopAsync, backend.Exited.Task);
+            }, lifetime.Token);
+        var front = await McpClient.CreateAsync(new StreamClientTransport(input.Writer.AsStream(), output.Reader.AsStream()),
+            new() { DiscoverProbeTimeout = Timeout.InfiniteTimeSpan, ProtocolVersion = "2025-11-25" }, cancellationToken: Token);
+
+        try {
+            Task<CallToolResult> Call() => front.CallToolAsync("puck_worlds", cancellationToken: Token).AsTask().WaitAsync(Guard, Token);
+
+            Assert.NotEqual(expected: true, actual: (await Call()).IsError);
+            Volatile.Write(location: ref broken, value: 1);
+            Assert.NotEqual(expected: true, actual: (await Call()).IsError);
+            Assert.Single(collection: backends);
+            Assert.False(condition: backends[0].Disposed.Task.IsCompleted);
+        } finally {
+            await lifetime.CancelAsync();
+            await front.DisposeAsync();
+            await run.WaitAsync(Guard, Token);
+        }
+    }
     [Fact]
     public Task AnIdleSupersededWorkerIsDisposedBeforeSessionEnds() => ASupersededWorkerDrainsOnlyAfterItsCallsWorldsAndPendingStartsEnd(scenario: "idle");
     [InlineData("pending")]
