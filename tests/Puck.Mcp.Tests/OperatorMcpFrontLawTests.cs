@@ -34,7 +34,7 @@ public sealed class OperatorMcpFrontLawTests {
             new() { DiscoverProbeTimeout = Timeout.InfiniteTimeSpan, ProtocolVersion = "2025-11-25" }, cancellationToken: Token);
 
         try {
-            Task<CallToolResult> Call() => front.CallToolAsync("puck_adapter", cancellationToken: Token).AsTask().WaitAsync(Guard, Token);
+            Task<CallToolResult> Call() => front.CallToolAsync("puck_worlds", cancellationToken: Token).AsTask().WaitAsync(Guard, Token);
             static string Text(CallToolResult result) => string.Concat(result.Content.OfType<TextContentBlock>().Select(selector: static block => block.Text));
 
             // An activation that throws answers its call with a named error result, not a dropped or anonymous reply.
@@ -107,7 +107,7 @@ public sealed class OperatorMcpFrontLawTests {
                 await clock.WhenArmedAsync(TimeSpan.FromSeconds(seconds: 1), 1, Token).WaitAsync(Guard, Token);
                 clock.Advance(by: TimeSpan.FromSeconds(seconds: 1));
             }
-            _ = await Call("puck_adapter");
+            _ = await Call("puck_worlds");
             var first = Assert.Single(collection: backends);
             Task<JsonElement>? held = null;
 
@@ -122,7 +122,7 @@ public sealed class OperatorMcpFrontLawTests {
                 await first.Entered.Task.WaitAsync(Guard, Token);
             }
             Volatile.Write(location: ref version, value: 2);
-            _ = await Call("puck_adapter");
+            _ = await Call("puck_worlds");
             Assert.Equal(2, backends.Count);
             await Sweep();
             if (scenario != "idle") {
@@ -184,12 +184,15 @@ public sealed class OperatorMcpFrontLawTests {
             m_server = McpServer.Create(new StreamServerTransport(m_input.Reader.AsStream(), m_output.Writer.AsStream(), "worker"), new() {
                 ServerInfo = new() { Name = "worker", Version = "1" },
                 Handlers = new() {
-                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { InputSchema = Input, Name = "puck_adapter" }] }),
+                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { InputSchema = Input, Name = "puck_worlds" }] }),
                     CallToolHandler = async (context, cancellation) => {
-                        if (context.Params!.Name == "puck_adapter") {
+                        if (context.Params!.Name == "puck_worlds") {
+                            // A foreign World is listed beside the worker's own, as a real listing does.
                             return Result(data: JsonSerializer.SerializeToElement(new {
-                                ownedWorlds = (Owned ? new[] { new { processId = 123, attachmentId = "attachment-1" } } : []),
-                                pendingStarts = (Pending ? new[] { "start-1" } : []),
+                                worlds = (Owned
+                                    ? new object[] { new { processId = 123, attachmentId = "attachment-1", started = true }, new { processId = 7, attachmentId = "foreign" } }
+                                    : [new { processId = 7, attachmentId = "foreign" }]),
+                                starts = (Pending ? new[] { new { startId = "start-1", stage = "building", elapsedSeconds = 0 } } : []),
                             }));
                         }
                         if (context.Params.Name == "puck_exec") {

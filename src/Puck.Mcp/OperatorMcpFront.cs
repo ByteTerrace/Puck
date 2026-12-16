@@ -185,23 +185,26 @@ public static class OperatorMcpFront {
                 try {
                     // The backend accounts for starts admitted despite a lost/cancelled front response, and for
                     // Worlds that have exited without a stop call. Inspect only superseded, otherwise idle workers.
-                    var result = await worker.Client.CallToolAsync("puck_adapter", cancellationToken: lifetime.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    var result = await worker.Client.CallToolAsync("puck_worlds", cancellationToken: lifetime.Token).ConfigureAwait(continueOnCapturedContext: false);
 
                     await gate.WaitAsync(cancellationToken: lifetime.Token).ConfigureAwait(continueOnCapturedContext: false);
                     try {
                         if (result.StructuredContent is { } data) {
-                            var owned = data.GetProperty(propertyName: "ownedWorlds");
-                            var pending = data.GetProperty(propertyName: "pendingStarts");
+                            // A worker lists only its own Worlds as started, and its pending starts.
+                            var owned = 0;
+                            var pending = data.GetProperty(propertyName: "starts");
 
                             foreach (var key in owners.Where(predicate: entry => (entry.Value == worker)).Select(selector: entry => entry.Key).ToArray()) { owners.Remove(key: key); }
-                            foreach (var world in owned.EnumerateArray()) {
+                            foreach (var world in data.GetProperty(propertyName: "worlds").EnumerateArray()) {
+                                if (!(world.TryGetProperty(propertyName: "started", value: out var started) && started.GetBoolean())) { continue; }
+                                owned++;
                                 owners[world.GetProperty(propertyName: "processId").ToString()] = worker;
                                 if (world.TryGetProperty(propertyName: "attachmentId", value: out var attachment) && (attachment.ValueKind == JsonValueKind.String)) {
                                     owners[attachment.GetString()!] = worker;
                                 }
                             }
-                            foreach (var id in pending.EnumerateArray()) { starts[id.GetString()!] = worker; }
-                            if ((current != version) && (worker.Calls == 1) && (owned.GetArrayLength() == 0) && (pending.GetArrayLength() == 0)) {
+                            foreach (var start in pending.EnumerateArray()) { starts[start.GetProperty(propertyName: "startId").GetString()!] = worker; }
+                            if ((current != version) && (worker.Calls == 1) && (owned == 0) && (pending.GetArrayLength() == 0)) {
                                 // Preserve terminal start answers without keeping their process. Keep the routing
                                 // gate until those routes are replaced, so no new call can enter a retiring worker.
                                 var finished = starts.Where(predicate: entry => (entry.Value == worker)).Select(selector: entry => entry.Key).ToArray();
@@ -287,6 +290,13 @@ public static class OperatorMcpFront {
                         }
                         if ((parameters.Name == "puck_world_stop") && (parameters.Arguments?.TryGetValue(key: "world", value: out var world) == true) &&
                             (world.ValueKind == JsonValueKind.String) && owners.TryGetValue(key: world.GetString()!, value: out var owner)) { worker = owner; }
+                        // A stop naming a start reaches the worker that ran it, or, once its answer is kept here, the
+                        // worker that owns the World it started.
+                        if ((parameters.Name == "puck_world_stop") && (parameters.Arguments?.TryGetValue(key: "startId", value: out var stopping) == true) && (stopping.ValueKind == JsonValueKind.String)) {
+                            if (starts.TryGetValue(key: stopping.GetString()!, value: out var runner)) { worker = runner; }
+                            else if (completed.TryGetValue(key: stopping.GetString()!, value: out var done) && (done.StructuredContent is { } outcome) &&
+                                outcome.TryGetProperty(propertyName: "processId", value: out var launched) && owners.TryGetValue(key: launched.ToString(), value: out var holder)) { worker = holder; }
+                        }
                         if ((parameters.Name == "puck_world_start_wait") && (parameters.Arguments?.TryGetValue(key: "startId", value: out var start) == true) && (start.ValueKind == JsonValueKind.String)) {
                             if (completed.TryGetValue(key: start.GetString()!, value: out var answer)) { return answer; }
                             if (starts.TryGetValue(key: start.GetString()!, value: out var starter)) { worker = starter; }
@@ -306,13 +316,18 @@ public static class OperatorMcpFront {
                         await gate.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
                         try {
                             Record(worker, parameters.Name, parameters.Arguments, result);
+                            // A World an earlier release's worker started is this session's too, though the current
+                            // worker lists it as foreign; the listing's text is its JSON, so both are rewritten.
                             if ((parameters.Name == "puck_worlds") && (result.StructuredContent is { } data)) {
                                 var listed = JsonNode.Parse(data.GetRawText())!;
 
                                 foreach (var entry in listed["worlds"]!.AsArray()) {
                                     if (owners.ContainsKey(key: entry!["processId"]!.ToString())) { entry["started"] = true; }
                                 }
-                                result.StructuredContent = JsonElement.Parse(listed.ToJsonString());
+                                var json = listed.ToJsonString();
+
+                                result.StructuredContent = JsonElement.Parse(json);
+                                result.Content = [new TextContentBlock { Text = json }];
                             }
                         } finally { gate.Release(); }
                         return result;

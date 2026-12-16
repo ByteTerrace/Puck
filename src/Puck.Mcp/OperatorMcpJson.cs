@@ -31,15 +31,23 @@ internal readonly record struct OperatorMcpWorld(string AttachmentId, int Proces
 // What a console-backed result names of the World it reached, only when the call did not name one itself: the two ids a
 // later call can name. The document and start time are puck_worlds' and puck_world_start's to report.
 internal readonly record struct OperatorMcpWorldRef(string AttachmentId, int ProcessId);
+// One World puck_worlds lists: a running World that publishes an attachment, or one this adapter started that runs but
+// answers on none (unreachable), which has no attachment file to read its start time from.
 internal readonly record struct OperatorMcpListedWorld(
-    string AttachmentId,
+    string? AttachmentId,
     int ProcessId,
     string? Document,
-    DateTimeOffset StartedUtc,
+    DateTimeOffset? StartedUtc,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Current,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Started
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Started,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unreachable
 );
-internal readonly record struct OperatorMcpWorldList(OperatorMcpListedWorld[] Worlds);
+// A start puck_worlds lists while it is pending: where it is and how long it has run.
+internal readonly record struct OperatorMcpPendingStart(string StartId, string Stage, int ElapsedSeconds);
+// The adapter that answered: its process, the build it runs, where that build is installed, and its event log.
+internal readonly record struct OperatorMcpAdapter(int ProcessId, string ModuleId, string Directory, string? Log);
+// What puck_worlds answers: the session's whole view of its Worlds.
+internal readonly record struct OperatorMcpWorldList(OperatorMcpListedWorld[] Worlds, OperatorMcpPendingStart[] Starts, OperatorMcpAdapter Adapter);
 // What puck_world_start and puck_world_stop answer: the World and the files its run keeps.
 internal readonly record struct OperatorMcpWorldRun(
     string Status,

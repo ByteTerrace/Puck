@@ -129,11 +129,12 @@ read keeps the session and its Worlds. Claude Code records a server's standard
 error only while it connects, so the adapter also appends each of its own events
 (an activation, a refused build, a retired worker, a prune pass, a front that
 ended) to `adapter.log` in the install root (`AdapterLog`), shared by the front,
-its workers and each build's activation, and `puck_adapter` returns the log's
-path and newest lines.
-No process from the build output is held open. `puck_adapter` reports the
-serving backend's module id, PID, installed directory, live `ownedWorlds` and
-`pendingStarts`, so an agent can verify which build answered and what it owns.
+its workers and each build's activation, and `puck_worlds` names the log's
+path. A prune pass that deleted and refused nothing is not an event.
+No process from the build output is held open. `puck_worlds` reports the
+serving backend's PID, module id and installed directory beside the Worlds and
+pending starts it owns, so an agent can verify which build answered and what it
+owns.
 Use a `world` selector to preserve the target across
 activated versions; each backend has its own current attachment.
 The configurations allow ten minutes for that first
@@ -175,8 +176,14 @@ own:
   through this adapter: each one's `attachmentId`, `processId`, world
   `document` (the path the World booted from), `startedUtc` (its process start),
   whether it is the `current` World, which unnamed calls run on, and whether
-  this adapter `started` it. It takes no arguments and never waits behind a
-  call in flight.
+  this adapter `started` it. A World this adapter started that still runs but
+  answers on no attachment is listed too, `unreachable`, so it can be stopped.
+  Beside the Worlds it lists the session's pending `starts` (`startId`, `stage`,
+  `elapsedSeconds`) and the `adapter` that answered (`processId`, `moduleId`,
+  installed `directory` and event `log`). The pending starts are read before the
+  Worlds, so a start that finishes between the two reads is listed as one or the
+  other, never neither. Its text content is the same JSON. It takes no arguments
+  and never waits behind a call in flight.
 - `puck_exec` and `puck_capture_frame` take an
   optional `world`: an `attachmentId` or a `processId` from that list. The call
   attaches to exactly that World, with an attachment of its own that the adapter
@@ -208,7 +215,7 @@ than writing a boot line:
   start with its first errors and the log's path. Builds of different source
   states take the machine's `build` lease (`puck lease build`) one at a time,
   waiting there as long as the CLI's lease wait allows (two hours), which
-  `timeoutSeconds` never shortens. `backend` (`directx` or `vulkan`) is passed
+  `timeoutMs` never shortens. `backend` (`directx` or `vulkan`) is passed
   to the World as `--backend`; `vulkan` also builds with SPIR-V, a separate
   build in the store, since the default build carries Direct3D 12 bytecode
   alone.
@@ -236,7 +243,7 @@ than writing a boot line:
   (`puck lease` and the gate wait on the same one): free disk and, for a windowed start beside a working one,
   a GPU whose video memory is not full. Memory never holds a start back: a World's own memory account paces what it uses. The
   wait is the start's `host-admission` stage, and a start the admission refuses
-  launches nothing and releases its leases. `timeoutSeconds` (1–7200, default 900)
+  launches nothing and releases its leases. `timeoutMs` (1–7200000, default 900000)
   bounds the whole admitted start: build, lease and admission waits and the World's
   boot until it accepts an attachment. The job continues between calls and across
   activated adapter versions; a client's short call deadline does not bound
@@ -257,16 +264,20 @@ than writing a boot line:
   identity, `processId` and `stdoutLog`/`stderrLog` paths. `refused` returns
   `output`, `isError: true` and, when a process was launched, `checkout`, `build`,
   `stateDirectory`, `stdoutLog`, `stderrLog` and any `exitCode`, `killed` or
-  `leaseReleased`. Poll cancellation ends only the poll; `cancel: true`
-  explicitly cancels an unfinished job and stops a World it already launched.
+  `leaseReleased`. Poll cancellation ends only the poll, so the wait changes
+  nothing; `puck_world_stop` with the `startId` cancels the start.
   A completed result is repeatable. The session retains up to 64 start records,
   evicting completed records when admitting more; inspect `puck_worlds` if an
   older id has expired. Stop a completed start with `puck_world_stop`.
   A start with `pins: true` runs `world.pins restore` once the World accepts its
   attachment and reports that line's answer in `output` (a World with no saved
   pins answers that none are saved; the start still succeeds).
-- `puck_world_stop` ends a World this adapter started, by its recorded
-  process: with `pins: true` it first runs `world.pins save` on the World, then
+- `puck_world_stop` ends a World this adapter started, named by `world` (its
+  recorded process or attachment) or by the `startId` that started it. A
+  `startId` still pending is cancelled instead: the job stops any World it had
+  launched and the stop answers `stopped` with that World's exit, while the
+  start's own wait answers its cancelled end. With `pins: true` it first runs
+  `world.pins save` on the World, then
   it sends `quit`, kills the process tree if the World has not exited
   within `timeoutMs`, releases its lease, deletes its state directory and
   reports the exit code, with the save's answer in `output`. The World keys its
@@ -440,14 +451,13 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `puck_adapter` | None (local stdio only). | The answering backend's `processId`, `moduleId`, installed `directory`, live `ownedWorlds` (process/attachment IDs) and `pendingStarts` (start IDs), and, for an installed adapter, its event `log` and that log's `recent` lines. |
 | `puck_compile` | Required `source`: a world `.puck` source relative to the adapter's checkout, or an absolute path. Optional `validate` (default true): compose and validate every root, as `puck compile` does. Local stdio only, with a checkout. | `success`, `documents`, `evaluationWork`, `elapsedMilliseconds`, `allocatedBytes`, `heldBytes` (what the process holds live after a compacting collection) and `diagnostics` (`code`, `severity`, `message`, `path`, `line`, `column`), plus `refusal` for a source it does not check. It writes nothing and runs the adapter checkout's compiler in the worker's one compile session, which stays warm for the worker's life; a worktree whose compiler code changed checks with its own CLI. |
 | `puck_library` | Required `query`: words a declaration's name, comment or source path holds; every word must match, ignoring case. Optional `limit` (1 to 200, default 20). Local stdio only, with a checkout. | `searched` (the standard library's declaration count) and `matches`, best first: each `kind` (`template`, `function` or `let`), `signature` with parameter defaults, `summary` (the comment above it), `path` and `line`. It runs the same search as `puck library` over `worlds/standard`, indexed once per change to its sources. |
-| `puck_test` | Required `source`: a test world (a `.puck` source with `test` blocks), a canary directory, a disclosure fixture, or a directory of them, inside the adapter's checkout. Optional `filter` (globs over world names, canary ids and fixture names), `reproduce` (default false) and `jobs` (World processes at once, 1 to 8, default 1). Local stdio only, with a checkout. | `exitCode` (0 pass, 1 fail, 2 refused), `verdict`, `elapsedMilliseconds`, `transcript` (what `puck test` printed for this call alone) and `refusal` for a source outside the checkout. It runs one test at a time, each batch in a fresh worker that exits with it, as the CLI does. A directory's sweep stays inside this checkout, and a test world in another worktree runs with that worktree's own `puck test`. |
-| `puck_worlds` | None (local stdio only). | Structured `worlds`: each running World's `attachmentId`, `processId`, `document`, `startedUtc`, and `current` or `started` when true. |
-| `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `unbounded` (boots the window able to present unbounded, the World's `--unbounded-presentation`, beginning paced; `world.unbounded on|off` removes or restores the present timer and the refresh wait while the World runs, so a pass timing at a pose sees one GPU state; refused without `windowed`), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `direct3dAgility` (builds the World with the Agility SDK in its `D3D12` folder, `-p:PuckDirect3DAgility=true`, so its Direct3D 12 devices come from that runtime; the build store keeps it apart from a build without), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane` and `timeoutSeconds` (1–7200, default 900; the whole start, including build, lease and admission waits). Local stdio only. | `status: pending` and `startId`, or a validation refusal (`output`, `isError: true`). Poll the id instead of repeating the start. |
-| `puck_world_start_wait` | Required `startId`. Optional `timeoutMs` (1–120000, default 20000) and `cancel`. Local stdio only. | Structured `status` (`pending`, `started` or `refused`), `startId`, `stage` and `elapsedSeconds` while pending, `world`, `processId`, `stdoutLog` and `stderrLog` once started, and `output`, `isError: true` (plus `checkout`, `build`, `stateDirectory`, logs and exit fields if launched) when refused. Completed results repeat. |
-| `puck_world_stop` | Required `world`: the `processId` or `attachmentId` the start returned. Optional `timeoutMs` before the kill, same range/default, and `pins` (run `world.pins save` before `quit`). Local stdio only. | The same shape with `status` `stopped` or `refused`, plus `exitCode`, the save's answer in `output` when `pins` was set and, when true, `killed` and `leaseReleased`. |
+| `puck_test` | Required `source`: a test world (a `.puck` source with `test` blocks), a canary directory, a disclosure fixture, or a directory of them, inside the adapter's checkout. Optional `filter` (globs over world names, canary ids and fixture names), `reproduce` (default false) and `jobs` (World processes at once, 1 to 8, default 1). Local stdio only, with a checkout. | `exitCode` (0 pass, 1 fail, 2 refused), `verdict`, `elapsedMilliseconds`, `transcript` (what `puck test` printed for this call alone) and `refusal` for a source outside the checkout; a refused run (exit 2) is the call's error, a failing one is not. It runs one test at a time, each batch in a fresh worker that exits with it, as the CLI does. A directory's sweep stays inside this checkout, and a test world in another worktree runs with that worktree's own `puck test`. |
+| `puck_worlds` | None (local stdio only). | Structured `worlds`: each running World's `attachmentId`, `processId`, `document`, `startedUtc`, and `current`, `started` or `unreachable` when true; `starts`: each pending start's `startId`, `stage` and `elapsedSeconds`; and `adapter`: the answering backend's `processId`, `moduleId`, installed `directory` and, for an installed adapter, its event `log`. The text content is the same JSON. |
+| `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `unbounded` (boots the window able to present unbounded, the World's `--unbounded-presentation`, beginning paced; `world.unbounded on|off` removes or restores the present timer and the refresh wait while the World runs, so a pass timing at a pose sees one GPU state; refused without `windowed`), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `direct3dAgility` (builds the World with the Agility SDK in its `D3D12` folder, `-p:PuckDirect3DAgility=true`, so its Direct3D 12 devices come from that runtime; the build store keeps it apart from a build without), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane` and `timeoutMs` (1–7200000, default 900000; the whole start, including build, lease and admission waits). Local stdio only. | `status: pending` and `startId`, or a validation refusal (`output`, `isError: true`). Poll the id instead of repeating the start. |
+| `puck_world_start_wait` | Required `startId`. Optional `timeoutMs` (1–120000, default 20000). Local stdio only. | Structured `status` (`pending`, `started` or `refused`), `startId`, `stage` and `elapsedSeconds` while pending, `world`, `processId`, `stdoutLog` and `stderrLog` once started, and `output`, `isError: true` (plus `checkout`, `build`, `stateDirectory`, logs and exit fields if launched) when refused. Completed results repeat. |
+| `puck_world_stop` | Exactly one of `world` (the `processId` or `attachmentId` the start returned) and `startId` (a pending start is cancelled; a finished one's World is stopped). Optional `timeoutMs` before the kill, same range/default, and `pins` (run `world.pins save` before `quit`). Local stdio only. | The same shape with `status` `stopped` or `refused`, plus `exitCode`, the save's answer in `output` when `pins` was set and, when true, `killed` and `leaseReleased`. |
 | `puck_exec` | Required `command`: a console line or newline-separated script, at most 8192 characters total and 64 nonblank, noncomment lines. Optional integer `timeoutMs`: 1–120000 for the whole script, default 30000. Optional output filters, applied to each line's answer and never changing what the command does: `lines` (one-based ranges such as `1-20,40,60-`), `match` (keep lines containing any of the case-insensitive literal terms separated by `|`, for example `wall|cpu`), `fields` (array of names: the keys of a `key=value` answer, or property names anywhere in a JSON answer) and integer `maxBytes` (256–1048576; a cut ends in an explicit mark and sets `truncated`). Optional `world` (local stdio only): an attachment id or process id from `puck_worlds`. | Structured decimal-string `requestId`, `status`, `world`, and `output` (single-line text), `data` (single-line JSON) or `commands` (multi-line script), plus `isError`, `clearTranscript` and `truncated` when true. Empty output is `submitted`, not authoritative application. |
 | `puck_capture_frame` | Optional `timeoutMs`, same range/default, and `world`. Optional `mode`: `settled` (default) or `presented`. Optional `tick` (settled): the simulation tick the still shows. Optional `frames` (presented, 1–120, default 1) and `region` (presented: `{x, y, width, height}` in fractions of the frame, origin top-left). No path. | Settled: completed PNG image content, up to 16 MiB, plus completion metadata; the capture holds presentation from the frame it is armed in until it is served, temporal views converge over the held frame, and the PNG is a render of it. The World steps no tick past the one the still is armed at until it is served, and `output` names that tick, its settled-state stamp (`settled` or `partial(<what is still moving>)`), and its state hashes (`Settled still (<stamp>) held at tick=<T> hash=<world.state.hash at T> pose=<pose hash>; the frame shows tick <T>.`). With `tick`, the call holds its session (`world.wait until <tick>`) and arms the still right after that tick completes, so the still is exactly that tick; a tick the World has already completed is refused. Without it, the still is of whichever tick was last completed when the call reached the World. Presented: nothing is held or settled; each frame is read back as the display presented it. One frame returns its PNG inline with a one-frame report in `output`; a burst writes its PNGs to a private temporary directory on the World's machine, kept for the caller, and returns no image: `output` is the report, a line per frame (path, presentation index, the presentation its image was rendered on, tick, and changed pixels and mean and largest absolute Rec. 709 luma change against the frame before, over the region or whole frame) and a summary line. Both include the composed view and overlays and require an initialized renderer. |
 
@@ -538,7 +548,13 @@ such as `world.counters <source>` take their own filters. An MCP client may
 cap a tool result well below this limit, so prefer the narrow forms.
 
 Invalid tool arguments, ordinary command errors and capture failures return
-`isError`; unknown tools remain protocol errors. Malformed JSON string escapes
+`isError`; unknown tools remain protocol errors. A tool whose output schema is
+its own (`puck_worlds`, `puck_compile`, `puck_library`, `puck_test`) answers an
+argument refusal with the reason as text and no structured content, so the
+refusal never breaks the schema it advertises. `isError` means the call could
+not do its work: a source that compiles with errors or a proof that fails is an
+answer, while a refused test run, a library search that missed an unparsed
+source or an uncheckable source is an error. Malformed JSON string escapes
 are invalid protocol parameters before tool dispatch. Timeout closes the attachment and reports an
 uncertain dispatched outcome. Explicit cancellation follows the selected SDK
 protocol's rules; the adapter sends no extra late result.

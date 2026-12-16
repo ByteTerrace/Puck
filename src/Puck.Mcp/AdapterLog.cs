@@ -6,7 +6,7 @@ namespace Puck.Mcp;
 /// <summary>The local Operator adapter's own event log: activations, refused builds, retired workers and prune passes.
 /// Each line goes to standard error, which an MCP client records only while it connects, and is appended to
 /// <see cref="FileName"/> in the install root, which the front, its workers and a build's activation share, so
-/// <c>puck_adapter</c> can show what the adapter did after the client stopped listening.</summary>
+/// <c>puck_worlds</c> can name where to read what the adapter did after the client stopped listening.</summary>
 public static class AdapterLog {
     /// <summary>The log's file name, directly under the install root.</summary>
     public const string FileName = "adapter.log";
@@ -46,25 +46,6 @@ public static class AdapterLog {
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                 // Another process rotating or holding the file wins; the line still reached standard error.
             }
-        }
-    }
-    /// <summary>Returns the newest lines of the log, oldest first.</summary>
-    /// <param name="count">The most lines to return.</param>
-    /// <returns>The lines, or an empty list when the log is unconfigured, absent or unreadable.</returns>
-    public static IReadOnlyList<string> Recent(int count) {
-        if ((LogPath is not { } path) || (count <= 0)) { return []; }
-        try {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: (FileShare.ReadWrite | FileShare.Delete));
-            using var reader = new StreamReader(stream: stream, encoding: Encoding.UTF8);
-            var lines = new Queue<string>(capacity: count);
-
-            while (reader.ReadLine() is { } line) {
-                if (lines.Count == count) { _ = lines.Dequeue(); }
-                lines.Enqueue(item: line);
-            }
-            return [.. lines];
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-            return [];
         }
     }
 }

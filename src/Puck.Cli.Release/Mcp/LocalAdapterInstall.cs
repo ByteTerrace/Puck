@@ -147,6 +147,9 @@ internal static class LocalAdapterInstall {
         _ = Task.Run(action: () => {
             var pruned = InstallPruner.Prune(installRoot: install, keepVersions: AddSelfUpdateDefaults.KeepVersions);
 
+            // A pass that found nothing to delete and nothing to refuse is no event: every launch makes one, and the log
+            // is read for what changed.
+            if ((pruned.Skipped is null) && (pruned.DeletedVersions.Count == 0) && (pruned.DeletedObjects == 0) && (pruned.Refused.Count == 0)) { return; }
             Puck.Mcp.AdapterLog.Write(line: ((pruned.Skipped is { } skipped)
                 ? $"puck-mcp: pruning skipped: {skipped}"
                 : (($"puck-mcp: pruned {pruned.DeletedVersions.Count} version(s) and {pruned.DeletedObjects} object(s); kept {string.Join(separator: ", ", values: pruned.KeptVersions)}" +

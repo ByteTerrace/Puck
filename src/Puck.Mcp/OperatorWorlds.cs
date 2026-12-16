@@ -93,7 +93,9 @@ public sealed record OperatorWorldStart(Process? Process, string? Build, IDispos
 /// </summary>
 internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider clock) : IDisposable {
     // Admission includes the fair GPU queue: six twenty-minute verification lanes can exceed a thirty-minute cap.
-    internal const int MaxStartSeconds = 7200;
+    internal const int MaxStartMilliseconds = 7_200_000;
+    // How long a start that names no deadline may take, build, lease and admission waits included.
+    private const int DefaultStartMilliseconds = 900_000;
     // The world a start boots when it names none: the gallery, the composition every change is proven on (AGENTS.md,
     // "Puck's purpose").
     internal const string DefaultDocument = "worlds/gallery/gallery.puck";
@@ -150,17 +152,17 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             admits: static text => (Puck.Abstractions.ContentDigest.IsHex(text: text) && (text.ToLowerInvariant() == text)), pattern: "^[0-9a-f]{64}$"),
         McpParameter.Shaped(name: "environment", admits: static value => (value.ValueKind == JsonValueKind.Object),
             schema: $$$"""{"type":"object","additionalProperties":{"type":"string"},"propertyNames":{"pattern":"^({{{string.Join(separator: '|', value: EnvironmentPrefixes)}}})[A-Z0-9_]+$"},"description":"Driver and profiler environment variables the World runs with, such as RADV_THREAD_TRACE=1 or RADV_THREAD_TRACE_TRIGGER for a RADV thread trace, MESA_*/RADV_*/ACO_* debug switches, VK_* loader and layer settings, or AMD_* profiling; any other name is refused, so a start cannot redirect the World's files or runtime."}"""),
-        McpParameter.Integer(name: "timeoutSeconds", description: "Deadline in seconds for this start, including its build, lease and admission waits, through the booted World accepting an attachment.", maximum: MaxStartSeconds, minimum: 1, @default: 900)
+        McpParameter.Integer(name: "timeoutMs", description: "Deadline in milliseconds for this start, including its build, lease and admission waits, through the booted World accepting an attachment.", maximum: MaxStartMilliseconds, minimum: 1, @default: DefaultStartMilliseconds)
     );
     /// <summary>The arguments <c>puck_world_start_wait</c> takes.</summary>
     internal static readonly McpInput WaitArguments = new(
         McpParameter.Text(name: "startId", description: "The startId puck_world_start returned.", required: true),
-        McpParameter.Integer(name: "timeoutMs", description: "How long this call waits for the start, in milliseconds.", maximum: MaxWaitMilliseconds, minimum: 1, @default: 20_000),
-        McpParameter.Flag(name: "cancel", description: "Stop the unfinished start and any World it launched.")
+        McpParameter.Integer(name: "timeoutMs", description: "How long this call waits for the start, in milliseconds.", maximum: MaxWaitMilliseconds, minimum: 1, @default: 20_000)
     );
     /// <summary>The arguments <c>puck_world_stop</c> takes.</summary>
     internal static readonly McpInput StopArguments = new(
-        McpParameter.Text(name: "world", description: "The started World's processId or attachmentId.", required: true),
+        McpParameter.Text(name: "world", description: "The started World's processId or attachmentId; name it or startId."),
+        McpParameter.Text(name: "startId", description: "A start's startId: a pending start is cancelled, stopping any World it launched, and a finished one's World is stopped; name it or world."),
         McpParameter.Integer(name: "timeoutMs", description: "Grace period in milliseconds before killing the process tree.", maximum: ControlLimits.TimeoutMilliseconds, minimum: 1, @default: 30_000),
         McpParameter.Flag(name: "pins", description: "Run world.pins save before quit, into the file the World keys by its document, so a later puck_world_start with pins restores them; its answer is the result's output.")
     );
@@ -206,19 +208,17 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     /// <returns><see langword="true"/> for a World this adapter started that has not been stopped.</returns>
     public bool Owns(int processId) => m_started.ContainsKey(key: processId);
 
-    // The front asks the owning backend rather than inferring liveness from a tool response it may never receive.
-    internal JsonObject Ownership() {
-        // A successful start registers its World before completing its task. Sample tasks first, so a start that
-        // completes between the two reads is represented by its pending id, its live World, or both, never neither.
-        var pending = new JsonArray([.. m_starts.Where(predicate: static start => !start.Value.Work.IsCompleted)
-            .Select(selector: static start => ((JsonNode)JsonValue.Create(start.Key)!))]);
-
-        return new() {
-            ["ownedWorlds"] = new JsonArray([.. m_started.Values.Where(predicate: static started => !started.Process.HasExited)
-                .Select(selector: static started => ((JsonNode)new JsonObject { ["processId"] = started.Process.Id, ["attachmentId"] = started.AttachmentId }))]),
-            ["pendingStarts"] = pending,
-        };
-    }
+    /// <summary>The starts still pending: their ids, stages and seconds since admission. A successful start registers its
+    /// World before its task completes, so a caller that reads these before <see cref="Owned"/> sees a start that
+    /// completes between the two reads as its pending id, its World, or both, never neither.</summary>
+    internal OperatorMcpPendingStart[] Pending() => [.. m_starts.Where(predicate: static start => !start.Value.Work.IsCompleted)
+        .Select(selector: start => new OperatorMcpPendingStart(ElapsedSeconds: ((int)clock.GetElapsedTime(startingTimestamp: start.Value.Progress.Begun).TotalSeconds),
+            Stage: start.Value.Progress.Stage, StartId: start.Key))];
+    /// <summary>The live Worlds this adapter started whose start has finished: each one's process, the attachment it
+    /// answered its start on, and its document. A World still booting is its pending start's.</summary>
+    internal (int ProcessId, string AttachmentId, string Document)[] Owned() => [.. m_started.Values
+        .Where(predicate: static started => (!started.Process.HasExited && (started.AttachmentId is not null)))
+        .Select(selector: static started => (started.Process.Id, started.AttachmentId!, started.Document))];
 
     /// <summary>Stops every World this adapter started: each is asked to quit, then its process tree is killed.</summary>
     public void Dispose() {
@@ -255,7 +255,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         var measure = read.Flag(name: "measure");
         var unbounded = read.Flag(name: "unbounded");
         var pins = read.Flag(name: "pins");
-        var seconds = (int)(read.Integer(name: "timeoutSeconds") ?? 900);
+        var budget = TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultStartMilliseconds));
         var windowed = read.Flag(name: "windowed");
         var listen = read.Text(name: "listen");
         var connect = read.Text(name: "connect");
@@ -340,15 +340,15 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             m_starts[id] = (stop, Task.Run(function: async () => {
                 using var deadline = new OperationDeadline(
                     caller: stop.Token,
-                    timeout: TimeSpan.FromSeconds(seconds: seconds),
+                    timeout: budget,
                     timeProvider: clock
                 );
                 CallToolResult result;
 
                 try {
-                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, unbounded, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, direct3dAgility, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, unbounded, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, direct3dAgility, environment, pins, budget, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (OperationCanceledException) {
-                    result = Refuse($"Start {id} was cancelled or reached its {seconds}-second deadline; any World it launched was stopped.");
+                    result = Refuse($"Start {id} was cancelled or reached its {Seconds(budget: budget)}-second deadline; any World it launched was stopped.");
                 } catch (Exception error) {
                     result = Refuse($"Start {id} failed: {error.Message}");
                 }
@@ -361,7 +361,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         }
         return Pending(id: id, progress: m_starts[id].Progress);
     }
-    /// <summary>Waits up to <see cref="MaxWaitMilliseconds"/> for an admitted start, or explicitly cancels it. A request cancellation only ends the poll.</summary>
+    /// <summary>Waits up to <see cref="MaxWaitMilliseconds"/> for an admitted start. A request cancellation only ends the poll;
+    /// <c>puck_world_stop</c> cancels a start.</summary>
     public async Task<CallToolResult> WaitStartAsync(IDictionary<string, JsonElement>? arguments, CancellationToken cancellationToken) {
         // A missing or empty startId names no start, so it answers as an unknown one does.
         if (!WaitArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read) && (refused != "startId")) {
@@ -369,12 +370,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         }
         var id = read.Text(name: "startId");
         var milliseconds = (int)(read.Integer(name: "timeoutMs") ?? 20_000);
-        var cancel = read.Flag(name: "cancel");
 
         if ((id is null) || !m_starts.TryGetValue(key: id, value: out var start)) { return Refuse("Unknown startId in this session; inspect puck_worlds before starting again."); }
-        if (cancel && !start.Work.IsCompleted) {
-            try { start.Stop.Cancel(); } catch (ObjectDisposedException) when (start.Work.IsCompleted) { }
-        }
         try { return await start.Work.WaitAsync(TimeSpan.FromMilliseconds(milliseconds: milliseconds), clock, cancellationToken).ConfigureAwait(continueOnCapturedContext: false); } catch (TimeoutException) { return Pending(id: id, progress: start.Progress); }
     }
 
@@ -390,8 +387,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     }
     private async Task<CallToolResult> StartWorldAsync(string checkout, string path, Puck.World.WorldBackendPreference? backend, string? cacheDirectory, string? captureTool, string holder, string? lane,
         bool windowed, bool ownerPlay, bool paused, bool lockstep, bool measure, bool unbounded, string? listen, string? connect, string? authorityNamespace, string? federationKeyFile, string? federationSubject, string? connectKey, int? width, int? height, string? frameBar,
-        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, bool direct3dAgility, IReadOnlyDictionary<string, string>? environment, bool pins, int seconds, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
-        var budget = TimeSpan.FromSeconds(seconds: seconds);
+        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, bool direct3dAgility, IReadOnlyDictionary<string, string>? environment, bool pins, TimeSpan budget, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
         var runDirectory = Path.Combine(
             path1: attachment.Target,
             path2: "puck-mcp-worlds",
@@ -463,7 +459,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 if (clock.GetElapsedTime(startingTimestamp: begun) >= budget) {
                     _ = Stop(grace: TimeSpan.Zero, started: started);
 
-                    return Refuse(output: $"Refused: World process {started.Process.Id} did not accept an attachment within {seconds} s and was stopped.{Tail(path: started.StderrLog)}", started: started);
+                    return Refuse(output: $"Refused: World process {started.Process.Id} did not accept an attachment within {Seconds(budget: budget)} s and was stopped.{Tail(path: started.StderrLog)}", started: started);
                 }
 
                 await Task.Delay(cancellationToken: cancellationToken, delay: AttachPoll, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
@@ -480,20 +476,51 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         }
     }
 
-    /// <summary>Stops a World this adapter started, saving its operator pins first when the arguments ask.</summary>
+    /// <summary>Stops a World this adapter started, saving its operator pins first when the arguments ask, or cancels a
+    /// pending start, stopping any World it launched.</summary>
     /// <param name="arguments">The tool's arguments.</param>
     /// <param name="attachment">The adapter's attachments, through which the pins are saved.</param>
     /// <param name="cancellationToken">Cancels waiting for the World to quit; its process tree is then killed.</param>
-    /// <returns>The World's exit, or a refusal that touched nothing.</returns>
+    /// <returns>The World's exit or the cancelled start's end, or a refusal that touched nothing.</returns>
     public async Task<CallToolResult> StopAsync(IDictionary<string, JsonElement>? arguments, OperatorAttachment attachment, CancellationToken cancellationToken) {
+        const string Name = "Give the processId or attachmentId puck_world_start returned, or a start's startId.";
+
         if (!StopArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
-            return Refuse(output: ((refused == "world")
-                ? "Invalid argument: world. Give the processId or attachmentId puck_world_start returned."
-                : $"Invalid argument: {refused}."));
+            return Refuse(output: ((refused is "world" or "startId") ? $"Invalid argument: {refused}. {Name}" : $"Invalid argument: {refused}."));
         }
-        var selector = read.Text(name: "world")!.Trim();
+        var selector = read.Text(name: "world")?.Trim();
+        var startId = read.Text(name: "startId");
         var timeout = (int)(read.Integer(name: "timeoutMs") ?? 30_000);
         var pins = read.Flag(name: "pins");
+
+        if ((selector is null) == (startId is null)) {
+            return Refuse(output: ((selector is null) ? $"Invalid argument: world. {Name}" : "Invalid argument: startId. Name world or startId, not both."));
+        }
+        if (startId is not null) {
+            if (!m_starts.TryGetValue(key: startId, value: out var start)) {
+                return Refuse(output: $"Refused: '{startId}' names no start in this session, so nothing was stopped; inspect puck_worlds.");
+            }
+            var cancelled = !start.Work.IsCompleted;
+
+            if (cancelled) {
+                try { start.Stop.Cancel(); } catch (ObjectDisposedException) when (start.Work.IsCompleted) { }
+            }
+            // A cancelled start stops whatever it launched before its job ends; one that finished first is stopped
+            // through the World it started.
+            var ended = await start.Work.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            var data = ended.StructuredContent!.Value;
+
+            if ((data.GetProperty(propertyName: "status").GetString() == "started") && data.TryGetProperty(propertyName: "processId", value: out var launched)) {
+                selector = launched.GetInt32().ToString(provider: CultureInfo.InvariantCulture);
+            } else if (cancelled) {
+                // The start's own end says what it stopped: the World's exit and logs when it had launched one.
+                var run = data.Deserialize(jsonTypeInfo: OperatorMcpJson.Default.OperatorMcpWorldRun);
+
+                return Result(metadata: run with { Build = null, Checkout = null, IsError = false, StateDirectory = null, Status = "stopped" });
+            } else {
+                return Refuse(output: $"Refused: start {startId} had already ended without a World, so nothing was stopped.");
+            }
+        }
 
         var started = m_started.Values.FirstOrDefault(predicate: entry =>
             (string.Equals(a: entry.AttachmentId, b: selector, comparisonType: StringComparison.OrdinalIgnoreCase) ||
@@ -511,7 +538,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             output: saved,
             started: started,
             status: "stopped",
-            stop: stopped
+            stop: stopped,
+            startId: startId
         ));
     }
 
@@ -545,6 +573,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             return $"{command}: not run ({error.Message.TrimEnd('.')})";
         }
     }
+    // A deadline's whole seconds, as a refusal names it.
+    private static string Seconds(TimeSpan budget) => ((long)budget.TotalSeconds).ToString(provider: CultureInfo.InvariantCulture);
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: path));
     private static CallToolResult Refuse(string output, Started? started = null) => Result(metadata: Metadata(output: output, started: started, status: "refused"));
     private static OperatorMcpWorldRun Metadata(string? output, Started? started, string status, OperatorMcpWorld? world = null, (int? ExitCode, bool Killed, bool LeaseReleased)? stop = null, string? startId = null) {

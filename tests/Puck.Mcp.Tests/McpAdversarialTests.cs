@@ -305,8 +305,8 @@ public sealed class McpAdversarialTests {
 
             foreach (var (tool, arguments, refusal) in new[] {
                 ("puck_world_start", """{"bogus":1}""", "Invalid argument: bogus."),
-                ("puck_world_start", """{"document":"worlds/gallery/gallery.puck","checkout":"x","windowed":true,"ownerPlay":false,"holder":"lane","timeoutSeconds":7200}""", "serves no Puck checkout"),
-                ("puck_world_start", """{"timeoutSeconds":7201}""", "Invalid argument: timeoutSeconds."),
+                ("puck_world_start", """{"document":"worlds/gallery/gallery.puck","checkout":"x","windowed":true,"ownerPlay":false,"holder":"lane","timeoutMs":7200000}""", "serves no Puck checkout"),
+                ("puck_world_start", """{"timeoutMs":7200001}""", "Invalid argument: timeoutMs."),
                 ("puck_world_start", """{"cacheDir":"relative/cache"}""", "Invalid argument: cacheDir."),
                 ("puck_world_start", """{"withholdGpu":["bogus"],"windowed":true}""", "Invalid argument: withholdGpu."),
                 ("puck_world_start", """{"withholdGpu":["mapped-buffers","mapped-buffers"],"windowed":true}""", "Invalid argument: withholdGpu."),
@@ -316,6 +316,9 @@ public sealed class McpAdversarialTests {
                 ("puck_world_stop", """{"timeoutMs":5}""", "Invalid argument: world."),
                 ("puck_world_stop", """{"world":"1","bogus":1}""", "Invalid argument: bogus."),
                 ("puck_world_stop", """{"world":"1"}""", "names no World this adapter started"),
+                ("puck_world_stop", """{"world":"1","startId":"s"}""", "Invalid argument: startId."),
+                ("puck_world_stop", """{"startId":"s"}""", "names no start in this session"),
+                ("puck_world_start_wait", """{"startId":"s","cancel":true}""", "Invalid argument: cancel."),
             }) {
                 using var answer = await adapter.RequestAsync(
                     id: call++,
@@ -434,7 +437,7 @@ public sealed class McpAdversarialTests {
         using var answer = await adapter.RequestAsync(
             id: 2,
             method: "tools/call",
-            parameters: """{"name":"puck_world_start","arguments":{"document":"worlds/fixture","backend":"vulkan","windowed":true,"timeoutSeconds":7}}"""
+            parameters: """{"name":"puck_world_start","arguments":{"document":"worlds/fixture","backend":"vulkan","windowed":true,"timeoutMs":7000}}"""
         );
         var structured = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
 
@@ -471,6 +474,100 @@ public sealed class McpAdversarialTests {
         Assert.True(condition: result.GetProperty(propertyName: "isError").GetBoolean());
         Assert.Equal(expected: "worlds/standard/broken.puck", actual: result.GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "unparsed")[0].GetString());
     }
+    // Law: a puck_test run the verb refused (exit 2) proved nothing, so the call is an error even when the verb named
+    // no refusal of its own; a failing proof is an answer, not an error.
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    [Theory]
+    public async Task ATestRunTheVerbRefusedIsAnError(int exitCode, bool error) {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        await using var adapter = new InProcessAdapter(
+            createSession: () => new ScriptedSession(entered: null),
+            language: new OperatorLanguage(
+                Check: static (_, _) => throw new InvalidOperationException(message: "not asked"),
+                Search: static (_, _) => throw new InvalidOperationException(message: "not asked"),
+                Test: request => new OperatorTestAnswer(ExitCode: exitCode, Refusal: null, Transcript: "ERROR: the World build exited 1.")
+            )
+        );
+        using var answer = await adapter.RequestAsync(id: 2, method: "tools/call", parameters: """{"name":"puck_test","arguments":{"source":"worlds/tests"}}""");
+        var result = answer.RootElement.GetProperty(propertyName: "result");
+
+        Assert.Equal(expected: error, actual: result.GetProperty(propertyName: "isError").GetBoolean());
+        Assert.Equal(expected: (error ? "refused" : "fail"), actual: result.GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "verdict").GetString());
+    }
+    // Law: a tool whose output schema is its own answers an argument refusal with no structured content, so the
+    // refusal never breaks the schema it advertises.
+    [InlineData("puck_compile", """{"validate":true}""")]
+    [InlineData("puck_library", """{"query":"x","limit":0}""")]
+    [InlineData("puck_test", """{"source":"x","jobs":9}""")]
+    [InlineData("puck_worlds", """{"bogus":1}""")]
+    [Theory]
+    public async Task AnArgumentRefusalNeverBreaksTheToolsOutputSchema(string tool, string arguments) {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        await using var adapter = new InProcessAdapter(
+            createSession: () => new ScriptedSession(entered: null),
+            language: new OperatorLanguage(
+                Check: static (_, _) => throw new InvalidOperationException(message: "not asked"),
+                Search: static (_, _) => throw new InvalidOperationException(message: "not asked"),
+                Test: static _ => throw new InvalidOperationException(message: "not asked")
+            )
+        );
+        using var answer = await adapter.RequestAsync(id: 2, method: "tools/call", parameters: $$"""{"name":"{{tool}}","arguments":{{arguments}}}""");
+        var result = answer.RootElement.GetProperty(propertyName: "result");
+
+        Assert.True(condition: result.GetProperty(propertyName: "isError").GetBoolean());
+        Assert.False(condition: result.TryGetProperty(propertyName: "structuredContent", value: out _));
+        Assert.Contains(expectedSubstring: "Invalid argument", actualString: result.GetProperty(propertyName: "content")[0].GetProperty(propertyName: "text").GetString());
+    }
+    // Law: puck_worlds lists a pending start with its stage and the adapter that answered; puck_world_stop naming the
+    // start cancels it, the stop answering stopped and the start's own wait answering its cancelled end.
+    [Fact]
+    public async Task AStopNamingAPendingStartCancelsItAndTheListingShowsItUntilThen() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var scratch = new TemporaryDirectory(prefix: "puck-cancel-");
+        var cancelled = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _ = Directory.CreateDirectory(path: Path.Combine(path1: scratch.RootPath, path2: "worlds", path3: "fixture"));
+        await using var adapter = new InProcessAdapter(
+            createSession: () => new ScriptedSession(entered: null),
+            directory: scratch.RootPath,
+            launch: new OperatorWorldLaunch(
+                Checkout: scratch.RootPath,
+                Start: async (_, stage, token) => {
+                    stage(obj: "waiting for the GPU");
+                    waiting.TrySetResult();
+                    try { await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: token); } finally { cancelled.TrySetResult(); }
+                    throw new InvalidOperationException(message: "unreachable");
+                }
+            )
+        );
+        using var answer = await adapter.RequestAsync(id: 2, method: "tools/call",
+            parameters: """{"name":"puck_world_start","arguments":{"document":"worlds/fixture","timeoutMs":7000}}""");
+        var startId = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "startId").GetString()!;
+
+        await waiting.Task.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
+        using var listing = await adapter.RequestAsync(id: 3, method: "tools/call", parameters: """{"name":"puck_worlds","arguments":{}}""");
+        var listed = listing.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
+        var pending = Assert.Single(collection: listed.GetProperty(propertyName: "starts").EnumerateArray());
+
+        Assert.Equal(expected: (startId, "waiting for the GPU"), actual: (pending.GetProperty(propertyName: "startId").GetString(), pending.GetProperty(propertyName: "stage").GetString()));
+        Assert.Equal(expected: Environment.ProcessId, actual: listed.GetProperty(propertyName: "adapter").GetProperty(propertyName: "processId").GetInt32());
+        using var stop = await adapter.RequestAsync(id: 4, method: "tools/call",
+            parameters: (("{\"name\":\"puck_world_stop\",\"arguments\":{\"startId\":\"" + startId) + "\"}}"));
+        var stopped = stop.RootElement.GetProperty(propertyName: "result");
+
+        Assert.False(condition: stopped.GetProperty(propertyName: "isError").GetBoolean());
+        Assert.Equal(expected: "stopped", actual: stopped.GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "status").GetString());
+        Assert.True(condition: cancelled.Task.IsCompleted);
+        using var wait = await adapter.RequestAsync(id: 5, method: "tools/call",
+            parameters: (("{\"name\":\"puck_world_start_wait\",\"arguments\":{\"startId\":\"" + startId) + "\"}}"));
+
+        Assert.Contains(expectedSubstring: "was cancelled", actualString: wait.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "output").GetString());
+        using var after = await adapter.RequestAsync(id: 6, method: "tools/call", parameters: """{"name":"puck_worlds","arguments":{}}""");
+
+        Assert.Empty(collection: after.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "starts").EnumerateArray());
+    }
     // Law: a start the launch refuses after holding a lease (the host admission had no headroom, say) records no World,
     // releases what the launch handed back, and reports the launch's wait as the pending start's stage.
     [InlineData(false)]
@@ -499,7 +596,7 @@ public sealed class McpAdversarialTests {
         using var answer = await adapter.RequestAsync(
             id: 2,
             method: "tools/call",
-            parameters: $$$"""{"name":"puck_world_start","arguments":{"document":"worlds/fixture","windowed":{{{(windowed ? "true" : "false")}}},"timeoutSeconds":7}}"""
+            parameters: $$$"""{"name":"puck_world_start","arguments":{"document":"worlds/fixture","windowed":{{{(windowed ? "true" : "false")}}},"timeoutMs":7000}}"""
         );
         var startId = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "startId").GetString();
         using var finished = await adapter.RequestAsync(id: 3, method: "tools/call",
