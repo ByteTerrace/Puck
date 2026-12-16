@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Puck.World.Server;
 
 /// <summary>What the evaluator ran since the latches began, summed over every rule and interaction, with the units it
-/// spent at the sheet's own prices: what <c>puck bench rules</c> divides a measured rule pass by.</summary>
+/// spent at the sheet's own prices: what <c>puck bench calibrate rules</c> divides a measured rule pass by.</summary>
 /// <param name="Ticks">The ticks counted.</param>
 /// <param name="Sweeps">The sweeps that snapshotted their keys.</param>
 /// <param name="SetupUnits">The setup units those sweeps spent.</param>

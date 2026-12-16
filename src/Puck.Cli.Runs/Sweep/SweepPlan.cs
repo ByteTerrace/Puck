@@ -313,7 +313,7 @@ public sealed record SweepAuditRules(IReadOnlyList<string>? Red = null, IReadOnl
 /// position and grounded expectations the arrival the stop is judged by (<see cref="SweepRoute"/>).</param>
 /// <param name="Captures">Settled stills taken inside the stop's timeline, each beside the exhibit it frames.</param>
 /// <param name="Opens">The ticks after the stop's start tick at which a window over its timeline opens
-/// (<c>puck bench frames --window</c>): the span before it is the approach the window leaves out, since the body is
+/// (<c>puck bench route --window</c>, the plan its route): the span before it is the approach the window leaves out, since the body is
 /// posed at the start tick. Absent, the window opens at the start tick.</param>
 public sealed record SweepStop(string Name, string? Group, string? Note, IReadOnlyList<string> Lines, int? Settle = null, IReadOnlyList<string>? After = null, IReadOnlyList<SweepStep>? Steps = null, string? ExpectedMotion = null, string? Route = null, IReadOnlyList<SweepCapture>? Captures = null, int? Opens = null);
 /// <summary>One console line pinned to a tick of a stop.</summary>

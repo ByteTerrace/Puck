@@ -37,7 +37,7 @@ This finite work list consolidates the remaining unbuilt work for generated wire
 
 ### 4. Digest-first own-body continuation, pin-resolved client prediction, and cross-machine/loopback join fixes
 - **Delivers:** `WorldInputAnswer` sends an 8-byte slot digest on match and changed section deltas on mismatch; `WorldSeatPrediction` resolves target world documents by content pin (`WorldProjectionContent`) instead of `WorldPackageDocuments`; and confirmed defects are resolved—fixing cross-machine `gallery-quick` carrier restores and authority clock lag, loopback remote driving shortfall, plain `--connect` default-namespace refusal, and pre-admission filtered mesh composition.
-- **Done when:** Undisturbed remote seats hold zero rollbacks with 8-byte input answers, late inputs converge in one rollback, private continuation bytes never leak to non-owners, `puck benchmark --route gallery-quick --remote local --headless --jitter-ms 250 --seats 4` arrives on every chapter in quiet tick counts across seeds, and loopback/4070-to-Steam-Machine remote play holds clock sync and driving response.
+- **Done when:** Undisturbed remote seats hold zero rollbacks with 8-byte input answers, late inputs converge in one rollback, private continuation bytes never leak to non-owners, `puck bench route --route gallery-quick --remote local --headless --jitter-ms 250 --seats 4` arrives on every chapter in quiet tick counts across seeds, and loopback/4070-to-Steam-Machine remote play holds clock sync and driving response.
 - **Touches:** `WorldInputAnswer`, `WorldOwnBodyStream`, `WorldOwnBodyReceiver`, `WorldSeatPrediction`, `WorldPackageDocuments`, `WorldClient`, `WorldServer`.
 - **After:** none.
 

@@ -135,6 +135,11 @@ public static class CliRoot {
         }
     }
 
+    /// <summary>Gets every usage error of a parse: the parser's own and every token that looks like an option the verb
+    /// does not take, as <see cref="Parse"/> prints them.</summary>
+    /// <param name="result">The parse.</param>
+    /// <returns>Each error's message; empty for a parse a verb can run.</returns>
+    public static string[] UsageErrors(ParseResult result) => [.. result.Errors.Select(selector: static error => error.Message).Concat(second: TokenErrors(result: result))];
     // A usage error exits 2, so verbs keep 1 for a failed check and 0 for success.
     /// <summary>Parses <paramref name="args"/>, printing every usage error and the help hint for the command it reached.</summary>
     /// <param name="args">The command-line arguments.</param>
@@ -142,7 +147,7 @@ public static class CliRoot {
     /// <returns>The parse result, or <see langword="null"/> when the arguments are a usage error.</returns>
     public static ParseResult? Parse(string[] args, RootCommand root) {
         var result = root.Parse(args: args);
-        var errors = result.Errors.Select(selector: error => error.Message).Concat(second: TokenErrors(result: result)).ToArray();
+        var errors = UsageErrors(result: result);
 
         if (
             (result.Action is not ParseErrorAction) &&

@@ -23,7 +23,7 @@ public static class TransformWork {
     /// (<see cref="BoardQueries.DistancesWork"/>), touches no arena cell or journal, only its own scratch, so it is
     /// counted in these operations and converted, rounding up, while the scratch it leases is priced in elements;
     /// <c>ConstraintSolvers</c> in <c>puck bench kernels</c> measures what they cost against the element figure
-    /// <c>puck bench rules</c> calibrates.</summary>
+    /// <c>puck bench calibrate rules</c> calibrates.</summary>
     public const long SolverOperationsPerUnit = 32L;
 
     /// <summary>Returns the element operations a constraint solver's register operations are priced at.</summary>

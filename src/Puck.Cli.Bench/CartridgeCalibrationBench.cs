@@ -7,13 +7,14 @@ using Puck.HumbleGamingBrick.Forge.Framework;
 using Puck.HumbleGamingDeck;
 using Puck.HumbleGamingDeck.Forge;
 
-namespace Puck.Cli.CartridgeCost;
+namespace Puck.Cli.Bench;
 
 /// <summary>
-/// <c>puck cartridge-cost</c> — boots <see cref="CartridgeCostMeasurement"/>'s probes on the real machines and prints the
-/// largest per-frame iteration count each sustains, the evidence <c>CartridgeCost</c>'s weights are folded from.
+/// <c>puck bench calibrate cartridges</c> — boots <see cref="CartridgeCostMeasurement"/>'s probes on the emulated machines
+/// and prints the largest per-frame iteration count each sustains, the evidence <c>CartridgeCost</c>'s weights are folded
+/// from, beside the rule calibration (<c>bench calibrate rules</c>).
 /// </summary>
-public static class CartridgeCostCommand {
+internal static class CartridgeCalibrationBench {
     private static readonly string[] Targets = ["cgb", "dmg", "agb", "hgd"];
 
     // Every probe boots its own machine and shares nothing with another, so shapes are measured concurrently and
@@ -50,7 +51,7 @@ public static class CartridgeCostCommand {
 
         if (compiled.Target == "agb") {
             using var advanced = new AgbVerifyMachineDriver(
-                label: "cartridge-cost",
+                label: "bench calibrate cartridges",
                 rom: compiled.Rom
             );
 
@@ -62,7 +63,7 @@ public static class CartridgeCostCommand {
         }
 
         using var humble = new VerifyMachineDriver(
-            label: "cartridge-cost",
+            label: "bench calibrate cartridges",
             model: ((compiled.Target == "dmg")
                 ? ConsoleModel.DmgC
                 : ConsoleModel.CgbE),
@@ -90,20 +91,24 @@ public static class CartridgeCostCommand {
         return machine.Bus.Peek(address: ((ushort)compiled.Variables[CartridgeCostMeasurement.Ticks]));
     }
 
+    /// <summary>Creates the <c>cartridges</c> verb.</summary>
+    /// <returns>The verb.</returns>
     public static Command Create() {
         var target = new Option<string?>(name: "--target") { Description = "Measure one target only: cgb, dmg, agb or hgd. Every target is measured when omitted." };
 
         target.AcceptOnlyFromAmong(values: Targets);
         var command = new Command(
-            description: "Measure each cartridge primitive's sustained per-frame capacity on the real machines.",
-            name: "cartridge-cost"
+            description: "Measure each cartridge primitive's sustained per-frame capacity on the emulated machines.",
+            name: "cartridges"
         ) { target };
 
         command.Detail(detail: $"""
-            Boots probe cartridges on the machine of each target ({string.Join(separator: ", ", values: Targets)}) and bisects, per shape, the largest per-frame
-            iteration count each machine sustains at full frame rate. Cost per iteration is inversely proportional to
-            that capacity; fold the reported capacities into CartridgeCost's weights and CartridgeCostProfile's
-            reservations. A row marked CLIPPED reached the search's ceiling rather than the machine's.
+            Boots probe cartridges on the emulated machine of each target ({string.Join(separator: ", ", values: Targets)}) and bisects, per shape, the largest
+            per-frame iteration count each machine sustains at full frame rate. Cost per iteration is inversely
+            proportional to that capacity; fold the reported capacities into CartridgeCost's weights and
+            CartridgeCostProfile's reservations. A row marked CLIPPED reached the search's ceiling rather than the
+            machine's. The machines are emulated deterministically, so the figures do not depend on this machine's load.
+            Exit 0: every target was measured. Exit 2: a usage error.
             """);
 
         command.SetAction(action: result => Run(

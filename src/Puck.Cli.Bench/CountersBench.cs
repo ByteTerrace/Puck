@@ -1,27 +1,28 @@
 using System.CommandLine;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Text;
+using Puck.Cli.Counters;
 using System.Text.Json;
 using Puck.World;
 
-namespace Puck.Cli.Counters;
+namespace Puck.Cli.Bench;
 
-/// <summary><c>puck counters</c> — the work-counter collector. It boots the authored counters workload
+/// <summary><c>puck bench counters</c> — the work-counter collector. It boots the authored counters workload
 /// (a world document and the console script that reads its counters, both named by <c>--world</c> and <c>--script</c>) offscreen once per
 /// backend through the shared leg machinery, reads the one <c>world.counters --json</c> response the script asks for,
 /// and writes a <c>puck.counters.report.v1</c> report: per backend the device identity, the offscreen resolution, the
 /// shader toolchain, the GC mode, and every count tagged with its class. The deterministic counts and the passes'
-/// states must agree across the two backends. <c>puck counters compare</c> holds two reports to each other.</summary>
-public static partial class CountersCommand {
-    private const string ReportFileName = "counters.report.json";
+/// states must agree across the two backends (<see cref="BenchComparison.AcrossBackends"/>). <c>puck bench compare</c>
+/// holds two reports to each other.</summary>
+public static class CountersBench {
+    /// <summary>The file a run writes its report to when no <c>--output</c> names one.</summary>
+    public const string ReportFileName = "counters.report.json";
     private const string ScratchPrefix = "puck-counters-";
-    private const string Verb = "counters";
+    private const string Verb = "bench counters";
     private const int LegBackstopSeconds = 600;
 
     // The World build and both legs.
     private static readonly TimeSpan SuiteBudget = TimeSpan.FromSeconds(value: 1800);
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>Reads a report, refusing one that is not a well-formed <c>puck.counters.report.v1</c>
     /// document.</summary>
@@ -77,42 +78,22 @@ public static partial class CountersCommand {
             _ = Directory.CreateDirectory(path: directory);
         }
 
-        File.WriteAllText(
+        Puck.Confinement.AtomicFile.WriteAllText(
             contents: $"{JsonSerializer.Serialize(value: report, jsonTypeInfo: WorldJsonContext.Default.WorldCountersReport)}\n",
-            encoding: Utf8,
             path: path
         );
     }
-    /// <summary>Compares two reports and prints one line per difference on standard output.</summary>
-    /// <param name="left">The first report's path.</param>
-    /// <param name="right">The second report's path.</param>
-    /// <returns>0 when every comparable count agrees, 1 on any difference, 2 when either file is not a report.</returns>
-    public static int Compare(string left, string right) {
-        if (!TryReadReport(
-            path: Path.GetFullPath(path: left),
-            reason: out var leftReason,
-            report: out var leftReport
-        )) {
-            return CliExit.Refuse(verb: $"{Verb} compare", what: left, why: leftReason);
-        }
-        if (!TryReadReport(
-            path: Path.GetFullPath(path: right),
-            reason: out var rightReason,
-            report: out var rightReport
-        )) {
-            return CliExit.Refuse(verb: $"{Verb} compare", what: right, why: rightReason);
-        }
-
-        if (leftReport.Revision != rightReport.Revision) {
-            Console.Error.WriteLine(value: $"{Verb} compare: the reports ran different sources (left {leftReport.Revision.SourceState}, right {rightReport.Revision.SourceState}).");
-        }
-
-        return Report(differences: CountersComparison.Reports(
-            left: leftReport,
-            right: rightReport
-        ));
-    }
-
+    /// <summary>Names every deterministic count and pass state a report's two backends disagree on: the counters
+    /// lane's own check, made by <see cref="BenchComparison.AcrossBackends"/>.</summary>
+    /// <param name="report">The report.</param>
+    /// <returns>One line per disagreement, naming its class, kind, pass, detail, node and source; empty when the backends
+    /// agree or the report holds other than two.</returns>
+    public static IReadOnlyList<string> Disagreements(WorldCountersReport report) => ((report.Runs.Count == 2)
+        ? BenchComparison.AcrossBackends(
+            left: BenchComparison.OfCounters(run: report.Runs[0], script: report.Script, workload: report.Workload),
+            right: BenchComparison.OfCounters(run: report.Runs[1], script: report.Script, workload: report.Workload)
+        )
+        : []);
     private static int Report(IReadOnlyList<string> differences) {
         foreach (var difference in differences) {
             Console.Out.WriteLine(value: $"{Verb}: {difference}");
@@ -246,10 +227,7 @@ public static partial class CountersCommand {
         );
         Console.Out.WriteLine(value: $"{Verb}: report {CliPaths.ToDisplay(fullPath: reportPath)}");
 
-        var exit = Report(differences: ((runs.Count == 2)
-            ? CountersComparison.AcrossBackends(left: runs[0], right: runs[1])
-            : []
-        ));
+        var exit = Report(differences: Disagreements(report: report));
 
         // With no --output the report is written into the run directory, which is then the run's product and kept.
         scratch.Conclude(passed: ((exit == CliExit.Success) && (output is not null)));
@@ -269,7 +247,7 @@ public static partial class CountersCommand {
         };
         var command = new Command(
             description: "Collect the counters workload's work counts offscreen once per backend and check the two agree.",
-            name: Verb
+            name: "counters"
         ) { outputOption, worldOption, scriptOption };
 
         command.Detail(detail: $"""
@@ -285,49 +263,21 @@ public static partial class CountersCommand {
 
             --world and --script name an authored workload and its script, such as the seated-avatar
             workload (tests/Puck.Counters/avatar.puck, run by avatar.script.txt). The report carries both paths. To judge a
-            change, collect a report before and after it and compare them with 'puck counters compare'.
+            change, collect a report before and after it and compare them with 'puck bench compare'.
 
             These counts judge whether a change altered the work done, never how long it took. A timing
-            change is judged by 'puck measure', which compares repeated runs of 'puck benchmark' or
-            'puck bench' before and after it.
+            change is judged by 'puck measure', which compares interleaved runs of a timed bench lane
+            before and after it.
 
             Exit codes: 0 the backends agree, 1 a deterministic count or pass state differs, 2 a build, leg or
             reading refusal (a missing device or shader tool included).
             """);
-        command.Subcommands.Add(item: CreateCompare());
         command.SetAction(action: (parseResult, cancellationToken) => Task.FromResult(result: Run(
             cancellationToken: cancellationToken,
             output: parseResult.GetValue(option: outputOption),
             scriptPath: parseResult.GetRequiredValue(option: scriptOption),
             world: parseResult.GetRequiredValue(option: worldOption)
         )));
-
-        return command;
-    }
-
-    private static Command CreateCompare() {
-        var leftArgument = new Argument<string>(name: "left") { Description = $"The first {WorldCountersReport.SchemaVersion} report." };
-        var rightArgument = new Argument<string>(name: "right") { Description = "The second report, compared backend by backend against the first." };
-        var command = new Command(
-            description: "Compare two counters reports and name every count that should agree and does not.",
-            name: "compare"
-        ) { leftArgument, rightArgument };
-
-        command.Detail(detail: """
-            Holds each backend's run in the right report to the same backend's run in the left: deterministic
-            and per-backend-deterministic counts must be equal, an allocation reading must be zero in both or
-            not zero in both, and pacing counts are never compared. A count or pass one side lacks, a pass
-            state that moved, or a count whose class moved is a difference. Prints one line per difference
-            naming its backend, class, kind, pass and node; a note on standard error says when the reports ran
-            different sources.
-
-            Exit codes: 0 every comparable count agrees, 1 a difference, 2 a usage error or a file that is not
-            a readable puck.counters.report.v1 report.
-            """);
-        command.SetAction(action: parseResult => Compare(
-            left: parseResult.GetRequiredValue(argument: leftArgument),
-            right: parseResult.GetRequiredValue(argument: rightArgument)
-        ));
 
         return command;
     }

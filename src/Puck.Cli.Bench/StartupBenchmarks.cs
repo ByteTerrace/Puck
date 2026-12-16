@@ -32,8 +32,8 @@ public static class StartupBenchmarks {
 
     public static Command Create(BenchHostSample? sampleHost) {
         var worlds = new Argument<string[]>(name: "worlds") { Arity = ArgumentArity.ZeroOrMore, Description = $"Worlds to boot: asset package folders, sources or documents. Default: the official world's package, {CliPaths.OfficialWorld}." };
-        var artifact = new Option<string?>("--world-artifact") { Description = "Measure this Puck.World entry assembly instead of the build of the checkout's sources, which is built first, outside every sample, when no run has built that source state." };
-        var output = new Option<string?>("--output") { Description = "Parent for a unique run directory containing report.json, transcripts, and captures." };
+        var artifact = new Option<string?>(MeasuredCommand.ArtifactOption) { Description = "Measure this Puck.World entry assembly instead of the build of the checkout's sources, which is built first, outside every sample, when no run has built that source state." };
+        var output = new Option<string?>(MeasuredCommand.OutputOption) { Description = "Parent for a unique run directory containing report.json, transcripts, and captures." };
         var cache = new Option<string?>("--cache-dir") { Description = "World cache root shared across samples; an empty directory measures a cold boot followed by warm boots." };
         var samples = CliOptions.Count(defaultValue: 3, description: "Fresh processes measured per world, 1 to 100.", maximum: 100, minimum: 1, name: "--samples");
         var timeout = CliOptions.OptionalCount<int>(description: $"Seconds one sample may take before it is abandoned, 1 to {MaxTimeoutSeconds} (default {DefaultStartupTimeoutSeconds}, or {DefaultBakeTimeoutSeconds} with --bake).", maximum: MaxTimeoutSeconds, minimum: 1, name: "--timeout-seconds");
@@ -43,13 +43,28 @@ public static class StartupBenchmarks {
         var width = CliOptions.Count(defaultValue: 1280, description: "Window width in pixels for the rendered capture, 1 to 16384.", maximum: 16384, minimum: 1, name: "--width");
         var height = CliOptions.Count(defaultValue: 720, description: "Window height in pixels for the rendered capture, 1 to 16384.", maximum: 16384, minimum: 1, name: "--height");
         var json = new Option<bool>("--json") { Description = "Print the report (puck.bench.v1) on standard output instead of the summary line." };
-        var command = new Command(description: "Measure fresh-process World startup serially, with isolated persistence for every sample.", name: "startup") { worlds, artifact, output, cache, samples, timeout, headless, bake, backend, width, height, json };
+        // The report holds `startup`, or with --bake `cold-bake` and the bake.* figures.
+        var lane = new MeasuredLane(Pointer: (parse, pointer) => BenchFigures.Pointer(
+            pointer: pointer,
+            named: (parse.GetValue(option: bake) ? IsBakeMetricName : static name => (name == "startup")),
+            samples: parse.GetValue(option: samples),
+            described: (parse.GetValue(option: bake) ? "cold-bake, bake.stage.<stage> and the bake.* figures" : "startup")
+        )) {
+            Figures = new Dictionary<string, MeasuredFigures>(comparer: StringComparer.Ordinal) {
+                [MeasuredFigures.Bake] = new(
+                    Arguments: parse => ((parse.GetValue(option: bake) && !parse.GetValue(option: headless)) ? [] : throw new ArgumentException(message: $"--figures {MeasuredFigures.Bake} requires bench startup --bake.")),
+                    Read: static (_, report) => (BenchFigures.Bake(report: report), null)
+                ),
+            },
+            Replication = samples,
+        };
+        var command = new MeasuredCommand(description: "Measure fresh-process World startup serially, with isolated persistence for every sample.", lane: lane, name: "startup") { worlds, artifact, output, cache, samples, timeout, headless, bake, backend, width, height, json };
 
         command.SetAction(action: parse => Run(
             (parse.GetValue(argument: worlds) ?? []), parse.GetValue(option: artifact), parse.GetValue(option: output),
             parse.GetValue(option: samples), parse.GetValue(option: timeout), parse.GetValue(option: headless), parse.GetValue(option: width), parse.GetValue(option: height), parse.GetValue(option: cache),
             parse.GetValue(option: json), sampleHost, parse.GetValue(option: bake), parse.GetValue(option: backend)));
-        command.Detail(detail: "Writes report.json (puck.bench.v1) in a unique run directory under --output after every sample: the World build's identity (version with its commit, SHA-256 of its engine assemblies), the host load sampled during the run, and the metric `startup` (console readiness headless, the completed capture windowed, in ms), or `cold-bake` with --bake, as median, p10 and p90. --bake uses --paused --lockstep to pin authority and display clocks, rather than measuring an ordinary windowed cold boot. It uses world.wait bakes for the settled verdict and times the recorded bake endpoints before that release. The later residency census is diagnostic. Boot, shutdown and lighting convergence are outside the interval. Once the bakes settle a --bake sample asks host.memory and records, per sample and as bake.* metrics, the host pool's refusals and the most bytes authoring held past its slots at once (overrun), the bakes' summed admission wait, the native allocator's committed bytes now and at their peak against the process's private resident bytes now and at their peak, and, from the bake's per-job lines, the ratio of each GPU job's measured to estimated time (p50, p90, p99, max over the jobs a measured rate priced) with the jobs furthest off and their operation mix. `puck measure` reads /metrics/startup/median or /metrics/cold-bake/median. Exit 0 when every sample passed, 1 when one failed, 2 for invalid arguments.");
+        command.Detail(detail: "Writes report.json (puck.bench.v1) in a unique run directory under --output after every sample: the World build's identity (version with its commit, SHA-256 of its engine assemblies), the host load sampled during the run, and the metric `startup` (console readiness headless, the completed capture windowed, in ms), or `cold-bake` with --bake, as median, p10 and p90. --bake uses --paused --lockstep to pin authority and display clocks, rather than measuring an ordinary windowed cold boot. It uses world.wait bakes for the settled verdict and times the recorded bake endpoints before that release. The later residency census is diagnostic. Boot, shutdown and lighting convergence are outside the interval. Once the bakes settle a --bake sample asks host.memory and records, per sample and as bake.* metrics, the host pool's refusals and the most bytes authoring held past its slots at once (overrun), the bakes' summed admission wait, the native allocator's committed bytes now and at their peak against the process's private resident bytes now and at their peak, and, from the bake's per-job lines, the ratio of each GPU job's measured to estimated time (p50, p90, p99, max over the jobs a measured rate priced) with the jobs furthest off and their operation mix. `puck measure` reads /metrics/startup/median or /metrics/cold-bake/median, and --figures bake. Exit 0 when every sample passed, 1 when one failed, 2 for invalid arguments.");
         return command;
     }
 
@@ -343,6 +358,22 @@ public static class StartupBenchmarks {
 
     /// <summary>The prefix of per-stage worker wall-time metrics a <c>--bake</c> report emits.</summary>
     public const string BakeStageMetricPrefix = "bake.stage.";
+
+    /// <summary>The bake figure set's metrics beside the stage walls: its seconds, allocation and held bytes.</summary>
+    public static readonly string[] BakeScalarMetrics = [
+        "cold-bake",
+        "bake.allocated",
+        "bake.gc-pause",
+        "bake.private-resident-peak",
+        "bake.private-commit-peak",
+        "bake.driver-nonresident",
+        "bake.census-driver-nonresident",
+        "bake.private-resident",
+        "bake.allocator-committed-peak",
+        "bake.allocator-committed",
+        "bake.census-account",
+        "bake.census-owned",
+    ];
 
     /// <summary>Returns whether <paramref name="name"/> is a metric key emitted by <c>bench startup --bake</c>.</summary>
     /// <param name="name">The metric key under <c>/metrics/</c>.</param>

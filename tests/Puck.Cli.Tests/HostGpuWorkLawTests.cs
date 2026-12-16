@@ -78,8 +78,8 @@ public sealed class HostGpuWorkLawTests {
     [InlineData("dotnet", "dotnet /tmp/tool.dll --input /tmp/Puck.Cli.dll canary")]
     [InlineData("puck", "puck canary --list")]
     [InlineData("puck", "puck canary --plan --merge")]
-    [InlineData("puck", "puck counters compare left right")]
-    [InlineData("puck", "puck counters --help")]
+    [InlineData("puck", "puck bench compare left right")]
+    [InlineData("puck", "puck bench counters --help")]
     [Theory]
     public void OnlyTheRunningEntryPointCanClaimGpuWork(string name, string commandLine) =>
         Assert.False(condition: HostProcesses.IsGpuWork(commandLine: commandLine, name: name));
@@ -95,7 +95,7 @@ public sealed class HostGpuWorkLawTests {
     // than each reading the other as the GPU's holder.
     [InlineData("dotnet", @"dotnet ""C:\scratch\l1-cli\Puck.Cli.dll"" canary pipeline-ink")]
     [InlineData("dotnet", "dotnet /tmp/cli/Puck.Cli.dll sweep")]
-    [InlineData("puck", "puck counters --world w.json")]
+    [InlineData("puck", "puck bench counters --world w.json")]
     [InlineData("Puck.Cli", "\"C:/a path/Puck.Cli.exe\" qualify")]
     [InlineData("puck", "puck motion --backend vulkan")]
     [Theory]

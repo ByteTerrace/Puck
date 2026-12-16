@@ -172,7 +172,7 @@ from the building plan and uses the lift buttons to move between storeys.
 Every crossing uses the seat's controls from a fixed start. Check `arrival`
 for each chapter. A run can finish after a failed approach. Read the end stamp in the report
 before using the figures. The
-[route benchmark's reference](../../docs/reference/cli.md#puck-benchmarkthe-route-benchmark)
+[route benchmark's reference](../../docs/reference/cli.md#puck-bench-route)
 gives the commands and report layout.
 
 ## What was taken out

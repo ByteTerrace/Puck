@@ -8,10 +8,8 @@ using Puck.Cli.Baselines;
 using Puck.Cli.Branding;
 using Puck.Cli.Bench;
 using Puck.Cli.Canary;
-using Puck.Cli.CartridgeCost;
 using Puck.Cli.Cartridges;
 using Puck.Cli.Channel;
-using Puck.Cli.Counters;
 using Puck.Cli.Deps;
 using Puck.Cli.Docs;
 using Puck.Cli.Firmware;
@@ -82,6 +80,9 @@ public static class PuckRootCommand {
             }
         };
     }
+    /// <summary>The verbs whose measured commands <c>puck measure</c> runs: every timed bench lane, and the sweep.</summary>
+    /// <returns>The verbs, made afresh.</returns>
+    public static IEnumerable<Command> MeasuredCommands() => [BenchRunner.Create(), SweepCommand.Create()];
     /// <summary>Every checked-in generated file's product: the one registry <c>puck generate</c> holds, which the gate
     /// and CI check.</summary>
     /// <param name="clock">The CLI host's clock.</param>
@@ -115,13 +116,10 @@ public static class PuckRootCommand {
             .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
             AnatomyCommand.Create(),
             BenchRunner.Create(sampleHost: BenchHost()),
-            BenchmarkCommand.Create(sampleHost: BenchHost()),
             BundleCommand.Create(),
             CanaryCommand.Create(),
-            CartridgeCostCommand.Create(),
             CartridgesCommand.Create(),
             ChannelCommand.Create(),
-            CountersCommand.Create(),
             DeclarationsCommand.Create(),
             DepsCommand.Create(),
             DocsCommand.Create(),
@@ -135,7 +133,7 @@ public static class PuckRootCommand {
             LeaseCommand.Create(admit: HostAdmission.For(clock: clock), clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
             LocksCommand.Create(),
             LookCommand.Create(),
-            MeasureCommand.Create(clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
+            MeasureCommand.Create(clock: clock, measured: MeasuredCommands, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
             McpCommand.Create(),
             MapCommand.Create(),
             MotionCommand.Create(),

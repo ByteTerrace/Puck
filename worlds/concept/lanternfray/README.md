@@ -108,7 +108,7 @@ standard's `groupCamera` over the four fighters' bodies.
 ## The benchmark route
 
 The route `lanternfray-brawl` plays the lead through a brawl, for the frame bar
-(`puck benchmark --world worlds/concept/lanternfray --route lanternfray-brawl`, or `world.benchmark run lanternfray-brawl`
+(`puck bench route --world worlds/concept/lanternfray --route lanternfray-brawl`, or `world.benchmark run lanternfray-brawl`
 in a running World). It uses the standard walker ([benchmark.puck](../../standard/benchmark.puck)) on seat 1 and presses
 each blow, grab and throw on its channel, so the fighting kit's rules do all the work. It poses nobody and begins where the
 match's first tick stands each fighter. With `--seats 4` every seat walks the same points, which gathers the four fighters

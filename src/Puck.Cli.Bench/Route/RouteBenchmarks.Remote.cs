@@ -12,7 +12,7 @@ using Puck.World.Transpiler.Decompiler;
 
 namespace Puck.Cli.Bench;
 
-public static partial class BenchmarkCommand {
+public static partial class RouteBenchmarks {
     // The namespace a staged pair's authority proves when its world authors none: the client names it as the authority it
     // expects at the endpoint. The client signs under its own subject, the authority's namespace joined to this suffix, and
     // the authority's admission pins the pair's key under that subject, so the two never share a namespace.
@@ -278,15 +278,15 @@ public static partial class BenchmarkCommand {
         var seconds = parse.GetValue(timeoutOption);
 
         if (!System.Net.IPEndPoint.TryParse(s: listen, result: out var endpoint)) {
-            return CliExit.Refuse($"{Verb} serve", "--listen", $"'{listen}' is not an ip:port.");
+            return CliExit.Refuse(ServeVerb, "--listen", $"'{listen}' is not an ip:port.");
         }
 
         var directory = RunDirectory(output: null);
 
         _ = Directory.CreateDirectory(path: directory);
 
-        if (!WorldLaunch.TryResolve(Verb, root, directory, null, false, out var build, out var error)) {
-            return CliExit.Refuse($"{Verb} serve", "build", error);
+        if (!WorldLaunch.TryResolve(ServeVerb, root, directory, null, false, out var build, out var error)) {
+            return CliExit.Refuse(ServeVerb, "build", error);
         }
 
         using var held = build;
@@ -305,18 +305,18 @@ public static partial class BenchmarkCommand {
         using var authority = BootAuthority(build: build, budget: budget, directory: Path.Combine(path1: directory, path2: "authority"), pair: pair, allowanceSeconds: seconds, jitter: PeerJitter.None);
         using var serving = new SuiteBudget(TimeSpan.FromSeconds(seconds: seconds), token);
 
-        Console.WriteLine(value: $"{Verb} serve: the authority for {PuckPaths.Normalize(path: world)} listens on {endpoint} for {seconds} s; its logs are in {PuckPaths.Normalize(path: directory)}");
-        Console.WriteLine(value: $"{Verb} serve: copy {PuckPaths.Normalize(path: bundle)} to the client machine, then there run: puck {Verb} --world <its copy of the world> --remote <this machine's address>:{endpoint.Port} --pair-bundle <the copy> --route <route>");
+        Console.WriteLine(value: $"{ServeVerb}: the authority for {PuckPaths.Normalize(path: world)} listens on {endpoint} for {seconds} s; its logs are in {PuckPaths.Normalize(path: directory)}");
+        Console.WriteLine(value: $"{ServeVerb}: copy {PuckPaths.Normalize(path: bundle)} to the client machine, then there run: puck {Verb} --world <its copy of the world> --remote <this machine's address>:{endpoint.Port} --pair-bundle <the copy> --route <route>");
 
         if (!BeginAuthorityWindow(authority: authority)) {
-            return CliExit.Refuse($"{Verb} serve", "authority", "it opened no tick window (host.frames ticks begin), so the serve could report no authority figures");
+            return CliExit.Refuse(ServeVerb, "authority", "it opened no tick window (host.frames ticks begin), so the serve could report no authority figures");
         }
 
         _ = serving.Token.WaitHandle.WaitOne();
 
         return WriteServedWindow(authority: authority, directory: directory)
             ? CliExit.Success
-            : CliExit.Refuse($"{Verb} serve", "authority", $"it answered no tick window when the serve ended (host.frames ticks end){((budget.Reason is { } over) ? $": {over}" : "")}; see its logs in {PuckPaths.Normalize(path: directory)}");
+            : CliExit.Refuse(ServeVerb, "authority", $"it answered no tick window when the serve ended (host.frames ticks end){((budget.Reason is { } over) ? $": {over}" : "")}; see its logs in {PuckPaths.Normalize(path: directory)}");
     }
     // Writes the served authority's own tick window, from its boot to the end of the serve, beside its logs: the ticks
     // it ran, the steps it shed, a tick's cost, and its clock against wall time (the ticks the window's wall seconds owe
@@ -338,13 +338,13 @@ public static partial class BenchmarkCommand {
             window["rateHz"] = rate;
             window["wallTicks"] = owed;
             window["behindWallTicks"] = (owed - BenchmarkSummary.Number(window["ticks"]));
-            Console.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Verb} serve: at {rate} Hz the window's wall time owed {owed:0} ticks; the authority ran {(owed - BenchmarkSummary.Number(window["behindWallTicks"])):0}, {BenchmarkSummary.Number(window["behindWallTicks"]):0} behind"));
+            Console.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{ServeVerb}: at {rate} Hz the window's wall time owed {owed:0} ticks; the authority ran {(owed - BenchmarkSummary.Number(window["behindWallTicks"])):0}, {BenchmarkSummary.Number(window["behindWallTicks"]):0} behind"));
         }
 
         var path = Path.Combine(path1: directory, path2: "authority-window.json");
 
         CliFiles.WriteJson(path: path, value: window);
-        Console.WriteLine(value: $"{Verb} serve: the authority's tick window is in {PuckPaths.Normalize(path: path)}");
+        Console.WriteLine(value: $"{ServeVerb}: the authority's tick window is in {PuckPaths.Normalize(path: path)}");
 
         return true;
     }
