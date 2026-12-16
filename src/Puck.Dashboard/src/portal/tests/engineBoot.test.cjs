@@ -2,7 +2,7 @@
 // tree — fetched through actual HTTP, never the filesystem, because that is exactly what proves
 // the resourceLoader path (a content-addressed object URL has no "_framework/" directory of its
 // own to relatively fetch against; see workerBoot.ts's own remarks). The server is the published
-// `puck official serve` binary itself, run as a child process, so the wire format under test is
+// `puck channel serve` binary itself, run as a child process, so the wire format under test is
 // the real one `puck official build` produces — not a hand-rolled stand-in.
 const assert = require('node:assert/strict');
 const { test, after } = require('node:test');
@@ -54,11 +54,11 @@ if (!ready) {
     });
   }
 
-  /** Starts `puck official serve` over `treeDir` on a free port and resolves once it reports ready. */
+  /** Starts `puck channel serve` over `treeDir` on a free port and resolves once it reports ready. */
   async function startServer(treeDir) {
     const port = await freePort();
     return new Promise((resolve, reject) => {
-      const proc = spawn(pckExe, ['official', 'serve', '--tree', treeDir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const proc = spawn(pckExe, ['channel', 'serve', '--tree', treeDir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
       let settled = false;
       const onData = (chunk) => {
         if (settled) return;
@@ -69,9 +69,9 @@ if (!ready) {
         }
       };
       proc.stdout.on('data', onData);
-      proc.stderr.on('data', (chunk) => { if (!settled) reject(new Error(`puck official serve stderr: ${chunk}`)); });
+      proc.stderr.on('data', (chunk) => { if (!settled) reject(new Error(`puck channel serve stderr: ${chunk}`)); });
       proc.on('error', reject);
-      proc.on('exit', (code) => { if (!settled) reject(new Error(`puck official serve exited early with code ${code}`)); });
+      proc.on('exit', (code) => { if (!settled) reject(new Error(`puck channel serve exited early with code ${code}`)); });
       servers.push(proc);
     });
   }

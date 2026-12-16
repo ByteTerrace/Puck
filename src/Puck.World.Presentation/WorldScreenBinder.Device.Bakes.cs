@@ -38,7 +38,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
             PendingBakeKind.ProgramBuilding or PendingBakeKind.AwaitingFrame => "the world's program is still being built from the content the wait armed on",
             PendingBakeKind.MeasuringDemand => "the world's bake is still measuring its groups against the demand the wait armed on",
             PendingBakeKind.HostBehindProgram => $"still baking: the world's bake holds another program than the presenter's ({Reasons(bake: pending.Residency!.MeshPathBake)}) {pending.Residency.MeshPathBake.Describe()}",
-            // What holds a bake, then its report, which opens with its own tag ([sdf.mesh-bake]) that `puck world player` cuts at.
+            // What holds a bake, then its report, which opens with its own tag ([sdf.mesh-bake]) that `puck assemble player` cuts at.
             PendingBakeKind.HostBaking or PendingBakeKind.ViewBaking => $"still baking: ({pending.Residency!.SourceWaiting ?? Reasons(bake: pending.Residency.MeshPathBake)}) {pending.Residency.MeshPathBake.Describe()}",
             PendingBakeKind.HostDetailMoving => $"the world's meshes are still moving to the detail their demand asks ({Reasons(bake: pending.Residency!.MeshPathBake)}): {pending.Residency.MeshPathBake.Describe()}",
             PendingBakeKind.ScatterPending => "scatter cells pending",

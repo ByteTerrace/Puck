@@ -5,6 +5,7 @@ using Puck.Assets.Documents;
 using Puck.Cli.Schema;
 using Puck.Launcher.Release;
 using Puck.World;
+using Puck.Cli.Assemble;
 
 namespace Puck.Cli.Official;
 
@@ -77,13 +78,13 @@ public static class OfficialBuildCommand {
         // Without --engine the tree ships the engine this checkout publishes, so engine, schema bundle and worlds come from
         // one tree.
         if (engineDirectory is null) {
-            Console.Out.WriteLine(value: "official build: publishing the browser engine from this checkout (puck official engine)...");
+            Console.Out.WriteLine(value: "official build: publishing the browser engine from this checkout (puck assemble browser)...");
 
-            if (OfficialEngineCommand.Publish(repositoryRoot: repositoryRoot, waitSeconds: waitSeconds) is var published and not CliExit.Success) {
+            if (AssembleBrowserCommand.Publish(repositoryRoot: repositoryRoot, waitSeconds: waitSeconds) is var published and not CliExit.Success) {
                 return published;
             }
 
-            engineDirectory = Path.Combine(path1: repositoryRoot, path2: OfficialEngineCommand.AppBundleRelativePath);
+            engineDirectory = Path.Combine(path1: repositoryRoot, path2: AssembleBrowserCommand.AppBundleRelativePath);
         }
 
         Directory.CreateDirectory(path: treeRoot);
@@ -99,7 +100,7 @@ public static class OfficialBuildCommand {
                 return Refuse(why: identityReason);
             }
             if (!string.Equals(a: engineIdentity, b: schemaIdentity, comparisonType: StringComparison.Ordinal)) {
-                return Refuse(why: $"the engine in '{engineDirectory}' was built with world schema identity {engineIdentity}, but the schema bundle this build writes has identity {schemaIdentity}: their schemas differ, so the studio would refuse to boot it. Publish the engine from this checkout (puck official engine, or omit --engine), or build the tree with a CLI from the engine's checkout.");
+                return Refuse(why: $"the engine in '{engineDirectory}' was built with world schema identity {engineIdentity}, but the schema bundle this build writes has identity {schemaIdentity}: their schemas differ, so the studio would refuse to boot it. Publish the engine from this checkout (puck assemble browser, or omit --engine), or build the tree with a CLI from the engine's checkout.");
             }
 
             var bundleBytes = System.Text.Encoding.UTF8.GetBytes(s: WorldSchema.ToCanonicalText(node: bundle));
@@ -230,7 +231,9 @@ public static class OfficialBuildCommand {
             );
 
             Directory.CreateDirectory(path: channelDirectory);
-            File.WriteAllBytes(
+            // The channel's manifest is the live document a reader (puck channel serve, a deployed container) follows, so it
+            // is replaced whole, never seen half written.
+            Puck.Confinement.AtomicFile.WriteAllBytes(
                 path: Path.Combine(
                     path1: channelDirectory,
                     path2: "manifest.json"
@@ -337,7 +340,7 @@ public static class OfficialBuildCommand {
     public static Command Create() {
         var allowDirtyOption = new Option<bool>(name: "--allow-dirty") { Description = "Proceed even though a file the build reads differs from its commit, or no commit holds the worlds directory." };
         var channelOption = new Option<string>(name: "--channel") { Description = "The channel this build belongs to: one portable directory name (e.g. dev, stable, next).", Required = true };
-        var engineOption = new Option<string>(name: "--engine") { Description = "A browser-wasm AppBundle directory (main.mjs + _framework/); omitted, this checkout's engine is published first (puck official engine)." };
+        var engineOption = new Option<string>(name: "--engine") { Description = "A browser-wasm AppBundle directory (main.mjs + _framework/); omitted, this checkout's engine is published first (puck assemble browser)." };
         var treeOption = new Option<string>(name: "--tree") { Description = "The official tree's root, created if missing.", Required = true };
         var worldsOption = new Option<string>(name: "--worlds") { Description = "The asset package whose worlds the tree publishes (the hosted one is worlds/official).", Required = true };
         var waitOption = HeavyLease.WaitOption();
@@ -355,7 +358,7 @@ public static class OfficialBuildCommand {
             identity of the schema the bundle describes), the value World Studio compares before it runs anything:
             the build reads the engine's from the runtime configuration in its _framework/dotnet.js and refuses,
             naming both, when they differ or the engine names none. Without --engine the build first publishes this
-            checkout's engine (puck official engine, admitted under the heavy lease and waiting at most --wait), so
+            checkout's engine (puck assemble browser, admitted under the heavy lease and waiting at most --wait), so
             engine, bundle and worlds come from one tree.
 
             build.commit names the tree the worlds were read from: the HEAD commit of the git checkout holding the
@@ -367,7 +370,7 @@ public static class OfficialBuildCommand {
 
             Writes <tree>/<channel>/manifest.json, <tree>/builds/<commit>/manifest.json (an immutable copy), and every
             referenced object under <tree>/objects/sha256/<hex[0..2]>/<hex64> — objects already present (by hash) are
-            left untouched. A DirectoryReleaseSource-shaped reader and `puck official serve`/`puck official verify` all
+            left untouched. A DirectoryReleaseSource-shaped reader and `puck channel serve`/`puck official verify` all
             read this tree as-is.
 
             Exit codes: 0 wrote the tree, 1 the engine's publish failed, 2 the build refused or a path was unreadable

@@ -41,11 +41,11 @@
       "port": 61100
     },
     {
-      "name": "official-serve",
+      "name": "channel-serve",
       "runtimeExecutable": "dotnet",
       "runtimeArgs": [
         "src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll",
-        "official",
+        "channel",
         "serve",
         "--tree",
         "artifacts/official",

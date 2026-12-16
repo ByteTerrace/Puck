@@ -8,7 +8,7 @@ using Puck.World.Server;
 
 namespace Puck.Cli.Automation;
 
-/// <summary>A hosting machine's bootstrap, <c>puck world host install</c>: it runs as root from the host release the
+/// <summary>A hosting machine's bootstrap, <c>puck silo install</c>: it runs as root from the host release the
 /// machine's installer just installed, reads its retained inputs by their pin from the owner's store, re-checks the boot
 /// guard under the machine's release lock, writes the configuration and keys as root-only files the services load as
 /// systemd credentials, writes and starts the sandboxed units that run the installed CLI directly, and waits for what a
@@ -35,7 +35,7 @@ public static class WorldHostInstall {
         var version = Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory);
 
         if (!PuckPaths.IsWithin(path: version, root: Path.Combine(path1: WorldHostLayout.InstallRoot, path2: Puck.Confinement.InstallLayout.VersionsDirectoryName))) {
-            Console.Error.WriteLine(value: $"world host install: runs only from a version under {WorldHostLayout.InstallRoot}, not {version}.");
+            Console.Error.WriteLine(value: $"puck silo install: runs only from a version under {WorldHostLayout.InstallRoot}, not {version}.");
             return 1;
         }
         foreach (var (name, value) in bootstrap.Environment) { Environment.SetEnvironmentVariable(variable: name, value: value); }
@@ -46,7 +46,7 @@ public static class WorldHostInstall {
         var inputs = await ReadInputsAsync(content: store.Content, pin: bootstrap.Inputs, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
         if (await WorldReleaseGuestGuard.CheckAsync(cancellationToken: cancellationToken, groups: store.Groups, request: inputs.Guard).ConfigureAwait(continueOnCapturedContext: false) is { } refusal) {
-            Console.Error.WriteLine(value: $"world release guest guard refused: {refusal}");
+            Console.Error.WriteLine(value: $"puck silo install: the boot guard refused: {refusal}");
             return 1;
         }
         if (await RefuseRunningAsync(inputs: inputs, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false) is { } running) {
@@ -104,7 +104,7 @@ public static class WorldHostInstall {
         attempts: InputAttempts,
         cancellationToken: cancellationToken,
         delay: InputAttemptDelay,
-        report: static (exception, attempt) => $"world host install: the retained inputs are not readable yet ({exception.Message}); retrying.",
+        report: static (exception, attempt) => $"puck silo install: the retained inputs are not readable yet ({exception.Message}); retrying.",
         // The provider's own failures (an identity endpoint not answering yet) carry its exception types, which this host
         // does not name.
         retryable: exception => !cancellationToken.IsCancellationRequested && (exception is not OperationCanceledException)
@@ -194,7 +194,7 @@ public static class WorldHostInstall {
         silo.Append(value: $"""
             ExecStartPre=+-/usr/sbin/iptables -D INPUT -j PUCK-WORLD
             ExecStartPre=+/usr/sbin/iptables -I INPUT 1 -j PUCK-WORLD
-            ExecStart={executable} world host serve --silo %d/silo.json{(mcp ? " --mcp %d/mcp.json" : "")}
+            ExecStart={executable} silo serve --silo %d/silo.json{(mcp ? " --mcp %d/mcp.json" : "")}
             LoadCredential=silo.json:{configuration}/silo.json
 
             """);
@@ -232,7 +232,7 @@ public static class WorldHostInstall {
                 [Service]
                 Type=notify
                 WorkingDirectory={version}
-                ExecStart={executable} world host tls --machine %d/host.json
+                ExecStart={executable} silo tls --machine %d/host.json
                 LoadCredential=host.json:{configuration}/host.json
                 StateDirectory={Path.GetFileName(path: WorldHostLayout.TlsStateDirectory)}
                 Environment=HOME={WorldHostLayout.TlsStateDirectory}

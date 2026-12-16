@@ -1,6 +1,6 @@
 # Puck.Cli.Runs
 
-Puck.Cli.Runs holds the verbs that boot a World and judge it: `canary`, `counters`, `motion`, `qualify`, `sweep`, `publish` and `schema`, and `WorldBenchServer`, the in-process World the bench lanes boot.
+Puck.Cli.Runs holds the verbs that boot a World and judge it: `canary`, `counters`, `motion`, `qualify`, `sweep` and `schema`, and `WorldBenchServer`, the in-process World the bench lanes boot.
 
 ## Documentation
 

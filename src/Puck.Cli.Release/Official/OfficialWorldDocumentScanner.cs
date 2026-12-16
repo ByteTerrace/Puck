@@ -351,7 +351,7 @@ public static class OfficialWorldDocumentScanner {
         // imports, bases on or references (WorldShipment, the rule a player build ships by).
         foreach (var world in worlds) {
             try {
-                var composition = WorldPrepareCommand.Compose(primary: Path.Combine(
+                var composition = ComposedWorlds.Compose(primary: Path.Combine(
                     path1: tree,
                     path2: world.Source
                 ));

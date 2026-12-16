@@ -15,7 +15,7 @@ namespace Puck.World.Transpiler;
 // directory's one name index (WorldSourceIndex), which parses each source and compiles none. A document file beside the
 // source of its exact name that emits that name is never read; beside a source that emits another name, it is the
 // name's carrier. Two files that carry one name, other than a source beside its own document, are refused by name
-// (TryCarriers holds a whole directory to the same rule). The game's boot path, `puck compile --validate` and the
+// (TryCarriers holds a whole directory to the same rule). The game's boot path, `puck compile` and the
 // language server compose through here, so a `.puck` source and the running game resolve a basis or import chain
 // identically. A view rooted at a compiled source (WithRoot) retains that compile's input facts through composition.
 // Resolved names use forward slashes on every platform.

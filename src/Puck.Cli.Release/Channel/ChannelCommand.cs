@@ -5,18 +5,24 @@ using Puck.Launcher.Release;
 
 namespace Puck.Cli.Channel;
 
-/// <summary><c>puck channel push</c>: signs the release a <c>puck publish</c> tree holds with a channel host's root key and
-/// writes the tree through that host, objects it lacks first and the manifest last, so consumers following the channel
-/// (the installer, a World running from an install) see the release only once every file it names is there.</summary>
+/// <summary><c>puck channel</c>: the one home of release-channel trees. <c>publish</c> writes an unsigned tree from an
+/// assembled folder; <c>push</c> signs the release a tree holds with a channel host's root key and writes the tree through
+/// that host, objects it lacks first and the manifest last, so consumers following the channel (the installer, a World
+/// running from an install) see the release only once every file it names is there; <c>install</c> installs a signed host
+/// release as a hosting machine does; <c>serve</c> serves a tree over local HTTP; <c>caches</c> carries baked mesh cache
+/// sets through the same store.</summary>
 public static class ChannelCommand {
     private const string Verb = "channel push";
 
-    /// <summary>Creates the <c>channel</c> verb and its <c>push</c> subverb.</summary>
+    /// <summary>Creates the <c>channel</c> verb.</summary>
+    /// <param name="clock">The CLI host's clock, which a cache fetch's wait runs on.</param>
     /// <returns>The verb.</returns>
-    public static Command Create() => new(description: "Publish signed release channels.", name: "channel") { PushCommand() };
+    public static Command Create(TimeProvider clock) => new(description: "Write, sign, push, install and serve release-channel trees and the mesh cache sets they ship.", name: "channel") {
+        ChannelPublishCommand.Create(), PushCommand(), ChannelInstallCommand.Create(), ChannelServeCommand.Create(), ChannelCachesCommand.Create(clock: clock),
+    };
 
     private static Command PushCommand() {
-        var tree = new Option<string>(name: "--tree") { Description = "The release-source tree `puck publish` wrote.", Required = true };
+        var tree = new Option<string>(name: "--tree") { Description = "The release-source tree `puck channel publish` wrote; it is signed in place.", Required = true };
         var channel = new Option<string>(name: "--channel") { Description = "The channel whose manifest is signed and pushed.", Required = true };
         var sequence = CliOptions.Count(description: "The manifest's replay sequence: larger than every sequence this root signed for the application before (a CI run number).", minimum: 1UL, name: "--sequence");
 
@@ -25,15 +31,17 @@ public static class ChannelCommand {
         var to = new Option<string?>(name: "--to") { Description = "Mirror the channel into this directory instead of a provider's host, signed by --signing-key." };
         var key = new Option<string?>(name: "--signing-key") { Description = "With --to: the PKCS#8 root key file, created on first use." };
         var validity = CliOptions.Count(defaultValue: ((int)ReleaseSigner.DefaultValidity.TotalDays), description: "Days the signature verifies; at most the consumers' replay horizon.", maximum: ((int)ReleaseSigner.DefaultValidity.TotalDays), minimum: 1, name: "--validity-days");
-        var command = new Command(name: "push", description: "Sign a puck publish tree's release with a channel host's root key and write the tree through the host.") {
+        var command = new Command(name: "push", description: "Sign a channel publish tree's release in place with a channel host's root key and write the tree through the host.") {
             tree, channel, sequence, host, to, key, validity,
         };
 
         command.Detail(detail: """
             Reads <tree>/<channel>/manifest.json (unsigned), signs it with the host's root key (a fresh issuing and
-            application key vouched for by the root), writes the signed manifest and <tree>/<channel>/trust.json (the
-            root's anchor, which a first install pins), then writes the tree through the host: every object under
-            <tree>/objects the host lacks, the files under <tree>/<channel>/ other than the manifest, and the manifest last.
+            application key vouched for by the root), and signs the tree in place: it replaces the manifest with the
+            signed one, writes the signed manifest as an object of its own under <tree>/objects, and writes
+            <tree>/<channel>/trust.json (the root's anchor, which a first install pins). It then writes the tree through
+            the host: every object under <tree>/objects the host lacks, the files under <tree>/<channel>/ other than the
+            manifest, and the manifest last. To keep an unsigned tree, push a copy.
             Exit codes: 0 pushed, 1 the host refused or failed, 2 a usage error or an unreadable tree.
             """);
         command.SetAction(action: async (parse, cancellationToken) => {
@@ -90,7 +98,7 @@ public static class ChannelCommand {
 
             var signedBytes = JsonSerializer.SerializeToUtf8Bytes(options: DocumentJsonOptions.Shared, value: signed.Manifest);
 
-            File.WriteAllBytes(path: manifestPath, bytes: signedBytes);
+            Puck.Confinement.AtomicFile.WriteAllBytes(bytes: signedBytes, path: manifestPath);
             // The signed manifest is also an object of its own, so the release stays installable by its pin
             // (PinnedReleaseSource) after the channel's manifest moves on; objects are written before any document.
             var manifestPin = Puck.Assets.ContentPin.Compute(content: signedBytes);
@@ -100,7 +108,7 @@ public static class ChannelCommand {
             File.WriteAllBytes(path: Path.Combine(path1: tree, path2: manifestObject), bytes: signedBytes);
             objects.Add(item: manifestObject);
             Console.Out.WriteLine(value: $"{Verb}: the signed manifest is object {manifestPin} ({signedBytes.Length} bytes).");
-            File.WriteAllBytes(path: Path.Combine(path1: tree, path2: channel, path3: ChannelSubscription.TrustFileName), bytes: ChannelSubscription.SerializeAnchor(anchor: signed.TrustAnchor));
+            Puck.Confinement.AtomicFile.WriteAllBytes(bytes: ChannelSubscription.SerializeAnchor(anchor: signed.TrustAnchor), path: Path.Combine(path1: tree, path2: channel, path3: ChannelSubscription.TrustFileName));
 
             var channelDirectory = Path.Combine(path1: tree, path2: channel);
             var documents = Directory.EnumerateFiles(path: channelDirectory, searchOption: SearchOption.AllDirectories, searchPattern: "*")

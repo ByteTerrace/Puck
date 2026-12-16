@@ -3,13 +3,13 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Assets;
-using Puck.Cli.Channel;
+using Puck.Cli.Automation;
 using Puck.Cli.Mesh;
 using Puck.Launcher.Release;
 
-namespace Puck.Cli.Automation;
+namespace Puck.Cli.Channel;
 
-/// <summary><c>puck world caches</c>: carries a player build's baked mesh store, which only a machine with a GPU can
+/// <summary><c>puck channel caches</c>: carries a player build's baked mesh store, which only a machine with a GPU can
 /// produce, to the release pipeline that has none, through the release channel's own store. <c>produce</c> writes a baked
 /// player folder's meshes as content-addressed objects (<c>objects/sha256/…</c>, the objects every release on the channel
 /// shares) and, for each backend, a cache set's manifest named by the build's mesh bake identity
@@ -26,8 +26,8 @@ namespace Puck.Cli.Automation;
 /// equal on every machine that built the same bake from the same sources. The plan the set records is what decides whether
 /// a matching set is whole. A mesh is stored once by its bytes, so a new identity whose bake writes the same bytes, the
 /// other backend's identical meshes, and the release that later ships the set all reuse the objects already stored.</remarks>
-public static class WorldCachesCommand {
-    private const string Verb = "world caches";
+public static class ChannelCachesCommand {
+    private const string Verb = "channel caches";
     private const string Schema = "puck.player-cache-set.v2";
     // A channel tree holds its cache sets beside its channels, each read as a channel's latest document is.
     private const string SetsDirectory = "caches";
@@ -51,7 +51,7 @@ public static class WorldCachesCommand {
     public static string SetName(string backend, UInt128 identity) => $"{SetsDirectory}/{backend}-{Hex(identity: identity)}";
 
     private static Command ProduceCommand() {
-        var folder = new Argument<string>(name: "folder") { Description = "A player folder `puck world player` baked (its player.json complete)." };
+        var folder = new Argument<string>(name: "folder") { Description = "A player folder `puck assemble player` baked (its player.json complete)." };
         var output = CliOptions.Output(description: "Where the store's tree is staged: every mesh as an object (objects/sha256/…) and each set's manifest (caches/<backend>-<identity>/manifest.json). Absent, the folder's player-caches/.", required: false);
         var host = new Option<string?>(name: "--host") { Description = "Write the sets through this installed channel host (a deployment provider's, such as azure): every object the store lacks, then each set's manifest." };
         var to = new Option<string?>(name: "--to") { Description = "Write the sets into this directory's channel tree instead of a provider's host: a local store that status and fetch read with --store." };
@@ -93,15 +93,15 @@ public static class WorldCachesCommand {
         return command;
     }
     private static Command FetchCommand(TimeProvider clock) {
-        var folder = new Argument<string>(name: "folder") { Description = "A player folder assembled without baking (`puck world player --no-bake`)." };
+        var folder = new Argument<string>(name: "folder") { Description = "A player folder assembled without baking (`puck assemble player --no-bake`)." };
         var notes = new Option<string?>(name: "--notes") { Description = "A file to write the release-notes line into: each backend's cache set, or, when the publish is held, why and what to run." };
         var store = StoreOption();
-        var wait = CliOptions.Count(defaultValue: 0, description: "Minutes to keep looking, once a minute, while a backend lacks a whole set, so a set the GPU machine is still producing for this build is taken when it lands; 0 looks once.", maximum: 720, minimum: 0, name: "--wait");
+        var wait = CliOptions.Count(defaultValue: 0, description: "Seconds to keep looking, once a minute, while a backend lacks a whole set, so a set the GPU machine is still producing for this build is taken when it lands; 0 looks once.", maximum: 43200, minimum: 0, name: "--wait");
         var command = new Command(name: "fetch", description: "Find the cache set whose mesh bake identity matches the folder's build for each backend, check it was produced for the world's bake groups, then take every mesh the folder lacks into cache/meshes, each verified against its pin; a backend with no whole set holds the publish (exit 1) and the verb names it.") { folder, notes, store, wait };
 
         command.SetAction(action: async (parse, cancellationToken) =>
             await FetchAsync(cancellationToken: cancellationToken, clock: clock, folder: Path.GetFullPath(path: parse.GetRequiredValue(argument: folder)), notes: parse.GetValue(option: notes),
-                store: parse.GetRequiredValue(option: store), wait: TimeSpan.FromMinutes(minutes: parse.GetValue(option: wait))).ConfigureAwait(continueOnCapturedContext: false));
+                store: parse.GetRequiredValue(option: store), wait: TimeSpan.FromSeconds(seconds: parse.GetValue(option: wait))).ConfigureAwait(continueOnCapturedContext: false));
         return command;
     }
 
@@ -141,7 +141,7 @@ public static class WorldCachesCommand {
             var meshes = (Directory.Exists(path: set) ? Directory.GetFiles(path: set, searchPattern: $"*{Puck.SdfVm.SdfMeshStore.Extension}") : []);
 
             if (meshes.Length == 0) {
-                Console.Error.WriteLine(value: $"{Verb}: {backend}: the folder holds no meshes under its build's identity {Hex(identity: identity)}; bake it with `puck world player` first.");
+                Console.Error.WriteLine(value: $"{Verb}: {backend}: the folder holds no meshes under its build's identity {Hex(identity: identity)}; bake it with `puck assemble player` first.");
                 continue;
             }
             Array.Sort(array: meshes, comparer: StringComparer.Ordinal);
@@ -433,7 +433,7 @@ public static class WorldCachesCommand {
         string.Concat(values: held.Select(selector: static line => $"- {line}\n")) +
         closing +
         "```text\n" +
-        "puck world player worlds/official --output <folder> --target rtx2060@1920x1080 --target rtx4070@2560x1440\n" +
-        "puck world caches produce <folder> --host azure\n" +
+        "puck assemble player worlds/official --output <folder> --target rtx2060@1920x1080 --target rtx4070@2560x1440\n" +
+        "puck channel caches produce <folder> --host azure\n" +
         "```\n";
 }

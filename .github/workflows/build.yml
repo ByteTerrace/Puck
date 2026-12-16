@@ -51,7 +51,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         name: Test this shard of the producer's assembly manifest
-        run: puck artifacts test-windows --shard "$SHARD" --shards "$SHARDS"
+        run: puck artifacts test --shard "$SHARD" --shards "$SHARDS"
         shell: bash
       - if: always()
         name: Upload test diagnostics

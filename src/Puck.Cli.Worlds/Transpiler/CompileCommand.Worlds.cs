@@ -124,10 +124,10 @@ public static partial class CompileCommand {
     private static readonly Lazy<Thread> DocumentMetadata = new(valueFactory: WorldJsonContext.StartPreparing);
 
     /// <summary>Compiles and, when asked, validates one world source through the process's one compile session, as
-    /// <c>puck compile --validate</c> does, without writing anything: the check the local Operator's <c>puck_compile</c>
-    /// runs, whose session stays warm for the adapter's life.</summary>
+    /// <c>puck compile</c> does, without writing anything: the check the local Operator's <c>puck_compile</c> runs, whose
+    /// session stays warm for the adapter's life.</summary>
     /// <param name="sourcePath">The world source's full path.</param>
-    /// <param name="validate">Whether each root the source emits is composed and validated, as <c>--validate</c> does.</param>
+    /// <param name="validate">Whether each root the source emits is composed and validated, as every compile does.</param>
     /// <returns>The check: its acknowledged diagnostics, the document names it emits, its evaluation work and the
     /// source text the diagnostics' spans index; or a refusal for a source this check does not read.</returns>
     public static WorldSourceCheck CheckWorldSource(string sourcePath, bool validate) {
@@ -154,12 +154,12 @@ public static partial class CompileCommand {
         );
     }
 
-    private static int ExecuteWorldCompilation(string source, string sourcePath, string? outputPath, ImportHandling imports, bool strict, bool validate, bool updateAssets, IDictionary<string, string>? written = null, int budgetLines = 0, Puck.State.Rules.RuleCostCalibration? ruleCalibration = null) {
-        var (compilation, diagnostics, outputs, sourceCompilation) = CompileWorld(budgetLines: budgetLines, imports: imports, ruleCalibration: ruleCalibration, source: source, sourcePath: sourcePath, updateAssets: updateAssets, validate: validate);
+    private static int ExecuteWorldCompilation(string source, string sourcePath, string? outputPath, ImportHandling imports, bool strict, bool updateAssets, IDictionary<string, string>? written = null, int budgetLines = 0, Puck.State.Rules.RuleCostCalibration? ruleCalibration = null) {
+        var (compilation, diagnostics, outputs, sourceCompilation) = CompileWorld(budgetLines: budgetLines, imports: imports, ruleCalibration: ruleCalibration, source: source, sourcePath: sourcePath, updateAssets: updateAssets, validate: true);
 
         PrintDiagnostics(diagnostics: diagnostics, filePath: sourcePath, sourceText: source);
         if (diagnostics.HasErrors || (strict && diagnostics.HasWarnings) || !compilation.Success) { return 1; }
-        return WriteWorldOutputs(compilation: compilation, diagnostics: diagnostics, outputPath: outputPath, outputs: outputs, source: source, sourceCompilation: sourceCompilation, sourcePath: sourcePath, validate: validate, written: written);
+        return WriteWorldOutputs(compilation: compilation, diagnostics: diagnostics, outputPath: outputPath, outputs: outputs, source: source, sourceCompilation: sourceCompilation, sourcePath: sourcePath, written: written);
     }
     // The compile and the validation a world source's every check shares, with acknowledged warnings removed; nothing is
     // printed or written.
@@ -212,22 +212,11 @@ public static partial class CompileCommand {
         return (compilation, diagnostics, outputs, sourceCompilation);
     }
     // Writes what a checked world source emits, as `puck compile` does once its check passes.
-    private static int WriteWorldOutputs(WorldCompilation compilation, DiagnosticBag diagnostics, WorldOutput[] outputs, string source, WorldCompiledSource? sourceCompilation, string sourcePath, string? outputPath, bool validate, IDictionary<string, string>? written) {
+    private static int WriteWorldOutputs(WorldCompilation compilation, DiagnosticBag diagnostics, WorldOutput[] outputs, string source, WorldCompiledSource? sourceCompilation, string sourcePath, string? outputPath, IDictionary<string, string>? written) {
         // A module library declares no world and lowers to an empty document, so it has no document to write; the
         // sources that import it carry what it defines. This is the design, not a notable outcome, so a tree build
         // compiling every module fragment beside its worlds prints nothing for it.
         if (outputs.Length == 0) {
-            return 0;
-        }
-
-        // A world source has no committed document, so a validation writes nothing into the source tree: only an
-        // explicit --output (or a tree run's) receives the documents it proved.
-        if (validate && (outputPath is null) && (written is null)) {
-            if (compilation.Assets?.SaveUpdatedLock(diagnostics: diagnostics) == false) {
-                PrintDiagnostics(diagnostics: diagnostics, filePath: sourcePath, sourceText: source);
-                return 1;
-            }
-            Console.WriteLine(value: $"Validated '{Path.GetFileName(path: sourcePath)}' ({string.Join(separator: ", ", values: outputs.Select(selector: static output => output.Name))}); nothing written without --output.");
             return 0;
         }
 

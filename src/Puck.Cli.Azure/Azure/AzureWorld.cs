@@ -12,7 +12,7 @@ public static partial class AzureCommand {
     /// reach. Only these deployment documents name it; a local World or silo listens on loopback.</summary>
     public const string DeploymentListenAddress = "0.0.0.0";
     /// <summary>The document name of the entry of the official world's asset package (<see cref="CliPaths.OfficialWorld"/>,
-    /// which the release prepares and the silo hosts as its primary; <c>puck world host build</c> composes the same
+    /// which the release prepares and the silo hosts as its primary; <c>puck assemble host</c> composes the same
     /// package): the official build's composed root, and the deployment's configured <c>worldName</c>
     /// (<c>src/Puck.Azure.Resources/main.bicepparam</c>).</summary>
     public const string HostedWorldName = "official";
@@ -40,7 +40,7 @@ public static partial class AzureCommand {
     /// <summary>The key prefix, inside the world owner's private container, under which the MCP front's TLS state for
     /// one hostname sits: <c>state.json</c> (Caddy's certificate, key and ACME account) and <c>lock</c> (the blob whose
     /// lease grants issuance). The worker's identity already owns that container; the TLS state keeper
-    /// (<c>puck world host tls</c>) reads and writes both.</summary>
+    /// (<c>puck silo tls</c>) reads and writes both.</summary>
     private static string McpTlsStatePrefix(string hostname) =>
         $"{WorldOwnedWorldSync.HostedPrivateNamespace}/tls/{hostname.ToLowerInvariant()}/";
     private static JsonNode McpTlsConfiguration(string hostname) {
@@ -401,7 +401,9 @@ public static partial class AzureCommand {
     /// downloads the host release's installer by its content pin into its own directory (the platform's file fetch, so the
     /// machine needs no download tool), the command checks it against that pin, installs exactly the release's signed
     /// manifest through it, and hands the protected bootstrap (the inputs' pin and the signing keys) to the installed CLI's
-    /// <c>world host install</c> on standard input, so the keys appear in no process's arguments or environment.</summary>
+    /// <c>silo install</c> on standard input, so the keys appear in no process's arguments or environment. A retained
+    /// deployment's release can predate <c>silo</c>, so the command runs it through <see cref="WorldHostLayout.SiloFunction"/>,
+    /// which asks the installed CLI which spelling it knows.</summary>
     /// <param name="deployment">The retained deployment.</param>
     /// <returns>The extension's protected settings: <c>fileUris</c> and <c>commandToExecute</c>.</returns>
     public static JsonObject WorldReleaseBootstrapCommand(WorldReleaseRetainedDeployment deployment) {
@@ -420,7 +422,7 @@ public static partial class AzureCommand {
 
         return new JsonObject {
             ["fileUris"] = new JsonArray(install.InstallerAddress()),
-            ["commandToExecute"] = $"echo '{installer}  {installer}' | sha256sum -c - && chmod 0700 '{installer}' && './{installer}' {arguments} && echo '{bootstrap.Encode()}' | '{WorldHostLayout.InstallRoot}/Puck.Launcher.Stub' world host install",
+            ["commandToExecute"] = $"{WorldHostLayout.SiloFunction(executable: $"{WorldHostLayout.InstallRoot}/Puck.Launcher.Stub")}; echo '{installer}  {installer}' | sha256sum -c - && chmod 0700 '{installer}' && './{installer}' {arguments} && echo '{bootstrap.Encode()}' | puck_silo install",
         };
     }
     /// <summary>Deploys the world compute template, first recreating the scale set when its priority differs from the declared <c>Regular</c> or <c>Spot</c>.</summary>
@@ -581,8 +583,10 @@ public static partial class AzureCommand {
         );
 
         try {
+            // Every guest script may run one of the installed CLI's silo programs through puck_silo, which speaks the
+            // spelling the worker's installed release knows.
             File.WriteAllText(
-                contents: contents,
+                contents: (WorldHostLayout.SiloFunction(executable: WorldHostLayout.HostExecutable) + "\n" + contents),
                 path: path
             );
             var response = await AzJsonAsync(

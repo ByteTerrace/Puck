@@ -263,7 +263,7 @@
       "title": "WorldSiloReleaseManagement"
     },
     "documentDirectory": {
-      "description": "The directory every hosted world document\u0027s relative paths (machine content, assets) resolve beside, as a local World resolves them beside its document\u0027s file: the directory puck world prepare wrote the composed documents into, inside the authored asset layout the image ships. A relative value resolves against the silo\u0027s working directory. null gives hosted documents no directory, and a relative path one authors is refused by name.",
+      "description": "The directory every hosted world document\u0027s relative paths (machine content, assets) resolve beside, as a local World resolves them beside its document\u0027s file: the directory puck assemble worlds --hosted wrote the composed documents into, inside the authored asset layout the image ships. A relative value resolves against the silo\u0027s working directory. null gives hosted documents no directory, and a relative path one authors is refused by name.",
       "type": [
         "string",
         "null"

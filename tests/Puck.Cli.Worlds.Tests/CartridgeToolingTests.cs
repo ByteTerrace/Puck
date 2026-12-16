@@ -37,7 +37,6 @@ public sealed class CartridgeToolingTests {
                 path,
                 null,
                 true,
-                true,
                 false
             )
         );
@@ -72,7 +71,6 @@ public sealed class CartridgeToolingTests {
             CompileCommand.Run(
                 path,
                 null,
-                true,
                 true,
                 false
             )

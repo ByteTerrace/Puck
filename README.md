@@ -33,7 +33,7 @@ Every code snippet below is **complete, valid `.puck`**—you can save any of th
 
 ### 1. One signed-distance shape for both rendering and collision
 
-See that cloud of floating orange and blue cubes hovering over the console in the screenshot above? There is no 3D mesh file behind it. It is two boxes and one spatial-grid operator—save this as `floating-cubes.puck` and check it with `puck compile floating-cubes.puck --validate`:
+See that cloud of floating orange and blue cubes hovering over the console in the screenshot above? There is no 3D mesh file behind it. It is two boxes and one spatial-grid operator—save this as `floating-cubes.puck` and check it with `puck lint floating-cubes.puck`:
 
 ```puck
 schema: "puck.world.definition.v1"
@@ -89,7 +89,7 @@ No Blender/FBX export, no hand-placed instances, and no separate physics hull. T
        alt="A row of portal frames along the Gallery's third-floor wall, each rendering a live view; the nearest reflects the default character in their power suit standing before the tree's canopy.">
 </p>
 
-Each frame along the wall above is a live doorway into another angle or another world. You can also place two worlds side by side across a seamless border—save this as `courtyards.puck` and run `puck compile courtyards.puck --validate`:
+Each frame along the wall above is a live doorway into another angle or another world. You can also place two worlds side by side across a seamless border—save this as `courtyards.puck` and run `puck compile courtyards.puck`:
 
 ```puck
 // A reusable room template with a 12 m × 8 m floor and a spawn point (real SI units).
@@ -168,7 +168,7 @@ Simulation runs on fixed-point math (`Puck.Maths`), seeded random streams, and p
        alt="The Gallery's nave seen from an upper balcony: a sculpted SDF tree with a spiral stair climbs three floors of teal arches under a glass skylight, with ground-floor exhibits below and the glowing Humble Gaming Deck console bay on the second-floor mezzanine.">
 </p>
 
-Look at the glowing **Humble Gaming Deck** bay on the second-floor mezzanine to the right: Puck includes deterministic 8-bit and 32-bit console cores (Game Boy, Game Boy Color, Game Boy Advance, and NES—the GamingBrick machines) that players walk up to and play in-world, with save states and forks. You can even compile a native 1989 Game Boy ROM straight from `.puck`—save this as `scroll.dmg.puck` and run `puck compile scroll.dmg.puck --validate`:
+Look at the glowing **Humble Gaming Deck** bay on the second-floor mezzanine to the right: Puck includes deterministic 8-bit and 32-bit console cores (Game Boy, Game Boy Color, Game Boy Advance, and NES—the GamingBrick machines) that players walk up to and play in-world, with save states and forks. You can even compile a native 1989 Game Boy ROM straight from `.puck`—save this as `scroll.dmg.puck` and run `puck compile scroll.dmg.puck`:
 
 ```puck
 schema: "puck.cartridge.v1"

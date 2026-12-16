@@ -581,7 +581,7 @@ that row with `world.admission add`.
 [look-tuning-tests.puck](look-tuning-tests.puck) drives a local seat through the
 keys headless (`puck test worlds/debug/labs/look-tuning-tests.puck --jobs 1
 --reproduce`); a guest's tuning is seen with two Worlds, the lab and a guest
-world joined to it (`puck world federate`). The slab stands 6 m north of the
+world joined to it (`puck federate`). The slab stands 6 m north of the
 spawn.
 
 ### Rules
@@ -1057,7 +1057,7 @@ back to the lawn. A traveller carries that way back from world to world, and
 The lab and the moon may run on two hosts: the lab declares its own namespace
 (`lab-world-link`) and admits visitors, so the moon's frame returns a body to
 the address the moon's own admission rows vouch for the lab at (the `endpoint`
-of the pin naming `lab-world-link`, which `puck world federate` writes),
+of the pin naming `lab-world-link`, which `puck federate` writes),
 through the same reservation a door to another host takes. A lab no row
 vouches for, or one that does not answer, sends it to the frame's fallback,
 the debug world. One that came by no door (a seat booted on the moon, a body

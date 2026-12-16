@@ -30,14 +30,14 @@ wwwroot/main.mjs  The one entry point the studio and the Node harness both impor
 
 ```bash
 dotnet build src/Puck.World.Browser -c Release
-puck official engine
+puck assemble browser
 ```
 
-`puck official engine` runs `dotnet publish src/Puck.World.Browser -c Release`
+`puck assemble browser` runs `dotnet publish src/Puck.World.Browser -c Release`
 (after a locked restore, as CI's `browser.yml` does) under the heavy lease,
 admitted at the publish's measured peak: `wasm-opt` holds the whole linked
 module at once, about 15 GB of commit
-([the verb](../../docs/reference/cli.md#puck-officialthe-local-official-tree-producer)).
+([the verb](../../docs/reference/cli.md#puck-assemblerunnable-folders)).
 
 The project uses `Microsoft.NET.Sdk.WebAssembly`, the one SDK on .NET 11 that
 lays out a bootable browser payload: it converts the trimmed assemblies to
@@ -122,7 +122,7 @@ official object Brotli-compressed at its highest quality, served with
 `Content-Encoding: br`, whenever that saves at least a tenth of its size
 (`AzureWebsite`); on that rule the `_framework` files of this publish transfer
 as 12,884,989 bytes, the native module 55,001,557 → 9,599,282. `puck
-official serve`, the local development server, serves them uncompressed.
+channel serve`, the local development server, serves them uncompressed.
 
 ### Cold-start time
 

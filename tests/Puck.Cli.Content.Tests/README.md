@@ -1,6 +1,6 @@
 # Puck.Cli.Content.Tests
 
-These laws hold the checked-in content generators: branding asset synchronization and `puck firmware`.
+These laws hold the checked-in content generators: branding asset synchronization and `puck export`.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 

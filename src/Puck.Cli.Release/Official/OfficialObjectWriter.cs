@@ -4,7 +4,7 @@ namespace Puck.Cli.Official;
 
 // The one object-store write path every Official/ scanner shares: writes bytes create-only through
 // Puck.Assets.ContentAddressedStore, whose ObjectPath/ObjectRelativePath are the layout Puck.Launcher's release
-// sources read back (the same tree puck publish's dry-run writes), and refuses when an object already on disk at that
+// sources read back (the same objects tree `puck channel publish` writes), and refuses when an object already on disk at that
 // path does not itself hash to the path it sits under (a corrupted or hand-edited tree) rather than silently trusting
 // it. Returns the manifest's own path/hash/size triple for the write.
 public sealed class OfficialObjectWriter(string root) {

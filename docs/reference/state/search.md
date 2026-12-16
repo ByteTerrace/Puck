@@ -14,7 +14,7 @@ The running example is a two-piece race around a ring of twelve cells. The
 keyed row `pieceCell` says where each piece stands, `turn` says whose move it
 is, and the judge rules decide whether a move is legal. The fragment below is a
 complete world document that compiles and validates with
-`puck compile race-search.puck --validate`.
+`puck compile race-search.puck`.
 
 ```puck
 schema: "puck.world.definition.v1"
@@ -520,7 +520,7 @@ the first past them, asking <bytes> bytes (<entries> transposition entries,
 
 Puck.World asks the same question earlier: `WorldSearchCompilation.TryPlanAll`
 prices the plans it resolves and calls `ArenaSearch.TryAdmit` on them, so
-`puck compile --validate` refuses a world that does not fit before it runs, with
+`puck compile` refuses a world that does not fit before it runs, with
 the same text. `world.search` prints the set's price against both budgets and
 each job's own, and `host.memory` reads what the jobs hold as the managed owner
 `state.search`.

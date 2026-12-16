@@ -7,7 +7,7 @@ report the verdict observed by the guest. It is a test fixture and is not shippe
 as the default addon.
 
 The crate requires one of its feature-selected variants; see
-[Cargo.toml](Cargo.toml) and the module comments for each case. `puck wasm build`
+[Cargo.toml](Cargo.toml) and the module comments for each case. `puck export wasm`
 builds each variant into `dist/hudbuilder-<variant>.wasm` from the
 variants `wasm/builds.json` declares. The
 [host ABI reference](../../docs/reference/scripting.md) owns the mutation

@@ -119,7 +119,7 @@ public sealed class WorldReleaseControllerLease : IAsyncDisposable {
             ((m_effect is { } effect)
                 ? $"; the last external effect it started was '{effect}'"
                 : string.Empty) +
-            ". The durable operation keeps its phase, and the next deploy or 'puck world release resume' continues from it"),
+            ". The durable operation keeps its phase, and the next deploy or 'puck deployment resume' continues from it"),
         token: Token
     );
     private async Task RenewLoopAsync() {

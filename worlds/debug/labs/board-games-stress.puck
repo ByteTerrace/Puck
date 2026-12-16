@@ -15,8 +15,8 @@
 // guard closed as `guarded=`), `world.counters physics` (contacts, bodies awake, solver work), `world.search` (each chess
 // station's job), `host.frames` (the tick's parts: rules, motion, contact) and `world.status` (bodies against capacity).
 // `puck bench world worlds/debug/labs/board-games-stress.puck` times the tick headless. `puck compile
-// worlds/debug/labs/board-games-stress.puck --validate --budget 40` prints the price sheet and each line's answer to a
-// change at every station. `puck test worlds/debug/labs/board-games-stress.puck --reproduce` plays every station twice
+// worlds/debug/labs/board-games-stress.puck --output <scratch>/board-games-stress.world.json --budget 40` (a
+// document written outside the tree keeps it clean) prints the price sheet and each line's answer to a change at every station. `puck test worlds/debug/labs/board-games-stress.puck --reproduce` plays every station twice
 // and compares the runs.
 
 schema: "puck.world.definition.v1"

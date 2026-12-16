@@ -43,7 +43,7 @@ public static class GatePlan {
     /// <summary>Every check omitted from the batch needs an explicit decision here.</summary>
     public static readonly IReadOnlyDictionary<string, string> CheckExclusions = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
         ["agents link"] = "Checks one machine's harness links in one checkout, state outside the change.",
-        ["compile"] = "Needs a tree and output; affected runs the shipped catalog check when reached.",
+        ["assemble worlds"] = "Compares an assembled folder a build wrote with a fresh layout; there is none in a checkout, and every assembly lays its worlds out afresh.",
         ["deps update"] = "Asks the package feeds what would move, state outside the change; the weekly dependency workflow runs it.",
         ["embed lock"] = "Needs an authored embedding root; checked by its owning change.",
         ["migrate"] = "Needs a named migration and source path; no migration is implied by qualification.",

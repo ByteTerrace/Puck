@@ -43,12 +43,12 @@ public static class WorldReleaseRehearsal {
     private static readonly TimeSpan SteppingWindow = TimeSpan.FromSeconds(seconds: (ProgressSeconds + 2));
     private static readonly JsonSerializerOptions Json = new(defaults: JsonSerializerDefaults.Web);
 
-    /// <summary>Creates the <c>rehearse</c> verb under <c>world release</c>.</summary>
+    /// <summary>Creates the <c>rehearse</c> verb under <c>deployment</c>.</summary>
     /// <param name="clock">The CLI host's clock, which every deadline runs on.</param>
     /// <returns>The verb.</returns>
     public static Command Create(TimeProvider clock) {
-        var package = new Argument<string?>(name: "package-directory") { Arity = ArgumentArity.ZeroOrOne, Description = "The release package (release.json and its composed worlds) a deployment would deploy, or a directory 'puck world prepare' wrote, which is packaged first. With --install it may be omitted: the install's own composed worlds are rehearsed." };
-        var silo = new Option<string?>("--silo") { Description = "The world silo to run: Puck.World.Silo.dll (run with dotnet), its executable, or a host release's puck (run as `puck world host serve`). Required without --install." };
+        var package = new Argument<string?>(name: "package-directory") { Arity = ArgumentArity.ZeroOrOne, Description = "The release package (release.json and its composed worlds) a deployment would deploy, or a directory 'puck assemble worlds --hosted' wrote, which is packaged first. With --install it may be omitted: the install's own composed worlds are rehearsed." };
+        var silo = new Option<string?>("--silo") { Description = "The world silo to run: Puck.World.Silo.dll (run with dotnet), its executable, or a host release's puck (run as `puck silo serve`). Required without --install." };
         var install = new Option<string?>("--install") { Description = "An install root holding a host release, installed from its channel as a hosting machine installs it: the rehearsal runs through that release's own CLI, silo, extensions and asset layout." };
         var extensions = new Option<string?>("--extensions-dir") { Description = "The extensions directory the silo searches; absent, the silo's default directories." };
         var documents = new Option<string?>("--document-directory") { Description = "The asset layout the release's documents resolve their relative paths beside, as the deployed silo's documentDirectory; absent, the current directory." };
@@ -83,7 +83,7 @@ public static class WorldReleaseRehearsal {
                 );
             }
             if ((parse.GetValue(option: silo) is not { } siloPath) || (packageDirectory is null)) {
-                return Task.FromResult(result: CliExit.Refuse(verb: "world release rehearse", what: "arguments", why: "a rehearsal without --install needs a package directory and --silo"));
+                return Task.FromResult(result: CliExit.Refuse(verb: "deployment rehearse", what: "arguments", why: "a rehearsal without --install needs a package directory and --silo"));
             }
             return RunAsync(
                 clock: clock,
@@ -112,7 +112,7 @@ public static class WorldReleaseRehearsal {
         Directory.CreateDirectory(path: outputDirectory);
         var run = await CliProcess.RunAsync(
             arguments: [
-                "world", "release", "rehearse", (packageDirectory ?? worlds), "--silo", executable, "--document-directory", worlds,
+                "deployment", "rehearse", (packageDirectory ?? worlds), "--silo", executable, "--document-directory", worlds,
                 "--output", Path.Combine(path1: outputDirectory, path2: "run"), "--mode", mode.ToString().ToLowerInvariant(),
                 "--timeout-seconds", timeoutSeconds.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
             ],
@@ -131,7 +131,7 @@ public static class WorldReleaseRehearsal {
         if (Directory.Exists(path: directory) || File.Exists(path: directory)) { throw new IOException(message: "a rehearsal requires a fresh output directory"); }
         Directory.CreateDirectory(path: directory);
         var keys = Directory.CreateDirectory(path: Path.Combine(path1: directory, path2: "keys")).FullName;
-        // A directory 'puck world prepare' wrote, holding composed documents but no manifest, is packaged here first.
+        // A directory 'puck assemble worlds --hosted' wrote, holding composed documents but no manifest, is packaged here first.
         if (!File.Exists(path: Path.Combine(path1: packageDirectory, path2: "release.json"))) {
             packageDirectory = PreparePackage(
                 directory: directory,
@@ -323,7 +323,7 @@ public static class WorldReleaseRehearsal {
             },
         };
     }
-    // Packages composed documents (a 'puck world prepare' output, or a release package's own) as the release a deployment
+    // Packages composed documents (a 'puck assemble worlds --hosted' output, or a release package's own) as the release a deployment
     // would carry: the given owner, each document's own host, a label naming the package, and placeholder source and
     // engine pins, since the rehearsal runs whichever engine it is handed rather than one a channel names.
     private static string PreparePackage(string worldsDirectory, string directory, string documentDirectory, string keys, Guid owner, string name) {
@@ -350,7 +350,7 @@ public static class WorldReleaseRehearsal {
                 store: Path.Combine(path1: directory, path2: $"{name}-package-store")
             )
         );
-        _ = WorldReleaseCommand.Prepare(
+        _ = DeploymentCommand.Prepare(
             engine: ("sha256/" + new string(c: '0', count: 64)),
             label: $"rehearsal-{name}",
             outputPath: null,
@@ -615,7 +615,7 @@ public static class WorldReleaseRehearsal {
             var host = (Path.GetFileNameWithoutExtension(path: silo) == WorldHostLayout.Executable);
 
             m_process = ChildProcess.StartRedirected(
-                arguments: (assembly ? [silo, .. arguments] : (host ? ["world", "host", "serve", .. arguments] : arguments)),
+                arguments: (assembly ? [silo, .. arguments] : (host ? ["silo", "serve", .. arguments] : arguments)),
                 fileName: (assembly ? "dotnet" : silo),
                 workingDirectory: workingDirectory
             );

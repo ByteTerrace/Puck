@@ -49,7 +49,7 @@ machines [
 The debug world commits `.deck` program selections. `DeckContentProvider` builds
 their images with `DeckTestCartridges` and `DeckProgram` on a cache miss; the
 shared derived cache keys the generator code and selection and counts misses and hits.
-`puck cartridges deck --output <dir>` exports native images for other hosts:
+`puck export deck --output <dir>` exports native images for other hosts:
 
 | Cartridge | Picture | Input |
 |---|---|---|

@@ -41,7 +41,7 @@ public abstract class ReleaseChannelHost {
         ((directory is not null) ? new DirectoryReleaseChannelHost(directory: directory, keyFile: keyFile) : Select(name: name));
 }
 /// <summary>A channel tree in a local directory, signed by a key file when it carries a release: a developer's own channel,
-/// served by <c>puck official serve</c> or read by a <see cref="Puck.Launcher.Release.DirectoryReleaseSource"/>.</summary>
+/// served by <c>puck channel serve</c> or read by a <see cref="Puck.Launcher.Release.DirectoryReleaseSource"/>.</summary>
 /// <param name="directory">The tree's root.</param>
 /// <param name="keyFile">The PKCS#8 root key file, created on first use, or <see langword="null"/> for a tree that holds
 /// nothing signed (a store of cache sets).</param>

@@ -133,7 +133,7 @@ version, and a guest reporting any other value faults `AbiMismatch` loudly at mo
 naming both. A breaking change to the cell/export shape raises the version and rebuilds the
 source-backed guests. Adding request verbs is prefix growth: existing guests retain their declared
 verb counts and mount unchanged. `puck generate wasm-stdlib` regenerates the Rust constants after either kind
-of change; `puck wasm build` rebuilds guests when their source or ABI shape changes.
+of change; `puck export wasm` rebuilds guests when their source or ABI shape changes.
 
 ### Guest exports
 

@@ -1,22 +1,32 @@
-using System.CommandLine;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Cli.Packaging;
 
-namespace Puck.Cli.Automation;
+namespace Puck.Cli.Azure;
 
 /// <summary>
-/// <c>puck bundle</c> — the release manifest a deployment bundle carries: every file with its SHA-256, bound to one
-/// commit, so a consumer can prove it deploys exactly what the producer built.
+/// The inventory the Azure application bundle carries, <c>release.json</c>: every file of the bundle with its SHA-256,
+/// bound to one commit and the stable channel, so a deployment proves it deploys exactly what the build produced.
+/// <c>puck azure build</c> writes it (<see cref="Write"/>) and <c>puck azure deploy-applications</c> checks it
+/// (<see cref="Verify"/>) before anything is deployed; <c>publish-static</c> serves the same file as the website's release
+/// marker.
 /// </summary>
-public static class BundleCommand {
-    public static int CreateManifest(string directory, string commit) {
+public static class AzureBundle {
+    /// <summary>The inventory's file name at the bundle's root.</summary>
+    public const string InventoryName = "release.json";
+
+    /// <summary>Writes the inventory over every file in the bundle, then verifies it.</summary>
+    /// <param name="directory">The bundle.</param>
+    /// <param name="commit">The full lowercase commit the bundle was built from.</param>
+    /// <exception cref="IOException">The bundle already has an inventory.</exception>
+    /// <exception cref="InvalidDataException">The written inventory does not verify.</exception>
+    public static void Write(string directory, string commit) {
         CliGit.ValidateCommit(commit: commit);
         var root = Path.GetFullPath(path: directory);
 
         if (File.Exists(path: Path.Combine(
             path1: root,
-            path2: "release.json"
+            path2: InventoryName
         ))) { throw new IOException(message: "Bundle already has a release manifest."); }
         var files = new JsonArray();
 
@@ -36,24 +46,30 @@ public static class BundleCommand {
         }
         var release = new JsonObject { ["commit"] = commit, ["channel"] = "stable", ["files"] = files };
 
-        File.WriteAllText(
+        Puck.Confinement.AtomicFile.WriteAllText(
             contents: (release.ToJsonString(options: new JsonSerializerOptions { NewLine = "\n", WriteIndented = true }) + "\n"),
             path: Path.Combine(
                 path1: root,
-                path2: "release.json"
+                path2: InventoryName
             )
         );
-        return VerifyManifest(
+        Verify(
             commit: commit,
             directory: directory
         );
     }
-    public static int VerifyManifest(string directory, string commit) {
+    /// <summary>Verifies that the inventory names this commit and the stable channel, and matches every file in the bundle
+    /// exactly: each listed file by its SHA-256, and no file it does not list.</summary>
+    /// <param name="directory">The bundle.</param>
+    /// <param name="commit">The full lowercase commit the deployment deploys.</param>
+    /// <exception cref="InvalidDataException">The inventory names another commit or channel, lists a bad path, or does not
+    /// match the files.</exception>
+    public static void Verify(string directory, string commit) {
         CliGit.ValidateCommit(commit: commit);
         var root = Path.GetFullPath(path: directory);
         var manifestPath = Path.Combine(
             path1: root,
-            path2: "release.json"
+            path2: InventoryName
         );
         var release = JsonNode.Parse(json: File.ReadAllText(path: manifestPath))!;
 
@@ -83,7 +99,7 @@ public static class BundleCommand {
             if (
                 !Puck.Abstractions.PuckPaths.IsWithin(path: path, root: root) ||
                 !paths.Add(item: relative) ||
-                (relative == "release.json")
+                (relative == InventoryName)
             ) {
                 throw new InvalidDataException(message: $"Invalid or duplicate artifact path: {relative}");
             }
@@ -107,33 +123,6 @@ public static class BundleCommand {
             (paths.Count == 0) ||
             !paths.SetEquals(other: actual)
         ) { throw new InvalidDataException(message: "The artifact file inventory is incomplete."); }
-        Console.WriteLine(value: $"Verified {paths.Count} files for {commit}.");
-        return 0;
-    }
-    public static Command Create() {
-        var directoryArgument = new Argument<string>(name: "directory") { Description = "The bundle directory." };
-        var commitArgument = new Argument<string>(name: "commit") { Description = "The full lowercase commit SHA the bundle was built from." };
-        var create = new Command(
-            description: "Write release.json over every file in the directory, then verify it.",
-            name: "create"
-        ) { directoryArgument, commitArgument };
-        var verify = new Command(
-            description: "Verify release.json names this commit and matches every file in the directory.",
-            name: "verify"
-        ) { directoryArgument, commitArgument };
-        var command = new Command(
-            description: "Create or verify deployment artifact manifests.",
-            name: "bundle"
-        ) { create, verify };
-
-        create.SetAction(action: parseResult => CreateManifest(
-            commit: parseResult.GetRequiredValue(argument: commitArgument),
-            directory: parseResult.GetRequiredValue(argument: directoryArgument)
-        ));
-        verify.SetAction(action: parseResult => VerifyManifest(
-            commit: parseResult.GetRequiredValue(argument: commitArgument),
-            directory: parseResult.GetRequiredValue(argument: directoryArgument)
-        ));
-        return command;
+        Console.WriteLine(value: $"Verified the bundle's {paths.Count} files for {commit}.");
     }
 }

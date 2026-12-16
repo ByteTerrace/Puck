@@ -54,7 +54,7 @@ public sealed partial class WorldRenderSettings {
             .Select(selector: static material => (material.Program!, material.Wrap));
     }
     /// <summary>Returns the distinct programs a world's documents declare, the default included, compiled once per
-    /// definition: the set the renderer specializes (<see cref="SdfFrame.ShadeDeclared"/>) and <c>world prepare</c>
+    /// definition: the set the renderer specializes (<see cref="SdfFrame.ShadeDeclared"/>) and <c>puck assemble</c>
     /// prewarms, one list for one definition.</summary>
     /// <param name="definition">The world definition.</param>
     /// <returns>The programs, one per identity, ordered by identity.</returns>

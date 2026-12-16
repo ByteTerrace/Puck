@@ -113,11 +113,9 @@ public static partial class AzureCommand {
             path2: "azure-applications"
         );
 
-        await PuckAsync(
-            "bundle",
-            "verify",
-            bundle,
-            commit
+        AzureBundle.Verify(
+            commit: commit,
+            directory: bundle
         );
         if (Directory.Exists(path: AzurePaths.Bundle)) { throw new IOException(message: "Use a fresh deployment workspace."); }
         CliFiles.CopyDirectory(

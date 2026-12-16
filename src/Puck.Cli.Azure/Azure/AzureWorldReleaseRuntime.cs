@@ -577,15 +577,16 @@ public static partial class AzureCommand {
         fi
         """;
     // Reads, in one Run Command, the engine the silo unit runs and whether it is active, then (when it is) the release
-    // status and private health, as one JSON object (WorldHostGuest.ProbeAsync). A machine whose bootstrap never installed
-    // its host answers as one that runs nothing.
+    // status and private health, as one JSON object (WorldHostGuest.ProbeAsync, `puck silo status`). A machine whose
+    // bootstrap never installed its host answers as one that runs nothing. Every guest script defines puck_silo
+    // (WorldGuestOutputAsync).
     private static readonly string WorldProbeScript = $$$"""
-        if [ -x {{{WorldHostLayout.HostExecutable}}} ]; then {{{WorldHostLayout.HostExecutable}}} world host probe; else printf '%s' '{"process":{"engine":null,"running":false},"status":{"code":0,"body":"no world host is installed"},"health":{"code":0,"body":"no world host is installed"}}'; fi
+        if [ -x {{{WorldHostLayout.HostExecutable}}} ]; then puck_silo status; else printf '%s' '{"process":{"engine":null,"running":false},"status":{"code":0,"body":"no world host is installed"},"health":{"code":0,"body":"no world host is installed"}}'; fi
         """;
     // The worker's loopback release-control request, bounded by the deployment's shutdown allowance. A refusal prints the
     // worker's reason, the 409 body WorldSiloReleaseControl writes, to standard error.
     private static string WorldControlRequest(AzureWorldReleaseDeployment deployment, string method, string path) =>
-        $"{WorldHostLayout.HostExecutable} world host request {method} '{path}' --timeout-seconds {deployment.ShutdownSeconds}";
+        $"puck_silo request {method} '{path}' --timeout-seconds {deployment.ShutdownSeconds}";
     // A failed request prints the worker's refusal reason to stderr, which the run-command output carries back. The
     // substitution runs under `||`, which suspends errexit inside it, so every step of a request script exits on its own
     // failure: the lock and guard carry `|| exit`, and the request runs last.

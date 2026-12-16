@@ -11,7 +11,7 @@ battery's fixtures, the Deck's board laws and the shipped test cartridges
 which mounts native images directly. Its `DeckContentProvider` prepares authored
 `*.hgd.puck` cartridges and `.deck` selections through the shared code-keyed derived-byte cache.
 
-`puck cartridges deck --output <dir>` exports native `.nes` images when needed.
+`puck export deck --output <dir>` exports native `.nes` images when needed.
 Worlds commit `.deck` sources and derive executable bytes at boot, with counted cache misses and hits.
 
 ## Documentation

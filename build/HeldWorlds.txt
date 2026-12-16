@@ -1,5 +1,5 @@
 # The world documents this checkout holds out of every validation but their own, one repository-relative source path a
-# line. `puck compile --validate` refuses a root whose references reach a listed document, directly or through the
+# line. `puck compile` refuses a root whose references reach a listed document, directly or through the
 # documents it reaches, and names the reference and the chain that reaches it; a listed document validated as the root
 # itself is not refused. An entry is removed when the ruling that holds it is lifted.
 # No world is currently held: the old debug world moved to `experimental/debug-world/`, and the fresh

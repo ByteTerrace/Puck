@@ -4,10 +4,9 @@ using Xunit;
 
 namespace Puck.Launcher.Tests.Release;
 
-/// <summary>An unsigned <c>puck publish</c>-shaped release-source tree, signed by a throwaway chain the same way
-/// the <c>self-update</c> canary mints one, round-trips through <see cref="DirectoryReleaseSource"/> and
-/// <see cref="AttestationReleaseVerifier"/> — the dry-run verb itself never signs (see
-/// <c>Puck.Cli.Publish.PublishCommand</c>).</summary>
+/// <summary>An unsigned release-source tree shaped as <c>puck channel publish</c> writes it, signed by a throwaway chain
+/// the same way the <c>self-update</c> canary mints one, round-trips through <see cref="DirectoryReleaseSource"/> and
+/// <see cref="AttestationReleaseVerifier"/>: <c>channel publish</c> never signs; <c>channel push</c> does.</summary>
 public sealed class PublishRoundTripTests : IDisposable {
     private readonly TempStagingRoot m_root = new();
 
@@ -67,8 +66,8 @@ public sealed class PublishRoundTripTests : IDisposable {
     }
     [Fact]
     public async Task UnsignedDryRunTree_VerifiesOnceSigned_ByAThrowawayChain() {
-        // The exact walk PublishCommand performs: hash each payload file into the same objects/ tree
-        // DirectoryReleaseSource reads.
+        // The walk DirectoryReleaseSource.Publish performs for `puck channel publish`: hash each payload file into the
+        // same objects/ tree DirectoryReleaseSource reads.
         var objectsStore = new ContentAddressedStore(root: m_root.RootPath);
         var fileBytes = "puck.world payload byte content"u8.ToArray();
         var hash = objectsStore.Put(content: fileBytes);

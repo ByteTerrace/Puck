@@ -1,16 +1,14 @@
 using System.CommandLine;
 
-using Puck.Cli.Cartridges;
-using Puck.Cli.Firmware;
+using Puck.Cli.Export;
 
 namespace Puck.Cli.Content.Tests;
 
-/// <summary>The verbs this suite's laws invoke, composed the way the <c>puck</c> root composes them: cartridges and
-/// firmware.</summary>
+/// <summary>The verbs this suite's laws invoke, composed the way the <c>puck</c> root composes them: export.</summary>
 internal static class SuiteRoot {
     public static RootCommand Create() => CliRoot.Compose(
         description: "The verbs Puck.Cli.Content.Tests invokes.",
-        verbs: [CartridgesCommand.Create(), FirmwareCommand.Create()]
+        verbs: [ExportCommand.Create()]
     );
     public static int Invoke(string[] args) => CliRoot.Invoke(
         args: args,

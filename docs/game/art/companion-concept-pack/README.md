@@ -1114,7 +1114,7 @@ mark cached on another server would both give the Moth a false direction.
 5. **Prove it from the player’s camera.** Give the companion a focused
    debug lab reached from the gallery and reuse the Moth and the
    standard companion there. Compile the authored document with
-   `puck compile --validate`. In the settled lab, cycle all eight cues
+   `puck compile`, which validates it. In the settled lab, cycle all eight cues
    once bakes have finished, `world.residency` reads `all-landed`, and
    the lighting has settled. Play a moving chase in daylight and at
    dusk. Repeat with hue removed, speech muted, and reduced motion. A

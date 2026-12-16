@@ -2,13 +2,13 @@ using Puck.AdvancedGamingBrick;
 using Puck.Assets;
 using Puck.World;
 using Puck.World.Client;
-using System.CommandLine;
 using System.Text.Json;
 
 namespace Puck.Cli;
 
-/// <summary>Prewarms the source-backed products runtime loaders consume, into a player package.</summary>
-public static class PlayerDerivedProducts {
+/// <summary>Prewarms the source-backed products runtime loaders consume (the AGB BIOS, the Rust guests, a map's ground)
+/// into an assembled World folder's shipping cache, so the folder's engine reads them rather than deriving them.</summary>
+public static class WorldDerivedProducts {
     /// <summary>The derived products a set of world definitions reference: the AGB BIOS when a machine of the AGB engine
     /// takes the bundled firmware, and each authored Rust guest variant an addon row's module path names.</summary>
     public sealed class Needs {
@@ -47,21 +47,8 @@ public static class PlayerDerivedProducts {
         }
     }
 
-    /// <summary>Creates the shared player-cache preparation command, which prewarms every product the engine can
-    /// derive.</summary>
-    /// <returns>The prewarm command.</returns>
-    public static Command Create() {
-        var output = CliOptions.Output(description: "Player directory receiving the prewarmed derived cache.", required: true);
-        var command = new Command(description: "Produce the AGB BIOS and every Rust addon cache for a player build; needs clang and ld.lld, and a Rust toolchain with wasm32-unknown-unknown.", name: "prewarm") { output };
-
-        command.SetAction(action: result => {
-            Prepare(output: Path.GetFullPath(path: result.GetRequiredValue(option: output)), agbBios: true, guests: WasmGuestBuild.ReadBuilds(), maps: []);
-            return 0;
-        });
-        return command;
-    }
     /// <summary>Produces the named derived products without copying repository binaries.</summary>
-    /// <param name="output">The player's asset or executable directory.</param>
+    /// <param name="output">The World folder: its executable directory, whose shipping cache receives the products.</param>
     /// <param name="agbBios">Whether to produce the native AGB BIOS.</param>
     /// <param name="guests">The authored Rust guest variants to produce.</param>
     /// <param name="maps">The definitions whose map's ground to derive (<see cref="Needs.Maps"/>).</param>

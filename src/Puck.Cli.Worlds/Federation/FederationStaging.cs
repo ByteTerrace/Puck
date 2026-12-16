@@ -9,7 +9,7 @@ namespace Puck.Cli;
 
 /// <summary>One authority's throwaway federation identity: a fresh ECDSA P-256 key, its self-certifying domain
 /// fingerprint and its SPKI bytes, ready to pin into a peer's admission row. The one place a staged run's keys are made,
-/// whether a canary leg, a benchmark pair or <c>world federate</c> stages them.</summary>
+/// whether a canary leg, a benchmark pair or <c>puck federate</c> stages them.</summary>
 /// <param name="Domain">The hex digest of the public key, which a pinned row names as its domain.</param>
 /// <param name="PublicKeyBase64">The base64 SPKI the pinned row carries.</param>
 /// <param name="Pkcs8">The private key as <c>--federation-key-file</c> reads it.</param>

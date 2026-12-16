@@ -8,7 +8,7 @@ using Puck.Storage;
 namespace Puck.Cli.Automation;
 
 /// <summary>Keeps the MCP front's TLS state (certificate, key and ACME account) in the world owner's private store,
-/// <c>puck world host tls</c>. The front keeps that state in its data directory on the machine's own disk, so without
+/// <c>puck silo tls</c>. The front keeps that state in its data directory on the machine's own disk, so without
 /// the keeper every fresh machine would register a new ACME account and issue a new certificate for the same name, and
 /// Let's Encrypt allows only five new certificates per exact set of names in seven days.
 /// <para>The invariant: only the holder of the issuance lease lets the front start without a fresh certificate in hand.

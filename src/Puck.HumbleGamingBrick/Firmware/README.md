@@ -8,7 +8,7 @@ milliseconds are counted on stderr. Callers receive private bytes.
 
 Only source and the [firmware notices](LICENSE) are committed. The generated
 images use the adjacent Apache-2.0 or MIT licenses. Export images when needed with
-`puck firmware hgb --output <dir>`. Run the HGB Post `bundled-firmware`,
+`puck export hgb-boot --output <dir>`. Run the HGB Post `bundled-firmware`,
 `firmware-reconfigure` and `boot-rom-handoff` stages after changing the generator.
 The [Forge guide](../../../docs/emulation/hgb/forge.md#the-authored-boot-roms)
 owns presentation, header checks, hardware handoff and the limits of the

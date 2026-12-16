@@ -3,18 +3,18 @@ using System.CommandLine;
 using Puck.Cli.Analysis;
 using Puck.Cli.Affected;
 using Puck.Cli.Architecture;
+using Puck.Cli.Assemble;
 using Puck.Cli.Automation;
 using Puck.Cli.Baselines;
 using Puck.Cli.Branding;
 using Puck.Cli.Bench;
 using Puck.Cli.Canary;
 using Puck.Cli.CartridgeCost;
-using Puck.Cli.Cartridges;
 using Puck.Cli.Channel;
 using Puck.Cli.Counters;
 using Puck.Cli.Deps;
 using Puck.Cli.Docs;
-using Puck.Cli.Firmware;
+using Puck.Cli.Export;
 using Puck.Cli.Format;
 using Puck.Cli.Gate;
 using Puck.Cli.Host;
@@ -28,7 +28,6 @@ using Puck.Cli.Motion;
 using Puck.Cli.NuGet;
 using Puck.Cli.Official;
 using Puck.Cli.Packaging;
-using Puck.Cli.PublishRelease;
 using Puck.Cli.PullRequest;
 using Puck.Cli.Qualification;
 using Puck.Cli.Scan;
@@ -112,20 +111,21 @@ public static class PuckRootCommand {
             AgentsCommand.Create(),
             ArchitectureCommand.Create(),
             ArtifactsCommand.Create(),
+            AssembleCommand.Create(),
             .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
             AnatomyCommand.Create(),
             BenchRunner.Create(sampleHost: BenchHost()),
             BenchmarkCommand.Create(sampleHost: BenchHost()),
-            BundleCommand.Create(),
             CanaryCommand.Create(),
             CartridgeCostCommand.Create(),
-            CartridgesCommand.Create(),
-            ChannelCommand.Create(),
+            ChannelCommand.Create(clock: clock),
             CountersCommand.Create(),
             DeclarationsCommand.Create(),
+            DeploymentCommand.Create(clock: clock),
             DepsCommand.Create(),
             DocsCommand.Create(),
-            FirmwareCommand.Create(),
+            ExportCommand.Create(),
+            FederateCommand.Create(),
             FormatCommand.Create(),
             GenerateCommand.Create(products: Products(clock: clock)),
             GateCommand.Create(clock: clock),
@@ -141,18 +141,16 @@ public static class PuckRootCommand {
             MotionCommand.Create(),
             NuGetCommand.Create(),
             OfficialCommand.Create(),
-            PublishCommand.Create(),
             PullRequestCommand.Create(),
             QualifyCommand.Create(),
             ReferencesCommand.Create(),
             ScanCommand.Create(),
             SearchCommand.Create(),
             shaders,
+            SiloCommand.Create(clock: clock),
             SweepCommand.Create(),
             SymbolCommand.Create(),
-            WasmBuildCommand.Create(),
             WorktreeReportCommand.Create(clock: clock),
-            WorldCommand.Create(clock: clock),
             .. WorldsRoot.Verbs(),
         ]);
 

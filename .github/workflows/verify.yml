@@ -140,7 +140,7 @@ jobs:
         with:
           artifact: nuget-packages
       - name: Run the compiled world authentication and recovery tests
-        run: puck artifacts test-world
+        run: puck artifacts test --set world
       - if: always()
         name: Upload world verification results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

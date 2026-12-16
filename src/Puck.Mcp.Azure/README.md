@@ -12,7 +12,7 @@ project only connects them to MCP.
 ## Installation
 
 Publish the project into a host's extensions directory beside `Puck.Mcp`, as
-`puck world host build --extension` does:
+`puck assemble host --extension` does:
 
 ```text
 dotnet publish src/Puck.Mcp.Azure -c Release -o extensions/Puck.Mcp.Azure

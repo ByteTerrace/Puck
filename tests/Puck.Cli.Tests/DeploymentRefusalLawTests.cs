@@ -4,10 +4,10 @@ using Xunit;
 
 namespace Puck.Cli.Tests;
 
-/// <summary>CONTRACT UNDER TEST: a refused <c>puck world release</c> operation, run as the real <c>puck</c> process,
+/// <summary>CONTRACT UNDER TEST: a refused <c>puck deployment</c> operation, run as the real <c>puck</c> process,
 /// exits refused with a one-line diagnostic naming its reason and no unhandled-exception trace
 /// (<c>WorldReleaseRollbackTests</c> holds the rollback rules themselves).</summary>
-public sealed class WorldReleaseRefusalLawTests {
+public sealed class DeploymentRefusalLawTests {
     [InlineData("status", "missing")]
     [InlineData("exercise", "Host configuration directory does not exist")]
     [Theory]
@@ -22,7 +22,7 @@ public sealed class WorldReleaseRefusalLawTests {
             WorkingDirectory = temporary.RootPath,
         };
 
-        foreach (var argument in new[] { CliPaths.Tool, "world", "release", verb, Path.Combine(
+        foreach (var argument in new[] { CliPaths.Tool, "deployment", verb, Path.Combine(
             path1: temporary.RootPath,
             path2: "missing"
         ) }) {
@@ -43,7 +43,7 @@ public sealed class WorldReleaseRefusalLawTests {
 
         Assert.StartsWith(
             actualString: diagnostic,
-            expectedStartString: $"puck world release {verb}: "
+            expectedStartString: $"puck deployment {verb}: "
         );
         Assert.Contains(
             actualString: diagnostic,

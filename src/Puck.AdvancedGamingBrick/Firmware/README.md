@@ -17,16 +17,16 @@ bitmap; branding is presentation, not cartridge admission or copy protection.
 
 ## Rebuilding
 
-The repository command is `puck firmware agb`. Runtime loads use the same counted
+The repository command is `puck export agb-bios`. Runtime loads use the same counted
 `DerivedBytes` cache through `AgbFirmwareCompiler`, keyed by sources, deriving code
 and LLVM identity. A miss compiles the sources; missing `clang` or `ld.lld` is
 refused by name with the [machine setup](../../../docs/contributing.md#pinned-toolchains) link.
-Player publishing and `world prepare` prewarm the cache for toolchain-free players.
+`puck assemble` prewarms the cache for toolchain-free players and silos.
 The repository contains only the sources and notices.
 From the repository root with LLVM installed:
 
 ```powershell
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll firmware agb --source src/Puck.AdvancedGamingBrick/Firmware --output artifacts/firmware/puck-agb.bin --clang "C:/Program Files/LLVM/bin/clang.exe" --linker "C:/Program Files/LLVM/bin/ld.lld.exe"
+dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll export agb-bios --source src/Puck.AdvancedGamingBrick/Firmware --output artifacts/firmware/puck-agb.bin --clang "C:/Program Files/LLVM/bin/clang.exe" --linker "C:/Program Files/LLVM/bin/ld.lld.exe"
 ```
 
 The command exports a fresh image; it never compares an image with committed bytes.

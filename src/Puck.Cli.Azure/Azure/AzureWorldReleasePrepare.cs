@@ -8,7 +8,7 @@ using Puck.World.Server;
 namespace Puck.Cli.Azure;
 
 public static partial class AzureCommand {
-    // The hosted inventory of a directory 'puck world prepare' wrote: its composed documents, in ordinal order. A host
+    // The hosted inventory of a directory 'puck assemble worlds --hosted' wrote: its composed documents, in ordinal order. A host
     // release keeps the authored worlds directory beside them (.puck sources, schemas, notes), which is never an inventory
     // member.
     private static string[] HostedWorldFiles(string directory) => [.. Directory.EnumerateFiles(
@@ -35,7 +35,7 @@ public static partial class AzureCommand {
     /// <param name="outputs">The deployment's outputs.</param>
     /// <param name="revision">The full source commit the release was built from.</param>
     /// <param name="engine">The payload identity of the host release that runs the release.</param>
-    /// <param name="sourceDirectory">The directory <c>puck world prepare</c> wrote the composed documents into.</param>
+    /// <param name="sourceDirectory">The directory <c>puck assemble worlds --hosted</c> wrote the composed documents into.</param>
     /// <param name="assetDirectory">The local copy of the asset layout the host release ships the documents into
     /// (<see cref="LocalWorldsDirectory"/>): every document validates beside it, as the deployed silo resolves its
     /// relative paths beside <see cref="WorldHostLayout.OfficialDocumentDirectory"/>. Never packaged; the engine's release retains it.</param>
@@ -113,7 +113,7 @@ public static partial class AzureCommand {
                 var name = WorldDocumentName.OfDocumentFile(path: Path.GetFileName(path: file));
 
                 _ = SafeName.Parse(candidate: name);
-                // Only parsed here and published undrawn, draw sites and all: WorldReleaseCommand.Prepare below reads
+                // Only parsed here and published undrawn, draw sites and all: DeploymentCommand.Prepare below reads
                 // every definition this writes back through the admission proof.
                 if (!WorldDefinitionFileSource.TryParseDocument(
                     definition: out var parsed,
@@ -172,7 +172,7 @@ public static partial class AzureCommand {
                 path: siloPath,
                 value: silo
             );
-            WorldReleaseCommand.Prepare(
+            DeploymentCommand.Prepare(
                 package,
                 siloPath,
                 null,

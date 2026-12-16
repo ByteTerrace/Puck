@@ -121,7 +121,7 @@ public static partial class WorldDefinitionLoader {
         }
         return true;
     }
-    /// <summary>Reads a composed definition a release publishes (<c>puck world prepare</c>, <c>puck world release</c>,
+    /// <summary>Reads a composed definition a release publishes (<c>puck assemble worlds --hosted</c>, <c>puck deployment</c>,
     /// the official package scan, a release bootstrap) and returns it undrawn: draws are instance state, filled when an
     /// instance admits the published bytes under its own identity, so a published definition never carries one
     /// instance's cells. The read still proves the document admits: a copy is drawn for

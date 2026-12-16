@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace Puck.Launcher.Release;
 
-/// <summary>The names inside a player build (<c>puck world player</c>'s folder, and so a player release's payload) that its
+/// <summary>The names inside a player build (<c>puck assemble player</c>'s folder, and so a player release's payload) that its
 /// producer, its publisher and its installer agree on.</summary>
 public static class PlayerBuildLayout {
     /// <summary>The build's record: its world, cache directory, backends, targets and how each boot went.</summary>
@@ -60,7 +60,7 @@ public static class PlayerBuildLayout {
         return (why is null);
     }
     /// <summary>Returns whether this process runs from a complete player build: an installed player release or a
-    /// finished <c>puck world player</c> folder, the build a player runs, which never bakes.</summary>
+    /// finished <c>puck assemble player</c> folder, the build a player runs, which never bakes.</summary>
     /// <returns>Whether the process's base directory holds a complete player build.</returns>
     public static bool ProcessRunsAsPlayer() => TryReadComplete(folder: AppContext.BaseDirectory, record: out _, why: out _);
 }

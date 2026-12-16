@@ -2900,14 +2900,13 @@ same state (`WorldViewGraphTierLawTests`). A package row names no tier.
 
 ### The build's package store
 
-A world package names its pipelines by source, and its release compile builds
-them. The tree run of `puck compile` that compiles a package
-(`puck compile --tree <package> --output <out>`) reads every `views.graphs` row
-that names a `source` in every world
-it compiled, resolves each row's source from the document's place in the tree,
-and writes that source's package into the store at the output's root,
-`packages/`, beside the package's root document, where a boot of that document
-reads it. `ShaderPackager.StoreAsync` writes it under the
+A world package names its pipelines by source, and its assembly builds them.
+The run that lays a package out
+(`puck assemble worlds <package> --output <folder>`, which writes into
+`<folder>/worlds/`) reads every `views.graphs` row that names a `source` in
+every world it compiled, resolves each row's source from the document's place
+in the tree, and writes that source's package into the store at the root of
+the laid-out tree, `worlds/packages/`, where a boot reads it. `ShaderPackager.StoreAsync` writes it under the
 source's key, `ShaderPackager.KeyOf`: a content pin over the document's logical
 path, the name the pipeline plans under, every file of the closure with its
 pin, and each pass's name, interface hash and generated declarations' pin. A

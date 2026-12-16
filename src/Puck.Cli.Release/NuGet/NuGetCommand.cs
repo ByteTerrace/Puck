@@ -190,7 +190,26 @@ public static class NuGetCommand {
         )
         );
     }
-    private static async Task PackAsync(string root, string output, bool noBuild) {
+    private static async Task<int> PackAsync(string root, string output, bool noBuild, int waitSeconds, CancellationToken cancellationToken) {
+        // A pack that builds restores and compiles the whole packable graph, so it runs under the heavy lease, as every
+        // build this CLI runs on a shared machine does; a --no-build pack reads outputs a build already wrote.
+        IDisposable hold;
+
+        if (noBuild) {
+            hold = HeavyLease.Unheld;
+        } else {
+            try {
+                hold = WorldAdmission.HoldHeavy(cancellationToken: cancellationToken, verb: "nuget pack", waitSeconds: waitSeconds);
+            } catch (Exception exception) when (exception is HostAdmissionRefusedException or TimeoutException) {
+                return CliExit.Refuse(verb: "nuget pack", what: "the heavy lease", why: exception.Message);
+            }
+        }
+        using (hold) {
+            await PackBatchAsync(noBuild: noBuild, output: output, root: root).ConfigureAwait(continueOnCapturedContext: false);
+        }
+        return CliExit.Success;
+    }
+    private static async Task PackBatchAsync(string root, string output, bool noBuild) {
         RequireEmpty(output: output);
         var version = ReadVersion(root: root);
         var projects = Packaging.PackableProjects.Discover(root: root).Select(selector: project => project.File).ToArray();
@@ -280,11 +299,19 @@ public static class NuGetCommand {
     }
     private static async Task<int> PushAsync(string directory) {
         var root = RepositoryPaths.RequireRoot();
-        var release = Verify(
-            commit: await ExpectedCommitAsync(root: root),
-            directory: directory,
-            version: ReadVersion(root: root)
-        );
+        JsonObject release;
+
+        try {
+            release = Verify(
+                commit: await ExpectedCommitAsync(root: root),
+                directory: directory,
+                version: ReadVersion(root: root)
+            );
+        } catch (InvalidDataException exception) {
+            // A batch whose manifest or files disagree with this run is a failed check, and nothing is pushed.
+            Console.Error.WriteLine(value: $"puck nuget push: {exception.Message}");
+            return CliExit.Failed;
+        }
 
         if (string.IsNullOrEmpty(value: Environment.GetEnvironmentVariable(variable: "NUGET_API_KEY"))) { throw new InvalidOperationException(message: "NUGET_API_KEY is required for publishing."); }
         // The SDK reads NUGET_API_KEY from the environment; it is never logged or placed in an argument.
@@ -454,13 +481,18 @@ public static class NuGetCommand {
     private static async Task<int> VerifyBatchAsync(string directory) {
         var root = RepositoryPaths.RequireRoot();
 
-        Verify(
-            commit: await ExpectedCommitAsync(root: root),
-            directory: directory,
-            version: ReadVersion(root: root)
-        );
+        try {
+            Verify(
+                commit: await ExpectedCommitAsync(root: root),
+                directory: directory,
+                version: ReadVersion(root: root)
+            );
+        } catch (InvalidDataException exception) {
+            Console.Error.WriteLine(value: $"puck nuget verify: {exception.Message}");
+            return CliExit.Failed;
+        }
         Console.WriteLine(value: "Release manifest and artifact checksums verified.");
-        return 0;
+        return CliExit.Success;
     }
 
     public static Command Create() {
@@ -473,10 +505,11 @@ public static class NuGetCommand {
         var packOutputOption = CliOptions.Output(description: "The empty directory to pack into; absent, artifacts/packages.");
         var selectionArgument = new Argument<string>(name: "ids") { Description = "all, or comma-separated full package IDs." };
         var noBuildOption = new Option<bool>(name: "--no-build") { Description = "Pack the already compiled outputs without restoring or building." };
+        var waitOption = HeavyLease.WaitOption();
         var pack = new Command(
             description: "Pack and validate every opted-in project at the shared version.",
             name: "pack"
-        ) { packOutputOption, noBuildOption };
+        ) { packOutputOption, noBuildOption, waitOption };
         var prepare = new Command(
             description: "Select a batch, verify its internal dependency closure, and copy it with a release.json manifest.",
             name: "prepare"
@@ -496,12 +529,14 @@ public static class NuGetCommand {
             pack, prepare, verify, push, NuGetReleaseCommand.Gate(), NuGetReleaseCommand.Tag(), NuGetReleaseCommand.Release(), NuGetReleaseCommand.VerifyPublished(), NuGetReleaseCommand.Smoke(),
         };
 
-        command.Detail(detail: "prepare, verify, and push use the shared version and GITHUB_SHA (or git HEAD).");
+        command.Detail(detail: "prepare, verify, and push use the shared version and GITHUB_SHA (or git HEAD). pack without --no-build restores and builds under the heavy lease (--wait). verify and push exit 1 when the batch's manifest or a file's checksum disagrees with this run, and push then pushes nothing.");
 
-        pack.SetAction(action: (parseResult, _) => PackAsync(
+        pack.SetAction(action: (parseResult, cancellationToken) => PackAsync(
+            cancellationToken: cancellationToken,
             noBuild: parseResult.GetValue(option: noBuildOption),
             output: Path.GetFullPath(path: (parseResult.GetValue(option: packOutputOption) ?? RepositoryPaths.Artifact(relativePath: "packages"))),
-            root: RepositoryPaths.RequireRoot()
+            root: RepositoryPaths.RequireRoot(),
+            waitSeconds: parseResult.GetValue(option: waitOption)
         ));
         prepare.SetAction(action: (parseResult, cancellationToken) => PrepareBatchAsync(
             cancellationToken: cancellationToken,

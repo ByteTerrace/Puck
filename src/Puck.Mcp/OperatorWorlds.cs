@@ -115,7 +115,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
 
     /// <summary>The arguments <c>puck_world_start</c> takes.</summary>
     internal static readonly McpInput StartArguments = new(
-        McpParameter.Text(name: "document", description: "World package, .puck source, or JSON: relative to the checkout (its worlds/), or an absolute path such as a tree puck world federate staged.", @default: DefaultDocument),
+        McpParameter.Text(name: "document", description: "World package, .puck source, or JSON: relative to the checkout (its worlds/), or an absolute path such as a tree puck federate staged.", @default: DefaultDocument),
         McpParameter.Text(name: "checkout", description: "Absolute path to the adapter's checkout (default) or a worktree of its repository."),
         McpParameter.Shaped(name: "backend", admits: static value => ((value.ValueKind == JsonValueKind.String) && (Puck.World.WorldBackendTokens.Parse(token: value.GetString()) is not null)),
             schema: """{"type":"string","enum":["directx","vulkan"],"description":"Graphics backend (--backend); vulkan builds SPIR-V."}"""),
@@ -318,7 +318,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         holder ??= lane!;
         // What a start pins to the checkout is the build, never where the document lies: a document is data the World
         // compiles and validates at boot, resolving its references from its own directory, so a tree staged outside the
-        // checkout (puck world federate's) boots as one under worlds/ does, and one whose references do not resolve
+        // checkout (puck federate's) boots as one under worlds/ does, and one whose references do not resolve
         // exits before its attachment with the World's own refusal.
         var path = Path.GetFullPath(path: Path.Combine(path1: checkout, path2: document));
 

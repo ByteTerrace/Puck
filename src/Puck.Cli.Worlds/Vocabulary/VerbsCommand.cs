@@ -96,7 +96,7 @@ public static class VerbsCommand {
             then windowed (a GPU leg), and reads each boot's world.affordances manifest: every
             registered verb with its bindability and audience. The union of the engine's verbs,
             never the world's authored commands, is written as the catalog Puck.World.Vocabulary
-            embeds (WorldConsoleVerbCatalog). `puck compile --validate` checks a document's
+            embeds (WorldConsoleVerbCatalog). `puck compile` (and `puck lint`) checks a document's
             `commands` rows against it where no World runs, refusing an engine-verb name, an
             operator or unbindable line and a line calling a verb no boot shape registers; a live
             registry reads it so a line naming a verb only a rendered World registers passes a

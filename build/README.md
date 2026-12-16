@@ -32,10 +32,11 @@ stale one, and collects the rest.
 
 The engine's build compiles no world. A world is an asset package
 (`worlds/<id>/`) that `Puck.World --world <folder>` boots from its sources, and
-a release publish compiles it beside the published engine with
-`puck compile --tree <package> --output <publish>/worlds/<id>`, which writes its
-documents, compiled worlds and shader package store and copies every other file
-of the package ([engine overview](../docs/overview.md)).
+a release publish assembles it beside the published engine with
+`puck assemble worlds <package> --output <publish>`, which lays the packages the
+world reads into `<publish>/worlds/` (their documents, compiled worlds and
+shader package store, every other file copied) and prewarms the products they
+reference into `<publish>/derived/` ([engine overview](../docs/overview.md)).
 No build step writes a world document into `src/` or `worlds/`, so there is
 nothing to ignore there: an untracked `*.world.json` in either tree is an error
 that `WorldDocumentOutputLawTests` names.

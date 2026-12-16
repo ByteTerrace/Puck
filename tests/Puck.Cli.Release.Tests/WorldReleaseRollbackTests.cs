@@ -96,7 +96,7 @@ public sealed class WorldReleaseRollbackTests {
             error.Message
         );
         Assert.Contains(
-            "puck world release resume",
+            "puck deployment resume",
             error.Message
         );
     }

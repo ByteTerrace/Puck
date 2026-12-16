@@ -65,10 +65,10 @@ The document loader validates against that same registry before host constructio
 Other providers are refused until eligible world placement and exclusive ownership are implemented.
 See [deployment](../../docs/contributing.md) for the production endpoint and release process.
 
-The official host release (`puck world host build`) publishes `Puck.World.Azure`,
+The official host release (`puck assemble host`) publishes `Puck.World.Azure`,
 both Gaming Brick forges, `Puck.Mcp`, and `Puck.Mcp.Azure` into separate named
 directories under the installed version's `extensions`, including each extension's
-dependencies and dependency manifest. The CLI that hosts the silo (`puck world host
+dependencies and dependency manifest. The CLI that hosts the silo (`puck silo
 serve`, with or without its MCP front) discovers that directory beside its own
 assemblies. Merely placing assemblies
 beside the CLI does not install them into the silo. Registering a provider does
@@ -109,7 +109,7 @@ address does not narrow the sockets it opens.
 A hosted world document arrives from the store as bytes, so it has no file to
 sit beside. The silo document's optional `documentDirectory` names the
 directory its relative paths resolve against instead: a machine's cartridge,
-an asset row's source, a pipeline. It is the directory `puck world prepare`
+an asset row's source, a pipeline. It is the directory `puck assemble worlds --hosted`
 wrote the composed documents into, inside the authored layout the host release
 ships beside them, so a hosting machine's silo documents name `worlds`, resolved
 against the installed version directory its unit runs in, and a prepared
@@ -309,7 +309,7 @@ activation's fence and requires recovery.
   when it admits the bytes, and a release bootstrap of the same composed document
   finds the published bytes equal.
   The standalone silo has no source composer: prepare `.puck` sources with
-  `puck world prepare worlds/debug --output <hosted-worlds>`, retain the authored
+  `puck assemble worlds worlds/debug --hosted --output <hosted-worlds>`, retain the authored
   assets beside those outputs, and publish the resulting `.world.json` paths.
 - `SiloConsoleRouting`—one `TextCommandSession` per admitted row, created
   and retired in the same tick-thread mailbox action that admits/retires the
@@ -439,7 +439,7 @@ recovery against the same store. The Azure workflow's page owns resource names, 
 operator setup.
 
 Hosted neighbour definitions must already be composed and use canonical world
-file names. `puck world prepare` prepares the primary world and its references with the
+file names. `puck assemble worlds --hosted` composes the primary world and its references with the
 engine composer, rebasing nested machine asset paths to the shared worlds
 directory. A colocated row with neither `host.authority` nor `host.listen` signs
 as its stable instance name, matching `WorldServer.AuthorityIdentity`, and opens

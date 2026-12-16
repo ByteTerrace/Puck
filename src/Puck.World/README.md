@@ -191,7 +191,7 @@ over framework types to the JIT, `System.Text.Json`'s metadata for the document
 model most of them, because the precompiler cannot reach them outside the
 framework's version bubble. A composite image puts the framework and Puck in
 one bubble (`-p:PublishReadyToRunComposite=true` with a self-contained
-publish), and `puck world player` publishes that way. Read a boot's JIT work
+publish), and `puck assemble player` publishes that way. Read a boot's JIT work
 with `host.memory`'s `jit methods` just after `world.status`: an IL build
 compiles roughly twice what a per-assembly image leaves, and a composite image
 leaves about a tenth of that. The count keeps growing while the World runs,
@@ -234,7 +234,7 @@ A document reference inside a world (`imports`, `references`) names a
 document, such as `games/poker`, never a file. It resolves to the `.puck`
 source beside the referrer when one exists and to the `.world.json` document
 otherwise, so a package's source tree and its compiled copy
-(`puck compile --tree`, which carries compiled documents) boot the same worlds.
+(`puck assemble worlds`, which carries compiled documents) boot the same worlds.
 
 A `.puck` source compiles once: the boot, every import it reads, and
 `world.reload` compile through one cache, kept per user in `compilations` under
@@ -377,7 +377,7 @@ one's `disclosure`. The operator edits them on the running authority with no
 restart or reload: `world.admission add <row-json>` upserts a row (keyed by
 domain, subject and arrival kind), `world.admission pin <subject>
 <spki-base64>` upserts the row that trusts one P-256 key signing directly as
-that subject (`WorldAdmissionEntry.Pin`, the row `puck world federate` writes),
+that subject (`WorldAdmissionEntry.Pin`, the row `puck federate` writes),
 and `world.admission remove <domain> [subject]` drops the identity's rows. Each
 is a journalled `admission` mutation, so `world.undo`, `world.save` and
 checkpoints carry it. A peer already connected under a removed or narrowed row
@@ -832,7 +832,7 @@ names an instance of a
 one-pass graph, or a shader package directory written by
 `puck shaders package`, which loads from its precompiled binaries with its
 source tree gone and no compiler on the machine. A document or shader source
-loads the package `puck compile --tree` stored for it in `packages/` beside the
+loads the package `puck assemble worlds` stored for it in `packages/` beside the
 booted document when one matches, which is every source a compiled package's
 worlds name, and otherwise
 compiles in the background, which needs `dxc`; without `dxc` it is refused by

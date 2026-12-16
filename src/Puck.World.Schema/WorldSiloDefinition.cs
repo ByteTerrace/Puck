@@ -120,7 +120,7 @@ public sealed record WorldSiloLifecycle(
 /// <param name="Release">Optional managed release identity and private deployment-group admission binding.</param>
 /// <param name="DocumentDirectory">The directory every hosted world document's relative paths (machine content, assets)
 /// resolve beside, as a local World resolves them beside its document's file: the directory
-/// <c>puck world prepare</c> wrote the composed documents into, inside the authored asset layout the image ships. A
+/// <c>puck assemble worlds --hosted</c> wrote the composed documents into, inside the authored asset layout the image ships. A
 /// relative value resolves against the silo's working directory. <see langword="null"/> gives hosted documents no
 /// directory, and a relative path one authors is refused by name.</param>
 /// <param name="Issuer">The attestation issuer this silo runs for players, or <see langword="null"/> when it vouches for

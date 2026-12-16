@@ -7,7 +7,7 @@ using Puck.World.Server;
 namespace Puck.Cli.Automation;
 
 /// <summary>The guest verbs a deploying controller runs on a hosting machine through its provider's remote command
-/// (<c>puck world host guard|probe|request</c>): each reads the machine record (<see cref="WorldHostMachine"/>) for its
+/// (<c>puck silo guard|status|request</c>): each reads the machine record (<see cref="WorldHostMachine"/>) for its
 /// store, owner and ports, so a guest command carries only what changes per effect, and each prints what the controller
 /// parses. They replace the shell, Python and curl a guest command once carried.</summary>
 public static class WorldHostGuest {
@@ -54,7 +54,7 @@ public static class WorldHostGuest {
         var store = WorldHostStore.Open(owner: machine.Owner, store: machine.Store);
 
         if (await WorldReleaseGuestGuard.CheckAsync(cancellationToken: cancellationToken, groups: store.Groups, request: guard).ConfigureAwait(continueOnCapturedContext: false) is { } refusal) {
-            Console.Error.WriteLine(value: $"world release guest guard refused: {refusal}");
+            Console.Error.WriteLine(value: $"puck silo guard: refused: {refusal}");
             return 1;
         }
         return 0;

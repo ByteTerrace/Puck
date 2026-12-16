@@ -32,7 +32,6 @@ public static class WorldsRoot {
         PuckMigrateCommand.Create(),
         ReachCommand.Create(),
         TestCommand.Create(),
-        PlayerDerivedProducts.Create(),
     ];
     /// <summary>This assembly's generated products, which <c>puck generate</c> holds.</summary>
     /// <returns>library, verbs and vocabulary.</returns>

@@ -6,7 +6,7 @@ namespace Puck.World;
 
 /// <summary>The engine's console verbs as every boot shape registers them (headless and rendered), read from the
 /// generated catalog this assembly embeds (<c>Assets/puck.console.verbs.json</c>, written by <c>puck generate verbs</c>). It
-/// answers for the registry where none exists, so <c>puck compile --validate</c> refuses an authored command that
+/// answers for the registry where none exists, so <c>puck compile</c> refuses an authored command that
 /// takes an engine verb's name, calls an operator or unbindable verb, or calls a verb no shape registers, before any
 /// World boots; and a live registry reads it (<see cref="CommandRegistry.UseVerbCatalog"/>) so an authored line
 /// naming a verb only another shape registers is admitted and refused at dispatch instead.</summary>

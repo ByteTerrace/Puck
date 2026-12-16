@@ -2081,7 +2081,7 @@ source resolves exactly as the document it compiles to, and keeps the `.world.js
 name as its identity.
 A release publishes a definition undrawn, since draws are instance state:
 `WorldDefinitionLoader.TryReadPublishable` returns the parsed, undrawn document once a copy
-drawn for the boot instance admits, and `puck world prepare`, `puck world release`, the
+drawn for the boot instance admits, and `puck assemble worlds --hosted`, `puck deployment`, the
 official package scan and a release bootstrap read through it; `WorldDefinitionLoader.TryProvePublishable` is
 that same proof for a definition already parsed, which a release metadata transition runs on both of its packages.
 The loader's byte-level doors and the release store's read of its packages parse through

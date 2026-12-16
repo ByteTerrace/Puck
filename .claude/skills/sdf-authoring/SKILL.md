@@ -42,7 +42,7 @@ Quick geometric traps:
 ## Edit and inspect
 
 ```text
-puck compile --validate <file>.puck
+puck lint <file>.puck
 puck creation stats --world <file>.puck --prototype <id> [--choose <register>=<value>]
 puck mesh audit --world <file>.puck [--choose <register>=<value>]
 puck mesh preview <file>.puck --prototype <id>

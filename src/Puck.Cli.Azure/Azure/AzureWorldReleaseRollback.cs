@@ -87,16 +87,16 @@ public static partial class AzureCommand {
     /// <summary>Selects the retained pair before any cloud effects, distinguishing completed retention from maintenance.</summary>
     public static (string Active, string Previous) GetWorldReleaseRollbackPair(WorldReleaseGroupRecord record, Guid? operationId = null) {
         if (record.HasUnfinishedOperation) {
-            throw new InvalidOperationException(message: $"operation {record.PendingOperationId:D} is already pending; run 'puck world release resume'");
+            throw new InvalidOperationException(message: $"operation {record.PendingOperationId:D} is already pending; run 'puck deployment resume'");
         }
         if (record.Admission != WorldReleaseAdmissionState.Open) {
-            throw new InvalidOperationException(message: "the deployment is not admitted; run 'puck world release resume' before rollback");
+            throw new InvalidOperationException(message: "the deployment is not admitted; run 'puck deployment resume' before rollback");
         }
         if (
             (operationId is { } requested) &&
             record.ContainsOperation(operationId: requested)
         ) {
-            throw new InvalidOperationException(message: $"operation {requested:D} already belongs to pending or retained work; inspect 'puck world release status' and use 'resume' for pending work");
+            throw new InvalidOperationException(message: $"operation {requested:D} already belongs to pending or retained work; inspect 'puck deployment status' and use 'resume' for pending work");
         }
         if (
             !record.RollbackEligible ||

@@ -70,8 +70,9 @@ The [native firmware guide](../../../src/Puck.AdvancedGamingBrick/Firmware/READM
 provenance and remaining compatibility limits. The firmware is ByteTerrace's own
 work, written from GBATEK and the ARM7TDMI architecture, and is dual-licensed under Apache-2.0 or MIT, and its sources are embedded in the
 runtime package; `AgbFirmwareCompiler` compiles them via LLVM into the
-`DerivedBytes` cache on a miss, while `world prepare` and player publishing
-prewarm the cache for toolchain-free consumers without a separate BIOS download.
+`DerivedBytes` cache on a miss, while `puck assemble` (worlds, players and host
+releases) prewarms the cache for toolchain-free consumers without a separate
+BIOS download.
 `AgbFirmware.GetImage()` returns a private copy.
 `AgbBiosKind.Puck` verifies exact bundled bytes, not retail cycle parity.
 

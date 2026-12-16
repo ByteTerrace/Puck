@@ -14,7 +14,7 @@ edits before any leg starts. It checks original receipt lookups and excludes lat
 Its qualify verdicts run over scripted engines (`IWorldReleaseQualificationEngines`) that resolve an install and answer
 each leg without starting a process. `WorldReleaseReceiptProofTests` covers complete lookups, duplicate and conflicting
 retries, unchanged roots, and new receipts after continuation. An installed host release's own legs are exercised by
-CI's `host-release` job (`puck azure test-world-host` and `puck world release rehearse --install`), not by this suite.
+CI's `host-release` job (`puck azure test-world-host` and `puck deployment rehearse --install`), not by this suite.
 Official package and bootstrap tests include unfilled boot draws and exact-byte retry checks.
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 

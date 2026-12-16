@@ -11,7 +11,7 @@ namespace Puck.Cli.Automation;
 /// what one Windows build produced, without compiling again.
 /// </summary>
 public static class ArtifactsCommand {
-    /// <summary>Returns the <c>dotnet</c> arguments <c>test-windows</c> runs one archived test assembly with. The runner has
+    /// <summary>Returns the <c>dotnet</c> arguments <c>test</c> runs one archived test assembly with. The runner has
     /// no GPU and its tree is a restored archive rather than a build, so the run takes the CPU selection
     /// (<see cref="CliTestRun.CpuSelection"/>) and leaves out the laws that read a build tree
     /// (<see cref="CliTestRun.WithoutBuildTree"/>), writes its TRX report, and dumps and ends a run that stops making
@@ -20,7 +20,7 @@ public static class ArtifactsCommand {
     /// <param name="results">The results directory, absolute.</param>
     /// <param name="report">The TRX report's file name in it.</param>
     /// <returns>The arguments.</returns>
-    public static string[] TestWindowsArguments(string assembly, string results, string report) => [
+    public static string[] TestArchiveArguments(string assembly, string results, string report) => [
         assembly,
         .. CliTestRun.CpuSelection,
         .. CliTestRun.WithoutBuildTree,
@@ -55,7 +55,7 @@ public static class ArtifactsCommand {
     private static string TestResults => RepositoryPaths.Artifact(relativePath: "test-results");
     private static string WorldTestResults => RepositoryPaths.Artifact(relativePath: "world-test-results");
     private const string Identity = "source.json";
-    // The classes `test-world` runs, and with them the test projects `capture` copies for it.
+    // The classes `test --set world` runs, and with them the test projects `capture` copies for it.
     private static readonly (string Project, string Class)[] WorldTests = [
         ("Puck.World.Azure.Tests", "EntraSignInTests"),
         ("Puck.World.Schema.Tests", "WorldSiloDefinitionLawTests"),
@@ -64,11 +64,12 @@ public static class ArtifactsCommand {
         ("Puck.World.Silo.Tests", "WorldSiloDocumentDirectoryLawTests"),
     ];
 
-    private static async Task<int> CaptureAsync() {
+    private static async Task<int> CaptureAsync(CancellationToken cancellationToken) {
         if (!OperatingSystem.IsWindows()) { throw new InvalidOperationException(message: "The solution artifact is produced on Windows."); }
         var root = RepositoryPaths.RequireRoot();
         var changes = (await CliProcess.RunCheckedAsync(
             arguments: ["status", "--porcelain", "--untracked-files=no"],
+            cancellationToken: cancellationToken,
             capture: true,
             fileName: "git",
             workingDirectory: root
@@ -253,7 +254,7 @@ public static class ArtifactsCommand {
         }
         return (archive, source, copies, paths);
     }
-    private static async Task<int> RestoreAsync() {
+    private static async Task<int> RestoreAsync(CancellationToken cancellationToken) {
         var root = RepositoryPaths.RequireRoot();
 
         var (archive, source, copies, _) = await OpenArchiveAsync(
@@ -263,6 +264,8 @@ public static class ArtifactsCommand {
 
         using (archive) {
             foreach (var entry in archive.Entries.Where(predicate: entry => (entry.FullName != Identity))) {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var destination = Path.Combine(
                     path1: root,
                     path2: entry.FullName
@@ -290,7 +293,7 @@ public static class ArtifactsCommand {
         Console.WriteLine(value: $"Restored compiled Release outputs for {source["commit"]}; no compilation was performed.");
         return 0;
     }
-    private static async Task<int> TestWindowsAsync(int shard, int shards) {
+    private static async Task<int> TestArchiveAsync(int shard, int shards, CancellationToken cancellationToken) {
         if ((shards < 1) || (shard < 0) || (shard >= shards)) { throw new ArgumentOutOfRangeException(paramName: nameof(shard), message: $"Shard {shard} is not one of {shards} (zero-based)."); }
         var root = RepositoryPaths.RequireRoot();
 
@@ -333,7 +336,7 @@ public static class ArtifactsCommand {
         // Two assemblies at a time. Each run's output is printed whole when it finishes, so two runs never interleave.
         // Every assembly runs whatever another one did, so one CI run names every failing assembly instead of the first.
         // The platform exits nonzero for a run that discovered no test; a hardware-only assembly may still skip every
-        // case. Each run's selection is TestWindowsArguments'.
+        // case. Each run's selection is TestArchiveArguments'.
         const int Concurrency = 2;
         var console = new Lock();
         var failures = new List<string>();
@@ -348,7 +351,7 @@ public static class ArtifactsCommand {
                 // The results directory is passed whole: a test host resolves a relative one from where it stands, which
                 // for some assemblies is their own output directory, and their reports would miss the upload.
                 var run = await CliProcess.RunAsync(
-                    arguments: TestWindowsArguments(assembly: assembly, report: $"{Array.IndexOf(array: manifest, value: assembly):D3}-{name}.trx", results: results),
+                    arguments: TestArchiveArguments(assembly: assembly, report: $"{Array.IndexOf(array: manifest, value: assembly):D3}-{name}.trx", results: results),
                     cancellationToken: cancellationToken,
                     capture: true,
                     fileName: "dotnet",
@@ -360,7 +363,7 @@ public static class ArtifactsCommand {
                     if (run.ExitCode != 0) { failures.Add(item: $"{Path.GetFileName(path: assembly)} exited with code {run.ExitCode}."); }
                 }
             },
-            parallelOptions: new ParallelOptions { MaxDegreeOfParallelism = Concurrency },
+            parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Concurrency },
             source: assemblies
         );
         if (failures.Count != 0) {
@@ -372,9 +375,10 @@ public static class ArtifactsCommand {
         Console.WriteLine(value: $"Verified {assemblies.Count} compiled test assemblies without solution restore or workload installation.");
         return 0;
     }
-    private static async Task<int> TestWorldAsync() {
+    private static async Task<int> TestWorldAsync(CancellationToken cancellationToken) {
         var results = WorldTestResults;
         var root = RepositoryPaths.RequireRoot();
+        var failures = new List<string>();
 
         Directory.CreateDirectory(path: results);
         foreach (var (project, testClass) in WorldTests) {
@@ -383,46 +387,83 @@ public static class ArtifactsCommand {
             if (File.Exists(path: Path.Combine(path1: results, path2: report))) { throw new IOException(message: $"Use a fresh test report: {report}"); }
             // The test assembly is portable: dotnet runs the Windows build's dll here without its apphost. A run in
             // which every selected test skipped exits nonzero, so a passing run executed the class.
-            await CliProcess.RunCheckedAsync(
+            var run = await CliProcess.RunAsync(
                 arguments: [Path.Combine(path1: WorldTestAssemblies, path2: project, path3: $"{project}.dll"), .. CliTestRun.Class(fullName: $"{project}.{testClass}"), .. CliTestRun.SomeTestExecutes(), .. CliTestRun.Report(directory: results, fileName: report)],
+                cancellationToken: cancellationToken,
+                capture: false,
                 fileName: "dotnet",
                 workingDirectory: root
             );
+
+            // A class that failed or executed nothing is a failed check; every class runs, so one CI run names each.
+            if (run.ExitCode != 0) { failures.Add(item: $"{project}.{testClass} exited with code {run.ExitCode}."); }
         }
-        return 0;
+        if (failures.Count != 0) {
+            Console.Error.WriteLine(value: $"{failures.Count} of {WorldTests.Length} world test classes failed:");
+            foreach (var failure in failures) { Console.Error.WriteLine(value: $"  {failure}"); }
+            return CliExit.Failed;
+        }
+        Console.WriteLine(value: $"Verified {WorldTests.Length} compiled world test classes.");
+        return CliExit.Success;
     }
+
+    // The sets `test` runs: every archived test assembly (all, sharded), or the compiled world classes (world).
+    private const string AllSet = "all";
+    private const string WorldSet = "world";
 
     public static Command Create() {
         var capture = new Command(
-            description: "Archive every compiled Release output with its source identity (Windows).",
+            description: "Archive every compiled Release output with its source identity, and stage the outputs later jobs upload (Windows).",
             name: "capture"
         );
         var restore = new Command(
             description: "Extract this commit's archive into place without compiling.",
             name: "restore"
         );
-        var shardOption = CliOptions.Count(defaultValue: 0, description: "The zero-based shard of the manifest to run, below --shards.", minimum: 0, name: "--shard");
-        var shardsOption = CliOptions.Count(defaultValue: 1, description: "The number of shards the manifest splits into, dealt round-robin in ordinal order.", minimum: 1, name: "--shards");
-        var testWindows = new Command(
-            description: "Run the archived test assemblies through the producer's manifest, or one shard of it.",
-            name: "test-windows"
-        ) { shardOption, shardsOption };
-        var testWorld = new Command(
-            description: "Run the compiled world authentication and recovery tests (Linux).",
-            name: "test-world"
-        );
+        var shardOption = CliOptions.Count(defaultValue: 0, description: "The zero-based shard of the archived manifest to run, below --shards.", minimum: 0, name: "--shard");
+        var shardsOption = CliOptions.Count(defaultValue: 1, description: "The number of shards the archived manifest splits into, dealt round-robin in ordinal order.", minimum: 1, name: "--shards");
+        var setOption = new Option<string>(name: "--set") { DefaultValueFactory = static _ => AllSet, Description = "What runs: all, every archived test assembly through the producer's manifest (sharded by --shard and --shards); or world, the compiled world authentication and recovery classes capture copied, which run on Linux." };
+
+        setOption.AcceptOnlyFromAmong(AllSet, WorldSet);
+        var test = new Command(
+            description: "Run the archived test assemblies through the producer's manifest, one shard of it, or the compiled world classes.",
+            name: "test"
+        ) { shardOption, shardsOption, setOption };
         var command = new Command(
             description: "Capture, restore, and test the compiled Release outputs of one build.",
             name: "artifacts"
-        ) { capture, restore, testWindows, testWorld };
+        ) { capture, restore, test };
 
-        capture.SetAction(action: (_, _) => CaptureAsync());
-        restore.SetAction(action: (_, _) => RestoreAsync());
-        testWindows.SetAction(action: (parseResult, _) => TestWindowsAsync(
-            shard: parseResult.GetValue(option: shardOption),
-            shards: parseResult.GetValue(option: shardsOption)
-        ));
-        testWorld.SetAction(action: (_, _) => TestWorldAsync());
+        capture.Detail(detail: """
+            Writes artifacts/compiled-windows.zip: every src/ and tests/ project's bin/Release output, with source.json (the
+            commit, configuration, platform, architecture, the evaluated test assemblies and the hard-linked copies) as its
+            first entry. Beside the archive it stages what later jobs upload: artifacts/runtime/source.json (the payloads'
+            source identity), artifacts/batteries/{hgb,agb,hgd} (the emulator Post projects' outputs), and
+            artifacts/world-tests (the test projects `test --set world` runs). Refuses a tree whose tracked sources changed.
+            """);
+        test.Detail(detail: """
+            --set all runs every archived test assembly of the manifest's --shard of --shards, two at a time, with the CPU
+            selection and without the laws that read a build tree, each writing its TRX report under artifacts/test-results;
+            every assembly runs whatever another one did. --set world runs each compiled world class capture copied, writing
+            its report under artifacts/world-test-results; a class whose every test skipped fails.
+
+            Exit codes: 0 every selected assembly or class passed; 1 one failed or executed nothing; 2 a refusal (an archive
+            of another commit or platform, a shard outside --shards, --shard with --set world, a results directory in use).
+            """);
+        test.Validators.Add(item: result => {
+            if (string.Equals(a: result.GetValue(option: setOption), b: WorldSet, comparisonType: StringComparison.Ordinal) && ((result.GetValue(option: shardOption) != 0) || (result.GetValue(option: shardsOption) != 1))) {
+                result.AddError(errorMessage: "--set world runs the world classes whole, so it takes no --shard or --shards.");
+            }
+        });
+        capture.SetAction(action: (_, cancellationToken) => CaptureAsync(cancellationToken: cancellationToken));
+        restore.SetAction(action: (_, cancellationToken) => RestoreAsync(cancellationToken: cancellationToken));
+        test.SetAction(action: (parseResult, cancellationToken) => (string.Equals(a: parseResult.GetValue(option: setOption), b: WorldSet, comparisonType: StringComparison.Ordinal)
+            ? TestWorldAsync(cancellationToken: cancellationToken)
+            : TestArchiveAsync(
+                cancellationToken: cancellationToken,
+                shard: parseResult.GetValue(option: shardOption),
+                shards: parseResult.GetValue(option: shardsOption)
+            )));
         return command;
     }
 }

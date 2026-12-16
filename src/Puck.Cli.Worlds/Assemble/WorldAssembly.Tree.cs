@@ -5,14 +5,28 @@ using Puck.Cli.Shaders;
 using Puck.Confinement;
 using Puck.Shaders;
 using Puck.World;
+using Puck.Cli.Transpiler;
 using Puck.World.Transpiler.Composition;
 using Puck.World.Transpiler;
 
-namespace Puck.Cli.Transpiler;
+namespace Puck.Cli.Assemble;
 
-public static partial class CompileCommand {
-    // `puck compile --tree <root> --output <directory> [--written <report>] <sources…>`: an asset package compiled into
-    // a bootable copy of itself, as a release publish runs it. Each source's documents land at the same relative place under the output directory that the source holds
+public static partial class WorldAssembly {
+    /// <summary>Lays a worlds tree out as a bootable package: the sources, which must lie under <paramref name="tree"/>,
+    /// compiled (and validated, as every compile is) into <paramref name="destination"/> outside it in the tree's own
+    /// layout, every pipeline their compiled worlds name packaged into the store at its root, and every other file of the
+    /// tree (or with <paramref name="copy"/>, of the folders and files it names) copied beside them; every document,
+    /// compiled world and stored package under <paramref name="destination"/> the run did not write is removed.</summary>
+    /// <param name="tree">The authored worlds directory.</param>
+    /// <param name="destination">The directory that receives the layout: an assembled folder's <c>worlds/</c>.</param>
+    /// <param name="report">A file that receives the destination-relative path of every file the run left, once it
+    /// succeeds, or <see langword="null"/>.</param>
+    /// <param name="paths">The world sources and documents to compile (<see cref="TreeSources"/> selects every one).</param>
+    /// <param name="copy">The folders and files of the tree that ship beside the compiled documents, or
+    /// <see langword="null"/> for every other file of the tree.</param>
+    /// <returns>0 laid out; 1 a source did not compile, a name collided or a pipeline did not package; 2 a path was
+    /// refused or a file could not be read or written.</returns>
+    // An asset package compiled into a bootable copy of itself, as a release ships it. Each source's documents land at the same relative place under the output directory that the source holds
     // under the tree, so a document's relative basis, import, reference and asset paths resolve there as they do beside
     // its source; each document that draws as a world has its compiled world beside it, and every pipeline source a
     // compiled world names ships as a package in the store at the output's root (WritePipelinePackages). Every name resolves first, as the
@@ -26,9 +40,9 @@ public static partial class CompileCommand {
     // build ships the packages one world reads and no others (the names a run checks for collisions are then those of
     // the folders `copy` names). Which documents a source emits is not its file name, so the run
     // reports what it wrote rather than leaving a caller to derive it from the sources' names.
-    private static int RunTree(string tree, string output, string? report, IReadOnlyList<string> paths, IReadOnlyList<string>? copy, bool strict, bool validate) {
+    public static int LayTree(string tree, string destination, IReadOnlyList<string> paths, IReadOnlyList<string>? copy = null, string? report = null) {
         var root = Path.GetFullPath(path: tree);
-        var directory = Path.GetFullPath(path: output);
+        var directory = Path.GetFullPath(path: destination);
         // Each file this run wrote and the source that wrote it, so a second source claiming a document is refused.
         var written = new Dictionary<string, string>(comparer: DocumentName.Comparer);
         // The output is swept of every document this run did not write, so it may never hold the tree's own
@@ -65,7 +79,7 @@ public static partial class CompileCommand {
                 var full = Path.GetFullPath(path: entry);
 
                 if (!PuckPaths.IsWithin(path: full, root: root) || !(Directory.Exists(path: full) || File.Exists(path: full))) {
-                    Console.Error.WriteLine(value: $"error: --copy '{CliPaths.ToDisplay(fullPath: full)}' names no file or folder under the tree '{CliPaths.ToDisplay(fullPath: root)}'.");
+                    Console.Error.WriteLine(value: $"error: the shipped path '{CliPaths.ToDisplay(fullPath: full)}' names no file or folder under the tree '{CliPaths.ToDisplay(fullPath: root)}'.");
 
                     return 2;
                 }
@@ -113,7 +127,7 @@ public static partial class CompileCommand {
                     source: source,
                     written: written
                 )
-                : Run(
+                : CompileCommand.Run(
                     output: Path.Combine(
                         path1: directory,
                         path2: Path.ChangeExtension(
@@ -122,8 +136,7 @@ public static partial class CompileCommand {
                         )
                     ),
                     path: source,
-                    strict: strict,
-                    validate: validate,
+                    strict: false,
                     written: written
                 ));
 
@@ -196,9 +209,12 @@ public static partial class CompileCommand {
 
         return 0;
     }
-    // Whether a tree file is a source a tree run compiles: a world .puck source, selected by its schema: line and never
-    // by folder or suffix, or a .world.json document. A cartridge source is the package's content, copied as it stands.
-    internal static bool IsTreeSource(string file) => (WorldDocumentName.IsDocumentFile(path: file) || (
+    /// <summary>Whether a tree file is a source a tree run compiles: a world <c>.puck</c> source, selected by its
+    /// <c>schema:</c> line and never by folder or suffix, or a <c>.world.json</c> document. A cartridge source is the
+    /// package's content, copied as it stands.</summary>
+    /// <param name="file">The file.</param>
+    /// <returns><see langword="true"/> for a source a tree run compiles.</returns>
+    public static bool IsTreeSource(string file) => (WorldDocumentName.IsDocumentFile(path: file) || (
         WorldDocumentName.IsSourceFile(path: file) &&
         WorldSourceIndex.IsWorldSourceFile(path: file)
     ));
@@ -239,6 +255,12 @@ public static partial class CompileCommand {
 
         return 0;
     }
+    /// <summary>Selects the sources a tree run compiles (<see cref="IsTreeSource"/>), in ordinal order: those of the whole
+    /// tree, or with <paramref name="copy"/> those of the folders and files it names.</summary>
+    /// <param name="root">The tree.</param>
+    /// <param name="copy">The folders and files the run ships, or <see langword="null"/> for the whole tree.</param>
+    /// <returns>The sources' full paths.</returns>
+    public static IEnumerable<string> TreeSources(string root, IReadOnlyList<string>? copy = null) => TreeFiles(copy: copy, root: Path.GetFullPath(path: root)).Where(predicate: IsTreeSource);
     // The files a run considers, in ordinal order: every file of the tree, or each file of the folders `copy` names
     // (recursively) and each file it names itself.
     private static IEnumerable<string> TreeFiles(string root, IReadOnlyList<string>? copy) => ((copy is null)
@@ -505,7 +527,7 @@ public static partial class CompileCommand {
         );
         Console.WriteLine(value: $"Shipped '{CliPaths.ToDisplay(fullPath: source)}' -> '{CliPaths.ToDisplay(fullPath: target)}'.");
 
-        return CompileDocument(
+        return CompileCommand.CompileDocument(
             besidePath: target,
             documentPath: source,
             written: written

@@ -595,9 +595,10 @@ A world of stations costs at most what one station's costliest change costs, onc
 every rule sweeps the stations, so a change at one station wakes its bindings alone, a game no station shows costs
 nothing, and an idle station's rules, judged by change, do no work. Two instruments read it:
 
-- **The price sheet** the World admits, from the compiled document with `puck compile <world> --validate --budget
-  <lines>` (`world.budget.rules` reads the same sheet live). Its realistic tick is what recurs every tick plus the
-  dearest answer any one line gives a change at every station at once; the sheet lists each line's answer
+- **The price sheet** the World admits, from the compiled document with `puck compile <world> --output
+  <scratch>/<world>.world.json --budget <lines>` (a document written outside the source tree keeps it clean; `world.budget.rules` reads the same sheet live).
+  Its realistic tick is what recurs every tick plus the dearest answer any one line gives a change at every station at
+  once; the sheet lists each line's answer
   (`answers to one tick's changes`), and a line whose one change opens every station's bindings names the read that
   shares it. Readings on the RTX 2060's calibration:
 

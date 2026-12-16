@@ -12,7 +12,7 @@ description: >-
 
 | Goal | Use |
 |---|---|
-| Validate `.puck` compilation offline without writing | `puck_compile` (MCP) or `puck compile <file> --validate` |
+| Validate `.puck` compilation offline without writing | `puck_compile` (MCP) or `puck lint <file>` |
 | Search `worlds/standard` templates and helpers | `puck_library` (MCP) or `puck library search <words>` |
 | Run `.puck` inline `test` blocks | `puck_test` (MCP) or `puck test <source-or-dir>` |
 | Inspect static map layout, elevation, spawn/walk reach | `puck map <world> --output <png>`, `puck reach <world>` |

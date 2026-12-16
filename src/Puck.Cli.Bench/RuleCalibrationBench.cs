@@ -44,7 +44,7 @@ internal static class RuleCalibrationBench {
         var rounds = CliOptions.Count(defaultValue: 9, description: "Measured rounds, 3 to 99; every scenario runs once a round, interleaved, and each figure is read from the median round.", maximum: 99, minimum: 3, name: "--rounds");
         var ticks = CliOptions.Count(defaultValue: 60, description: "Ticks each scenario runs a round, 10 to 1000.", maximum: 1000, minimum: 10, name: "--ticks");
         var output = new Option<string?>(name: "--output") { Description = "Write the calibration as JSON (a RuleCostCalibration) to this file." };
-        var emit = new Option<string?>(name: "--emit") { Description = "Write the scenario worlds' .puck sources into this directory and exit without measuring, so `puck compile --validate` can read them." };
+        var emit = new Option<string?>(name: "--emit") { Description = "Write the scenario worlds' .puck sources into this directory and exit without measuring, so `puck compile` (which validates) can read them." };
         var command = new Command(
             description: "Measure what each quantity the rule work sheet prices costs on this machine, and print the calibration a device profile carries.",
             name: "rules"

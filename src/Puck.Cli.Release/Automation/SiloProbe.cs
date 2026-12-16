@@ -1,4 +1,3 @@
-using System.CommandLine;
 using System.Net;
 using System.Net.Quic;
 using System.Net.Security;
@@ -9,7 +8,10 @@ using Puck.Networking.Peers;
 
 namespace Puck.Cli.Automation;
 
-public static class WorldProbeCommand {
+/// <summary>The QUIC probe that proves a deployed world answers on its endpoint with its key, rather than just a running
+/// container: <c>puck silo probe</c>, and the in-process check <c>puck azure test-production</c> and
+/// <c>test-world-host</c> run.</summary>
+public static class SiloProbe {
     /// <summary>Gets the bound on the whole probe — the QUIC handshake and the close — on the CLI's clock. The
     /// transport's own handshake timer is set to the same span, so this bound is the one that ends a silent
     /// endpoint.</summary>
@@ -87,27 +89,7 @@ public static class WorldProbeCommand {
             0,
             timeout.Token
         );
-        Console.WriteLine(value: "PASS: the primary Puck world accepts QUIC connections using its expected federation key.");
+        Console.WriteLine(value: $"PASS: {host}:{port} accepts QUIC connections and proves possession of the expected federation key.");
         return 0;
-    }
-    /// <summary>Creates the <c>world probe</c> verb, bounded on <paramref name="clock"/>.</summary>
-    /// <param name="clock">The CLI host's clock.</param>
-    /// <returns>The verb.</returns>
-    public static Command Create(TimeProvider clock) {
-        var hostArgument = new Argument<string>(name: "host") { Description = "The world's public host name or address." };
-        var portArgument = new Argument<int>(name: "port") { Description = "The world's QUIC port." };
-        var keyArgument = new Argument<string>(name: "public-key-file") { Description = "The SubjectPublicKeyInfo the world must prove possession of." };
-        var command = new Command(
-            description: "Prove UDP reachability and possession of this world's key, rather than just a running container.",
-            name: "probe"
-        ) { hostArgument, portArgument, keyArgument };
-
-        command.SetAction(action: (parseResult, _) => RunAsync(
-            clock: clock,
-            host: parseResult.GetRequiredValue(argument: hostArgument),
-            keyFile: parseResult.GetRequiredValue(argument: keyArgument),
-            port: parseResult.GetRequiredValue(argument: portArgument)
-        ));
-        return command;
     }
 }

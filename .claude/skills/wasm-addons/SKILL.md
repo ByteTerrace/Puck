@@ -16,7 +16,7 @@ Requires Rust `1.96.0` (pinned in CI) with the `wasm32-unknown-unknown` target i
 # From repo root:
 puck generate wasm-stdlib                           # regenerate abi_generated.rs, fixed_generated.rs, fixed_vectors.rs from C#
 puck generate wasm-stdlib --check                   # CI drift check
-puck wasm build                            # build variants in wasm/builds.json and print SHA-256 pins
+puck export wasm                           # build variants in wasm/builds.json and print SHA-256 pins
 
 # From wasm/ (find host triple via `rustc -vV`):
 cargo test --target <host-triple>          # runs fixed_tests, 16,478 fixed_vectors, and channels! doctests
@@ -38,4 +38,4 @@ Full walkthrough & ABI contract: [`wasm/README.md`](../../../wasm/README.md) and
 |---|---|
 | [puck-world](../puck-world/SKILL.md) | C# `Puck.World.Addons` host, `WorldAddonRuntime`, grants, and fuel accounting. |
 | [world-operator](../world-operator/SKILL.md) | Booting Worlds and verifying mounted addons live. |
-| [tooling](../tooling/SKILL.md) | `DerivedBytes` caching and `puck world prewarm`. |
+| [tooling](../tooling/SKILL.md) | `DerivedBytes` caching and `puck assemble worlds`' prewarm. |

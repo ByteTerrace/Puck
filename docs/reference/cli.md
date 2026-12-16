@@ -66,7 +66,7 @@ half of these rules on every command, with no exemptions.
     assembly; the law counts the assemblies help loads.
 11. **A run directory outlives only a failure.** A verb that needs scratch space
     for one run (canary legs and packages, counters, test, qualify,
-    docs citations, firmware, `compile --check`, the
+    docs citations, `export agb-bios`, `assemble worlds --check`, the
     formatter's closure evaluation, the NuGet smoke install) creates a uniquely
     named `puck-<verb>-…-<process id>-<token>` directory under the temporary
     directory through one policy, `RunDirectory` (`build/RunDirectory.cs`). A
@@ -96,26 +96,27 @@ The index below links each verb to the section that explains what help cannot
 | [`puck agents`](#puck-agents-linknative-skill-discovery) |
 | [`puck anatomy`](#puck-anatomytype-anatomy) |
 | [`puck architecture`](../project-map.md) |
-| [`puck artifacts`](#automation-commands) |
+| [`puck artifacts`](#puck-artifactsthe-build-once-archive) |
+| [`puck assemble`](#puck-assemblerunnable-folders) |
 | [`puck azure`](extensions.md#extensions-in-the-cli) |
 | [`puck bench`](#puck-benchthe-puckmaths-microscope) |
 | [`puck benchmark`](#puck-benchmarkthe-route-benchmark) |
-| [`puck bundle`](#automation-commands) |
 | [`puck canary`](#puck-canaryreal-world-behavioral-proofs) |
 | [`puck cartridge-cost`](#puck-cartridge-costcartridge-cost-measurement) |
-| [`puck cartridges`](#puck-cartridgestool-built-cartridges) |
-| [`puck channel`](#automation-commands) |
+| [`puck channel`](#puck-channelrelease-channel-trees) |
 | [`puck compile`](#the-puck-dsl-verbs) |
 | [`puck counters`](#puck-counterswork-counter-collector) |
 | [`puck creation`](#puck-creationcreation-reads) |
 | [`puck declarations`](#puck-declarationsdeclaration-inventory) |
 | [`puck decompile`](#the-puck-dsl-verbs) |
+| [`puck deployment`](#puck-deploymenthosted-world-deployment-groups) |
 | [`puck deps`](#puck-depsupdate-external-dependencies) |
 | [`puck disclosure`](#puck-disclosurethe-noninterference-harness) |
 | [`puck docs`](#puck-docsthe-documentation-family) |
 | [`puck embed`](#the-puck-dsl-verbs) |
 | [`puck eval`](#the-puck-dsl-verbs) |
-| [`puck firmware`](#puck-firmwarebundled-boot-images) |
+| [`puck export`](#puck-exportderived-binaries) |
+| [`puck federate`](#puck-federatelocal-federated-authorities) |
 | [`puck format`](#puck-formatthe-one-formatter) |
 | [`puck gate`](#puck-gatethe-change-scoped-gate) |
 | [`puck generate`](#puck-generatechecked-in-generated-files) |
@@ -137,8 +138,6 @@ The index below links each verb to the section that explains what help cannot
 | [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) |
 | [`puck nuget`](../contributing.md) |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) |
-| [`puck prewarm`](../../src/Puck.Cli.Worlds/PlayerDerivedProducts.cs) |
-| [`puck publish`](#puck-publishunsigned-release-source-trees) |
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) |
 | [`puck qualify`](#puck-qualifypackage-qualification) |
 | [`puck reach`](#puck-reachspawn-and-walk-reach) |
@@ -146,12 +145,11 @@ The index below links each verb to the section that explains what help cannot
 | [`puck scan`](#puck-scansource-sweep) |
 | [`puck search`](#puck-searchcontent-search) |
 | [`puck shaders`](#puck-shadersshader-compilation) |
+| [`puck silo`](#puck-silothe-hosting-machines-programs) |
 | [`puck sweep`](#puck-sweepa-worlds-sweep) |
 | [`puck symbol`](#the-puck-dsl-verbs) |
 | [`puck test`](#puck-testtest-worlds) |
-| [`puck wasm`](../../wasm/README.md) |
 | [`puck worktree-report`](#puck-worktree-reportremoval-report) |
-| [`puck world`](#automation-commands) |
 
 The index follows the root listing: every verb once, in the same order.
 `CliConventionLawTests` fails when a verb is missing, extra, or out of place.
@@ -256,27 +254,42 @@ remove it and break every `references` run.
 
 ---
 
-## `puck firmware`—bundled boot images
-
-HGB startup images derive and calibrate in process when requested, cached by generator code and revision.
-`puck firmware hgb` exports those images. The AGB command requires the native toolchain.
-From a clean checkout, use `dotnet run --project src/Puck.Cli -c Release -- firmware ...` in place of `puck firmware ...`.
+## `puck export`—derived binaries
 
 ```sh
-puck firmware hgb --output .claude/scratch/hgb-firmware
-puck firmware agb --source src/Puck.AdvancedGamingBrick/Firmware --output artifacts/firmware/puck-agb.bin --clang <clang-executable> --linker <ld.lld-executable>
+puck export hgb-boot --output <directory>
+puck export agb-bios --output <file> [--source <directory>] [--clang <clang-executable>] [--linker <ld.lld-executable>]
+puck export deck --output <directory> [--source <directory>]
+puck export wasm
 ```
 
-The HGB command runs `BootRomBuilder.Build` with the compatible cartridge policy for every `ConsoleModel`.
-Each image uses its lowercase revision name, such as `dmg0.bin` or `cgbd.bin`.
-The AGB command builds the maintained freestanding C and ARM sources with Clang's `armv4t-none-eabi` target
-and links them with the source directory's `firmware.ld`. Supply native compiler and ELF-linker executable paths;
-no shell, downloaded toolchain, or system C library is involved. Object files and the linked candidate live in a
-fresh run directory that a successful build deletes and a failed one keeps and names (see
-[Conventions](#conventions)). The candidate must be exactly 16 KiB.
+The engine derives these binaries from maintained source where it needs them, through its counted cache (a World's
+loaders, and the prewarm every `puck assemble` folder gets); `export` is the door that writes one out to a file and
+reports its SHA-256. No mode compares generated bytes with an existing image, and no gate compares them: worlds commit
+authored sources and selections, and native images are derived on demand and cached by the generator code and input.
+From a clean checkout, use `dotnet run --project src/Puck.Cli -c Release -- export ...` in place of `puck export ...`.
 
-Both commands report SHA-256 hashes. No mode compares generated bytes with an existing image.
-Invalid command syntax exits 2; generation failures exit 1. Emulator and firmware execution checks own compatibility claims.
+`hgb-boot` runs `BootRomBuilder.Build` with the compatible cartridge policy for every `ConsoleModel`, deriving and
+calibrating each image in process. Each image uses its lowercase revision name, such as `dmg0.bin` or `cgbd.bin`.
+
+`agb-bios` builds the maintained freestanding C and ARM sources (`--source`, the sources embedded in this build when
+omitted) with Clang's `armv4t-none-eabi` target and links them with the source directory's `firmware.ld`. Supply native
+compiler and ELF-linker executable paths; no shell, downloaded toolchain, or system C library is involved. Object files
+and the linked candidate live in a fresh run directory that a successful build deletes and a failed one keeps and names
+(see [Conventions](#conventions)). The candidate must be exactly 16 KiB.
+
+`deck` writes one `.nes` image per Humble Gaming Deck cartridge: each test cartridge assembled by `DeckProgram` in
+`Puck.HumbleGamingDeck.Forge` (see the [Deck's hosting page](../emulation/hgd/hosting.md#test-cartridges)), and each
+authored `*.hgd.puck` cartridge in `--source` (the checkout's `worlds/gallery/cartridges/deck` when omitted), compiled
+by the [Deck's cartridge compiler](../emulation/hgd/README.md#compiled-cartridges).
+
+`wasm` writes the Rust guest variants `wasm/builds.json` declares, through the addon loader's counted cache, to their
+output paths under the checkout; its `dist` outputs are ignored exports. A variant whose cache misses needs Rust with
+the `wasm32-unknown-unknown` target.
+
+Invalid command syntax exits 2, and so does a build that fails (a revision that does not calibrate, a refused source or
+toolchain, a cartridge that does not compile, an image that cannot be written): every export's failure is the same
+refusal, and nothing is written for it. Emulator and firmware execution checks own compatibility claims.
 
 ## `puck cartridge-cost`—cartridge cost measurement
 
@@ -292,116 +305,142 @@ rather than the machine's. Cost per iteration is inversely proportional to that 
 `CartridgeCost`'s weights and `CartridgeCostProfile`'s reservations are folded from; see
 the [cartridge forge guide](../emulation/shared/cartridge-forge.md). A full run boots several hundred images.
 
-## `puck cartridges`—tool-built cartridges
+## `puck artifacts`—the build-once archive
 
 ```sh
-puck cartridges deck --output .claude/scratch/deck
-```
-
-`deck` writes one `.nes` image per Humble Gaming Deck cartridge and reports its SHA-256 hash: each test cartridge
-assembled by `DeckProgram` in `Puck.HumbleGamingDeck.Forge` (see the [Deck's hosting page](../emulation/hgd/hosting.md#test-cartridges)),
-and each authored `*.hgd.puck` cartridge in `--source` (the checkout's `worlds/gallery/cartridges/deck` when omitted),
-compiled by the [Deck's cartridge compiler](../emulation/hgd/README.md#compiled-cartridges). Worlds commit authored
-sources and selections; native images are derived on demand and cached by the generator code and input, never
-committed or compared by a gate.
-
-## Automation commands
-
-```sh
-puck artifacts capture | restore | test-world
-puck artifacts test-windows [--shard <index> --shards <count>]
-puck docs build [--output <directory>] [--site <path>]
-puck bundle create <directory> <commit>
-puck bundle verify <directory> <commit>
-puck world prepare <primary-world> --output <directory>
-puck world federate <world>@<ip:port> <world>@<ip:port>... --output <directory>
-puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--direct3d-agility] [--channel-url <url> [--channel-name <name>]]
-puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
-puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
-puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout-seconds <seconds>]
-puck world caches produce <player folder> [--output <directory>] [--host <installed-host> | --to <directory>]
-puck world caches status <world> --store <url|directory> [--backend directx vulkan] [--build <directory>]
-puck world caches fetch <player folder> --store <url|directory> [--notes <file>] [--wait <minutes>]
-puck channel push --tree <tree> --channel <name> --sequence <n> [--host <installed-host> | --to <directory> --signing-key <file>] [--validity-days <days>]
-puck world release prepare <package-directory> --silo <silo.json> [--output <manifest>] --label <label> --source-revision <sha> --engine <sha256/payload-identity> --persistence-contract <name> --peer-protocol-contract <name>
-puck world release status [group-file] [--json] [--host <installed-host>]
-puck world release finalize [--host <installed-host>]
-puck world release resume [--host <installed-host>]
-puck world release deploy <package-directory> [--operation <id>] [--host <installed-host>]
-puck world release rollback [--operation <id>] [--host <installed-host>]
-puck world release checkpoint [--request <guid>] [--host <installed-host>]
-puck world release restore <recovery-point> [--operation <guid>] [--discard-progress] [--host <installed-host>]
-puck azure prepare-world-release [--output <package-directory>]
-puck world release qualify <source-manifest> <target-manifest> <fixture-directory> --source-engine <install root> --target-engine <install root> --output <evidence-directory> [--steps <count>] [--document-directory <asset-layout>]
-puck world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]
-puck world probe <host> <port> <public-key-file>
-puck wasm build
+puck artifacts capture | restore
+puck artifacts test [--shard <index> --shards <count>] [--set all|world]
 ```
 
 `artifacts capture` archives one build's compiled Release outputs with their
-source identity so consumer jobs restore rather than recompile; `restore` extracts
-that archive into place, and the two test sub-verbs run the archived assemblies
-through the producer's manifest. `test-windows` runs each with the CPU selection
+source identity so consumer jobs restore rather than recompile, and stages beside
+the archive what later jobs upload: `artifacts/runtime/source.json`, the emulator
+batteries under `artifacts/batteries/`, and the world test assemblies under
+`artifacts/world-tests` (its `--help` lists them). `restore` extracts that archive
+into place, and `test` runs the archived assemblies through the producer's
+manifest. `test` (`--set all`, the default) runs each with the CPU selection
 `puck affected` uses (`--filter-not-trait Category=Gpu`) and leaves out the laws
 that read a build tree (`--filter-not-trait Category=BuildTree`), which a
 restored archive is not. `--shard <index> --shards <count>` runs one zero-based
 shard of the manifest, one per CI runner: the shards deal it round-robin in
 ordinal order, so together they run every assembly exactly once. Without them
 the one shard is the whole manifest. Each run writes its TRX report to
-`artifacts/test-results`. `docs build` is described with [the `docs` family](#puck-docsthe-documentation-family). `bundle create` writes a stable
-deployment manifest containing the source commit and every file's SHA-256.
-`bundle verify` checks provenance, containment, hashes, and the complete inventory,
-including hidden files.
+`artifacts/test-results`. `test --set world` runs the compiled world
+authentication and recovery classes `capture` copied, on Linux, each writing its
+report under `artifacts/world-test-results`; a class whose every test skipped
+fails. Exit 0 every selected assembly or class passed, 1 one failed or executed
+nothing, 2 an archive of another commit or platform, or `--shard` with
+`--set world`.
 
-`world federate` stages two or more named worlds as authorities that trust each
-other, on one machine or several, so a crossing between them runs between
-processes. Each argument is a world (a package folder, `.puck` source or
-`.world.json` document) and the endpoint it listens at. Per world it writes, under
-`--output/<document name>/`, a fresh federation key (`federation.key`), the delta
-that stands over the world's entry (`delta.json`: `host.listen`, `host.authority`,
-`host.authorityNamespace`, and the world's own admission rows plus one
-`SignsDirectly` row for every other world, pinning that world's key under the
-subject it signs as) and the staged documents (`tree/`, laid out as the sources
-are, so each document's references land inside that world's directory). A
-document that references another listed world reaches the staged copy of it, which
-carries that world's endpoint and namespace, so a destination onto that world
-crosses to its process. The subject a world signs as is its
-`host.authorityNamespace`, else the boot instance's name, the same fallback
-`Puck.World` applies to `--federation-key-file`; the verb refuses two worlds that
-share a subject, an endpoint or a document name. It prints one `Puck.World` command
-line per world, headless with `--devices none`, `--listen` and
-`--federation-key-file`; boot each, on the machine whose address its endpoint names
-(copy that world's directory there). The keys are private: write `--output` to a
-scratch directory outside the repository and delete it afterward. The same key,
-pinned-row and delta staging serves `benchmark --remote` and the canary's
-federated legs (`FederationStaging`).
+## `puck assemble`—runnable folders
 
-`world prepare` uses the engine's composer and validator to package a primary
-world (its `.puck` source or `.world.json` document) and the neighbours it
-references under canonical hosted file names; no reference may leave the primary
-world's directory. The host release and the Azure release prepare the debug world,
-`worlds/debug/debug.puck`, which production hosts as `debug`. It
-rebases provider-declared asset paths from nested documents to the common worlds
-directory; the image retains the neighbouring asset directories. `world probe` checks
-QUIC reachability and the endpoint's expected public key; it requires QUIC support
-and contacts the supplied host. `wasm build` exports the Rust guest variants
-in `wasm/builds.json` through the addon loader's counted cache; its `dist` outputs
-are ignored exports. `world prepare` also writes a prewarmed `derived` store into
-its output, holding only what the prepared worlds reference: the AGB BIOS when a
-machine of the `advanced-gaming-brick` engine takes the bundled firmware, each
-Rust addon guest variant an addon row's module path names, and the map's ground of
-each world that shows its map (a screen or HUD frame naming the `worldMap`
-producer). That ground is derived from the field a World presents the world with
-(`WorldPresentationField.Of`), over the lattice the map producer draws, so the
-player's minimap reads it at its first boot. It takes the highland about five
-seconds on twelve threads. A world whose field reads values no key names (a
-sampled field) is skipped and named, and its player derives the ground. A world that references
-neither needs no `clang`, `ld.lld` or Rust toolchain; one that does needs them at
-prepare time. `prewarm --output <player>` prepares every BIOS and addon variant the
-engine can derive, for a player executable directory; the artifact producer
-runs it on the published World.
+```sh
+puck assemble worlds [<entry>...] --output <folder> [--tree <directory>] [--hosted] [--check] [--wait <seconds>]
+puck assemble player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--direct3d-agility] [--readme-channel <url> [--readme-channel-name <name>]] [--wait <seconds>]
+puck assemble host <package> --output <directory> [--extension <project>...] [--tls-front] [--wait <seconds>]
+puck assemble browser [--wait <seconds>]
+```
 
-`world player` assembles the folder a consumer machine runs, one that never builds
+Every `assemble` subcommand does its build work (composing and compiling worlds, compiling shading kernels,
+publishing projects) under one leasing policy, `AssembleLease`: the machine's heavy lease, admitted as every heavy run
+is ([leases](#puck-leaseshared-machine-work)), below normal priority, waiting at most `--wait` seconds and refusing
+(exit 2) when the lease or the machine's room does not come; each MSBuild child also takes the checkout's build lock.
+Every argument is resolved, and every entry composed, before the lease is waited for, so a refusal or a world that does
+not compose is reported at once. A World a subcommand boots afterwards (`assemble player`'s baking boots) is admitted
+on its own.
+
+`assemble worlds` is the one way a runnable World folder's worlds are built:
+`assemble player` and `assemble host` build theirs the same way (`WorldAssembly`),
+and CI assembles the official world into its published World
+(`puck assemble worlds worlds/official --output artifacts/world`). Each entry (a
+package folder whose manifest names its world, or a `.puck` source or
+`.world.json` document inside one) is composed with the engine's own composer,
+and every file the composition reads is recorded through the compile door
+(`CompileInputs`: each import, neighbour, library and asset); the package owning
+a file is the nearest `manifest.json` at or above it
+(`WorldPackageManifest.TryFindRoot`). The packages stand side by side in one
+directory, the tree (`--tree`, or the directory the first entry's package stands
+in), and the packages the entries read ship whole into `<output>/worlds/` in
+their authored layout (`WorldShipment`, unioned over the entries), so a package
+and the packages it imports by relative path keep their layout and a package no
+entry reads is never composed, compiled or copied: a world that no longer
+composes is harmless to a folder that does not ship it. With no entry, `--tree`
+names the tree and every world source and document under it ships, with every
+other file.
+
+The layout (`WorldAssembly.LayTree`) compiles each shipped world source, validated
+as every compile is, to the same relative place under `worlds/`, with each
+document's [compiled world](../overview.md) (`<name>.puckb`) beside it, and
+copies every other file of the shipped packages (a package manifest, fonts,
+tunes, cartridges and their sources, pipeline sources) to the same place.
+Selecting sources reads each file's `schema:`: a world `.puck` source (one whose
+`schema:` is the world vocabulary's, or absent) and every `.world.json` compile,
+and a cartridge source is copied as it stands, never selected by its folder or
+suffix. Every document name under the tree resolves before anything is written,
+by the rule the composer resolves a name by: to the `.puck` source that emits it,
+whatever that source's stem, and to its `.world.json` document otherwise, each
+source's names read from its parse alone (`WorldSourceIndex`). A `.world.json`
+source ships as it stands, with its compiled world, unless the `.puck` source of
+its exact name emits that name, which wins and leaves it unshipped. A source
+carries exactly the names it emits, so one beside a module library of its name
+ships, and so does one beside a composition of its name that declares other
+worlds. Any other two files carrying one name, ignoring case, are refused by name
+before anything is written (`DocumentName.Collision`), as the composer refuses
+the same pair, and no run writes one document file twice. Once every source
+compiled, every `*.world.json` and `*.puckb` under `worlds/` the run did not
+write is removed, so the folder ships exactly the documents and compiled worlds
+the run wrote. An output inside the tree is refused.
+
+The layout also packages every pipeline its compiled worlds name by source: each
+`views.graphs` row's `source` (a row naming an engine `package` has none),
+resolved from the document's place in the tree, is compiled with `dxc` from the
+search path into one [shader package](shaders.md#the-builds-package-store) under
+its key in `worlds/packages/`, which the World's packager loads in place of
+compiling it, and prints one `Packaged pipeline` line for each package it writes
+or keeps. A row naming a package directory ships that directory as it stands. A
+source that does not exist, does not fit a package or does not compile fails the
+run (exit 1, or 2 when a shader tool is missing), and the sweep removes every
+package in `packages/` that no row of the run names.
+
+It then prewarms into `<output>/derived/` what the composed worlds reference: the
+AGB BIOS when a machine of the `advanced-gaming-brick` engine takes the bundled
+firmware, each Rust addon guest variant an addon row's module path names, the
+specialized shading kernels of every declared program set (a target this
+machine's toolchain cannot compile is skipped and named; the runtime compiles it
+on a miss), and the map's ground of each world that shows its map (a screen or
+HUD frame naming the `worldMap` producer). That ground is derived from the field
+a World presents the world with (`WorldPresentationField.Of`), over the lattice
+the map producer draws, so the player's minimap reads it at its first boot. It
+takes the highland about five seconds on twelve threads. A world whose field
+reads values no key names (a sampled field) is skipped and named, and its player
+derives the ground. A world that references neither the BIOS nor a guest needs no
+`clang`, `ld.lld` or Rust toolchain; one that does needs them when the cache
+misses. A whole-tree run prewarms nothing, since it composes no entry.
+
+`--check` lays the worlds out into a scratch directory and compares it with
+`<output>/worlds/` instead of writing. It exits 1 naming each file a fresh run
+writes that the folder lacks or holds with other bytes, and each document,
+compiled world or stored package the folder holds that the run does not write.
+Run over a shipped folder, it proves the layout is deterministic across
+processes.
+
+`--hosted` writes the one entry's hosted documents instead: the entry and the
+neighbours it references, composed with the engine's composer and validated as
+publishable under canonical hosted file names, one per world, into `<output>`
+itself, with their derived products in `<output>/derived/`; no reference may leave
+the primary world's directory. Provider-declared asset paths are rebased from
+nested documents to the common worlds directory; the image retains the
+neighbouring asset directories. This is what a silo stores: `azure build`
+prepares the official world this way (`silo-worlds/`), which production hosts as
+`debug`, and `assemble host` writes the same documents into its primary
+package's directory.
+
+Exit 0 assembled (or `--check` found the folder exactly what a fresh run
+writes); 1 an entry did not compose, a source did not compile or validate, or
+`--check` found a difference; 2 a refusal (an entry that names no world or lies
+in no package, an output inside the tree, the lease not granted).
+
+`assemble player` assembles the folder a consumer machine runs, one that never builds
 from source, compiles a cartridge or cold-bakes. It publishes each `--extension` project into
 `extensions/<name>/`, where the host discovers it (a hosted authority's sign-in
 provider is one). `--sign-in` names the sign-in configuration the deployment the
@@ -411,28 +450,22 @@ under `signIn` in `player.json`, and refuses the folder (exit 1) unless the fold
 extensions, or the engine's own, provide that sign-in, selected as a booting World
 selects it. A player of the build then joins with
 `--connect <host:port> --authentication-config-file world-authentication.json`. The verb then builds `Puck.World` in Release
-with SPIR-V under the build lease and publishes it self-contained for this
+with SPIR-V and publishes it self-contained for this
 machine's runtime, without the Direct3D 12 Agility SDK unless `--direct3d-agility`
 opts the build into it and its licence duties;
 publishes the stub and the installer (`Puck.Launcher.Setup`)
-self-contained, one file each, into `launcher/`; and ships only the packages the entry
-reads. The argument is a package folder (its manifest names the entry) or a `.puck`
-source or `.world.json` document inside one. The verb composes the entry's worlds
-and records every file the composition reads through the compile door
-(`CompileInputs`: each import, neighbour, library and asset); the package
-owning a file is the nearest `manifest.json` at or above it
-(`WorldPackageManifest.TryFindRoot`). It compiles the world sources among those
-files into `worlds/` and copies every other file of those packages beside them
-(`compile --tree --copy`), whole, since a document names files (cartridge
-folders, fonts, tunes) that no compile reads; a package no read lies in is never
-compiled, copied or validated, and `player.json` lists the shipped ones under
-`packages`. A file the composition reads that lies in no package ships as itself.
+self-contained, one file each, into `launcher/`; and assembles the entry's worlds
+as `assemble worlds` does, shipping only the packages the entry reads. The
+argument is a package folder (its manifest names the entry) or a `.puck` source or
+`.world.json` document inside one. Each shipped package ships whole, since a
+document names files (cartridge folders, fonts, tunes) that no compile reads, and
+`player.json` lists the shipped ones under `packages`. A file the composition
+reads that lies in no package ships as itself.
 `--worlds-only` stops after `worlds/`, with no engine publish, cache or boot, and
-leaves the folder marked incomplete. The verb also exports the composed worlds' specialized shading kernels into
-`derived/` as `world prepare` does, prewarms the AGB BIOS, the Rust addon guests
-and the map grounds those worlds reference there (so a world that references the
-first two needs the toolchains above), and prepares every file a machine of the
-package can mount from its content folders into `cache/derived/`. It then boots
+leaves the folder marked incomplete. The verb prewarms `derived/` as `assemble
+worlds` does (so a world that references the AGB BIOS or a Rust guest needs the
+toolchains described there), and prepares every file a machine of the package can
+mount from its content folders into `cache/derived/`. It then boots
 the published engine itself, windowed, with `--cache-dir cache`. Every boot
 waits for its bakes to settle where it spawns and then at each spawn point the
 world's documents author, posing the first body there (`body.pose spawn:<id>`),
@@ -463,7 +496,7 @@ the writer's set whole and evicts others past its bound.
 it stood at, the residency, the geometry and the tiers asked and drawn). It says
 `complete` when every boot settled at every place and each backend's set still
 stands after the fills; otherwise `incomplete` lists why, the verb exits 1, and
-`world caches produce` refuses the folder. A shipped cache is a warm start, so
+`channel caches produce` refuses the folder. A shipped cache is a warm start, so
 a check that missed a tier or baked a group besides live geometry, which the
 world makes as it runs (a mesh that reads an operand's pose or a sampled field
 that moved, and the tiers asked of a field state the world then moved past)
@@ -473,7 +506,7 @@ player's machine does: each boot's `cacheWhole` says whether it did, and
 settle having baked, and can bake nothing while its detail still moves between
 stored tiers under a memory budget. With `--no-bake` (a machine without a GPU)
 one headless boot fills the device-free caches instead, and the mesh store
-stays empty until `world caches fetch` fills it. The mesh store keys by the
+stays empty until `channel caches fetch` fills it. The mesh store keys by the
 bake's code and kernel bytecode, never the adapter. The driver's pipeline cache
 is per adapter and is not shipped. A consumer starts the folder with
 `--world worlds/<package> --cache-dir cache`. The verb writes `player.json` at
@@ -482,8 +515,10 @@ that holds one: everything but `cache/` is replaced, and the caches stay, since
 each entry is keyed by its inputs and the code that derives it, so a rerun bakes
 only what changed or was never baked. It prints each part's size and keeps each
 boot's logs in `player-logs/`. Its `README.md` names how to install the build from
-its channel: with `--channel-url`, the one command that downloads the installer
-from `<url>/<channel-name>/<rid>/` and installs the channel's newest release.
+its channel: with `--readme-channel <url>`, the one command that downloads the
+installer from `<url>/<readme-channel-name>/<rid>/` and installs the channel's
+newest release; the two options change only the README, never what is built or
+published.
 
 A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
 `mesh scene` first look for a replacement under the user's
@@ -493,7 +528,126 @@ stamps, intermediate work and repairs stay in the writable store. A producer
 still fills the incomplete player folder directly. A separate `--cache-dir`
 continues to give an isolated run a private store.
 
-`world caches` carries a baked mesh store from a machine with a GPU to a release
+`assemble host <package> --output <directory>` assembles a host release for this
+machine's runtime: the CLI (which carries the silo) published self-contained at the
+root, the stub and installer in `launcher/`, each `--extension` in
+`extensions/<name>/`, every package the package's world reads laid out under
+`worlds/<package>/` as `assemble worlds` lays it, its composed hosted documents (as
+`--hosted` writes them) in the primary package's directory (`worlds/official`, the
+silo's `documentDirectory`), the prewarmed `derived/` caches beside the executable
+(no map's ground, since a silo presents nothing), and, with `--tls-front`, Caddy's
+pinned Linux release at `tls/caddy`. `puck channel publish --app puck.world.host
+--channel server` turns it into a release, a hosting machine installs it with
+`channel install`, and runs it with [`silo`](#puck-silothe-hosting-machines-programs).
+Exit 0 the folder holds the release, 1 a publish, a composition or a compile
+failed or the TLS front did not fetch or match its pin, 2 a refusal.
+
+`assemble browser` publishes the browser engine's AppBundle ahead of time to
+`src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot`. It runs the two
+commands CI's `browser.yml` runs (`dotnet restore src/Puck.World.Browser
+--locked-mode`, then `dotnet publish src/Puck.World.Browser -c Release
+--no-restore`), so a local payload and CI's come from one project definition.
+The publish is the heaviest build on a machine: Mono's ahead-of-time compiler
+and Emscripten link every assembly into one module, and `wasm-opt` then holds
+that whole module at once (15.4 GB of commit in one sampled publish). It is
+admitted under the heavy lease as an `EnginePublish` start, priced at what this
+machine's recent publishes reached, or before any at 17 GB, which unlike other
+kinds' first figures is not scaled down on a smaller machine, since the module
+`wasm-opt` holds is the same size everywhere ([leases](#puck-leaseshared-machine-work)). Its whole process tree runs in
+a job of its own on Windows, and the job's peak commit is recorded for the next
+admission and printed. It has no `--output`: the AppBundle is the project's own
+publish output, which `official build --engine` reads. `--wait` bounds the wait
+for the lease and headroom; a refusal exits 2 and a failed restore or publish
+exits 1. Another command admitted the same way takes `puck lease heavy --kind
+EnginePublish`.
+
+## `puck federate`—local federated authorities
+
+```sh
+puck federate <world>@<ip:port> <world>@<ip:port>... --output <directory>
+```
+
+`federate` stages two or more named worlds as authorities that trust each
+other, on one machine or several, so a crossing between them runs between
+processes. Each argument is a world (a package folder, `.puck` source or
+`.world.json` document) and the endpoint it listens at. Per world it writes, under
+`--output/<document name>/`, a fresh federation key (`federation.key`), the delta
+that stands over the world's entry (`delta.json`: `host.listen`, `host.authority`,
+`host.authorityNamespace`, and the world's own admission rows plus one
+`SignsDirectly` row for every other world, pinning that world's key under the
+subject it signs as) and the staged documents (`tree/`, laid out as the sources
+are, so each document's references land inside that world's directory). A
+document that references another listed world reaches the staged copy of it, which
+carries that world's endpoint and namespace, so a destination onto that world
+crosses to its process. The subject a world signs as is its
+`host.authorityNamespace`, else the boot instance's name, the same fallback
+`Puck.World` applies to `--federation-key-file`; the verb refuses two worlds that
+share a subject, an endpoint or a document name. It prints one `Puck.World` command
+line per world, headless with `--devices none`, `--listen` and
+`--federation-key-file`; boot each, on the machine whose address its endpoint names
+(copy that world's directory there). The keys are private: write `--output` to a
+scratch directory outside the repository and delete it afterward. The same key,
+pinned-row and delta staging serves `benchmark --remote` and the canary's
+federated legs (`FederationStaging`).
+
+## `puck channel`—release-channel trees
+
+```sh
+puck channel publish --app <id> --channel <name> --release-version <semver> --rid <rid> --input <assembled folder> --output <tree> [--minimum-supported <semver>] [--notes <text>] [--rollout-percent <percent>] [--state-generation <n>] [--exclude <path>...] [--bootstrap <directory>]
+puck channel push --tree <tree> --channel <name> --sequence <n> [--host <installed-host> | --to <directory> --signing-key <file>] [--validity-days <days>]
+puck channel install <signed tree> --to <install root> [--source <url|directory>]
+puck channel serve --tree <dir> [--port 61102]
+puck channel caches produce <player folder> [--output <directory>] [--host <installed-host> | --to <directory>]
+puck channel caches status <world> --store <url|directory> [--backend directx vulkan] [--build <directory>]
+puck channel caches fetch <player folder> --store <url|directory> [--notes <file>] [--wait <seconds>]
+```
+
+`channel` is the one home of release-channel trees: the content-addressed
+`puck.release.manifest.v1` tree a channel host serves, each channel a
+`<channel>/manifest.json` over `objects/sha256/…`.
+
+`channel publish` walks one runtime identifier's assembled folder (a player
+build, a host release) into such a tree. It writes `<tree>/<channel>/manifest.json`, canonical and unsigned,
+and every payload file under `<tree>/objects/sha256/<hex[0..2]>/<hex64>`.
+`Puck.Launcher.Release.DirectoryReleaseSource` rooted at `<tree>` reads it as
+written. `--exclude` leaves a file or directory under the input out of the
+payload (a player build's `player-logs`, `cache/meshes-intermediates` and
+`player-caches`). `--bootstrap` also copies one input directory's files to
+`<tree>/<channel>/<rid>/`, the stable path a first install downloads its
+installer from (a player build's `launcher`). Signing and upload belong to
+`channel push`. An unreadable input, an unwritable output or a manifest that does
+not validate exits 2.
+
+`channel push` signs the release a `channel publish` tree holds and writes the tree
+through a channel host: a deployment provider's installed host (`--host`, which
+also keeps the root key), or a local mirror directory (`--to`, signed by the
+`--signing-key` file, created on first use). It signs
+`<tree>/<channel>/manifest.json` with a fresh issuing and application key vouched
+for by the root, valid for `--validity-days` (at most the consumers' replay
+horizon), signing the tree in place: it replaces the manifest with the signed one,
+writes it as an object of its own, and writes the root's anchor as
+`<tree>/<channel>/trust.json` (to keep an unsigned tree, push a copy). It then writes
+every object the host lacks, the channel directory's other files, and the
+manifest last. `--sequence` must exceed every sequence the root signed for the
+application before. Exit 0 pushed, 1 the host failed, 2 an unreadable tree or
+usage error.
+
+`channel install <signed tree> --to <install root>` installs the tree's payload
+for this runtime exactly as a hosting machine does: the installer the payload
+carries, fetched by its pin from `--source` (or the tree), installs the signed
+manifest by its pin; it prints the installed version's directory. Exit 0
+installed, 1 the release did not verify (unsigned, no trust anchor, no payload
+for this runtime, an installer that does not match its pin) or the installer
+failed, 2 the tree or the source could not be read.
+
+`channel serve --tree <dir>` serves any channel tree over local HTTP until Ctrl+C:
+release channels, cache sets, and the official tree `official build` writes. It
+answers requests concurrently, takes an object's `Content-Type` from an official
+manifest that names it (`application/octet-stream` otherwise), marks objects
+immutable and a `manifest.json` `max-age=60`, and allows any origin, so the
+portal's Vite dev server can fetch across origins.
+
+`channel caches` carries a baked mesh store from a machine with a GPU to a release
 built without one.
 The sets live in a release channel's tree, the store `channel push` writes: each
 mesh is an object named by its content pin (`objects/sha256/…`, the objects every
@@ -526,7 +680,7 @@ with its pin's bytes and fetches the rest, many at a time, each verified against
 its pin; only when all have verified do they move in, and the files the set does
 not list leave. A backend with no matching set, a set whose manifest holds no
 plan, or a set produced for other groups holds the channel's publish; `--wait
-<minutes>` first looks again each minute until that long has passed, so a set
+<seconds>` first looks again each minute until that long has passed, so a set
 the GPU machine is still producing is taken when it lands. A held publish writes
 why and what to run into the job summary, `--notes` and the folder's
 `README.md`, and exits 1. It records each backend's outcome under `caches` in
@@ -534,24 +688,30 @@ why and what to run into the job summary, `--notes` and the folder's
 line naming each set. Exit 0 every backend whole, 1 a set was held, a manifest
 was damaged or a mesh could not be fetched, 2 an invalid folder.
 
-`channel push` signs the release a `puck publish` tree holds and writes the tree
-through a channel host: a deployment provider's installed host (`--host`, which
-also keeps the root key), or a local mirror directory (`--to`, signed by the
-`--signing-key` file, created on first use). It signs
-`<tree>/<channel>/manifest.json` with a fresh issuing and application key vouched
-for by the root, valid for `--validity-days` (at most the consumers' replay
-horizon), writes the root's anchor as `<tree>/<channel>/trust.json`, then writes
-every object the host lacks, the channel directory's other files, and the
-manifest last. `--sequence` must exceed every sequence the root signed for the
-application before. Exit 0 pushed, 1 the host failed, 2 an unreadable tree or
-usage error.
+## `puck deployment`—hosted-world deployment groups
 
-`world release prepare` loads the validated silo inventory, requires one canonical
+```sh
+puck deployment prepare <package-directory> --silo <silo.json> [--output <manifest>] --label <label> --source-revision <sha> --engine <sha256/payload-identity> --persistence-contract <name> --peer-protocol-contract <name>
+puck deployment status [group-file] [--json] [--host <installed-host>]
+puck deployment finalize [--host <installed-host>]
+puck deployment resume [--host <installed-host>]
+puck deployment deploy <package-directory> [--operation <id>] [--host <installed-host>]
+puck deployment rollback [--operation <id>] [--host <installed-host>]
+puck deployment checkpoint [--request <guid>] [--host <installed-host>]
+puck deployment restore <recovery-point> [--operation <guid>] [--discard-progress] [--host <installed-host>]
+puck azure prepare-world-release [--output <package-directory>]
+puck deployment qualify <source-manifest> <target-manifest> <fixture-directory> --source-engine <install root> --target-engine <install root> --output <evidence-directory> [--steps <count>] [--document-directory <asset-layout>]
+puck deployment rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]
+```
+
+Only the subcommands that drive an installed release host take `--host`.
+
+`deployment prepare` loads the validated silo inventory, requires one canonical
 composed `*.world.json` output for every owner/world row, validates each beside
 the silo's `documentDirectory` (the asset layout the documents run in, which the
 package does not carry; a silo naming none refuses a relative asset path), and writes a
 content-addressed manifest (`release.json` in the package directory unless
-`--output` names another path) after hashing those definitions and the remaining
+`--output` names another file) after hashing those definitions and the remaining
 package artifacts. Stable owner/world identities and package paths are recorded
 separately; authored `.puck` inputs are artifacts and are never treated as ready
 definitions. New manifests require `puck.world.release.restore.v1` coordinator
@@ -563,33 +723,33 @@ Release operations select an installed `WorldReleaseHost` with `--host`, or requ
 exactly one installed host when no key is supplied. `Puck.Cli.Azure` contributes
 the `azure` host and, separately, the `puck azure` verb; see
 [extensions in the CLI](extensions.md#extensions-in-the-cli).
-`world release status` reads the managed group selected by that host. It reports the active and previous
+`deployment status` reads the managed group selected by that host. It reports the active and previous
 releases, admission, rollback eligibility, pending phase, recovery scope, and next
 operator action. Supply a saved group file for offline inspection; add `--json`
 for the complete validated record plus the next action. A deployment without a
 managed group is refused by name and returns exit code 2.
-A release command that fails prints one `puck world release <subcommand>:` line and
+A release command that fails prints one `puck deployment <subcommand>:` line and
 returns exit code 2; cancellation returns 130. A deploy, rollback, resume, or
 discarding restore that does not complete, or ends with the source recovered
 instead of the target committed, returns exit code 1, as does a `qualify` whose
 pair ran and failed a leg's claim. A failed or canceled mutation directs the operator to inspect `status`
 and use `resume` for unfinished work. Neither an exit
 code nor a lost response establishes whether the durable operation committed.
-`world release checkpoint [--request <guid>]` captures a coherent recovery point
+`deployment checkpoint [--request <guid>]` captures a coherent recovery point
 without stopping gameplay and prints its request ID, capture time, and world ticks.
 It requires a managed closed group; older qualification captures without durable
-boundary proof cannot be used for intentional rewind. `world release restore
+boundary proof cannot be used for intentional rewind. `deployment restore
 <recovery-point>` previews the saved release and ticks against current durable
 ticks. Add `--discard-progress` to explicitly rewind the entire group, and optionally
 `--operation <guid>` to identify that operation. Current request receipts survive;
 the same `status` and `resume` commands handle interruption. The implementation is
 under local acceptance and has not been accepted on Azure.
-`world release finalize` closes the current admitted rollback window with a
+`deployment finalize` closes the current admitted rollback window with a
 guarded group write; a deploy of the next release closes it the same way. It preserves gameplay, recovery history, and retained
 artifacts. Repeating it after finalization succeeds without another mutation;
 an uncommitted or closed deployment refuses. It uses the same configured Azure
 group as `status`, and acquires the deployment controller lease before its write.
-`world release resume` reads the configured group's pending operation and resumes
+`deployment resume` reads the configured group's pending operation and resumes
 that exact source and target. It loads verified retained packages, the retained
 deployment inputs (compute parameters and template, bootstrap script) from the
 release content store, and a pinned Key Vault secret version holding only the
@@ -597,7 +757,7 @@ signing keys and the inputs' pin. It never substitutes the latest secret value o
 the current checkout's template. Missing or conflicting retained inputs refuse before a worker effect.
 A recovered source is reported as a failed deployment, not a successful upgrade.
 
-`world release deploy` verifies the package, retains its files and versioned
+`deployment deploy` verifies the package, retains its files and versioned
 deployment inputs, protects and pulls the exact source and target registry
 digests, and runs qualification before entering the coordinator. A host whose
 deployment declares its hosted data scratch replaces the hosted world instead: it qualifies the
@@ -629,7 +789,7 @@ Materialization retains those exact bytes and their sequence meaning under a new
 unowned root. Every inventory row carries its receipt snapshot pin, including an
 explicit empty history; a row without one is a malformed inventory.
 
-`world release rollback` selects the retained predecessor, exports current source
+`deployment rollback` selects the retained predecessor, exports current source
 state, and qualifies the reverse pair before entering the same drain and cutover
 transaction. It preserves progress earned since deployment. A pending operation
 requires `resume`; an absent or finalized rollback window refuses. `--operation`
@@ -666,7 +826,7 @@ The bootstrap waits for private health; only the coordinator opens admission.
 These checks do not retract an Azure operation already accepted by the service;
 full cloud interruption acceptance testing remains required.
 
-`world release qualify` runs four isolated legs over a marked, coherent
+`deployment qualify` runs four isolated legs over a marked, coherent
 offline fixture: both packages import the source state, then both import the
 candidate's saved continuation. Complete checkpoint hashes must agree for each
 pair of imports, and every leg must advance simulation and save successfully.
@@ -706,8 +866,11 @@ a local `<fixture-directory>/silo.json` with the exact pinned release inventory,
 keys inside the fixture, `store/` with coherent authority state and required
 neighbour definitions, and `state/` with the owned-world catalog. It must have
 no production release binding or authentication provider. The inner
-`world release exercise <fixture-directory> [--steps <count>]` command belongs
-to this isolated runner: it opens the fixture's own admission gate and advances
+`deployment exercise <fixture-directory> [--steps <count>]` command, hidden from
+help, belongs to this isolated runner, which runs it as the installed engine's own
+CLI (a source engine built before `deployment` answers to `world release exercise`,
+and the runner asks the engine's help which spelling it knows until no retained
+release predates `deployment`): it opens the fixture's own admission gate and advances
 the normal silo simulation. Do not point it at a live store. These tests cover
 the supplied states; qualifying new gameplay values still requires representative
 fixtures that reach those values. Machine and addon state that the checkpoint
@@ -716,7 +879,7 @@ Rollback and restore remain hosted maintenance operations
 until their coordinator can perform the corresponding guarded storage and
 admission transitions.
 
-`world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]`
+`deployment rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]`
 rehearses a deployment on this machine, against a local directory store, in the
 path a deployment group's hosted-data policy selects. `scratch` (the default)
 rehearses the replace deployment: the coordinator's bootstrap transaction from
@@ -734,83 +897,63 @@ passes once pre-commit recovery restored the protected roots, restarted the
 source and readmitted it, and the group serves the source with no pending
 operation. Every silo of one rehearsal signs with the same keys. A failure prints
 the private health reason and the last silo's own lines. The argument is a
-release package, or a `puck world prepare` output, which is packaged first under
+release package, or a `puck assemble worlds --hosted` output, which is packaged first under
 one generated owner.
 `--silo` names a built `Puck.World.Silo.dll`, its executable, or a host release's
-`puck` (run as `puck world host serve`); the release's machine providers must be
+`puck` (run as `puck silo serve`); the release's machine providers must be
 installed where the silo looks (`--extensions-dir`). `--install` runs the same verb
 through an installed host release's own CLI, silo, extensions and asset layout;
 without an argument it rehearses the release's own composed worlds. Qualification
 is not part of a rehearsal.
 
-`world host build <package> --output <directory>` assembles a host release for this
-machine's runtime: the CLI (which carries the silo) published self-contained at the
-root, the stub and installer in `launcher/`, each `--extension` in
-`extensions/<name>/`, every package the package's world reads (the shipment `world player`
-plans) laid out under `worlds/<package>/` as authored, its composed hosted documents in the
-primary package's directory (`worlds/official`, the silo's `documentDirectory`), the prewarmed
-`derived/` caches beside the executable, and, with `--tls-front`, Caddy's pinned Linux release at
-`tls/caddy`. `puck publish --app puck.world.host --channel server` turns it into a
-release. `world host fetch <signed tree> --to <install root>` installs the tree's
-payload for this runtime exactly as a hosting machine does: the installer the
-payload carries, fetched by its pin, installs the signed manifest by its pin; it
-prints the installed version's directory. The other `world host` verbs are what a
-hosting machine runs from its install: `install` (its bootstrap, as root, with the
-protected bootstrap on standard input), `serve` and `tls` (its services), and
-`guard`, `probe` and `request` (the guest commands a deploying controller sends);
-the decision describes
-them.
-
 Azure credentials, deployment ordering, and access restoration belong to
 [`puck azure`](../contributing.md), which reaches these
 verbs in process.
 
-## `puck publish`—unsigned release-source trees
+## `puck silo`—the hosting machine's programs
 
 ```sh
-puck publish --app <id> --channel <name> --version <semver> --rid <rid> --input <built output> --output <tree> [--minimum-supported <semver>] [--notes <text>] [--rollout-percent <percent>] [--state-generation <n>] [--exclude <path>...] [--bootstrap <directory>]
+puck silo install
+puck silo serve --silo <file> [--mcp <file>] [--extensions-dir <directory>]
+puck silo tls --machine <file>
+puck silo guard <request>
+puck silo status
+puck silo request <method> <path> [--timeout-seconds <seconds>]
+puck silo probe <host> <port> <public-key-file>
 ```
 
-Walks one runtime identifier's built output into a `puck.release.manifest.v1`
-release-source tree: `<tree>/<channel>/manifest.json`, canonical and unsigned,
-and every payload file under `<tree>/objects/sha256/<hex[0..2]>/<hex64>`.
-`Puck.Launcher.Release.DirectoryReleaseSource` rooted at `<tree>` reads it as
-written. `--exclude` leaves a file or directory under the input out of the
-payload (a player build's `player-logs`, `cache/meshes-intermediates` and
-`player-caches`). `--bootstrap` also copies one input directory's files to
-`<tree>/<channel>/<rid>/`, the stable path a first install downloads its
-installer from (a player build's `launcher`). Signing and upload belong to
-`channel push`. An unreadable input or an unwritable output exits 2.
+`silo` holds the programs a hosting machine runs from the host release it
+installed (built by `assemble host`, installed through the chain `channel install`
+runs): `install` (its bootstrap, as root, with the protected bootstrap on standard
+input; exit 0 the candidate is ready, 1 refused or not ready), `serve` and `tls`
+(its services, which the systemd units `install` writes run), and `guard`,
+`status` and `request` (the guest commands a deploying controller sends; `status`
+prints the machine's engine, whether its silo runs, its release status and its
+private health as one JSON object). A controller reaches them through one shell
+function, `puck_silo` (`WorldHostLayout.SiloFunction`): a retained release built
+before the CLI named them `silo` answers to `world host`, with `status` spelled
+`probe`, so the function asks the installed CLI's help which spelling it knows
+until no retained release predates `silo`.
+
+`probe` checks a deployed world's QUIC reachability and that the endpoint proves
+possession of the expected public key; it requires QUIC support and contacts the
+supplied host. Exit 0 the endpoint proved the key, 1 it did not answer, refused
+the connection, or presented another key within the probe's 20 seconds, 2 an
+unreadable key file, a port outside 1 to 65535, or no QUIC on this machine.
+`azure test-production` and `test-world-host` run the same probe in process
+(`SiloProbe`).
 
 ## `puck official`—the local official tree producer
 
 ```sh
-puck official engine [--wait <seconds>]
 puck official build --tree <dir> --channel <name> [--engine <AppBundle dir>] --worlds <package> [--allow-dirty] [--wait <seconds>]
 puck official verify --tree <dir> --channel <name> [--expect-commit <hex>]
-puck official serve --tree <dir> [--port 61102]
 ```
 
-`engine` publishes the browser engine's AppBundle ahead of time to
-`src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot`. It runs the two
-commands CI's `browser.yml` runs (`dotnet restore src/Puck.World.Browser
---locked-mode`, then `dotnet publish src/Puck.World.Browser -c Release
---no-restore`), so a local payload and CI's come from one project definition.
-The publish is the heaviest build on a machine: Mono's ahead-of-time compiler
-and Emscripten link every assembly into one module, and `wasm-opt` then holds
-that whole module at once (15.4 GB of commit in one sampled publish). It is
-admitted under the heavy lease as an `EnginePublish` start, priced at what this
-machine's recent publishes reached, or before any at 17 GB, which unlike other
-kinds' first figures is not scaled down on a smaller machine, since the module
-`wasm-opt` holds is the same size everywhere ([leases](#puck-leaseshared-machine-work)). Its whole process tree runs in
-a job of its own on Windows, and the job's peak commit is recorded for the next
-admission and printed. `--wait` bounds the wait for the lease and headroom; a
-refusal exits 2 and a failed restore or publish exits 1. Another command
-admitted the same way takes `puck lease heavy --kind EnginePublish`.
-
-Writes, serves, and verifies a `puck.official.manifest.v1` tree: the shipped browser-wasm
+Writes and verifies a `puck.official.manifest.v1` tree, which `puck channel serve`
+serves locally: the shipped browser-wasm
 engine (the AppBundle `--engine` names, or without it the one `build` publishes
-from its own checkout first, as `engine` does), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
+from its own checkout first, as `assemble browser` does), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
 `puck generate schema` writes its TypeScript from), the authoring workspace (every package the
 `--worlds` package's worlds read, named relative to the worlds tree that holds
 the packages), the world documents it authors, every world the `--worlds`
@@ -820,8 +963,8 @@ entry first and named as the manifest's `entry`, every other world one a visitor
 opens on its own, such as the website's tables), every text font those worlds declare (published as a `font` asset
 pinned by the sha256 of its bytes, so a page letters a table in the world's own font), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
-`<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
-dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
+`<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck channel publish`
+writes and `Puck.Launcher.Release.DirectoryReleaseSource` reads) and
 hash-checked, so `verify` and a client both catch a mismatch
 by name. `build --channel` requires one portable directory name, refusing roots,
 separators, traversal and device names before writing the tree.
@@ -902,7 +1045,7 @@ refused, and so is the exact name beside `beacons/north.world.json` or
 file and never to the declared world. Each role is derived from the document: `shard` under
 `shards/`, `standard` for `standard`, `world` for a document with a `documentId`,
 and `fragment` otherwise. The root is the world production hosts, `debug`
-(`worlds/debug/debug.puck`, the same world `world prepare`
+(`worlds/debug/debug.puck`, the same world `assemble worlds --hosted`
 packages for the silo). It resolves by name like every other document, so it can
 be authored as `.puck` or as `.world.json`, and the build refuses when it is
 missing. `composed[].name` is each composed world's document name, and `entry`
@@ -923,8 +1066,9 @@ one given, compared without regard to case. `build.commit` names the worlds
 tree, so `verify` does not compare it with the schema bundle's `x-puck.commit`,
 which is provenance.
 
-No subcommand here uploads, signs, or drives a GitHub workflow—publishing a
-signed release to a real channel is a separate, later concern.
+No subcommand here uploads, signs, or drives a GitHub workflow: `azure
+publish-static` uploads the tree with the deployment. The channel manifest is
+replaced atomically, so a reader never sees it half written.
 
 ---
 
@@ -2571,7 +2715,7 @@ producer share.
 - **Cache:** a tile is cached across runs under the key of that part, its place, the column edge and the heights
   searched. An edit re-derives only the tiles of the instances it changed: moving the highland's ruins a metre
   re-derives 16 of its 182 tiles in about two seconds. A change to only a look (a colour, a paint) keeps every key. A
-  player package carries the minimap's tiles prewarmed (`world prepare`, above).
+  player package carries the minimap's tiles prewarmed (`assemble worlds`, above).
 - **One field:** the map builds the same field a World presents (`WorldPresentationField.Of`, its screen faces
   included), so the tools and a World share their tiles.
 
@@ -3806,12 +3950,12 @@ affinity runs on the rule evaluator and is priced at the binding and check figur
 
 ```text
 puck lease quiet --holder <lane> --wait 600 --settle 30 -- puck bench rules --device rtx4070 --output rtx4070-rules.json
-puck compile worlds/debug/debug.puck --validate --budget 5 --rule-calibration rtx4070-rules.json
+puck compile worlds/debug/debug.puck --output .tmp/debug.world.json --budget 5 --rule-calibration rtx4070-rules.json
 puck bench rules --emit <directory>
 ```
 
 `--rounds` (default 9) and `--ticks` (default 60) set the interleaved rounds and the ticks a scenario runs a round;
-each figure is read from the median round. `--emit` writes the scenario sources for `puck compile --validate` and
+each figure is read from the median round. `--emit` writes the scenario sources for `puck compile` and
 measures nothing. A figure that solves below zero is taken as zero and named on standard error. Exit 0 when the
 figures were measured, 1 when a scenario did not load or the rule part read no time.
 
@@ -4188,7 +4332,7 @@ authored commands) with their bindability and audience to
 `src/Puck.World.Vocabulary/Assets/puck.console.verbs.json`, which
 `WorldConsoleVerbCatalog` embeds: every verb any boot shape registers. A
 document's [authored commands](commands.md#document-authored-commands) are
-checked against it where no World runs (`puck compile --validate`, the silo's
+checked against it where no World runs (`puck compile`, `puck lint`, the silo's
 admission), and a live registry reads it so a line naming a verb only a
 rendered World registers passes a headless boot. Each verb carries its value kind and
 whether it takes arguments, so a binding row's or sector's command is checked against
@@ -4852,13 +4996,13 @@ error or missing repository root.
 
 The `.puck` authoring verbs use the parser and compiler above the
 world documents. JSON stays the wire form; `.puck` is the hand-authored source
-of a world package's worlds, which a release publish compiles with
-`puck compile --tree`. `.puck`
+of a world package's worlds, which `puck assemble worlds` compiles beside an
+engine. `.puck`
 sources are formatted by [`puck format`](#puck-formatthe-one-formatter), the one
 formatter for every source kind.
 
 ```text
-puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--entry <world>...] [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--profile <n>] [--strict] [--update-assets]
+puck compile <source.puck|document.world.json>... [--output <out.json-or-directory>] [--budget <lines> [--rule-calibration <file>]] [--measure] [--profile <n>] [--strict] [--update-assets]
 puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
@@ -4904,77 +5048,51 @@ or resolve its imports, or a usage error. `puck declarations` and
   - the kind a state row written without one is given, read from the buffer's last published compile;
 - rename, for templates, functions and lets. It edits the declaration and every use, or refuses when a use cannot be placed exactly. A state row or prototype is also named in strings no walk reads, so it is renamed by hand.
 
-`compile` requires source paths unless `--tree <root>` is supplied. With
-`--tree` and no source paths, it selects every world `.puck` source (one whose
-`schema:` is the world vocabulary's, or absent) and every `.world.json` file
-under `<root>` recursively, in ordinal path order; a cartridge source is
-selected by its schema, never by its folder or suffix. A world source given
-`--validate` without `--output` is validated and writes nothing (its `test` blocks' expectations are compiled over the
-composed world too, as installing each test world compiles them, so an expectation the install would refuse is
-refused here, and every document its references reach, transitively, is admitted as a running World would admit
-it, so a destination that would refuse is refused here; a reached document that `build/HeldWorlds.txt` lists, other
-than the root itself, is refused by the reference that reaches it and the chain of documents from the root); a world
-source has no committed document beside it. With source paths, it
-may report elapsed time, peak process working set, managed allocation and live
-managed bytes with `--measure`, then the five sources that charged the most evaluation work units, each with its share
-of `DocumentEvaluationBudget.WorkLimit`. The last measure line reports bytes of kept evaluations published and the
-time spent encoding and writing them. The command waits for those writes before it returns. With `--profile <n>` it
-reports where that work went (`DocumentEvaluationProfile`): the `<n>` functions and templates whose expansions charged
-the most, once by inclusive work (their callees' included) and once by their own, each with its calls and its
-declaration's line. A profiled compile is answered by no held compile and served no kept evaluation, so every
-expansion's work is charged where it is spent, and it runs as long as a cold compile. With
-`--validate --budget <lines>` it prints each composed world's
-rule price sheet, the one `world.budget.rules` reads in a running World: the tick's work units, the worst tick in
-time on every device the world authors against the rules' budget (`WorldRuleTimePricing`), each module instance's
-summed lines, and the costliest `<lines>` lines, ordered by their time on the device admission holds to the budget,
-with that time, their check and firing units and how each is priced. With
-`--rule-calibration <file>` the sheet is priced as though every device carried that calibration (the JSON
-`puck bench rules --output` writes), which reads what admission would say before the figures are authored. A world its work alone refuses is priced too. It
-compiles only those paths, in the supplied order within one process. Each
-source gets its normal adjacent `.world.json` or
-`.cartridge.json` output; the first failure stops the batch, leaving earlier
-successful outputs in place. `--output` requires exactly one
-source, except with `--tree <root>`: every source must lie under `<root>`, each
-world document is written to the same relative place under the `--output`
-directory, every other file of the tree (a package manifest, fonts, tunes,
-cartridges and their sources, pipeline sources) is copied to
-the same place, and any other `*.world.json` or `*.puckb` under that
-directory is removed once all sources compiled, so the output is the tree as a
-bootable package. No run writes one
-document file twice: a source whose output lands on a file an earlier source of
-the run wrote, exactly or in another letter case, is refused by name (exit 1),
-since a document name is unique ignoring case, in the one wording every door
-refuses two files carrying one document name in (`DocumentName.Collision`).
-`--written <report>` writes the
-files the run left under the output directory to `<report>`, one
-output-relative path with forward slashes per line in ordinal order, once the
-run succeeds; the run removes the report before it starts, so a failed run
-leaves none. Which documents a source emits, and under which names, is not its
-file name, so a caller reads the report rather than deriving it from the
-sources' names. A release publish runs the tree form over the worlds directory
-for the entries it ships (`puck compile --tree worlds --entry worlds/official --output <publish>/worlds`),
-so a package and the packages it imports by relative path keep their authored
-layout. `--copy <path>` (repeatable) replaces "every other file of
-the tree" with the files under the folders and the files it names, and checks
-document names for collisions only in those folders: a build that ships the packages one
-world reads (`puck world player`) names exactly those packages, and with no source
-paths the sources are the tree sources among those files.
-`--entry <world>` (repeatable) names what the run ships by the worlds, never by
-the tree: each entry (a package folder, or a world source or document inside one)
-is composed, every file the composition reads is recorded, and the run compiles
-the sources among them and copies the packages they lie in whole, the same
-shipment `puck world player` plans (`WorldShipment`), unioned over the entries.
-A package no entry reads is never composed, compiled or copied, so a world
-that no longer composes is harmless to a build that does not ship it. It requires `--tree`
-and takes no source paths and no `--copy`.
-`--check` compiles the tree into a scratch directory and compares it with
-`--output` instead of writing there. It exits 1 naming each file a fresh run
-writes that the output lacks or holds with other bytes, and each document,
-compiled world or stored package the output holds that the run does
-not write. Run over the game's Release catalog, it proves the tree compile is
-deterministic across processes; [`puck affected`](#puck-affectedthe-checks-a-change-needs)
-chooses it when a shipped world or the code the compile's output depends on
-changes.
+`compile` compiles exactly the source paths it is given, in the supplied order
+within one process, and validates every one. A world source's every root is
+composed and validated: its `test` blocks' expectations are compiled over the
+composed world too, as installing each test world compiles them, so an
+expectation the install would refuse is refused here, and every document its
+references reach, transitively, is admitted as a running World would admit it,
+so a destination that would refuse is refused here; a reached document that
+`build/HeldWorlds.txt` lists, other than the root itself, is refused by the
+reference that reaches it and the chain of documents from the root. A cartridge
+source is validated against its forge's rules. A document is written only once
+its source passed: each source gets its normal adjacent `.world.json` or
+`.cartridge.json` output, or `--output`, which requires exactly one source; the
+first failure stops the batch, leaving earlier successful outputs in place. A
+world source has no committed document beside it, so `--output` keeps a source
+tree clean. To check a source without writing anything, run `puck lint`; to lay a
+worlds tree out as a bootable package, run
+[`puck assemble worlds`](#puck-assemblerunnable-folders).
+
+With `--measure` it reports elapsed time, peak process working set, managed
+allocation and live managed bytes, then the five sources that charged the most
+evaluation work units, each with its share of
+`DocumentEvaluationBudget.WorkLimit`. The last measure line reports bytes of kept
+evaluations published and the time spent encoding and writing them. The command
+waits for those writes before it returns. With `--profile <n>` it reports where
+that work went (`DocumentEvaluationProfile`): the `<n>` functions and templates
+whose expansions charged the most, once by inclusive work (their callees'
+included) and once by their own, each with its calls and its declaration's line.
+A profiled compile is answered by no held compile and served no kept evaluation,
+so every expansion's work is charged where it is spent, and it runs as long as a
+cold compile. With `--budget <lines>` it prints each composed world's rule price
+sheet, the one `world.budget.rules` reads in a running World: the tick's work
+units, the worst tick in time on every device the world authors against the
+rules' budget (`WorldRuleTimePricing`), each module instance's summed lines, and
+the costliest `<lines>` lines, ordered by their time on the device admission
+holds to the budget, with that time, their check and firing units and how each is
+priced. With `--rule-calibration <file>` the sheet is priced as though every
+device carried that calibration (the JSON `puck bench rules --output` writes),
+which reads what admission would say before the figures are authored. A world its
+work alone refuses is priced too.
+
+No run writes one document file twice: a source whose output lands on a file an
+earlier source of the run wrote, exactly or in another letter case, is refused by
+name (exit 1), since a document name is unique ignoring case, in the one wording
+every door refuses two files carrying one document name in
+(`DocumentName.Collision`).
 A world source that names no schema, declares no world, and holds only
 `let`, `template` or `module`, `import` and `test` statements at its top
 level, such as a module library like `skies.puck` that only declares sky
@@ -4997,34 +5115,7 @@ imports what it lacks from its importer. A document that declares a
 world and does not draw is refused, with one `No compiled world for '<path>'`
 line naming why. A `.world.json` path compiles to its compiled
 world alone, beside the document or at `--output` (a `.puckb` path, or a document
-path it sits beside); `--watch` and `--update-assets` refuse one. A `--tree`
-run resolves every document name under `<root>` before it writes anything, by
-the rule the composer resolves a name by: to the `.puck` source that emits it,
-whatever that source's stem, and to its `.world.json` document otherwise, each
-source's names read from its parse alone (`WorldSourceIndex`). A `.world.json`
-source is written under the output directory as it stands, with its compiled
-world beside it, unless the `.puck` source of its exact name emits that name,
-which wins and leaves it unshipped. A source carries exactly the names it emits,
-so one beside a module library of its name ships, and so does one beside a
-composition of its name that declares other worlds. Any other two files
-carrying one name, ignoring case — a `.world.json` beside a source of another
-stem that declares its name, or two sources emitting one name — are refused by
-name before anything is written (`DocumentName.Collision`), as the composer
-refuses the same pair. The sweep removes every `*.puckb` the run did
-not write along with every such `*.world.json`, so the build ships exactly the
-documents and compiled worlds the run wrote.
-
-A `--tree` run also packages every pipeline its compiled worlds name by source:
-each `views.graphs` row's `source` (a row naming an engine `package` has none),
-resolved from the document's place in the
-tree, is compiled with `dxc` from the search path into one
-[shader package](shaders.md#the-builds-package-store) under its key in
-`packages/` at the root of the output, and every package file joins the report.
-It prints one `Packaged pipeline` line for each package it writes or keeps. A
-row naming a package directory ships that directory as it stands. A source that
-does not exist, does not fit a package or does not compile fails the run (exit
-1, or 2 when a shader tool is missing), and the sweep removes every package in
-`packages/` that no row of the run names.
+path it sits beside); `--update-assets` refuses one.
 
 A source containing `world name = module(...)` declarations emits one
 `<name>.world.json` per declaration; one of them may be written
@@ -5047,20 +5138,20 @@ file from where it lands.
 See file assets and world composition
 for examples and the distinction between compilation pins and runtime assets.
 
-`--validate` composes the document's `imports` graph **before** validating,
+Validation composes the document's `imports` graph **before** validating,
 rooted at the source file's own directory—the same order `PuckWorldLoader` uses
 at boot. Validating the uncomposed root would report every field its imports
 supply as missing, so a document naming imports only validates correctly this
 way.
 
 Cartridge sources select `puck.cartridge.v1` and use `CartridgeDocuments.Validate` through the same adapter in
-`compile --validate`, `lint`, and LSP diagnostics. The language server supplies cartridge completions, including
+`compile`, `lint`, and LSP diagnostics. The language server supplies cartridge completions, including
 for unsaved buffers. Forge paths map back to authored properties and rows.
 
 World engine-schema validation runs only on a ROOT—a document declaring
 `schema: "puck.world.definition.v1"` (`WorldSemanticValidator.IsRootDocument`). A World fragment is a MODULE some
 other, unknown root supplies fields for, and validating it as a world would
-report those fields as missing; `--validate` on a module is therefore a no-op,
+report those fields as missing; validating a module is therefore a no-op,
 and `puck lint` applies the identical test, so the two verbs never contradict
 each other on the same file. `puck lint`'s separate symbol-resolution pass
 (`Puck.World.Transpiler.Validation.PuckLinter.LintReferences`) composes any
@@ -5068,8 +5159,8 @@ document naming `imports` to resolve names those supply, but
 reports an unresolved name only for a root—see
 [the transpiler README](../../src/Puck.World.Transpiler/README.md#reference-resolution-lint).
 
-Every verb that validates or composes a world document—`compile --validate`,
-`lint`, and `world prepare`—registers the shipped screen-machine engines
+Every verb that validates or composes a world document—`compile`, `lint`, and
+`assemble`—registers the shipped screen-machine engines
 (`gaming-brick`, `advanced-gaming-brick`, `tune-instrument`) and installs
 `Puck.World.Schema`'s vocabulary hooks through the CLI's one installer,
 `Puck.Cli.CliWorldVocabulary.EnsureInstalled`—which composes the same
@@ -5911,8 +6002,9 @@ Admission rotates between lanes and is first come, first served within a lane. A
 Heavy suites in `gate` and `affected` use this same lease through admission
 and execution, and so does every verb that bakes, audits or traces in its own
 process rather than in a World it starts (`mesh audit`, `mesh preview`,
-`mesh scene`), and the browser engine's publish (`official engine`, and
-`official build` without `--engine`): each takes it through `WorldAdmission.HoldHeavy`
+`mesh scene`), every `assemble` subcommand (`assemble browser`, which `official
+build` without `--engine` runs, among them), and `nuget pack` without
+`--no-build`: each takes it through `WorldAdmission.HoldHeavy`
 (`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
 wrapped in `puck lease heavy` by hand. A run that reads every group (`mesh
 scene`, or `mesh audit` with no `--group` or `--prototype`) takes the lease

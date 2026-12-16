@@ -7,7 +7,8 @@ using Xunit;
 
 namespace Puck.Cli.Worlds.Tests;
 
-/// <summary>CONTRACT UNDER TEST: a <c>puck compile --tree</c> run reports, in its <c>--written</c> file, exactly the
+/// <summary>CONTRACT UNDER TEST: a tree layout (<see cref="Puck.Cli.Assemble.WorldAssembly.LayTree"/>, the
+/// <c>worlds/</c> of every folder <c>puck assemble</c> builds) reports, in its written-files report, exactly the
 /// files it left under its output, and a caller reads that report rather than deriving it, since only
 /// a compile knows which sources emit documents. A module library writes and reports nothing; a hand-authored
 /// <c>.world.json</c> beside a library of its name ships as it stands, since the library carries no document name; and a
@@ -49,18 +50,16 @@ public sealed class TreeCompileReportLawTests {
         var tree = directory.PathOf(name: "worlds");
         var output = directory.PathOf(name: "explicit");
         var automatic = directory.PathOf(name: "automatic");
-        string[] compile = ["compile", "--tree", tree, "--output", output];
-
-        var built = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [.. compile, .. sources]));
+        var built = TreeLayout.Lay(destination: output, sources: sources, tree: tree);
 
         Assert.True(condition: (built.ExitCode == 0), userMessage: built.Output);
-        var explicitCheck = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [.. compile, "--check", .. sources]));
+        var explicitCheck = TreeLayout.Check(destination: output, sources: sources, tree: tree);
 
         Assert.True(condition: (explicitCheck.ExitCode == 0), userMessage: explicitCheck.Output);
-        var automaticCheck = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [.. compile, "--check"]));
+        var automaticCheck = TreeLayout.Check(destination: output, tree: tree);
 
         Assert.True(condition: (automaticCheck.ExitCode == 0), userMessage: automaticCheck.Output);
-        var automaticBuild = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["compile", "--tree", tree, "--output", automatic]));
+        var automaticBuild = TreeLayout.Lay(destination: automatic, tree: tree);
 
         Assert.True(condition: (automaticBuild.ExitCode == 0), userMessage: automaticBuild.Output);
         Assert.Equal(expected: FilesUnder(directory: output), actual: FilesUnder(directory: automatic));
@@ -126,10 +125,7 @@ public sealed class TreeCompileReportLawTests {
         DirectoryLinks.Create(link: link, target: target);
 
         try {
-            var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-                "compile", "--tree", directory.PathOf(name: "worlds"),
-                "--output", directory.PathOf(name: "out"), source,
-            ]));
+            var (exitCode, log) = TreeLayout.Lay(destination: directory.PathOf(name: "out"), sources: [source], tree: directory.PathOf(name: "worlds"));
 
             if (linkPackage) {
                 // A package inside the store that links out of it is never removed through.
@@ -156,10 +152,7 @@ public sealed class TreeCompileReportLawTests {
         var stale = directory.WriteText(name: $"out/packages/{Key}/unused.hlsl", text: "unreferenced package");
         var report = directory.PathOf(name: "worlds.written");
 
-        var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-            "compile", "--tree", directory.PathOf(name: "worlds"),
-            "--output", directory.PathOf(name: "out"), "--written", report, source,
-        ]));
+        var (exitCode, log) = TreeLayout.Lay(destination: directory.PathOf(name: "out"), report: report, sources: [source], tree: directory.PathOf(name: "worlds"));
 
         Assert.True(condition: (exitCode == 0), userMessage: log);
         Assert.Equal(actual: File.ReadAllText(path: staged), expected: "being written");
@@ -169,10 +162,10 @@ public sealed class TreeCompileReportLawTests {
     }
     /// <summary>A package compiles into a bootable copy of itself: a source is a world source by its <c>schema:</c>,
     /// so a cartridge source in the package is copied as it stands rather than compiled as a world, beside the
-    /// package's other files; and a world source validated without <c>--output</c> writes nothing into its
-    /// tree.</summary>
+    /// package's other files; and a world source compiled with <c>--output</c>, validated as every compile is, writes
+    /// only there and nothing into its tree.</summary>
     [Fact]
-    public void APackageTreeCopiesItsCartridgeSourcesAndAValidationWritesNothing() {
+    public void APackageTreeCopiesItsCartridgeSourcesAndACompileWritesOnlyToItsOutput() {
         using var directory = new TemporaryDirectory();
         const string Cartridge = "schema: \"puck.cartridge.v1\"\n";
         var world = directory.WriteText(name: "package/field.puck", text: World);
@@ -181,7 +174,7 @@ public sealed class TreeCompileReportLawTests {
         _ = directory.WriteText(name: "package/manifest.json", text: "{}");
 
         var output = directory.PathOf(name: "out");
-        var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["compile", "--tree", directory.PathOf(name: "package"), "--output", output]));
+        var (exitCode, log) = TreeLayout.Lay(destination: output, tree: directory.PathOf(name: "package"));
 
         Assert.True(condition: (exitCode == 0), userMessage: log);
         Assert.Equal(expected: ["cartridges/cgb/game.cgb.puck", "field.puckb", "field.world.json", "manifest.json"], actual: FilesUnder(directory: output));
@@ -189,10 +182,11 @@ public sealed class TreeCompileReportLawTests {
         Assert.False(condition: Puck.World.Transpiler.Composition.WorldSourceIndex.IsWorldSource(source: Cartridge));
         Assert.True(condition: Puck.World.Transpiler.Composition.WorldSourceIndex.IsWorldSourceFile(path: directory.PathOf(name: "package/absent.puck")));
 
-        var validated = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["compile", world, "--validate"]));
+        var compiledAway = directory.PathOf(name: "compiled");
+        var compiled = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["compile", world, "--output", Path.Combine(path1: compiledAway, path2: "field.world.json")]));
 
-        Assert.True(condition: (validated.ExitCode == 0), userMessage: validated.Output);
-        Assert.Contains(expectedSubstring: "nothing written without --output", actualString: validated.Output);
+        Assert.True(condition: (compiled.ExitCode == 0), userMessage: compiled.Output);
+        Assert.Equal(expected: ["field.puckb", "field.world.json"], actual: FilesUnder(directory: compiledAway));
         Assert.Equal(expected: ["cartridges/cgb/game.cgb.puck", "field.puck", "manifest.json"], actual: FilesUnder(directory: directory.PathOf(name: "package")));
     }
     /// <summary>The tree a caller hands the run, in the order every source then every document and in the reverse
@@ -215,18 +209,9 @@ public sealed class TreeCompileReportLawTests {
         var output = directory.PathOf(name: "out");
         var report = directory.PathOf(name: "worlds.written");
 
-        var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-            "compile",
-            "--tree",
-            directory.PathOf(name: "worlds"),
-            "--output",
-            output,
-            "--written",
-            report,
-            .. (documentsFirst
-                ? [.. documents, .. sources]
-                : (string[])[.. sources, .. documents]),
-        ]));
+        var (exitCode, log) = TreeLayout.Lay(destination: output, report: report, sources: (documentsFirst
+            ? [.. documents, .. sources]
+            : (string[])[.. sources, .. documents]), tree: directory.PathOf(name: "worlds"));
 
         Assert.True(
             condition: (exitCode == 0),
@@ -276,16 +261,7 @@ public sealed class TreeCompileReportLawTests {
             text: "broken.world.json\n"
         );
 
-        var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-            "compile",
-            "--tree",
-            directory.PathOf(name: "worlds"),
-            "--output",
-            directory.PathOf(name: "out"),
-            "--written",
-            report,
-            broken,
-        ]));
+        var (exitCode, log) = TreeLayout.Lay(destination: directory.PathOf(name: "out"), report: report, sources: [broken], tree: directory.PathOf(name: "worlds"));
 
         Assert.True(
             condition: (exitCode != 0),
@@ -303,16 +279,7 @@ public sealed class TreeCompileReportLawTests {
         );
         var report = directory.PathOf(name: "reports/nested/worlds.written");
 
-        var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-            "compile",
-            "--tree",
-            directory.PathOf(name: "worlds"),
-            "--output",
-            directory.PathOf(name: "out"),
-            "--written",
-            report,
-            source,
-        ]));
+        var (exitCode, log) = TreeLayout.Lay(destination: directory.PathOf(name: "out"), report: report, sources: [source], tree: directory.PathOf(name: "worlds"));
 
         Assert.True(
             condition: (exitCode == 0),

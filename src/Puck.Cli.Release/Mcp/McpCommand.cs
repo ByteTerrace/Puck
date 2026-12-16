@@ -271,7 +271,7 @@ public static class McpCommand {
     }
 
     // One puck_compile check: the source resolved against the adapter's checkout, compiled and validated as
-    // `puck compile --validate` does, its findings located for the caller.
+    // every `puck compile` does, its findings located for the caller.
     private static OperatorCompileAnswer CheckSource(string checkout, string source, bool validate) {
         var path = Path.GetFullPath(path: (Path.IsPathFullyQualified(path: source) ? source : Path.Combine(path1: checkout, path2: source)));
 

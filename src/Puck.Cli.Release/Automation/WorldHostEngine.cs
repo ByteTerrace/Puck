@@ -50,7 +50,7 @@ public interface IWorldReleaseQualificationEngines {
     /// <returns>The engine's version directory.</returns>
     /// <exception cref="InvalidDataException">The root holds no installed engine, or another one.</exception>
     string Resolve(string installRoot, string expected);
-    /// <summary>Runs <c>world release exercise</c> from an installed engine over a leg's fixture.</summary>
+    /// <summary>Runs <c>deployment exercise</c> from an installed engine over a leg's fixture.</summary>
     /// <param name="engine">The installed engine's version directory.</param>
     /// <param name="fixture">The leg's fixture directory, the only state the engine reads or writes.</param>
     /// <param name="steps">The exact continuation steps the exercise runs.</param>
@@ -67,8 +67,15 @@ internal sealed class WorldReleaseQualificationProcesses : IWorldReleaseQualific
         var executable = Path.Combine(path1: engine, path2: InstallLayout.ExecutableFileName(name: WorldHostLayout.Executable));
 
         if (!File.Exists(path: executable)) { throw new InvalidOperationException(message: $"the installed engine {engine} carries no {WorldHostLayout.Executable}"); }
+        var help = await CliProcess.RunAsync(
+            arguments: ["deployment", "--help"],
+            cancellationToken: cancellationToken,
+            fileName: executable,
+            workingDirectory: engine
+        ).ConfigureAwait(continueOnCapturedContext: false);
+
         return await CliProcess.RunAsync(
-            arguments: ["world", "release", "exercise", fixture, "--steps", steps.ToString(provider: CultureInfo.InvariantCulture)],
+            arguments: [.. WorldHostLayout.ExerciseVerb(help: help.Stdout), fixture, "--steps", steps.ToString(provider: CultureInfo.InvariantCulture)],
             cancellationToken: cancellationToken,
             fileName: executable,
             workingDirectory: engine

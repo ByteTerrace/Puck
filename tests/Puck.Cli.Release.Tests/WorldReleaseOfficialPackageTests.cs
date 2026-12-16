@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Puck.Cli.Automation;
 using Puck.Cli.Azure;
 using Puck.Testing;
 using Puck.World;
@@ -37,7 +36,7 @@ public sealed class WorldReleaseOfficialPackageTests {
     }
 
     [Fact]
-    public async Task HostedCompositionRebasesNestedMachineAssetsWithoutPinningTheBuildDirectory() {
+    public void HostedCompositionRebasesNestedMachineAssetsWithoutPinningTheBuildDirectory() {
         using var temporary = new TemporaryDirectory(prefix: "puck-hosted-origins-");
 
         var source = Directory.CreateDirectory(path: Path.Combine(
@@ -77,7 +76,7 @@ public sealed class WorldReleaseOfficialPackageTests {
         );
         Assert.Equal(
             0,
-            await WorldPrepareCommand.Create().Parse([Path.Combine(path1: source.FullName, path2: "primary.world.json"), "--output", output]).InvokeAsync(cancellationToken: TestContext.Current.CancellationToken)
+            Puck.Cli.Assemble.WorldAssembly.AssembleHosted(entry: Path.Combine(path1: source.FullName, path2: "primary.world.json"), folder: output)
         );
         var published = File.ReadAllText(path: Path.Combine(
             path1: output,

@@ -5,16 +5,18 @@ using System.Text.Json;
 using Puck.Assets.Documents;
 using Puck.Launcher.Release;
 
-namespace Puck.Cli.Official;
+namespace Puck.Cli.Channel;
 
-// The `puck official serve` verb: a minimal static HTTP server over a puck.official.manifest.v1 tree, using
-// System.Net.HttpListener (already in the BCL — no new package) rather than a hosting framework, since this is a
-// throwaway local dev loop, not a production endpoint. Content-Type comes from the manifest's own per-object
-// contentType where a manifest names the object (an object under objects/sha256/... carries no extension of its
-// own to sniff); Cache-Control is immutable for an object, max-age=60 for a manifest.json. CORS is permissive
-// (Access-Control-Allow-Origin: *) so the portal's Vite dev server (http://localhost:61101) can fetch across
-// origins.
-internal static class OfficialServeCommand {
+// The `puck channel serve` verb: a minimal static HTTP server over a channel tree (the release channels `channel publish`
+// and `channel push --to` write, cache sets, the official tree `official build` writes), using System.Net.HttpListener
+// (already in the BCL — no new package) rather than a hosting framework, since this is a local dev loop, not a production
+// endpoint. Each request is answered on the thread pool, so a browser loading the engine's many files is not served one at
+// a time. Content-Type comes from an official manifest's own per-object contentType where one names the object (an object
+// under objects/sha256/... carries no extension of its own to sniff), and is application/octet-stream otherwise;
+// Cache-Control is immutable for an object, max-age=60 for a manifest.json. CORS is permissive
+// (Access-Control-Allow-Origin: *) so the portal's Vite dev server (http://localhost:61101) can fetch across origins.
+internal static class ChannelServeCommand {
+    private const string Verb = "channel serve";
     private const int DefaultPort = 61102;
 
     private static void HandleRequest(HttpListenerContext context, IReadOnlyDictionary<string, string> contentTypesByPath, string root) {
@@ -59,13 +61,7 @@ internal static class OfficialServeCommand {
                 path2: relative
             ));
 
-            if (
-                !fullPath.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: root
-            ) ||
-                !File.Exists(path: fullPath)
-            ) {
+            if (!Puck.Abstractions.PuckPaths.IsWithin(path: fullPath, root: root) || !File.Exists(path: fullPath)) {
                 response.StatusCode = ((int)HttpStatusCode.NotFound);
 
                 return;
@@ -165,13 +161,11 @@ internal static class OfficialServeCommand {
 
         return map;
     }
-    private static int Run(int port, string tree) {
+    private static async Task<int> RunAsync(int port, string tree, CancellationToken cancellationToken) {
         var root = Path.GetFullPath(path: tree);
 
         if (!Directory.Exists(path: root)) {
-            Console.Error.WriteLine(value: $"official serve: tree directory '{root}' does not exist.");
-
-            return 2;
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: root), why: "the tree directory does not exist.");
         }
 
         var contentTypesByPath = LoadContentTypes(root: root);
@@ -184,50 +178,52 @@ internal static class OfficialServeCommand {
         try {
             listener.Start();
         } catch (HttpListenerException exception) {
-            Console.Error.WriteLine(value: $"official serve: cannot listen on {prefix}: {exception.Message}");
-
-            return 2;
+            return CliExit.Refuse(verb: Verb, what: prefix, why: $"cannot listen: {exception.Message}");
         }
 
-        Console.Out.WriteLine(value: $"official serve: serving {root} at {prefix} (Ctrl+C to stop).");
+        Console.Out.WriteLine(value: $"{Verb}: serving {CliPaths.ToDisplay(fullPath: root)} at {prefix} (Ctrl+C to stop).");
+
+        // Ctrl+C stops the listener, which ends the wait for the next request.
+        using var stop = cancellationToken.Register(callback: listener.Stop);
+        var inFlight = new List<Task>();
 
         while (listener.IsListening) {
             HttpListenerContext context;
 
             try {
-                context = listener.GetContext();
-            } catch (HttpListenerException) {
-                break;
-            } catch (ObjectDisposedException) {
+                context = await listener.GetContextAsync().ConfigureAwait(continueOnCapturedContext: false);
+            } catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException or InvalidOperationException) {
                 break;
             }
 
-            HandleRequest(
-                contentTypesByPath: contentTypesByPath,
-                context: context,
-                root: root
-            );
+            _ = inFlight.RemoveAll(match: static request => request.IsCompleted);
+            inFlight.Add(item: Task.Run(action: () => HandleRequest(contentTypesByPath: contentTypesByPath, context: context, root: root), cancellationToken: CancellationToken.None));
         }
 
-        return 0;
+        await Task.WhenAll(tasks: inFlight).ConfigureAwait(continueOnCapturedContext: false);
+        return CliExit.Success;
     }
 
     public static Command Create() {
         var portOption = CliOptions.Count(defaultValue: DefaultPort, description: "The port to listen on, 1 to 65535.", maximum: 65535, minimum: 1, name: "--port");
-        var treeOption = new Option<string>(name: "--tree") { Description = "The official tree's root.", Required = true };
+        var treeOption = new Option<string>(name: "--tree") { Description = "The channel tree's root.", Required = true };
         var command = new Command(
-            description: "Serve a puck.official.manifest.v1 tree over local HTTP until Ctrl+C.",
+            description: "Serve a channel tree (release channels, cache sets, an official tree) over local HTTP until Ctrl+C.",
             name: "serve"
         ) { portOption, treeOption };
 
         command.Detail(detail: """
             Serves every file under <tree> by its path (a channel or builds manifest.json, and every object under
-            objects/sha256/...). Content-Type comes from the enclosing manifest's own per-object contentType when one
-            names the object; Cache-Control is immutable for an object, max-age=60 for a manifest.json. CORS is
-            permissive (Access-Control-Allow-Origin: *). Prints the base URL and blocks until Ctrl+C.
+            objects/sha256/...), answering requests concurrently. Content-Type comes from an enclosing official manifest's
+            own per-object contentType when one names the object, application/octet-stream otherwise; Cache-Control is
+            immutable for an object, max-age=60 for a manifest.json. CORS is permissive (Access-Control-Allow-Origin: *).
+            Prints the base URL and blocks until Ctrl+C.
+
+            Exit codes: 0 stopped; 2 the tree does not exist or the port cannot be listened on.
             """);
 
-        command.SetAction(action: parseResult => Run(
+        command.SetAction(action: (parseResult, cancellationToken) => RunAsync(
+            cancellationToken: cancellationToken,
             port: parseResult.GetRequiredValue(option: portOption),
             tree: parseResult.GetRequiredValue(option: treeOption)
         ));

@@ -24,7 +24,7 @@ namespace Puck.World.Transpiler.Validation;
 // slot, resolved against the same catalog, which holds every lane's names; and a shape's `parent`.
 //
 // A document naming a `basis` or `imports` composes its whole graph through WorldCompileSession — the same
-// composition the game boot path and `compile --validate` run — so a name only a basis or import supplies resolves
+// composition the game boot path and `puck compile` run — so a name only a basis or import supplies resolves
 // correctly instead of reading as unresolved. That composed tree is used ONLY to build the name catalog: every
 // candidate reference site is still found by walking THIS document's own tree (never the composed one, whose
 // merged array order no longer lines up with `sourceMap`), so a reported finding's JSON pointer always traces back

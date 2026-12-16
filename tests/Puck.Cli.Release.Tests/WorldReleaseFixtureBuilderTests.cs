@@ -60,7 +60,7 @@ public sealed class WorldReleaseFixtureBuilderTests {
                 path1: temporary,
                 path2: ("qualify-" + name)
             );
-            var command = WorldReleaseCommand.Create(
+            var command = DeploymentCommand.Create(
                 clock: TimeProvider.System,
                 engines: engines
             );
@@ -86,7 +86,7 @@ public sealed class WorldReleaseFixtureBuilderTests {
             engines: new ScriptedEngines(
                 exercise: static _ => 1,
                 engine: release.Engine,
-                stderr: "\nwarming up\npuck world release exercise: the leg's store refused a write\n"
+                stderr: "\nwarming up\npuck deployment exercise: the leg's store refused a write\n"
             ),
             name: "failed-leg",
             targetManifest: targetPath
@@ -98,7 +98,7 @@ public sealed class WorldReleaseFixtureBuilderTests {
         );
         Assert.Contains(
             actualString: failedLeg.Error,
-            expectedSubstring: "qualification leg 'source-import': the packaged engine exited with code 1; its standard error ends: warming up | puck world release exercise: the leg's store refused a write"
+            expectedSubstring: "qualification leg 'source-import': the packaged engine exited with code 1; its standard error ends: warming up | puck deployment exercise: the leg's store refused a write"
         );
         AssertNoReceipt(evidence: failedLeg.Evidence);
 
@@ -211,7 +211,7 @@ public sealed class WorldReleaseFixtureBuilderTests {
             bytes
         );
         var token = TestContext.Current.CancellationToken;
-        // An installed host release for the packaged legs (puck world host fetch), when the environment names one.
+        // An installed host release for the packaged legs (puck channel install), when the environment names one.
         string? image = null;
         var digest = ("sha256/" + new string(
             c: 'a',
@@ -891,7 +891,7 @@ public sealed class WorldReleaseFixtureBuilderTests {
                 WorldReleaseManifest.Canonicalize(manifest: candidate)
             );
             // Exercise the public qualify command's package retention as well as its four packaged legs.
-            var command = WorldReleaseCommand.Create(clock: TimeProvider.System);
+            var command = DeploymentCommand.Create(clock: TimeProvider.System);
 
             Assert.Equal(
                 0,

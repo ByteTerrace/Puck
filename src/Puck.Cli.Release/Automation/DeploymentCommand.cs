@@ -9,8 +9,10 @@ using Puck.World.Server;
 
 namespace Puck.Cli.Automation;
 
-/// <summary>Operator-facing release preparation and durable deployment-group inspection commands.</summary>
-public static class WorldReleaseCommand {
+/// <summary><c>puck deployment</c>: prepares, deploys, rolls back, inspects and recovers a hosted-world deployment group
+/// through an installed release host (<see cref="WorldReleaseHost"/>), and qualifies and rehearses a release pair offline.
+/// Only the subcommands that drive a host take <c>--host</c>.</summary>
+public static class DeploymentCommand {
     public static int Prepare(string packageDirectory, string siloPath, string? outputPath, string label, string sourceRevision, string engine, string persistenceContract, string peerProtocolContract) {
         if (!Directory.Exists(path: packageDirectory)) {
             throw new DirectoryNotFoundException(message: packageDirectory);
@@ -88,7 +90,7 @@ public static class WorldReleaseCommand {
             var canonical = WorldDefinitionSerialization.Serialize(definition: definition);
 
             if (!canonical.AsSpan().SequenceEqual(other: File.ReadAllBytes(path: definitionPath))) {
-                throw new InvalidDataException(message: $"definition '{relative}' is not a canonical composed world output; run 'puck world prepare' first");
+                throw new InvalidDataException(message: $"definition '{relative}' is not a canonical composed world output; run 'puck assemble worlds --hosted' first");
             }
             var identity = row.RootKey;
 
@@ -161,7 +163,7 @@ public static class WorldReleaseCommand {
     // the caller's, or one the host's cancellation names itself (a lost controller lease). A cancellation neither the
     // caller nor the host explains is a defect in the release path, so its stack is printed to show where it began.
     private static async Task<int> WithRecoveryHintAsync(Func<Task<int>> action, CancellationToken cancellationToken) {
-        const string Hint = "Run 'puck world release status' to inspect the durable result; use 'puck world release resume' if an operation is unfinished.";
+        const string Hint = "Run 'puck deployment status' to inspect the durable result; use 'puck deployment resume' if an operation is unfinished.";
 
         try {
             return await action().ConfigureAwait(continueOnCapturedContext: false);
@@ -248,7 +250,7 @@ public static class WorldReleaseCommand {
 
             if (snapshot is null) {
                 return CliExit.Refuse(
-                    verb: "world release status",
+                    verb: "deployment status",
                     what: "the configured world deployment",
                     why: "it has no managed release record; establish its release identity before a managed deployment"
                 );
@@ -287,17 +289,29 @@ public static class WorldReleaseCommand {
     // starting another.
     private static Option<Guid?> Operation() => new("--operation") { Description = "A stable operation ID; repeating the same target with it resumes its pending operation." };
 
-    /// <summary>Creates the <c>world release</c> verb; <paramref name="clock"/> bounds its leases and qualification
+    // The installed release host a subcommand drives, on the subcommands that drive one.
+    private static Option<string?> Host() => new(name: "--host") { Description = "Installed release host key; defaults to the single installed host." };
+
+    /// <summary>Creates the <c>deployment</c> verb; <paramref name="clock"/> bounds its leases and qualification
     /// runs.</summary>
     /// <param name="clock">The CLI host's clock.</param>
     /// <param name="engines">What runs <c>qualify</c>'s legs' installed engines, or <see langword="null"/> to run them as
     /// processes.</param>
     /// <returns>The verb.</returns>
     public static Command Create(TimeProvider clock, IWorldReleaseQualificationEngines? engines = null) {
-        var host = new Option<string?>(name: "--host") { Description = "Installed release host key; defaults to the single installed host.", Recursive = true };
+        var exercise = WorldReleaseExerciseCommand.Create();
+
+        // A qualification leg's own program, which a packaged engine runs over its fixture; no operator runs it.
+        exercise.Hidden = true;
+        return new Command(
+            description: "Prepare, deploy, roll back, inspect and recover a hosted-world deployment group through an installed release host.",
+            name: "deployment"
+        ) { PrepareCommand(), StatusCommand(), FinalizeCommand(clock: clock), QualifyCommand(clock: clock, engines: engines), ResumeCommand(clock: clock), DeployCommand(clock: clock), RollbackCommand(clock: clock), CheckpointCommand(clock: clock), RestoreCommand(clock: clock), exercise, WorldReleaseRehearsal.Create(clock: clock) };
+    }
+    private static Command PrepareCommand() {
         var package = new Argument<string>(name: "package-directory") { Description = "Package directory containing composed worlds and release artifacts." };
         var silo = new Option<string>("--silo") { Description = "Validated silo configuration whose owner/world rows name the composed definitions; each definition validates beside its documentDirectory, the asset layout it runs in.", Required = true };
-        var output = CliOptions.Output(description: "The manifest's path; absent, release.json in the package directory.");
+        var output = CliOptions.Output(description: "The manifest file to write; absent, release.json in the package directory.");
         var label = new Option<string>("--label") { Description = "The release's human-readable label.", Required = true };
         var revision = new Option<string>("--source-revision") { Description = "The full source commit the release was built from.", Required = true };
         var engine = new Option<string>("--engine") { Description = "The payload identity (sha256/<hex>) of the host release that runs the release, as its signed manifest names it.", Required = true };
@@ -318,7 +332,10 @@ public static class WorldReleaseCommand {
             persistenceContract: parse.GetRequiredValue(option: persistence),
             peerProtocolContract: parse.GetRequiredValue(option: peer)
         ));
-
+        return prepare;
+    }
+    private static Command StatusCommand() {
+        var host = Host();
         var status = new Command(
             description: "Inspect the selected release host's world deployment, or a saved deployment-group file.",
             name: "status"
@@ -328,17 +345,21 @@ public static class WorldReleaseCommand {
 
         status.Arguments.Add(item: statusPath);
         status.Options.Add(item: json);
+        status.Options.Add(item: host);
         status.SetAction(action: (parse, cancellationToken) => StatusAsync(
             parse.GetValue(argument: statusPath),
             parse.GetValue(option: json),
             parse.GetValue(option: host),
             cancellationToken
         ));
-
+        return status;
+    }
+    private static Command FinalizeCommand(TimeProvider clock) {
+        var host = Host();
         var finalize = new Command(
             description: "Close the admitted release's rollback window, retaining recovery history and artifacts.",
             name: "finalize"
-        );
+        ) { host };
 
         finalize.SetAction(action: (parse, token) => WithRecoveryHintAsync(
             action: async () => {
@@ -352,11 +373,13 @@ public static class WorldReleaseCommand {
             },
             cancellationToken: token
         ));
-
+        return finalize;
+    }
+    private static Command QualifyCommand(TimeProvider clock, IWorldReleaseQualificationEngines? engines) {
         var sourceManifest = new Argument<string>(name: "source-manifest") { Description = "The release.json of the release being left." };
         var targetManifest = new Argument<string>(name: "target-manifest") { Description = "The release.json of the release being entered." };
         var fixture = new Argument<string>(name: "fixture-directory") { Description = "The offline fixture whose saved worlds each leg imports." };
-        var sourceEngine = new Option<string>("--source-engine") { Description = "The install root holding the source release's host release (puck world host build, installed from its channel).", Required = true };
+        var sourceEngine = new Option<string>("--source-engine") { Description = "The install root holding the source release's host release (puck assemble host, installed from its channel).", Required = true };
         var targetEngine = new Option<string>("--target-engine") { Description = "The install root holding the target release's host release.", Required = true };
         var evidenceDirectory = CliOptions.Output(
             description: "The directory that retains the isolated legs and their qualification evidence.",
@@ -445,18 +468,21 @@ public static class WorldReleaseCommand {
             ).ConfigureAwait(continueOnCapturedContext: false);
 
             if (result.Failure is { } failure) {
-                Console.Error.WriteLine(value: $"puck world release qualify: the pair did not qualify: {failure}");
+                Console.Error.WriteLine(value: $"puck deployment qualify: the pair did not qualify: {failure}");
 
                 return CliExit.Failed;
             }
 
             return CliExit.Success;
         });
-
+        return qualify;
+    }
+    private static Command ResumeCommand(TimeProvider clock) {
+        var host = Host();
         var resume = new Command(
             description: "Resume the configured group's durable operation using its retained release inputs.",
             name: "resume"
-        );
+        ) { host };
 
         resume.SetAction(action: (parse, token) => WithRecoveryHintAsync(
             action: async () => {
@@ -473,12 +499,16 @@ public static class WorldReleaseCommand {
             },
             cancellationToken: token
         ));
+        return resume;
+    }
+    private static Command DeployCommand(TimeProvider clock) {
+        var host = Host();
         var deployPackage = new Argument<string>(name: "package-directory") { Description = "The prepared package: composed worlds, artifacts, and their release.json." };
         var deployOperation = Operation();
         var deploy = new Command(
             description: "Export current state, qualify, and deploy an exact package while preserving authoritative progress.",
             name: "deploy"
-        ) { deployPackage, deployOperation };
+        ) { deployPackage, deployOperation, host };
 
         deploy.SetAction(action: (parse, token) => WithRecoveryHintAsync(
             action: async () => {
@@ -497,11 +527,15 @@ public static class WorldReleaseCommand {
             },
             cancellationToken: token
         ));
+        return deploy;
+    }
+    private static Command RollbackCommand(TimeProvider clock) {
+        var host = Host();
         var rollbackOperation = Operation();
         var rollback = new Command(
             description: "Return to the retained previous release using current player progress.",
             name: "rollback"
-        ) { rollbackOperation };
+        ) { rollbackOperation, host };
 
         rollback.SetAction(action: (parse, token) => WithRecoveryHintAsync(
             action: async () => {
@@ -519,11 +553,15 @@ public static class WorldReleaseCommand {
             },
             cancellationToken: token
         ));
+        return rollback;
+    }
+    private static Command CheckpointCommand(TimeProvider clock) {
+        var host = Host();
         var checkpointId = new Option<Guid?>("--request") { Description = "Stable recovery-point request ID for retrying an interrupted capture." };
         var checkpoint = new Command(
             description: "Retain a coherent closed-group recovery point without stopping gameplay.",
             name: "checkpoint"
-        ) { checkpointId };
+        ) { checkpointId, host };
 
         checkpoint.SetAction(action: async (parse, token) => {
             var point = await WorldReleaseHost.Select(name: parse.GetValue(option: host)).CaptureWorldReleasePointAsync(
@@ -539,13 +577,17 @@ public static class WorldReleaseCommand {
             Console.WriteLine(value: $"Recovery point: {point.RequestId:D}; identity: {point.Identity}");
             return CliExit.Success;
         });
-        var restorePoint = new Argument<Guid>(name: "recovery-point") { Description = "The recovery point's request ID, as world release checkpoint printed it." };
+        return checkpoint;
+    }
+    private static Command RestoreCommand(TimeProvider clock) {
+        var host = Host();
+        var restorePoint = new Argument<Guid>(name: "recovery-point") { Description = "The recovery point's request ID, as deployment checkpoint printed it." };
         var restoreOperation = Operation();
         var discardProgress = new Option<bool>("--discard-progress") { Description = "Explicitly acknowledge discarding this entire group's progress after the selected point." };
         var restore = new Command(
             description: "Preview a recovery point, or explicitly rewind the complete deployment group.",
             name: "restore"
-        ) { restorePoint, restoreOperation, discardProgress };
+        ) { restorePoint, restoreOperation, discardProgress, host };
 
         restore.SetAction(action: (parse, token) => WithRecoveryHintAsync(
             action: async () => {
@@ -565,9 +607,6 @@ public static class WorldReleaseCommand {
             },
             cancellationToken: token
         ));
-        return new Command(
-            description: "Prepare, deploy, roll back, inspect, and recover hosted-world deployment groups.",
-            name: "release"
-        ) { host, prepare, status, finalize, qualify, resume, deploy, rollback, checkpoint, restore, WorldReleaseExerciseCommand.Create(), WorldReleaseRehearsal.Create(clock: clock) };
+        return restore;
     }
 }

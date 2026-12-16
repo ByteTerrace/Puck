@@ -166,7 +166,7 @@ of `RuleRefusal` (or a document project's own tagged enum), its
 `Detail` says what was wrong in your own vocabulary, and its `Path` locates the
 refusal inside the rule, such as `gate`, `locals[0]`, or
 `effects[2].then[0]`. A caller that knows the rule's position prepends
-`rules[i].`, which is how `puck compile --validate` reports a line.
+`rules[i].`, which is how `puck compile` reports a line.
 
 | Refusal | Typical cause |
 |---|---|

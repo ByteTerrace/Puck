@@ -35,7 +35,7 @@
          `dotnet test`; the reference is declared once here, so no suite can drift onto another framework version. The
          test application speaks only the platform's command line, whether `dotnet test` starts it or a caller runs
          `dotnet <suite>.dll` directly, so one test selection spelling serves both. The hang-dump extension gives a run that stops making
-         progress a mini dump (`puck artifacts test-windows` asks for one). -->
+         progress a mini dump (`puck artifacts test` asks for one). -->
     <PropertyGroup Condition="'$(PuckKind)' == 'Test'">
         <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     </PropertyGroup>

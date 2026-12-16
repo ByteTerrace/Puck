@@ -22,7 +22,7 @@ public static partial class CompileCommand {
     // `puck compile <name>.world.json`: a document has nothing to lower, so compiling it writes only its compiled
     // world. `besidePath` is where the document stands for the compiled world's name: the document itself, or its
     // mirrored place under a tree run's output.
-    private static int CompileDocument(string documentPath, string besidePath, IDictionary<string, string>? written) {
+    internal static int CompileDocument(string documentPath, string besidePath, IDictionary<string, string>? written) {
         byte[] document;
 
         try {

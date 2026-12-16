@@ -1,4 +1,3 @@
-using System.CommandLine;
 using System.Text.Json.Nodes;
 using Puck.World;
 using Puck.SdfVm;
@@ -8,25 +7,11 @@ using Puck.World.Transpiler;
 
 namespace Puck.Cli.Automation;
 
-public static class WorldPrepareCommand {
-    // Hosted storage addresses worlds by document name (WorldDocumentName), independently of repository directories.
-    // Composition reads each basis and import from its .puck source where one exists, so the authored worlds
-    // directory prepares without a prior build. The primary world's directory is the root no reference may leave; a
-    // package's primary is its manifest's entry.
-    private static int Run(string output, string primary) {
-        if (!TryResolvePrimary(primary: primary, entry: out var entry, reason: out var refusal)) {
-            return CliExit.Refuse(verb: "world prepare", what: CliPaths.ToDisplay(fullPath: primary), why: refusal);
-        }
-
-        var composed = Compose(primary: entry);
-
-        WriteDocuments(composed: composed, output: output);
-        PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests], maps: composed.Needs.Maps);
-        PrepareShading(output: output, sets: composed.ShadeSets);
-        Console.WriteLine(value: $"Prepared {composed.Worlds.Count} hosted world definitions, with {composed.PrimaryName} as the primary world.");
-        return 0;
-    }
-
+/// <summary>A primary world composed with every neighbour it references, as the engine's own composer composes them, and
+/// what a deliverable built from it carries: the hosted documents a silo stores (<see cref="WriteDocuments"/>) and the
+/// specialized shading kernels its renderer would derive (<see cref="PrepareShading"/>). <c>puck assemble</c> builds every
+/// runnable World folder through it.</summary>
+public static class ComposedWorlds {
     /// <summary>Writes each composed world's hosted document, one file per canonical world name.</summary>
     /// <param name="composed">The composition (<see cref="Compose"/>).</param>
     /// <param name="output">The directory that receives the documents. Their relative asset paths are rebased to resolve
@@ -53,7 +38,7 @@ public static class WorldPrepareCommand {
     public sealed record Composition(
         string PrimaryName,
         IReadOnlyList<(string Name, WorldDefinition Definition, string Directory)> Worlds,
-        PlayerDerivedProducts.Needs Needs,
+        WorldDerivedProducts.Needs Needs,
         IReadOnlyList<IReadOnlyList<SdfShadeProgram>> ShadeSets,
         IReadOnlyList<Puck.Assets.CompileInput> Reads
     );
@@ -91,7 +76,7 @@ public static class WorldPrepareCommand {
         var pending = new Queue<string>();
         var visited = new HashSet<string>(comparer: StringComparer.Ordinal);
         var names = new Dictionary<string, string>(comparer: StringComparer.OrdinalIgnoreCase);
-        var needs = new PlayerDerivedProducts.Needs();
+        var needs = new WorldDerivedProducts.Needs();
         var shadeSets = new List<IReadOnlyList<SdfShadeProgram>>();
         var reads = new Puck.Assets.CompileInputLog();
         // Held compositions and compiles record the facts they rest on when served, so the log is whole whether or not
@@ -247,27 +232,9 @@ public static class WorldPrepareCommand {
                     }
                 }
             } catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or ShaderToolMissingException or ShaderClosureRefusedException) {
-                Console.Error.WriteLine(value: $"world prepare: specialized shading kernels for {target} skipped, the runtime compiles them on a miss: {exception.Message}");
+                Console.Error.WriteLine(value: $"Specialized shading kernels for {target} skipped, the runtime compiles them on a miss: {exception.Message}");
             }
         }
         Console.WriteLine(value: $"Prepared {kernels} specialized shading kernel(s) for {distinct.Length} program set(s) in {Puck.Abstractions.PuckPaths.Slashed(path: store)}.");
-    }
-
-    public static Command Create() {
-        var primaryArgument = new Argument<string>(name: "primary-world") { Description = "The primary world: an asset package folder (its manifest names the entry), or a .puck source or .world.json document. Its directory holds the neighbours it references and the sources and documents they compose; no reference may leave it." };
-        var outputOption = CliOptions.Output(
-            description: "The directory the composed hosted documents are written to, one per canonical world name.",
-            required: true
-        );
-        var command = new Command(
-            description: "Compose the primary world and its referenced neighbours with the engine's own composer, and prewarm the derived products they reference.",
-            name: "prepare"
-        ) { primaryArgument, outputOption };
-
-        command.SetAction(action: parseResult => Run(
-            output: Path.GetFullPath(path: parseResult.GetRequiredValue(option: outputOption)),
-            primary: Path.GetFullPath(path: parseResult.GetRequiredValue(argument: primaryArgument))
-        ));
-        return command;
     }
 }

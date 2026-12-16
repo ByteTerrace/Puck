@@ -31,7 +31,7 @@ mutation arrives, and checks that cancellation leaves the publication queue
 usable. Archive laws cover receipt pins, interrupted uploads, canonical decoding
 and a row missing its receipt pin. Silo lifecycle controls cover local-only rows
 signing as their stable instance names through replacement and stale-writer
-refusal; `puck artifacts test-world` runs `WorldSiloLifecycleLawTests` on Linux
+refusal; `puck artifacts test --set world` runs `WorldSiloLifecycleLawTests` on Linux
 from the Windows build.
 
 ## Verification

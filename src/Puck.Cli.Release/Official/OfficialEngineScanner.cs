@@ -55,7 +55,7 @@ internal static class OfficialEngineScanner {
 
         if (string.IsNullOrEmpty(value: identity)) {
             identity = null;
-            reason = $"the engine in '{appBundleDirectory}' names no world schema identity ('{WorldSchema.BuiltIdentityKey}' in its runtime configuration), so it was built without one; publish it again from this tree (puck official engine).";
+            reason = $"the engine in '{appBundleDirectory}' names no world schema identity ('{WorldSchema.BuiltIdentityKey}' in its runtime configuration), so it was built without one; publish it again from this tree (puck assemble browser).";
 
             return false;
         }

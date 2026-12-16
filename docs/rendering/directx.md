@@ -514,7 +514,7 @@ Driver and frame-level behavior on real hardware is verified by running `Puck.Wo
 Because Microsoft's vendor licenses require distributors to pass along specific end-user terms, `Puck.DirectX.csproj` restores two vendor packages via exact-version `PackageDownload` (never committed to git and excluded from `packages.lock.json`) under strict conditions:
 
 - **`WARP/d3d10warp.dll`** (`Microsoft.Direct3D.WARP` `1.0.23`): copied into every Windows development and CI build (`CopyToPublishDirectory="Never"`), never shipped in player releases.
-- **`D3D12/D3D12Core.dll` and `D3D12/d3d12SDKLayers.dll`** (`Microsoft.Direct3D.D3D12` `1.621.0`): included in build and publish output **only** when `-p:PuckDirect3DAgility=true` (or `puck world player --direct3d-agility`) is passed.
+- **`D3D12/D3D12Core.dll` and `D3D12/d3d12SDKLayers.dll`** (`Microsoft.Direct3D.D3D12` `1.621.0`): included in build and publish output **only** when `-p:PuckDirect3DAgility=true` (or `puck assemble player --direct3d-agility`) is passed.
 
 ---
 

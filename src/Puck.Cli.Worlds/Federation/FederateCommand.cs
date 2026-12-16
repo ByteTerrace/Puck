@@ -9,10 +9,10 @@ using Puck.World.Transpiler.Decompiler;
 
 namespace Puck.Cli.Automation;
 
-/// <summary><c>puck world federate</c> — stages several worlds as authorities that trust each other: one federation key
+/// <summary><c>puck federate</c> — stages several worlds as authorities that trust each other: one federation key
 /// and one delta per world, and the command line that boots each.</summary>
-public static class WorldFederateCommand {
-    private const string Verb = "world federate";
+public static class FederateCommand {
+    private const string Verb = "federate";
 
     // One staged world: the entry it stands over, where it listens, the subject it signs as and its own key.
     private sealed record Member(string Name, string Entry, WorldDefinition Definition, string Endpoint, string Subject, FederationIdentity Identity);
@@ -152,7 +152,7 @@ public static class WorldFederateCommand {
     private static string Quoted(string argument) =>
         (argument.AsSpan().IndexOfAny(value0: ' ', value1: '\t') >= 0) ? $"\"{PuckPaths.Slashed(path: argument)}\"" : PuckPaths.Slashed(path: argument);
 
-    /// <summary>Creates the <c>world federate</c> verb.</summary>
+    /// <summary>Creates the <c>federate</c> verb.</summary>
     /// <returns>The verb.</returns>
     public static Command Create() {
         var worldsArgument = new Argument<string[]>(name: "world@ip:port") {

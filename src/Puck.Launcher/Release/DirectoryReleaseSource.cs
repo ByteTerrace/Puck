@@ -3,7 +3,7 @@ using Puck.Assets;
 namespace Puck.Launcher.Release;
 
 /// <summary>
-/// A release source backed by a local directory — the exact tree <c>puck publish</c>'s dry-run writes: a
+/// A release source backed by a local directory — the exact tree <c>puck channel publish</c> writes: a
 /// <c>manifest.json</c> per channel under <c>&lt;root&gt;/&lt;channel&gt;/manifest.json</c>, and payload files under
 /// <c>&lt;root&gt;/objects/sha256/&lt;hex[0..2]&gt;/&lt;hex64&gt;</c> — <see cref="ContentAddressedStore"/>'s
 /// own layout, so a canary's leg-private install tree and a developer's local dry-run publish read identically. No

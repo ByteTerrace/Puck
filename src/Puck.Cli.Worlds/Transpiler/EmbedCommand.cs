@@ -415,7 +415,7 @@ public static class EmbedCommand {
         var compiled = WorldCompileSession.Shared.CompileFile(diagnostics: diagnostics, path: path);
 
         if ((compiled.Json is not JsonObject root) || diagnostics.Any(predicate: static d => (d.Severity == DiagnosticSeverity.Error))) {
-            failure = "the document does not compile; run puck compile --validate on it.";
+            failure = "the document does not compile; run puck lint on it.";
             return false;
         }
 

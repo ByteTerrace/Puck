@@ -1,16 +1,24 @@
 using Puck.Shaders;
 using Puck.World;
 
-namespace Puck.Cli.Transpiler;
+namespace Puck.Cli.Assemble;
 
-public static partial class CompileCommand {
-    // `--tree --check`: the tree run into a scratch directory, compared with --output instead of written to it. The
+public static partial class WorldAssembly {
+    /// <summary>Lays the tree out into a scratch directory (<see cref="LayTree"/>) and compares it with
+    /// <paramref name="destination"/> instead of writing there.</summary>
+    /// <param name="tree">The authored worlds directory.</param>
+    /// <param name="destination">The laid-out directory to check.</param>
+    /// <param name="paths">The sources the run compiles.</param>
+    /// <param name="copy">The folders and files the run ships, or <see langword="null"/> for every other file.</param>
+    /// <returns>0 the destination holds exactly what a fresh run writes; 1 it differs (each difference is named on standard
+    /// error) or the fresh run failed a check; 2 the destination does not exist or the run was refused.</returns>
+    // The tree run into a scratch directory, compared with the destination instead of written to it. The
     // output holds exactly what a fresh run writes when every file the run writes is present with the same bytes and no
     // file of a kind the run owns (documents, compiled worlds, stored packages) is present that the run
     // did not write. A shipped catalog built from the same sources is therefore a proof that the tree compile is
     // deterministic across processes, and a catalog that disagrees names every file that does.
-    private static int RunTreeCheck(string tree, string output, IReadOnlyList<string> paths, IReadOnlyList<string>? copy, bool strict, bool validate) {
-        var catalog = Path.GetFullPath(path: output);
+    public static int CheckTree(string tree, string destination, IReadOnlyList<string> paths, IReadOnlyList<string>? copy = null) {
+        var catalog = Path.GetFullPath(path: destination);
 
         if (!Directory.Exists(path: catalog)) {
             Console.Error.WriteLine(value: $"error: '{CliPaths.ToDisplay(fullPath: catalog)}' does not exist, so there is no output to check.");
@@ -19,19 +27,17 @@ public static partial class CompileCommand {
         }
 
         // A check that fails keeps the fresh run it compared against, named.
-        using var run = RunDirectory.Create(prefix: "puck-tree-check-");
+        using var run = RunDirectory.Create(prefix: "puck-assemble-check-");
         var scratch = run.Path;
 
         var fresh = Path.Combine(path1: scratch, path2: "output");
         var report = Path.Combine(path1: scratch, path2: "written");
-        var ran = RunTree(
+        var ran = LayTree(
             copy: copy,
-            output: fresh,
+            destination: fresh,
             paths: paths,
             report: report,
-            strict: strict,
-            tree: tree,
-            validate: validate
+            tree: tree
         );
 
         if (ran != 0) {
@@ -73,15 +79,15 @@ public static partial class CompileCommand {
 
         if (problems.Count > 0) {
             foreach (var problem in problems) {
-                Console.Error.WriteLine(value: $"tree check: {problem}");
+                Console.Error.WriteLine(value: $"assemble check: {problem}");
             }
 
-            Console.Error.WriteLine(value: $"tree check: '{CliPaths.ToDisplay(fullPath: catalog)}' is not what a fresh run of '{CliPaths.ToDisplay(fullPath: tree)}' writes ({problems.Count} problem(s)).");
+            Console.Error.WriteLine(value: $"assemble check: '{CliPaths.ToDisplay(fullPath: catalog)}' is not what a fresh run of '{CliPaths.ToDisplay(fullPath: tree)}' writes ({problems.Count} problem(s)).");
 
             return 1;
         }
 
-        Console.WriteLine(value: $"tree check: '{CliPaths.ToDisplay(fullPath: catalog)}' holds exactly the {written.Length:N0} files a fresh run of '{CliPaths.ToDisplay(fullPath: tree)}' writes.");
+        Console.WriteLine(value: $"assemble check: '{CliPaths.ToDisplay(fullPath: catalog)}' holds exactly the {written.Length:N0} files a fresh run of '{CliPaths.ToDisplay(fullPath: tree)}' writes.");
 
         run.Conclude(passed: true);
 

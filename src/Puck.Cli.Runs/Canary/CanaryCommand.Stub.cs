@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Puck.Assets.Documents;
-using Puck.Cli.PublishRelease;
 using Puck.Launcher.Release;
 using Puck.World;
 
@@ -63,7 +62,7 @@ public static partial class CanaryCommand {
 
         MaterializeStubInstall(installDirectory: install, stubArtifact: stubArtifact);
         CliFiles.CopyDirectory(destination: payload, source: Path.GetDirectoryName(path: worldArtifact)!);
-        if (!Puck.Cli.Automation.WorldPrepareCommand.TryResolvePrimary(entry: out var entry, primary: leg.WorldPath, reason: out var reason)) {
+        if (!Puck.Cli.Automation.ComposedWorlds.TryResolvePrimary(entry: out var entry, primary: leg.WorldPath, reason: out var reason)) {
             throw new IOException(message: $"the stub leg's world {leg.WorldPath} {reason}");
         }
         var authored = Path.GetDirectoryName(path: entry)!;
@@ -75,8 +74,8 @@ public static partial class CanaryCommand {
         // The world's package directory is copied with its siblings, the packages a relative import such as
         // ../standard reaches, so the installed world resolves every import and asset it names.
         CliFiles.CopyDirectory(destination: Path.GetDirectoryName(path: prepared)!, source: Path.GetDirectoryName(path: authored)!);
-        if (Puck.Cli.Automation.WorldPrepareCommand.Create().Parse([leg.WorldPath, "--output", prepared]).Invoke() != 0) {
-            throw new IOException(message: "world prepare failed for the stub release payload");
+        if (Puck.Cli.Assemble.WorldAssembly.AssembleHosted(entry: leg.WorldPath, folder: prepared) != 0) {
+            throw new IOException(message: "assembling the hosted documents failed for the stub release payload");
         }
         using var key = ECDsa.Create(curve: ECCurve.NamedCurves.nistP256);
         var first = PublishRelease(key: key, payloadDirectory: payload, releaseDirectory: source, sequence: 1, version: StubBaselineVersion);
@@ -229,15 +228,21 @@ public static partial class CanaryCommand {
     // Publish the entire prepared application. The ordinary stager alone creates versions/<version>.
     private static ReleaseTrustAnchor PublishRelease(string releaseDirectory, string payloadDirectory, string version, ECDsa key, ulong sequence) {
         File.WriteAllText(Path.Combine(path1: payloadDirectory, path2: "release-version.txt"), version);
-        var exit = PublishCommand.Create().Parse([
-            "--rid", UpdateService.CurrentRid(), "--input", payloadDirectory,
-            "--output", releaseDirectory, "--app", StubAppId, "--channel", StubReleaseChannel,
-            "--version", version, "--state-generation", "0"
-        ]).Invoke();
-
-        if (exit != 0) { throw new IOException(message: $"puck publish exited {exit}"); }
+        // The tree `puck channel publish` writes: the payload walked into the channel's unsigned manifest and its objects.
+        var unsigned = new DirectoryReleaseSource(root: releaseDirectory).Publish(payloadDirectory, UpdateService.CurrentRid(), new ReleaseManifest(
+            App: StubAppId,
+            Channel: StubReleaseChannel,
+            MinimumSupported: null,
+            Notes: null,
+            Payloads: [],
+            Revoked: null,
+            Rollout: new ReleaseRollout(Percent: 100),
+            Schema: ReleaseManifest.CurrentSchema,
+            Signature: null,
+            StateGeneration: 0,
+            Version: version
+        ));
         var path = Path.Combine(path1: releaseDirectory, path2: StubReleaseChannel, path3: "manifest.json");
-        var unsigned = JsonSerializer.Deserialize<ReleaseManifest>(File.ReadAllBytes(path: path), DocumentJsonOptions.Shared)!;
         var signed = ReleaseSigner.Sign(manifest: unsigned, root: key, sequence: sequence);
 
         File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(signed.Manifest, DocumentJsonOptions.Shared));

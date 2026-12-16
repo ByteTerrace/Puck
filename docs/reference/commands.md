@@ -703,7 +703,7 @@ registry a command only another shape registers is judged by the catalog's facts
 (bindable, accepts `text`, value kind) and the headless boot drops that entry from
 the seat's composition with a narrated line; where no World runs the catalog
 answers alone, so a typo'd or unbindable command in a binding document is refused
-by `puck compile --validate`. Where no World runs (`puck compile --validate`, the silo's
+by `puck compile`. Where no World runs (`puck compile`, the silo's
 admission), the catalog stands in for the registry and refuses the same
 things. Names, parameters, defaults and templates are checked everywhere. The
 catalog is generated: after adding, renaming or changing the bindability or

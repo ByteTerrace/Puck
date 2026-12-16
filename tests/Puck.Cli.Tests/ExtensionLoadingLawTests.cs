@@ -94,7 +94,7 @@ public sealed class ExtensionLoadingLawTests {
         Assert.Contains(actualString: azure.Error, expectedSubstring: "built against other sources than this CLI (Puck.Cli.Core.dll differs)");
         Assert.Contains(actualString: azure.Error, expectedSubstring: InstallCommand);
 
-        var host = await RunAsync(arguments: ["world", "release", "status", "--host", "azure"], workingDirectory: temporary.RootPath);
+        var host = await RunAsync(arguments: ["deployment", "status", "--host", "azure"], workingDirectory: temporary.RootPath);
 
         Assert.Equal(expected: CliExit.Refused, actual: host.ExitCode);
         Assert.Contains(actualString: host.Error, expectedSubstring: "built against other sources than this CLI");

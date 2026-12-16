@@ -20,7 +20,7 @@ npm --workspace portal run dev       # http://localhost:61101 (proxies /official
 npm --workspace host run dev         # http://localhost:61100 (federated host + portal)
 ```
 
-For live local `/official` studio testing, publish `Puck.Cli`, run `puck official build --tree artifacts/official --channel dev --worlds worlds/official --allow-dirty`, and serve on port `61102` with `puck official serve`.
+For live local `/official` studio testing, publish `Puck.Cli`, run `puck official build --tree artifacts/official --channel dev --worlds worlds/official --allow-dirty`, and serve it on port `61102` with `puck channel serve --tree artifacts/official --port 61102`.
 
 ## Hazards & contracts that bite
 
@@ -39,6 +39,6 @@ Full design & layout guide: [`src/Puck.Dashboard/README.md`](../../../src/Puck.D
 
 | Skill | Use when the task involves |
 |---|---|
-| [puck-world](../puck-world/SKILL.md) | `Puck.World.Browser` C# WASM exports, schema, and `puck official engine`. |
+| [puck-world](../puck-world/SKILL.md) | `Puck.World.Browser` C# WASM exports, schema, and `puck assemble browser`. |
 | [puck-dsl](../puck-dsl/SKILL.md) | `puck lsp` diagnostics and `.puck` authoring behavior. |
 | [azure-infra](../azure-infra/SKILL.md) | Portal hosting, Front Door, and Azure deployment (`puck azure build`). |

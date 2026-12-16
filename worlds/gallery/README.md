@@ -17,7 +17,7 @@ and [`gallery-half.puck`](gallery-half.puck) and
 [`gallery-double.puck`](gallery-double.puck) the building at half and twice its
 size. No gallery root reaches the debug world's own document, which
 [build/HeldWorlds.txt](../../build/HeldWorlds.txt) holds out of validation:
-`puck compile --validate` refuses a root that reaches it and names the
+`puck compile` refuses a root that reaches it and names the
 reference. So the gallery booted alone stands the painting wing's room
 ([painting-room.puck](painting-room.puck): its fins) without the debug world's
 showcase paintings, whose worlds lead back into the debug world, and no lab leads

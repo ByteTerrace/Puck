@@ -235,7 +235,7 @@ public static class OperatorMcpServer {
     /// <summary>The arguments <c>puck_compile</c> takes.</summary>
     internal static readonly McpInput CompileArguments = new(
         McpParameter.Text(name: "source", description: "The world .puck source to check: relative to the adapter's checkout, or an absolute path (a worktree's source included).", required: true),
-        McpParameter.Flag(name: "validate", description: "Compose and validate every root the source emits, as puck compile --validate does; false only lowers it.", @default: true)
+        McpParameter.Flag(name: "validate", description: "Compose and validate every root the source emits, as puck compile does; false only lowers it.", @default: true)
     );
     private static readonly JsonElement CompileOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"success":{"type":"boolean"},"refusal":{"type":"string"},"documents":{"type":"array","items":{"type":"string"}},"evaluationWork":{"type":"integer"},"elapsedMilliseconds":{"type":"integer"},"allocatedBytes":{"type":"integer"},"heldBytes":{"type":"integer","description":"What the adapter process holds live after the check and a compacting collection: the warm session's cost."},"diagnostics":{"type":"array","items":{"type":"object","properties":{"code":{"type":"string"},"severity":{"type":"string","enum":["error","warning","info"]},"message":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"column":{"type":"integer"}},"required":["code","severity","message","line","column"],"additionalProperties":false}}},"required":["success","documents","evaluationWork","elapsedMilliseconds","allocatedBytes","heldBytes","diagnostics"],"additionalProperties":false}""");
     // One check at a time: the compile session a check reaches is the process's one, and a check is CPU work a second
@@ -246,7 +246,7 @@ public static class OperatorMcpServer {
 
     internal static Tool CompileTool() => new() {
         Name = "puck_compile",
-        Description = "Check a world .puck source with the adapter checkout's compiler (a worktree whose compiler code changed checks with its own CLI) as puck compile --validate does, writing nothing: compile it, compose and validate every root it emits, and answer structured diagnostics (code, severity, message, path, line, column), the documents it emits, its evaluation work, the call's time and allocation, and what the warm session holds. The compile session stays warm for the adapter's life, so a source checked again reuses every parse, composition and evaluation that still stands; prefer it to a puck compile process after an edit.",
+        Description = "Check a world .puck source with the adapter checkout's compiler (a worktree whose compiler code changed checks with its own CLI) as puck compile does, but writing nothing: compile it, compose and validate every root it emits, and answer structured diagnostics (code, severity, message, path, line, column), the documents it emits, its evaluation work, the call's time and allocation, and what the warm session holds. The compile session stays warm for the adapter's life, so a source checked again reuses every parse, composition and evaluation that still stands; prefer it to a puck compile process after an edit.",
         InputSchema = CompileArguments.Schema,
         OutputSchema = CompileOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },

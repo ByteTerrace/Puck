@@ -275,7 +275,7 @@ the console), or
 A saved `.puck` edit reloads live (`world.reload`, or the World's source watch):
 an exhibit's shapes and the console's rows and rules take effect without a
 restart, and the exhibit's mesh bakes again where it changed. An edit under
-`../standard/` reloads the same way. `puck compile worlds/debug/labs/shapes.puck --validate`
+`../standard/` reloads the same way. `puck lint worlds/debug/labs/shapes.puck`
 checks it without booting. The station's own pieces live in `shapes.puck` (the
 console's geometry, paints and state, from `consoleRows` on), `shape-station.puck`
 (the rules, terminal and station view) and the standard's
@@ -533,7 +533,7 @@ same turntable without moving the camera. The motion exhibits list on the
   smoothly through the band, with no tear, step or pop at either end of the
   slide. `gallery.show motion-nod` (the throat bends with the nod) and
   `motion-three` follow. Each blend sits inside its admitted envelope
-  (`puck compile --validate` prints PUCK122 only for a group that creases), so
+  (`puck compile` prints PUCK122 only for a group that creases), so
   each bakes once at rest and skins: `world.counters sdf.mesh-skin` counts the
   blend band's vertices under `blended-vertices`, and `puck mesh audit --cpu
   --prototype <exhibit>` prints root, rigid-member and blend-zone vertices.

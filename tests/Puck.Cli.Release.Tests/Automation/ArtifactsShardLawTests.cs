@@ -4,7 +4,7 @@ using Xunit;
 namespace Puck.Cli.Release.Tests.Automation;
 
 /// <summary>
-/// <c>puck artifacts test-windows --shard i --shards n</c> runs one of n shards of the archived manifest on each CI runner.
+/// <c>puck artifacts test --shard i --shards n</c> runs one of n shards of the archived manifest on each CI runner.
 /// The shards together must run every assembly exactly once, whatever the manifest or the shard count: an assembly no
 /// shard runs is a suite CI silently stops running, and one two shards run is a race on its reports.
 /// </summary>
@@ -42,5 +42,15 @@ public sealed class ArtifactsShardLawTests {
     public void ThePartitionRefusesNoShardsAndARepeatedAssembly() {
         Assert.Throws<ArgumentOutOfRangeException>(testCode: () => ArtifactsCommand.Partition(assemblies: ["a.dll"], count: 0));
         Assert.Throws<ArgumentException>(testCode: () => ArtifactsCommand.Partition(assemblies: ["tests/A/a.dll", "tests/A/a.dll"], count: 2));
+    }
+    /// <summary>The world classes run whole on one runner, so a shard of them is a usage error rather than a silent run
+    /// of every class on each shard; and a set the verb does not have is one too.</summary>
+    [InlineData("--set", "world", "--shard", "1", "--shards", "2")]
+    [InlineData("--set", "windows")]
+    [Theory]
+    public void TheWorldSetTakesNoShardAndUnknownSetsAreRefused(params string[] options) {
+        var (exitCode, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["artifacts", "test", .. options]));
+
+        Assert.True(condition: (exitCode == CliExit.Refused), userMessage: error);
     }
 }

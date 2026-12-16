@@ -32,14 +32,14 @@ description: >-
 ```text
 puck format <file> --check
 puck lint <file> --strict
-puck compile <file> --validate [--budget <lines>] [--measure] [--profile <n>]
+puck compile <file> [--budget <lines>] [--measure] [--profile <n>]
 puck decompile <source.json> --output <out.puck>
 puck symbol <file> <name> [--uses]
 puck eval <file> "<expression>"
 puck library search <words>
 ```
 
-Keep `.puck` sources as hand-authored truth (`puck compile --tree <root> --output <dir>` compiles full world packages; bare `puck compile <file>` writes derived adjacent `.world.json`, which is never committed for `.puck`-backed worlds). Inspect MCP equivalents (`puck_compile`, `puck_library`, `puck_test`) in `world-operator`.
+Keep `.puck` sources as hand-authored truth (`puck assemble worlds <entry> --output <folder>` lays the packages an entry reads out as a bootable folder's `worlds/`; bare `puck compile <file>` validates and writes derived adjacent `.world.json`, which is never committed for `.puck`-backed worlds, and `puck lint <file>` checks without writing). Inspect MCP equivalents (`puck_compile`, `puck_library`, `puck_test`) in `world-operator`.
 
 ## Deep-dive references and docs
 

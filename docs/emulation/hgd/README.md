@@ -38,7 +38,7 @@ theirs ([cartridge forge](../shared/cartridge-forge.md)). It walks the rules
 through the shared `CartridgeRuleLowering` and lays out state through
 `CartridgeStateLayout`, and assembles with `DeckProgram`. A Deck machine binds
 an authored source directly; `DeckContentProvider` compiles it at bind through
-the derived-byte cache, and `puck cartridges deck --output <dir>` exports the
+the derived-byte cache, and `puck export deck --output <dir>` exports the
 images. `worlds/gallery/cartridges/deck/moth-valley.hgd.puck` is the first: the
 Moth walks the valley floor, the camera following, and a dragonfly asks a
 question in a box drawn over the sky.

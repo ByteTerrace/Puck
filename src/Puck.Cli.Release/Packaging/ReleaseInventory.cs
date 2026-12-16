@@ -3,9 +3,9 @@ using Puck.Assets;
 
 namespace Puck.Cli.Packaging;
 
-/// <summary>The file entries a release manifest carries: a file's name and the SHA-256 of its bytes. A bundle's
-/// <c>release.json</c> and a NuGet batch's both write and check their files through it.</summary>
-internal static class ReleaseInventory {
+/// <summary>The file entries a release manifest carries: a file's name and the SHA-256 of its bytes. The Azure application
+/// bundle's <c>release.json</c> and a NuGet batch's both write and check their files through it.</summary>
+public static class ReleaseInventory {
     /// <summary>Describes one file by the digest of its bytes.</summary>
     /// <param name="nameKey">The manifest member that names the file.</param>
     /// <param name="name">The file's name or relative path as the manifest records it.</param>

@@ -420,13 +420,17 @@ internal static partial class CliConventions {
             }
         }
 
-        var usage = (Help(path: path, root: root).ReplaceLineEndings(replacementText: "\n").Split('\n').SkipWhile(predicate: static line => (line != "Usage:")).Skip(count: 1).FirstOrDefault() ?? string.Empty);
+        // A hidden command (a program another program runs, such as a qualification leg's `deployment exercise`) prints
+        // no help, so the rules that read its usage line have nothing to read.
+        var usage = (command.Hidden
+            ? null
+            : (Help(path: path, root: root).ReplaceLineEndings(replacementText: "\n").Split('\n').SkipWhile(predicate: static line => (line != "Usage:")).Skip(count: 1).FirstOrDefault() ?? string.Empty));
 
-        if (!usage.StartsWith(comparisonType: StringComparison.Ordinal, value: $"  {CliHelp.ToolName}{((path.Count == 0) ? string.Empty : (" " + string.Join(separator: ' ', values: path)))}")) {
+        if ((usage is not null) && !usage.StartsWith(comparisonType: StringComparison.Ordinal, value: $"  {CliHelp.ToolName}{((path.Count == 0) ? string.Empty : (" " + string.Join(separator: ' ', values: path)))}")) {
             Report(rule: UsageName, detail: usage.Trim());
         }
 
-        if (!Balanced(usage: usage)) {
+        if ((usage is not null) && !Balanced(usage: usage)) {
             Report(rule: BalancedUsage, detail: usage.Trim());
         }
 

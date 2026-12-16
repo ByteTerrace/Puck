@@ -46,17 +46,6 @@ jobs:
       # The solution build compiles the candidate CLI the steps below run; nuget pack packs it once, without rebuilding.
       - name: Compile the solution once
         run: dotnet build Puck.slnx -c Release --no-restore -p:PuckCaptureTestArtifacts=true -bl:artifacts/build.binlog
-      # Every build stamps each entry it reads or writes, so a bound at least this job's timeout keeps exactly what this
-      # commit's builds used, and the saved cache does not grow with every commit before it.
-      - if: steps.shader-cache.outputs.cache-hit != 'true'
-        name: Prune shader cache entries this job's builds did not use
-        run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll shaders cache prune --unused-minutes 90
-      - if: steps.shader-cache.outputs.cache-hit != 'true'
-        name: Save the shader compiler cache
-        uses: ./.github/actions/shader-cache
-        with:
-          key: ${{ steps.shader-cache.outputs.key }}
-          mode: save
       # The shaders the build just compiled with the pinned DXC, at their repository paths, for the Linux job that holds
       # its own DXC build of this commit to them byte for byte (verify.yml, shader-bytecode).
       - name: Collect the compiled shader bytecode
@@ -72,15 +61,26 @@ jobs:
           dotnet publish src/Puck.Cli.Azure -c Release --no-build --no-restore -o artifacts/cli-extensions/Puck.Cli.Azure
       # The engine ships no world: the packages the named entries read are compiled beside it, in their authored layout,
       # documents, compiled worlds and shader package store included, so the published World boots the official world
-      # compiling nothing. The shipment is the one `puck world player` builds (WorldShipment): each entry is composed and
-      # only the packages its composition reads ship, never the whole worlds directory, so a world no entry reads (one
-      # moved out of the tree, one not yet composing) never reaches the build. A consumer that needs another entry names
-      # it with a further --entry.
-      # The native AGB BIOS and the Rust addon guests, prewarmed into the published World's derived store.
-      - name: Prewarm the published World's derived products
-        run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll prewarm --output artifacts/world
-      - name: Compile the packages the official world reads into the published World
-        run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll compile --tree worlds --entry worlds/official --output artifacts/world/worlds
+      # compiling nothing. `puck assemble worlds` is the one door every World folder's worlds go through (assemble player
+      # and assemble host build theirs the same way): each entry is composed and only the packages its composition reads
+      # ship, never the whole worlds directory, so a world no entry reads (one moved out of the tree, one not yet
+      # composing) never reaches the build, and the AGB BIOS, Rust guests, map ground and shading kernels those worlds
+      # reference are prewarmed into the World's derived store. A consumer that needs another entry names it as another
+      # argument.
+      - name: Assemble the official world into the published World
+        run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll assemble worlds worlds/official --output artifacts/world
+      # Every build stamps each entry it reads or writes, so a bound at least this job's timeout keeps exactly what this
+      # commit's builds and the official world's specialized shading kernels used, and the saved cache does not grow
+      # with every commit before it. It runs after the assembly, so the kernels it compiled are saved with the rest.
+      - if: steps.shader-cache.outputs.cache-hit != 'true'
+        name: Prune shader cache entries this job's builds did not use
+        run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll shaders cache prune --unused-minutes 90
+      - if: steps.shader-cache.outputs.cache-hit != 'true'
+        name: Save the shader compiler cache
+        uses: ./.github/actions/shader-cache
+        with:
+          key: ${{ steps.shader-cache.outputs.key }}
+          mode: save
       - name: Verify the published World host
         run: dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll bench startup artifacts/world/worlds/official --headless --samples 1 --world-artifact artifacts/world/Puck.World.dll --output artifacts/world-startup
       - name: Capture compiled outputs and their source identity

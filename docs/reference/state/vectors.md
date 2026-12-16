@@ -388,7 +388,7 @@ them like any other cells.
 
 ```text
 puck embed lock lore.world.puck
-puck compile lore.world.puck --validate --output lore.world.json
+puck compile lore.world.puck --output lore.world.json
 ```
 
 The lock file groups entries by space. Each entry is keyed by the SHA-256 hash of

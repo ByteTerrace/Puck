@@ -4,7 +4,7 @@ namespace Puck.Launcher.Release;
 
 /// <summary>Fetches a channel tree's content-addressed objects through an <see cref="IReleaseSource"/>, which is trusted
 /// for transport only: every object is checked against the pin and length that named it before a caller keeps it. The
-/// installer's stager and <c>puck world caches fetch</c> both take objects this way, many at a time.</summary>
+/// installer's stager and <c>puck channel caches fetch</c> both take objects this way, many at a time.</summary>
 public static class ReleaseObjectFetch {
     /// <summary>How many objects a caller fetches at once. A channel's objects are small immutable files served from an
     /// edge cache (a player build's mesh store alone is thousands of them), so one at a time spends the fetch on round

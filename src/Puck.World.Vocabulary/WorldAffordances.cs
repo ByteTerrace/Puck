@@ -14,7 +14,7 @@ namespace Puck.World;
 /// and also run where no registry can exist (the offline replay rehydrator, a pre-container boot parse), so it is a
 /// lookup that is present once the composition root installs it and absent elsewhere. Where none is installed the
 /// command half judges by the generated <see cref="WorldConsoleVerbCatalog"/>, every verb any boot shape registers
-/// (<c>puck compile --validate</c>), except in a host that sets <see cref="DeferUnknownVerbsToRegistry"/>, which skips
+/// (<c>puck compile</c>), except in a host that sets <see cref="DeferUnknownVerbsToRegistry"/>, which skips
 /// the half — never passes it — until its registry exists; the composition root's post-build sweep
 /// (<c>WorldSeatBindings.ValidateAffordancesLoudly</c>) re-covers the documents that entered before install. With a
 /// registry the same catalog answers for a verb only another shape registers, so a binding to a rendered-only verb
@@ -37,7 +37,7 @@ public static class WorldAffordances {
 
     /// <summary>Gets or sets whether a catalog check before any registry is installed leaves a line calling a verb the
     /// catalog lacks to the registry: true in a host that re-validates its documents once its registry exists (the
-    /// World), false where the catalog is the last word (<c>puck compile --validate</c>, the silo).</summary>
+    /// World), false where the catalog is the last word (<c>puck compile</c>, the silo).</summary>
     public static bool DeferUnknownVerbsToRegistry { get; set; }
     /// <summary>Whether the command vocabulary has been installed — validators skip the command half (never the
     /// structural half, never the channel half) while this is <see langword="false"/>.</summary>

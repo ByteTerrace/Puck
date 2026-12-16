@@ -100,7 +100,8 @@ internal static class NuGetReleaseCommand {
         var tag = Version(root: root);
         var existing = await CliProcess.RunAsync(
             arguments: ["release", "view", tag, "--json", "tagName"],
-            fileName: "gh"
+            fileName: "gh",
+            workingDirectory: root
         );
 
         if (
@@ -124,13 +125,15 @@ internal static class NuGetReleaseCommand {
                 workingDirectory: root
             );
         }
-        // An existing release receives each additional batch as its own manifest asset.
-        var copy = $"release-{CliGitHub.RunId}-{CliGitHub.RunAttempt}.json";
+        // An existing release receives each additional batch as its own manifest asset, named by its run, staged in a run
+        // directory of its own rather than the working directory.
+        using var staging = RunDirectory.Create(keepOnFailure: false, prefix: "puck-nuget-release-");
+        var copy = Path.Combine(path1: staging.Path, path2: $"release-{CliGitHub.RunId}-{CliGitHub.RunAttempt}.json");
 
         File.Copy(
             destFileName: copy,
-            overwrite: true,
-            sourceFileName: manifest
+            overwrite: false,
+            sourceFileName: Path.GetFullPath(path: manifest)
         );
         await CliProcess.RunCheckedAsync(
             arguments: ["release", "upload", tag, copy],

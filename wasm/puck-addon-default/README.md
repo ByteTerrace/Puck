@@ -31,7 +31,7 @@ against your declared channel handles, never a raw byte offset.
 
 The loader derives the logical module path
 `wasm/puck-addon-default/dist/puck-addon-default.wasm` from the variant in
-`wasm/builds.json`, using its counted source cache. `puck wasm build` exports
+`wasm/builds.json`, using its counted source cache. `puck export wasm` exports
 an ignored copy for inspection; no module bytes are committed. See the
 [workspace build workflow](../README.md#build-the-addons).
 

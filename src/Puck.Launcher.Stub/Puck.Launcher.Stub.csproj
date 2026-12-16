@@ -7,7 +7,7 @@
         <PuckLayer>Composition roots</PuckLayer>
         <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Launcher.Stub</RootNamespace>
-        <!-- The stub sits in an install root on a machine with no .NET: a player build (`puck world player`) publishes it
+        <!-- The stub sits in an install root on a machine with no .NET: a player build (`puck assemble player`) publishes it
              as one self-contained file. The switch is this project's alone, as Puck.World's is. -->
         <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
         <SelfContained Condition="'$(PuckSelfContained)' == 'true'">true</SelfContained>

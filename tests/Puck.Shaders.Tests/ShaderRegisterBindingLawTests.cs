@@ -8,7 +8,7 @@ namespace Puck.Shaders.Tests;
 /// its descriptor set, so no backend remaps a register. These laws read every HLSL source and include the build
 /// compiles or packages: the shader items each <c>src</c> project declares for <c>build/Shaders.targets</c> with every include
 /// their closures reach, the graph's package-library kernels, and the pipeline sources a test fixture carries
-/// (<see cref="PipelineTrees"/>), which <c>puck compile --tree</c> packages, with every source a
+/// (<see cref="PipelineTrees"/>), which <c>puck assemble worlds</c> packages, with every source a
 /// <c>*.graph.json</c> among them names. They hold every declaration that carries both a
 /// <c>[[vk::binding(N, S)]]</c> and a <c>register(xN, spaceS)</c> to that rule.</summary>
 public sealed partial class ShaderRegisterBindingLawTests {

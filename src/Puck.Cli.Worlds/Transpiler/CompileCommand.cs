@@ -1,7 +1,6 @@
 using System.CommandLine;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Documents;
-using Puck.Cli.Automation;
 using Puck.Cli.Format;
 using Puck.GamingBricks.Forge;
 using Puck.GamingBricks.Transpiler;
@@ -15,18 +14,18 @@ using Puck.World;
 namespace Puck.Cli.Transpiler;
 
 /// <summary>
-/// The <c>puck compile</c> verb: compiles <c>.puck</c> DSL sources into canonical JSON definitions in input order, and
-/// writes each world document's compiled world (<c>Puck.World.CompiledWorld</c>) beside it; a <c>.world.json</c>
-/// document given as a path contributes its compiled world alone. Supports resilient diagnostics, dependency
-/// resolution and engine schema validation. The edit loop is the running World's source watch and the editor's language
-/// server, not this verb.
+/// The <c>puck compile</c> verb: compiles <c>.puck</c> DSL sources into canonical JSON definitions in input order,
+/// validating each against the engine's schema as it goes, and writes each world document's compiled world
+/// (<c>Puck.World.CompiledWorld</c>) beside it; a <c>.world.json</c> document given as a path contributes its compiled
+/// world alone. A check that writes nothing is <c>puck lint</c>'s; laying a worlds tree out as a bootable package is
+/// <c>puck assemble worlds</c>'. The edit loop is the running World's source watch and the editor's language server, not
+/// this verb.
 /// </summary>
 public static partial class CompileCommand {
     public static int Run(
         string path,
         string? output,
         bool strict,
-        bool validate,
         bool updateAssets = false,
         IDictionary<string, string>? written = null,
         int budgetLines = 0,
@@ -61,7 +60,6 @@ public static partial class CompileCommand {
             sourcePath: fullPath,
             strict: strict,
             updateAssets: updateAssets,
-            validate: validate,
             written: written,
             budgetLines: budgetLines,
             ruleCalibration: ruleCalibration
@@ -72,7 +70,6 @@ public static partial class CompileCommand {
         string sourcePath,
         string? outputPath,
         bool strict,
-        bool validate,
         bool updateAssets = false,
         IDictionary<string, string>? written = null,
         int budgetLines = 0,
@@ -99,7 +96,7 @@ public static partial class CompileCommand {
         var imports = ImportHandling.Validate;
 
         if (!isCartridge) {
-            return ExecuteWorldCompilation(imports: imports, outputPath: outputPath, source: sourceText, sourcePath: sourcePath, strict: strict, updateAssets: updateAssets, validate: validate, written: written, budgetLines: budgetLines, ruleCalibration: ruleCalibration);
+            return ExecuteWorldCompilation(imports: imports, outputPath: outputPath, source: sourceText, sourcePath: sourcePath, strict: strict, updateAssets: updateAssets, written: written, budgetLines: budgetLines, ruleCalibration: ruleCalibration);
         }
         if (updateAssets) {
             return CliExit.Refuse(verb: "compile", what: "--update-assets", why: "applies to world asset references; cartridge sources do not use a world asset lock.");
@@ -128,7 +125,7 @@ public static partial class CompileCommand {
 
         // A module is a fragment whichever root imports it supplies fields for, so validating one as a cartridge
         // reports refusals that belong to that root, not to this file. `lint` applies the same rule.
-        if (validate && !diagnostics.HasErrors && !CartridgeLanguageServices.IsModule(document: jsonObject)) {
+        if (!diagnostics.HasErrors && !CartridgeLanguageServices.IsModule(document: jsonObject)) {
             CartridgeLanguageServices.Validate(
                 jsonObject,
                 sourceMap,
@@ -174,7 +171,7 @@ public static partial class CompileCommand {
                 Directory.CreateDirectory(path: outputDirectory);
             }
 
-            File.WriteAllBytes(
+            Puck.Confinement.AtomicFile.WriteAllBytes(
                 bytes: jsonBytes,
                 path: outputPath
             );
@@ -287,66 +284,43 @@ public static partial class CompileCommand {
         Console.Error.Write(value: report);
     }
     public static Command Create() {
-        var pathArgument = new Argument<string[]>(name: "paths") { Arity = ArgumentArity.ZeroOrMore, Description = "Paths to .puck sources, or .world.json documents to write only the compiled world of, compiled in input order in one process. Stops on the first failure. Required unless --tree selects every .puck and .world.json under its directory in ordinal order." };
-        var outputOption = new Option<string?>(name: "--output") { Description = "Destination JSON path, or destination directory for a source with world declarations; for a .world.json document, the path its compiled world sits beside (or the .puckb file itself)." };
+        var pathArgument = new Argument<string[]>(name: "paths") { Arity = ArgumentArity.OneOrMore, Description = "Paths to .puck sources, or .world.json documents to write only the compiled world of, compiled in input order in one process. Stops on the first failure." };
+        var outputOption = new Option<string?>(name: "--output") { Description = "Destination JSON path, or destination directory for a source with world declarations; for a .world.json document, the path its compiled world sits beside (or the .puckb file itself). Absent, each document is written beside its source." };
         var strictOption = new Option<bool>(name: "--strict") { Description = "Treat warnings as errors." };
-        var validateOption = new Option<bool>(name: "--validate") { Description = "Validate semantic engine schema rules on the emitted document. A world source validated without --output writes nothing." };
         var measureOption = new Option<bool>(name: "--measure") { Description = "Report compile time, work, allocation and kept record publication." };
         var profileOption = CliOptions.Count(description: "Report the functions and templates whose expansions spent the most evaluation work, this many by inclusive work (their callees' included) and as many by their own; the profiled compiles are served no kept evaluation, so each expansion's work is charged where it is spent.", minimum: 1, name: "--profile");
-        var budgetOption = CliOptions.Count(description: "With --validate, print each validated world's rule price sheet as world.budget.rules reads it in a running World: the tick's work units, its time on every device against the rules' budget, each module instance's share, and this many of the costliest lines.", minimum: 0, name: "--budget");
+        var budgetOption = CliOptions.Count(description: "Print each validated world's rule price sheet as world.budget.rules reads it in a running World: the tick's work units, its time on every device against the rules' budget, each module instance's share, and this many of the costliest lines.", minimum: 0, name: "--budget");
         var ruleCalibrationOption = new Option<string?>(name: "--rule-calibration") { Description = "With --budget, price the sheet as though every device the world authors carried this calibration (the JSON `puck bench rules --output` writes), to read what admission would say before the figures go into the device profiles." };
         var assetsOption = new Option<bool>(name: "--update-assets") { Description = "Explicitly refresh the source's asset hash lock after successful compilation and validation." };
-        var treeOption = new Option<string?>(name: "--tree") { Description = "Mirror the sources, which must lie under this directory, into the --output directory outside it. With no source paths, select every world .puck source (one whose schema: is the world vocabulary's, or absent) and every .world.json under this directory recursively, in ordinal order. Each world document is written where its source sits relative to the tree with its compiled world (.puckb) beside it, every pipeline source they name ships compiled as a shader package in the store (packages/) at the output's root, a .world.json source ships as it stands with its compiled world unless the .puck source of its exact name emits that name, every other file of the tree (a package manifest, fonts, tunes, cartridges and their sources, pipeline sources) is copied to the same place, and every other *.world.json, *.puckb and stored package under --output is removed, so the output is the tree as a bootable package." };
-        var checkOption = new Option<bool>(name: "--check") { Description = "With --tree, compile into a scratch directory and compare it with --output instead of writing there: exit 1 naming every file a fresh run writes that --output lacks or holds with other bytes, and every document, compiled world or stored package --output holds that the run does not write. Writes nothing under --output." };
-        var writtenOption = new Option<string?>(name: "--written") { Description = "With --tree, write the files the run left under --output to this file once it succeeds, one output-relative path with forward slashes per line, and remove it before the run starts, so it exists only for a whole run." };
-
-        var copyOption = new Option<string[]>(name: "--copy") { Description = "With --tree, copy only these folders (every file under one) and files of the tree beside the compiled documents, instead of every other file of the tree, and check document names for collisions only in these folders. A build that ships the packages one world reads names exactly those packages, plus the loose files they need.", };
-        var entryOption = new Option<string[]>(name: "--entry") { Description = "With --tree, ship exactly the packages these world entries read, instead of every source and file of the tree: each entry (a package folder such as worlds/official, whose manifest names its world, or a world source or document inside one) is composed, every file the composition reads is recorded, and the sources among them are compiled and the packages they lie in copied whole, as `puck world player` ships a build. Repeatable, one shipment for the union. Takes no source paths and no --copy.", AllowMultipleArgumentsPerToken = true };
         var command = new Command(
-            description: "Compile .puck source files into canonical JSON world or cartridge definitions, and each world document into its compiled world (.puckb) beside it.",
+            description: "Compile .puck sources into their validated JSON world or cartridge documents, and each world document into its compiled world (.puckb) beside it.",
             name: "compile"
         ) {
             pathArgument,
             outputOption,
             strictOption,
-            validateOption,
             measureOption,
             profileOption,
             budgetOption,
             ruleCalibrationOption,
             assetsOption,
-            treeOption,
-            writtenOption,
-            checkOption,
-            copyOption,
-            entryOption,
         };
 
+        command.Detail(detail: """
+            Every compile validates what it writes: a world source's every root is composed and validated (its test blocks'
+            expectations compiled, every destination its portals, screens, sky layers and adjacencies reach validated too,
+            and one the checkout holds out of validation in build/HeldWorlds.txt refused), and a cartridge source is
+            validated against its forge's rules. A document is written only once its source passed. To check a source
+            without writing anything, run `puck lint`; to lay a worlds tree out as a bootable package, `puck assemble
+            worlds`.
+
+            Exit codes: 0 every source compiled, validated and was written; 1 a source has an error (or, with --strict, a
+            warning) or a world does not compile; 2 a source or calibration could not be read or an output could not be
+            written.
+            """);
         command.Validators.Add(item: result => {
-            if (result.GetValue(option: treeOption) is not null) {
-                if ((result.GetValue(option: outputOption) is null) || result.GetValue(option: assetsOption)) {
-                    result.AddError(errorMessage: "--tree requires --output (the mirrored tree's directory) and cannot be combined with --update-assets.");
-                }
-                if (result.GetValue(option: checkOption) && (result.GetValue(option: writtenOption) is not null)) {
-                    result.AddError(errorMessage: "--check writes nothing, so it takes no --written report.");
-                }
-                if ((result.GetValue(option: entryOption) is { Length: > 0 }) && (((result.GetValue(argument: pathArgument)?.Length ?? 0) > 0) || (result.GetValue(option: copyOption) is { Length: > 0 }))) {
-                    result.AddError(errorMessage: "--entry names what the run ships, so it takes no source paths and no --copy.");
-                }
-            } else if (result.GetValue(option: entryOption) is { Length: > 0 }) {
-                result.AddError(errorMessage: "--entry names the packages a --tree run ships and requires --tree.");
-            } else if (result.GetValue(option: copyOption) is { Length: > 0 }) {
-                result.AddError(errorMessage: "--copy names the files a --tree run ships and requires --tree.");
-            } else if (result.GetValue(option: checkOption)) {
-                result.AddError(errorMessage: "--check compares a --tree run with its --output and requires --tree.");
-            } else if (result.GetValue(option: writtenOption) is not null) {
-                result.AddError(errorMessage: "--written reports a --tree run and requires --tree.");
-            } else if ((result.GetValue(option: budgetOption) != 0) && !result.GetValue(option: validateOption)) {
-                result.AddError(errorMessage: "--budget prices a validated world and requires --validate.");
-            } else if ((result.GetValue(option: ruleCalibrationOption) is not null) && (result.GetValue(option: budgetOption) == 0)) {
+            if ((result.GetValue(option: ruleCalibrationOption) is not null) && (result.GetValue(option: budgetOption) == 0)) {
                 result.AddError(errorMessage: "--rule-calibration prices a sheet and requires --budget.");
-            } else if ((result.GetValue(argument: pathArgument)?.Length ?? 0) == 0) {
-                result.AddError(errorMessage: "At least one source path is required unless --tree is supplied.");
             } else if ((result.GetValue(argument: pathArgument)?.Length > 1) && (result.GetValue(option: outputOption) is not null)) {
                 result.AddError(errorMessage: "--output requires exactly one source file.");
             }
@@ -355,50 +329,6 @@ public static partial class CompileCommand {
             using var publication = WorldCompileSession.PublishKeptAtCommandEnd();
             using var measurement = parseResult.GetValue(measureOption) ? new CompilationMeasurement() : null;
             using var profiling = CompilationProfiling.Start(count: parseResult.GetValue(profileOption));
-            var paths = (parseResult.GetValue(argument: pathArgument) ?? []);
-            var copy = (parseResult.GetValue(option: copyOption) is { Length: > 0 } named ? named : null);
-
-            if ((parseResult.GetValue(option: entryOption) is { Length: > 0 } entries) && (parseResult.GetValue(option: treeOption) is { } shippedTree)) {
-                WorldShipment shipment;
-
-                try {
-                    shipment = WorldShipment.OfEntries(entries: entries, tree: Path.GetFullPath(path: shippedTree));
-                } catch (InvalidDataException exception) {
-                    return CliExit.Refuse(verb: "compile", what: "--entry", why: exception.Message);
-                }
-
-                Console.WriteLine(value: $"compile: the entries read {shipment.Packages.Count} package(s) ({string.Join(separator: ", ", values: shipment.Packages.Select(selector: static root => Path.GetFileName(path: root)))}) and {shipment.Files.Count} loose file(s); compiling {shipment.Sources.Count} source(s).");
-                paths = [.. shipment.Sources];
-                copy = [.. shipment.Copy];
-            }
-
-            if ((paths.Length == 0) && (parseResult.GetValue(option: treeOption) is { } sourceTree)) {
-                paths = [.. TreeFiles(copy: copy, root: Path.GetFullPath(path: sourceTree)).Where(predicate: IsTreeSource)];
-            }
-
-            if ((parseResult.GetValue(option: treeOption) is { } checkedTree) && parseResult.GetValue(option: checkOption)) {
-                return RunTreeCheck(
-                    copy: copy,
-                    output: parseResult.GetRequiredValue(option: outputOption)!,
-                    paths: paths,
-                    strict: parseResult.GetValue(option: strictOption),
-                    tree: checkedTree,
-                    validate: parseResult.GetValue(option: validateOption)
-                );
-            }
-
-            if (parseResult.GetValue(option: treeOption) is { } tree) {
-                return RunTree(
-                    copy: copy,
-                    output: parseResult.GetRequiredValue(option: outputOption)!,
-                    paths: paths,
-                    report: parseResult.GetValue(option: writtenOption),
-                    strict: parseResult.GetValue(option: strictOption),
-                    tree: tree,
-                    validate: parseResult.GetValue(option: validateOption)
-                );
-            }
-
             Puck.State.Rules.RuleCostCalibration? ruleCalibration = null;
 
             if (parseResult.GetValue(option: ruleCalibrationOption) is { } calibrationPath) {
@@ -412,12 +342,11 @@ public static partial class CompileCommand {
                 }
             }
 
-            foreach (var path in paths) {
+            foreach (var path in (parseResult.GetValue(argument: pathArgument) ?? [])) {
                 var exitCode = Run(
                     output: parseResult.GetValue(option: outputOption),
                     path: path,
                     strict: parseResult.GetValue(option: strictOption),
-                    validate: parseResult.GetValue(option: validateOption),
                     updateAssets: parseResult.GetValue(option: assetsOption),
                     budgetLines: parseResult.GetValue(option: budgetOption),
                     ruleCalibration: ruleCalibration
@@ -430,5 +359,4 @@ public static partial class CompileCommand {
 
         return command;
     }
-
 }

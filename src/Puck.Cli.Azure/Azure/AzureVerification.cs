@@ -329,12 +329,11 @@ public static partial class AzureCommand {
                         scaleSet: Text(value: configuration["name"])
                     ))[0]!["name"])
                 );
-                await PuckAsync(
-                    "world",
-                    "probe",
-                    $"{configuration["dns"]!["recordName"]}.{configuration["dns"]!["zoneName"]}",
-                    Text(value: configuration["port"]),
-                    AzurePaths.WorldSiloPublicKey
+                _ = await SiloProbe.RunAsync(
+                    clock: clock,
+                    host: $"{configuration["dns"]!["recordName"]}.{configuration["dns"]!["zoneName"]}",
+                    keyFile: AzurePaths.WorldSiloPublicKey,
+                    port: int.Parse(s: Text(value: configuration["port"]), provider: System.Globalization.CultureInfo.InvariantCulture)
                 );
                 if (((string?)(await GetJsonAsync(uri: (address + "/api/health-check")))["status"]) != "Healthy") { throw new InvalidOperationException(message: "Production API dependency health is not Healthy."); }
                 if (beforeStaticPublication) { return; }
@@ -652,15 +651,14 @@ public static partial class AzureCommand {
                 ) {
                     throw new InvalidDataException(message: "The world host does not satisfy Azure's rich application health contract.");
                 }
-                await PuckAsync(
-                    "world",
-                    "probe",
-                    "127.0.0.1",
-                    Port,
-                    Path.Combine(
+                _ = await SiloProbe.RunAsync(
+                    clock: clock,
+                    host: "127.0.0.1",
+                    keyFile: Path.Combine(
                         path1: fixture,
                         path2: "public-key"
-                    )
+                    ),
+                    port: int.Parse(s: Port, provider: System.Globalization.CultureInfo.InvariantCulture)
                 );
                 previous = checkpoint;
                 Console.WriteLine(value: $"PASS: Puck boot {boot} activated, checkpointed, and accepted an authenticated QUIC connection.");

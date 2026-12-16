@@ -27,9 +27,9 @@ const needsTree = (t) => { const missing = officialTreeMissing(); if (missing) t
 const parityFixturePath = path.join(root, 'tests', 'Puck.World.Browser.Tests', 'Fixtures', 'browser-parity', 'expected.json');
 
 if (!fs.existsSync(mainMjs)) {
-  // A named skip, never a silent pass: `puck official engine` publishes the AppBundle these tests
+  // A named skip, never a silent pass: `puck assemble browser` publishes the AppBundle these tests
   // load; without it there is nothing to load and nothing to prove.
-  test(`engine-wasm (SKIPPED: no AppBundle at ${appBundleDir} — run 'puck official engine')`, { skip: true }, () => {});
+  test(`engine-wasm (SKIPPED: no AppBundle at ${appBundleDir} — run 'puck assemble browser')`, { skip: true }, () => {});
 } else {
   const engineReady = (async () => {
     const { createEngine } = await import(pathToFileURL(mainMjs).href);

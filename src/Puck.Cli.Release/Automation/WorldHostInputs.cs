@@ -5,7 +5,7 @@ using Puck.World.Server;
 
 namespace Puck.Cli.Automation;
 
-/// <summary>A hosting machine's typed deployment inputs: everything its bootstrap (<c>puck world host install</c>) writes
+/// <summary>A hosting machine's typed deployment inputs: everything its bootstrap (<c>puck silo install</c>) writes
 /// and starts, rendered by the deploying host and retained as an immutable object in the owner's release content store.
 /// They hold no signing key: keys travel only in the protected bootstrap (<see cref="WorldHostBootstrap"/>).</summary>
 /// <param name="Release">The world release the machine serves.</param>

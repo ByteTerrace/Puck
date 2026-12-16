@@ -14,7 +14,7 @@ Puck.Launcher.Setup [<channel address>] [--to <install root>] [--channel <name>]
 ```
 
 The channel address is a release tree's root, an `https` URL or a directory,
-laid out as `puck publish` and `puck channel push` write it. A first install
+laid out as `puck channel publish` and `puck channel push` write it. A first install
 reads the root key the channel publishes beside its manifest
 (`<address>/<channel>/trust.json`), checks that the key's fingerprint is the
 one the file names, and pins it by writing the install root's subscription
@@ -37,8 +37,8 @@ A World started by the stub from that root updates from the same subscription
 (`update.check`, `update.apply`), and the stub starts the new version at its
 next launch.
 
-`puck world player` publishes this project self-contained into a player build's
-`launcher/`; `puck publish --bootstrap launcher` also writes it to the channel's
+`puck assemble player` publishes this project self-contained into a player build's
+`launcher/`; `puck channel publish --bootstrap launcher` also writes it to the channel's
 stable `<channel>/<rid>/` path, from which a first install downloads it. The
 [CI guide](../../docs/contributing.md) and
 the player channel decision

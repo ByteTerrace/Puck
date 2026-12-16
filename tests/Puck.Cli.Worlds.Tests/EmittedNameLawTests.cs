@@ -33,20 +33,13 @@ public sealed class EmittedNameLawTests {
 
         return (composed, document?["documentId"]?.GetValue<string>(), reason);
     }
-    // `puck compile --tree` over every file in the tree, reporting what it wrote.
+    // The tree layout over every file in the tree, reporting what it wrote.
     private static (int ExitCode, string Log, string[] Report) CompileTree(TemporaryDirectory directory) {
         var report = directory.PathOf(name: "out.written");
 
-        var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-            "compile",
-            "--tree",
-            directory.PathOf(name: "worlds"),
-            "--output",
-            directory.PathOf(name: "out"),
-            "--written",
-            report,
+        var (exitCode, log) = TreeLayout.Lay(destination: directory.PathOf(name: "out"), report: report, sources: [
             .. Directory.EnumerateFiles(path: directory.PathOf(name: "worlds")).Order(comparer: StringComparer.Ordinal),
-        ]));
+        ], tree: directory.PathOf(name: "worlds"));
 
         return (exitCode, log, (File.Exists(path: report) ? File.ReadAllLines(path: report) : []));
     }

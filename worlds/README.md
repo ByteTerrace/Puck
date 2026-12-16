@@ -188,12 +188,13 @@ run the relevant scenarios. For a configurable feature, include a world with it 
 
 ```text
 puck format worlds/gallery --check --only puck
-puck compile worlds/gallery/gallery.puck --validate
-puck compile worlds/gallery/gallery-shell.puck --validate
+puck lint worlds/gallery/gallery.puck
+puck lint worlds/gallery/gallery-shell.puck
 puck test worlds/gallery --reproduce
 ```
 
 Casing and field order help readers. The number of generated rules and the work each one does
 affect the tick budget. When in doubt, inspect the compiled rule costs with
-`puck compile <world.puck> --validate --budget 10`. Keep the clearest expression of the behaviour
+`puck compile <world.puck> --output <scratch>/<world>.world.json --budget 10` (a document written
+outside the source tree keeps it clean). Keep the clearest expression of the behaviour
 as the baseline for measuring alternatives.

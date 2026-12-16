@@ -161,7 +161,7 @@ supplies the World managed identity's federated credential. The existing Functio
 onboarding endpoint and ARM delegation still require user consent.
 
 The existing load balancer maps public TCP 443 to Caddy on 8443 (the official Linux
-release `puck world host build --tls-front` pins by its archive's digest). Caddy uses
+release `puck assemble host --tls-front` pins by its archive's digest). Caddy uses
 ACME TLS-ALPN-01 to issue, renew and hot-swap the certificate, forwarding only to
 the loopback MCP listener. That rule has its own TCP probe of 8443, not the world's
 `/healthz` probe: a worker that finds no stored certificate obtains one through the rule
@@ -175,7 +175,7 @@ platform reconcile, which every release runs first. No DNS plugin, stored Azure
 credential, PFX secret, port 80 listener or renewal restart is needed.
 
 Caddy keeps its certificate, key and ACME account in `/var/lib/puck-tls`, a state
-directory the silo's unit cannot reach. The TLS state keeper (`puck world host tls`,
+directory the silo's unit cannot reach. The TLS state keeper (`puck silo tls`,
 `WorldHostTlsKeeper`, a systemd service beside Caddy) carries that state between workers through the world owner's private
 container, at `private/puck/hosted/tls/<hostname>/state.json`, with the worker's own
 managed identity, which already owns that container. Let's Encrypt allows five new
@@ -229,7 +229,7 @@ checks the enabled delegated scope, retains the what-if plan and refuses deletio
 It installs the same identity trust and monitoring used by `main.bicep`, then
 merges the resulting MCP policy into deployment outputs. Publish the candidate
 image and run the ordinary release lane (`puck azure prepare-world-release`, then
-`puck world release deploy artifacts/world-release`) to apply runtime policy,
+`puck deployment deploy artifacts/world-release`) to apply runtime policy,
 with its drain, persistence snapshot, verification and rollback. Later World
 platform deployments preserve the newest successful MCP policy. An ABAC-enabled
 ACR quick build needs `--source-acr-auth-id '[caller]'` to use the signed-in Entra

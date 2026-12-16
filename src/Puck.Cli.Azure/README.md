@@ -10,7 +10,7 @@ Install from the repository root:
 ```sh
 dotnet publish src/Puck.Cli.Azure -c Release -o extensions/Puck.Cli.Azure
 puck azure --help
-puck world release status --host azure
+puck deployment status --host azure
 ```
 
 Release operations select a host with `--host`; an omitted name requires exactly

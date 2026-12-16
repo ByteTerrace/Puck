@@ -152,16 +152,18 @@ cannot override those sources. A miss compiles offline with the locked
 workspace; a missing Cargo, Rust compiler or target is a named refusal with
 the setup link. Hits, misses and derivation milliseconds are counted.
 
-To export the variants for inspection, run `puck wasm build` from the root.
+To export the variants for inspection, run `puck export wasm` from the root.
 It uses that same runtime derivation path and writes ignored `dist` outputs,
 printing each output's full content pin. No generated module is committed.
 An authored `addons` row may still pin the bytes it admits; update such a pin
 when intentionally changing that module.
 
-Player publishing and `world prepare` prewarm the content-addressed store with
-compiler provenance under current source/code keys. Shipped players verify
-those entries without Cargo or Rust installed. To prepare a player directory
-explicitly, run `puck world prewarm --output <player>`.
+`puck assemble` prewarms the content-addressed store with compiler provenance
+under current source/code keys for the guests a folder's worlds name. Shipped
+players verify those entries without Cargo or Rust installed. To prewarm a
+folder explicitly, run `puck assemble worlds <entry> --output <folder>`, which
+lays the entry's packages into `<folder>/worlds/` and prewarms the guests its
+worlds reference into `<folder>/derived/`.
 ### Running the unit tests
 
 ```sh
@@ -223,7 +225,7 @@ Point a `puck.world.definition.v1` document's `addons` entry at the built `.wasm
 }
 ```
 
-Replace the example's all-zero hash with the full pin printed by `puck wasm build` for your module.
+Replace the example's all-zero hash with the full pin printed by `puck export wasm` for your module.
 
 `WorldAddonRuntime` mounts the document's enabled addon rows through the
 [prepare/commit transaction](../src/Puck.World.Addons/README.md). `modulePath` resolves beside the

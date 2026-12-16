@@ -17,7 +17,7 @@ namespace Puck.Cli.Azure;
 /// <param name="Parameters">The compute template's parameters, without the protected bootstrap.</param>
 /// <param name="PublicKey">The base64 SubjectPublicKeyInfo of the primary world's federation key.</param>
 /// <param name="ComputeTemplate">The compiled compute template.</param>
-/// <param name="Host">What the machine's bootstrap (<c>puck world host install</c>) writes and starts.</param>
+/// <param name="Host">What the machine's bootstrap (<c>puck silo install</c>) writes and starts.</param>
 /// <param name="Install">The signed host release the machine installs before its bootstrap runs.</param>
 public sealed record WorldReleaseDeploymentConfiguration(string Release, string Group, JsonObject Parameters, string PublicKey, JsonObject ComputeTemplate,
     WorldHostInputs Host, WorldHostRelease Install) {

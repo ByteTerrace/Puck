@@ -29,7 +29,7 @@ description: >-
 
 ## Verify
 
-Validate authoring changes with `puck compile --validate <source>`, run `Puck.State*.Tests`, and inspect live rule firings/rollbacks via [world-operator](../world-operator/SKILL.md) (`world.state`). Full docs: [state reference](../../../docs/reference/state.md), [state in worlds](../../../docs/reference/state/worlds.md), [maths reference](../../../docs/reference/maths.md).
+Validate authoring changes with `puck compile <source>` (which always validates), run `Puck.State*.Tests`, and inspect live rule firings/rollbacks via [world-operator](../world-operator/SKILL.md) (`world.state`). Full docs: [state reference](../../../docs/reference/state.md), [state in worlds](../../../docs/reference/state/worlds.md), [maths reference](../../../docs/reference/maths.md).
 
 ## Route adjacent work
 

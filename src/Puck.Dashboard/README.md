@@ -20,7 +20,7 @@ Azure CI builds both into the same website release; see the
 From `src/Puck.Dashboard/src`, run `npm ci` to install the workspace
 dependencies. `npm --workspace portal run dev` starts the studio's own dev
 server on `http://localhost:61101`; it proxies `/official/*` to a local
-`puck official serve` instance (`VITE_PUCK_OFFICIAL_PROXY_TARGET`, default
+`puck channel serve` instance (`VITE_PUCK_OFFICIAL_PROXY_TARGET`, default
 `http://localhost:61102`) so `VITE_PUCK_OFFICIAL_BASE` can stay the same
 relative `/official` path it uses in production.
 
@@ -31,7 +31,7 @@ the local content tree and start its server. Leave the server running:
 dotnet publish src/Puck.Cli -c Release -o src/Puck.Cli/publish
 src/Puck.Cli/publish/puck.exe official build --tree artifacts/official --channel dev \
   --worlds worlds/official --allow-dirty
-src/Puck.Cli/publish/puck.exe official serve --tree artifacts/official --port 61102
+src/Puck.Cli/publish/puck.exe channel serve --tree artifacts/official --port 61102
 ```
 
 In a second terminal at `src/Puck.Dashboard/src`, start the portal:

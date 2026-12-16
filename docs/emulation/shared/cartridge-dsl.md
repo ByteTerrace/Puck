@@ -12,12 +12,12 @@ recompilation.
 ## Round trip
 
 ```bash
-puck compile worlds/gallery/cartridges/cgb/tetromino.cgb.puck --output .claude/scratch/example-cartridge.cartridge.json --validate
+puck compile worlds/gallery/cartridges/cgb/tetromino.cgb.puck --output .claude/scratch/example-cartridge.cartridge.json
 puck decompile .claude/scratch/example-cartridge.cartridge.json --output .claude/scratch/example-cartridge.puck
 ```
 
-`--validate` runs the forge's own document validation (`CartridgeDocuments.Validate`) over the lowered JSON:
-lowering only proves the source was well formed, never that the cartridge is legal.
+Every compile runs the forge's own document validation (`CartridgeDocuments.Validate`) over the lowered JSON
+before it writes: lowering only proves the source was well formed, never that the cartridge is legal.
 
 `puck lint` and the CLI language server select this vocabulary from `schema: "puck.cartridge.v1"`, use the same
 forge validation, and locate errors at their authored rows or properties. Editor completions also follow the

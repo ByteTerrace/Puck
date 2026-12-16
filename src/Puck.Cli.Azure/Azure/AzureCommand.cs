@@ -3,7 +3,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-using Puck.Cli.Automation;
+using Puck.Cli.Assemble;
 using Puck.Cli.Docs;
 using Puck.Cli.Official;
 
@@ -79,7 +79,7 @@ public static partial class AzureCommand {
             resourceGroupOption, new Option<bool>(name: "--plan-only") { Description = "Stop after the what-if plan." },
         };
         var prepareWorldRelease = new Command(
-            description: "Bind the deployed endpoints and admission into the composed worlds and prepare their release package for world release deploy.",
+            description: "Bind the deployed endpoints and admission into the composed worlds and prepare their release package for deployment deploy.",
             name: "prepare-world-release"
         ) { releaseOutput };
         var publishStatic = new Command(
@@ -250,7 +250,7 @@ public static partial class AzureCommand {
     // The verbs a deployment runs in its own process, under the grammar puck composes them with.
     private static RootCommand Verbs() => CliRoot.Compose(
         description: "The verbs puck azure runs in its own process.",
-        verbs: [BundleCommand.Create(), DocsCommand.Create(), OfficialCommand.Create(), WorldCommand.Create(clock: TimeProvider.System)]
+        verbs: [DocsCommand.Create(), OfficialCommand.Create()]
     );
     private static async Task PuckAsync(params string[] arguments) {
         if (await CliRoot.InvokeAsync(args: arguments, root: Verbs()) != 0) { throw new InvalidOperationException(message: $"puck {arguments[0]} failed."); }
@@ -383,12 +383,12 @@ public static partial class AzureCommand {
             value: configuration
         );
         // CI's payload is copied to where this checkout's own publish writes it, where the portal's tests below read it too;
-        // without runtime artifacts, official build publishes this checkout's engine there itself (puck official engine,
+        // without runtime artifacts, official build publishes this checkout's engine there itself (puck assemble browser,
         // admitted under the heavy lease).
         string[] engine = [];
 
         if (runtimeArtifacts is not null) {
-            var browserEngine = RepositoryPaths.Resolve(relativePath: OfficialEngineCommand.AppBundleRelativePath);
+            var browserEngine = RepositoryPaths.Resolve(relativePath: AssembleBrowserCommand.AppBundleRelativePath);
 
             CliFiles.CopyDirectory(
                 destination: browserEngine,
@@ -428,16 +428,11 @@ public static partial class AzureCommand {
             "--expect-commit",
             commit
         );
-        await PuckAsync(
-            "world",
-            "prepare",
-            RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld),
-            "--output",
-            Path.Combine(
-                path1: output,
-                path2: "silo-worlds"
-            )
-        );
+        // The silo's hosted documents, composed as `puck assemble worlds --hosted` writes them.
+        if (WorldAssembly.AssembleHosted(entry: RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld), folder: Path.Combine(
+            path1: output,
+            path2: "silo-worlds"
+        )) != CliExit.Success) { throw new InvalidOperationException(message: "The official world names no world to host."); }
         var dashboard = RepositoryPaths.Resolve(relativePath: "src/Puck.Dashboard/src");
 
         Environment.SetEnvironmentVariable(
@@ -481,11 +476,9 @@ public static partial class AzureCommand {
             ),
             .. ((documentation is null) ? Array.Empty<string>() : ["--site", Path.GetFullPath(path: documentation)]),
         ]);
-        await PuckAsync(
-            "bundle",
-            "create",
-            output,
-            commit
+        AzureBundle.Write(
+            commit: commit,
+            directory: output
         );
     }
     /// <summary>Verifies that every Bicep source is formatted and has no diagnostic, so compiler warnings stop the build like linter errors do.</summary>

@@ -13,7 +13,7 @@ The variants are declared in `wasm/builds.json`, with their Cargo features in
 - `bound65` exceeds that bound and is a `BadExport` handshake fixture.
 
 The addon loader derives these logical modules from their sources through
-`WasmGuestBuild` and `DerivedBytes`. `puck wasm build` exports ignored copies
+`WasmGuestBuild` and `DerivedBytes`. `puck export wasm` exports ignored copies
 for inspection. Authored `.puck` addon rows use `hash: auto`; no verification
 world records a pin for generated repository bytes.
 

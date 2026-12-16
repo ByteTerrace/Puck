@@ -10,10 +10,10 @@
 ## Compile and test commands
 
 ```text
-puck compile <source>.puck --output <path>.cartridge.json --validate
+puck compile <source>.puck --output <path>.cartridge.json
 puck cartridge-cost
-puck firmware hgb --output <dir>
-puck firmware agb --output <dir>
+puck export hgb-boot --output <dir>
+puck export agb-bios --output <file>.bin
 ```
 
 - In a running World: `forge.open <path>.cartridge.json` loads a draft and `forge.play <screen> <output>.cartridge.json` writes it into the machine's content folder and inserts it (`help forge` prints exact syntax).

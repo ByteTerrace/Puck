@@ -16,14 +16,12 @@ public sealed class CompileBatchTests {
         using var directory = new TemporaryDirectory(prefix: "puck-compile-unknown-");
         var path = directory.WriteText(name: "unknown.puck", text: body);
 
-        foreach (var validate in new[] { false, true }) {
-            var (exit, output) = ConsoleCapture.Run(run: () => CompileCommand.Run(
-                path: path, output: null, strict: false, validate: validate));
-            Assert.Equal(actual: exit, expected: 1);
-            Assert.Contains(actualString: output, expectedSubstring: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.UnknownMember);
-            Assert.Contains(actualString: output, expectedSubstring: $"'{member}'");
-            Assert.False(condition: File.Exists(path: Path.ChangeExtension(extension: ".world.json", path: path)));
-        }
+        var (exit, output) = ConsoleCapture.Run(run: () => CompileCommand.Run(
+            path: path, output: null, strict: false));
+        Assert.Equal(actual: exit, expected: 1);
+        Assert.Contains(actualString: output, expectedSubstring: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.UnknownMember);
+        Assert.Contains(actualString: output, expectedSubstring: $"'{member}'");
+        Assert.False(condition: File.Exists(path: Path.ChangeExtension(extension: ".world.json", path: path)));
     }
     [Fact]
     public async Task BatchPreservesOrderAndPerSourceLoweringAsync() {

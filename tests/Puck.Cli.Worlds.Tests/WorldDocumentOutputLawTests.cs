@@ -8,14 +8,15 @@ using Xunit;
 namespace Puck.Cli.Worlds.Tests;
 
 /// <summary>CONTRACT UNDER TEST: a compiled world document is build output, never source. A tree compile
-/// (<c>puck compile --tree</c>) writes a package's documents into an output outside it, so the source trees hold only
+/// (<see cref="Puck.Cli.Assemble.WorldAssembly.LayTree"/>, what <c>puck assemble worlds</c> lays out) writes a package's documents into an output outside it, so the source trees hold only
 /// sources, a renamed source leaves nothing behind that a document name can still reach, and the output carries every
 /// document a source emits exactly once, under the name the source emits it by and byte for byte what the source
 /// compiles to, every hand-authored document byte for byte as authored, and beside every document that draws as a
 /// world its compiled world, byte for byte what the document derives fresh.</summary>
-/// <remarks>What an output must hold is what a tree compile reports writing (<c>--written</c>), since only a compile
+/// <remarks>What an output must hold is what a tree layout reports writing (its written-files report), since only a compile
 /// knows what a source emits: a composition emits the worlds it declares and nothing under its own name, and a module
-/// library emits nothing. <c>puck compile --tree … --check</c> compares an output with a fresh run.</remarks>
+/// library emits nothing. <c>puck assemble worlds --check</c> (<see cref="Puck.Cli.Assemble.WorldAssembly.CheckTree"/>)
+/// compares an output with a fresh run.</remarks>
 public sealed class WorldDocumentOutputLawTests {
     private static readonly string[] SourceTrees = ["src"];
 
@@ -46,17 +47,10 @@ public sealed class WorldDocumentOutputLawTests {
             : []
         );
     }
-    // `puck compile --tree` over every .puck source and every .world.json document under the tree, into `output`,
+    // The tree layout over every .puck source and every .world.json document under the tree, into `output`,
     // reporting to `report`. Returns the report's lines.
     private static string[] CompileTree(string tree, string output, string report) {
-        var (exitCode, log) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-            "compile",
-            "--tree",
-            tree,
-            "--output",
-            output,
-            "--written",
-            report,
+        var (exitCode, log) = TreeLayout.Lay(destination: output, report: report, sources: [
             .. FilesUnder(
                 suffix: WorldDocumentName.SourceSuffix,
                 tree: tree
@@ -65,7 +59,7 @@ public sealed class WorldDocumentOutputLawTests {
                 suffix: WorldDocumentName.DocumentSuffix,
                 tree: tree
             ),
-        ]));
+        ], tree: tree);
 
         Assert.True(
             condition: (exitCode == 0),
@@ -361,16 +355,10 @@ public sealed class WorldDocumentOutputLawTests {
             tree: tree
         );
 
-        (int ExitCode, string Log) Check() => ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: [
-            "compile",
-            "--tree",
-            tree,
-            "--output",
-            output,
-            "--check",
+        (int ExitCode, string Log) Check() => TreeLayout.Check(destination: output, sources: [
             .. FilesUnder(suffix: WorldDocumentName.SourceSuffix, tree: tree),
             .. FilesUnder(suffix: WorldDocumentName.DocumentSuffix, tree: tree),
-        ]));
+        ], tree: tree);
 
         Assert.Equal(actual: Check().ExitCode, expected: 0);
 

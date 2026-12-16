@@ -139,7 +139,7 @@ same index. A source emits nothing when it names no schema, declares no world, a
 `template`/`module`, `import` and `test` blocks at its top level (a module library); each world it declares
 when it declares any; and its stem otherwise. The lowering admits a world only as the parse reads it, declared at the
 top level under a written name, so the index and every compile agree by construction, and a law holds them to agree
-over every tracked source. The composer, `puck compile --tree` and the official build all resolve names through it.
+over every tracked source. The composer, `puck assemble worlds` and the official build all resolve names through it.
 Resolving a name reads the directory's listing and every source there through `CompileInputs`, so a compile that
 resolved an import is served again only while no file there was added, removed or renamed in any letter case and no
 source there changed its bytes; the index holds each parsed declaration by the digest of the bytes it came from. Held compiles live in memory and, once a host calls
@@ -889,7 +889,7 @@ finding's JSON pointer always belongs to the document's own source. Whether an u
 on `WorldSemanticValidator.IsRootDocument` instead: a ROOT declares `schema: "puck.world.definition.v1"`, and every other
 document is a MODULE—a fragment some other, unknown root may import—so a name a module
 cannot resolve standalone is never a finding; it may be a name that root supplies. (`imports` alone does not make a
-root: a module may import sibling modules.) `puck lint` and `compile --validate` apply the same test before
+root: a module may import sibling modules.) `puck lint` and `puck compile` apply the same test before
 composing and validating a document as a world. The one check that ignores this distinction entirely is shape-parent resolution: it is
 scoped to sibling shapes in the same `shapes` array, a purely local scope no import or importer could change, so it
 always runs and always reports. Every other check is Information severity; the shape-parent check is Warning:

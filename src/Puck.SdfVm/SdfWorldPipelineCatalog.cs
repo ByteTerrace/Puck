@@ -109,7 +109,7 @@ public sealed class SdfWorldPipelineCatalog(GpuRegionCopyPass regionCopy, SdfMes
     /// (<see cref="GpuPassPipelineCache.Jobs"/>): a residency's pipeline sets, reloads and specializations build there, or
     /// on the process's offline pool where the host composed none (<see langword="null"/>).</summary>
     public JobPool? Jobs => Pipelines.Jobs;
-    // A player without a toolchain must request exactly the closures world prepare exports.
+    // A player without a toolchain must request exactly the closures puck assemble prewarms.
     private bool? m_canCompileShade;
     internal bool CanCompileShade => m_canCompileShade ??= ShadeCompiler.Toolchain.Locate(name: ShaderCompiler.DxcTool) is not null;
     /// <summary>Gets the builds a residency let go of before they finished: specializations superseded by an edit or

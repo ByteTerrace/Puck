@@ -3,21 +3,21 @@ using System.CommandLine;
 using Puck.Assets.Documents;
 using Puck.Launcher.Release;
 
-namespace Puck.Cli.PublishRelease;
+namespace Puck.Cli.Channel;
 
-// The `puck publish` verb: walks a built RID's output directory into a puck.release.manifest.v1 payload file list
-// (hash+size per file via Puck.Assets.ContentAddressedStore) and writes the canonical, UNSIGNED manifest plus the
-// payload objects into a release-source tree shaped exactly like DirectoryReleaseSource reads
-// (<output>/<channel>/manifest.json, <output>/objects/sha256/<hex[0..2]>/<hex64>). Signing and upload belong to
-// `puck channel push`, which holds the root key through a key custody and writes the tree to a host.
-// Exit 0 wrote the tree, 2 an unreadable/unwritable path.
-public static class PublishCommand {
+// The `puck channel publish` verb: walks a built RID's output directory (an assembled player or host release) into a
+// puck.release.manifest.v1 payload file list (hash+size per file via Puck.Assets.ContentAddressedStore) and writes the
+// canonical, UNSIGNED manifest plus the payload objects into a release-source tree shaped exactly like
+// DirectoryReleaseSource reads (<output>/<channel>/manifest.json, <output>/objects/sha256/<hex[0..2]>/<hex64>). Signing
+// and upload belong to `puck channel push`, which holds the root key through a key custody and writes the tree to a host.
+// Exit 0 wrote the tree, 2 an unreadable/unwritable path or a manifest that does not validate.
+public static class ChannelPublishCommand {
+    private const string Verb = "channel publish";
+
     private static int Run(string app, string channel, string input, string? minimumSupported, string? notes, string outputRoot, string rid, int rolloutPercent, int stateGeneration, string version,
         IReadOnlyList<string> excludes, string? bootstrap) {
         if (!Directory.Exists(path: input)) {
-            Console.Error.WriteLine(value: $"publish: --input '{input}' does not exist.");
-
-            return 2;
+            return CliExit.Refuse(verb: Verb, what: $"--input {input}", why: "does not exist.");
         }
 
         var excluded = excludes.Select(selector: static path => path.Replace(oldChar: '\\', newChar: '/').Trim('/')).Where(predicate: static path => path.Length > 0).ToArray();
@@ -46,12 +46,10 @@ public static class PublishCommand {
                 bootstrapped = Bootstrap(channel: channel, from: Path.Combine(path1: input, path2: bootstrap), outputRoot: outputRoot, rid: rid);
             }
         } catch (Exception exception) when ((exception is DocumentValidationException or IOException or UnauthorizedAccessException)) {
-            Console.Error.WriteLine(value: $"publish: {exception.Message}");
-
-            return 2;
+            return CliExit.Refuse(verb: Verb, what: $"{app} {channel} {version}", why: exception.Message);
         }
 
-        Console.Out.WriteLine(value: $"publish: wrote {app} {channel} {version} (unsigned, hash {canonical.Hash}) — {manifest.Payloads[0].Files.Count} file(s), {manifest.Payloads[0].Files.Sum(selector: static file => file.Size)} bytes, rid {rid}{((bootstrapped > 0) ? $", {bootstrapped} bootstrap file(s)" : string.Empty)} — to {outputRoot}.");
+        Console.Out.WriteLine(value: $"{Verb}: wrote {app} {channel} {version} (unsigned, hash {canonical.Hash}) — {manifest.Payloads[0].Files.Count} file(s), {manifest.Payloads[0].Files.Sum(selector: static file => file.Size)} bytes, rid {rid}{((bootstrapped > 0) ? $", {bootstrapped} bootstrap file(s)" : string.Empty)} — to {outputRoot}.");
 
         return 0;
     }
@@ -84,11 +82,11 @@ public static class PublishCommand {
         var ridOption = new Option<string>(name: "--rid") { Description = "The .NET runtime identifier this payload targets (e.g. win-x64).", Required = true };
         var rolloutPercentOption = CliOptions.Count(defaultValue: 100, description: "The percentage of clients this release rolls out to, 0 to 100.", maximum: 100, minimum: 0, name: "--rollout-percent");
         var stateGenerationOption = CliOptions.Count(defaultValue: 0, description: "The state generation this release's payload reads and writes.", minimum: 0, name: "--state-generation");
-        var versionOption = new Option<string>(name: "--version") { Description = "The release's semantic version.", Required = true };
+        var versionOption = new Option<string>(name: "--release-version") { Description = "The release's semantic version.", Required = true };
         var excludeOption = new Option<string[]>(name: "--exclude") { AllowMultipleArgumentsPerToken = true, Description = "A path under --input, a file or a directory, the payload leaves out (a player build's player-logs and cache/meshes-intermediates). Repeatable." };
         var bootstrapOption = new Option<string?>(name: "--bootstrap") { Description = "A directory under --input whose files are also written to <output>/<channel>/<rid>/, the stable path a first install downloads its installer from (a player build's launcher)." };
         var command = new Command(
-            description: "Write an unsigned puck.release.manifest.v1 release-source tree from a built RID's output.",
+            description: "Write an unsigned puck.release.manifest.v1 release-source tree from an assembled folder for one runtime.",
             name: "publish"
         ) { appOption, channelOption, inputOption, minimumSupportedOption, notesOption, outputOption, ridOption, rolloutPercentOption, stateGenerationOption, versionOption, excludeOption, bootstrapOption };
 
@@ -97,7 +95,7 @@ public static class PublishCommand {
             <output>/objects/sha256/<hex[0..2]>/<hex64>. A DirectoryReleaseSource rooted at <output> reads this tree as-is;
             `puck channel push` signs it and writes it to a host.
 
-            Exit codes: 0 wrote the tree, 2 an unreadable/unwritable path.
+            Exit codes: 0 wrote the tree; 2 an unreadable or unwritable path, or a manifest that does not validate.
             """);
 
         command.SetAction(action: parseResult => Run(

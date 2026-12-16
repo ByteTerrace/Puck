@@ -12,7 +12,7 @@ namespace Puck.SdfVm;
 /// <see cref="SdfShadeHlsl.Specialize"/> spliced in as their <c>isa/sdf-shade.hlsli</c> include, so each kernel's include
 /// closure is the source its interpreter was compiled from (<see cref="SdfKernelSource"/>) plus the generated programs
 /// and nothing else, never a tree's files as they stand when the set compiles. The runtime's specialization and a
-/// player build's <c>world prepare</c> plan and compile through this one type, each compile a job on the compiler's pool
+/// folder's <c>puck assemble</c> prewarm plan and compile through this one type, each compile a job on the compiler's pool
 /// (<see cref="ShaderCompiler.Jobs"/>), whose workers are the compile turns, and through the compiler's own cache, which
 /// keys each output by its closure, so a second boot of an unchanged world runs no tool.
 /// </summary>
@@ -176,7 +176,7 @@ public sealed class SdfShadeKernels {
             text: $"{bytecode}\n{string.Join(separator: '\n', values: Specialized.Select(selector: kernel => (kernels.SourceOf(kernel: kernel)?.Key ?? "unknown")))}");
     }
     /// <summary>Reads the source of each specialized kernel from a kernel tree, for a build that compiles the tree's
-    /// kernels itself (<c>world prepare</c>) rather than replacing a running set's.</summary>
+    /// kernels itself (<c>puck assemble</c>'s prewarm) rather than replacing a running set's.</summary>
     /// <param name="tree">The kernel tree (<see cref="SdfKernelSet.DeployedTree"/>, or a source checkout's).</param>
     /// <returns>One source a kernel, in <see cref="Specialized"/> order.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>

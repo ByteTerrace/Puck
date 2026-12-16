@@ -1,6 +1,6 @@
 namespace Puck.Cli.Automation;
 
-/// <summary>The layout of a host release (<c>puck world host build</c>) and of the hosting machine that installs one.
+/// <summary>The layout of a host release (<c>puck assemble host</c>) and of the hosting machine that installs one.
 /// A host release is an install payload like a player build's: the CLI, which carries the silo, published with its own
 /// runtime at the version's root, its launcher in <c>launcher/</c>, the packages the hosted worlds read in
 /// <see cref="WorldsDirectory"/> (each in its authored layout, as a player build ships them) with the composed hosted
@@ -57,6 +57,32 @@ public static class WorldHostLayout {
     /// <param name="primary">The primary world's asset package folder.</param>
     /// <returns>The directory, forward-slashed.</returns>
     public static string DocumentDirectory(string primary) => $"{WorldsDirectory}/{Path.GetFileName(path: Path.TrimEndingDirectorySeparator(path: primary))}";
+
+    /// <summary>The usage line an installed CLI's help prints for a verb it knows, which tells a controller whether a
+    /// retained host release predates that verb's name.</summary>
+    /// <param name="verb">The verb.</param>
+    /// <returns>The usage line's text.</returns>
+    public static string UsageOf(string verb) => $"{CliHelp.ToolName} {verb} [command]";
+    /// <summary>Returns the POSIX shell function <c>puck_silo</c>, which runs one of the installed CLI's silo programs
+    /// (<c>puck_silo status</c>, <c>puck_silo request …</c>, <c>puck_silo install</c>) through
+    /// <paramref name="executable"/>. A host release built before the CLI named them <c>silo</c> answers to
+    /// <c>world host</c>, with <c>status</c> spelled <c>probe</c>; a deployment group retains such a release, and a
+    /// controller sends guest commands to the workers that run it, until every group has rolled past it. So the function
+    /// asks the installed CLI's own help which spelling it knows (<see cref="UsageOf"/>). Its fallback is deleted once no
+    /// retained release predates <c>silo</c>.</summary>
+    /// <param name="executable">The installed CLI (<see cref="HostExecutable"/>), or the launcher stub that starts it.</param>
+    /// <returns>The function's definition, on one line.</returns>
+    public static string SiloFunction(string executable) =>
+        $"puck_silo() {{ if '{executable}' silo --help </dev/null 2>/dev/null | grep -qF '{UsageOf(verb: "silo")}'; then '{executable}' silo \"$@\"; else program=$1; shift; if [ \"$program\" = status ]; then program=probe; fi; '{executable}' world host \"$program\" \"$@\"; fi; }}";
+    /// <summary>Returns the arguments an installed engine runs one qualification leg with. A host release built before the
+    /// CLI named the verb <c>deployment</c> answers to <c>world release exercise</c>, and a deployment's source release
+    /// can be one until every group has rolled past it, so the engine's own help says which it knows
+    /// (<see cref="UsageOf"/>). The fallback is deleted once no retained release predates <c>deployment</c>.</summary>
+    /// <param name="help">The engine's standard output for <c>deployment --help</c>.</param>
+    /// <returns>The verb's words, <c>deployment exercise</c> or the older spelling.</returns>
+    public static string[] ExerciseVerb(string help) => (help.Contains(value: UsageOf(verb: "deployment"), comparisonType: StringComparison.Ordinal)
+        ? ["deployment", "exercise"]
+        : ["world", "release", "exercise"]);
 
     /// <summary>Returns the directory systemd exposes a unit's credentials in.</summary>
     /// <param name="unit">The unit's name.</param>

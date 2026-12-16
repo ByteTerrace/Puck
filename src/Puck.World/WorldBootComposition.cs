@@ -74,9 +74,9 @@ public static class WorldBootComposition {
         (definition, previous) => WorldDocumentNavigation.Compile(definition: definition, jobs: jobs, previous: (previous as WorldDocumentNavigation));
     private static WorldViewGraphHost BuildGraphHost(IServiceProvider sp) {
         var documentDirectory = WorldDocumentPaths.DirectoryOf(documentPath: sp.GetRequiredService<WorldDefinitionSource>().SourcePath);
-        // A compiled package carries its package store beside its root document (`puck compile --tree` writes it at the
-        // output root), so a source row naming a packaged pipeline loads its package and compiles nothing; a source
-        // boot has no store and compiles on first use.
+        // A compiled package carries its package store beside its root document (`puck assemble worlds` writes it at the
+        // root of the laid-out worlds/), so a source row naming a packaged pipeline loads its package and compiles
+        // nothing; a source boot has no store and compiles on first use.
         var host = new WorldViewGraphHost(
             packager: new ShaderPackager(
                 compiler: sp.GetRequiredService<ShaderCompiler>(),

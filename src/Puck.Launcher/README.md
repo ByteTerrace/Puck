@@ -128,8 +128,9 @@ key outside the payload. The operator MCP launcher uses this source and the
 ordinary update chain; it has no separate application-copy staging path.
 
 The `self-update` canary installs the complete prepared debug application,
-including `puck world prepare`'s documents and assets. Its baseline and candidate
-both pass through `UpdateService`; it never pre-seeds a version directory.
+including the hosted documents `puck assemble worlds --hosted` writes and their
+assets. Its baseline and candidate both pass through `UpdateService`; it never
+pre-seeds a version directory.
 The positive leg relaunches the activated version. The other leg activates a
 signed payload without its executable, observes the refused launch, and then
 observes the stub reject that payload and roll back to the proven version.
