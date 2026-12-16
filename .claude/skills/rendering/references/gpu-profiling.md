@@ -23,7 +23,7 @@ Always compare full-frame timings and deterministic counters under locked condit
 
 - **`world.gpu-timing`:** Check `queue` vs `queue-median`, `unmarked` (in-submission gaps), and `idle-upper-bound` (must show no `!!` idle warning). Inspect `upload/<residency>` and `background/<kind>`.
 - **`world.counters` & `puck counters compare`:** Prove dispatch/draw/texel reductions independently of boost clocks; inspect `world.counters sdf.residency.shade` to confirm `interpreted.held == 0` and see `moved.*` invalidations (`SdfShadeKernels`).
-- **`puck kernel-statistics` / `world.shaders.status`:** Check `registers`, `waves`, `spilled`, `private` (low 32 bits of `Local Memory Size` on NVIDIA), and `shared`. Keep `groupshared < 16 KB` on NVIDIA (store IDs/roles in shared memory, recompute payloads in registers) and track VGPR wave limits on RADV.
+- **`puck shaders statistics` / `world.shaders.status`:** Check `registers`, `waves`, `spilled`, `private` (low 32 bits of `Local Memory Size` on NVIDIA), and `shared`. Keep `groupshared < 16 KB` on NVIDIA (store IDs/roles in shared memory, recompute payloads in registers) and track VGPR wave limits on RADV.
 - **`views-filter` isolation:** Edit `sdf-views-filter-stage.hlsli` alone using `SdfViewsEdgesNone` / `sdfViewsUnlitTileLights` instead of skipping writers (stale offsets corrupt downstream views after pool resizes).
 - **Cold mesh bakes & form switches:** Run `puck mesh audit` with a private cache for cold bake timing, and `puck bench frames <lab>.puck --plan ... --window` (`<stop>.window.produce-work.*`) for live program swaps (`humanoid.sweep.json`, `attachments.sweep.json`).
 

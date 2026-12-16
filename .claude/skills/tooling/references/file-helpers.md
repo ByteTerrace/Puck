@@ -13,4 +13,4 @@ Reuse existing repository helpers in `Puck.Confinement`, `Puck.Abstractions`, an
 | Bounded cache eviction | `CacheRetention` | Enumerates and prunes strictly inside the cache root. |
 | Bounded reads & text decoding | `FileContent.ReadAtMost`, `FileContent.Text`, `CompileInputs` | BOM-aware decoding matching `File.ReadAllText`. |
 | Redirected subprocesses | `ChildProcess.StartRedirected` | Properly drains output streams after exit without deadlocks. |
-| Text, Git, Markdown utilities | `CliText`, `CliGit`, `CliWorktree`, `MarkdownFence` | Run `puck docs links` after changing Markdown fence or link scanning. |
+| Text, Git, Markdown utilities | `CliText`, `CliGit`, `CliWorktree`, `MarkdownFence` | Run `puck docs check` after changing Markdown fence or link scanning. |

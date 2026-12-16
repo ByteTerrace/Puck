@@ -17,7 +17,7 @@ None is kept as a minimal module. The forms, as the kernels met them:
 
 - **Signed remainder.** `%` on an `int` whose operand can be negative, compiled to `OpSRem`. Compare the result read back from Vulkan with the same kernel on Direct3D 12.
 - **`[noinline]`.** A function marked `[noinline]` that a kernel calls, compiled with the build's SPIR-V options (`ShaderCompiler.Identity.cs`).
-- **Local array.** A local array, a `static const` table included, indexed by a value the compiler cannot resolve to a constant. `puck kernel-statistics --directory <passes> --kernel <stem>`, or the `[pipeline-statistics]` line a World writes under `--capture-tool renderdoc` or `--debug-layers`, shows `Local Memory Size` nonzero, its bytes in the low 32 bits.
+- **Local array.** A local array, a `static const` table included, indexed by a value the compiler cannot resolve to a constant. `puck shaders statistics --directory <passes> --kernel <stem>`, or the `[pipeline-statistics]` line a World writes under `--capture-tool renderdoc` or `--debug-layers`, shows `Local Memory Size` nonzero, its bytes in the low 32 bits.
 
 ## What Puck does about it
 

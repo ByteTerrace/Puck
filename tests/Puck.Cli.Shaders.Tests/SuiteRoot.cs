@@ -8,7 +8,7 @@ namespace Puck.Cli.Shaders.Tests;
 internal static class SuiteRoot {
     public static RootCommand Create() => CliRoot.Compose(
         description: "The verbs Puck.Cli.Shaders.Tests invokes.",
-        verbs: [Puck.Cli.Shaders.ShadersCommand.Create()]
+        verbs: [Puck.Cli.Shaders.ShadersCommand.Create(composed: [])]
     );
     public static int Invoke(string[] args) => CliRoot.Invoke(
         args: args,

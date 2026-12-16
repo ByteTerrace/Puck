@@ -1,6 +1,6 @@
 # Puck.Cli.Shaders
 
-Puck.Cli.Shaders holds `puck shaders`: generated declarations, shader packages, the shared compiler cache, comparison and collection.
+Puck.Cli.Shaders holds `puck shaders`: stage and pipeline compiles (a pipeline's package included), interfaces, loop weight, the shared compiler cache, comparison and collection, and the generated include declarations (`puck generate shaders`). The subverbs that compose a world document or open a device, `specialize` and `statistics`, live in [Puck.Cli.Worlds](../Puck.Cli.Worlds/README.md), and the root composes them in.
 
 ## Documentation
 

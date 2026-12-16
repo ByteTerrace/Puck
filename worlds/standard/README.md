@@ -2,7 +2,7 @@
 
 Reusable `.puck` modules for movement, cameras, skies, physics, UI, avatars, companions, portals, and tabletop games. Instead of reimplementing controls, fall recovery, or lighting in every world, import what you need from `worlds/standard/`.
 
-Every exported template, function, and constant—along with its parameters and defaults—is indexed in the [standard library reference](../../docs/reference/standard-library.md), or searchable from the CLI with `puck library search <terms>`.
+Every exported template, function, and constant—along with its parameters and defaults—is indexed in the [standard library reference](../../docs/reference/standard-library.md), or searchable from the CLI with `puck library <terms>`.
 
 ---
 

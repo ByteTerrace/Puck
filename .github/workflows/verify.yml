@@ -17,7 +17,7 @@ run-name: Runtime verification — ${{ github.ref_name }}
 # instruction-set change without regenerating the kernels' sdf-isa.hlsli, a project declaration changed without
 # regenerating the layering block in docs/project-map.md, or a distributed branding asset that drifted, fails the build
 # here rather than only in a manual verb run.
-# `documents` runs `puck docs links` over the whole hand-written corpus: links, anchors, cited paths and C# symbols, and
+# `documents` runs `puck docs check` over the whole hand-written corpus: links, anchors, cited paths and C# symbols, and
 # the rot markers docs/development/documentation.md names. It needs no GPU and no World.
 # `shader-bytecode` is the binding contract's cross-host gate leg: it compiles every shader with the pinned Linux DXC
 # through the build's own CompileShaders target and holds each SPIR-V output byte for byte to the Windows build's,
@@ -155,7 +155,7 @@ jobs:
     needs: artifacts
     runs-on: ubuntu-24.04
     steps:
-      # Every commit and every branch tip, without trees or blobs beyond the checked-out commit's: `puck docs links`
+      # Every commit and every branch tip, without trees or blobs beyond the checked-out commit's: `puck docs check`
       # reads the first commit's date and the branches that exist, which a shallow single-branch clone cannot answer.
       - name: Check out source with its history and branches
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,8 +168,8 @@ jobs:
         uses: ./.github/actions/setup-puck
         with:
           artifact: nuget-packages
-      - name: puck docs links
-        run: puck docs links
+      - name: puck docs check
+        run: puck docs check
     timeout-minutes: 10
   ledgers:
     if: ${{ !cancelled() && (needs.artifacts.result == 'success' || (inputs.prebuilt && needs.artifacts.result == 'skipped')) }}

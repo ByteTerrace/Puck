@@ -2763,11 +2763,11 @@ interface, so a quality tier cannot change what a pass reads.
 ```
 
 ```sh
-puck shaders package tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/ink
+puck shaders pipeline tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/ink
 puck shaders pipeline artifacts/ink
 ```
 
-`shaders package` compiles every pass through the same `ShaderPipelineLoader`
+`shaders pipeline --output` compiles every pass through the same `ShaderPipelineLoader`
 and `ShaderCompiler` a live World uses, holds every binary's reflected frame
 block to its interface's layout—SPIR-V always, and DXIL on Windows through the
 `dxcompiler.dll` beside DXC—compiles and reflects each interface's echo pass the
@@ -2921,7 +2921,7 @@ manifest written last: the manifest is its commit record. A clean or rebuild
 that stops part way can leave a store directory with files and no manifest.
 It is never loaded as a package (a load treats it as a miss) and the next store
 removes it and writes the package in its place, so no interrupted build wedges
-a later one. `puck shaders package` still refuses an output holding files and
+a later one. `puck shaders pipeline --output` still refuses an output holding files and
 no manifest, since a directory a person names is not the store's to remove.
 
 Every writer that recovers, publishes or removes a package holds that
@@ -3069,7 +3069,7 @@ after a second reset has a larger identity than any before it. Its discriminatin
 leg adds a fourth pass, which changes the conversion's barrier count. The
 render node's work laws derive the same lines on the fake GPU from the canary's
 own fixtures. The package canary's runner packages its tint pipeline once per
-run with the candidate CLI's `shaders package`, deletes the source copy, and
+run with the candidate CLI's `shaders pipeline --output`, deletes the source copy, and
 copies the package into each leg. The leg
 commits a gain override on a source row, points the row at the relocated
 package with that override, and relaunches on the saved document; all three

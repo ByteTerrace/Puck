@@ -1,6 +1,6 @@
 # Puck.Cli.Source.Tests
 
-These laws hold the source and repository verbs: derivation keys, `docs links` and `docs citations`,
+These laws hold the source and repository verbs: derivation keys, `docs check` and `docs citations`,
 and `references` over a project with an unresolved analyzer. The suite references
 `Puck.Cli.Source` alone.
 

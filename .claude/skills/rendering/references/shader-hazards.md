@@ -21,7 +21,7 @@ Apply these non-negotiable checks whenever editing HLSL in `Puck.SdfVm` or `Puck
 - **No negative signed `%`:** `OpSRem` misbehaves on NVIDIA Vulkan when the dividend can be negative. Offset to non-negative and wrap as `uint` (see `sdfMeshIrradianceSlot`).
 - **Constant local-array indexing only:** Dynamic indexing of local arrays spills to slow local memory on NVIDIA Vulkan.
 - **Guard fragment storage & hit reads:** Wrap fragment per-pixel storage accesses in `!IsHelperLane()`, check `sdfScreenSurfaceShades` before reading screen tables, and decode mesh hits through `sdfMeshResolveHit`. Out-of-range reads return zero on D3D12 and cause `VK_ERROR_DEVICE_LOST` on Vulkan ([NVIDIA Vulkan SPIR-V defects](../../../../docs/upstream/nvidia-vulkan-spirv-defects.md)).
-- **Check VGPR pressure on RADV/ACO:** Active subgroups per SIMD track register usage (`puck kernel-statistics`). Avoid register spills documented in [ACO gradient spill](../../../../docs/upstream/mesa-aco-gradient-spill.md).
+- **Check VGPR pressure on RADV/ACO:** Active subgroups per SIMD track register usage (`puck shaders statistics`). Avoid register spills documented in [ACO gradient spill](../../../../docs/upstream/mesa-aco-gradient-spill.md).
 
 ## Waves, barriers, and look records
 

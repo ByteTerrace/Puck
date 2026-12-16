@@ -19,7 +19,7 @@ public static partial class CanaryCommand {
     public sealed record CanaryProofPlan(CanaryProof Proof, int WorldBoots, int WorldProcesses, int StubLaunches, bool Exclusive, bool Gpu, int BudgetSeconds);
     /// <summary>What a selection costs, counted from its manifests without building or running anything.</summary>
     /// <param name="Proofs">Every proof, in authored order.</param>
-    /// <param name="PackageSpawns">The <c>shaders package</c> processes the run starts: one per distinct package
+    /// <param name="PackageSpawns">The <c>shaders pipeline --output</c> processes the run starts: one per distinct package
     /// source a selected leg names, however many legs share it (CanaryPackages).</param>
     /// <param name="WorldBuilds">The <c>Puck.World</c> builds the run may make: at most one, none when the store
     /// already holds the checkout's source state or <c>--world-artifact</c> names the World.</param>
@@ -153,7 +153,7 @@ public static partial class CanaryCommand {
             Console.WriteLine(value: $"canary plan: before any leg, {plan.WarmBoots} World boot(s) of {warm.Manifest.Id}'s positive world warm the pipeline cache on {string.Join(separator: " and ", values: warm.Backends)}, {WarmSeconds.ToString(provider: CultureInfo.InvariantCulture)}s each; every offscreen and windowed leg starts from it.");
         }
 
-        Console.WriteLine(value: $"canary plan: {plan.WorldBoots} World boot(s); {plan.LegSpawns} leg process spawn(s): {plan.WorldProcesses} World, {plan.StubLaunches} Puck.Launcher.Stub, {plan.PackageSpawns} shaders package.");
+        Console.WriteLine(value: $"canary plan: {plan.WorldBoots} World boot(s); {plan.LegSpawns} leg process spawn(s): {plan.WorldProcesses} World, {plan.StubLaunches} Puck.Launcher.Stub, {plan.PackageSpawns} shaders pipeline --output.");
         Console.WriteLine(value: $"canary plan: build(s): Puck.World at most {plan.WorldBuilds} (none when the store holds this source state), Puck.Launcher.Stub {plan.StubBuilds}.");
         Console.WriteLine(value: $"canary plan: every leg ends at the quit the runner appends to its script; {plan.BudgetSeconds.ToString(provider: CultureInfo.InvariantCulture)}s of summed per-leg timeouts is the kill ceiling, not the length.");
     }
@@ -215,7 +215,7 @@ public static partial class CanaryCommand {
         var boots = (tally.WorldProcesses + tally.StubWorldBoots);
         var spawns = ((tally.WorldProcesses + tally.StubLaunches) + tally.PackageSpawns);
 
-        Console.WriteLine(value: $"canary counts: {boots} World boot(s) (planned {plan.WorldBoots}); {spawns} leg process spawn(s) (planned {plan.LegSpawns}): {tally.WorldProcesses} World, {tally.StubLaunches} Puck.Launcher.Stub, {tally.PackageSpawns} shaders package; build(s): Puck.World {(built ? 1 : 0)}, Puck.Launcher.Stub {plan.StubBuilds}.");
+        Console.WriteLine(value: $"canary counts: {boots} World boot(s) (planned {plan.WorldBoots}); {spawns} leg process spawn(s) (planned {plan.LegSpawns}): {tally.WorldProcesses} World, {tally.StubLaunches} Puck.Launcher.Stub, {tally.PackageSpawns} shaders pipeline --output; build(s): Puck.World {(built ? 1 : 0)}, Puck.Launcher.Stub {plan.StubBuilds}.");
         if (plan.Warm is not null) {
             Console.WriteLine(value: $"canary counts: {tally.WarmBoots} pipeline-cache warm boot(s) (planned {plan.WarmBoots}).");
         }

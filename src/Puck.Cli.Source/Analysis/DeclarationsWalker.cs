@@ -12,17 +12,6 @@ namespace Puck.Cli.Analysis;
 // compilation, no project load and no restore. It therefore sees every .cs file on disk — including the ones
 // no project compiles, which the semantic tier is blind to — and in exchange it knows names, not symbols.
 internal static class DeclarationsWalker {
-    public static readonly IReadOnlySet<string> TypeKinds =
-        new HashSet<string>(
-        collection: ["class", "delegate", "enum", "interface", "record", "struct"],
-        comparer: StringComparer.Ordinal
-    );
-    public static readonly IReadOnlySet<string> MemberKinds =
-        new HashSet<string>(
-        collection: ["ctor", "event", "field", "method", "property"],
-        comparer: StringComparer.Ordinal
-    );
-
     private static void Add(
         ParsedFile file,
         SyntaxNode node,
@@ -32,20 +21,11 @@ internal static class DeclarationsWalker {
         DeclarationsOptions options,
         List<AnalysisRecord> records
     ) {
-        if (
-            (options.Kinds.Count > 0) &&
-            !options.Kinds.Contains(item: kind)
-        ) {
+        if (!options.SelectsKind(kind: kind)) {
             return;
         }
 
-        if (
-            (options.Name is { } nameFragment) &&
-            !simpleName.Contains(
-            comparisonType: StringComparison.Ordinal,
-            value: nameFragment
-        )
-        ) {
+        if (!options.Selects(simpleName: simpleName)) {
             return;
         }
 
@@ -97,35 +77,6 @@ internal static class DeclarationsWalker {
             )
             : null
         );
-    // `<see cref="..."/>` and `<seealso cref="..."/>` targets. Documentation lives in trivia, so the walk
-    // has to descend into it — a tree walk that does not will call a doc-referenced symbol unmentioned.
-    private static void CollectCrefs(ParsedFile file, DeclarationsOptions options, List<AnalysisRecord> records) {
-        foreach (var attribute in file.Root.DescendantNodes(descendIntoTrivia: true).OfType<XmlCrefAttributeSyntax>()) {
-            var target = Flatten(node: attribute.Cref);
-
-            if (
-                (options.Name is { } fragment) &&
-                !target.Contains(
-                comparisonType: StringComparison.Ordinal,
-                value: fragment
-            )
-            ) {
-                continue;
-            }
-
-            var position = attribute.Cref.GetLocation().GetLineSpan().StartLinePosition;
-
-            records.Add(item: new AnalysisRecord(
-                Path: file.Relative,
-                Line: (position.Line + 1),
-                Column: (position.Character + 1),
-                Relation: "cref",
-                Kind: string.Empty,
-                Name: target,
-                Detail: null
-            ));
-        }
-    }
     private static void CollectDeclarations(ParsedFile file, SyntaxNode node, DeclarationsOptions options, List<AnalysisRecord> records) {
         switch (node) {
             // An extension block is a type declaration that names nothing, so there is no declaration to
@@ -416,14 +367,6 @@ internal static class DeclarationsWalker {
                     CollectDeclarations(
                         file: file,
                         node: node,
-                        options: options,
-                        records: records
-                    );
-                }
-
-                if (options.Doc) {
-                    CollectCrefs(
-                        file: file,
                         options: options,
                         records: records
                     );

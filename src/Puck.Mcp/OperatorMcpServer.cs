@@ -321,7 +321,7 @@ public static class OperatorMcpServer {
 
     internal static Tool LibraryTool() => new() {
         Name = "puck_library",
-        Description = "Find what the standard library (worlds/standard) offers by what it is called or what its comment says it does: each template, function or value with its signature and parameter defaults, the comment above it, and where it stands, best first. The same search as `puck library search`; docs/reference/standard-library.md lists every declaration.",
+        Description = "Find what the standard library (worlds/standard) offers by what it is called or what its comment says it does: each template, function or value with its signature and parameter defaults, the comment above it, and where it stands, best first. The same search as `puck library <terms>`; docs/reference/standard-library.md lists every declaration.",
         InputSchema = LibraryArguments.Schema,
         OutputSchema = LibraryOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },

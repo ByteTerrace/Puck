@@ -8,8 +8,8 @@ namespace Puck.Cli.Mcp;
 
 // The operator's local development channel. The install root is read and written only by the code of the build being
 // activated: a session's front and its stub outlive every build they serve, so neither may carry the release record's
-// rules. `--prepare-install` (ActivateAsync) is the one writer; the front follows a build by running that build's own
-// `--prepare-install` (Follow), never its own copy of it.
+// rules. `puck mcp install` (ActivateAsync) is the one writer; the front follows a build by running that build's own
+// `mcp install` (Follow), never its own copy of it.
 internal static class LocalAdapterInstall {
     // Written by Puck.Cli.csproj after a completed build and deleted before the next.
     private const string BuildReadyFileName = "puck-build-ready";
@@ -112,7 +112,7 @@ internal static class LocalAdapterInstall {
             }
             if (stamp == activated) { return version; }
             var answer = await CliProcess.RunAsync(
-                arguments: ["mcp", "--profile", "operator", "--prepare-install", "--install-root", install, "--build-source", build],
+                arguments: ["mcp", "install", "--install-root", install, "--build-source", build],
                 cancellationToken: token,
                 fileName: Path.Combine(path1: build, path2: InstallLayout.ExecutableFileName(name: "Puck.Cli")),
                 workingDirectory: build
@@ -122,7 +122,7 @@ internal static class LocalAdapterInstall {
             var printed = CliText.Lines(text: answer.Stdout).LastOrDefault()?.Trim();
 
             if ((answer.ExitCode != 0) || string.IsNullOrEmpty(value: printed)) {
-                throw new IOException(message: $"build {stamp} at {build} could not activate itself (its `mcp --prepare-install` exited {answer.ExitCode}): " +
+                throw new IOException(message: $"build {stamp} at {build} could not activate itself (its `mcp install` exited {answer.ExitCode}): " +
                     CliText.Tail(count: 4, text: answer.Stderr));
             }
             activated = stamp;
@@ -130,6 +130,10 @@ internal static class LocalAdapterInstall {
             return version;
         };
     }
+    // The arguments the installed stub starts a worker with: the activated build's own `puck mcp worker`, serving the
+    // front's checkout and attachment.
+    public static string[] WorkerArguments(string install, string build, string checkout, string attach) =>
+        ["mcp", "worker", "--install-root", install, "--build-source", build, "--checkout", checkout, "--attach", attach];
     // Proves health with the registration the CLI's entry point took before it loaded anything else. Pruning past
     // versions follows in the background: it holds the install's leases while it deletes, and a front or worker that
     // waited for it would answer its client's initialize only after every past version was gone.

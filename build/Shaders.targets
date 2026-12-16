@@ -47,7 +47,7 @@
              -p:PuckSpirvOptimization=3 recompiles only the SPIR-V, each level keeps its own cache entries, and switching
              back republishes from the cache. The build also writes it into every application's runtimeconfig.json
              (ShaderCompiler.SpirvOptimizationOption), so a World's runtime compiles (world.shaders.reload) match the
-             kernels it was built with. `puck kernel-statistics` compares two levels' kernels
+             kernels it was built with. `puck shaders statistics` compares two levels' kernels
              through its directory option, pointed at each build's deployed kernels. -->
         <PuckSpirvOptimization Condition="'$(PuckSpirvOptimization)' == ''">0</PuckSpirvOptimization>
         <!-- The DXC optimization level, 0 to 3, every DXIL output compiles at, 3 unless a build asks otherwise

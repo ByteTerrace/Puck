@@ -49,12 +49,12 @@ Puck keeps its kernels from spilling on RADV, which keeps them off the defective
 its shapes at one site, and the generated component writes and relief helpers avoid the live ranges that pushed
 the gradient kernel past the register file. With that reshape the gradient kernel at `-O3` allocates 256 VGPRs
 without spilling, and a replay of group -211 gives bit-identical samples at `-O0` and `-O3`, with and without the
-scheduler, with no misses against the CPU field (`puck kernel-statistics`, `puck mesh replay-bake`).
+scheduler, with no misses against the CPU field (`puck shaders statistics`, `puck mesh replay-bake`).
 
 The build's `PuckSpirvOptimization` property sets the SPIR-V optimization level. It defaults to `-O0`: on RADV,
 `-O3` drops the two bake kernels from six waves per SIMD to four, and it gains nothing on RADV or NVIDIA.
 
-Any kernel that spills on RADV can still hit the defect. `puck kernel-statistics` reports spills for every kernel.
+Any kernel that spills on RADV can still hit the defect. `puck shaders statistics` reports spills for every kernel.
 Three render kernels still spill: `sdf-world-views`, `sdf-world-views-shade` and `sdf-glass`. Reshaping them is
 open work.
 

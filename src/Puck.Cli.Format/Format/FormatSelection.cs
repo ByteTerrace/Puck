@@ -54,10 +54,11 @@ public static class FormatSelection {
     internal static int Run(string root, string configuration, string[] targets, HashSet<string> selected, bool check, bool allowUnchecked = false) {
         var optOutCache = new Dictionary<string, bool>(comparer: StringComparer.OrdinalIgnoreCase);
 
+        // An opted-out subtree and a generated source are never formatted, however a run names them.
         targets = [.. targets.Where(predicate: target => !FormatSources.IsOptedOut(
             cache: optOutCache,
             path: target
-        ))];
+        ) && !FormatSources.IsGenerated(fullPath: target))];
 
         var closures = new CompileClosures();
         var uncheckedSummary = new SemanticUnchecked();

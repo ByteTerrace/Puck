@@ -866,8 +866,8 @@ public sealed record CreationDocument(
     public System.Numerics.Vector3 SizePivot() => ((SizeAbout is { Reference: null } about) ? about.Value : System.Numerics.Vector3.Zero);
     /// <summary>The version tag every saved document carries.</summary>
     public const string CurrentSchema = "puck.creation.v2";
-    /// <summary>The version tag of a creation written in the retired author frame, which <c>puck migrate frame</c>
-    /// converts; validation refuses it by name.</summary>
+    /// <summary>The version tag of a creation written in the retired author frame; validation refuses it by name, saying
+    /// how to write it in the engine's frame.</summary>
     public const string RetiredSchema = "puck.creation.v1";
     /// <summary>The material palette's slot count — <see cref="ShapeDocument.Material"/>/<see cref="TextRunDocument.Material"/>
     /// clamp into <c>[0, PaletteSize)</c> at normalization.</summary>

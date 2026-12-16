@@ -4,7 +4,7 @@ using Puck.Hosting;
 namespace Puck.Cli;
 
 /// <summary>The machine-wide heavy lease every heavy run takes the same way: a heavy test suite (<c>puck gate</c>,
-/// <c>puck affected</c>) and a heavy verb that works in its own process (<c>mesh audit</c>, <c>mesh preview</c>,
+/// <c>puck affected</c>) and a heavy verb that works in its own process (<c>mesh audit</c>, <c>creation preview</c>,
 /// <c>mesh scene</c>, through <c>WorldAdmission.HoldHeavy</c>). Heavy runs share the lease while host admission leaves the CPU
 /// to each, so each admits before holding a slot for execution, under the checkout's lane. A run already under
 /// <c>puck lease heavy</c> nests, since <see cref="ProcessInspection.IsAncestor"/> recognizes the holder as its own ancestor,

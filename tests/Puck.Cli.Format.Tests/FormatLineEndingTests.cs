@@ -17,16 +17,10 @@ namespace Puck.Cli.Format.Tests;
 /// </summary>
 public sealed class FormatLineEndingTests {
     /// <summary>
-    /// An LF fixture that trips <c>member-spacing</c> (a constructor packed against a method), <c>decl-spacing</c>
-    /// (a declaration packed against the statement that follows it) and <c>arg-lines</c> (a two-argument call).
+    /// An LF fixture that trips <c>member-spacing</c> (a constructor packed against a method) and <c>decl-spacing</c>
+    /// (a declaration packed against the statement that follows it).
     /// </summary>
     private const string LineFeedFixture = "using System;\n\nnamespace Fixture;\n\ninternal sealed class Sample {\n    private readonly int m_count;\n\n    public Sample(int count) {\n        m_count = count;\n    }\n    public int Combine(int left, int right) {\n        var total = Math.Max(val1: left, val2: right);\n        return (total + m_count);\n    }\n}\n";
-    /// <summary>
-    /// An LF fixture whose method body carries a logical condition and a ternary, for the two opt-in vertical
-    /// wrappers that are not in the bare-<c>format</c> selection.
-    /// </summary>
-    private const string WrapFixture = "namespace Fixture;\n\ninternal sealed class Wrapped {\n    public int Pick(int left, int right) {\n        if ((left > 0) && (right > 0)) {\n            return (left + right);\n        }\n\n        var chosen = ((left > right) ? left : right);\n\n        return chosen;\n    }\n}\n";
-
     // The disk phase's pipeline: apply each pass in order, re-parsing between them, and take the full text back.
     private static string ApplyAll(string text, IReadOnlyList<FormatPass> passes) {
         foreach (var pass in passes) {
@@ -41,16 +35,10 @@ public sealed class FormatLineEndingTests {
     /// by one is what makes a regression point at the rewriter that reintroduced <c>\r\n</c>.
     /// </summary>
     [Theory]
-    [InlineData("member-spacing", false)]
-    [InlineData("decl-spacing", false)]
-    [InlineData("arg-lines", false)]
-    [InlineData("logical-lines", true)]
-    [InlineData("ternary-lines", true)]
-    public void APassThatSynthesizesALineBreakSynthesizesALineFeed(string name, bool useWrapFixture) {
-        var source = (useWrapFixture
-            ? WrapFixture
-            : LineFeedFixture
-        );
+    [InlineData("member-spacing")]
+    [InlineData("decl-spacing")]
+    public void APassThatSynthesizesALineBreakSynthesizesALineFeed(string name) {
+        var source = LineFeedFixture;
         var pass = FormatPasses.All.Single(predicate: candidate => (candidate.Name == name));
         var rewritten = ApplyAll(
             passes: [pass],
@@ -74,7 +62,7 @@ public sealed class FormatLineEndingTests {
     [Fact]
     public void TheDefaultPipelineLeavesAnLfFileFreeOfCarriageReturns() {
         var rewritten = ApplyAll(
-            passes: FormatPasses.All.Where(predicate: static pass => (pass.Default && pass.Syntactic)).ToList(),
+            passes: FormatPasses.All.Where(predicate: static pass => (pass.Syntactic)).ToList(),
             text: LineFeedFixture
         );
 
@@ -156,7 +144,7 @@ public sealed class FormatMemberSpacingTests {
     [Theory]
     public void JammedSameLineMembersAreOneStepIdempotentUnderMemberSpacingAndDefaultSyntacticPasses(string source) {
         var memberSpacing = FormatPasses.All.Single(predicate: static pass => (pass.Name == "member-spacing"));
-        var defaultSyntactic = FormatPasses.All.Where(predicate: static pass => (pass.Default && pass.Syntactic)).ToList();
+        var defaultSyntactic = FormatPasses.All.Where(predicate: static pass => (pass.Syntactic)).ToList();
 
         var spacingOnce = ApplyAll(
             passes: [memberSpacing],
@@ -212,7 +200,7 @@ public sealed class FormatMemberSpacingTests {
 
             """;
         var defaultSyntactic = FormatPasses.All
-            .Where(predicate: static pass => (pass.Default && pass.Syntactic))
+            .Where(predicate: static pass => (pass.Syntactic))
             .Select(selector: static pass => pass.Name)
             .ToHashSet(comparer: StringComparer.Ordinal);
 

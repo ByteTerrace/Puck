@@ -6,7 +6,7 @@ using Puck.Vulkan.Presentation;
 
 namespace Puck.Cli.Mesh;
 
-/// <summary>Brings up the headless Vulkan device the device verbs (<c>mesh replay-bake</c>, <c>kernel-statistics</c>)
+/// <summary>Brings up the headless Vulkan device the device verbs (<c>mesh replay-bake</c>, <c>shaders statistics</c>)
 /// run on: whichever device the Vulkan loader picks, which the loader's and driver's own environment chooses and
 /// configures.</summary>
 internal static class HeadlessVulkan {

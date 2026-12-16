@@ -830,7 +830,7 @@ names an instance of a
 [frame graph](../../docs/reference/shaders.md#frame-graphs) and its source: a
 `puck.render.graph.v1` graph document, a one-off HLSL shader read as a
 one-pass graph, or a shader package directory written by
-`puck shaders package`, which loads from its precompiled binaries with its
+`puck shaders pipeline --output`, which loads from its precompiled binaries with its
 source tree gone and no compiler on the machine. A document or shader source
 loads the package `puck compile --tree` stored for it in `packages/` beside the
 booted document when one matches, which is every source a compiled package's
@@ -986,7 +986,7 @@ states the contract.
 A row naming a package reads the same way:
 
 ```text
-puck shaders package tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/packages/ink
+puck shaders pipeline tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/packages/ink
 pipeline.load ink ../../../../artifacts/packages/ink
 pipeline.wait ink installed
 ```
@@ -2950,7 +2950,7 @@ stderr-narrated confirmation. Strict-parse and mutation-all-or-nothing are
 proved in-process by
 `tests/Puck.World.Schema.Tests/StrictParseLawTests.cs` and
 `tests/Puck.World.Server.Tests/MutationAllOrNothingLawTests.cs`,
-and cited repository paths are checked by `puck docs links`.
+and cited repository paths are checked by `puck docs check`.
 `four-corners-sharded` is the stronger five-authority federation proof: four
 ground worlds plus the floating island, each its own real process on its own
 dynamic loopback endpoint, with one human-driven body ringing all four

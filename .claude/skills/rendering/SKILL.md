@@ -18,7 +18,7 @@ description: >-
 | Draw records, look entries, staged tables | `SdfMeshRecord`, `SdfMeshDresser`, `SdfMeshRows`, `SdfWorldTables`, and `frame/sdf-mesh-records.hlsli`. |
 | Render graphs, post packages, pass interfaces | `RenderGraphRuntime`, `RenderGraphCompiler`, `ShaderPipelineRenderNode`, `PostProcessPackage`, `ShaderFrameInterface`, and [Shader docs](../../../docs/reference/shaders.md). |
 | Font atlases, surface text, screen overlays | `ManagedFontAtlasGenerator`, `SdfSurfaceTextLayout`, `OverlayFrameComposer`, `OverlayPackage`. |
-| GPU cost, spikes, occupancy, reloads | `world.gpu-timing`, `world.counters`, `puck kernel-statistics`, and [GPU profiling](references/gpu-profiling.md). |
+| GPU cost, spikes, occupancy, reloads | `world.gpu-timing`, `world.counters`, `puck shaders statistics`, and [GPU profiling](references/gpu-profiling.md). |
 
 ## Changing the instruction set
 
@@ -41,7 +41,7 @@ Measure the **entire frame** on an unbounded, steady view before optimizing one 
 
 - Compare wall cost (`world.gpu-timing` with `world.unbounded on`, `world.cadence off`, `world.render-scale auto off`) alongside deterministic counts (`world.counters gpu`, `puck counters compare`, `world.budget`, `world.residency`).
 - Keep `views` off the interpreted shade fallback: `world.counters sdf.residency.shade` should show `interpreted.held == 0` in steady play while `SdfShadeKernels` builds replacements in the background.
-- Keep compute kernels under **16 KB** of `groupshared` memory to avoid NVIDIA occupancy cliffs, and check `registers` / `waves` / `spilled` via `puck kernel-statistics` for RADV VGPR pressure.
+- Keep compute kernels under **16 KB** of `groupshared` memory to avoid NVIDIA occupancy cliffs, and check `registers` / `waves` / `spilled` via `puck shaders statistics` for RADV VGPR pressure.
 - Never allocate GPU heap memory on the frame thread; retryable paths enter `GpuMemoryProvisioning.Defer()` and handle `GpuMemoryRefusedException.Deferred`.
 - Pass `held-spike` and 10 ms+ stderr lines (`[sdf.pack] long`, `[sdf.bake] long`, `[sdf.dress] long`, `[sdf.capture] long`, `[sdf.gpu-work] long`, `host.frames`) pinpoint long host ticks without guessing.
 
@@ -52,7 +52,7 @@ Measure the **entire frame** on an unbounded, steady view before optimizing one 
 | [Shader and driver hazards](references/shader-hazards.md) | DXC, WARP quadratic JIT, NVIDIA Turing/Vulkan SPIR-V defects, wave/barrier invariants, and build/reload traps. |
 | [Runtime contracts](references/runtime-contracts.md) | Render-graph image lifetime, `DeliveryLabel` disclosure/withdrawal latches, retained `SdfProgramSegments`, seats, and look records. |
 | [Mesh irradiance](references/mesh-gi.md) | `SdfMeshIrradiance` eras, lighting/window motion classification, single `RecordPublish` door, and convergence checks. |
-| [GPU profiling and spikes](references/gpu-profiling.md) | Unbounded test harness, `world.gpu-timing` / `world.residency` fields, long-frame logs, shader A/B reloads, and `puck kernel-statistics`. |
+| [GPU profiling and spikes](references/gpu-profiling.md) | Unbounded test harness, `world.gpu-timing` / `world.residency` fields, long-frame logs, shader A/B reloads, and `puck shaders statistics`. |
 
 Full architecture docs: [SDF renderer](../../../docs/rendering/sdf/README.md), [Shader manifests and pipelines](../../../docs/reference/shaders.md), [Text and atlases](../../../docs/reference/text.md), [`Puck.SdfVm` README](../../../src/Puck.SdfVm/README.md), and [`Puck.SignedDistance` README](../../../src/Puck.SignedDistance/README.md).
 

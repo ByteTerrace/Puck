@@ -2710,7 +2710,7 @@ public static partial class CreationCanonicalizer {
 
         if (string.Equals(a: document.Schema, b: CreationDocument.RetiredSchema, comparisonType: StringComparison.Ordinal)) {
             return [new DocumentValidationError(
-                    Message: $"declares '{CreationDocument.RetiredSchema}', a creation written in the retired author frame (x and z mirrored); convert it with `puck migrate frame <path>`, which writes it as '{CreationDocument.CurrentSchema}' in the engine's frame and draws it as before.",
+                    Message: $"declares '{CreationDocument.RetiredSchema}', a creation written in the retired author frame (x and z mirrored); write it as '{CreationDocument.CurrentSchema}' in the engine's frame (+Y up, -Z its front, +X its right) to draw it as before.",
                     Path: "schema"
                 )];
         }

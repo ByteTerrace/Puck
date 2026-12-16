@@ -5,10 +5,10 @@ using Xunit;
 
 namespace Puck.Cli.Shaders.Tests;
 
-/// <summary><c>puck shaders package</c> writes a package that <c>puck shaders pipeline</c> loads from a clean directory,
+/// <summary><c>puck shaders pipeline --output</c> writes a package that <c>puck shaders pipeline</c> loads from a clean directory,
 /// and the shader verbs answer under the shared exit codes: 0 when it compiles, 2 for a refusal. The round trip needs
 /// DXC on the search path.</summary>
-public sealed class ShadersPackageCommandLawTests {
+public sealed class ShadersPipelineLawTests {
     private const string Image = """
         #include "image.interface.hlsli"
 
@@ -28,7 +28,7 @@ public sealed class ShadersPackageCommandLawTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-cli-package-");
         var root = scratch.PathOf(name: "missing");
 
-        var (exitCode, _, error) = await RunAsync("shaders", "package", Path.Combine(path1: root, path2: "absent.hlsl"), "--output", Path.Combine(path1: root, path2: "package"));
+        var (exitCode, _, error) = await RunAsync("shaders", "pipeline", Path.Combine(path1: root, path2: "absent.hlsl"), "--output", Path.Combine(path1: root, path2: "package"));
 
         Assert.Equal(
             actual: exitCode,
@@ -74,6 +74,19 @@ public sealed class ShadersPackageCommandLawTests {
             );
         }
     }
+    // Packaging is pipeline's --output, so its closure root means nothing without it, and a plan printed by --inspect is
+    // neither a package nor a JSON outcome: each combination is a usage error, exit 2, before anything compiles.
+    [Fact]
+    public async Task Package_options_without_a_package_are_usage_errors() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-cli-pipeline-");
+        var source = Path.Combine(path1: scratch.RootPath, path2: "absent.hlsl");
+
+        Assert.Equal(expected: CliExit.Refused, actual: (await RunAsync("shaders", "pipeline", source, "--root", scratch.RootPath)).ExitCode);
+        Assert.Equal(expected: CliExit.Refused, actual: (await RunAsync("shaders", "pipeline", source, "--inspect", "--output", Path.Combine(path1: scratch.RootPath, path2: "package"))).ExitCode);
+        Assert.Equal(expected: CliExit.Refused, actual: (await RunAsync("shaders", "pipeline", source, "--inspect", "--json")).ExitCode);
+        Assert.Equal(expected: CliExit.Refused, actual: (await RunAsync("shaders", "package", source, "--output", Path.Combine(path1: scratch.RootPath, path2: "package"))).ExitCode);
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: scratch.RootPath, path2: "package")));
+    }
     [Fact]
     public async Task A_package_relocates_reloads_and_refuses_an_altered_file() {
         Assert.SkipWhen(
@@ -94,7 +107,7 @@ public sealed class ShadersPackageCommandLawTests {
             path: source
         );
 
-        var (built, output, _) = await RunAsync("shaders", "package", source, "--output", package, "--cache", cache, "--json");
+        var (built, output, _) = await RunAsync("shaders", "pipeline", source, "--output", package, "--cache", cache, "--json");
 
         Assert.Equal(
             actual: built,

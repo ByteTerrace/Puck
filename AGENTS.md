@@ -16,7 +16,7 @@
 - **Verification gates:**
   ```text
   dotnet build src/Puck.Cli/Puck.Cli.csproj -c Release
-  puck docs links               # checks links, anchors, C# symbols, rot, skill lint & AGENTS.md budget
+  puck docs check               # checks links, anchors, C# symbols, rot, skill lint & AGENTS.md budget
   puck architecture --check     # checks declared layering & docs/project-map.md (the build's gate enforces)
   puck generate --check         # checks every checked-in generated file (schema, TS types, references)
   ```
