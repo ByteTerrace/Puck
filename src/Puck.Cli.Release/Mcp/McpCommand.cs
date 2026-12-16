@@ -232,7 +232,9 @@ public static class McpCommand {
         var transcript = new StringWriter();
         int exit;
 
-        using (RoutedConsole.Capture(into: TextWriter.Synchronized(writer: transcript))) {
+        var captured = TextWriter.Synchronized(writer: transcript);
+
+        using (CliConsole.Bind(error: captured, output: captured)) {
             try {
                 exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, paths: [path], reproduce: request.Reproduce);
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)) {
@@ -246,31 +248,6 @@ public static class McpCommand {
     // The worker's standard output and error. Standard output is the protocol's alone, so a stray write from any code a
     // call runs lands on standard error; a call that opens a capture (puck_test) receives what its own flow writes, on
     // either stream, and nothing another call writes meanwhile.
-    private sealed class RoutedConsole(TextWriter fallback) : TextWriter {
-        private static readonly AsyncLocal<TextWriter?> Open = new();
-
-        public override System.Text.Encoding Encoding => fallback.Encoding;
-        private TextWriter Target => (Open.Value ?? fallback);
-
-        public override void Write(char value) => Target.Write(value: value);
-        public override void Write(string? value) => Target.Write(value: value);
-        public override void Write(char[] buffer, int index, int count) => Target.Write(buffer: buffer, index: index, count: count);
-        public override void WriteLine(string? value) => Target.WriteLine(value: value);
-        public override void Flush() => Target.Flush();
-
-        // Sends what this flow writes to the capture until the scope ends.
-        public static IDisposable Capture(TextWriter into) {
-            var previous = Open.Value;
-
-            Open.Value = into;
-            return new Scope(restore: () => Open.Value = previous);
-        }
-
-        private sealed class Scope(Action restore) : IDisposable {
-            public void Dispose() => restore();
-        }
-    }
-
     // One puck_compile check: the source resolved against the adapter's checkout, compiled and validated as
     // `puck compile --validate` does, its findings located for the caller.
     private static OperatorCompileAnswer CheckSource(string checkout, string source, bool validate) {
@@ -349,11 +326,8 @@ public static class McpCommand {
         ));
 
         // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
-        // lands on standard error instead of corrupting a reply, unless the call opened a capture (RoutedConsole).
-        var standardError = Console.Error;
-
-        Console.SetOut(newOut: new RoutedConsole(fallback: standardError));
-        Console.SetError(newError: new RoutedConsole(fallback: standardError));
+        // lands on standard error instead of corrupting a reply, unless the call bound a capture (CliConsole.Bind).
+        CliConsole.Reserve(output: CliConsole.Error);
 
         // Worlds publish their capability files in the user's temporary directory, so following the newest World
         // is following that directory.
