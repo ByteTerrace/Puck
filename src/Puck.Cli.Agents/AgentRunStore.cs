@@ -99,7 +99,7 @@ public sealed class AgentRunStore {
         return TryWriteOnce(path: FileOf(id: run.Id, name: "run.json"), value: run);
     }
     /// <summary>Reads a run's record.</summary>
-    public AgentRunRecord? Run(string id) => Read<AgentRunRecord>(path: FileOf(id: id, name: "run.json"));
+    public AgentRunRecord? Run(string id) => (IsValidId(id: id) ? Read<AgentRunRecord>(path: FileOf(id: id, name: "run.json")) : null);
     /// <summary>The highest turn launched so far, or 0.</summary>
     public int LastTurn(string id) {
         var turn = 0;

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Puck.Cli.Agents;
 using Puck.Mcp;
 
 namespace Puck.Cli.Mcp;
@@ -301,6 +302,54 @@ public static class McpCommand {
             Console.CancelKeyPress -= cancel;
         }
     }
+    // No session lifetime here: every worker opens the repository's shared store, including after an update.
+    private static OperatorAgents AgentOperations(string checkout) {
+        var root = Path.GetFullPath(path: checkout);
+        var runs = ((AgentRunStore.Of(checkout: root) is { } store) ? new AgentRuns(clock: TimeProvider.System, store: store) : null);
+        var unavailable = new OperatorAgentAnswer(Data: null, Text: $"{root} is in no git repository, so there is no run store.");
+
+        static OperatorAgentAnswer Answer(AgentAnswer answer) => new(Data: answer.Status, Text: ((answer.Status is { } status) ? AgentRuns.Describe(status: status) : answer.Refusal!));
+
+        return new OperatorAgents(
+            Probe: async (names, token) => {
+                if (runs is null) { return unavailable; }
+                List<AgentCli> clis = [];
+
+                foreach (var name in names) {
+                    if (AgentCli.Named(name: name) is not { } cli) { return new OperatorAgentAnswer(Data: null, Text: $"Unknown CLI: {name}."); }
+                    if (!clis.Contains(item: cli)) { clis.Add(item: cli); }
+                }
+                var report = await AgentProbe.ReadAsync(cancellationToken: token, checkout: root, clis: ((clis.Count == 0) ? null : clis), includeAllRuns: true, runs: runs).ConfigureAwait(continueOnCapturedContext: false);
+
+                return new OperatorAgentAnswer(Data: report, Text: AgentProbe.Describe(report: report));
+            },
+            Start: async (request, token) => {
+                if (runs is null) { return unavailable; }
+                var worktree = Path.GetFullPath(path: (request.Worktree ?? "."), basePath: root);
+
+                if (request.NewWorktree is { } name) {
+                    var (created, refusal) = await AgentWorktree.CreateAsync(baseRef: request.Base, cancellationToken: token, checkout: root, name: name).ConfigureAwait(continueOnCapturedContext: false);
+
+                    if (created is null) { return new OperatorAgentAnswer(Data: null, Text: refusal!); }
+                    worktree = created;
+                }
+                return Answer(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
+                    Cli: request.Cli, Effort: request.Effort, Extra: request.Args, Id: request.Name, Model: request.Model,
+                    Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
+                )).ConfigureAwait(continueOnCapturedContext: false));
+            },
+            Status: async (id, token) => {
+                if (runs is null) { return unavailable; }
+                var status = await runs.StatusAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
+
+                return Answer(answer: new AgentAnswer(Status: status, Refusal: ((status is null) ? $"no run is named {id}." : null)));
+            },
+            Wait: async (id, timeout, token) => ((runs is null) ? unavailable : Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false))),
+            Send: async (id, prompt, minutes, token) => ((runs is null) ? unavailable : Answer(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
+            Stop: async id => ((runs is null) ? unavailable : Answer(answer: await runs.StopAsync(id: id).ConfigureAwait(continueOnCapturedContext: false)))
+        );
+    }
+
     // Serves the operator tools for one checkout over this process's standard input and output.
     private static async Task<int> ServeAsync(string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken) {
         // An MCP client launches the installed tool, which can lag the checkout it serves; the warning reaches the
@@ -333,6 +382,7 @@ public static class McpCommand {
         // is following that directory.
         await OperatorMcpServer
             .RunAsync(
+            agents: ((checkout is null) ? null : AgentOperations(checkout: checkout)),
             language: language,
             target: (((attachmentPath is null) || string.Equals(a: attachmentPath, b: Latest, comparisonType: StringComparison.OrdinalIgnoreCase))
                 ? Path.GetTempPath()

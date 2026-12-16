@@ -267,7 +267,8 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         var copy = Path.Combine(path1: copies, path2: name);
 
         if (File.Exists(path: Path.Combine(path1: copy, path2: CliPaths.ToolAssembly))) { return copy; }
-        var staging = Path.Combine(path1: copies, path2: $".{name}.{Environment.ProcessId}");
+        // One adapter process can start several runs concurrently, including its first two on this build.
+        var staging = Path.Combine(path1: copies, path2: $".{name}.{Guid.NewGuid():N}");
 
         CliFiles.CopyDirectory(destination: staging, intoEmpty: true, source: source);
         try {
