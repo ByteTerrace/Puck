@@ -121,11 +121,11 @@ Leaf contracts and data  Puck.Abstractions  Puck.Assets  Puck.Attestation
                          Puck.World.Protocol.Tests  Puck.World.Schema.Tests
                          Puck.World.Server.Tests  Puck.World.Silo.Tests
                          Puck.World.Tests  Puck.World.Transpiler.Tests
-(Tool)                   Puck.Cli  Puck.Cli.Azure  Puck.Cli.Bench
-                         Puck.Cli.Content  Puck.Cli.Core  Puck.Cli.Format
-                         Puck.Cli.Gate  Puck.Cli.Harness  Puck.Cli.Release
-                         Puck.Cli.Runs  Puck.Cli.Shaders  Puck.Cli.Source
-                         Puck.Cli.Worktrees  Puck.Cli.Worlds
+(Tool)                   Puck.Cli  Puck.Cli.Agents  Puck.Cli.Azure
+                         Puck.Cli.Bench  Puck.Cli.Content  Puck.Cli.Core
+                         Puck.Cli.Format  Puck.Cli.Gate  Puck.Cli.Harness
+                         Puck.Cli.Release  Puck.Cli.Runs  Puck.Cli.Shaders
+                         Puck.Cli.Source  Puck.Cli.Worktrees  Puck.Cli.Worlds
                          Puck.Shaders.Generator
 (Analyzer)               Puck.Analyzers
 ```

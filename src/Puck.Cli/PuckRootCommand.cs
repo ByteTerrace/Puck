@@ -2,6 +2,7 @@ using System.CommandLine;
 
 using Puck.Cli.Analysis;
 using Puck.Cli.Affected;
+using Puck.Cli.Agents;
 using Puck.Cli.Architecture;
 using Puck.Cli.Assemble;
 using Puck.Cli.Automation;
@@ -106,6 +107,7 @@ public static class PuckRootCommand {
     public static RootCommand Create(TimeProvider clock, string? invoked, bool schemaBootstrap) {
         Command[] verbs = (schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : [
             AffectedCommand.Create(),
+            AgentsCommand.Create(clock: clock),
             ArchitectureCommand.Create(),
             ArtifactsCommand.Create(),
             AssembleCommand.Create(),

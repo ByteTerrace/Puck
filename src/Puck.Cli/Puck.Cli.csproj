@@ -41,6 +41,7 @@
         <ProjectReference Include="../Puck.Cli.Shaders/Puck.Cli.Shaders.csproj" />
         <ProjectReference Include="../Puck.Cli.Source/Puck.Cli.Source.csproj" />
         <ProjectReference Include="../Puck.Cli.Worktrees/Puck.Cli.Worktrees.csproj" />
+        <ProjectReference Include="../Puck.Cli.Agents/Puck.Cli.Agents.csproj" />
         <ProjectReference Include="../Puck.Cli.Worlds/Puck.Cli.Worlds.csproj" />
     </ItemGroup>
     <Target Name="MarkCompletedOperatorBuild" AfterTargets="Build">

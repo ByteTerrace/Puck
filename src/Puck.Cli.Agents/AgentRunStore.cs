@@ -1,0 +1,154 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+using Puck.Confinement;
+
+namespace Puck.Cli.Agents;
+
+/// <summary>What a run is: written once when it starts and never changed.</summary>
+/// <param name="Id">The run's name, unique in the store.</param>
+/// <param name="Cli">The CLI's <see cref="AgentCli.Name"/>.</param>
+/// <param name="Worktree">The directory the agent works in.</param>
+/// <param name="Model">The model asked for, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Effort">The effort asked for, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Extra">The further CLI arguments every turn passes.</param>
+/// <param name="BaseCommit">The worktree's commit when the run started, which its commits are counted from, or
+/// <see langword="null"/> outside a git worktree.</param>
+/// <param name="CreatedUtc">When the run started.</param>
+/// <param name="Machine">The machine it runs on.</param>
+public sealed record AgentRunRecord(string Id, string Cli, string Worktree, string? Model, string? Effort, IReadOnlyList<string> Extra, string? BaseCommit, DateTimeOffset CreatedUtc, string Machine);
+
+/// <summary>One turn's launch, written once by whoever launched it.</summary>
+/// <param name="Turn">The one-based turn number.</param>
+/// <param name="CreatedUtc">When it was launched.</param>
+/// <param name="Session">The CLI session the turn continues, or <see langword="null"/> for the first turn.</param>
+/// <param name="TimeoutMinutes">The minutes after which its supervisor stops it, or <see langword="null"/> for none.</param>
+/// <param name="SupervisorId">The supervisor process's id.</param>
+/// <param name="SupervisorStartTicks">The supervisor process's start time in UTC ticks, which tells it from a later
+/// process that reuses the id.</param>
+/// <param name="Detached">Whether the supervisor escaped the launcher's job, so ending the launcher cannot end it.</param>
+public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session, int? TimeoutMinutes, int SupervisorId, long SupervisorStartTicks, bool Detached);
+
+/// <summary>The agent process of a turn, written once by its supervisor when it starts.</summary>
+/// <param name="ProcessId">The CLI process's id.</param>
+/// <param name="StartTicks">Its start time in UTC ticks.</param>
+/// <param name="Executable">The executable that was started.</param>
+public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string Executable);
+
+/// <summary>How a turn ended, written once by whoever saw it end first: its supervisor, or <c>puck agents stop</c>.</summary>
+/// <param name="EndedUtc">When it ended.</param>
+/// <param name="Reason"><c>exited</c>, <c>stopped</c>, <c>timed-out</c> or <c>not-started</c>.</param>
+/// <param name="ExitCode">The CLI's exit code, or <see langword="null"/> when it was not seen exit.</param>
+/// <param name="Detail">Why, for a turn that did not simply exit.</param>
+/// <param name="PeakCommitGb">The most memory the turn's processes held together, in gigabytes, where the platform
+/// measures it; <see langword="null"/> otherwise.</param>
+public sealed record AgentEndRecord(DateTimeOffset EndedUtc, string Reason, int? ExitCode, string? Detail, double? PeakCommitGb = null);
+
+/// <summary>
+/// The store of agent runs every worktree of a repository shares: one directory per run under the main checkout's
+/// <c>.claude/agents</c>, beside the shared leases, so any agent in any worktree, and any later session, finds a run by
+/// its id. Every file in it is written once, atomically, by one writer, so readers never see a torn record and two
+/// writers never race: the run and turn records by the launcher, the process record by the supervisor, and the end record
+/// by whichever of the supervisor and <c>stop</c> comes first.
+/// </summary>
+public sealed class AgentRunStore {
+    /// <summary>The store's directory under the main checkout.</summary>
+    public const string DirectoryUnderCheckout = ".claude/agents";
+
+    internal static readonly JsonSerializerOptions Json = new(defaults: JsonSerializerDefaults.Web) { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
+    /// <summary>Opens the store in <paramref name="root"/>.</summary>
+    /// <param name="root">The store's directory.</param>
+    public AgentRunStore(string root) { Root = root; }
+
+    /// <summary>Gets the store's directory.</summary>
+    public string Root { get; }
+
+    /// <summary>Opens the store of the repository <paramref name="checkout"/> is a worktree of.</summary>
+    /// <param name="checkout">Any directory in any worktree of the repository.</param>
+    /// <returns>The store, or <see langword="null"/> when <paramref name="checkout"/> is in no git repository.</returns>
+    public static AgentRunStore? Of(string checkout) => (CliGit.TryResolveMainCheckout(mainCheckout: out var main, repository: checkout) ? new AgentRunStore(root: Path.Combine(path1: main, path2: DirectoryUnderCheckout)) : null);
+    /// <summary>The directory of the run <paramref name="id"/>.</summary>
+    public string RunDirectory(string id) => Path.Combine(path1: Root, path2: id);
+    /// <summary>The path of one of a run's files.</summary>
+    public string FileOf(string id, string name) => Path.Combine(path1: RunDirectory(id: id), path2: name);
+    /// <summary>The prompt file of a turn.</summary>
+    public string PromptOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.prompt.md");
+    /// <summary>The event stream of a turn: the CLI's standard output, one event a line.</summary>
+    public string EventsOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.events.jsonl");
+    /// <summary>The CLI's standard error for a turn.</summary>
+    public string ErrorsOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.stderr.log");
+    /// <summary>The supervisor's own log for a turn.</summary>
+    public string SupervisorLogOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.supervisor.log");
+
+    /// <summary>Whether <paramref name="id"/> can name a run: letters, digits, '-', '_' and '.', starting with a letter or
+    /// digit, at most 80 characters.</summary>
+    public static bool IsValidId(string id) => ((id.Length is > 0 and <= 80) && char.IsAsciiLetterOrDigit(c: id[0]) && id.All(predicate: static c => (char.IsAsciiLetterOrDigit(c: c) || c is '-' or '_' or '.')));
+    /// <summary>The ids of every run in the store, oldest first.</summary>
+    public IReadOnlyList<string> Ids() => (Directory.Exists(path: Root)
+        ? [.. new DirectoryInfo(path: Root).EnumerateDirectories().Where(predicate: static directory => File.Exists(path: Path.Combine(path1: directory.FullName, path2: "run.json"))).OrderBy(keySelector: static directory => directory.CreationTimeUtc).Select(selector: static directory => directory.Name)]
+        : []);
+    /// <summary>Creates a run's directory and writes its record, refusing an id already taken.</summary>
+    /// <param name="run">The run.</param>
+    /// <returns>Whether it was created; <see langword="false"/> when the id is taken.</returns>
+    public bool TryCreate(AgentRunRecord run) {
+        var directory = RunDirectory(id: run.Id);
+
+        if (Directory.Exists(path: directory)) { return false; }
+        Directory.CreateDirectory(path: directory);
+        return TryWriteOnce(path: FileOf(id: run.Id, name: "run.json"), value: run);
+    }
+    /// <summary>Reads a run's record.</summary>
+    public AgentRunRecord? Run(string id) => Read<AgentRunRecord>(path: FileOf(id: id, name: "run.json"));
+    /// <summary>The highest turn launched so far, or 0.</summary>
+    public int LastTurn(string id) {
+        var turn = 0;
+
+        while (File.Exists(path: FileOf(id: id, name: $"turn-{turn + 1}.json"))) { turn++; }
+        return turn;
+    }
+    /// <summary>Reads a turn's launch record.</summary>
+    public AgentTurnRecord? Turn(string id, int turn) => Read<AgentTurnRecord>(path: FileOf(id: id, name: $"turn-{turn}.json"));
+    /// <summary>Reads a turn's process record.</summary>
+    public AgentProcessRecord? Process(string id, int turn) => Read<AgentProcessRecord>(path: FileOf(id: id, name: $"turn-{turn}.process.json"));
+    /// <summary>Reads a turn's end record.</summary>
+    public AgentEndRecord? End(string id, int turn) => Read<AgentEndRecord>(path: FileOf(id: id, name: $"turn-{turn}.end.json"));
+    /// <summary>Writes a turn's launch record once.</summary>
+    public bool TryWriteTurn(string id, AgentTurnRecord turn) => TryWriteOnce(path: FileOf(id: id, name: $"turn-{turn.Turn}.json"), value: turn);
+    /// <summary>Writes a turn's process record once.</summary>
+    public bool TryWriteProcess(string id, int turn, AgentProcessRecord process) => TryWriteOnce(path: FileOf(id: id, name: $"turn-{turn}.process.json"), value: process);
+    /// <summary>Writes a turn's end record unless one is already written.</summary>
+    /// <returns>Whether this call wrote it.</returns>
+    public bool TryWriteEnd(string id, int turn, AgentEndRecord end) => TryWriteOnce(path: FileOf(id: id, name: $"turn-{turn}.end.json"), value: end);
+    /// <summary>Reads a turn's event stream so far: complete lines only, so an event being written is not read half.</summary>
+    public IReadOnlyList<string> Events(string id, int turn) {
+        var path = EventsOf(id: id, turn: turn);
+
+        if (!File.Exists(path: path)) { return []; }
+        using var stream = new FileStream(options: FileOptions.SequentialScan, access: FileAccess.Read, bufferSize: 65536, mode: FileMode.Open, path: path, share: (FileShare.ReadWrite | FileShare.Delete));
+        using var reader = new StreamReader(stream: stream);
+        var text = reader.ReadToEnd();
+        var end = text.LastIndexOf(value: '\n');
+
+        return ((end < 0) ? [] : text[..end].Split(separator: '\n').Select(selector: static line => line.TrimEnd(trimChar: '\r')).ToArray());
+    }
+
+    private static T? Read<T>(string path) where T : class {
+        try {
+            return (File.Exists(path: path) ? JsonSerializer.Deserialize<T>(json: File.ReadAllText(path: path), options: Json) : null);
+        } catch (Exception exception) when (exception is JsonException or IOException) {
+            return null;
+        }
+    }
+    private static bool TryWriteOnce<T>(string path, T value) {
+        if (File.Exists(path: path)) { return false; }
+        using var pending = AtomicFile.StageAllText(contents: JsonSerializer.Serialize(options: Json, value: value), path: path);
+
+        try {
+            pending.Commit(overwrite: false);
+            return true;
+        } catch (IOException) when (File.Exists(path: path)) {
+            return false;
+        }
+    }
+}
