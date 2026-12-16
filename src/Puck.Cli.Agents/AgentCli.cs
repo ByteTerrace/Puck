@@ -174,7 +174,14 @@ public abstract class AgentCli {
                     state.Succeeded = (Flag(node: element, member: "is_error") is false) && (Text(node: element, member: "subtype") == "success");
                     state.Message = (Text(node: element, member: "result") ?? state.Message);
                     state.Usage = element["usage"]?.DeepClone();
-                    if (!state.Succeeded) { state.Error = $"{Text(node: element, member: "subtype")}: {Clip(text: Text(node: element, member: "result"), length: 400)}"; }
+                    // A failed turn can still say "success" as its subtype (an API error is reported as is_error with
+                    // subtype success), so the error is named by the subtype only when that is an error's, and otherwise
+                    // by why the turn ended.
+                    if (!state.Succeeded) {
+                        var kind = ((Text(node: element, member: "subtype") is { } subtype && (subtype != "success")) ? subtype : (Text(node: element, member: "terminal_reason") ?? "error"));
+
+                        state.Error = $"{kind}: {Clip(text: Text(node: element, member: "result"), length: 400)}";
+                    }
                     break;
             }
         }
