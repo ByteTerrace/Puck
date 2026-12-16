@@ -42,7 +42,7 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
 | Changed area | Commands |
 |---|---|
 | Core C# library or CLI | `dotnet test --project tests/<Suite>/<Suite>.csproj -c Release` |
-| Documentation, links, or skills | `puck docs links` (verifies links, anchors, C# symbols, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
+| Documentation, links, or skills | `puck docs check` (verifies links, anchors, C# symbols, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
 | Project layering or references | `dotnet build` (its `PuckArchitectureGate` enforces the resolved graph), `puck architecture --check` |
 | World schema or document model | `puck generate schema --bootstrap`, then `puck generate --check` |
 | HLSL shaders or SDF ISA | `puck generate shaders --check`, `dotnet build src/Puck.SdfVm -c Release -p:PuckShaderSpirvEnabled=true` |
@@ -56,6 +56,6 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
 
 ## Documentation & archive rules
 
-- Durable pages under `docs/` state present-tense behavior, contracts, and known limitations without dates, commit SHAs, or duplicated paragraphs across pages (`puck docs links` checks this in CI).
+- Durable pages under `docs/` state present-tense behavior, contracts, and known limitations without dates, commit SHAs, or duplicated paragraphs across pages (`puck docs check` checks this in CI).
 - [`experimental/`](../experimental/README.md) is firewalled prior art—read, cite, or delete superseded pieces rather than editing or building inside it.
 - See [CLI reference](reference/cli.md), [Project map](project-map.md), and [Upstream defects](upstream/README.md) for deeper operational details.

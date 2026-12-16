@@ -2,7 +2,7 @@ using Xunit;
 
 namespace Puck.Cli.Core.Tests;
 
-/// <summary>Laws for the revision check <c>puck --version</c> and <c>puck mcp --profile operator</c> run: a CLI built at a
+/// <summary>Laws for the revision check <c>puck --version</c> and <c>puck mcp operator</c> run: a CLI built at a
 /// commit other than its checkout's HEAD says so and names both, a CLI at HEAD says nothing, and a directory that is not
 /// a Puck checkout is never read as one.</summary>
 public sealed class CliRevisionLawTests {

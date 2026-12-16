@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Puck.Cli.Format;
 using Puck.GamingBricks.Forge;
+using Puck.GamingBricks.Transpiler;
 using Puck.World.Transpiler.Decompiler;
 using Puck.World.Transpiler.Embeddings;
 using Puck.World;
@@ -8,7 +9,9 @@ using Puck.World;
 namespace Puck.Cli.Transpiler;
 
 /// <summary>
-/// The <c>puck decompile</c> verb: decompiles a canonical JSON world definition into idiomatic <c>.puck</c> DSL source code.
+/// The <c>puck decompile</c> verb: prints a compiled world definition or cartridge document back as idiomatic
+/// <c>.puck</c> source, through the decompiler the engine's in-play save uses (<see cref="WorldDecompiler"/>) or the
+/// cartridge one (<see cref="CartridgeDecompiler"/>), whichever the document's own schema names.
 /// </summary>
 public static class DecompileCommand {
     internal static int Run(
@@ -73,15 +76,17 @@ public static class DecompileCommand {
         // vocabulary is refused rather than printed as a world.
         var schema = ((document?["schema"] is System.Text.Json.Nodes.JsonValue tag) && tag.TryGetValue<string>(value: out var named) ? named : null);
 
-        if ((document is null) || !(DecompileCartridge.Handles(document: document) || (schema == WorldDefinition.SchemaVersion))) {
+        var cartridge = (schema == CartridgeDocument.SchemaId);
+
+        if ((document is null) || !(cartridge || (schema == WorldDefinition.SchemaVersion))) {
             return CliExit.Refuse(verb: "decompile", what: CliPaths.ToDisplay(fullPath: fullPath), why: $"is not a world definition or a cartridge: its schema is '{(schema ?? "(absent)")}', not {WorldDefinition.SchemaVersion} or {CartridgeDocument.SchemaId}.");
         }
 
         string puckSource;
 
         try {
-            if (DecompileCartridge.Handles(document: document)) {
-                var source = DecompileCartridge.Run(document: document);
+            if (cartridge) {
+                var source = CartridgeDecompiler.Decompile(document: document);
                 var printed = Puck.Transpiler.Formatting.PuckPrinter.Format(source: source, vocabulary: CliVocabularyResolver.Instance.Resolve(source: source));
                 puckSource = (printed.Value ?? throw new InvalidOperationException(message: $"the decompiled source does not parse: {printed.Diagnostics.First(predicate: static diagnostic => (diagnostic.Severity == Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error)).Message}"));
             } else {
@@ -107,52 +112,39 @@ public static class DecompileCommand {
             );
             var byteCount = System.Text.Encoding.UTF8.GetByteCount(s: puckSource);
 
-            Console.WriteLine(value: $"Successfully decompiled '{Path.GetFileName(path: fullPath)}' -> '{outputPath}' ({byteCount:N0} bytes).");
-            return 0;
+            Console.WriteLine(value: $"decompile: {CliPaths.ToDisplay(fullPath: fullPath)} -> {CliPaths.ToDisplay(fullPath: outputPath)} ({byteCount:N0} bytes).");
+            return CliExit.Success;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             return CliExit.Refuse(verb: "decompile", what: CliPaths.ToDisplay(fullPath: outputPath), why: $"could not be written: {ex.Message}");
         }
     }
 
+    // The suffixes compile names a document by, most specific first: a world's and a cartridge's, then any JSON file.
+    private static readonly string[] DocumentSuffixes = [WorldDocumentName.DocumentSuffix, ".cartridge.json", ".json"];
+
+    // The source compile reads a document from, beside the document: <name>.world.json and <name>.cartridge.json read
+    // back as <name>.puck, and any other <stem>.json as <stem>.puck.
     private static string ComputeDefaultOutputPath(string sourcePath) {
-        var dir = (Path.GetDirectoryName(path: sourcePath) ?? "");
+        var directory = (Path.GetDirectoryName(path: sourcePath) ?? string.Empty);
         var fileName = Path.GetFileName(path: sourcePath);
-
-        if (WorldDocumentName.IsDocumentFile(path: fileName)) {
-            return Path.Combine(
-                path1: dir,
-                path2: WorldDocumentName.SourceFile(name: WorldDocumentName.OfDocumentFile(path: fileName))
-            );
-        }
-
-        if (fileName.EndsWith(
-            comparisonType: StringComparison.OrdinalIgnoreCase,
-            value: ".json"
-        )) {
-            var baseName = fileName[..^5];
-
-            return Path.Combine(
-                path1: dir,
-                path2: (baseName + ".puck")
-            );
-        }
+        var suffix = DocumentSuffixes.FirstOrDefault(predicate: suffix => fileName.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: suffix));
 
         return Path.Combine(
-            path1: dir,
-            path2: (Path.GetFileNameWithoutExtension(path: sourcePath) + ".puck")
+            path1: directory,
+            path2: (((suffix is null) ? Path.GetFileNameWithoutExtension(path: fileName) : fileName[..^suffix.Length]) + ".puck")
         );
     }
 
     public static Command Create() {
         var pathArgument = new Argument<string>(name: "path") {
-            Description = "Path to the JSON world definition file to decompile.",
+            Description = "The compiled world definition (puck.world.definition.v1) or cartridge (puck.cartridge.v1) JSON document.",
         };
-        var outputOption = new Option<string?>(name: "--output") { Description = "Destination output .puck path (defaults to <path>.puck)." };
+        var outputOption = new Option<string?>(name: "--output") { Description = "The .puck file to write; defaults to the source compile reads the document from, beside it: <name>.world.json and <name>.cartridge.json as <name>.puck, any other <stem>.json as <stem>.puck." };
         var overwriteOption = new Option<bool>(name: "--overwrite") { Description = "Overwrite destination file if it already exists." };
         var embeddingsOption = new Option<string?>(name: "--embeddings") { Description = "Optional companion embedding lock file (.embeddings.json) for resolving vector literals." };
 
         var command = new Command(
-            description: "Decompile a JSON world definition into idiomatic .puck DSL source.",
+            description: "Write a compiled world or cartridge document back out as .puck source, for inspection.",
             name: "decompile"
         ) {
             pathArgument,
@@ -160,6 +152,18 @@ public static class DecompileCommand {
             overwriteOption,
             embeddingsOption,
         };
+
+        command.Detail(detail: """
+            The document's own schema picks the decompiler: a world definition reads back through the one the engine's
+            in-play save uses, a cartridge through the cartridge decompiler. A world's import paths resolve relative to
+            the written source, so a round trip writes the .puck beside the JSON it came from. Without --embeddings, the
+            embedding lock beside the output, or else beside the document, turns vector cells back into their authored
+            text literals.
+
+            Exit codes: 0 written; 2 a missing, unreadable or non-JSON document, a schema that is neither a world nor a
+            cartridge, a document that cannot be decompiled, or an output that exists without --overwrite or cannot be
+            written.
+            """);
 
         command.SetAction(action: parseResult => Run(
             embeddings: parseResult.GetValue(option: embeddingsOption),

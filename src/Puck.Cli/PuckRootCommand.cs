@@ -105,8 +105,6 @@ public static class PuckRootCommand {
     /// <param name="schemaBootstrap">Whether this is the schema bootstrap binary, which carries only <c>generate schema</c>.</param>
     /// <returns>The root command.</returns>
     public static RootCommand Create(TimeProvider clock, string? invoked, bool schemaBootstrap) {
-        var shaders = ShadersCommand.Create();
-        shaders.Subcommands.Add(ShadeCompileCommand.Create());
         Command[] verbs = (schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : [
             AffectedCommand.Create(),
             AgentsCommand.Create(),
@@ -147,9 +145,8 @@ public static class PuckRootCommand {
             ReferencesCommand.Create(),
             ScanCommand.Create(),
             SearchCommand.Create(),
-            shaders,
+            ShadersCommand.Create(composed: WorldsRoot.ShaderVerbs()),
             SweepCommand.Create(),
-            SymbolCommand.Create(),
             WasmBuildCommand.Create(),
             WorktreeReportCommand.Create(clock: clock),
             WorldCommand.Create(clock: clock),

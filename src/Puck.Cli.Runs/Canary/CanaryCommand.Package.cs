@@ -39,7 +39,7 @@ public static partial class CanaryCommand {
         );
 
         if (built.Directory is null) {
-            var reason = $"shaders package {package.OutputName}: {built.Failure}";
+            var reason = $"shaders pipeline --output {package.OutputName}: {built.Failure}";
 
             return (built.Unsupported
                 ? (CanaryLegRun.InfrastructureFailure(
@@ -77,7 +77,7 @@ public static partial class CanaryCommand {
         return null;
     }
     // Packages one source for the whole run: the files of the directory holding it are copied into a run-level scratch
-    // directory, that copy is packaged by this CLI's own `shaders package`, and the copy is deleted, so the package
+    // directory, that copy is packaged by this CLI's own `shaders pipeline --output`, and the copy is deleted, so the package
     // every leg copies from outlives its source tree. The scratch directory lives until the run concludes it
     // (CanaryPackages.Conclude).
     private static CanaryBuiltPackage BuildPackage(string sourcePath, CanaryBudget budget, TimeSpan timeout) {
@@ -102,7 +102,7 @@ public static partial class CanaryCommand {
             process = CliProcess.RunCaptured(
                 arguments: [
                     CliPaths.Tool,
-                    "shaders", "package",
+                    "shaders", "pipeline",
                     Path.Combine(
                         path1: copy,
                         path2: Path.GetFileName(path: sourcePath)
@@ -154,7 +154,7 @@ public static partial class CanaryCommand {
             Unsupported: false
         );
     }
-    // The status and message of the one JSON object `shaders package --json` writes, or nulls when it wrote none.
+    // The status and message of the one JSON object `shaders pipeline --output --json` writes, or nulls when it wrote none.
     private static (string? Status, string? Message) PackageOutcome(string stdout) {
         try {
             using var document = JsonDocument.Parse(json: stdout);

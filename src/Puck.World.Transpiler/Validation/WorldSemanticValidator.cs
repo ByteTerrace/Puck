@@ -87,6 +87,28 @@ public static class WorldSemanticValidator {
         static HashSet<string> Names(JsonArray? array) => [.. (array ?? []).Select(selector: static node => (node?["name"]?.GetValue<string>() ?? string.Empty))];
         static List<JsonNode> Added(JsonArray? array, HashSet<string> known) => [.. (array ?? []).OfType<JsonNode>().Where(predicate: node => !known.Contains(item: (node["name"]?.GetValue<string>() ?? string.Empty)))];
     }
+    /// <summary>Refuses, of a validated root, what a running World would refuse once it starts: each <c>test</c> block's
+    /// expectations compiled over the composed world (<see cref="ValidateTestRules"/>), and every document its references
+    /// reach admitted as the World admits it (<see cref="ValidateReachedDocuments"/>). The one definition of what a
+    /// whole-source check adds to a root's own validation, which <c>puck compile --validate</c> and <c>puck lint</c>
+    /// both run.</summary>
+    /// <param name="loweredRoot">The root's lowered document.</param>
+    /// <param name="composedRoot">The root composed with its basis and imports, as <see cref="ValidateComposedWorld"/>
+    /// returned it.</param>
+    /// <param name="tests">The root's generated test worlds.</param>
+    /// <param name="known">The document names the root's source emits, which stand beside it.</param>
+    /// <param name="sourcePath">The root's source path, beside which its references resolve.</param>
+    /// <param name="sourceMap">The root's source map.</param>
+    /// <param name="diagnostics">The bag the refusals are reported into.</param>
+    /// <param name="machines">The deployment's machine vocabulary.</param>
+    /// <param name="catalogFingerprint">The stable metadata fingerprint for composition under <paramref name="machines"/>.</param>
+    /// <param name="held">The full paths of documents held out of every validation but their own.</param>
+    /// <param name="heldBy">What holds the <paramref name="held"/> documents.</param>
+    public static void ValidateRuntimeReach(JsonObject loweredRoot, JsonObject composedRoot, IReadOnlyList<WorldTestWorld> tests, IEnumerable<string> known, string sourcePath, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", IReadOnlyCollection<string>? held = null, string heldBy = "") {
+        ValidateTestRules(composedRoot: composedRoot, diagnostics: diagnostics, loweredRoot: loweredRoot, tests: tests);
+        ValidateReachedDocuments(catalogFingerprint: catalogFingerprint, composedRoot: composedRoot, diagnostics: diagnostics, held: held, heldBy: heldBy, known: known,
+            machines: machines, sourceMap: sourceMap, sourcePath: sourcePath);
+    }
     /// <summary>Admits every document the references of <paramref name="composedRoot"/> reach, each once, through the
     /// door the World admits it through when a portal, a screen, a sky layer, an adjacency or a followed row first
     /// resolves it (<see cref="WorldDefinitionLoader.TryLoadFileForAdmission"/>, its adjacency neighbours proved beside

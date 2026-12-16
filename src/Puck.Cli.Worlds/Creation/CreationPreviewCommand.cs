@@ -6,13 +6,14 @@ using System.Text;
 
 using Puck.Abstractions.Counting;
 using Puck.Assets;
+using Puck.Cli.Mesh;
 using Puck.SdfVm;
 using Puck.World.Client;
 
-namespace Puck.Cli.Mesh;
+namespace Puck.Cli.Creation;
 
 /// <summary>
-/// <c>puck mesh preview --world &lt;path&gt; --prototype &lt;id&gt; --output &lt;dir&gt;</c>: bakes a prototype's rest mesh on
+/// <c>puck creation preview --world &lt;path&gt; --prototype &lt;id&gt; --output &lt;dir&gt;</c>: bakes a prototype's rest mesh on
 /// the CPU as <c>mesh audit --cpu</c> does (<see cref="RestScene"/> plans the groups a World's first frame bakes,
 /// <see cref="MeshCpuBake"/> answers their lattices through the fixed-point field evaluator), joins every group into the
 /// creation's frame and draws it from a set of views (<see cref="MeshPreviewImage"/>): one PNG a view and a contact
@@ -21,8 +22,8 @@ namespace Puck.Cli.Mesh;
 /// the placement's own orientation, which the creation's front (−Z) assumes is unturned. Exit codes: 0 written; 2 loading
 /// failed, a usage error, or the prototype baked no surface.
 /// </summary>
-public static class MeshPreviewCommand {
-    private const string Verb = "mesh preview";
+public static class CreationPreviewCommand {
+    private const string Verb = "creation preview";
     // The groups with the most open edges, and the materials with the most triangles, a report lists.
     private const int WorstGroups = 8;
 
@@ -141,7 +142,7 @@ public static class MeshPreviewCommand {
 
         var text = new StringBuilder();
 
-        text.Append(provider: CultureInfo.InvariantCulture, handler: $"mesh preview: {CliPaths.ToDisplay(fullPath: fullPath)} prototype {prototype}: {selected.Length} group(s), {subject.Mesh.TriangleCount} triangles, {subject.Mesh.VertexCount} vertices, {subject.OpenTriangles.Count(predicate: static held => held)} triangles on open edges\n");
+        text.Append(provider: CultureInfo.InvariantCulture, handler: $"{Verb}: {CliPaths.ToDisplay(fullPath: fullPath)} prototype {prototype}: {selected.Length} group(s), {subject.Mesh.TriangleCount} triangles, {subject.Mesh.VertexCount} vertices, {subject.OpenTriangles.Count(predicate: static held => held)} triangles on open edges\n");
         text.Append(provider: CultureInfo.InvariantCulture, handler: $"  {(animated ? "animated: the pooled rest pose" : "static")}, baked on the CPU through the field evaluator in {bakeSeconds:0.0} s, {chosen.Count} view(s) drawn in {drawn.Elapsed.TotalSeconds:0.0} s\n");
         text.Append(provider: CultureInfo.InvariantCulture, handler: $"  creation frame (−Z front, +X the subject's right, metres): x {low.X:0.000}..{high.X:0.000}, y {low.Y:0.000}..{high.Y:0.000}, z {low.Z:0.000}..{high.Z:0.000}\n");
         text.Append(value: report);

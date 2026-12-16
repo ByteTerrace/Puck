@@ -24,7 +24,7 @@ the engine's own frame: right-handed, +Y up, −Z the front a creation faces
 moves that frame and nothing converts it. A text run, a face light and a screen
 face their local +Z, so one on a creation's front turns a half turn about up.
 A `puck.creation.v1` document was written in the retired author frame (x and z
-mirrored); validation refuses it and `puck migrate frame` converts it.
+mirrored); validation refuses it by name.
 
 The primitive vocabulary and its dimensions belong to `Puck.SignedDistance`:
 `SdfSolidPrimitive` names the shapes and `SdfSolidGeometry` is the one place

@@ -209,7 +209,7 @@ public static class AffectedCommand {
 
     /// <summary>The documentation check's printed and executed arguments: the whole corpus, since a change to code can
     /// break a citation in any page.</summary>
-    public static readonly string[] DocsLinksArguments = ["docs", "links"];
+    public static readonly string[] DocsCheckArguments = ["docs", "check"];
 
     /// <summary>The strict manifest check's shared printed and executed arguments.</summary>
     public static string[] CanaryCheckArguments(IReadOnlyList<string> ids) => ["canary", "--list", .. ids];
@@ -277,8 +277,8 @@ public static class AffectedCommand {
             failed.Add(item: "canary manifests");
         }
 
-        if (plan.DocsLinks && (CliRoot.Invoke(args: DocsLinksArguments, root: root) != 0)) {
-            failed.Add(item: "docs links");
+        if (plan.DocsCheck && (CliRoot.Invoke(args: DocsCheckArguments, root: root) != 0)) {
+            failed.Add(item: "docs check");
         }
 
         // The suites build once and run their CPU tests side by side (AffectedSuites).
@@ -341,9 +341,9 @@ public static class AffectedCommand {
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: CanaryCheckArguments(ids: plan.CanaryChecks))}");
         }
 
-        if (plan.DocsLinks) {
-            into.WriteLine(value: "docs-links");
-            into.WriteLine(value: $"puck {string.Join(separator: ' ', value: DocsLinksArguments)}");
+        if (plan.DocsCheck) {
+            into.WriteLine(value: "docs-check");
+            into.WriteLine(value: $"puck {string.Join(separator: ' ', value: DocsCheckArguments)}");
         }
 
         foreach (var baseline in plan.Baselines) {
@@ -354,7 +354,7 @@ public static class AffectedCommand {
     }
 
     /// <summary>Writes a plan as <c>puck affected --json</c> does: one record of what was compared, then one per chosen item
-    /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-links,
+    /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-check,
     /// baseline), its <c>name</c> and, where the gate runs a command for it, that <c>command</c>.</summary>
     /// <param name="plan">The plan.</param>
     /// <param name="changed">The changed files the plan was read from.</param>
@@ -372,7 +372,7 @@ public static class AffectedCommand {
         foreach (var world in plan.Worlds) { output.Write(record: Item(kind: "test", name: world, command: ["test", world])); }
         foreach (var canary in plan.Canaries) { output.Write(record: Item(kind: "canary", name: canary)); }
         foreach (var canary in plan.CanaryChecks) { output.Write(record: Item(kind: "canary-check", name: canary, command: CanaryCheckArguments(ids: plan.CanaryChecks))); }
-        if (plan.DocsLinks) { output.Write(record: Item(kind: "docs-links", name: null, command: DocsLinksArguments)); }
+        if (plan.DocsCheck) { output.Write(record: Item(kind: "docs-check", name: null, command: DocsCheckArguments)); }
         foreach (var baseline in plan.Baselines) { output.Write(record: Item(kind: "baseline", name: baseline.Name, command: baseline.CheckArguments())); }
     }
     private static int Run(string? since, string? mergeBase, bool run, bool gpu, int gpuJobs, int suiteJobs, bool json, RootCommand root) {
@@ -476,7 +476,7 @@ public static class AffectedCommand {
               not judged. A manifest edit confined to root title and binding selects a canary-check
               line and puck canary --list <id...>, which --run strictly loads without booting a World.
               A changed page of the documentation corpus, a non-trivia C# change under src/ or tests/,
-              or any deleted file selects a docs-links line and puck docs links, which --run runs over
+              or any deleted file selects a docs-check line and puck docs check, which --run runs over
               the whole corpus. Gate repository checks remain: format, with docs citations in the GPU
               gate.
               Changing build infrastructure (build/, Directory.Build.*, global.json, Puck.slnx) chooses

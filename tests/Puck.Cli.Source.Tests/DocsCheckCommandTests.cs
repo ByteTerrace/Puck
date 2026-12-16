@@ -5,9 +5,9 @@ using Xunit;
 
 namespace Puck.Cli.Source.Tests;
 
-/// <summary>Laws for the fragment half of <c>puck docs links</c>: a link's <c>#fragment</c> must name a heading anchor
+/// <summary>Laws for the fragment half of <c>puck docs check</c>: a link's <c>#fragment</c> must name a heading anchor
 /// of the markdown file it points at, slugged as GitHub renders headings.</summary>
-public sealed class DocsLinksCommandTests {
+public sealed class DocsCheckCommandTests {
     [Fact]
     public void ListIndentedFencesHideLinksAndRequireAWhitespaceOnlyCloser() {
         var (exit, output) = Check(document: "- Example\n\n    ```text\n    [fake](missing.md)\n    ```still-code\n    [also fake](absent.md)\n    ````\n\n[real](target.md#good-heading)\n");
@@ -29,7 +29,7 @@ public sealed class DocsLinksCommandTests {
     private static (int ExitCode, string Output) Check(string document) {
         using var directory = new TemporaryDirectory();
 
-        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(name: "src/DocsCheckCommand.cs", text: "class DocsCheckCommand { void Run() {} }");
 
         directory.WriteText(
             name: "docs/target.md",
@@ -40,7 +40,7 @@ public sealed class DocsLinksCommandTests {
             text: document
         );
 
-        return ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+        return ConsoleCapture.Run(run: () => DocsCheckCommand.Run(
             documents: ["docs/document.md"],
             repositoryRoot: directory.RootPath
         ));
@@ -135,7 +135,7 @@ public sealed class DocsLinksCommandTests {
     public void SkillLintingEnforcesFrontmatterDescriptionCapAndReferenceLinks() {
         using var directory = new TemporaryDirectory();
 
-        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(name: "src/DocsCheckCommand.cs", text: "class DocsCheckCommand { void Run() {} }");
         directory.WriteText(
             name: ".claude/skills/sample-skill/SKILL.md",
             text: """
@@ -151,7 +151,7 @@ public sealed class DocsLinksCommandTests {
         );
         directory.WriteText(name: ".claude/skills/sample-skill/references/notes.md", text: "# Notes\n");
 
-        var (passExit, passOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+        var (passExit, passOutput) = ConsoleCapture.Run(run: () => DocsCheckCommand.Run(
             documents: [".claude/skills/sample-skill/SKILL.md"],
             namedSubset: true,
             repositoryRoot: directory.RootPath
@@ -173,7 +173,7 @@ public sealed class DocsLinksCommandTests {
                 """
         );
 
-        var (failExit, failOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+        var (failExit, failOutput) = ConsoleCapture.Run(run: () => DocsCheckCommand.Run(
             documents: [".claude/skills/sample-skill/SKILL.md"],
             namedSubset: true,
             repositoryRoot: directory.RootPath
@@ -185,16 +185,16 @@ public sealed class DocsLinksCommandTests {
         Assert.Contains(expectedSubstring: "unlinked reference file 'references/notes.md'", actualString: failOutput, comparisonType: StringComparison.Ordinal);
     }
     [Fact]
-    public void AgentsFileOverSizeBudgetFailsLinksCheck() {
+    public void AgentsFileOverSizeBudgetFailsTheCheck() {
         using var directory = new TemporaryDirectory();
 
-        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(name: "src/DocsCheckCommand.cs", text: "class DocsCheckCommand { void Run() {} }");
         directory.WriteText(
             name: "AGENTS.md",
             text: string.Join(separator: '\n', values: Enumerable.Repeat(element: "Rule line.", count: (DocsSkills.MaxAgentsLines + 5)))
         );
 
-        var (exitCode, output) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+        var (exitCode, output) = ConsoleCapture.Run(run: () => DocsCheckCommand.Run(
             documents: ["AGENTS.md"],
             namedSubset: true,
             repositoryRoot: directory.RootPath
@@ -224,7 +224,7 @@ public sealed class DocsLinksCommandTests {
 
         using var directory = new TemporaryDirectory();
 
-        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(name: "src/DocsCheckCommand.cs", text: "class DocsCheckCommand { void Run() {} }");
         directory.WriteText(
             name: "docs/plans/active.md",
             text: """
@@ -240,7 +240,7 @@ public sealed class DocsLinksCommandTests {
                 """
         );
 
-        var (planExit, planOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+        var (planExit, planOutput) = ConsoleCapture.Run(run: () => DocsCheckCommand.Run(
             documents: ["docs/plans/active.md"],
             namedSubset: true,
             repositoryRoot: directory.RootPath
@@ -255,7 +255,7 @@ public sealed class DocsLinksCommandTests {
     public void HtmlImageSourcesAreValidatedAndExternalOrCodeSpanImagesAreIgnored() {
         using var directory = new TemporaryDirectory();
 
-        directory.WriteText(name: "src/DocsLinksCommand.cs", text: "class DocsLinksCommand { void Run() {} }");
+        directory.WriteText(name: "src/DocsCheckCommand.cs", text: "class DocsCheckCommand { void Run() {} }");
         directory.WriteText(name: "docs/images/hero.png", text: "png");
         directory.WriteText(
             name: "docs/page.md",
@@ -270,7 +270,7 @@ public sealed class DocsLinksCommandTests {
                 """
         );
 
-        var (passExit, passOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+        var (passExit, passOutput) = ConsoleCapture.Run(run: () => DocsCheckCommand.Run(
             documents: ["docs/page.md"],
             namedSubset: true,
             repositoryRoot: directory.RootPath
@@ -286,7 +286,7 @@ public sealed class DocsLinksCommandTests {
                 """
         );
 
-        var (failExit, failOutput) = ConsoleCapture.Run(run: () => DocsLinksCommand.Run(
+        var (failExit, failOutput) = ConsoleCapture.Run(run: () => DocsCheckCommand.Run(
             documents: ["docs/page.md"],
             namedSubset: true,
             repositoryRoot: directory.RootPath

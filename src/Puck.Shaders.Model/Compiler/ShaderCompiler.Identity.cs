@@ -16,7 +16,7 @@ public sealed partial class ShaderCompiler {
     /// build's <c>PuckSpirvOptimization</c> property) that names the DXC optimization level SPIR-V compiles at.</summary>
     public const string SpirvOptimizationOption = "Puck.Shaders.SpirvOptimization";
     /// <summary>The DXC optimization level SPIR-V compiles at when nothing configures one, chosen by measurement
-    /// (puck kernel-statistics): on RADV, -O3 allocates the two mesh bake kernels 256 VGPRs against 168, four waves per
+    /// (puck shaders statistics): on RADV, -O3 allocates the two mesh bake kernels 256 VGPRs against 168, four waves per
     /// SIMD instead of six, and leaves every other kernel's registers and spills within a few percent; on NVIDIA the two
     /// levels are even, and -O0 spills less local memory in the same two bake kernels. Both levels compile correct
     /// kernels. Build-time level selection is <c>PuckSpirvOptimization</c> (build/Shaders.targets).</summary>

@@ -383,7 +383,7 @@ There is a subtle trap when clearing only a *sub-rectangle* of a texture (for ex
 - **Driver shader statistics (`VulkanPipelineStatistics`)**: Whenever the device enables `VK_KHR_pipeline_executable_properties`, `VulkanNativeComputePipelineApi` sets `VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR` and reads back executable 0's metrics into `IGpuComputePipeline.Statistics`, normalizing vendor-specific names across drivers:
   - **RADV (AMD on Linux)**: `"VGPRs"` → `Registers`, `"Subgroups per SIMD"` → `WavesPerSimd`, `"Spilled VGPRs"` → `SpilledRegisters`, `"Scratch size" / SubgroupSize` → `PrivateBytes`, `"LDS size"` → `SharedBytes`.
   - **NVIDIA**: `"Register Count"` → `Registers`, `"Local Memory Size" & 0xFFFF_FFFF` (masking off NVIDIA's high metadata bit 36) → `PrivateBytes`, `"Shared Memory Size"` → `SharedBytes`.
-  - Under `--debug-layers` or `--capture-tool`, Puck logs `[pipeline-statistics] <name> (compute, subgroup <N>): ...`, and `world.shaders.status` or `puck kernel-statistics` prints them live.
+  - Under `--debug-layers` or `--capture-tool`, Puck logs `[pipeline-statistics] <name> (compute, subgroup <N>): ...`, and `world.shaders.status` or `puck shaders statistics` prints them live.
 
 ---
 

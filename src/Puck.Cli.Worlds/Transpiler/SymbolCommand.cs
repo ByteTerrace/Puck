@@ -1,10 +1,11 @@
 using System.CommandLine;
+using Puck.Cli.Analysis;
 using Puck.Cli.Format;
 using Puck.Cli.Source;
 using Puck.Transpiler.Modules;
 using Puck.World.Transpiler.Validation;
 
-namespace Puck.Cli.Analysis;
+namespace Puck.Cli.Transpiler;
 
 // The `puck symbol` verb: where a name in a .puck source's scope was declared, and with --uses every authored use of
 // that declaration across the source, its imports and the sources that import it. The C# verbs `puck declarations`

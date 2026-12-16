@@ -3,7 +3,7 @@ namespace Puck.Cli;
 /// <summary>
 /// The revision a <c>puck</c> build was made at, and whether the checkout it runs in has moved past it. A CLI installed
 /// as a global tool runs whatever revision it was packed from, so a checkout whose code has moved on can be driven by
-/// an older adapter or verb without any sign of it; <c>puck --version</c> and <c>puck mcp --profile operator</c> say so on
+/// an older adapter or verb without any sign of it; <c>puck --version</c> and <c>puck mcp operator</c> say so on
 /// standard error. The check reads only the working directory's checkout and never requires one: outside a checkout,
 /// with no git, or with no recorded revision, it says nothing.
 /// </summary>

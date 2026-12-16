@@ -120,7 +120,6 @@ The index below links each verb to the section that explains what help cannot
 | [`puck gate`](#puck-gatethe-change-scoped-gate) |
 | [`puck generate`](#puck-generatechecked-in-generated-files) |
 | [`puck host`](#puck-host-loadadmission-lines-for-the-machine) |
-| `puck kernel-statistics` |
 | [`puck lanes`](#puck-lanesone-line-per-worktree) |
 | [`puck laws`](#puck-laws-provea-law-against-its-fix) |
 | [`puck lease`](#puck-leaseshared-machine-work) |
@@ -227,7 +226,7 @@ restored the earlier package from the NuGet cache; remove
 same trap with a private cache per run, in `.github/actions/setup-puck`.
 
 An installed tool keeps its revision while the checkout moves on. Run inside a
-Puck checkout, `puck --version` and `puck mcp --profile operator` print
+Puck checkout, `puck --version` and `puck mcp operator` print
 `puck: this CLI was built at <commit>, but the checkout at <root> is at <HEAD>`
 on stderr when the commits between the two change a build input (anything but
 Markdown, `docs/`, `worlds/` and `.claude/`); reinstall as above when the tool's behavior
@@ -938,15 +937,18 @@ puck shaders compile <source> --output <directory> [--name <name>] [--toolchain 
 puck generate shaders [--check]
 puck shaders interface <source> [--write] [--echo]
 puck shaders loop-weight <file>... [--toolchain <directory>]
-puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
-puck shaders pipeline <source> [--inspect] [--toolchain <directory>] [--cache <directory>]
+puck shaders pipeline <source> [--inspect | --output <directory> [--root <directory>]] [--json] [--toolchain <directory>] [--cache <directory>]
 puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe] [--output <directory>] [--emit <directory>] [--set] [--unit <name-or-identity-prefix>] [--binned <flags>]
+puck shaders statistics [--directory <passes>] [--kernel <stem>...]
 ```
 
 `compile` writes SPIR-V and DXIL for one HLSL source stage; `--entry` names its
 entry point and defaults to `main`. `pipeline`
 loads a `puck.render.graph.v1` graph document or reads a one-off shader as a one-pass graph,
-validates its resource graph, and compiles every planned pass. `--inspect`
+validates its resource graph, and compiles every planned pass. With `--output`
+it writes the source's `puck.shader.package.v1` source-closure package instead
+([shader packages](shaders.md)), and given a package directory it verifies and
+loads the package; `--json` writes the outcome as one object. `--inspect`
 prints the execution order, dependencies and named outputs without compiling
 shaders or creating a GPU device. A source or document that does not compile or
 plan returns exit code 1, and compilation errors identify the source location.
@@ -961,6 +963,14 @@ JIT does work that grows with that sum
 ([WARP's quadratic JIT](../upstream/warp-jit-quadratic.md)). A `.dxil` file
 is disassembled with `dxc -dumpbin`; any other file is read as the disassembly
 `dxc -Fc` writes. A Windows build writes each kernel's DXIL beside its source.
+
+`statistics` creates each SDF compute kernel's pipeline on a headless Vulkan
+device, as a World creates it, and prints the driver's registers, waves, spills
+and private and shared memory per kernel on standard output, with every
+statistic the driver reports on standard error. `--directory` reads another
+kernel tree's passes; `--kernel` keeps only the named stems and refuses one
+that names no kernel (exit 2). Exit **1** means a pipeline failed to create,
+**2** a refused `--kernel`, an unreadable tree or no Vulkan device.
 
 `specialize` composes one world's declared shade programs and plans the same
 per-program kernels as runtime specialization, without booting a World or opening a GPU
@@ -986,12 +996,12 @@ the audit. The running World derives them from the bindings and view.
 
 With `--compile`, `--output` writes one directory a program: the deployed
 kernels with that program's specialized kernels in their place, which
-`puck kernel-statistics --directory` reads, and the program's generated
+`puck shaders statistics --directory` reads, and the program's generated
 `sdf-shade.hlsli`, the HLSL those kernels were compiled from. `--emit <directory>`
 writes each program's generated `sdf-shade.hlsli` into a directory of its own and
 compiles nothing: a copy of the kernel tree with it in place of
 `isa/sdf-shade.hlsli` compiles that program's unit with any DXC arguments, so a
-kernel edit's effect on one unit reads in `kernel-statistics` without the whole
+kernel edit's effect on one unit reads in `shaders statistics` without the whole
 set's compiles. `--set` plans one
 unit a kernel holding every program as an arm, as a cold boot does; it is
 refused with `--edit-probe` and `--output`.
@@ -1102,7 +1112,7 @@ after the branch left it are never read as the branch's change; diffing against
 the target's tip would count them. `--since` and `--merge-base` each name the
 base, so passing both is refused. `--json` writes the plan as one JSON object
 per line: what was compared (`changed`, `against`, `everything`), then each
-chosen item's `kind` (suite, test, canary, canary-check, docs-links,
+chosen item's `kind` (suite, test, canary, canary-check, docs-check,
 baseline), `name` and the `command` the gate runs for it.
 
 - **Suites** follow the project graph. A changed project chooses its own suite
@@ -1130,8 +1140,8 @@ baseline), `name` and the `command` the gate runs for it.
   [`puck test`](#puck-testtest-worlds).
 - **Documentation**: a changed page of the documentation corpus, a C# change
   under `src/` or `tests/` that is not trivia alone, or any deleted file
-  prints a `docs-links` line and `puck docs links`, which `--run` runs over the
-  whole corpus ([`docs links`](#docs-linksthe-documentation-rot-check)).
+  prints a `docs-check` line and `puck docs check`, which `--run` runs over the
+  whole corpus ([`docs check`](#docs-checkthe-documentation-rot-check)).
 - **Canaries** follow what they exercise. A canary is chosen when a changed
   file lies in its directory, or is a world, script or fixture its manifest
   names. Every canary is chosen when a changed file belongs to a project the
@@ -1259,7 +1269,7 @@ could know it. The plan runs serially in this order:
 4. `copy CLI`: copy the freshly built CLI into the run's own directory.
    Subsequent puck steps use this candidate copy.
 5. `affected`: `puck affected --merge-base <merge base> --run --suite-jobs <n>`
-   for the selected suites, side by side, and worlds, and `puck docs links`
+   for the selected suites, side by side, and worlds, and `puck docs check`
    when the change reaches the documentation corpus. The gate's
    `--suite-jobs` sets the bound.
 6. `format`: `puck format --check --file-list <file list>` over changed C# and
@@ -3126,7 +3136,7 @@ refused profile, package or plan, or for a blocked check when nothing failed.
 ```text
 puck docs build [--output <directory>] [--site <path>]
                                             stage the website reference (default <repo>/artifacts/docs)
-puck docs links [<document> ...]            check links, symbols, code locations and quotes, and corpus rot
+puck docs check [<document> ...]            check links, symbols, code locations and quotes, and corpus rot
 puck docs citations [--enumeration <path>]  check the console-verb tokens skills and XML docs cite
 ```
 
@@ -3143,7 +3153,7 @@ without `index.html` is refused, and so is an archive that is not a zip; the
 application bundle stages the documentation workflow's site this way
 (`puck azure build --documentation`).
 
-### `docs links`—the documentation rot check
+### `docs check`—the documentation rot check
 
 The check that keeps the hand-written pages from rotting
 ([the rules it holds](../contributing.md)).
@@ -4241,28 +4251,33 @@ repository root.
 
 ## `puck library`—the standard library
 
-Finds what the standard library (`worlds/standard`) offers, and writes its
-reference. Both read every top-level `template`, `function` and `let` and the
-comment lines directly above each (`Puck.Transpiler.Modules.DocumentDeclarations`),
-the description an editor's hover shows.
+Finds what the standard library (`worlds/standard`) offers. It reads every
+top-level `template`, `function` and `let` and the comment lines directly above
+each (`Puck.Transpiler.Modules.DocumentDeclarations`), the description an
+editor's hover shows; `puck generate library` writes the reference from the same
+index.
 
 ```text
-puck library search <terms…>            the declarations every term finds in a name, a comment or a path,
+puck library <terms…>                   the declarations every term finds in a name, a comment or a path,
                                         best first: kind, signature with defaults, source:line, first sentence
-puck library search <terms…> --in <dir> search another package's sources
-puck library search <terms…> --limit 50 print more than the default 20
-puck generate library                  write docs/reference/standard-library.md
-puck generate library --check          regenerate in memory and compare; exit 1 naming the first differing line
+puck library <terms…> --in <dir>        search another package's sources (walked as `puck search` walks)
+puck library <terms…> --limit 50        print more than the default 20
+puck library <terms…> --json            one object per match: kind, name, signature, path, line, summary
+puck generate library                   write docs/reference/standard-library.md
+puck generate library --check           regenerate in memory and compare; exit 1 naming the first differing line
 ```
 
-The reference lists each source's templates and functions with their
-signatures and first sentences, then its values, and counts the templates and
-functions that have no comment. The local Operator's `puck_library` tool runs the
-same search in the adapter's process.
+Standard output carries the matches alone; the count, and every source that did
+not parse, go to standard error. The reference lists each source's templates and
+functions with their signatures and first sentences, then its values, and counts
+the templates and functions that have no comment. The local Operator's
+`puck_library` tool runs the same search in the adapter's process.
 
-Exit codes for `search`: **0** something matched, **1** nothing did, **2** usage
-error. For `reference`: **0** wrote or matched, **1** drift or a source that does
-not parse, **2** usage error or missing repository root.
+Exit codes for `library`: **0** something matched, **1** nothing did, **2** a
+usage error, a directory that does not exist, or a source that does not parse
+(its declarations went unsearched). For `generate library`: **0** wrote or
+matched, **1** drift or a source that does not parse, **2** usage error or missing
+repository root.
 
 ## `puck scan`—source sweep
 
@@ -4368,12 +4383,12 @@ makes the check a tautology rather than evidence.
 
 ## `puck creation`—creation reads
 
-The offline reads of a creation. The sculpting library itself (see
+The offline reads of a creation: `stats`, `shape` and `preview`. The sculpting library itself (see
 `Puck.World.Authoring`'s README: `CreationBuilder`/`StateHoisting`/`SculptPatch`/`ICreationSculpt`)
 is reached through the in-engine `creation.sculpt(s)` console verbs.
 
-- `puck creation stats --world <path> [--prototype <id> [--choose <register>=<value>...]]`—with `--choose`, reads the prototype composed with the attachments its look's attachment choices pick when each named `state.body` register holds that whole value (an unnamed one its initial value), printing the composition's identity and the rows it was composed from first; a register no choice reads, or a prototype no look with choices wears, exits 2. Without it, reports a creation's expanded field work, bake groups and encoded program/pose bytes, counts by primitive and blend op, and which shapes use domain ops, onion, twist, bend, rounding, dilate, lift, chamfer, or a panel, plus palette slot usage, named flare/shear/bumps/erode/cells shapes, each part's shapes, and for an animated creation a rig line (drivers, clips, effectors, terms, moving slots, reach and reads) with each moving slot's writers. It builds unit-scale static and pooled rest geometry through the live stampers and lists the global step scale plus every non-unit field-scope clamp, its instance/instruction range, and how many shapes share it, then each program's segments (rigid ones counted). Animated prototypes use the pooled path. Text-bearing prototypes report clamp inspection unavailable because the offline command has no resolved font atlas; inspect `world.budget` in the render host. Field bounds are not measured GPU-time or march-count multipliers. Defaults to every prototype carrying a creation document; a geometry inspection failure exits 1.
-- `puck creation shape --world <path> --prototype <id> [--shape <name>...]`—the offline twin of the in-engine `creation.shape`: one line per shape (every shape, or the named ones in the order named) with its authored type, profile, lift, scale and facets, `lowered=` the instructions the renderer emits for the shape alone, `distance=exact`, `bound gain=<g>` (the field is at least `g` times the distance: a non-uniform `Scale` or the superellipsoid gauge) or `uncertified` (a warp, field op, path or sweep), `step=` the march clamp a warp or blend bakes, `cpu=` whether the fixed-point evaluator interprets it as the renderer draws it (the render reading the mesh audit measures a bake against; a regular polygon is the one lowering it refuses), `contact=` what deterministic contact makes of it on a solid placement, and `contact-omits=` the instructions contact drops, under a summary line counting each verdict. It reads the creation canonical and in the engine frame, as a boot composes it. Exit codes: 0 read, 1 the file did not load, 2 an unknown prototype or shape name.
+- `puck creation stats --world <path> [--prototype <id> [--choose <register>=<value>...]]`—with `--choose`, reads the prototype composed with the attachments its look's attachment choices pick when each named `state.body` register holds that whole value (an unnamed one its initial value), printing the composition's identity and the rows it was composed from first; a register no choice reads, or a prototype no look with choices wears, exits 2. Without it, reports a creation's expanded field work, bake groups and encoded program/pose bytes, counts by primitive and blend op, and which shapes use domain ops, onion, twist, bend, rounding, dilate, lift, chamfer, or a panel, plus palette slot usage, named flare/shear/bumps/erode/cells shapes, each part's shapes, and for an animated creation a rig line (drivers, clips, effectors, terms, moving slots, reach and reads) with each moving slot's writers. It builds unit-scale static and pooled rest geometry through the live stampers and lists the global step scale plus every non-unit field-scope clamp, its instance/instruction range, and how many shapes share it, then each program's segments (rigid ones counted). Animated prototypes use the pooled path. Text-bearing prototypes report clamp inspection unavailable because the offline command has no resolved font atlas; inspect `world.budget` in the render host. Field bounds are not measured GPU-time or march-count multipliers. Defaults to every prototype carrying a creation document; a geometry inspection failure exits 1, and a file that does not load exits 2.
+- `puck creation shape --world <path> --prototype <id> [--shape <name>...]`—the offline twin of the in-engine `creation.shape`: one line per shape (every shape, or the named ones in the order named) with its authored type, profile, lift, scale and facets, `lowered=` the instructions the renderer emits for the shape alone, `distance=exact`, `bound gain=<g>` (the field is at least `g` times the distance: a non-uniform `Scale` or the superellipsoid gauge) or `uncertified` (a warp, field op, path or sweep), `step=` the march clamp a warp or blend bakes, `cpu=` whether the fixed-point evaluator interprets it as the renderer draws it (the render reading the mesh audit measures a bake against; a regular polygon is the one lowering it refuses), `contact=` what deterministic contact makes of it on a solid placement, and `contact-omits=` the instructions contact drops, under a summary line counting each verdict. It reads the creation canonical and in the engine frame, as a boot composes it. Exit codes: 0 read, 2 a file that did not load or an unknown prototype or shape name.
 
 `creation stats` also constructs the whole world's deterministic contact field
 through the runtime builder, including solid placements and screens. This runs
@@ -4382,6 +4397,58 @@ even with `--prototype` or when text prevents render-clamp inspection. It report
 the unsupported operation, including residual nonuniform `Scale`. Non-solid
 placements and unplaced prototypes need no contact representation. Acceptance
 does not imply render/contact parity: presentation-only facets remain omitted.
+
+`puck creation preview --world <path> --prototype <id> --output <dir> [--views
+<list>] [--size WxH] [--shading smooth|flat] [--open-edges false] [--level
+<n>] [--wait <seconds>]` draws a creation from many sides with no device, so a
+sculpting lane sees a change before a windowed batch. Its bake takes the heavy
+lease and host admission itself ([the lease](#puck-leaseshared-machine-work)),
+as a `Step` for a creation of one group, and the bake time it prints leaves the
+wait out. It composes the rest scene and plans the
+groups as `mesh audit` does, keeps the groups of the first body or placement
+that stands the prototype, bakes them on the CPU (`MeshCpuBake`, the bake
+`mesh audit --cpu` measures), and joins their meshes in the creation's
+frame (−Z the front, +X the subject's own right): a body's groups through the
+body, a placement's through its first pooled group's slot, a static
+placement's kept as placed. `Puck.Cli.Mesh.MeshRaster` scan-converts each view
+(the rasteriser `--images` also uses) and `Puck.Assets.PngEncoder` writes it.
+It writes one PNG per view, `<prototype>-<view>.png`, and
+`<prototype>-sheet.png`, a grid of them all; each image carries a caption strip
+naming the view, its span and what the image leaves out. A prototype no look,
+body or placement of the world stands has no geometry to bake and is refused.
+
+- `--views` takes the standard names (`front`, `back`, `left`, `right`,
+  `front-left`, `front-right`, `back-left`, `back-right`, `top`, `below`; `all`
+  and the default are every one) and named views, `name=azimuth,elevation` in
+  degrees about the creation's frame (azimuth 0 stands before the front, its −Z
+  side; +90 on the subject's own left, its −X side; elevation 90 from above),
+  with `,x,y,z,halfWidth` a close window of that half width in metres about a
+  point in the creation's frame. Commas separate standard names in one
+  `--views` value, so each named view goes in a `--views` of its own. A close
+  window's point is in the creation's frame at the placement's scale, measured
+  from the creation's origin (a perched bird's feet), not in the creation's unit-scale numbers. The three-quarter views
+  stand 18 degrees above the horizon. Each view frames the whole mesh, so
+  its span is printed; a named close window fixes its own.
+- Lighting is one light fixed in the camera's frame, so every view is lit
+  alike. A triangle shows its material's palette albedo, which the render path
+  writes unconverted (`HexColor`); paints, insets, wear and every other layer
+  are omitted, an animated creation is drawn at its pooled rest pose, and each
+  image's caption says so. `--shading flat` lights each triangle by its own face
+  normal, which shows the tessellation.
+- `--level <n>` draws each group at level `n` of its collapse chain
+  (`SdfMeshAudit.Surface`, clamped to a group's last level), the geometry a view
+  draws where that level's error projects under a pixel; zero, the default,
+  draws the merged surface. Where two parts meet, the level a close view draws
+  is what to judge: each draw takes its level apart from the others, and a
+  union crease's contour defects grow with the level.
+- Magenta is a triangle seen from behind (the mesh's inside showing, which a
+  closed surface never does); red is a triangle holding an open edge
+  (`--open-edges false` drops it); a darker line is a depth step, which parts
+  overlapping shapes of one colour.
+- It prints the triangles, groups, open and non-manifold edges (the groups
+  holding the most), the extents in the creation's frame and the program material
+  ids by triangle count. Exit codes: 0 written; 2 the world failed to load, a
+  usage error, or the prototype baked no surface.
 
 ## `puck reach`—spawn and walk reach
 
@@ -4614,58 +4681,6 @@ stored mesh only when nothing but the scene emits into the program. Exit codes:
 0 every selected group reported; 1 the world failed to load, or no selected
 group had a stored mesh (with how to store them); 2 a usage error.
 
-`puck mesh preview --world <path> --prototype <id> --output <dir> [--views
-<list>] [--size WxH] [--shading smooth|flat] [--open-edges false] [--level
-<n>] [--wait <seconds>]` draws a creation from many sides with no device, so a
-sculpting lane sees a change before a windowed batch. Its bake takes the heavy
-lease and host admission itself ([the lease](#puck-leaseshared-machine-work)),
-as a `Step` for a creation of one group, and the bake time it prints leaves the
-wait out. It composes the rest scene and plans the
-groups as `mesh audit` does, keeps the groups of the first body or placement
-that stands the prototype, bakes them on the CPU (`MeshCpuBake`, the bake
-`mesh audit --cpu` measures), and joins their meshes in the creation's
-frame (−Z the front, +X the subject's own right): a body's groups through the
-body, a placement's through its first pooled group's slot, a static
-placement's kept as placed. `Puck.Cli.Mesh.MeshRaster` scan-converts each view
-(the rasteriser `--images` also uses) and `Puck.Assets.PngEncoder` writes it.
-It writes one PNG per view, `<prototype>-<view>.png`, and
-`<prototype>-sheet.png`, a grid of them all; each image carries a caption strip
-naming the view, its span and what the image leaves out. A prototype no look,
-body or placement of the world stands has no geometry to bake and is refused.
-
-- `--views` takes the standard names (`front`, `back`, `left`, `right`,
-  `front-left`, `front-right`, `back-left`, `back-right`, `top`, `below`; `all`
-  and the default are every one) and named views, `name=azimuth,elevation` in
-  degrees about the creation's frame (azimuth 0 stands before the front, its −Z
-  side; +90 on the subject's own left, its −X side; elevation 90 from above),
-  with `,x,y,z,halfWidth` a close window of that half width in metres about a
-  point in the creation's frame. Commas separate standard names in one
-  `--views` value, so each named view goes in a `--views` of its own. A close
-  window's point is in the creation's frame at the placement's scale, measured
-  from the creation's origin (a perched bird's feet), not in the creation's unit-scale numbers. The three-quarter views
-  stand 18 degrees above the horizon. Each view frames the whole mesh, so
-  its span is printed; a named close window fixes its own.
-- Lighting is one light fixed in the camera's frame, so every view is lit
-  alike. A triangle shows its material's palette albedo, which the render path
-  writes unconverted (`HexColor`); paints, insets, wear and every other layer
-  are omitted, an animated creation is drawn at its pooled rest pose, and each
-  image's caption says so. `--shading flat` lights each triangle by its own face
-  normal, which shows the tessellation.
-- `--level <n>` draws each group at level `n` of its collapse chain
-  (`SdfMeshAudit.Surface`, clamped to a group's last level), the geometry a view
-  draws where that level's error projects under a pixel; zero, the default,
-  draws the merged surface. Where two parts meet, the level a close view draws
-  is what to judge: each draw takes its level apart from the others, and a
-  union crease's contour defects grow with the level.
-- Magenta is a triangle seen from behind (the mesh's inside showing, which a
-  closed surface never does); red is a triangle holding an open edge
-  (`--open-edges false` drops it); a darker line is a depth step, which parts
-  overlapping shapes of one colour.
-- It prints the triangles, groups, open and non-manifold edges (the groups
-  holding the most), the extents in the creation's frame and the program material
-  ids by triangle count. Exit codes: 0 written; 2 the world failed to load, a
-  usage error, or the prototype baked no surface.
-
 `puck mesh scene --world <path> [--change <label text>] [--wait <seconds>]` times the irradiance
 volume's CPU trace scene (`SdfMeshIrradianceScene`) over the static meshes the
 store holds for the world's rest scene, with no device, holding the heavy lease
@@ -4859,13 +4874,13 @@ formatter for every source kind.
 
 ```text
 puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--entry <world>...] [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--profile <n>] [--strict] [--update-assets]
-puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
+puck decompile <document.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
 puck embed cluster <input> --clusters <n> [--space <name>] [--epochs <n>] [--seed <n>] [--fork] [--batch-size <n>] [--peak-step <x>] [--finalization <mode>] [--slow-half-life <epochs>] [--puck-table <name>]
 puck eval <source.puck> <expression>
 puck symbol <source.puck> <name> [--uses] [--root <directory>] [--not <glob>...] [--json] [--quiet]
-puck lint <path> [--strict]
+puck lint <path> [--strict] [--json]
 puck lsp
 puck migrate <name> <path> [--check] [--keep]
 ```
@@ -4876,7 +4891,9 @@ It prints a standalone Puck value, including records and lists.
 point in gallery coordinates. Pass `"galleryAt(galleryFrame, timeButtonAt)"`
 to read the same point in world coordinates. Diagnostics point to the authored
 source or to `<expression>` for an error in the command-line expression.
-Exit **0** means a value, **1** an evaluation or source error, and **2** an unreadable source.
+Exit **0** means a value, **1** an expression that does not parse or evaluate,
+and **2** a source with no scope to evaluate in: unreadable, unparsable, or
+whose imports or declarations do not resolve.
 
 `symbol` resolves an exact name in the supplied source's scope and prints where
 it was declared. `--uses` adds the authored uses of that declaration across the
@@ -4892,12 +4909,29 @@ declaration matched, **1** none matched, and **2** a source that does not parse
 or resolve its imports, or a usage error. `puck declarations` and
 `puck references` answer the same questions of C# code.
 
+`lint` reports everything the editor shows for a source—the compile, the
+linter's rules, the composed world's validation and the reference lint—and, for
+a root a World starts, everything `compile --validate` adds: its `test` blocks'
+expectations compiled over the composed world, and every document its
+references reach admitted as a running World admits it
+(`WorldSemanticValidator.ValidateRuntimeReach`, the one definition both verbs
+run). It writes nothing. A directory is walked as `puck search` walks it, so
+build output, agent worktrees and the read-only `experimental/` tree below it
+are left out, and the run then reports the library declarations no source of
+the directory reads. A finding another file owns prints once, under the first
+source that composes it. `--json` writes one object per finding (`path`,
+`line`, `column`, `severity`, `code`, `message`) on standard output instead of
+the report. Exit **0** means no finding fails, **1** an error or, with
+`--strict`, a warning, and **2** a path that does not exist, is not a `.puck`
+source or holds none, or a source that cannot be read; a refusal is never
+hidden by findings elsewhere in the run.
+
 `lsp` serves an editor over stdin and stdout:
 
 - diagnostics, completion, formatting and code actions;
 - hover and go-to-definition, across imports;
 - signature help inside a template or function call, with the parameter the cursor fills marked and the comment above the declaration;
-- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does;
+- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library` does;
 - find references, which reads the same declarations and uses as `symbol --uses` (`DocumentSymbolUses`), across the workspace's `worlds/` sources, using an open buffer's text in place of its file;
 - inlay hints:
   - the value each computed top-level `let` in view folds to, evaluated for at most a quarter second per request;
@@ -5078,7 +5112,12 @@ Every verb that validates or composes a world document—`compile --validate`,
 does at boot, so a document naming a shipped `screens[]` engine validates
 identically here and there.
 
-`decompile` writes beside its source when `--output` is omitted. An import path
+`decompile` writes the source compile reads the document from, beside it, when
+`--output` is omitted: `<name>.world.json` and `<name>.cartridge.json` as
+`<name>.puck`, any other `<stem>.json` as `<stem>.puck`; an existing file is
+replaced only with `--overwrite`. Its exit
+codes are **0** written and **2** a document it cannot read, decompile or write.
+An import path
 inside the document resolves relative to the `.puck` file, so a round trip must
 write the `.puck` next to the JSON it came from. Pass `--embeddings <file.embeddings.json>`
 to decompile vector cell arrays back into their original authored text literals when present
@@ -5115,7 +5154,9 @@ query requires no embedding provider.
 
 `migrate` applies one registered rewrite—a `PuckMigration`, written against
 `Puck.Transpiler.Rewriting.PuckSyntaxRewriter`—to every `.puck` source under a
-directory, or to one named file, and prints each result through the same printer
+directory, chosen by the walk `puck search` uses (never build output, another
+agent's worktree, or the read-only `experimental/` tree below the directory), or
+to one named file, and prints each result through the same printer
 `puck format` uses. Every comment comes back as its author wrote it, and the run
 enforces that: the comments of each migrated source, in reading order, must
 equal the comments it started with, unless the migration declares
@@ -5151,16 +5192,6 @@ rewrites and held to the migration's own verdict, and every source is restored
 when one fails, unless `--keep` asks for the rewritten sources to stay so the
 failures can be read and finished by hand.
 
-`puck migrate frame <path>` is that kind. It converts every `puck.creation.v1`
-creation, written in the retired author frame (x and z mirrored), into a
-`puck.creation.v2` creation in the engine's own frame, so it draws, collides and
-moves exactly as before.
-The schema version is its marker: a `v2` creation is left alone, so a second run
-changes nothing. Run it over the whole `worlds` tree, so it sees every template
-and function a creation reads; a template or function both a `v1` and a `v2`
-creation reach is refused by name for conversion by hand. Its proof is each
-document compared with the retired conversion of what it compiled to before.
-
 Exit codes: **0** success, **1** diagnostics at or above the failing severity
 (`--strict` promotes warnings; `migrate --check` uses it for work outstanding),
 **2** usage error, unreadable input, or a refused `migrate` run.
@@ -5176,9 +5207,9 @@ once.
 
 ```text
 puck format [<root=.>] [--check] [--allow-unchecked] [--configuration <name=Release>]
-            [--only attr-order,member-groups,member-spacing,member-order,null-pattern,
-                    string-merge,paren-clarity,logical-lines,arg-lines,ternary-lines,
-                    init-order,trailing-comma,decl-spacing,literal-var,named-args,puck]
+            [--only attr-order,member-spacing,member-order,null-pattern,string-merge,
+                    paren-clarity,init-order,trailing-comma,decl-spacing,literal-var,
+                    named-args,puck]
 puck format --file-list <json-array-of-paths> [--check] [--allow-unchecked] [--configuration <name>] [--only <passes>]
 ```
 
@@ -5187,8 +5218,9 @@ directory. The walk takes every `.cs` and `.puck` file under it that the shared
 `FileWalk` admits (git's view of the tree, so nothing ignored), skips the
 quarantined `experimental` trees, and skips any subtree carrying a `.noformat`
 marker file (such as spelling-equivalence fixtures that must keep alternate
-spellings intact). Generated C# (`*.g.cs`, `*.generated.cs`) is
-never formatted.
+spellings intact). Generated C# (`*.g.cs`, `*.generated.cs`, or a source
+whose first five lines carry an `<auto-generated` header) is never formatted,
+whether the walk, a `--file-list` or `puck pull-request format` names it.
 
 `--file-list` takes the path of a JSON file holding an array of paths, and both
 the file and its entries resolve against the working directory. It replaces
@@ -5287,31 +5319,24 @@ formatter process's own command line. A path that matches no file matches
 nothing without saying so. Every invocation runs, and the phase reports the
 worst of them.
 
-| Pass | Rewrite | In the bare-`format` set |
-|---|---|---|
-| `attr-order` | one attribute per list/line, alphabetized. | yes |
-| `member-spacing` | blank-line grouping between type members; a field's kind is its storage class (const / static readonly / static / readonly / mutable), and initializer-coupled fields/properties share one kind, so each `member-groups` group is one blank-line-delimited unit. | yes |
-| `member-order` | a const block or uncoupled property block (same kind + scope) sorted by name; non-const fields and initializer-coupled properties are never reordered, and layout-sensitive/attributed, partial, or directive-bearing types stay as written. | yes |
-| `null-pattern` | compiler-resolved `== null` / `!= null` → `is null` / `is not null`; pointer, dynamic/error-bound, and user-defined equality comparisons stay unchanged. | yes |
-| `string-merge` | `+` of two string/interpolated literals → one literal (`"a" + $"b{x}"` → `(string)$"ab{x}"`), so message text is searchable contiguously. The explicit cast preserves the concatenation's string type and overload binding. A seam carrying a comment, a verbatim/raw interpolated operand, and any non-literal operand are left alone. | yes |
-| `paren-clarity` | explicit precedence parens (`((0 == a) \|\| (0 == b))`), casts included (`((uint)sets.Length)`—bare only under checked/unchecked and as a ternary branch). | yes |
-| `init-order` | object-initializer members alphabetized when every right-hand value is syntactically reorder-safe. Setter invocation order still changes; use only where those setters are order-independent (auto-properties and fields satisfy that boundary). | yes |
-| `trailing-comma` | trailing comma on a multi-line initializer's last element; a `{ key, value }` element initializer, which admits none, is left as written. | yes |
-| `decl-spacing` | one blank line between a local-declaration run and the next statement. | yes |
-| `literal-var` | `uint x = 0;` → `var x = 0U;` for suffix-bearing primitives. | yes |
-| `named-args` | call arguments named and alphabetized (semantic). | yes |
-| `puck` | every `.puck` source parsed and printed back (see above). | yes |
-| `member-groups` | fields, properties, and methods each gathered at their first occurrence. Fields use kind order (const → static readonly → static → instance readonly → instance mutable), then accessibility scope, then name; properties and methods use accessibility scope then name, with overloads stable in source order. Struct/record-struct instance-field declarations stay fixed, while constants, static fields, properties, and methods still group; on an unattributed struct this opt-in may change generated auto-property backing-field order. Complete declarations move, so comments and attributes travel with them. Initializer-coupled movable members stay together in source order. A type is left as written when moving could change behavior: attributed or partial types, members carrying `#directives`, or a coupled member that would cross a fixed field or field-like event initializer. | `--only` |
-| `logical-lines` | multi-operand `&&`/`\|\|` one operand per line, operator trailing. | `--only` |
-| `arg-lines` | a call with >1 argument: one argument per line, hanging close paren. | `--only` |
-| `ternary-lines` | `c ? t : f` across three lines, operators leading; a statement-ending paren-wrapped ternary's trailing close parens hang at the root's indent. | `--only` |
+A bare `format` runs every pass, in this order; `--only` narrows a run to the
+passes it names.
 
-The three vertical line-wrappers stay opt-in because their one-per-line layout
-is a deliberate choice, not a baseline; `member-groups` stays opt-in because
-regrouping a type's declarations changes source and metadata order and is a
-reorganization to ask for, not a convention to drift into. Run it with the
-default set (or run a bare `format` after it) so `member-spacing` renormalizes
-the blank lines the moved declarations carried along.
+| Pass | Rewrite |
+|---|---|
+| `attr-order` | one attribute per list/line, alphabetized. |
+| `member-spacing` | blank-line grouping between type members; a field's kind is its storage class (const / static readonly / static / readonly / mutable), and initializer-coupled fields/properties share one kind, so each storage class and the coupled block is one blank-line-delimited unit. |
+| `member-order` | a const block or uncoupled property block (same kind + scope) sorted by name; non-const fields and initializer-coupled properties are never reordered, and layout-sensitive/attributed, partial, or directive-bearing types stay as written. |
+| `null-pattern` | compiler-resolved `== null` / `!= null` → `is null` / `is not null`; pointer, dynamic/error-bound, and user-defined equality comparisons stay unchanged. |
+| `string-merge` | `+` of two string/interpolated literals → one literal (`"a" + $"b{x}"` → `(string)$"ab{x}"`), so message text is searchable contiguously. The explicit cast preserves the concatenation's string type and overload binding. A seam carrying a comment, a verbatim/raw interpolated operand, and any non-literal operand are left alone. |
+| `paren-clarity` | explicit precedence parens (`((0 == a) \|\| (0 == b))`), casts included (`((uint)sets.Length)`—bare only under checked/unchecked and as a ternary branch). |
+| `init-order` | object-initializer members alphabetized when every right-hand value is syntactically reorder-safe. Setter invocation order still changes; use only where those setters are order-independent (auto-properties and fields satisfy that boundary). |
+| `trailing-comma` | trailing comma on a multi-line initializer's last element; a `{ key, value }` element initializer, which admits none, is left as written. |
+| `decl-spacing` | one blank line between a local-declaration run and the next statement. |
+| `literal-var` | `uint x = 0;` → `var x = 0U;` for suffix-bearing primitives. |
+| `named-args` | call arguments named and alphabetized (semantic). |
+| `puck` | every `.puck` source parsed and printed back (see above). |
+
 Required braces are `.editorconfig`'s job (`IDE0011`, `csharp_prefer_braces`),
 applied by `dotnet format style`.
 
@@ -5338,23 +5363,16 @@ unparseable source, or a tool failure.
 - **Annotated code is left alone.** The four reordering passes (`attr-order`,
   `member-order`, `init-order`, `named-args`) reassign trivia by *slot*, so a
   reorder would leave a comment—or an `#if`—describing whichever element
-  moved under it; the three line-wrappers (`logical-lines`, `arg-lines`,
-  `ternary-lines`) reissue their layout slots outright, so a comment in one would
-  be deleted. The syntax-only write guard sees neither: both rewrites still
-  parse. All seven therefore decline a construct carrying a comment or a
+  moved under it. The syntax-only write guard cannot see that: the rewrite still
+  parses. All four therefore decline a construct carrying a comment or a
   preprocessor directive in **any slot they touch**, separators, operators and
   delimiters included—a comment written after a comma belongs to the comma, not
   to either neighbour, and a slot-preserving reorder would strand it.
-- **`member-groups` moves complete declarations.** A field, property, or method
-  keeps its attributes and leading/trailing comments when it moves. A type with
-  any preprocessor directive is left as written because a directive's guarded
-  region cannot safely be inferred from syntax trivia alone.
-- **Declaration and attribute order is observable metadata.** `attr-order`,
-  `member-order`, and `member-groups` deliberately establish source order. Code
-  that consumes reflection order, default JSON property order, sequential struct
-  layout, or byte-exact metadata must use explicit ordering/layout contracts or
-  leave the relevant reorderer off. `member-groups` additionally calls out its
-  auto-property backing-field boundary in the pass table above.
+- **Declaration and attribute order is observable metadata.** `attr-order` and
+  `member-order` deliberately establish source order. Code that consumes
+  reflection order, default JSON property order, sequential struct layout, or
+  byte-exact metadata must use explicit ordering/layout contracts or leave the
+  relevant reorderer off.
 - **Semantic rewrites read the compiler, not the syntax.** `null-pattern`
   declines pointer, dynamic/error-bound, and overloaded-equality comparisons, and
   unresolved comparisons stay unchanged; `named-args` reads parameter names off
@@ -5453,14 +5471,18 @@ instantiation and name collisions—the five places a text search is wrong.
 
 ```text
 puck references <name>   references to a source symbol, solution-wide
-  --declarations      declarations only, no reference search
-  --implementers      implementations of an interface or interface member
-  --overrides         overrides of a virtual/abstract member
-  --derived           derived types
+  --relation <r>      what each matched declaration reports (default ref):
+                      ref       its references, solution-wide
+                      decl      the declaration alone (with --metadata, a referenced assembly's too)
+                      impl      implementations of an interface or interface member
+                      override  overrides of a virtual/abstract member
+                      derived   derived types
   --containing <frag> keep declarations whose display string contains frag
   --contains          treat <name> as a substring, not an exact simple name
   --ignore-case       case-insensitive name match
-  --kind <k,k>        type, member, namespace (default: type,member)
+  --kind <k,k>        type, member, namespace, or class, struct, record, interface,
+                      enum, delegate, ctor, method, property, field, event
+                      (default: type,member)
   --solution <path>   default: the nearest .slnx walking up from the cwd
   --project <path>    load one project instead
   --configuration <c> build configuration (default Release)
@@ -5475,13 +5497,16 @@ Records only on stdout, `path:line:col` first so a line parses like a `search`
 hit:
 
 ```text
-src/Puck.Abstractions/Memory/AllocatorExtensions.cs:14:24 decl Method Puck…AllocatorExtensions.Alloc(Puck…IAllocator, nint)
-src/Puck.Vulkan/Apis/VulkanNativeCommandBufferRecordingApi.cs:347:35 ref Method Puck…AllocatorExtensions.Alloc(Puck…IAllocator, nint)
+src/Puck.Abstractions/Memory/AllocatorExtensions.cs:14:24 decl method Puck…AllocatorExtensions.Alloc(Puck…IAllocator, nint)
+src/Puck.Vulkan/Apis/VulkanNativeCommandBufferRecordingApi.cs:347:35 ref method Puck…AllocatorExtensions.Alloc(Puck…IAllocator, nint)
 ```
 
-Records are grouped by resolved definition (display string, then documentation
-comment id) and sorted by position within a group, so two runs over an unchanged
-tree are byte-identical. Exit codes: **0** a declaration matched, **1** none did,
+Each matched declaration prints its `decl` lines, then the lines of the
+`--relation` (`ref`, `impl`, `override` or `derived`); the kind column and
+`--kind` share one vocabulary with `puck declarations`, so a query moves between
+the tiers unchanged. Records are grouped by resolved definition (display string,
+then documentation comment id) and sorted by position within a group, so two
+runs over an unchanged tree are byte-identical. Exit codes: **0** a declaration matched, **1** none did,
 **2** usage error or workspace load failure.
 
 The declaration search runs at the widest symbol filter and applies `--kind`
@@ -5532,24 +5557,25 @@ restore, no project system—so it covers files no project compiles.
 ```text
 puck declarations [path ...]   declaration inventory, parse-only (default path: cwd)
   --glob <glob> / --not <glob>   include/exclude globs, the same matcher search uses
-  --kind <k,k>       class, struct, record, interface, enum, delegate,
-                     method, property, field, event, ctor
-  --name <frag>      declared simple name contains frag
+  --kind <k,k>       type, member, or class, struct, record, interface, enum,
+                     delegate, ctor, method, property, field, event (default: type)
+  --name <name>      declared simple name is exactly name
+  --contains         treat --name as a substring of the declared name
+  --ignore-case      case-insensitive --name match
   --base <frag>      base list contains frag (types only)
   --attribute <frag> an attribute name contains frag
   --members          list members inside each type (implied by a member --kind)
-  --doc              also emit XML-doc cref targets, filtered by --name alone
   --json / --quiet / -h
 ```
 
-Output is `path:line:col decl <kind> <qualified name>[ : <base list>]`, sorted by
-path then position, with a `cref` relation under `--doc`. One record is always
-one line: base lists, parameter lists and crefs written across source lines are
-rendered from their tokens alone, so comments between them are dropped, two
-tokens the source separated are separated by one space, and the `///` opening a
-continued line of a documentation comment is a continuation rather than a
-separator—a cref split across two lines still reads as one dotted path.
-`--name` and `--base` filter that same rendered form. Both record forms report
+`--name`, `--contains`, `--ignore-case` and `--kind` take what `puck references`
+takes (only `references` takes `namespace`), so a query moves between the tiers
+unchanged; documentation `cref` uses are references, which `puck references`
+reports. Output is `path:line:col decl <kind> <qualified name>[ : <base list>]`,
+sorted by path then position. One record is always one line: base lists and
+parameter lists written across source lines are rendered from their tokens
+alone, so comments between them are dropped and two tokens the source separated
+are separated by one space. `--base` filters that same rendered form. Both record forms report
 the kind `record`, and an extension block, which names nothing, is reported as
 its members' enclosing static class rather than as a declaration of its own.
 Same exit codes as `references`, and a path that names nothing is a usage error
@@ -5910,7 +5936,7 @@ Admission rotates between lanes and is first come, first served within a lane. A
 
 Heavy suites in `gate` and `affected` use this same lease through admission
 and execution, and so does every verb that bakes, audits or traces in its own
-process rather than in a World it starts (`mesh audit`, `mesh preview`,
+process rather than in a World it starts (`mesh audit`, `creation preview`,
 `mesh scene`), and the browser engine's publish (`official engine`, and
 `official build` without `--engine`): each takes it through `WorldAdmission.HoldHeavy`
 (`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
@@ -5918,7 +5944,7 @@ wrapped in `puck lease heavy` by hand. A run that reads every group (`mesh
 scene`, or `mesh audit` with no `--group` or `--prototype`) takes the lease
 right after its arguments are read, before it loads the document, whose
 compiled form alone holds over a gigabyte. A filtered run takes it once the
-world is composed and planned; `mesh preview` always names one prototype and
+world is composed and planned; `creation preview` always names one prototype and
 takes it the same way. The verb waits with the wait lines above for at most
 its `--wait` seconds (`CliLease.DefaultWait`, two hours, by default; `--wait 0`
 refuses at once), and is refused with exit 2 and the reason on one line. Two

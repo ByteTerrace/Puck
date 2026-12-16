@@ -19,7 +19,7 @@ public static partial class CompileCommand {
 
     // The documents the checkout holding `sourcePath` holds out of validation, as full paths: none outside a checkout, or
     // in one without the list.
-    private static IReadOnlyCollection<string> HeldWorlds(string sourcePath) {
+    internal static IReadOnlyCollection<string> HeldWorlds(string sourcePath) {
         if (RepositoryPaths.FindRootAbove(start: (Path.GetDirectoryName(path: Path.GetFullPath(path: sourcePath)) ?? sourcePath)) is not { } root) {
             return [];
         }
@@ -192,12 +192,11 @@ public static partial class CompileCommand {
                     // A test world's expectations compile at its install; compiling them here refuses offline what
                     // that install would.
                     if (validate && (validated is not null) && !diagnostics.HasErrors) {
-                        WorldSemanticValidator.ValidateTestRules(composedRoot: validated, diagnostics: diagnostics, loweredRoot: output.Json, tests: output.TestWorlds);
-                        // What the root's portals, screens, sky layers, adjacencies and followed rows start, it admits
-                        // at run time; a destination that would refuse is refused here instead, as is one the checkout
-                        // holds out of validation.
-                        WorldSemanticValidator.ValidateReachedDocuments(catalogFingerprint: fingerprint, composedRoot: validated, diagnostics: diagnostics, known: outputs.Select(selector: static named => named.Name),
-                            machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath, held: HeldWorlds(sourcePath: sourcePath), heldBy: HeldWorldsList);
+                        // What the root's tests install and what its portals, screens, sky layers, adjacencies and
+                        // followed rows start, it admits at run time; one that would refuse is refused here instead, as
+                        // is a destination the checkout holds out of validation. puck lint runs the same checks.
+                        WorldSemanticValidator.ValidateRuntimeReach(catalogFingerprint: fingerprint, composedRoot: validated, diagnostics: diagnostics, held: HeldWorlds(sourcePath: sourcePath), heldBy: HeldWorldsList,
+                            known: outputs.Select(selector: static named => named.Name), loweredRoot: output.Json, machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath, tests: output.TestWorlds);
                     }
 
                     // A world refused for its work alone is the one whose sheet matters most, so a composed world is priced

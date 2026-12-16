@@ -24,6 +24,15 @@ public sealed record WorldSourceDiagnosis(DiagnosticBag Diagnostics, DocumentNod
         ((compilation.Worlds.Count > 0) || (compilation.Json is not null))
     );
 }
+/// <summary>What a whole-source check (<c>puck lint</c>, <c>puck compile --validate</c>) adds to the semantic tier for a
+/// root a running World starts: each <c>test</c> block's expectations compiled over the composed world, as installing the
+/// test world compiles them, and every document the root's references reach admitted as the World admits it
+/// (<see cref="WorldSemanticValidator.ValidateRuntimeReach"/>). An editor's diagnosis leaves them out: admitting every
+/// reached document costs as much as the documents it reaches.</summary>
+/// <param name="Held">The full paths of documents held out of every validation but their own; a reference that reaches
+/// one is refused.</param>
+/// <param name="HeldBy">What holds the <paramref name="Held"/> documents, named in each refusal.</param>
+public sealed record WorldReachChecks(IReadOnlyCollection<string> Held, string HeldBy);
 /// <summary>Everything an author is told about one <c>.puck</c> source: what the parse, the lowering, the lint, the
 /// engine's own validation of the composed world, and the reference lint each report. <c>puck lint</c> and the
 /// language server both publish exactly this, so a refusal one reports is a refusal the other reports.</summary>
@@ -50,6 +59,8 @@ public static class WorldSourceDiagnostics {
     /// when omitted.</param>
     /// <param name="libraries">Collects which library declarations the source declares and reads, for a lint over
     /// several sources; <see langword="null"/> collects nothing.</param>
+    /// <param name="reach">The runtime-reach checks a whole-source check adds (<see cref="WorldReachChecks"/>);
+    /// <see langword="null"/> runs none.</param>
     /// <returns>Every diagnostic, in the order the stages ran.</returns>
     public static DiagnosticBag Diagnose(
         string source,
@@ -60,7 +71,8 @@ public static class WorldSourceDiagnostics {
         string catalogFingerprint = "",
         CancellationToken cancellationToken = default,
         WorldCompileSession? session = null,
-        PuckLibraryUse? libraries = null
+        PuckLibraryUse? libraries = null,
+        WorldReachChecks? reach = null
     ) {
         var diagnosis = DiagnoseSource(
             cancellationToken: cancellationToken,
@@ -79,7 +91,8 @@ public static class WorldSourceDiagnostics {
             cancellationToken: cancellationToken,
             catalogFingerprint: catalogFingerprint,
             diagnosis: diagnosis,
-            machines: machines
+            machines: machines,
+            reach: reach
         ));
 
         return diagnosis.Diagnostics;
@@ -171,12 +184,15 @@ public static class WorldSourceDiagnostics {
     /// <param name="catalogFingerprint">The stable metadata fingerprint for composition under
     /// <paramref name="machines"/>.</param>
     /// <param name="cancellationToken">Cancels the tier between its stages.</param>
+    /// <param name="reach">The runtime-reach checks a whole-source check adds (<see cref="WorldReachChecks"/>), run on
+    /// each root whose composed validation passed; <see langword="null"/> runs none.</param>
     /// <returns>The semantic tier's diagnostics alone; the source tier's are left as they were.</returns>
     public static DiagnosticBag DiagnoseSemantic(
         WorldSourceDiagnosis diagnosis,
         IMachineValidationCatalog? machines = null,
         string catalogFingerprint = "",
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        WorldReachChecks? reach = null
     ) {
         ArgumentNullException.ThrowIfNull(argument: diagnosis);
 
@@ -189,6 +205,14 @@ public static class WorldSourceDiagnostics {
         var compilation = diagnosis.Compilation!;
         var sourcePath = diagnosis.SourcePath;
         var sourceCompilation = Composition.WorldCompiledSource.From(compilation: compilation);
+        // What a running World would also refuse of a validated root, as compile --validate checks it, once the root's
+        // own validation found nothing.
+        void Reach(System.Text.Json.Nodes.JsonObject lowered, System.Text.Json.Nodes.JsonObject composed, IReadOnlyList<WorldTestWorld> tests, SourceMap? map, string path) {
+            if ((reach is not null) && !diagnostics.HasErrors && WorldSemanticValidator.IsRootDocument(loweredJson: lowered)) {
+                WorldSemanticValidator.ValidateRuntimeReach(catalogFingerprint: catalogFingerprint, composedRoot: composed, diagnostics: diagnostics, held: reach.Held, heldBy: reach.HeldBy,
+                    known: compilation.DocumentNames(sourcePath: path), loweredRoot: lowered, machines: machines, sourceMap: map, sourcePath: path, tests: tests);
+            }
+        }
 
         if (compilation.Worlds.Count > 0) {
             foreach (var output in compilation.Worlds) {
@@ -204,6 +228,7 @@ public static class WorldSourceDiagnostics {
                         sourceMap: output.SourceMap,
                         sourcePath: sourcePath
                     ) is { } composedWorld) {
+                        Reach(composed: composedWorld, lowered: output.Json, map: output.SourceMap, path: sourcePath, tests: output.TestWorlds);
                         PuckLinter.LintReferences(catalogFingerprint: catalogFingerprint, composed: composedWorld, diagnostics: diagnostics, document: output.Json, machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath);
                     }
                 } else if (output.Json["imports"] is null) {
@@ -243,6 +268,7 @@ public static class WorldSourceDiagnostics {
             sourcePath: sourcePath
         ) is { } composed) {
             cancellationToken.ThrowIfCancellationRequested();
+            Reach(composed: composed, lowered: json, map: sourceMap, path: sourcePath, tests: compilation.TestWorlds);
             PuckLinter.LintReferences(
                 catalogFingerprint: catalogFingerprint,
                 composed: composed,

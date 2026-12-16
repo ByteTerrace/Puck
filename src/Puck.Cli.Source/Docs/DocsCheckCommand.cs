@@ -9,7 +9,7 @@ using Puck.Cli.Source;
 
 namespace Puck.Cli.Docs;
 
-/// <summary><c>puck docs links</c> — the check that keeps the hand-written corpus (<see cref="DocsCorpus"/>) from
+/// <summary><c>puck docs check</c> — the check that keeps the hand-written corpus (<see cref="DocsCorpus"/>) from
 /// rotting. Beyond the citations below it resolves every cited C# name against the declaration index
 /// (<see cref="DocsSymbols"/>) and fails on rot markers (<see cref="DocsRot"/>). For each document it extracts: (a)
 /// every relative markdown link target
@@ -24,7 +24,7 @@ namespace Puck.Cli.Docs;
 /// page legitimately names out-of-repo files. Three controls — a deliberately nonexistent path must fail resolution,
 /// a deliberately absent fragment must miss a heading's anchors, and this verb's own entry point must resolve while a
 /// member it lacks does not — run before any document, so a green run proves the checker can turn red.</summary>
-public static class DocsLinksCommand {
+public static class DocsCheckCommand {
     // Retired project paths that exist only in git history; docs/project-map.md states that explicitly
     // where it names them, so their non-resolution is expected rather than a broken citation.
     private static readonly string[] HistoricalCitations = ["src/Puck", "src/Puck.Avatars"];
@@ -84,7 +84,7 @@ public static class DocsLinksCommand {
         }
 
         foreach (var file in (FileWalk.Enumerate(
-            verb: "docs links",
+            verb: "docs check",
             roots: roots,
             include: [],
             exclude: []
@@ -298,7 +298,7 @@ public static class DocsLinksCommand {
             fileNameIndex.Contains(item: "this-file-does-not-exist.md")
         ) {
             return CliExit.Refuse(
-                verb: "docs links",
+                verb: "docs check",
                 what: "the control",
                 why: "a deliberately nonexistent path resolved, so the checker cannot discriminate."
             );
@@ -311,17 +311,17 @@ public static class DocsLinksCommand {
             controlAnchors.Contains(item: "this-anchor-does-not-exist")
         ) {
             return CliExit.Refuse(
-                verb: "docs links",
+                verb: "docs check",
                 what: "the anchor control",
                 why: "a heading's anchors did not discriminate a present fragment from an absent one."
             );
         }
 
-        var symbolControl = DocsSymbols.CitedName(span: $"{nameof(DocsLinksCommand)}.{nameof(Run)}()");
+        var symbolControl = DocsSymbols.CitedName(span: $"{nameof(DocsCheckCommand)}.{nameof(Run)}()");
 
         if ((symbolControl is null) || (DocsSymbols.CitedName(span: "storage.userId") is not null)) {
             return CliExit.Refuse(
-                verb: "docs links",
+                verb: "docs check",
                 what: "the symbol control",
                 why: "the symbol shape did not tell a C# member from a document field path."
             );
@@ -329,9 +329,9 @@ public static class DocsLinksCommand {
 
         var symbols = DocsSymbols.Build(repositoryRoot: repositoryRoot);
 
-        if ((symbols.Resolve(name: symbolControl) != DocsSymbolVerdict.Resolved) || (symbols.Resolve(name: $"{nameof(DocsLinksCommand)}.ThisMemberDoesNotExist") != DocsSymbolVerdict.Missing)) {
+        if ((symbols.Resolve(name: symbolControl) != DocsSymbolVerdict.Resolved) || (symbols.Resolve(name: $"{nameof(DocsCheckCommand)}.ThisMemberDoesNotExist") != DocsSymbolVerdict.Missing)) {
             return CliExit.Refuse(
-                verb: "docs links",
+                verb: "docs check",
                 what: "the symbol control",
                 why: "this verb's own entry point did not resolve, or a member it lacks did, so the index cannot discriminate."
             );
@@ -660,8 +660,8 @@ public static class DocsLinksCommand {
             Description = "Repository-relative markdown files to check; absent, the whole hand-written corpus.",
         };
         var command = new Command(
-            description: "Check markdown links, paths, symbols, code citations and quotations; check corpus rot markers.",
-            name: "links"
+            description: "Check the documentation corpus: links, anchors, cited paths, symbols, quotations, rot markers, skills and the AGENTS.md budget.",
+            name: "check"
         ) { documentsArgument };
 
         command.Detail(detail: """
@@ -727,7 +727,7 @@ public static class DocsLinksCommand {
             if (parseResult.GetValue(argument: documentsArgument) is { Length: > 0 } documents) {
                 // A named file that is not markdown holds no link this verb reads, so checking it would pass on nothing.
                 if (documents.FirstOrDefault(predicate: static document => !string.Equals(a: Path.GetExtension(path: document), b: ".md", comparisonType: StringComparison.OrdinalIgnoreCase)) is { } other) {
-                    return CliExit.Refuse(verb: "docs links", what: CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: other)), why: "is not a markdown document.");
+                    return CliExit.Refuse(verb: "docs check", what: CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: other)), why: "is not a markdown document.");
                 }
 
                 return Run(
@@ -747,7 +747,7 @@ public static class DocsLinksCommand {
                     repositoryRoot: repositoryRoot
                 )
                 : CliExit.Refuse(
-                    verb: "docs links",
+                    verb: "docs check",
                     what: "the documentation corpus",
                     why: error
                 ));

@@ -241,17 +241,17 @@ public static class CompareCommand {
     public static Command CreateCollect() {
         var destination = new Argument<string>(name: "directory") { Description = "The directory to copy into, outside the repository's walk (such as under artifacts/)." };
         var command = new Command(
-            description: $"""
-            Copy every compiled SPIR-V module into one directory at its repository path.
+            description: "Copy every compiled SPIR-V module into one directory at its repository path.",
+            name: "collect"
+        ) { destination };
 
+        command.Detail(detail: $"""
             Walks the checkout as puck shaders compare does, skipping {string.Join(separator: ", ", values: CliTreeFiles.SkippedDirectories.Order(comparer: StringComparer.OrdinalIgnoreCase))},
             so the collected tree lines up path for path with another host's checkout.
             DXIL is not collected: only a Windows build compiles it, so no other host compares it.
             CI collects the Windows build's SPIR-V into an artifact this way. Exit 0 copied, 2 the
             checkout holds no SPIR-V or the directory cannot be written.
-            """,
-            name: "collect"
-        ) { destination };
+            """);
 
         command.SetAction(action: result => (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)
             ? Collect(
@@ -268,9 +268,11 @@ public static class CompareCommand {
         var build = new Option<bool>("--build") { Description = "First compile the checkout's shaders through each shader project's CompileShaders target, into an empty shader cache." };
         var cache = new Option<string?>("--cache") { Description = "With --build, compile into this absent or empty directory and keep it, rather than a temporary cache removed afterwards." };
         var command = new Command(
-            description: $"""
-            Compare every compiled SPIR-V module with another tree's byte for byte.
+            description: "Compare every compiled SPIR-V module with another tree's byte for byte.",
+            name: "compare"
+        ) { expected, actual, build, cache };
 
+        command.Detail(detail: $"""
             Walks both trees for .spv files, skipping {string.Join(separator: ", ", values: CliTreeFiles.SkippedDirectories.Order(comparer: StringComparer.OrdinalIgnoreCase))},
             and matches them by relative path: a module in one tree only, or one whose bytes differ,
             fails by name with its first differing byte. DXIL is no part of it: Direct3D 12 alone
@@ -286,9 +288,7 @@ public static class CompareCommand {
 
             Exit 0 every module matches, 1 any differs or is missing or the build fails, 2 a tree holds
             no SPIR-V or cannot be read, or --cache is not empty or is given without --build.
-            """,
-            name: "compare"
-        ) { expected, actual, build, cache };
+            """);
 
         command.SetAction(action: result => {
             if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {

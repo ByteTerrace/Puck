@@ -62,24 +62,6 @@ public sealed class FormatStaticInitializationOrderTests {
     ];
 
     public static TheoryData<string> Fixtures() => new(values: Sources);
-    // The pipelines a run can apply: the bare-`format` syntactic set, and the opt-in organizer followed by it.
-    public static TheoryData<string, bool> FixturesAndPipelines() {
-        var data = new TheoryData<string, bool>();
-
-        foreach (var source in Sources) {
-            data.Add(
-                p1: source,
-                p2: false
-            );
-            data.Add(
-                p1: source,
-                p2: true
-            );
-        }
-
-        return data;
-    }
-
     private static string ApplyAll(string text, IEnumerable<FormatPass> passes) {
         foreach (var pass in passes) {
             text = pass.Apply(node: CSharpSyntaxTree.ParseText(text: text).GetRoot()).ToFullString();
@@ -160,14 +142,11 @@ public sealed class FormatStaticInitializationOrderTests {
     /// <summary>
     /// After formatting, every static initializer still follows each static member it reads.
     /// </summary>
-    [MemberData(memberName: nameof(FixturesAndPipelines))]
+    [MemberData(memberName: nameof(Fixtures))]
     [Theory]
-    public void NoPassMovesAStaticInitializerAheadOfWhatItReads(string source, bool organize) {
-        var passes = FormatPasses.All.Where(predicate: pass => (pass.Syntactic && (pass.Default || (organize && (pass.Name == "member-groups"))))).ToList();
+    public void NoPassMovesAStaticInitializerAheadOfWhatItReads(string source) {
         var formatted = ApplyAll(
-            passes: (organize
-                ? passes.OrderBy(keySelector: static pass => (pass.Name != "member-groups"))
-                : passes),
+            passes: FormatPasses.All.Where(predicate: static pass => pass.Syntactic),
             text: source
         );
         var order = Order(source: formatted);

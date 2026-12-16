@@ -22,10 +22,10 @@ Console pump, target lifetime and shutdown. Closing MCP ingress precedes host dr
 For an owned World silo with `Puck.Mcp` installed in its extensions directory:
 
 ```text
-puck mcp --silo silo.json --http remote.json
+puck world host serve --silo silo.json --mcp remote.json
 ```
 
-which is the silo's own `--silo silo.json --mcp remote.json`.
+which runs the silo's own `--silo silo.json --mcp remote.json`.
 
 The configuration's `services` member decides which remote host the server uses.
 Without it, every caller attaches to the configured `target`. With it, exactly one
@@ -93,13 +93,13 @@ same endpoint at boot and prints the same line on stderr, so a script or agent
 that launches World needs no console line. Without either, no endpoint exists.
 The checkout's MCP configurations (`.mcp.json`, `.codex/config.toml`,
 `.vscode/mcp.json`) start the adapter through `build/mcp/puck-mcp.ps1`,
-which runs `puck mcp --profile operator` from the checkout's own Release build
+which runs `puck mcp operator` from the checkout's own Release build
 of `src/Puck.Cli`. A linked worktree with no build of its own uses its main
 checkout's build, and a checkout with no build at all builds `src/Puck.Cli`
 first (one build at a time per checkout), so the first start on a fresh clone
 takes as long as that build. It never runs the installed `puck`, which keeps
 the commit it was installed at. The build activates itself
-(`puck mcp --prepare-install`): it installs the application stub it carries,
+(`puck mcp install`): it installs the application stub it carries,
 and the stub's configuration, under `.claude/mcp-install`, then publishes the
 completed CLI build into a local `development` channel with that install's own
 development key. The normal attestation verifier, `UpdateService`,
@@ -111,7 +111,7 @@ timestamp names the development version.
 The stub launches a persistent stdio front. The front and its stub outlive every
 build they serve, so neither interprets the install's release record: when a
 call finds a new `puck-build-ready` stamp, the front runs that build's own
-`--prepare-install` once and reads the activated version from its standard
+`mcp install` once and reads the activated version from its standard
 output, so the record, the stub (a running stub's image is moved aside, not
 overwritten) and the worker the stub launches next all come from one build. A
 refused build is not offered again until the next stamp. The front opens a
@@ -142,11 +142,11 @@ start: `MCP_TIMEOUT` under `env` in `.claude/settings.json` and
 same hook. To run a single backend directly, without live replacement:
 
 ```text
-puck mcp --profile operator
+puck mcp operator
 ```
 
 `puck --version` prints the commit a CLI was built at
-(`0.1.0-alpha+<commit>`), and both it and `puck mcp --profile operator` print a
+(`0.1.0-alpha+<commit>`), and both it and `puck mcp operator` print a
 `puck: this CLI was built at …` warning on stderr when run inside a Puck
 checkout whose HEAD is another commit that changes a build input (anything but
 Markdown, `docs/`, `worlds/` and `.claude/`). The adapter log keeps that line. The check needs no checkout: outside one, or without git, the tool
@@ -442,7 +442,7 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 |---|---|---|
 | `puck_adapter` | None (local stdio only). | The answering backend's `processId`, `moduleId`, installed `directory`, live `ownedWorlds` (process/attachment IDs) and `pendingStarts` (start IDs), and, for an installed adapter, its event `log` and that log's `recent` lines. |
 | `puck_compile` | Required `source`: a world `.puck` source relative to the adapter's checkout, or an absolute path. Optional `validate` (default true): compose and validate every root, as `puck compile --validate` does. Local stdio only, with a checkout. | `success`, `documents`, `evaluationWork`, `elapsedMilliseconds`, `allocatedBytes`, `heldBytes` (what the process holds live after a compacting collection) and `diagnostics` (`code`, `severity`, `message`, `path`, `line`, `column`), plus `refusal` for a source it does not check. It writes nothing and runs the adapter checkout's compiler in the worker's one compile session, which stays warm for the worker's life; a worktree whose compiler code changed checks with its own CLI. |
-| `puck_library` | Required `query`: words a declaration's name, comment or source path holds; every word must match, ignoring case. Optional `limit` (1 to 200, default 20). Local stdio only, with a checkout. | `searched` (the standard library's declaration count) and `matches`, best first: each `kind` (`template`, `function` or `let`), `signature` with parameter defaults, `summary` (the comment above it), `path` and `line`. It runs the same search as `puck library search` over `worlds/standard`, indexed once per change to its sources. |
+| `puck_library` | Required `query`: words a declaration's name, comment or source path holds; every word must match, ignoring case. Optional `limit` (1 to 200, default 20). Local stdio only, with a checkout. | `searched` (the standard library's declaration count) and `matches`, best first: each `kind` (`template`, `function` or `let`), `signature` with parameter defaults, `summary` (the comment above it), `path` and `line`. It runs the same search as `puck library` over `worlds/standard`, indexed once per change to its sources. |
 | `puck_test` | Required `source`: a test world (a `.puck` source with `test` blocks) or a directory of them, inside the adapter's checkout. Optional `filter` (globs over world names), `reproduce` (default false) and `jobs` (1 to 8, default 1). Local stdio only, with a checkout. | `exitCode` (0 pass, 1 fail, 2 refused), `verdict`, `elapsedMilliseconds`, `transcript` (what `puck test` printed for this call alone) and `refusal` for a source outside the checkout. It runs one test at a time, each batch in a fresh worker that exits with it, as the CLI does. A directory's sweep stays inside this checkout, and a test world in another worktree runs with that worktree's own `puck test`. |
 | `puck_worlds` | None (local stdio only). | Structured `worlds`: each running World's `attachmentId`, `processId`, `document`, `startedUtc`, and `current` or `started` when true. |
 | `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `unbounded` (boots the window able to present unbounded, the World's `--unbounded-presentation`, beginning paced; `world.unbounded on|off` removes or restores the present timer and the refresh wait while the World runs, so a pass timing at a pose sees one GPU state; refused without `windowed`), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `direct3dAgility` (builds the World with the Agility SDK in its `D3D12` folder, `-p:PuckDirect3DAgility=true`, so its Direct3D 12 devices come from that runtime; the build store keeps it apart from a build without), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane` and `timeoutSeconds` (1–7200, default 900; the whole start, including build, lease and admission waits). Local stdio only. | `status: pending` and `startId`, or a validation refusal (`output`, `isError: true`). Poll the id instead of repeating the start. |

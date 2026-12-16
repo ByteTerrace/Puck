@@ -4,8 +4,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Puck.Cli.Format;
 
-// Initializer-coupling analysis shared by member-groups (which gathers coupled fields and properties as
-// one block), member-order (which must not split that block), and member-spacing (which keeps it tight).
+// Initializer-coupling analysis shared by member-order (which must not split a coupled block of fields and
+// properties) and member-spacing (which keeps it tight).
 // Initializers run in declaration order per static-or-instance family. One non-inert initializer couples
 // every initialized member in that family: even an inert right-hand side writes its declared storage,
 // which another initializer may read.

@@ -7,10 +7,12 @@ using Puck.SignedDistance;
 using Puck.World;
 using Puck.World.Transpiler;
 
-namespace Puck.Cli;
+namespace Puck.Cli.Shaders;
 
-/// <summary>Plans or compiles a document's declared shade set without creating a World or a GPU device.</summary>
-public static class ShadeCompileCommand {
+/// <summary><c>puck shaders specialize</c>: plans or compiles a document's declared shade set without creating a World or
+/// a GPU device. The world compiler it composes the document with lives in this assembly, so the root adds it to
+/// <c>puck shaders</c> through <see cref="WorldsRoot.ShaderVerbs"/>.</summary>
+public static class SpecializeCommand {
     public static Command Create() {
         var world = new Argument<string>("world") { Description = "One world source or document; neighbours are not visited." };
         var tree = new Option<string?>("--tree") { Description = "Kernel source tree; defaults to the deployed SDF tree." };
@@ -22,7 +24,7 @@ public static class ShadeCompileCommand {
         var serial = new Option<bool>("--serial") { Description = "Compile one unit at a time for offline diagnosis." };
         var profile = new Option<string?>("--profile") { Description = "Write DXC pass timing reports into this directory (cache misses only)." };
         var editProbe = new Option<bool>("--edit-probe") { Description = "After warming, change one program's output and compile its misses to check cache granularity." };
-        var output = new Option<string?>("--output") { Description = "With --compile: write each program's kernel tree here, <program>/ holding the deployed kernels with that program's specialized ones in their place, for kernel-statistics --directory." };
+        var output = new Option<string?>("--output") { Description = "With --compile: write each program's kernel tree here, <program>/ holding the deployed kernels with that program's specialized ones in their place, for shaders statistics --directory." };
         var set = new Option<bool>("--set") { Description = "Plan one unit a kernel holding every program as an arm, the cold boot's unit, instead of one unit a program. Refused with --edit-probe and --output." };
         var emit = new Option<string?>("--emit") { Description = "Write each program's generated sdf-shade.hlsli here, <program>/ holding it, and compile nothing: a kernel tree with it in place of isa/sdf-shade.hlsli compiles that program's unit." };
         // The flags stay text until they are read: an SdfShadeVariant-typed option would load the SDF model assembly into
@@ -155,7 +157,7 @@ public static class ShadeCompileCommand {
     }
 
     // Writes one kernel tree a program: the deployed kernels, with the program's specialized kernels in their place, so
-    // kernel-statistics --directory reads the kernels a World runs once that program's specialization lands. The
+    // shaders statistics --directory reads the kernels a World runs once that program's specialization lands. The
     // program's generated include lies beside them, the HLSL those kernels were compiled from.
     private static void WriteTrees(string directory, IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> plans, int width, Func<int, string> nameOf, Func<int, string> includeOf, IReadOnlyList<(ShaderOutputPlan Plan, ShaderOutputResult Result)> results) {
         var extension = (plans[0].Plan.Target == ShaderTarget.Spirv) ? ".spv" : ".dxil";

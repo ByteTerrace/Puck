@@ -10,7 +10,7 @@ namespace Puck.Cli.Source.Tests;
 internal static class SuiteRoot {
     public static RootCommand Create() => CliRoot.Compose(
         description: "The verbs Puck.Cli.Source.Tests invokes.",
-        verbs: [AnatomyCommand.Create(), ReferencesCommand.Create(), ScanCommand.Create(), SearchCommand.Create()]
+        verbs: [AnatomyCommand.Create(), DeclarationsCommand.Create(), ReferencesCommand.Create(), ScanCommand.Create(), SearchCommand.Create()]
     );
     public static int Invoke(string[] args) => CliRoot.Invoke(
         args: args,

@@ -22,17 +22,17 @@ public static class LoopWeightCommand {
         var files = new Argument<string[]>(name: "files") { Arity = ArgumentArity.OneOrMore, Description = "DXIL containers (.dxil) or their LLVM disassembly." };
         var toolchain = CompileShaderCommand.Toolchain();
         var command = new Command(
-            description: """
-            Print each DXIL kernel's loop-weighted size.
+            description: "Print each DXIL kernel's loop-weighted size.",
+            name: "loop-weight"
+        ) { files, toolchain };
 
+        command.Detail(detail: """
             For every function a container defines: its instructions, its deepest loop nesting, how
             many instructions sit at each loop depth, and the sum over its instructions of 2 raised to
             each one's depth, the measure WARP's shader JIT grows with. A .dxil file is disassembled
             with dxc -dumpbin; any other file is read as LLVM disassembly (dxc -Fc). Exit 0 measured,
             2 a file that cannot be read or disassembled.
-            """,
-            name: "loop-weight"
-        ) { files, toolchain };
+            """);
 
         command.SetAction(action: async (result, cancellationToken) => {
             foreach (var file in result.GetRequiredValue(argument: files)) {

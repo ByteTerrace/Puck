@@ -1102,7 +1102,7 @@ The pieces that repeat are the standard's
 stamped by the shell and the displays: the display plinth, the branched pier, the window bay,
 the fan shade, the balustrade, the lattice, the planter, the bench and the banner.
 [`gallery-kit.puck`](../debug/gallery-kit.puck) holds one of each for
-`puck mesh preview`. A piece bakes once however many times the plan stamps it.
+`puck creation preview`. A piece bakes once however many times the plan stamps it.
 
 The fan shades are moving parts. Each leaf swings about its hub on one driver
 that follows its level's `hallBlinds` cell, so `gallery.blinds <level> Down`

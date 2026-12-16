@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The world-authoring verbs (compile, decompile, lint, lsp, migrate, embed, test, creation, registry, vocabulary) and the machine vocabulary they compose. -->
+    <!-- The world-authoring verbs (compile, creation, decompile, embed, eval, library, lint, lsp, mesh, migrate, reach, symbol, test, shaders specialize and statistics) and the machine vocabulary they compose. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Worlds</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
@@ -19,7 +19,7 @@
         <ProjectReference Include="../Puck.Embeddings/Puck.Embeddings.csproj" />
         <ProjectReference Include="../Puck.HumbleGamingBrick.Forge/Puck.HumbleGamingBrick.Forge.csproj" />
         <ProjectReference Include="../Puck.HumbleGamingDeck.Forge/Puck.HumbleGamingDeck.Forge.csproj" />
-        <!-- mesh replay-bake runs a bake kernel on a headless Vulkan device. -->
+        <!-- mesh replay-bake and shaders statistics run kernels on a headless Vulkan device. -->
         <ProjectReference Include="../Puck.Platform/Puck.Platform.csproj" />
         <ProjectReference Include="../Puck.Vulkan.Presentation/Puck.Vulkan.Presentation.csproj" />
         <ProjectReference Include="../Puck.World.Client/Puck.World.Client.csproj" />

@@ -42,7 +42,7 @@ public static class ReferencesCommand {
     }
     private static void AddDeclarations(ISymbol symbol, string relation, List<AnalysisRecord> records, HashSet<(string, int, int, string)> seen) {
         var identity = Identity(symbol: symbol);
-        var kind = symbol.Kind.ToString();
+        var kind = KindOf(symbol: symbol);
         var display = symbol.ToDisplayString();
         var emitted = false;
 
@@ -149,7 +149,7 @@ public static class ReferencesCommand {
             }
 
             var identity = Identity(symbol: group.Definition);
-            var kind = group.Definition.Kind.ToString();
+            var kind = KindOf(symbol: group.Definition);
             var display = group.Definition.ToDisplayString();
 
             foreach (var location in group.Locations
@@ -313,10 +313,7 @@ public static class ReferencesCommand {
         }
 
         return [.. found
-            .Where(predicate: symbol => InKind(
-                symbol: symbol,
-                filter: options.Filter
-            ))
+            .Where(predicate: symbol => options.Kinds.Contains(item: KindOf(symbol: symbol)))
             .Where(predicate: symbol => ((options.Containing is null) || symbol.ToDisplayString().Contains(
                 value: options.Containing,
                 comparisonType: StringComparison.Ordinal
@@ -351,14 +348,22 @@ public static class ReferencesCommand {
     // A stable identity key for a definition, used to tell two same-position records apart.
     private static string Identity(ISymbol symbol) =>
         (symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString());
-    // The --kind categories, decided on the found symbol rather than inside the search. Anything that is
-    // neither a namespace nor a type is a member.
-    private static bool InKind(ISymbol symbol, SymbolFilter filter) =>
-        symbol switch {
-            INamespaceSymbol => ((filter & SymbolFilter.Namespace) != 0),
-            ITypeSymbol => ((filter & SymbolFilter.Type) != 0),
-            _ => ((filter & SymbolFilter.Member) != 0),
-        };
+    // A symbol's kind in the analysis verbs' one vocabulary (AnalysisKinds): what its records print and what --kind
+    // holds it to, decided on the found symbol rather than inside the search.
+    internal static string KindOf(ISymbol symbol) => symbol switch {
+        INamespaceSymbol => AnalysisKinds.Namespace,
+        INamedTypeSymbol { IsRecord: true } => "record",
+        INamedTypeSymbol { TypeKind: TypeKind.Struct } => "struct",
+        INamedTypeSymbol { TypeKind: TypeKind.Interface } => "interface",
+        INamedTypeSymbol { TypeKind: TypeKind.Enum } => "enum",
+        INamedTypeSymbol { TypeKind: TypeKind.Delegate } => "delegate",
+        ITypeSymbol => "class",
+        IMethodSymbol { MethodKind: (MethodKind.Constructor or MethodKind.StaticConstructor) } => "ctor",
+        IPropertySymbol => "property",
+        IFieldSymbol => "field",
+        IEventSymbol => "event",
+        _ => "method",
+    };
     // Whether a reference location sits inside XML documentation. `<see cref="..."/>` targets come back
     // as ordinary reference locations — neither implicit nor candidate — so a symbol whose only inbound
     // references are documentation crefs is not actually used by any code.
@@ -374,63 +379,15 @@ public static class ReferencesCommand {
 
         return (token.Parent?.FirstAncestorOrSelf<DocumentationCommentTriviaSyntax>() is not null);
     }
-    private static SymbolFilter? ParseFilter(string? raw) {
-        if (raw is null) {
-            return SymbolFilter.Type | SymbolFilter.Member;
-        }
+    // The --relation words, each the relation column its records print.
+    private static readonly IReadOnlyDictionary<string, ReferencesMode> Relations = new Dictionary<string, ReferencesMode>(comparer: StringComparer.Ordinal) {
+        ["decl"] = ReferencesMode.Declarations,
+        ["derived"] = ReferencesMode.Derived,
+        ["impl"] = ReferencesMode.Implementers,
+        ["override"] = ReferencesMode.Overrides,
+        ["ref"] = ReferencesMode.References,
+    };
 
-        var filter = SymbolFilter.None;
-
-        foreach (var token in raw.Split(
-            options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries,
-            separator: ','
-        )) {
-            switch (token.ToLowerInvariant()) {
-                case "t" or "type":
-                    filter |= SymbolFilter.Type;
-                    break;
-                case "m" or "member":
-                    filter |= SymbolFilter.Member;
-                    break;
-                case "n" or "namespace":
-                    filter |= SymbolFilter.Namespace;
-                    break;
-                default:
-                    Console.Error.WriteLine(value: $"references: unknown kind '{token}' (known: type, member, namespace).");
-
-                    return null;
-            }
-        }
-
-        // A value whose tokens are all empty (`--kind ,`) names no category. Passing that on selects
-        // nothing and the search rejects it outright, so it is a usage error like any other bad value.
-        if (filter == SymbolFilter.None) {
-            Console.Error.WriteLine(value: "references: --kind named no symbol kind (known: type, member, namespace).");
-
-            return null;
-        }
-
-        return filter;
-    }
-    // The parser lets at most one mode flag through (CliOptions.Exclusive).
-    private static ReferencesMode ParseMode(bool declarations, bool derived, bool implementers, bool overrides) {
-        if (declarations) {
-            return ReferencesMode.Declarations;
-        }
-
-        if (implementers) {
-            return ReferencesMode.Implementers;
-        }
-
-        if (overrides) {
-            return ReferencesMode.Overrides;
-        }
-
-        return (derived
-            ? ReferencesMode.Derived
-            : ReferencesMode.References
-        );
-    }
     // The file the workspace loader is pointed at: an explicit --project or --solution, else the nearest solution
     // walking up from the working directory and then from the executable's own directory.
     private static string? ResolveTarget(ReferencesOptions options) {
@@ -455,24 +412,19 @@ public static class ReferencesCommand {
         string configuration,
         string? containing,
         bool contains,
-        bool declarations,
-        bool derived,
         bool ignoreCase,
-        bool implementers,
         bool json,
         string? kind,
         bool metadata,
         string name,
         bool noDoc,
-        bool overrides,
         string? projectPath,
         bool quiet,
+        string relation,
         string? solutionPath,
         bool strict) {
-        var filter = ParseFilter(raw: kind);
-
-        if (filter is null) {
-            return 2;
+        if (AnalysisKinds.Parse(absent: AnalysisKinds.TypeKinds.Concat(second: AnalysisKinds.MemberKinds).ToHashSet(comparer: StringComparer.Ordinal), namespaces: true, raw: kind, verb: "references") is not { } kinds) {
+            return CliExit.Refused;
         }
 
         if (
@@ -481,7 +433,7 @@ public static class ReferencesCommand {
         ) {
             Console.Error.WriteLine(value: "references: --contains is source-only; drop --metadata or spell the name exactly.");
 
-            return 2;
+            return CliExit.Refused;
         }
 
         return await RunAsync(options: new ReferencesOptions {
@@ -489,16 +441,11 @@ public static class ReferencesCommand {
             Configuration = configuration,
             Containing = containing,
             Contains = contains,
-            Filter = filter.Value,
             IgnoreCase = ignoreCase,
             Json = json,
+            Kinds = kinds,
             Metadata = metadata,
-            Mode = ParseMode(
-            declarations: declarations,
-            derived: derived,
-            implementers: implementers,
-            overrides: overrides
-        ),
+            Mode = Relations[relation],
             Name = name,
             NoDoc = noDoc,
             ProjectPath = projectPath,
@@ -536,7 +483,7 @@ public static class ReferencesCommand {
         var target = ResolveTarget(options: options);
 
         if (target is null) {
-            return 2;
+            return CliExit.Refused;
         }
 
         using var workspace = new AnalysisWorkspace(configuration: options.Configuration, verb: "references");
@@ -550,7 +497,7 @@ public static class ReferencesCommand {
             // filter is the exception type in the message, not a list of types to guess at.
             Console.Error.WriteLine(value: $"references: cannot load {CliPaths.ToDisplay(fullPath: target)}: {ex.GetType().Name}: {ex.Message}");
 
-            return 2;
+            return CliExit.Refused;
         }
 
         // A partly loaded solution answers "no references" exactly the way a genuinely unreferenced
@@ -576,7 +523,7 @@ public static class ReferencesCommand {
                 ? $"references: the workspace reported a load failure, and {unrestoredCount} project(s) carry no obj/project.assets.json — this tree is not restored. Run `dotnet restore` at its root and retry; --allow-partial would accept an incomplete answer instead."
                 : "references: the workspace reported a load failure; the answer would be incomplete (pass --allow-partial to accept it)."));
 
-            return 2;
+            return CliExit.Refused;
         }
 
         solution = WithoutUnresolvedAnalyzers(solution: solution);
@@ -634,18 +581,18 @@ public static class ReferencesCommand {
         var configurationOption = CliOptions.Configuration(description: "The build configuration the design-time load runs under.");
         var containingOption = new Option<string?>(name: "--containing") { Description = "Keep declarations whose display string contains this fragment (ordinal)." };
         var containsOption = new Option<bool>(name: "--contains") { Description = "Treat the name as a substring rather than an exact simple name; source-only, so it refuses --metadata." };
-        var declarationsOption = new Option<bool>(name: "--declarations") { Description = "Declarations only, no reference search." };
-        var derivedOption = new Option<bool>(name: "--derived") { Description = "Derived types." };
         var ignoreCaseOption = new Option<bool>(name: "--ignore-case") { Description = "Match the name case-insensitively." };
-        var implementersOption = new Option<bool>(name: "--implementers") { Description = "Implementations of an interface or interface member." };
         var jsonOption = CliOptions.Json();
-        var kindOption = new Option<string?>(name: "--kind") { Description = "Comma-separated symbol kinds: type, member, namespace. Absent means type,member." };
+        var kindOption = new Option<string?>(name: "--kind") { Description = $"Comma-separated kinds, as declarations takes them: {AnalysisKinds.Known(namespaces: true)}; type and member name every kind of each. Absent means type,member." };
         var metadataOption = new Option<bool>(name: "--metadata") { Description = "Also match declarations from referenced assemblies." };
         var nameArgument = CliOptions.NameArgument(description: "The simple symbol name to resolve.", name: "name");
         var noDocOption = new Option<bool>(name: "--no-doc") { Description = "Drop locations inside documentation trivia." };
-        var overridesOption = new Option<bool>(name: "--overrides") { Description = "Overrides of a virtual or abstract member." };
         var projectOption = new Option<string?>(name: "--project") { Description = "Load one project instead of a solution, which narrows the closure." };
         var quietOption = new Option<bool>(name: "--quiet") { Description = "Print nothing; report the verdict in the exit code alone." };
+        var relationOption = new Option<string>(name: "--relation") {
+            DefaultValueFactory = static _ => "ref",
+            Description = "What to report about each matched declaration: ref, its references solution-wide; decl, the declaration alone; impl, implementations of an interface or interface member; override, overrides of a virtual or abstract member; derived, derived types.",
+        };
         var solutionOption = new Option<string?>(name: "--solution") { Description = "The solution to load; absent, the nearest .slnx walking up from the working directory." };
         var strictOption = new Option<bool>(name: "--strict") { Description = "Keep only locations whose group definition is the queried symbol." };
         var command = new Command(
@@ -657,27 +604,26 @@ public static class ReferencesCommand {
             configurationOption,
             containingOption,
             containsOption,
-            declarationsOption,
-            derivedOption,
             ignoreCaseOption,
-            implementersOption,
             jsonOption,
             kindOption,
             metadataOption,
             noDocOption,
-            overridesOption,
             projectOption,
             quietOption,
+            relationOption,
             solutionOption,
             strictOption,
         };
 
-        CliOptions.Exclusive(command, declarationsOption, derivedOption, implementersOption, overridesOption);
+        relationOption.AcceptOnlyFromAmong(values: [.. Relations.Keys.Order(comparer: StringComparer.Ordinal)]);
         CliOptions.Exclusive(command, projectOption, solutionOption);
         CliOptions.Exclusive(command, jsonOption, quietOption);
         command.Detail(detail: """
-            Output is `path:line:col decl|ref <symbol kind> <resolved definition>`, grouped by
-            definition and sorted by position within a group. The symbol on a `ref` line is the
+            Output is `path:line:col <relation> <kind> <resolved definition>`, grouped by
+            definition and sorted by position within a group: each matched declaration's `decl`
+            lines, then the --relation's own (`ref`, `impl`, `override` or `derived`). The kinds
+            are the ones --kind takes, shared with `puck declarations`. The symbol on a `ref` line is the
             definition the compiler resolved, which is not always the one queried: constructing
             a type reports under its constructor, and an interface-dispatched call reports under
             the interface. `<see cref="..."/>` targets are ordinary references; pass --no-doc
@@ -695,18 +641,15 @@ public static class ReferencesCommand {
             configuration: parseResult.GetRequiredValue(option: configurationOption),
             containing: parseResult.GetValue(option: containingOption),
             contains: parseResult.GetValue(option: containsOption),
-            declarations: parseResult.GetValue(option: declarationsOption),
-            derived: parseResult.GetValue(option: derivedOption),
             ignoreCase: parseResult.GetValue(option: ignoreCaseOption),
-            implementers: parseResult.GetValue(option: implementersOption),
             json: parseResult.GetValue(option: jsonOption),
             kind: parseResult.GetValue(option: kindOption),
             metadata: parseResult.GetValue(option: metadataOption),
             name: parseResult.GetRequiredValue(argument: nameArgument),
             noDoc: parseResult.GetValue(option: noDocOption),
-            overrides: parseResult.GetValue(option: overridesOption),
             projectPath: parseResult.GetValue(option: projectOption),
             quiet: parseResult.GetValue(option: quietOption),
+            relation: parseResult.GetRequiredValue(option: relationOption),
             solutionPath: parseResult.GetValue(option: solutionOption),
             strict: parseResult.GetValue(option: strictOption)
         ));

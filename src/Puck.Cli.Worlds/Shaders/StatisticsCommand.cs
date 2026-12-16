@@ -1,33 +1,44 @@
 using System.CommandLine;
 using Puck.Abstractions.Gpu;
+using Puck.Cli.Mesh;
 using Puck.SdfVm;
 using Puck.Shaders;
 using Puck.Vulkan.Presentation;
 
-namespace Puck.Cli.Mesh;
+namespace Puck.Cli.Shaders;
 
 /// <summary>
-/// <c>puck kernel-statistics</c>: creates each SDF kernel's compute pipeline, as a World creates it
+/// <c>puck shaders statistics</c>: creates each SDF kernel's compute pipeline, as a World creates it
 /// (<see cref="SdfKernelSet.PipelineOf"/>), on a headless Vulkan device, and prints what the driver reports for it:
 /// one line on standard output per kernel with <see cref="GpuPipelineStatistics.Summary"/> (registers, waves, spills,
 /// private and shared memory), and the driver's every statistic (instruction counts, scheduling estimates: whatever
 /// <c>VK_KHR_pipeline_executable_properties</c> carries) as one <c>[pipeline-statistics]</c> line on standard error.
-/// A kernel's register pressure on any driver, and on any compile of the kernel tree, reads without booting a World. A kernel that needs a capability the device lacks is skipped and named. Exit codes: 0 every selected
-/// kernel's pipeline was created; 1 one failed; 2 a usage error, an unreadable kernel tree or no device.
+/// A kernel's register pressure on any driver, and on any compile of the kernel tree, reads without booting a World. A
+/// kernel that needs a capability the device lacks is skipped and named. The device lives in this assembly, so the root
+/// adds the verb to <c>puck shaders</c> through <see cref="WorldsRoot.ShaderVerbs"/>.
 /// </summary>
-public static class KernelStatisticsCommand {
-    private const string Verb = "kernel-statistics";
+public static class StatisticsCommand {
+    private const string Verb = "shaders statistics";
 
-    /// <summary>Creates the <c>kernel-statistics</c> verb.</summary>
-    /// <returns>The verb.</returns>
+    /// <summary>Creates the <c>statistics</c> subverb.</summary>
+    /// <returns>The subverb.</returns>
     public static Command Create() {
         var directoryOption = new Option<string?>(name: "--directory") { Description = "The directory of compiled kernels (the sdf-*.comp.spv of a kernel tree's passes); absent reads this build's deployed kernels." };
         var kernelOption = new Option<string[]>(name: "--kernel") { AllowMultipleArgumentsPerToken = true, Description = "Only these kernels, by file stem (sdf-mesh-bake-gradient); repeat it, or name several." };
         var command = new Command(
-            description: "Creates each SDF kernel's compute pipeline on a headless Vulkan device; each kernel's registers, waves, spills and private and shared memory print on standard output, and every statistic the driver reports on standard error. Exit 0 all created, 1 one failed, 2 an error.",
-            name: Verb
+            description: "Print each SDF kernel's driver-reported registers, waves, spills and memory, created on a headless Vulkan device.",
+            name: "statistics"
         ) { directoryOption, kernelOption };
 
+        command.Detail(detail: """
+            Each kernel's compute pipeline is created as a World creates it. One line per kernel on standard output
+            carries its registers, waves, spills and private and shared memory; every statistic the driver reports
+            (VK_KHR_pipeline_executable_properties) goes to standard error as one [pipeline-statistics] line. A kernel
+            that needs a capability the device lacks is skipped and named.
+
+            Exit codes: 0 every selected kernel's pipeline was created; 1 one failed; 2 a --kernel that names no kernel,
+            an unreadable kernel tree, or no Vulkan device.
+            """);
         command.SetAction(action: parseResult => Run(
             directory: parseResult.GetValue(option: directoryOption),
             only: parseResult.GetValue(option: kernelOption) ?? []
@@ -51,13 +62,13 @@ public static class KernelStatisticsCommand {
     private static int Run(string? directory, string[] only) {
         if (Admit(only: only) != CliExit.Success) { return CliExit.Refused; }
 
+        var kernelDirectory = Path.GetFullPath(path: (directory ?? SdfKernelSet.DefaultDirectory));
         SdfKernelSet kernels;
 
         try {
-            kernels = SdfKernelSet.Load(directory: Path.GetFullPath(path: (directory ?? SdfKernelSet.DefaultDirectory)), target: ShaderTarget.Spirv);
+            kernels = SdfKernelSet.Load(directory: kernelDirectory, target: ShaderTarget.Spirv);
         } catch (IOException exception) {
-            Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");
-            return 2;
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: kernelDirectory), why: exception.Message);
         }
 
         VulkanHeadlessDevice device;
@@ -65,15 +76,14 @@ public static class KernelStatisticsCommand {
         try {
             device = HeadlessVulkan.Create(applicationName: $"puck {Verb}", nameObjects: true, validation: false);
         } catch (GpuDeviceUnavailableException exception) {
-            Console.Error.WriteLine(value: $"{Verb}: no Vulkan device: {exception.Message}");
-            return 2;
+            return CliExit.Refuse(verb: Verb, what: "the host", why: $"has no Vulkan device: {exception.Message}");
         }
 
         using (device) {
             var failed = false;
             var created = 0;
 
-            Console.Out.WriteLine(value: $"{Verb}: device={device.Name} driver={device.Identity?.DriverVersion ?? "-"} kernels={Path.GetFullPath(path: (directory ?? SdfKernelSet.DefaultDirectory))}");
+            Console.Out.WriteLine(value: $"{Verb}: device={device.Name} driver={device.Identity?.DriverVersion ?? "-"} kernels={CliPaths.ToDisplay(fullPath: kernelDirectory)}");
             foreach (var kernel in SdfKernelSet.Kernels) {
                 var stem = SdfKernelSet.StemOf(kernel: kernel);
                 var required = SdfKernelSet.RequiresOf(kernel: kernel);
@@ -88,7 +98,7 @@ public static class KernelStatisticsCommand {
                     using var pipeline = device.Services.PipelineFactory.Create(
                         computeShaderModule: module,
                         description: SdfKernelSet.PipelineOf(kernel: kernel),
-                        name: new GpuObjectName(index: GpuObjectName.NoIndex, owner: Verb, part: stem)
+                        name: new GpuObjectName(index: GpuObjectName.NoIndex, owner: "shaders-statistics", part: stem)
                     );
 
                     created++;
@@ -100,7 +110,7 @@ public static class KernelStatisticsCommand {
             }
 
             Console.Out.WriteLine(value: $"{Verb}: {created} pipelines created");
-            return (failed ? 1 : 0);
+            return (failed ? CliExit.Failed : CliExit.Success);
         }
     }
 }

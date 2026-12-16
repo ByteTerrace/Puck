@@ -93,7 +93,7 @@ public sealed record CanaryLeg(
     bool RunSchedule = false
 );
 // A relocated shader package whose source tree is gone: once per run the runner copies the files of the directory
-// holding SourcePath into a scratch directory, packages SourcePath with this CLI's own `shaders package`, and deletes
+// holding SourcePath into a scratch directory, packages SourcePath with this CLI's own `shaders pipeline --output`, and deletes
 // the copy; before a leg's first boot it copies the package to <run>/<OutputName>. Alter, a logical path inside the
 // package, then has a line appended in the leg's copy, so its pin no longer holds.
 public sealed record CanaryPackage(string SourcePath, string OutputName, string? Alter);
