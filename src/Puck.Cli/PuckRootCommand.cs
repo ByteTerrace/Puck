@@ -78,6 +78,7 @@ public static class PuckRootCommand {
             ArchitectureCommand.Create(),
             ArtifactsCommand.Create(),
             .. CliExtensions.Installed.Contributions<WorldReleaseHost>().Select(entry => entry.Value.CreateCommand(clock: clock)),
+            AnatomyCommand.Create(),
             BaselinesCommand.Create(),
             BenchRunner.Create(sampleHost: BenchHost()),
             BenchmarkCommand.Create(sampleHost: BenchHost()),
