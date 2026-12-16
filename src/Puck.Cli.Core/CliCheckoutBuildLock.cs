@@ -8,7 +8,7 @@ namespace Puck.Cli;
 /// <c>obj</c> directories (the World build store publishes from them, as a <c>dotnet build</c> leaves them).
 /// <see cref="CliProcess"/> takes this lock around each <c>dotnet build</c>,
 /// <c>publish</c>, <c>pack</c>, <c>restore</c> or <c>msbuild</c> child it starts, so no caller can start one without it:
-/// a World store build, a canary or law build, and a hand build run through <c>puck lease build --</c> all queue on the
+/// a World store build, a canary build, and a hand build run through <c>puck lease build --</c> all queue on the
 /// same lock file, <c>obj/puck-build.lock</c> at the checkout's root. The lock is the innermost one a run takes: it is
 /// held only while the child runs and is never held while waiting for a lease. A <c>dotnet build</c> started outside
 /// the CLI takes no lock and can still collide.

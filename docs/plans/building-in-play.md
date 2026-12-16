@@ -13,7 +13,7 @@ This finite work list consolidates the remaining unbuilt work for declarative mo
 
 ## What exists
 
-- `DocumentBuiltins` and `DocumentVectors` already lower `rotate`, `compose`, `rotatePoint`, and `polarPoint`; `WorldDocumentMembers` canonicalizes `DocumentQuaternion` signs through `WorldDocumentRowDefaults.CanonicalizeRotation`; `MeshVisibility.Triangle`, `PuckMigrations` (`CreationFrameMigration`), and `CreationCommand` (`puck creation shape`) exist.
+- `DocumentBuiltins` and `DocumentVectors` already lower `rotate`, `compose`, `rotatePoint`, and `polarPoint`; `WorldDocumentMembers` canonicalizes `DocumentQuaternion` signs through `WorldDocumentRowDefaults.CanonicalizeRotation`; `MeshVisibility.Triangle`, `PuckMigrations` (a registry that rests empty between reshapes), and `CreationCommand` (`puck creation shape`) exist.
 - `worlds/debug/labs/construction.puck` and `worlds/standard/editor.puck` (`aimPlace`, `aimMove`, `aimRemove`) exist alongside the legacy C# `build.*` pipeline (`WorldEditorCommandModule`, `WorldEditorEditQueue`, `WorldBuildTargets`, `WorldEditorSeats`). `WorldPlacementStamper.SourceTilesOf`, `SdfFieldEvaluator.ChartSlopeBounds`, `SdfHeightField`, `SdfSheetDisplacement`, and `WorldFieldsSection` exist.
 - Static portals (`WorldPlacementPortal`, `WorldPortalClosures`, `WorldPortalGate`, `worlds/standard/agreement.puck`), static `WorldFaceCatalog`/`WorldFaceRegion`, `WorldAdjacencyContactField`, `WorldSceneProof`, `WorldRenderSettings.NestedRefresh`/`NestedViewQuality`, and `WorldSessionStampSource.Field` wiring (`WorldSessionSceneEmitter.QueryField`) exist; `worlds/gallery/portal-library.puck` and `worlds/debug/labs/portals.puck` isolate gallery mirrors while `WorldPortalStraddle` skips faces with `Routes`.
 
@@ -32,9 +32,9 @@ This finite work list consolidates the remaining unbuilt work for declarative mo
 - **After:** 1.
 
 ### 3. Shape-attributed mesh preview compare
-- **Delivers:** `puck mesh preview --against <dir>` compares baseline and current preview renders using `MeshVisibility` and the triangle-to-shape map to report changed pixels and every affected shape name per view before emitting captures.
+- **Delivers:** `puck creation preview --against <dir>` compares baseline and current preview renders using `MeshVisibility` and the triangle-to-shape map to report changed pixels and every affected shape name per view before emitting captures.
 - **Done when:** Laws prove an isolated single-shape edit reports only that shape, a blend-seam edit reports both shapes, and an unchanged source reports zero changes.
-- **Touches:** `MeshPreviewCommand`, `MeshRaster`, `MeshVisibility`.
+- **Touches:** `CreationPreviewCommand`, `MeshRaster`, `MeshVisibility`.
 - **After:** none.
 
 ### 4. Named local frames (`anchors`)

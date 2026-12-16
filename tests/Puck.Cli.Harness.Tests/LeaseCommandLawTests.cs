@@ -1,0 +1,163 @@
+using System.CommandLine;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using Puck.Cli.Host;
+using Puck.Testing;
+using Xunit;
+
+namespace Puck.Cli.Harness.Tests;
+
+/// <summary>CONTRACT UNDER TEST: <c>puck lease</c> runs a command under its lease and releases it however the command ends,
+/// admits gpu and heavy holders through host admission without holding the lease, waits by one default for one meaning,
+/// lists holders and the protocol, and reads the machine (<c>lease load</c>) by the thresholds admission itself judges by.
+/// Every law injects its admission and its host readings.</summary>
+public sealed class LeaseCommandLawTests : IDisposable {
+    private static readonly HostAdmit AdmitAtOnce = (_, _, _, _, _, _, _, _, _) => Task.FromResult(result: true);
+    private static readonly LeaseSettle NeverSettles = (_, _, _, _) => Task.FromResult(result: new LeaseSettled(Baseline: Puck.Hosting.ForeignLoad.Unknown, Refusal: "no sampler in this law"));
+
+    private readonly TemporaryDirectory m_directory = new(prefix: "puck-lease-law-");
+
+    private string Root => m_directory.PathOf(name: "leases");
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private RootCommand Lease(HostAdmit? admit = null, Func<HostSample>? read = null) =>
+        CliRoot.Compose(description: "Lease law", verbs: [LeaseCommand.Create(admit: (admit ?? AdmitAtOnce), clock: TimeProvider.System, leaseRoot: Root, read: (read ?? (static () => throw new InvalidOperationException(message: "this law reads no machine"))), settle: NeverSettles)]);
+    private static HostSample Reading(double cpu, double disk = 100) => new(At: DateTimeOffset.UnixEpoch, CpuPercent: cpu, FreeDiskGb: disk, FreeRamGb: 8, GpuHolder: null, ReuseNodes: 0);
+
+    [Fact]
+    public async Task TheCommandForwardsArgumentsAndFailureAndAlwaysReleases() {
+        var command = Lease();
+        var args = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "exit 7" } : new[] { "/bin/sh", "-c", "exit 7" });
+
+        Assert.Equal(expected: 7, actual: await CliRoot.InvokeAsync(args: ["lease", "heavy", "--holder", "lease-law", "--", .. args], root: command));
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: Root, path2: "heavy")));
+        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "lease-law", "--wait", "-1", "--", "dotnet", "--version"], root: command));
+        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "lease-law", "--", "lease-law-missing-executable"], root: command));
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: Root, path2: "gpu")));
+    }
+    // Law: heavy and GPU admission wait unreserved and reserve only on a nonwaiting reading with the lease held, bounded by
+    // what --wait left. A refusal starts nothing and releases the lease. The build lease and the quiet window (which settles
+    // on the same readings) take no admission of their own.
+    [Fact]
+    public async Task HeavyAndGpuLeasesWaitWithoutTheirLeaseAndARefusalStartsNothing() {
+        var asked = new List<(string Step, bool Device, bool Heavy, bool Held, bool Grant, TimeSpan? Bound)>();
+        var refuse = false;
+        HostAdmit admit = (_, step, device, heavySuite, bound, grant, _, _, _) => {
+            asked.Add(item: (step, device, heavySuite, Directory.Exists(path: Path.Combine(path1: Root, path2: (device ? "gpu" : "heavy"))), grant, bound));
+
+            return Task.FromResult(result: !refuse);
+        };
+        var command = Lease(admit: admit);
+        var args = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "exit 0" } : new[] { "/bin/sh", "-c", "exit 0" });
+
+        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "heavy", "--holder", "lease-law", "--wait", "60", "--", .. args], root: command));
+        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "lease-law", "--", .. args], root: command));
+        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "build", "--holder", "lease-law", "--", .. args], root: command));
+        Assert.Equal(expected: 4, actual: asked.Count);
+        Assert.Equal(expected: ("lease heavy lease-law", false, true, false), actual: (asked[0].Step, asked[0].Device, asked[0].Heavy, asked[0].Held));
+        Assert.InRange(actual: asked[0].Bound!.Value, low: TimeSpan.FromSeconds(seconds: 50), high: TimeSpan.FromSeconds(seconds: 60));
+        // Without --wait the gpu lease waits as every heavy verb does, CliLease.DefaultWait.
+        Assert.Equal(expected: ("lease gpu lease-law", true, false, false), actual: (asked[2].Step, asked[2].Device, asked[2].Heavy, asked[2].Held));
+        Assert.InRange(actual: asked[2].Bound!.Value, low: (CliLease.DefaultWait - TimeSpan.FromMinutes(minutes: 1)), high: CliLease.DefaultWait);
+        Assert.Equal(expected: (true, false, true), actual: (asked[3].Device, asked[3].Heavy, asked[3].Held));
+        Assert.Equal(expected: [false, true, false, true], actual: asked.Select(selector: item => item.Grant).ToArray());
+        Assert.All(asked.Where(predicate: item => item.Grant), item => Assert.Equal(TimeSpan.Zero, item.Bound));
+
+        refuse = true;
+        var marker = Path.Combine(path1: Root, path2: "ran");
+        var touch = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "mkdir", marker } : new[] { "/bin/mkdir", marker });
+
+        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "lease-law", "--", .. touch], root: command));
+        Assert.False(condition: Directory.Exists(path: marker));
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: Root, path2: "gpu")));
+    }
+    // Law: --wait has one meaning per wait and one default for it: an acquisition waits CliLease.DefaultWait, as every heavy
+    // verb does (HeavyLease.WaitOption), and a quiet reservation, which holds every other lane's grants back while it
+    // waits, CliLease.QuietWait. Before, `lease` refused at once by default while the heavy verbs waited two hours.
+    [Fact]
+    public void EachWaitHasOneDefault() {
+        var lease = LeaseCommand.Create(admit: AdmitAtOnce, clock: TimeProvider.System, leaseRoot: Root, settle: NeverSettles);
+        int Default(string subcommand) {
+            var command = lease.Subcommands.Single(predicate: command => (command.Name == subcommand));
+            var wait = ((Option<int>)command.Options.Single(predicate: option => (option.Name == "--wait")));
+
+            return command.Parse(args: ["--holder", "law", "--", "x"]).GetValue(option: wait);
+        }
+
+        Assert.All(collection: (string[])["build", "gpu", "heavy"], action: name => Assert.Equal(expected: (int)CliLease.DefaultWait.TotalSeconds, actual: Default(subcommand: name)));
+        var heavyWait = HeavyLease.WaitOption();
+
+        Assert.Equal(expected: (int)CliLease.DefaultWait.TotalSeconds, actual: new Command(description: "A heavy verb.", name: "verb") { heavyWait }.Parse(args: []).GetValue(option: heavyWait));
+        Assert.Equal(expected: (int)CliLease.QuietWait.TotalSeconds, actual: Default(subcommand: "quiet"));
+    }
+    [Fact]
+    public async Task CancellingTheCommandKillsItsChildBeforeReleasingTheLease() {
+        _ = Directory.CreateDirectory(path: Root);
+        var ready = new TaskCompletionSource<int>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new FileSystemWatcher(filter: "child-*", path: Root);
+
+        watcher.Created += (_, change) => {
+            if (int.TryParse(s: change.Name?[6..], result: out var pid)) { ready.TrySetResult(result: pid); }
+        };
+        watcher.EnableRaisingEvents = true;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+        var marker = Path.Combine(path1: Root, path2: "child-");
+        var args = (OperatingSystem.IsWindows()
+            ? new[] { "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", (("[void][IO.Directory]::CreateDirectory('" + marker.Replace(newValue: "''", oldValue: "'")) + "' + $PID); Start-Sleep -Seconds 60") }
+            : new[] { "/bin/sh", "-c", (("mkdir '" + marker.Replace(newValue: "'\\''", oldValue: "'")) + "'$$; sleep 60") });
+        var parsed = Lease().Parse(args: ["lease", "gpu", "--holder", "lease-law", "--", .. args]);
+        var run = parsed.InvokeAsync(configuration: CliRoot.Invocation(), cancellationToken: cancellation.Token);
+        int pid;
+
+        try { pid = await ready.Task.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 15), cancellationToken: Token); } finally { await cancellation.CancelAsync(); }
+        Assert.Equal(expected: 130, actual: await run);
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: Root, path2: "gpu")));
+        try {
+            using var child = Process.GetProcessById(processId: pid);
+
+            Assert.True(condition: child.HasExited);
+        } catch (ArgumentException) { }
+    }
+    [Fact]
+    public void TheListSaysFirstThatTheDirectorySpeaksANewerProtocol() {
+        _ = Directory.CreateDirectory(path: Root);
+        File.WriteAllText(Path.Combine(path1: Root, path2: "protocol"), ((CliLease.Protocol + 1).ToString(provider: CultureInfo.InvariantCulture) + "\n"));
+
+        Assert.StartsWith("protocol: ", LeaseCommand.Render(clock: TimeProvider.System, root: Root), StringComparison.Ordinal);
+    }
+    // Law: lease load reads the machine as admission judges it. It takes no thresholds of its own (host load's overrides
+    // could print CAPACITY where admission refused), and its readings and help carry the thresholds this machine admits by.
+    [Fact]
+    public void LoadTakesNoThresholdsOfItsOwn() {
+        var load = LeaseCommand.Create(admit: AdmitAtOnce, clock: TimeProvider.System, leaseRoot: Root, settle: NeverSettles).Subcommands.Single(predicate: command => (command.Name == "load"));
+        var thresholds = HostLoadThresholds.ThisMachine;
+
+        Assert.Equal(expected: ["--interval", "--json", "--watch", "--window"], actual: load.Options.Select(selector: static option => option.Name).Where(predicate: static name => name.StartsWith(comparisonType: StringComparison.Ordinal, value: "--")).Order(comparer: StringComparer.Ordinal));
+        Assert.NotEmpty(collection: load.Parse(args: ["--capacity-cpu", "1"]).Errors);
+        Assert.Contains(expectedSubstring: FormattableString.Invariant($"under {thresholds.CapacityCpuPercent:0.#}%"), actualString: CliHelp.DetailOf(command: load));
+    }
+    [Fact]
+    public async Task LoadJudgesEachReadingByTheThresholdsAdmissionUses() {
+        var thresholds = HostLoadThresholds.ThisMachine;
+        var capacity = thresholds.CapacityCpuPercent!.Value;
+        async Task<JsonElement> Judge(HostSample sample) {
+            var result = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "load", "--json"], root: Lease(read: () => sample)));
+
+            Assert.Equal(expected: CliExit.Success, actual: result.ExitCode);
+            using var record = JsonDocument.Parse(json: result.Output);
+
+            return record.RootElement.Clone();
+        }
+
+        var idle = await Judge(sample: Reading(cpu: (capacity - 1)));
+
+        Assert.Equal(expected: "CAPACITY", actual: idle.GetProperty(propertyName: "admission").GetString());
+        Assert.Equal(expected: capacity, actual: idle.GetProperty(propertyName: "thresholds").GetProperty(propertyName: "capacityCpuPercent").GetDouble());
+        Assert.Equal(expected: thresholds.PressureDiskGb, actual: idle.GetProperty(propertyName: "thresholds").GetProperty(propertyName: "pressureDiskGb").GetDouble());
+        Assert.Equal(expected: "LOADED", actual: (await Judge(sample: Reading(cpu: capacity))).GetProperty(propertyName: "admission").GetString());
+        Assert.StartsWith(expectedStartString: "PRESSURE", actualString: (await Judge(sample: Reading(cpu: 0, disk: (thresholds.PressureDiskGb!.Value - 1)))).GetProperty(propertyName: "admission").GetString(), comparisonType: StringComparison.Ordinal);
+    }
+
+    public void Dispose() => m_directory.Dispose();
+}

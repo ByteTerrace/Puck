@@ -274,7 +274,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // An operator's per-run opt-in, never world-authored: a document cannot open a control endpoint on whoever boots it.
     var controlOption = new Option<bool>(name: "--control") {
         DefaultValueFactory = static _ => false,
-        Description = "Start the local trusted Operator control endpoint at boot, as a first console line `world.control start` would, and print its attachment file on standard error. `puck mcp --profile operator` then attaches to this World. Absent, the endpoint stays closed until a console line starts it.",
+        Description = "Start the local trusted Operator control endpoint at boot, as a first console line `world.control start` would, and print its attachment file on standard error. `puck mcp operator` then attaches to this World. Absent, the endpoint stays closed until a console line starts it.",
     };
     // An OPERATOR's per-run choice, never world-authored (the --control pattern): a document cannot decide whose hardware a
     // run may read. Agents and automation boot with `none`, so the owner's pads, keyboard and mouse never drive their Worlds.

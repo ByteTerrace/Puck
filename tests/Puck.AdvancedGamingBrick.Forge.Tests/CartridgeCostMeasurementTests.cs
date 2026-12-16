@@ -3,7 +3,7 @@ using Puck.GamingBricks.Forge;
 namespace Puck.AdvancedGamingBrick.Forge.Tests;
 
 /// <summary>
-/// Covers the measurement <c>puck cartridge-cost</c> runs: its probes must reach a machine however far past a
+/// Covers the measurement <c>puck bench calibrate cartridges</c> runs: its probes must reach a machine however far past a
 /// reservation they go, and its search must report the machine's largest sustained count rather than a neighbour of it.
 /// The full sweep boots hundreds of images and is the verb's job, not a test's.
 /// </summary>

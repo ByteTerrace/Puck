@@ -190,7 +190,7 @@ in this project's reference set), so `WorldAddonCommandModule` (the
 enabling/disabling an addon rides `world.row.set addons`/`.remove` instead,
 this project's own door) stays in `Puck.World` too.
 
-Inventory control: `puck declarations src/Puck.World.Console --kind class --name CommandModule`.
+Inventory control: `puck declarations src/Puck.World.Console --kind class --name CommandModule --contains`.
 
 ## Documentation
 

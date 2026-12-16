@@ -4,7 +4,7 @@ An extension adds a capability to a Puck host without the host naming it in
 code: a machine engine, a cloud storage provider, a connection authenticator, a
 remote control plane. The same extension works in every host. A local
 `Puck.World` on a desktop or handheld with no network, the headless
-`Puck.World.Silo`, and the silo that `puck mcp --silo` runs all discover,
+`Puck.World.Silo`, and the silo that `puck world host serve` runs all discover,
 compose, order, start, stop and refuse extensions the same way. Remote MCP and
 the Azure services are optional extensions like any other; a host that installs
 none of them has no dependency on them.
@@ -147,7 +147,7 @@ and never on a simulation or frame path.
 | Host | Built-ins | Installs the set with |
 |---|---|---|
 | `Puck.World` | both Gaming Brick forges, the Gaming Deck forge, `WorldServerExtension` | `AddPuckExtensions` |
-| `Puck.World.Silo` and `puck mcp --silo` | `WorldServerExtension` | `AddPuckExtensions`, with `--mcp` naming the control configuration |
+| `Puck.World.Silo` and `puck world host serve` | `WorldServerExtension` | `AddPuckExtensions`, with `--mcp` naming the control configuration |
 | CLI tooling verbs | both Gaming Brick forges, the Gaming Deck forge | the machine catalog only |
 
 `WorldServerExtension` contributes the `directory` storage provider and the

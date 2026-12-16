@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The benchmark verbs (`puck bench`): the Puck.Maths and State kernels, startup, the edit loops, frames, the World lane and rule costs. -->
+    <!-- `puck bench`, what time or work costs (the kernels, the server tick, startup, the edit loops, routes, a still World,
+         work counts, the trace scene, the rule and cartridge calibrations, and the comparison of two reports' counts), and
+         `puck measure`'s lane contract each timed lane declares. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Bench</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
@@ -17,10 +19,14 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Cli.Core/Puck.Cli.Core.csproj" />
-        <!-- benchmark idle: the still window's allocation ticks, read through host allocations' trace. -->
+        <!-- bench idle: the still window's allocation ticks, read through profile allocations' trace. -->
         <ProjectReference Include="../Puck.Cli.Gate/Puck.Cli.Gate.csproj" />
         <ProjectReference Include="../Puck.Cli.Runs/Puck.Cli.Runs.csproj" />
         <ProjectReference Include="../Puck.Cli.Worlds/Puck.Cli.Worlds.csproj" />
+        <!-- bench calibrate cartridges: the probe cartridges' compilers and the machines they run on. -->
+        <ProjectReference Include="../Puck.AdvancedGamingBrick.Forge/Puck.AdvancedGamingBrick.Forge.csproj" />
+        <ProjectReference Include="../Puck.HumbleGamingBrick.Forge/Puck.HumbleGamingBrick.Forge.csproj" />
+        <ProjectReference Include="../Puck.HumbleGamingDeck.Forge/Puck.HumbleGamingDeck.Forge.csproj" />
         <ProjectReference Include="../Puck.Maths/Puck.Maths.csproj" />
         <ProjectReference Include="../Puck.World.Addons/Puck.World.Addons.csproj" />
     </ItemGroup>

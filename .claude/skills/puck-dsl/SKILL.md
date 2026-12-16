@@ -20,7 +20,7 @@ description: >-
 
 ## Language and composition rules that bite
 
-- **Syntax conventions:** Scalar fields use `key: value`; named blocks and collections use `{ }` or `[ ]` directly; `let` names evaluate bare. Prefer compile-time `map(range(...), ...)` or `for` over hand-unrolled repetitive data. Check `worlds/standard` via `puck_library` (MCP) or `puck library search` before duplicating helpers.
+- **Syntax conventions:** Scalar fields use `key: value`; named blocks and collections use `{ }` or `[ ]` directly; `let` names evaluate bare. Prefer compile-time `map(range(...), ...)` or `for` over hand-unrolled repetitive data. Check `worlds/standard` via `puck_library` (MCP) or `puck library <words>` before duplicating helpers.
 - **State sugar & kinds:** Declare authored state using `table`, `slot`, `pile`, and `grid` (`WorldConstructs`) with explicit kinds `: Int`, `: Fixed`, `: Bool`, `: Text`, `: Vector`, or `: Enum` (`StateRowKinds`) rather than verbose `row { }`. See [row declarations](../../../docs/reference/dsl.md#row-declarations-tableslotpilegrid).
 - **Compile-time vs. runtime `for`/`if`:** `DocumentLowering.ExpandBody` expands rule-body `for` and compile-time `if` (constant condition) in source order; `if` reading runtime state lowers as a runtime effect conditional—putting `local`, `when`, `decision`, or rule properties inside a runtime `if` raises `PUCK147`, and nesting rule forms inside rule-body `for` raises `PUCK114`. `PUCK037` signals an unlowerable parsed form in the active vocabulary.
 - **Typed `module` & `use`:** `import` exposes modules and `let`s without instantiating them; `use name as alias(...)` stamps an independent copy, prefixing declarations and internal references as `alias$name` (read outside as `alias.name` via `DocumentScope.TryQualify`). Module parameter kinds (`Point`, `Angle`, `Asset`, `Module exporting ...`, `Pool`, `Row`, `Gate`) validate at expansion time.
@@ -36,7 +36,7 @@ puck compile <file> --validate [--budget <lines>] [--measure] [--profile <n>]
 puck decompile <source.json> --output <out.puck>
 puck symbol <file> <name> [--uses]
 puck eval <file> "<expression>"
-puck library search <words>
+puck library <words>
 ```
 
 Keep `.puck` sources as hand-authored truth (`puck compile --tree <root> --output <dir>` compiles full world packages; bare `puck compile <file>` writes derived adjacent `.world.json`, which is never committed for `.puck`-backed worlds). Inspect MCP equivalents (`puck_compile`, `puck_library`, `puck_test`) in `world-operator`.

@@ -1,5 +1,5 @@
 using System.Runtime.CompilerServices;
-using Puck.Cli.Host;
+using Puck.Cli.Profile;
 using Puck.Hosting;
 using Puck.Testing;
 using Xunit;

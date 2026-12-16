@@ -9,7 +9,7 @@ namespace Puck.Cli.Soak;
 /// <summary>
 /// <c>puck soak</c>: soaks a producer-built <c>Puck.World</c> package against the release profile. It verifies the
 /// package is in the profile's publish mode, installs a clean copy, then runs the stability matrix on that copy's World
-/// offscreen through the same leg machinery as <c>puck counters</c>:
+/// offscreen through the same leg machinery as <c>puck bench counters</c>:
 /// every workload at every resolution on every backend, each from a fresh state root and so a cold pipeline cache,
 /// warmed up, soaked, reloaded and churned the profile's number of times. Each cell is judged from its deterministic
 /// counters and its pipeline instance's inspections against the cell's threshold and reported pass, fail or blocked.

@@ -165,14 +165,14 @@ internal sealed class DocsSymbols {
             extension: ".cs",
             include: [],
             roots: roots,
-            verb: "docs links"
+            verb: "docs check"
         ) ?? []);
         var projectFiles = (FileWalk.Enumerate(
             exclude: [],
             extension: ".csproj",
             include: [],
             roots: roots,
-            verb: "docs links"
+            verb: "docs check"
         ) ?? []);
         var corpus = SourceCorpus.Parse(
             files: files,
@@ -183,11 +183,10 @@ internal sealed class DocsSymbols {
             options: new DeclarationsOptions {
                 Attribute = null,
                 Base = null,
-                Doc = false,
                 Exclude = [],
                 Include = [],
                 Json = false,
-                Kinds = new HashSet<string>(comparer: StringComparer.Ordinal),
+                Kinds = AnalysisKinds.TypeKinds,
                 Members = true,
                 Name = null,
                 Quiet = true,
@@ -225,7 +224,7 @@ internal sealed class DocsSymbols {
 
             // Every scope that encloses a type, namespaces and outer types alike, is a name a page may cite whole. A type's
             // simple name and its root namespace are the heads a Puck citation opens with.
-            if (DeclarationsWalker.TypeKinds.Contains(item: record.Kind)) {
+            if (AnalysisKinds.TypeKinds.Contains(item: record.Kind)) {
                 _ = typeNames.Add(item: simpleName);
                 _ = rootNamespaces.Add(item: path[..Math.Max(
                     val1: 0,

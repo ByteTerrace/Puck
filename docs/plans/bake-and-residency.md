@@ -71,8 +71,8 @@ The gallery portal replacement applies headlessly. Verify replacement, reopening
 
 The RTX 2060 warm gallery holds a 593 MB large-object heap, zero declined loads, one applied and one unchanged reload and a 5,065 MiB private-resident peak against 6,144 MiB. Repeat three loops with the frame allocation fixes, type metadata shared by process and start time, budgeted Direct3D 12 staging and heap trimming, and check the readings below.
 
-- Verify 0 B per settled frame from about 300 B with `puck host allocations`, including `WorldPresentationCopy.Machines`, `SdfMeshIrradiance.WakeTrace` and `SdfGlassRecorder.Record`.
-- Verify that `puck host heap` names every type and holder for the 10 objects totalling 144,108,315 B in loop 3.
+- Verify 0 B per settled frame from about 300 B with `puck profile allocations`, including `WorldPresentationCopy.Machines`, `SdfMeshIrradiance.WakeTrace` and `SdfGlassRecorder.Record`.
+- Verify that `puck profile heap` names every type and holder for the 10 objects totalling 144,108,315 B in loop 3.
 - Reduce the 3.2–3.6 GB of nonresident driver commitment through on-demand storage, budgeted heaps and trim. Report `driver-nonresident`, `private-resident-peak`, `private-commit-peak`, `held-at-commit-peak` and `device-at-commit-peak` at matched positions.
 - Verify reload serialization and deserialization within 50 MiB against 486 MiB for deserialization alone. A local prepared debug title read uses 24,456 B after a cache miss or 21,424 B after a hit and the delta uses 941,248 B.
 

@@ -24,9 +24,9 @@ public sealed record AffectedCanary(string Directory, IReadOnlyList<string> File
 /// <param name="Tests">The <c>puck test</c> paths a change selects: changed <c>.puck</c> sources that declare
 /// <c>test</c> blocks, changed disclosure fixtures, and the fixture beside a changed <c>.puck</c> world; ordinal
 /// order.</param>
-/// <param name="DocsLinks">Whether <c>puck docs links</c> must run: a change touched a page of the documentation corpus
+/// <param name="DocsCheck">Whether <c>puck docs check</c> must run: a change touched a page of the documentation corpus
 /// (<see cref="DocsCorpus"/>), a C# source whose declarations a page may cite, or deleted a file a page may link.</param>
-public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, IReadOnlyList<string> Suites, IReadOnlyList<string> Tests, bool DocsLinks = false);
+public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, IReadOnlyList<string> Suites, IReadOnlyList<string> Tests, bool DocsCheck = false);
 /// <summary>
 /// Chooses the suites and canaries a set of changed files needs, and nothing wider. Suites follow the project graph:
 /// a changed project and every project that references it, transitively. Canaries follow the files their manifests name
@@ -55,7 +55,7 @@ public static class AffectedSelection {
             comparisonType: StringComparison.OrdinalIgnoreCase,
             value: ".md"
         ));
-    // What `puck docs links` reads that a change can break: a corpus page, a C# source under src/ or tests/ whose
+    // What `puck docs check` reads that a change can break: a corpus page, a C# source under src/ or tests/ whose
     // declarations a page cites by name, or any deleted file, which a page may link or cite by path. A trivia-only C#
     // edit never reaches here, since it changes no declaration.
     private static bool CitedByDocuments(string path, bool deleted) =>
@@ -115,7 +115,7 @@ public static class AffectedSelection {
         Func<string, IReadOnlyList<string>>? linkedBy = null
     ) {
         var everything = false;
-        var docsLinks = false;
+        var docsCheck = false;
         var worldBuild = false;
         var seeds = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
         // Projects a change reaches alone, without the projects that reference them: a project's own restore lock.
@@ -136,7 +136,7 @@ public static class AffectedSelection {
                 continue;
             }
             effective.Add(item: path);
-            docsLinks |= CitedByDocuments(path: path, deleted: (deleted?.Contains(item: path) ?? false));
+            docsCheck |= CitedByDocuments(path: path, deleted: (deleted?.Contains(item: path) ?? false));
 
             if (StartsWithAny(path: path, prefixes: BuildInfrastructure)) {
                 everything = true;
@@ -272,7 +272,7 @@ public static class AffectedSelection {
             Everything: everything,
             Suites: [.. reached.Where(predicate: static project => project.IsSuite).Select(selector: static project => project.Name).Order(comparer: StringComparer.Ordinal)],
             Tests: [.. tests],
-            DocsLinks: docsLinks
+            DocsCheck: docsCheck
         );
     }
 }

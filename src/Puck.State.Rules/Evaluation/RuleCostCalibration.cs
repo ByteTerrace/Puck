@@ -5,7 +5,7 @@ using Puck.Abstractions.Documents;
 namespace Puck.State.Rules;
 
 /// <summary>What one priced quantity of the work sheet costs on one device, in picoseconds, measured by
-/// <c>puck bench rules</c> over compiled rules on the closure evaluator. The sheet counts work in units
+/// <c>puck bench calibrate rules</c> over compiled rules on the closure evaluator. The sheet counts work in units
 /// (<see cref="RuleWorkContributor"/>); a calibration turns those counts into time, so a world's realistic tick is compared
 /// with a share of the tick period rather than with a unit ceiling resting on a guessed nanosecond a unit. Besides the
 /// unit kinds it prices the two fixed costs the units leave out, judging one binding (the evaluator's visit, its frame
@@ -23,7 +23,7 @@ namespace Puck.State.Rules;
 /// transform's element moves, the host's commit work.</param>
 /// <param name="Host">Picoseconds per unit of the host's own passes beside the rules that run no program
 /// (<see cref="RuleHostWork.Units"/>): a slot a decision's perception image visits as it freezes, and each unit its
-/// neighbourhood's rebuild spends keying, sorting and grouping points. Measured by <c>puck bench rules</c>' host leg. A
+/// neighbourhood's rebuild spends keying, sorting and grouping points. Measured by <c>puck bench calibrate rules</c>' host leg. A
 /// host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at
 /// <paramref name="Binding"/> and <paramref name="Check"/>.</param>
 /// <param name="Growth">Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row's cells,

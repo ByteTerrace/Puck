@@ -5,13 +5,13 @@
 - **Lowering & vocabulary:** `CartridgeDocuments`, `CartridgeRuleLowering`, and `CartridgeStateLayout` in `Puck.GamingBricks.Forge`; language vocabulary in `Puck.GamingBricks.Transpiler`.
 - **Target compilers:** `HgbCartridgeCompiler`, `AgbCartridgeCompiler`, and `DeckCartridgeCompiler` in their respective Forge projects (keep control-flow lowering shared).
 - **In-world workflow:** `CartridgeContentProvider`, `ForgeCommandModule`, and a machine's authored `contentFolders`.
-- **Cost probes:** `CartridgeCostMeasurement` and `CartridgeCostProfile` supply per-target weights; cost is advisory while capacity is enforced by the target compiler (`puck cartridge-cost`).
+- **Cost probes:** `CartridgeCostMeasurement` and `CartridgeCostProfile` supply per-target weights; cost is advisory while capacity is enforced by the target compiler (`puck bench calibrate cartridges`).
 
 ## Compile and test commands
 
 ```text
 puck compile <source>.puck --output <path>.cartridge.json --validate
-puck cartridge-cost
+puck bench calibrate cartridges
 puck firmware hgb --output <dir>
 puck firmware agb --output <dir>
 ```

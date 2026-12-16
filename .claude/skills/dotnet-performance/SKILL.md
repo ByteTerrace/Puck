@@ -15,6 +15,7 @@ Check effective runtime and analyzer settings in `Directory.Build.props`, the ta
 - **Allocations:** Warm the real operation and measure with `Puck.Abstractions.Counting.AllocationWindow.Least` across repeated windows at fixed workload, tier, and GC settings; heap size alone hides transient allocations.
 - **Host mismatch:** Test hosts run blocking Server GC (and some disable tiering), whereas `Puck.World` runs Workstation GC with dynamic PGO—never compare raw counts across different host shapes.
 - **Pauses vs. starvation:** A long pause that is mostly suspension indicates thread starvation, not heap work; `CollectorWatch` splits suspend time from GC work.
+- **Another process:** `puck profile heap|allocations|samples --pid <pid>` names a running World's heap tenants, allocation sites and thread time through its diagnostics port; read them as attribution, never as timings.
 - **Sampled profiler bias:** `dotnet-trace` only lands at GC safe points, over-charging helpers with loops/safe points (`Buffer.BulkMoveWithWriteBarrier`, `Buffer.Memmove`) and under-charging tight inlined math. Confirm sampled suspects by timing targeted ablations.
 - **Workload counters:** Run `puck bench world` and read `IWorkCounterSource.WorkKinds`; confirm the modified path actually ran (`host.memory` `jit methods` includes tier-ups alongside first compiles). Rebuild the base commit after any SDK or runtime change.
 - **Simulation SIMD:** SIMD reassociation inside deterministic simulation paths must preserve bit-identical reduction order, rounding, and overflow behavior (`docs/reference/maths.md`).
@@ -35,5 +36,5 @@ Run a Release build with `-p:PuckAotAnalysis=true` to match CI's AOT/trim analyz
 | Skill | Use when the task involves |
 |---|---|
 | [rendering](../rendering/SKILL.md) | GPU frame cost, shader occupancy, and device allocations. |
-| [world-operator](../world-operator/SKILL.md) | Running `puck bench`, `puck counters`, or live World measurements. |
+| [world-operator](../world-operator/SKILL.md) | Running `puck bench` lanes (`route`, `counters` and the rest) or live World measurements. |
 | [tooling](../tooling/SKILL.md) | MSBuild properties, build identity, and packaging. |

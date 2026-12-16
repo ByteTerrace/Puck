@@ -75,7 +75,7 @@
   "deferred": [
     {
       "check": "FrameTime",
-      "reason": "Frame time is judged against each device's frame bar (render.devices' frameBar) on a real-time route in a quiet window (puck benchmark), never in an offscreen cell; the soak sets no frame-time threshold."
+      "reason": "Frame time is judged against each device's frame bar (render.devices' frameBar) on a real-time route in a quiet window (puck bench route), never in an offscreen cell; the soak sets no frame-time threshold."
     },
     {
       "check": "ReloadStall",

@@ -199,7 +199,7 @@ as it falls; a fallen unit flies apart as a wreck.
 ## The benchmark route
 
 The route `ambertide-match` plays one match as a player plays it, for the frame bar
-(`puck benchmark --world worlds/concept/ambertide --route ambertide-match`, or `world.benchmark run ambertide-match` in a
+(`puck bench route --world worlds/concept/ambertide --route ambertide-match`, or `world.benchmark run ambertide-match` in a
 running World). Its seat program is the standard's `panner` ([seat-programs.puck](../../standard/seat-programs.puck)): the
 left stick glides the view over one heading, and every order is the game's own button on its channel. The seat has no mouse
 in a benchmark, so each button aims at the cell under the view's focus, as a pad player's does: the route glides onto a

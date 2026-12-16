@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- Worktree status and reporting verbs (`puck lanes`, `puck worktree-report`). -->
+    <!-- The worktrees verb (`puck worktrees status`, `puck worktrees landed`): the repository's worktrees read against an integration branch. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Worktrees</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>

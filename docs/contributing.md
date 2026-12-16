@@ -17,16 +17,17 @@ Puck is a greenfield, general-purpose world and game engine. This guide covers l
 
 ## One-time checkout setup
 
-Run once per clone (and once per linked worktree for Codex skill discovery):
+Run once per clone and once per linked worktree:
 
 ```powershell
-git config core.hooksPath .githooks
 dotnet build src/Puck.Cli/Puck.Cli.csproj -c Release
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
+dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll setup
 ```
 
-- **`.githooks/`** blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
-- **`puck agents link`** creates the gitignored `.agents/skills` link to `.claude/skills` so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
+[`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does both halves of a checkout's setup:
+
+- **`core.hooksPath`** points at the tracked `.githooks/`, which blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
+- **`.agents/skills`** becomes the gitignored link to `.claude/skills`, so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
 
 ## Repository build invariants
 
@@ -42,7 +43,7 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
 | Changed area | Commands |
 |---|---|
 | Core C# library or CLI | `dotnet test --project tests/<Suite>/<Suite>.csproj -c Release` |
-| Documentation, links, or skills | `puck docs links` (verifies links, anchors, C# symbols, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
+| Documentation, links, or skills | `puck docs check` (verifies links, anchors, C# symbols, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
 | Project layering or references | `dotnet build` (its `PuckArchitectureGate` enforces the resolved graph), `puck architecture --check` |
 | World schema or document model | `puck generate schema --bootstrap`, then `puck generate --check` |
 | HLSL shaders or SDF ISA | `puck generate shaders --check`, `dotnet build src/Puck.SdfVm -c Release -p:PuckShaderSpirvEnabled=true` |
@@ -56,6 +57,6 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
 
 ## Documentation & archive rules
 
-- Durable pages under `docs/` state present-tense behavior, contracts, and known limitations without dates, commit SHAs, or duplicated paragraphs across pages (`puck docs links` checks this in CI).
+- Durable pages under `docs/` state present-tense behavior, contracts, and known limitations without dates, commit SHAs, or duplicated paragraphs across pages (`puck docs check` checks this in CI).
 - [`experimental/`](../experimental/README.md) is firewalled prior art—read, cite, or delete superseded pieces rather than editing or building inside it.
 - See [CLI reference](reference/cli.md), [Project map](project-map.md), and [Upstream defects](upstream/README.md) for deeper operational details.

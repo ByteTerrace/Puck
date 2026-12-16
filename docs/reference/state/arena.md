@@ -130,7 +130,7 @@ while the host replays or applies them outside a tick of play
 world stands). Each account is admitted through the same door and priced by
 the same rule; only the account debited differs. A host reads only the prices
 committed; the work the storage actually performed (`StateArena.ReservationWorkCharged`) is
-measurement for `puck bench rules` and never decides an admission.
+measurement for `puck bench calibrate rules` and never decides an admission.
 
 The arena itself sets no ceiling on either account beyond its memory, vector and
 retained journal ceilings: with no host admission (`StateArena.GrowthAdmission`)

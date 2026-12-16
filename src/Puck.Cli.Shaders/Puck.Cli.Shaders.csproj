@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The shader verbs (`puck shaders`): declarations, packages, the compiler cache, comparison and collection. -->
+    <!-- The shader verbs (`puck shaders`): compiles, packages, interfaces, the compiler cache, comparison and collection. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Shaders</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>

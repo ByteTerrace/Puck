@@ -6,9 +6,9 @@ namespace Puck.Cli;
 
 // The CLI's child-process boundary, over Puck.Abstractions' ChildProcess. The tool runner (RunAsync, and RunCheckedAsync
 // over it) adds the one CLI concern ChildProcess lacks, resolving the az and npm cmd.exe launchers to their
-// interpreters, and otherwise is ChildProcess.RunAsync. The proof runner (RunCaptured) differs because a proof judges
+// interpreters, and otherwise is ChildProcess.RunAsync. The transcript runner (RunCaptured) differs because its caller judges
 // the transcript itself: it records every line with its sequence and arrival time, can hold stdin open for a
-// continuation handshake, and reports a timeout as data for the proof to judge. A synchronous caller waits on
+// continuation handshake, and reports a timeout as data for the caller to judge. A synchronous caller waits on
 // RunAsync. Both runners own the pipe lifecycle, because waiting for a child before draining both streams can
 // deadlock, and returning before the pumps finish loses the tail that often names a crash. Both end their reads
 // through ChildProcess.DrainAfterExitAsync, so a process that inherited the pipes cannot hold a run open. Both take

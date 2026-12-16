@@ -15,7 +15,7 @@ namespace Puck.Cli.Schema;
 // and of the model shape the engine's model walks read instead of describing a type at run time
 // (src/Puck.World.Schema/WorldModelShape.generated.cs, WorldModelShapeSource), and of the name registry
 // (docs/world-name-registry.md, WorldNameRegistry.Over the same reflected model). It also writes the unsplit schemas of
-// the silo document, of the puck.counters.report.v1 report `puck counters` writes, of the puck.release.profile.v1
+// the silo document, of the puck.counters.report.v1 report `puck bench counters` writes, of the puck.release.profile.v1
 // profile `puck soak` reads, and of the puck.render.graph.v1 frame-graph document.
 // The schema generation and its dedup/split logic live in Puck.World.WorldSchema (src/Puck.World.Schema) and the
 // model shape's in WorldModelShapeSource, whose reflective walk no engine process runs; this verb only
@@ -242,7 +242,7 @@ public static class SchemaCommand {
               src/Puck.World.Silo/Assets/puck.silo.configuration.v1.schema.json (the silo document)
               src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json (the document
                 world.view.trace writes: ticks observed with the seat's composed camera)
-              tests/Puck.Counters/puck.counters.report.v1.schema.json (the report puck counters writes)
+              tests/Puck.Counters/puck.counters.report.v1.schema.json (the report puck bench counters writes)
               tests/Puck.Soak/puck.release.profile.v1.schema.json (the profile puck soak reads)
               src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json (the frame-graph document)
               src/Puck.Dashboard/src/portal/src/document/worldDefinition.generated.ts (the portal's

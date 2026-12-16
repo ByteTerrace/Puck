@@ -242,7 +242,7 @@ public sealed partial class GateRunLawTests : GateRunLaws {
         Assert.Equal(actual: exitCode, expected: CliExit.Success);
         // The change is planned once, here: no step plans it again, and the plan's own items are the steps' arguments.
         Assert.DoesNotContain(collection: runner.Steps, filter: static step => (step[0] == "affected"));
-        Assert.Equal(actual: runner.Steps[0], expected: ["docs", "links"]);
+        Assert.Equal(actual: runner.Steps[0], expected: ["docs", "check"]);
         Assert.Equal(actual: runner.FormatSources, expected: ["src/Branch.cs", "src/Branch.puck"]);
         Assert.Contains(expectedSubstring: $"gate: 3 changed file(s) against {branches.Base[..12]}, the merge base of HEAD and main;", actualString: output);
     }

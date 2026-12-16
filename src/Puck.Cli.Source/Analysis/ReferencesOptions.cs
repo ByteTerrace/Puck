@@ -1,9 +1,7 @@
-using Microsoft.CodeAnalysis;
-
 namespace Puck.Cli.Analysis;
 
-// What `puck references` was asked for. Every query starts by matching declarations by name; the mode decides
-// what is reported about each one.
+// What `puck references --relation` asked for. Every query starts by matching declarations by name; the relation
+// decides what is reported about each one, and its word is the relation column each record prints.
 internal enum ReferencesMode {
     // Every reference to the declaration, solution-wide (the default).
     References,
@@ -26,7 +24,7 @@ internal sealed record ReferencesOptions {
     public required string Configuration { get; init; }
     public required string? Containing { get; init; }
     public required bool Contains { get; init; }
-    public required SymbolFilter Filter { get; init; }
+    public required IReadOnlySet<string> Kinds { get; init; }
     public required bool IgnoreCase { get; init; }
     public required bool Json { get; init; }
     public required bool Metadata { get; init; }

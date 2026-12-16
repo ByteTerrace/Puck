@@ -1,7 +1,10 @@
 # Puck.Cli.Worktrees.Tests
 
-These laws hold `puck worktree-report` and `puck lanes` (the roster reads each worktree, matches leases to lanes, marks stalls and changes nothing): refs, worktree listings, status and git files survive the report; patch-equivalent
-cherry-picks and merged history count as landed; one unlanded commit blocks removal.
+These laws hold `puck worktrees`. `status` reads each worktree, matches leases to worktrees by the checkout their holders
+recorded, marks stalls and changes nothing. `landed` keeps refs, worktree listings, status and git files as they were;
+patch-equivalent cherry-picks, squashes and merged history count as landed; one unlanded commit blocks removal; and it
+prints a table, or JSON lines with `--json`. Both take one `--base`: a branch, local first, defaulting to the branch the
+main checkout holds.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 

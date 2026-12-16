@@ -2,7 +2,7 @@
 
 Only two workloads, both based on the fresh debug world, stay here:
 `debug.puck` with `shadow.script.txt` and `avatar.puck` with
-`avatar.script.txt`, and the report schema; `puck counters` takes its
+`avatar.script.txt`, and the report schema; `puck bench counters` takes its
 workload and script as required arguments. Every other
 workload, script, batch and reference is quarantined at the
 same path under
@@ -17,12 +17,12 @@ independent field-scale and binary-shadow observations through engine readiness;
 its measured reports and chosen Full defaults hold on the RTX 4070; the selected
 images and RTX 2060 device qualification remain open.
 
-These workloads feed [`puck counters`](../../docs/reference/cli.md#puck-counterswork-counter-collector),
+These workloads feed [`puck bench counters`](../../docs/reference/cli.md#puck-bench-counters),
 which runs the same offscreen world on Vulkan and Direct3D 12 and reports the
 work each render pass performs. The measurements count work, not elapsed time.
 Nothing records them in the repository: a change is judged by a report from
 before it and one from after it on the same device, held to each other with
-`puck counters compare`.
+`puck bench compare`.
 
 | Workload | Scene | Script |
 |---|---|---|
@@ -52,12 +52,12 @@ candidate's built CLI. Each command runs both GPU backends; run them serially,
 one GPU at a time:
 
 ```text
-dotnet <cli-copy>/Puck.Cli.dll counters --world tests/Puck.Counters/debug.puck --script tests/Puck.Counters/shadow.script.txt --output <reports>/debug.json
-dotnet <cli-copy>/Puck.Cli.dll counters --world tests/Puck.Counters/avatar.puck --script tests/Puck.Counters/avatar.script.txt --output <reports>/avatar.json
+dotnet <cli-copy>/Puck.Cli.dll bench counters --world tests/Puck.Counters/debug.puck --script tests/Puck.Counters/shadow.script.txt --output <reports>/debug.json
+dotnet <cli-copy>/Puck.Cli.dll bench counters --world tests/Puck.Counters/avatar.puck --script tests/Puck.Counters/avatar.script.txt --output <reports>/avatar.json
 ```
 
 Keep each report beside the corresponding comparison report:
-`counters compare` names every changed comparable count, including
+`bench compare` names every changed comparable count, including
 intentional savings.
 
 The `sdf.transforms.*` totals count actual packing work over produced frames,

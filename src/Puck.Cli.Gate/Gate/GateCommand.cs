@@ -52,11 +52,11 @@ public static class GateCommand {
         command.Detail(detail: (GatePlan.Detail() + $"""
 
             The change is read and planned once, as puck affected plans it, before the first step; every
-            plan-driven step (suites, tests, canary manifests, docs links, baselines, canaries) takes the
+            plan-driven step (suites, tests, canary manifests, docs check, baselines, canaries) takes the
             plan's own items and is skipped when the plan chose none. The suites step runs the chosen
             suites' CPU tests side by side, up to --suite-jobs, on the solution build. The format step checks
             the changed sources pull-request format would format. Checks write nothing.
-            Before each heavy step, admission waits for disk headroom by host load's default thresholds.
+            Before each heavy step, admission waits for disk headroom by admission's default thresholds.
             CPU load is advisory: a step runs whatever the CPU, and the gate prints a load over the threshold.
             A step that opens a device (the --gpu steps) also waits while the GPU's video memory is full beside another working device holder, and a heavy suite
             ({string.Join(separator: ", ", values: HostProcesses.HeavyTestAssemblies)}, in the suites step too) holds the shared

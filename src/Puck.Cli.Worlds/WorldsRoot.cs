@@ -4,6 +4,7 @@ using System.Text;
 using Puck.Cli.Creation;
 using Puck.Cli.Mesh;
 using Puck.Cli.Reach;
+using Puck.Cli.Shaders;
 using Puck.Cli.Transpiler;
 using Puck.Cli.Vocabulary;
 
@@ -15,13 +16,12 @@ namespace Puck.Cli;
 /// </summary>
 public static class WorldsRoot {
     /// <summary>Creates this assembly's verbs.</summary>
-    /// <returns>compile, creation, decompile, embed, eval, kernel-statistics, library, lint, lsp, mesh, migrate and reach.</returns>
+    /// <returns>compile, creation, decompile, embed, eval, library, lint, lsp, mesh, migrate, reach and symbol.</returns>
     public static IEnumerable<Command> Verbs() => [
         CompileCommand.Create(),
         CreationCommand.Create(),
         DecompileCommand.Create(),
         EmbedCommand.Create(),
-        KernelStatisticsCommand.Create(),
         Puck.Cli.Library.LibraryCommand.Create(),
         LintCommand.Create(),
         LspCommand.Create(),
@@ -29,8 +29,13 @@ public static class WorldsRoot {
         EvalCommand.Create(),
         PuckMigrateCommand.Create(),
         ReachCommand.Create(),
+        SymbolCommand.Create(),
         PlayerDerivedProducts.Create(),
     ];
+    /// <summary>Creates the <c>puck shaders</c> subverbs this assembly holds: the ones that compose a world document or
+    /// open a device, which the shader tool assembly does not reference.</summary>
+    /// <returns>specialize and statistics.</returns>
+    public static IEnumerable<Command> ShaderVerbs() => [SpecializeCommand.Create(), StatisticsCommand.Create()];
     /// <summary>This assembly's generated products, which <c>puck generate</c> holds.</summary>
     /// <returns>library, verbs and vocabulary.</returns>
     public static IEnumerable<CliGeneratedProduct> Products() => [Puck.Cli.Library.LibraryCommand.Product, VerbsCommand.Product, VocabularyCommand.Product];

@@ -1,7 +1,7 @@
 namespace Puck.Cli;
 
-/// <summary>File operations over a tree a verb owns that never follow links: the law prover's proof tree and the
-/// reference-assembly recovery's build tree. Removing a tree is <c>ConfinedDirectory.RemoveTree</c>.</summary>
+/// <summary>File operations that never follow links, over a tree a verb owns or walks: the reference-assembly recovery's
+/// build tree, and the directories repository walks skip. Removing a tree is <c>ConfinedDirectory.RemoveTree</c>.</summary>
 public static class CliTreeFiles {
     /// <summary>Generated, vendored and artifact directory names omitted by repository disk walks.</summary>
     public static IReadOnlySet<string> SkippedDirectories { get; } = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase) {
@@ -41,27 +41,5 @@ public static class CliTreeFiles {
             }
         }
         return null;
-    }
-    /// <summary>Makes rewritten inputs newer than every file in the tree, including outputs with future timestamps.
-    /// Outputs themselves are never retimed. A whole second also separates inputs on coarse timestamp filesystems.</summary>
-    public static void Touch(string tree, IEnumerable<string> paths) {
-        var latest = DateTime.UtcNow;
-        var pending = new Stack<string>();
-
-        pending.Push(item: tree);
-        while (pending.TryPop(result: out var directory)) {
-            foreach (var entry in Directory.EnumerateFileSystemEntries(path: directory)) {
-                if (Path.GetFileName(path: entry) == ".git") { continue; }
-                var attributes = File.GetAttributes(path: entry);
-
-                if ((attributes & FileAttributes.ReparsePoint) != 0) { throw new IOException(message: $"{entry} is a link in the proven tree."); }
-                if ((attributes & FileAttributes.Directory) != 0) { pending.Push(item: entry); } else { latest = new DateTime(ticks: Math.Max(val1: latest.Ticks, val2: File.GetLastWriteTimeUtc(path: entry).Ticks), kind: DateTimeKind.Utc); }
-            }
-        }
-        foreach (var path in paths) {
-            var full = Path.Combine(path1: tree, path2: path);
-
-            if (File.Exists(path: full)) { File.SetLastWriteTimeUtc(path: full, lastWriteTimeUtc: latest.AddSeconds(value: 1)); }
-        }
     }
 }

@@ -2,7 +2,7 @@
 
 Every frame in Puck flows through three predictable GPU workloads: one shared residency upload (including shared shadow cascades), optional budgeted background jobs such as mesh baking and irradiance probe tracing, and each active view's `sdf.world` pass chain. Seeing where milliseconds and work counts accumulate across those stages immediately identifies what limits your frame—and each bottleneck requires a completely different fix.
 
-This guide introduces Puck's GPU measurement loop, explains how to interpret `world.gpu-timing`, `world.counters`, `world.budget`, `world.residency`, and `puck kernel-statistics`, shows how background GPU work shares one queue without stalling presentation, explains why per-pixel frame kernels keep the SDF interpreter out of the shader, and lays out the hygiene rules that produce trustworthy before-and-after benchmarks.
+This guide introduces Puck's GPU measurement loop, explains how to interpret `world.gpu-timing`, `world.counters`, `world.budget`, `world.residency`, and `puck shaders statistics`, shows how background GPU work shares one queue without stalling presentation, explains why per-pixel frame kernels keep the SDF interpreter out of the shader, and lays out the hygiene rules that produce trustworthy before-and-after benchmarks.
 
 For the full pass breakdown, see [SDF frame rendering](frame-rendering.md). Absolute frame times vary across GPUs and resolutions; focus on **ratios between passes** and **scaling slopes under load**.
 
@@ -11,7 +11,7 @@ For the full pass breakdown, see [SDF frame rendering](frame-rendering.md). Abso
 A bare frames-per-second readout hides too many variables at once: display refresh caps, GPU boost-clock shifts, background bake jobs, and CPU stalls all collapse into one noisy number. Effective optimization separates **outcome** from **cause**:
 
 - **Outcome (elapsed time):** Delivered frame cadence, worst-frame spikes, and GPU queue milliseconds from `host.frames` and `world.gpu-timing` on an unbounded, quiet session.
-- **Cause (deterministic work and shader pressure):** Exact draw, vertex, dispatch, and texel counts from `world.counters gpu` (or `puck counters`), scene scale sheets from `world.budget` and `world.residency`, and hardware register statistics from `puck kernel-statistics`.
+- **Cause (deterministic work and shader pressure):** Exact draw, vertex, dispatch, and texel counts from `world.counters gpu` (or `puck bench counters`), scene scale sheets from `world.budget` and `world.residency`, and hardware register statistics from `puck shaders statistics`.
 
 ```mermaid
 flowchart TD
@@ -47,7 +47,7 @@ world.residency
 | `world.counters gpu` | Deterministic draw, vertex, dispatch, barrier, texel, march-step, and `owned-bytes` counts per node and pass. | Proving whether a change actually eliminated GPU work independent of boost-clock drift. |
 | `world.budget` | Live scene scale sheet: program words and segments, `queryStepScale`, mesh region usage, attachment bytes, shade specialization coverage, and volume tables. | Confirming the scene submits the expected geometry, lights, and shading paths before trusting timings. |
 | `world.residency` | Mesh bake activity (`restarts`, `resamples`, `adoptions`, `coalesced`), shadow step times, frame-sampled churn, and background budget telemetry (`work-budget`, `frames-behind`, `gpu-work`). | Diagnosing background bake pressure, shadow upload cost, or why meshes and probe updates waited. |
-| `puck kernel-statistics` | Headless Vulkan driver report of `registers`, `waves`, `spilled`, `private`, and `shared` memory for each compute kernel. | Inspecting occupancy, VGPR pressure, and `groupshared` usage without launching a full world. |
+| `puck shaders statistics` | Headless Vulkan driver report of `registers`, `waves`, `spilled`, `private`, and `shared` memory for each compute kernel. | Inspecting occupancy, VGPR pressure, and `groupshared` usage without launching a full world. |
 | `host.frames` | Rolling 4,096-frame CPU timeline breaking worst frames into `simulate`, `begin`, `produce`, `present`, `wait`, GC pauses, and long `fence-site` waits. | Isolating host-thread stalls, GC spikes, or frame pacing jitter. |
 
 ### Reading `world.gpu-timing`
@@ -63,7 +63,7 @@ world.residency
   - Diverging `queue` mean and `queue-median` values immediately expose bimodal windows where the GPU shifted between boost states or intermittent spikes.
 - **Adapter telemetry and timelines:** Displays GPU clock, utilization, presentation mode, and active `render-scale`. On paced sessions idling 1 ms or longer, `world.gpu-timing` emits an explicit `!!` warning because averages mix cooled-idle and full-load clocks. `held-spike` retains the worst host interval since timing started alongside its surrounding GPU frames, and `world.gpu-timing timeline` prints every span in chronological queue order.
 
-### Reading `world.counters gpu` and `puck counters`
+### Reading `world.counters gpu` and `puck bench counters`
 
 `world.counters gpu` prints the latest completed submission of every render node stamped with adapter, PCI ID, driver, and API version metadata. Host-recorded counts (draws, vertices, dispatches, barriers, binds, push-constant bytes, and uploads) match identically across Direct3D 12 and Vulkan for identical inputs, while GPU kernel counts (`gpu.shapes.evaluated`, `gpu.march.steps`, `texels.written`, sky evaluations, hashes, and texture loads) are deterministic on a given backend.
 
@@ -90,16 +90,16 @@ world.counters mark
 world.counters sdf.residency.shade since
 ```
 
-Text readouts fold idle nodes, skipped passes, and zero detail rows into a closing `idle: ...` summary line (pass `all` or name a specific node to expand; `--json` never folds), and outputs larger than 131,072 characters switch automatically to `summary`. For automated cross-backend regression checks, collect reports with `puck counters` and diff them pass by pass using `puck counters compare`; see [`puck counters`](../../reference/cli.md#puck-counterswork-counter-collector).
+Text readouts fold idle nodes, skipped passes, and zero detail rows into a closing `idle: ...` summary line (pass `all` or name a specific node to expand; `--json` never folds), and outputs larger than 131,072 characters switch automatically to `summary`. For automated cross-backend regression checks, collect reports with `puck bench counters` and diff them pass by pass using `puck bench compare`; see [`puck bench counters`](../../reference/cli.md#puck-bench-counters).
 
 > [!TIP]
 > Check `world.counters sdf.residency.shade` whenever `views` reads heavier than expected. If authored shading programs fall back to the shade interpreter instead of running compiled specialized units, `views` slows down dramatically—both `interpreted.frames` and `interpreted.held` should stay at zero during normal play.
 
-### Reading `world.budget`, `world.residency`, and `puck kernel-statistics`
+### Reading `world.budget`, `world.residency`, and `puck shaders statistics`
 
 - **`world.budget`** verifies live scene complexity: program words, instances, materials, retained segment emissions (`whole` vs. `standing`), `queryStepScale` and scoped field clamps, visibility and glass buffer bytes, mesh region usage and draw counts, shade specialization coverage (`interpreted`, `specialized`, `standing`, `pending`, `plain`), irradiance budget, volume table usage (`live`, `idle`, `dropped`), dynamic slots, far distance, and shadow coverage.
 - **`world.residency`** tracks runtime mesh streaming, shadow step timings (`gpu-steps`), `frame-sampled` word churn, and the shared background GPU budget described below.
-- **`puck kernel-statistics`** (`puck kernel-statistics [--directory <passes>] [--kernel <stem>]`) compiles each compute shader on a headless Vulkan device and prints driver-reported `registers`, `waves`, `spilled`, `private`, and `shared` memory, matching `world.shaders.status` on a live Vulkan session. Direct3D 12 reports `statistics=none`; pass `--capture-tool renderdoc` or `--debug-layers` to log `[pipeline-statistics]` lines during pipeline creation. On NVIDIA Vulkan, `Local Memory Size` stores its byte count in the low 32 bits.
+- **`puck shaders statistics`** (`puck shaders statistics [--directory <passes>] [--kernel <stem>]`) compiles each compute shader on a headless Vulkan device and prints driver-reported `registers`, `waves`, `spilled`, `private`, and `shared` memory, matching `world.shaders.status` on a live Vulkan session. Direct3D 12 reports `statistics=none`; pass `--capture-tool renderdoc` or `--debug-layers` to log `[pipeline-statistics]` lines during pipeline creation. On NVIDIA Vulkan, `Local Memory Size` stores its byte count in the low 32 bits.
 
 Always evaluate the **entire frame**, never one pass in isolation. Counters show *what* work changed, GPU timestamps prove *whether* it reduced wall time, and driver kernel statistics explain *why* equal dispatch counts execute at different speeds.
 
@@ -134,8 +134,8 @@ Every slow frame falls into one of four bottleneck classes. Identifying the acti
 |---|---|---|---|
 | **Field and bake** | Growing bake backlog, late-arriving geometry, or heavy `background/bake` spans during streaming or edits. Settled scenes evaluate zero field instructions. | `gpu.shapes.evaluated`, `gpu.march.steps`, `world.residency` (`restarts`, `resamples`, `adoptions`, `work-budget`), `world.budget` (`queryStepScale`, scoped clamps). | Tighten instance bounds and field scopes, avoid whole-program rebuilds, cut resampled field churn, and audit cold bakes with `puck creation stats` and `puck mesh audit`. |
 | **Raster and geometry** | `sdf.world$mesh`, `upload/<residency>/shadows`, or `sdf.world$glass` dominate; cutting render scale barely reduces frame time. | `gpu.vertices`, `gpu.draws`, `world.counters sdf.residency` (`mesh.commands`, `mesh.folded`), shadow `gpu-steps`, `world.cull`. | Tune mesh LOD tiers, occlusion culling (`SdfMeshOcclusion`), instanced draw folding, and shadow cascade coverage or update rates. |
-| **Shading and bandwidth** | `surface`, `views-probes`, `views-reflections`, `views-bins`, `views-filter`, `views`, `glass-shade`, `resolve`, `composite`, or `bloom-*` dominate; GPU time drops proportionally with pixel count. | `texels.written`, `world.render-scale`, `world.counters sdf.residency.shade`, `puck kernel-statistics` (`registers`, `waves`, `shared`, `spilled`). | Improve compute occupancy, keep `views` specialized with zero interpreter fallback, reduce per-tile lights, volumes, or probes, tune quality switches, or lower render scale. |
-| **Host and upload** | Heavy `upload/<residency>` spans (`copies`, `still`, `pose`), large CPU `produce` times in `host.frames`, GC pauses, or sporadic multi-millisecond spikes. | `host.frames`, `world.gpu-timing` (`upload/<residency>`, `held-spike`), `world.counters gpu.blocks`, stderr `[sdf.pack] long`, `[sdf.dress] long`, `[sdf.bake] long`, `[sdf.capture] long`, and `[sdf.gpu-work] long` entries. | Cut frame-thread packing and reconciles (`world.counters sdf.creations`), remove managed allocations, and profile with `puck bench frames --window`. |
+| **Shading and bandwidth** | `surface`, `views-probes`, `views-reflections`, `views-bins`, `views-filter`, `views`, `glass-shade`, `resolve`, `composite`, or `bloom-*` dominate; GPU time drops proportionally with pixel count. | `texels.written`, `world.render-scale`, `world.counters sdf.residency.shade`, `puck shaders statistics` (`registers`, `waves`, `shared`, `spilled`). | Improve compute occupancy, keep `views` specialized with zero interpreter fallback, reduce per-tile lights, volumes, or probes, tune quality switches, or lower render scale. |
+| **Host and upload** | Heavy `upload/<residency>` spans (`copies`, `still`, `pose`), large CPU `produce` times in `host.frames`, GC pauses, or sporadic multi-millisecond spikes. | `host.frames`, `world.gpu-timing` (`upload/<residency>`, `held-spike`), `world.counters gpu.blocks`, stderr `[sdf.pack] long`, `[sdf.dress] long`, `[sdf.bake] long`, `[sdf.capture] long`, and `[sdf.gpu-work] long` entries. | Cut frame-thread packing and reconciles (`world.counters sdf.creations`), remove managed allocations, and profile with `puck bench route --window` over the stop's plan. |
 
 To prevent the frame thread from stalling on GPU heap creation, device memory allocation paths defer through `GpuMemoryProvisioning.Defer()` so heap provisioning runs off-thread (tracked under `world.counters gpu.blocks`).
 
@@ -158,8 +158,8 @@ Puck eliminates that penalty by isolating field interpretation completely from f
 
 Occupancy is a capacity limit rather than a goal by itself—always validate real dispatch timings on target GPUs before restructuring workgroups. Device profiling highlights three concrete hardware limits to respect when editing compute shaders:
 
-- **NVIDIA (`groupshared` cliff above 16 KB):** On NVIDIA architectures, shared memory is effectively free up to the per-SM occupancy boundary, then abruptly cuts concurrent thread groups in half once crossed. On an RTX 4070 under Direct3D 12, growing the 16×16 `surface` kernel from 9 KB to 13, 17, and 21 KB kept timing steady, whereas reaching 26 KB jumped pass time from 3.3 ms to 5.5 ms. **Keep compute kernels under 16 KB of `groupshared`:** store compact lane IDs or roles in shared memory and recompute payload values in registers instead of caching large structs. Verify `shared` in `puck kernel-statistics` after every `groupshared` edit.
-- **AMD RADV (VGPR register pressure):** On RADV, active waves per SIMD are typically capped by vector register count (`registers`) well before `groupshared` fills. Track `registers`, `waves`, and `spilled` via `puck kernel-statistics` and trade register lifetime against cheap recomputation.
+- **NVIDIA (`groupshared` cliff above 16 KB):** On NVIDIA architectures, shared memory is effectively free up to the per-SM occupancy boundary, then abruptly cuts concurrent thread groups in half once crossed. On an RTX 4070 under Direct3D 12, growing the 16×16 `surface` kernel from 9 KB to 13, 17, and 21 KB kept timing steady, whereas reaching 26 KB jumped pass time from 3.3 ms to 5.5 ms. **Keep compute kernels under 16 KB of `groupshared`:** store compact lane IDs or roles in shared memory and recompute payload values in registers instead of caching large structs. Verify `shared` in `puck shaders statistics` after every `groupshared` edit.
+- **AMD RADV (VGPR register pressure):** On RADV, active waves per SIMD are typically capped by vector register count (`registers`) well before `groupshared` fills. Track `registers`, `waves`, and `spilled` via `puck shaders statistics` and trade register lifetime against cheap recomputation.
 - **WARP software JIT complexity:** After modifying `mapCore` or loop-heavy compute shaders, check loop-weighted instruction count with `puck shaders loop-weight <kernel>.dxil` so software JIT compile time stays bounded (see [WARP's quadratic JIT](../../upstream/warp-jit-quadratic.md)).
 
 ## Diagnose a rendering cost
@@ -189,7 +189,7 @@ Flip one live switch at a time on the exact same camera pose:
 
 - **Live shader A/Bs:** Swap two shader trees on the same running world via `world.shaders.reload <tree>` (combining `src/Puck.SdfVm/Assets/Shaders` and `src/Puck.Shaders/Assets/Shaders` under one root). Wait until `dxc` finishes and `world.shaders.status` settles before measuring, because reloading recompiles specialized shade units and temporarily runs the interpreted fallback.
 - **Rare frame spikes and CPU stalls:** Reset and sample with `host.frames reset` followed by `host.frames 600` to inspect worst-frame intervals split across `simulate`, `begin`, `produce`, `present`, and `wait`, including GC counts and `fence-site` waits of 20 ms or more (see [`Puck.Launcher` README](../../../src/Puck.Launcher/README.md)). Any frame-thread step over 10 ms also writes a structured `[sdf.pack] long`, `[sdf.dress] long`, `[sdf.bake] long`, `[sdf.capture] long`, or `[sdf.gpu-work] long` breakdown to `host.log`.
-- **Automated routes and cold bakes:** Run `puck bench frames` for scripted camera stops or form-switch windows (`--window`), `puck benchmark` for route benchmarks, and `puck mesh audit` (using a private cache) to measure cold mesh bakes.
+- **Automated routes and cold bakes:** Run `puck bench route` for route benchmarks and, with a sweep plan as its route, for scripted camera stops or form-switch windows (`--window`), and `puck bench startup --bake` to measure cold mesh bakes.
 
 ## Rigorous measurement conditions
 
@@ -218,6 +218,6 @@ Engine qualification evaluates frame time, cold bakes, physical memory, and cros
 - [SDF frame rendering](frame-rendering.md) — full pass chain, culling phases, render-scale tiers, and frame-in-flight uploads.
 - [Mesh baking and residency](mesh-baking-and-residency.md) — how background mesh bakes, LOD tiers, and sparse GPU backing work.
 - [Lighting and shading](lighting-and-shading.md) — shadow cascades, ambient occlusion, irradiance probes, glass, and bloom levers.
-- [CLI reference: `puck counters`](../../reference/cli.md#puck-counterswork-counter-collector), [`puck benchmark`](../../reference/cli.md#puck-benchmarkthe-route-benchmark), [`puck bench frames`](../../reference/cli.md#puck-bench-frames), and [`puck mesh audit`](../../reference/cli.md#puck-mesh-auditbaked-mesh-audit).
+- [CLI reference: `puck bench counters`](../../reference/cli.md#puck-bench-counters), [`puck bench route`](../../reference/cli.md#puck-bench-route), [`puck bench startup`](../../reference/cli.md#puck-bench-startup), and [`puck mesh audit`](../../reference/cli.md#puck-mesh-auditbaked-mesh-audit).
 - [WARP's quadratic JIT](../../upstream/warp-jit-quadratic.md) and [NVIDIA Vulkan SPIR-V defects](../../upstream/nvidia-vulkan-spirv-defects.md) — backend compiler pitfalls affecting kernel design.
 - [`Puck.SdfVm` README](../../../src/Puck.SdfVm/README.md) and [`Puck.Launcher` README](../../../src/Puck.Launcher/README.md) — visibility record layouts and `host.frames` diagnostics.

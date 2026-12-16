@@ -238,8 +238,8 @@ public sealed class McpInteropTests {
         Assert.True(condition: error.IsError);
         Assert.Empty(collection: error.Content.OfType<ImageContentBlock>());
     }
-    // Law: stdin EOF exits the adapter cleanly and an oversized line exits it with a failure, neither stopping the
-    // host, which still serves a new attachment.
+    // Law: stdin EOF exits the adapter cleanly and an oversized line exits it with a refusal (the session could not be
+    // served), neither stopping the host, which still serves a new attachment.
     [Fact]
     public async Task OversizedStdioAndEofExitWithoutStoppingHost() {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
@@ -274,8 +274,8 @@ public sealed class McpInteropTests {
             Assert.Empty(value: await output);
             Assert.Equal(
                 (oversized
-                ? 1
-                : 0),
+                ? CliExit.Refused
+                : CliExit.Success),
                 process.ExitCode
             );
             if (oversized) {
@@ -310,7 +310,7 @@ public sealed class McpInteropTests {
             start.WorkingDirectory = RepositoryPaths.RequireRoot();
             foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(path1: start.WorkingDirectory, path2: "build/mcp/puck-mcp.ps1") }) { start.ArgumentList.Add(item: argument); }
         } else {
-            foreach (var argument in new[] { Cli, "mcp", "--profile", "operator", "--attach", attach }) { start.ArgumentList.Add(item: argument); }
+            foreach (var argument in new[] { Cli, "mcp", "operator", "--attach", attach }) { start.ArgumentList.Add(item: argument); }
         }
         start.Environment["TEMP"] = directory.RootPath;
         start.Environment["TMP"] = directory.RootPath;

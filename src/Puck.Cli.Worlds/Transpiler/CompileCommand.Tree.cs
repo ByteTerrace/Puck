@@ -1,7 +1,6 @@
 using System.Text;
 using Puck.Abstractions;
 using Puck.Assets.Documents;
-using Puck.Cli.Shaders;
 using Puck.Confinement;
 using Puck.Shaders;
 using Puck.World;
@@ -293,7 +292,7 @@ public static partial class CompileCommand {
             path2: ShaderPackager.StoreDirectoryName
         );
         var packager = new ShaderPackager(
-            compiler: new ShaderCompiler(cacheDirectory: PackageCommand.DefaultCacheDirectory),
+            compiler: new ShaderCompiler(cacheDirectory: ShaderCompiler.DefaultCacheDirectory),
             removingAbandoned: static package => Console.WriteLine(value: $"Removing '{CliPaths.ToDisplay(fullPath: package)}': it holds no {ShaderPackageManifest.FileName}, so a publication or a clean stopped part way through it."),
             store: store
         );

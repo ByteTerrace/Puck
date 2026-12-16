@@ -5,15 +5,24 @@ using Puck.Hosting;
 using System.Text.Json.Serialization;
 using Puck.Abstractions;
 using Puck.Assets.Documents;
-using Puck.Cli.Bench;
 using Puck.Confinement;
 using Puck.Maths;
 
 namespace Puck.Cli;
 
-/// <summary>The shared queue of timing questions, drained under one priority quiet window.</summary>
+/// <summary><c>puck measure</c>: the one judge of a timing change. It freezes a before and an after build, queues a timing
+/// question over one measured command (a <see cref="MeasuredCommand"/>: every timed bench lane, and <c>sweep</c>), and
+/// answers the queue in one priority quiet window by running the command in alternating before/after pairs, with a joint
+/// statistical verdict over the figures it read.</summary>
 public static class MeasureCommand {
-    public static Command Create(TimeProvider clock, LeaseSettle settleWait) {
+    /// <summary>Creates the <c>measure</c> verb.</summary>
+    /// <param name="clock">The CLI host's clock.</param>
+    /// <param name="settleWait">The quiet window's settle wait.</param>
+    /// <param name="measured">The verbs whose measured commands a request may name (<c>bench</c> and <c>sweep</c>), made
+    /// afresh for each command parsed.</param>
+    /// <returns>The verb.</returns>
+    public static Command Create(TimeProvider clock, LeaseSettle settleWait, Func<IEnumerable<Command>> measured) {
+        var verbs = new MeasuredVerbs(verbs: measured);
         var name = new Option<string>("--name") { Description = "The timing question's name.", Required = true };
         var before = new Option<string?>("--before-world-artifact") { Description = "Before Puck.World.dll; its entire output directory is copied into the request." };
         var after = new Option<string?>("--after-world-artifact") { Description = "After Puck.World.dll; its entire output directory is copied into the request." };
@@ -21,10 +30,10 @@ public static class MeasureCommand {
         var afterCommit = new Option<string?>("--after-commit") { Description = "Commit to export and freeze instead of --after-world-artifact." };
         var beforeTree = new Option<string?>("--before-input-tree") { Description = "Input tree paired with --before-world-artifact: worlds and plan inputs at their repository-relative paths. Copied when filed." };
         var afterTree = new Option<string?>("--after-input-tree") { Description = "Input tree paired with --after-world-artifact. Required for an artifact side; commit sides use their own whole tree." };
-        var metrics = new Option<string[]>("--metric") { Description = "Numeric JSON pointer in the command's report, repeatable: /metrics/idle-tick/median for bench world; /metrics/startup/median for bench startup (/metrics/cold-bake/median or /metrics/bake.*/median with --bake); /metrics/boot.frames.p99/median for bench frames; /metrics/<backend>.<cold|warm|steady>.<chapter-slug>.frames.interval.p99/median for benchmark; /signals/0/metrics/<key> for sweep. Combine with or replace by --figures." };
-        var figures = new Option<string?>("--figures") { Description = $"Vector figure preset instead of or beside --metric: '{MeasureFigures.GpuPasses}' (every GPU pass from benchmark or windowed bench frames) or '{MeasureFigures.Bake}' (seconds, stage walls, managed allocation and held bytes from bench startup --bake)." };
+        var metrics = new Option<string[]>("--metric") { Description = "Numeric JSON pointer in the command's report, repeatable, such as /metrics/idle-tick/median for bench world, /metrics/startup/median for bench startup, or /signals/0/metrics/<key> for sweep. A pointer the command's report cannot hold is refused naming the ones it can. Combine with or replace by --figures." };
+        var figures = new Option<string?>("--figures") { Description = $"Figure set instead of or beside --metric, from the command's report: '{MeasuredFigures.GpuPasses}' (every GPU pass from a windowed bench route) or '{MeasuredFigures.Bake}' (seconds, stage walls, managed allocation and held bytes from bench startup --bake)." };
         var decides = new Option<string>("--decides") { Description = "What result decides the question, including units and tolerance. Kept with the answer for the lead's judgement.", Required = true };
-        var command = CliOptions.ForwardedCommand(description: "A puck bench world, bench startup, bench frames, benchmark or sweep command after -- (omit puck). Output and World artifact are supplied by the runner.");
+        var command = CliOptions.ForwardedCommand(description: "A measured command after -- (omit puck): a timed bench lane (world, startup, loops, route, idle) or sweep. Output and World artifact are supplied by the runner.");
         var request = new Command(description: "Freeze before and after builds and queue a timing question in the main checkout's ignored scratch.", name: "request") { name, before, after, beforeCommit, afterCommit, beforeTree, afterTree, metrics, figures, decides, command };
 
         request.SetAction(async (parse, token) => {
@@ -32,17 +41,17 @@ public static class MeasureCommand {
             var queue = await QueueAsync(root, token).ConfigureAwait(continueOnCapturedContext: false);
             var arguments = parse.GetValue(argument: command)!;
             var figureSet = parse.GetValue(option: figures);
-
-            ValidateCommand(arguments: arguments);
-            arguments = MeasureFigures.NormalizeCommand(command: arguments, figures: figureSet);
-            // The frozen command carries its inner sample count explicitly, so a default above one never replicates inside a pair.
-            arguments = PinInnerSamples(arguments: arguments);
             var selected = (parse.GetValue(option: metrics) ?? []);
 
             if (((selected.Length == 0) && (figureSet is null)) || selected.Any(predicate: static metric => !metric.StartsWith(value: '/')) || (selected.Distinct(comparer: StringComparer.Ordinal).Count() != selected.Length)) {
-                return CliExit.Refuse(verb: "measure request", what: "--metric", why: "pass --figures (gpu-passes or bake) or distinct JSON pointers starting with /.");
+                return CliExit.Refuse(verb: "measure request", what: "--metric", why: $"pass --figures ({MeasuredFigures.GpuPasses} or {MeasuredFigures.Bake}) or distinct JSON pointers starting with /.");
             }
-            foreach (var metric in selected) { ValidateMetric(command: arguments, pointer: metric); }
+            try {
+                // The frozen command carries its own replication explicitly, so a default above one never replicates inside a pair.
+                arguments = verbs.File(arguments: arguments, figures: figureSet, metrics: selected);
+            } catch (Exception exception) when (exception is ArgumentException or InvalidDataException or IOException) {
+                return CliExit.Refuse(verb: "measure request", what: "command", why: exception.Message);
+            }
             if (string.IsNullOrWhiteSpace(value: parse.GetValue(option: name)) || string.IsNullOrWhiteSpace(value: parse.GetValue(option: decides))) {
                 return CliExit.Refuse(verb: "measure request", what: "question", why: "--name and --decides must be nonempty.");
             }
@@ -55,15 +64,17 @@ public static class MeasureCommand {
             var a = Freeze(root, directory, "before", parse.GetValue(option: before), parse.GetValue(option: beforeCommit), parse.GetValue(option: beforeTree), buildStoreRoot: buildStore);
             var b = Freeze(root, directory, "after", parse.GetValue(option: after), parse.GetValue(option: afterCommit), parse.GetValue(option: afterTree), buildStoreRoot: buildStore);
 
-            arguments = FreezeCommand(arguments: arguments, checkout: root);
+            arguments = FreezeCommand(arguments: arguments, checkout: root, verbatim: verbs.ConsoleLineOptions(arguments: arguments));
             var item = new MeasurementRequest(id, parse.GetValue(option: name)!, PuckPaths.Normalize(path: root), clock.GetUtcNow(), a, b, arguments, selected, parse.GetValue(option: decides)!, null, Figures: figureSet);
 
             Write(Path.Combine(path1: directory, path2: "request.json"), item, MeasureJsonContext.Default.MeasurementRequest);
             Console.WriteLine(value: $"measure: queued {id} {item.Name}; frozen builds and request at {PuckPaths.Normalize(path: directory)}");
             return 0;
         });
-        request.Detail(detail: "Use: puck measure request --name <question> --before-commit <revision> --after-commit <revision> [--figures gpu-passes|bake] [--metric <JSON-pointer>...] --decides <criterion> -- <command>\nA commit side freezes its entire tree and build. An artifact side requires --before-input-tree or --after-input-tree to declare the worlds and plan inputs it pairs with; git input trees copy tracked and nonignored untracked files as they are on disk. Standalone trees copy their contents. Commands use repository-relative input paths and run inside each side's frozen tree, independently of later edits or checkout removal. Pass --figures gpu-passes (for benchmark or windowed bench frames; adds --all-gpu-passes when bench frames names no passes), --figures bake (for bench startup --bake: cold-bake time, every stage wall, managed allocation and held bytes), explicit --metric pointers, or both. Replication is the run's paired ABAB rounds alone: a bench command's own sample count (--samples for bench startup and bench frames, --repeats for bench world) must be 1 or absent, and an absent one is frozen as 1. Requests contain no timing claim.");
+        request.Detail(detail: $"Use: puck measure request --name <question> --before-commit <revision> --after-commit <revision> [--figures {MeasuredFigures.GpuPasses}|{MeasuredFigures.Bake}] [--metric <JSON-pointer>...] --decides <criterion> -- <command>\nThe command is parsed against the measured commands' own tree, so only a measured command (a timed bench lane: bench world, startup, loops, route or idle; or sweep) is filed, and a usage error, an unknown option or a lane that times no World build (bench kernels, bench scene) is refused by name before any build is frozen. A commit side freezes its entire tree and build. An artifact side requires --before-input-tree or --after-input-tree to declare the worlds and plan inputs it pairs with; git input trees copy tracked and nonignored untracked files as they are on disk. Standalone trees copy their contents. Commands use repository-relative input paths and run inside each side's frozen tree, independently of later edits or checkout removal; the values of a lane's console-line options (--setting and the like) are kept verbatim. Pass --figures {MeasuredFigures.GpuPasses} (a windowed bench route; adds --all-gpu-passes to a tour that names no --gpu-pass), --figures {MeasuredFigures.Bake} (bench startup --bake: cold-bake time, every stage wall, managed allocation and held bytes), explicit --metric pointers, or both; each pointer is checked against what the lane's report holds. Replication is the run's paired ABAB rounds alone: a lane's own replication option (--samples, or bench world's --repeats) must be 1 or absent, and an absent one is frozen as 1. Requests contain no timing claim. Exit 0: queued. Exit 2: refused.");
         var list = new Command(description: "List pending, withdrawn, failed and answered timing questions, their criteria and answer files.", name: "list");
+
+        list.Detail(detail: "Use: puck measure list\nPrints the provenance a window drained from here would stamp each sample with, then one line per question: its id, state (pending, withdrawn, failed or answered), name, criterion, both frozen builds' stamps and, when answered, how many pairs were usable, its verdict and its report. Exit 0: listed.");
 
         list.SetAction(action: async (_, token) => {
             var queue = await QueueAsync(checkout: RepositoryPaths.RequireRoot(), token: token).ConfigureAwait(continueOnCapturedContext: false);
@@ -74,9 +85,6 @@ public static class MeasureCommand {
                 var state = ((item.Withdrawn is not null) ? "withdrawn" : ((item.Failure is not null) ? "failed" : ((item.Report is null) ? "pending" : "answered")));
 
                 Console.WriteLine(value: $"{item.Id} {state} {item.Name}: {item.Decides}; before build={StampOf(side: item.Before)} after build={StampOf(side: item.After)}{((item.Report is null) ? "" : $"; {Usable(report: item.Report)}; {item.Report}")}{((item.Failure is null) ? "" : $"; {item.Failure}")}{((item.Withdrawn is null) ? "" : $"; withdrawn: {item.Withdrawn}")}");
-            }
-            if (MeasureExperiment.CountQueued(queue: queue) is var experiments and > 0) {
-                Console.WriteLine(value: $"measure: {experiments} factorial experiment(s) in queue; run 'puck measure experiment list' to inspect.");
             }
             return 0;
         });
@@ -114,7 +122,7 @@ public static class MeasureCommand {
             Console.WriteLine(value: $"measure: withdrew {item.Id} {item.Name}: {why}");
             return 0;
         });
-        withdraw.Detail(detail: "Use: puck measure withdraw <request-id> --reason <text>\nRecords the reason in the request, so list shows it as withdrawn and no drain, named or unfiltered, picks it up again; deletes its frozen before and after directories (answers/ is kept). Refuses an answered request, and refuses while a window is draining the queue.");
+        withdraw.Detail(detail: "Use: puck measure withdraw <request-id> --reason <text>\nRecords the reason in the request, so list shows it as withdrawn and no drain, named or unfiltered, picks it up again; deletes its frozen before and after directories (answers/ is kept). Refuses an answered request, and refuses while a window is draining the queue. Exit 0: withdrawn. Exit 2: refused.");
         var repeats = CliOptions.Count(defaultValue: 5, description: $"Number of paired A/B rounds per request ({MinimumPairs}..100, default 5), run ABAB; an answer needs {MinimumPairs} usable pairs, since a lone pair is no comparison.", maximum: 100, minimum: MinimumPairs, name: "--repeats");
         var wait = CliOptions.Count(name: "--wait", description: "Total seconds to acquire the priority quiet window (default 600).", minimum: 0, defaultValue: 600);
         var settle = CliOptions.Count(name: "--settle", description: "Idle seconds before measurement (default 30); zero explicitly skips settling.", minimum: 0, defaultValue: 30);
@@ -170,7 +178,7 @@ public static class MeasureCommand {
 
                 if (quietRefusal is { } exit) { return exit; }
                 using (quiet!) {
-                    return await DrainAsync(pending: pending, rounds: rounds, sampleAsync: (item, side, round, directory, cancellation) => SampleAsync(directory: directory, item: item, round: round, side: side, timeout: bound, token: cancellation), token: token, windowDeadline: deadline, clock: clock, analysis: analysis).ConfigureAwait(continueOnCapturedContext: false);
+                    return await DrainAsync(pending: pending, rounds: rounds, sampleAsync: (item, side, round, directory, cancellation) => SampleAsync(directory: directory, item: item, round: round, side: side, timeout: bound, verbs: verbs, token: cancellation), token: token, windowDeadline: deadline, clock: clock, analysis: analysis).ConfigureAwait(continueOnCapturedContext: false);
                 }
             } catch (OperationCanceledException) when (deadline.IsExpired && !token.IsCancellationRequested) {
                 return CliExit.Success;
@@ -182,10 +190,8 @@ public static class MeasureCommand {
                 foreach (var (_, item) in left) { Console.WriteLine(value: $"measure: pending {item.Id} {item.Name}"); }
             }
         });
-        run.Detail(detail: "Use: puck measure run [request-ids...] [--window-seconds 600] [--repeats 5] [--wait 600] [--settle 30] [--confidence 0.95] [--shrinkage 0.5] [--resamples 2000] [--block-length 1] [--unit run|chapter] [--resample-seed 1]\nPrints an estimate of the drain's sampling time before it takes the lease (from the wall time earlier samples of the same command recorded; a command with none shows its --timeout-seconds ceiling), and each completed pair's wall time as it finishes. Takes one priority quiet lease for the pending snapshot. The window deadline includes acquisition and settling; expiry stops the active sample through process cleanup, releases quiet priority and lists pending requests. Incomplete requests stay pending with partial evidence retained for inspection; the next window retries them from the first pair. Each request runs before, after in repeated pairs. A failed command or unreadable metric makes its pair partial. The remaining pairs still run. Explicitly name failed IDs to retry unchanged frozen inputs into a new answer directory; an unselected drain skips failures. Re-file to correct inputs. Each sample is stamped with its provenance: its frozen build, the CPU every process outside the sample's own tree used across it, and the settled ends and device its command's report states. A pair with a partial side (foreign load past the limit or unknown, or not settled at both ends) is excluded and named; a pair whose sides differ in anything but the build (machine, device, checkout) fails the request; an answer needs at least two usable pairs, and the regularized Hotelling joint verdict needs at least three effective units (more than the varying figures when --shrinkage is 0), saying so rather than guessing when fewer are usable. Reports record raw samples with their provenance, excluded pairs, per-figure medians, IQR and paired or circular-block bootstrap intervals over runs or chapters, and the joint Hotelling verdict naming which figures carry a detected change. This is the one comparison of timings; puck benchmark compare and --against compare counts only. --decides remains a human criterion.");
-        var experiment = MeasureExperiment.Create(clock: clock, settleWait: settleWait);
-
-        return new Command(description: "Queue frozen before/after timing questions and factorial experiments and answer them in a priority quiet window.", name: "measure") { request, list, withdraw, run, experiment };
+        run.Detail(detail: "Use: puck measure run [request-ids...] [--window-seconds 600] [--repeats 5] [--wait 600] [--settle 30] [--confidence 0.95] [--shrinkage 0.5] [--resamples 2000] [--block-length 1] [--unit run|chapter] [--resample-seed 1]\nPrints an estimate of the drain's sampling time before it takes the lease (from the wall time earlier samples of the same command recorded; a command with none shows its --timeout-seconds ceiling), and each completed pair's wall time as it finishes. Takes one priority quiet lease for the pending snapshot. The window deadline includes acquisition and settling; expiry stops the active sample through process cleanup, releases quiet priority and lists pending requests. Incomplete requests stay pending with partial evidence retained for inspection; the next window retries them from the first pair. Each request runs before, after in repeated pairs. A failed command or unreadable metric makes its pair partial. The remaining pairs still run. Explicitly name failed IDs to retry unchanged frozen inputs into a new answer directory; an unselected drain skips failures. Re-file to correct inputs. Each sample is stamped with its provenance: its frozen build, the CPU every process outside the sample's own tree used across it, and the settled ends and device its command's report states. A pair with a partial side (foreign load past the limit or unknown, or not settled at both ends) is excluded and named; a pair whose sides differ in anything but the build (machine, device, checkout) fails the request; an answer needs at least two usable pairs, and the regularized Hotelling joint verdict needs at least three effective units (more than the varying figures when --shrinkage is 0), saying so rather than guessing when fewer are usable. Reports record raw samples with their provenance, excluded pairs, per-figure medians, IQR and paired or circular-block bootstrap intervals over runs or chapters, and the joint Hotelling verdict naming which figures carry a detected change. This is the one comparison of timings; puck bench compare compares counts only. --decides remains a human criterion. Exit 0: every drained question was answered, or the window's deadline left the rest pending. Exit 2: refused, or a question failed.");
+        return new Command(description: "Judge whether one build is faster than another: queue frozen before/after timing questions over a measured command and answer them in a priority quiet window.", name: "measure") { request, list, withdraw, run };
     }
     /// <summary>The fewest usable pairs an answer is drawn from: one pair is no comparison, since its difference carries
     /// no spread to judge it by.</summary>
@@ -324,9 +330,8 @@ public static class MeasureCommand {
         Directory.EnumerateDirectories(path: directory).Select(selector: subdir => Path.Combine(path1: subdir, path2: fileName)).Where(predicate: File.Exists)
             .Select(path => (Path: path, Item: (JsonSerializer.Deserialize(File.ReadAllText(path: path), type) ?? throw new InvalidDataException(message: $"Empty manifest: {path}"))))
             .OrderBy(row => created(row.Item)).ThenBy(row => id(row.Item), StringComparer.Ordinal));
-    internal static MeasurementSide Freeze(string checkout, string directory, string side, string? artifact, string? commit, string? inputTree, string? buildStoreRoot = null, string? optionPrefix = null) {
-        var prefix = (optionPrefix ?? $"{side}-");
-        var verb = ((prefix.Length == 0) ? "measure experiment request" : "measure request");
+    internal static MeasurementSide Freeze(string checkout, string directory, string side, string? artifact, string? commit, string? inputTree, string? buildStoreRoot = null) {
+        var prefix = $"{side}-";
 
         if ((artifact is null) == (commit is null)) { throw new ArgumentException(message: $"Supply exactly one of --{prefix}world-artifact and --{prefix}commit."); }
         if ((commit is null) == (inputTree is null)) { throw new ArgumentException(message: $"An artifact side requires --{prefix}input-tree; a commit side uses that commit's tree."); }
@@ -335,13 +340,13 @@ public static class MeasureCommand {
         if (commit is not null) {
             if (!CliGit.TryResolveCommit(repository: checkout, resolved: out var revision, revision: commit)) { throw new ArgumentException(message: $"No commit {commit}."); }
             var storePath = (buildStoreRoot ?? Path.Combine(path1: Path.GetDirectoryName(path: directory)!, path2: "build-store"));
-            if (!WorldArtifactBuild.TryResolve(verb, tree, new WorldArtifactStore(root: storePath), null,
+            if (!WorldArtifactBuild.TryResolve("measure request", tree, new WorldArtifactStore(root: storePath), null,
                 directory, TimeSpan.FromMinutes(minutes: 30), out var built, out var error,
                 leaseRoot: () => CliLease.RootAsync(checkout).GetAwaiter().GetResult(), spirv: true)) { throw new InvalidOperationException(message: error); }
             using (built) { return new(CopyBuild(built.Path, directory, side), tree, revision); }
         }
         // Retain a managed-store input against pruning while copying it.
-        if (!WorldArtifactBuild.TryResolveNamed(artifact, verb, checkout, directory, TimeSpan.FromMinutes(minutes: 30), out var source, out var lease, out var refusal)) { throw new ArgumentException(message: refusal); }
+        if (!WorldArtifactBuild.TryResolveNamed(artifact, "measure request", checkout, directory, TimeSpan.FromMinutes(minutes: 30), out var source, out var lease, out var refusal)) { throw new ArgumentException(message: refusal); }
         using (lease) { return new(CopyBuild(directory: directory, side: side, source: source), tree, null); }
     }
 
@@ -366,14 +371,21 @@ public static class MeasureCommand {
         }
         return PuckPaths.Normalize(path: Path.GetFullPath(path: target));
     }
-    public static string[] FreezeCommand(string checkout, string[] arguments) {
+    /// <summary>Makes a filed command's inputs relative to the checkout it was filed in, so it runs the same in each
+    /// side's frozen tree.</summary>
+    /// <param name="checkout">The checkout the command was filed in.</param>
+    /// <param name="arguments">The command.</param>
+    /// <param name="verbatim">The options whose values are World console lines rather than paths, kept as they are.</param>
+    /// <returns>The frozen command.</returns>
+    /// <exception cref="ArgumentException">An input lies outside the checkout.</exception>
+    public static string[] FreezeCommand(string checkout, string[] arguments, IReadOnlyCollection<string> verbatim) {
         var frozen = new string[arguments.Length];
 
         for (var i = 0; (i < arguments.Length); i++) {
             var argument = arguments[i];
 
-            // --setting carries a World console line rather than a repository path.
-            if (((i > 0) && (arguments[i - 1] == "--setting")) || argument.StartsWith(value: "--setting=", comparisonType: StringComparison.Ordinal)) {
+            // A console line is a World's, never a repository path.
+            if (((i > 0) && verbatim.Contains(value: arguments[i - 1])) || verbatim.Any(predicate: option => argument.StartsWith(value: (option + "="), comparisonType: StringComparison.Ordinal))) {
                 frozen[i] = argument;
                 continue;
             }
@@ -397,67 +409,11 @@ public static class MeasureCommand {
         CliFiles.CopyDirectory(Path.GetDirectoryName(path: Path.GetFullPath(path: source))!, target);
         return PuckPaths.Normalize(path: Path.Combine(path1: target, path2: Path.GetFileName(path: source)));
     }
-    /// <summary>Gets the bench command's own replication option, which a measurement pins to one so the run's paired rounds are the only replication.</summary>
-    /// <param name="arguments">The command after <c>--</c>.</param>
-    /// <returns>The option name, or <see langword="null"/> for a command with none (sweep).</returns>
-    private static string? InnerSampleOption(string[] arguments) => arguments switch {
-        ["bench", "world", ..] => "--repeats",
-        ["bench", "startup", ..] or ["bench", "frames", ..] => "--samples",
-        _ => null,
-    };
-    /// <summary>Returns the command with its inner sample count made explicit: an absent count is appended as 1, because bench startup defaults to 3.</summary>
-    /// <param name="arguments">The command after <c>--</c>.</param>
-    /// <returns>The command, carrying its replication option set to 1 where it has one.</returns>
-    /// <exception cref="ArgumentException">The command sets its replication option above 1, or to something other than a count.</exception>
-    public static string[] PinInnerSamples(string[] arguments) {
-        if (InnerSampleOption(arguments: arguments) is not { } option) { return arguments; }
-        for (var index = 0; (index < arguments.Length); index++) {
-            var token = arguments[index];
-            var value = ((token == option) ? ((index + 1 < arguments.Length) ? arguments[index + 1] : "") : (token.StartsWith(comparisonType: StringComparison.Ordinal, value: (option + "=")) ? token[(option.Length + 1)..] : null));
-
-            if (value is null) { continue; }
-            if (!(int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && (count == 1))) {
-                throw new ArgumentException(message: $"{option} {value} replicates inside every pair, so the window pays it twice over. Replication is `puck measure run --repeats` (ABAB pairs); pass {option} 1 or omit it.");
-            }
-            return arguments;
-        }
-        return [.. arguments, option, "1"];
-    }
     /// <summary>Sums each completed round's before and after wall seconds.</summary>
     /// <param name="samples">The samples taken so far, before then after for each round.</param>
     /// <returns>One total per round that has both sides.</returns>
     public static double[] PairWalls(IReadOnlyList<MeasurementSample> samples) => samples.GroupBy(keySelector: sample => sample.Round).Where(predicate: pair => (pair.Count() == 2)).OrderBy(keySelector: pair => pair.Key).Select(selector: pair => pair.Sum(selector: sample => sample.WallSeconds)).ToArray();
-    internal static void ValidateCommand(string[] arguments) {
-        if (!(arguments is ["bench", "world", ..] or ["bench", "startup", ..] or ["bench", "frames", ..] or ["benchmark", ..] or ["sweep", ..])) { throw new ArgumentException(message: "Measurement commands are bench world, bench startup, bench frames, benchmark or sweep (including headless frame-signal plans)."); }
-        _ = PinInnerSamples(arguments: arguments);
-        if (arguments.Any(predicate: static value => ((value is "--world-artifact" or "--output") || value.StartsWith(comparisonType: StringComparison.Ordinal, value: "--world-artifact=") || value.StartsWith(comparisonType: StringComparison.Ordinal, value: "--output=")))) {
-            throw new ArgumentException(message: "The measurement runner supplies --world-artifact and --output.");
-        }
-        ValidateConsoleSettingTokens(arguments: arguments);
-    }
-
-    private static void ValidateConsoleSettingTokens(string[] arguments) {
-        var lines = new List<string>();
-
-        for (var i = 0; (i < arguments.Length); i++) {
-            if (arguments[i] == "--setting") {
-                if ((i + 1) >= arguments.Length) { throw new ArgumentException(message: "--setting requires a console command argument."); }
-                lines.Add(item: arguments[++i]);
-            } else if (arguments[i].StartsWith(value: "--setting=", comparisonType: StringComparison.Ordinal)) {
-                lines.Add(item: arguments[i]["--setting=".Length..]);
-            }
-        }
-        if (lines.Count > 0) {
-            if (!MeasureExperiment.SupportsConsoleSettings(command: arguments)) {
-                throw new ArgumentException(message: "--setting is supported only by benchmark and bench frames.");
-            }
-            foreach (var line in BenchmarkCommand.ValidateConsoleSettings(values: [.. lines])) {
-                Puck.World.WorldConsoleVerbCatalog.ValidateLine(line: line);
-            }
-        }
-    }
-
-    private static async Task<MeasurementSample> SampleAsync(MeasurementRequest item, string side, int round, string directory, int timeout, CancellationToken token) {
+    private static async Task<MeasurementSample> SampleAsync(MeasurementRequest item, string side, int round, string directory, int timeout, MeasuredVerbs verbs, CancellationToken token) {
         var output = Path.Combine(path1: directory, path2: $"{round:D3}-{side}");
         var frozen = ((side == "before") ? item.Before : item.After);
         var (readings, reportPath, provenance, chapters) = await ExecuteSampleAsync(
@@ -469,6 +425,7 @@ public static class MeasureCommand {
             metrics: item.Metrics,
             figures: item.Figures,
             timeout: timeout,
+            verbs: verbs,
             token: token
         ).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -493,6 +450,7 @@ public static class MeasureCommand {
         string[] metrics,
         string? figures,
         int timeout,
+        MeasuredVerbs verbs,
         CancellationToken token
     ) {
         Directory.CreateDirectory(path: outputDirectory);
@@ -518,7 +476,9 @@ public static class MeasureCommand {
         MeasurementChapter[]? chapters = null;
 
         if (figures is { } figureSet) {
-            foreach (var (key, value) in MeasureFigures.Read(command: command, figures: figureSet, root: json.RootElement, chapters: out chapters)) {
+            (var figured, chapters) = verbs.Figures(arguments: command, figures: figureSet, report: json.RootElement);
+
+            foreach (var (key, value) in figured) {
                 readings[key] = value;
             }
         }
@@ -642,44 +602,6 @@ public static class MeasureCommand {
         }
     }
 
-    public static void ValidateMetric(string[] command, string pointer) {
-        ValidateCommand(arguments: command);
-        var parts = pointer.Split('/');
-
-        if (command[0] == "bench") {
-            var isBake = ((command[1] == "startup") && command.Contains("--bake", StringComparer.Ordinal));
-            var startupMetric = (isBake ? "cold-bake" : "startup");
-            // Dictionary keys are authored/runtime metric names. Derive numeric members from the report's serializer.
-            var frameStops = Array.Empty<string>();
-            var allGpuPasses = false;
-            var report = BenchReport.Start("schema", new BenchBuild(Path: "", Identity: "", Version: ""), 1, new Dictionary<string, string>()) with {
-                Metrics = ((command[1] == "frames") ? FrameBenchmarks.MetricSchema(arguments: command[2..], selectedStops: out frameStops, allGpuPasses: out allGpuPasses) :
-                    new Dictionary<string, BenchMetric> { [((command[1] == "startup") ? startupMetric : "<name>")] = BenchMetric.Of(samples: [0], unit: "ms") }),
-            };
-            using var json = JsonDocument.Parse(report.ToJson());
-            var available = NumericPointers(json.RootElement).Where(predicate: p => p.StartsWith(comparisonType: StringComparison.Ordinal, value: "/metrics/")).ToArray();
-            var metricKey = ((parts.Length >= 3) ? DocumentJsonPointer.Unescape(value: parts[2]) : string.Empty);
-            var suffix = ((parts.Length >= 4) ? string.Join(separator: '/', values: parts.Skip(count: 3).Select(selector: p => (int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? "0" : p))) : string.Empty);
-
-            if ((command[1] == "frames") && allGpuPasses && (parts.Length >= 4) && (parts[0] == "") && (parts[1] == "metrics") &&
-                frameStops.Any(predicate: stop => (metricKey.StartsWith(value: $"{stop}.gpu.", comparisonType: StringComparison.Ordinal) && (metricKey.Length > (stop.Length + 5)))) &&
-                (suffix is "median" or "p10" or "p90" or "samples/0")) { return; }
-
-            var canonicalKey = ((command[1] == "world") ? "<name>" : ((isBake && StartupBenchmarks.IsBakeMetricName(name: metricKey)) ? startupMetric : ((parts.Length >= 3) ? parts[2] : string.Empty)));
-            var canonical = ((command[1] == "frames") ? pointer : ((parts.Length >= 4) ? $"/metrics/{canonicalKey}/{suffix}" : string.Empty));
-
-            if ((parts.Length >= 4) && (parts[0] == "") && (parts[1] == "metrics") && (parts[2].Length > 0) &&
-                ((command[1] != "startup") || (isBake ? StartupBenchmarks.IsBakeMetricName(name: metricKey) : (metricKey == startupMetric))) &&
-                available.Contains(canonical, StringComparer.Ordinal)) { return; }
-            throw new InvalidDataException(message: $"Metric {pointer} is not numeric data in report schema {BenchReport.SchemaName}; available pointers: {string.Join(", ", available)}.");
-        }
-        // A benchmark's metric names hold the chapter's slug, known only from the route's source, so the shape is judged here
-        // and the name when the report is read, which names every pointer the report holds.
-        if ((command[0] == "benchmark") && (parts is ["", "metrics", { Length: > 0 }, "median" or "p10" or "p90"])) { return; }
-        if ((command[0] == "benchmark")) { throw new InvalidDataException(message: $"Metric {pointer} is not a benchmark metric: use /metrics/<backend>.<cold|warm|steady>.<chapter-slug>.<name>/median, such as /metrics/directx.cold.my-chapter.frames.interval.p99/median."); }
-        if ((parts is ["", "signals", var index, "metrics", var key]) && int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out _) && (key.Length > 0)) { return; }
-        throw new InvalidDataException(message: $"Metric {pointer} is not a signal metric in report schema {Puck.Cli.Sweep.SweepReport.SchemaName}; available pointers: /signals/<index>/metrics/<name> (numeric readings from the plan).");
-    }
     public static MeasurementMetric Summarize(string metric, double[] before, double[] after) {
         if ((before.Length == 0) || (before.Length != after.Length) || before.Concat(second: after).Any(predicate: value => !double.IsFinite(d: value))) { throw new ArgumentException(message: "Paired finite samples are required."); }
         return new(metric, Distribution(samples: before), Distribution(samples: after), Distribution(samples: before.Zip(resultSelector: (a, b) => (b - a), second: after).ToArray()));
@@ -839,7 +761,7 @@ public static class MeasureCommand {
     ) {
         var (chapterNames, names, _) = MeasureFigures.CommonChapters(
             sampleChapters: pairs.SelectMany(selector: static pair => new[] { pair.Before.Chapters, pair.After.Chapters }).ToArray(),
-            missingMessage: "--unit chapter requires a benchmark or multi-stop bench frames measurement with per-chapter figures (pass --figures gpu-passes)."
+            missingMessage: $"--unit chapter requires a bench route measurement with per-chapter figures (pass --figures {MeasuredFigures.GpuPasses})."
         );
         var common = names.ToHashSet(comparer: StringComparer.Ordinal);
         var chapterSet = chapterNames.ToHashSet(comparer: StringComparer.Ordinal);
@@ -922,7 +844,6 @@ public static class MeasureCommand {
     }
 }
 public sealed record MeasurementSide(string Artifact, string Tree, string? Revision);
-public sealed record MeasurementChapter(string Name, Dictionary<string, double> Metrics);
 public sealed record MeasurementRequest(string Id, string Name, string Checkout, DateTimeOffset Created, MeasurementSide Before, MeasurementSide After, string[] Command, string[] Metrics, string Decides, string? Report, string? Failure = null, string? Withdrawn = null, string? Figures = null);
 public sealed record MeasurementSample(string Side, int Round, Dictionary<string, double> Metrics, string SourceReport, double WallSeconds = 0, System.Text.Json.Nodes.JsonObject? Provenance = null, MeasurementChapter[]? Chapters = null, string? Failure = null);
 public sealed record MeasurementDistribution(double Median, double Iqr, double Minimum = double.NaN, double Maximum = double.NaN, int Count = 0);
@@ -968,7 +889,5 @@ public sealed record MeasurementReport(MeasurementRequest Request, int Repeats, 
 
 [JsonSerializable(typeof(MeasurementRequest))]
 [JsonSerializable(typeof(MeasurementReport))]
-[JsonSerializable(typeof(ExperimentRequest))]
-[JsonSerializable(typeof(ExperimentReport))]
 [JsonSourceGenerationOptions(WriteIndented = true, NewLine = "\n")]
 internal sealed partial class MeasureJsonContext : JsonSerializerContext;

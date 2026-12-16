@@ -1,11 +1,12 @@
 # Puck.Cli.Runs.Tests
 
 These laws hold the verbs that boot a World and judge it: `puck test` (its one scheduler, its test-world runs,
-canary accounting, plans, runner invariants and manifests), counters reports, soak verdicts, release profiles and the
-World artifact build.
+canary accounting, plans, runner invariants and manifests), the counters reading, soak verdicts, release profiles and
+the World artifact build.
 
-`CountersDetailLawTests` holds detail identity through readings and report comparisons, including skipped rows.
-Reports require explicit detail keys and pass detail labels.
+`CountersDetailLawTests` holds detail identity through readings, including skipped rows.
+Reports require explicit detail keys and pass detail labels; their comparison is `puck bench compare`'s
+([Puck.Cli.Bench.Tests](../Puck.Cli.Bench.Tests/README.md)).
 
 Quarantined: the laws that read the canary corpus, the release profile or the verdict worlds (the shipped-corpus
 laws of the canary and release-profile classes) live in `experimental/tests/Puck.Cli.Runs.Tests/` beside those files.

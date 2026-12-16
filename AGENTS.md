@@ -16,7 +16,7 @@
 - **Verification gates:**
   ```text
   dotnet build src/Puck.Cli/Puck.Cli.csproj -c Release
-  puck docs links               # checks links, anchors, C# symbols, rot, skill lint & AGENTS.md budget
+  puck docs check               # checks links, anchors, C# symbols, rot, skill lint & AGENTS.md budget
   puck architecture --check     # checks declared layering & docs/project-map.md (the build's gate enforces)
   puck generate --check         # checks every checked-in generated file (schema, TS types, references)
   ```
@@ -24,12 +24,12 @@
 
 ## Multi-Machine & Git Hygiene
 
-- **Protect `main`:** Do not push directly to `main`, delete `main`, or force-push. Enable tracked hooks once per clone via `git config core.hooksPath .githooks` (blocks direct `main` pushes, force-pushes, and `Co-Authored-By` trailers).
+- **Protect `main`:** Do not push directly to `main`, delete `main`, or force-push. Run `puck setup` once per checkout or worktree: it points `core.hooksPath` at the tracked `.githooks` (blocks direct `main` pushes, force-pushes, and `Co-Authored-By` trailers) and links `.agents/skills/` so Codex discovers the skills.
 - **Clean diffs:** Stage explicit paths so unrelated local work is preserved, merge rather than rebase, and keep LF line endings.
 - **Definition of done:** Verify changes by running the relevant tests, analyzers, or live/headless worlds, and state clearly what was and was not verified.
 
 ## Where Truth Lives
 
-- **Domain playbooks & external hazards:** Load the matching skill from `.claude/skills/` before editing a domain (run `puck agents link` once per checkout or worktree so Codex discovers `.agents/skills/`).
+- **Domain playbooks & external hazards:** Load the matching skill from `.claude/skills/` before editing a domain.
 - **Engine manuals & specs:** [Manual index](docs/README.md), [Contributing & toolchains](docs/contributing.md), [Project map](docs/project-map.md), [Reference specs](docs/reference/README.md), [Rendering](docs/rendering/README.md), [Emulation](docs/emulation/README.md), [Upstream defects](docs/upstream/README.md), and [World authoring](worlds/README.md).
 - **Non-.NET subtrees:** `src/Puck.Dashboard/` (`dashboard` skill), `src/Puck.Azure.Resources/` (`azure-infra` skill), `wasm/` (`wasm-addons` skill), and `editors/vscode/` (`puck-dsl` skill).

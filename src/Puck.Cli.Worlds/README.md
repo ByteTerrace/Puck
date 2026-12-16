@@ -1,6 +1,6 @@
 # Puck.Cli.Worlds
 
-Puck.Cli.Worlds holds the world-authoring verbs: `compile`, `decompile`, `lint`, `lsp`, `migrate`, `embed`, `creation`, `registry` and `vocabulary`, with the machine vocabulary they compose (`CliWorldVocabulary`). `puck` composes them beside every other verb.
+Puck.Cli.Worlds holds the world-authoring verbs: `compile`, `creation`, `decompile`, `embed`, `eval`, `library`, `lint`, `lsp`, `mesh`, `migrate`, `reach` and `symbol`, the `shaders specialize` and `shaders statistics` subverbs, and the `generate` products `library`, `verbs` and `vocabulary`, with the machine vocabulary they compose (`CliWorldVocabulary`). `puck` composes them beside every other verb.
 
 ## Documentation
 

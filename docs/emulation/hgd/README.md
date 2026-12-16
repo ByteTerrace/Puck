@@ -59,6 +59,6 @@ What the document's sections become on the Deck:
 
 `window`, `raster`, `layers`, `affine`, `bitmap`, `clock`, `blend`, `plot`,
 `turn` and `$light` are refused for `hgd`. The cost profile is
-`CartridgeCostProfile.Deck`, measured by `puck cartridge-cost --target hgd`.
+`CartridgeCostProfile.Deck`, measured by `puck bench calibrate cartridges --target hgd`.
 
 [Machine emulation](../README.md) · [Shared infrastructure](../shared/README.md)

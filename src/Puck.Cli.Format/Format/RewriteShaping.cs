@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Puck.Cli.Format;
 
-// The storage kinds a field falls into, in the order member-groups emits them.
+// The storage kinds a field falls into, in precedence order.
 internal enum FieldStorage {
     Const,
     StaticReadonly,
@@ -108,9 +108,9 @@ internal static class RewriteShaping {
 
         return SyntaxFactory.TriviaList(trivias: rebuilt);
     }
-    // A field's storage kind: const, then static readonly, static, readonly, mutable. The declaration order is the
-    // member-groups emission order and the one place the const/static/readonly precedence is decided, so the passes that
-    // order fields and the passes that space them read the same classification.
+    // A field's storage kind: const, then static readonly, static, readonly, mutable. The declaration order is the one
+    // place the const/static/readonly precedence is decided, so the passes that order fields and the passes that space
+    // them read the same classification.
     public static FieldStorage StorageOf(FieldDeclarationSyntax field) {
         var isConst = false;
         var isStatic = false;

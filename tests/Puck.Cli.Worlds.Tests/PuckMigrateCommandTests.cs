@@ -339,4 +339,18 @@ public sealed class PuckMigrateCommandTests {
             expectedSubstring: $"documentId: \"{Retitled}\""
         );
     }
+    // A run selects its sources through the CLI's file walk: the read-only experimental/ quarantine below the path is
+    // never rewritten, while the same tree named as the path is.
+    [Fact]
+    public void TheQuarantinedExperimentalTreeIsNeverRewrittenFromAbove() {
+        using var scratch = Fixture();
+        var directory = scratch.RootPath;
+        var quarantined = scratch.WriteText(name: "experimental/world.puck", text: World);
+
+        Assert.Equal(expected: 0, actual: Migrate(directory: directory));
+        Assert.Contains(actualString: Read(directory: directory), expectedSubstring: $"documentId: \"{Retitled}\"");
+        Assert.Equal(expected: World, actual: File.ReadAllText(path: quarantined));
+        Assert.Equal(expected: 0, actual: Migrate(directory: Path.GetDirectoryName(path: quarantined)!));
+        Assert.Contains(actualString: File.ReadAllText(path: quarantined), expectedSubstring: $"documentId: \"{Retitled}\"");
+    }
 }

@@ -97,7 +97,7 @@ ring, the cells it may step to a cyan one, and a foe it may strike a red one.
 ## The benchmark route
 
 The route `hearthlight-hours` plays the game's hours as a player plays them, for the frame bar
-(`puck benchmark --world worlds/concept/hearthlight --route hearthlight-hours`, or `world.benchmark run hearthlight-hours`
+(`puck bench route --world worlds/concept/hearthlight --route hearthlight-hours`, or `world.benchmark run hearthlight-hours`
 in a running World). Its seat program is the standard's `panner` ([seat-programs.puck](../../standard/seat-programs.puck)):
 the left stick glides the view over one heading, and the game's buttons are pressed on their channels. The seat has no mouse
 in a benchmark, so a button aims at the cell under the view's focus: the route glides onto a unit's cell and taps `confirm`

@@ -228,7 +228,7 @@ public static class AffectedCommand {
 
     /// <summary>The documentation check's printed and executed arguments: the whole corpus, since a change to code can
     /// break a citation in any page.</summary>
-    public static readonly string[] DocsLinksArguments = ["docs", "links"];
+    public static readonly string[] DocsCheckArguments = ["docs", "check"];
 
     /// <summary>The strict manifest check's printed and executed arguments: <c>puck test --plan</c> loads every named
     /// canary strictly and boots nothing.</summary>
@@ -291,9 +291,9 @@ public static class AffectedCommand {
         if (plan.CanaryChecks.Count > 0) {
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: CanaryCheckArguments(directories: plan.CanaryChecks))}");
         }
-        if (plan.DocsLinks) {
-            into.WriteLine(value: "docs-links");
-            into.WriteLine(value: $"puck {string.Join(separator: ' ', value: DocsLinksArguments)}");
+        if (plan.DocsCheck) {
+            into.WriteLine(value: "docs-check");
+            into.WriteLine(value: $"puck {string.Join(separator: ' ', value: DocsCheckArguments)}");
         }
         foreach (var baseline in plan.Baselines) {
             into.WriteLine(value: $"baseline {baseline.Name}");
@@ -301,7 +301,7 @@ public static class AffectedCommand {
         }
     }
     /// <summary>Writes a plan as <c>puck affected --json</c> does: one record of what was compared, then one per chosen item
-    /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-links,
+    /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-check,
     /// baseline), its <c>name</c> and, where the gate runs a command for it, that <c>command</c>.</summary>
     /// <param name="plan">The plan.</param>
     /// <param name="changed">The changed files the plan was read from.</param>
@@ -319,7 +319,7 @@ public static class AffectedCommand {
         foreach (var test in plan.Tests) { output.Write(record: Item(command: ["test", test], kind: "test", name: test)); }
         foreach (var canary in plan.Canaries) { output.Write(record: Item(command: ["test", canary], kind: "canary", name: canary)); }
         foreach (var canary in plan.CanaryChecks) { output.Write(record: Item(kind: "canary-check", name: canary, command: CanaryCheckArguments(directories: plan.CanaryChecks))); }
-        if (plan.DocsLinks) { output.Write(record: Item(command: DocsLinksArguments, kind: "docs-links", name: null)); }
+        if (plan.DocsCheck) { output.Write(record: Item(command: DocsCheckArguments, kind: "docs-check", name: null)); }
         foreach (var baseline in plan.Baselines) { output.Write(record: Item(kind: "baseline", name: baseline.Name, command: baseline.CheckArguments())); }
     }
 
@@ -380,8 +380,8 @@ public static class AffectedCommand {
                                      every canary when a project the World is built from changed
                 canary-check <dir>   a manifest edit confined to its title and binding, checked by
                                      puck test --plan <dir...>, which loads it strictly and boots nothing
-                docs-links           a changed documentation page, non-trivia C# under src/ or tests/, or a
-                                     deleted file, checked by puck docs links
+                docs-check           a changed documentation page, non-trivia C# under src/ or tests/, or a
+                                     deleted file, checked by puck docs check
                 baseline <artifact>  a baseline whose owning suite or declared inputs a change reaches, checked by
                                      puck generate <artifact> --check
 

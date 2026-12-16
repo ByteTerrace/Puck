@@ -151,14 +151,6 @@ public sealed class HostLoadLawTests {
     [Theory]
     public void ReuseRequiresAnActualMsbuildWorker(string name, string commandLine) =>
         Assert.False(condition: HostProcesses.IsReuseNode(commandLine: commandLine, name: name));
-    [InlineData("--capacity-cpu", "NaN")]
-    [InlineData("--capacity-cpu", "Infinity")]
-    [InlineData("--capacity-cpu", "-1")]
-    [InlineData("--capacity-cpu", "101")]
-    [InlineData("--pressure-disk", "-1")]
-    [Theory]
-    public void ThresholdsRefuseNonphysicalValuesBeforeReadingTheMachine(string option, string value) =>
-        Assert.NotEmpty(collection: HostCommand.Create().Parse(args: ["load", option, value]).Errors);
     [InlineData(100UL, 1000UL, 99UL, 1010UL)]
     [InlineData(100UL, 1000UL, 120UL, 1010UL)]
     [Theory]

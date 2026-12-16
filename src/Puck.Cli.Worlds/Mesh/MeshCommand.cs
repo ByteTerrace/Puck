@@ -35,13 +35,10 @@ public static class MeshCommand {
     // The member poses a group whose operands --pose moved takes: none, since a group that reads an operand has no skin.
     private static readonly IReadOnlyDictionary<int, Puck.SignedDistance.DynamicTransform> NoPoses = new Dictionary<int, Puck.SignedDistance.DynamicTransform>();
 
-    /// <summary>Creates the <c>mesh</c> verb and its <c>audit</c>, <c>preview</c>, <c>scene</c>, <c>identity</c> and
-    /// <c>replay-bake</c> subverbs.</summary>
+    /// <summary>Creates the <c>mesh</c> verb and its <c>audit</c>, <c>identity</c> and <c>replay-bake</c> subverbs.</summary>
     /// <returns>The verb.</returns>
     public static Command Create() => new(description: "Inspect the meshes the baked-mesh path stores.", name: "mesh") {
         AuditCommand(),
-        MeshPreviewCommand.Create(),
-        MeshSceneCommand.Create(),
         MeshIdentityCommand.Create(),
         MeshReplayBakeCommand.Create(),
     };
@@ -420,7 +417,7 @@ public static class MeshCommand {
     /// <param name="verb">The verb a refusal names.</param>
     /// <param name="identity">The identity.</param>
     /// <returns><see langword="true"/> when the identity was resolved.</returns>
-    internal static bool TryIdentity(string? named, string? build, string buildDirectory, string extension, string verb, out UInt128 identity) {
+    public static bool TryIdentity(string? named, string? build, string buildDirectory, string extension, string verb, out UInt128 identity) {
         if (named is not null) {
             if ((build is null) && UInt128.TryParse(s: named, style: NumberStyles.HexNumber, provider: CultureInfo.InvariantCulture, result: out identity)) { return true; }
 

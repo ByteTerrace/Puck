@@ -77,12 +77,20 @@ public static class DocumentDeclarations {
     /// <returns>Every top-level declaration, and the sources that did not parse cleanly: a source with a parse error is
     /// named there even when recovery kept some of its declarations, so a caller that needs every declaration can tell
     /// its answer is partial.</returns>
-    public static (IReadOnlyList<DocumentDeclaration> Declarations, IReadOnlyList<string> Unparsed) Index(string directory, Func<string, IDocumentVocabulary> vocabularyFor) {
+    public static (IReadOnlyList<DocumentDeclaration> Declarations, IReadOnlyList<string> Unparsed) Index(string directory, Func<string, IDocumentVocabulary> vocabularyFor) =>
+        Index(files: Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*.puck"), vocabularyFor: vocabularyFor);
+    /// <summary>Indexes the given <c>.puck</c> sources, in ordinal path order, as <see cref="Index(string, Func{string, IDocumentVocabulary})"/>
+    /// does for a directory: for a caller that chooses the sources itself.</summary>
+    /// <param name="files">The sources' paths.</param>
+    /// <param name="vocabularyFor">The vocabulary a source's text reads with.</param>
+    /// <returns>Every top-level declaration, and the sources that did not parse cleanly.</returns>
+    public static (IReadOnlyList<DocumentDeclaration> Declarations, IReadOnlyList<string> Unparsed) Index(IEnumerable<string> files, Func<string, IDocumentVocabulary> vocabularyFor) {
+        ArgumentNullException.ThrowIfNull(argument: files);
         ArgumentNullException.ThrowIfNull(argument: vocabularyFor);
         var declarations = new List<DocumentDeclaration>();
         var unparsed = new List<string>();
 
-        foreach (var path in Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*.puck").Order(comparer: StringComparer.Ordinal)) {
+        foreach (var path in files.Order(comparer: StringComparer.Ordinal)) {
             var source = File.ReadAllText(path: path);
             var slashed = path.Replace(oldChar: '\\', newChar: '/');
 

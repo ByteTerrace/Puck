@@ -6,7 +6,7 @@ namespace Puck.Cli.Gate;
 
 /// <summary>What a gate step runs, and so when the plan takes it: the plan-driven kinds run only when the change's
 /// <see cref="AffectedPlan"/> chose something for them.</summary>
-public enum GateStepKind { Locks, Build, FileApp, CopyCli, Suites, Tests, CanaryChecks, DocsLinks, Puck, DeviceSuite, Baseline, Canaries }
+public enum GateStepKind { Locks, Build, FileApp, CopyCli, Suites, Tests, CanaryChecks, DocsCheck, Puck, DeviceSuite, Baseline, Canaries }
 public sealed record GateStep(string Name, GateStepKind Kind, string[] Arguments, bool Heavy = false, bool Gpu = false, bool Sources = false);
 /// <summary>The ordered batch qualification, shared by execution, help and the documentation laws.</summary>
 public static class GatePlan {
@@ -34,7 +34,7 @@ public static class GatePlan {
         new("suites", GateStepKind.Suites, [.. SuiteArguments(suite: "<suite>"), .. CliTestRun.CpuSelection], Heavy: true),
         new("tests", GateStepKind.Tests, ["test", "<test-paths>"], Heavy: true),
         new("canary manifests", GateStepKind.CanaryChecks, [.. AffectedCommand.CanaryCheckArguments(directories: ["<canaries>"])]),
-        new("docs links", GateStepKind.DocsLinks, AffectedCommand.DocsLinksArguments),
+        new("docs check", GateStepKind.DocsCheck, AffectedCommand.DocsCheckArguments),
         new("format", GateStepKind.Puck, ["format", "--check", "--file-list", "<file list>"], Sources: true),
         // The generated files that build nothing, the one list CI's ledgers job runs too (`puck generate --check`).
         new("generate", GateStepKind.Puck, ["generate", "--check"]),
@@ -49,11 +49,11 @@ public static class GatePlan {
     ];
     /// <summary>Every check omitted from the batch needs an explicit decision here.</summary>
     public static readonly IReadOnlyDictionary<string, string> CheckExclusions = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
-        ["agents link"] = "Checks one machine's harness links in one checkout, state outside the change.",
         ["compile"] = "Needs a tree and output; affected runs the shipped catalog check when reached.",
         ["deps update"] = "Asks the package feeds what would move, state outside the change; the weekly dependency workflow runs it.",
         ["embed lock"] = "Needs an authored embedding root; checked by its owning change.",
         ["migrate"] = "Needs a named migration and source path; no migration is implied by qualification.",
+        ["setup"] = "Checks one checkout's skills link and hooks path, state outside the change.",
     };
 
     /// <summary>The Release run of one suite over the binaries the solution build wrote. Microsoft.Testing.Platform hands
@@ -75,7 +75,7 @@ public static class GatePlan {
         GateStepKind.Suites => " (by the running gate, for each suite the change reaches, up to --suite-jobs at once)",
         GateStepKind.Tests => " (only when the change reaches a test path)",
         GateStepKind.CanaryChecks => " (only when a canary manifest's prose alone changed)",
-        GateStepKind.DocsLinks => " (only when the change reaches the documentation corpus)",
+        GateStepKind.DocsCheck => " (only when the change reaches the documentation corpus)",
         GateStepKind.Baseline => " (only when the change reaches its inputs)",
         GateStepKind.Canaries => " (only --gpu, for the canaries the change reaches)",
         _ => (step.Gpu ? " (only --gpu)" : (step.Sources ? " (only when sources changed)" : string.Empty)),
@@ -106,8 +106,8 @@ public static class GatePlan {
                 case GateStepKind.CanaryChecks:
                     if (affected.CanaryChecks.Count > 0) { yield return step with { Arguments = AffectedCommand.CanaryCheckArguments(directories: affected.CanaryChecks) }; }
                     continue;
-                case GateStepKind.DocsLinks:
-                    if (affected.DocsLinks) { yield return step; }
+                case GateStepKind.DocsCheck:
+                    if (affected.DocsCheck) { yield return step; }
                     continue;
                 case GateStepKind.Baseline:
                     if (affected.Baselines.Any(predicate: artifact => (artifact.Name == step.Arguments[1]))) { yield return step; }

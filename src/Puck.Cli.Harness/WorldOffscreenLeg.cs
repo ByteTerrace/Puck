@@ -6,7 +6,7 @@ using System.Text;
 namespace Puck.Cli;
 
 /// <summary>
-/// The leg machinery a verb that boots an authored world offscreen once per backend shares (<c>puck counters</c>,
+/// The leg machinery a verb that boots an authored world offscreen once per backend shares (<c>puck bench counters</c>,
 /// <c>puck soak</c>): resolve the World build for the checkout's sources, keeping a build's
 /// logs beside the run's transcripts, then run one World process per backend from fresh state with the verb's script on
 /// standard input, closed by <c>wire.errors</c> and <c>quit</c>, and require every scripted command answered as

@@ -2,23 +2,32 @@ using System.CommandLine;
 
 namespace Puck.Cli.Shaders;
 
-/// <summary><c>puck shaders</c> — shader authoring verbs that sit outside the ordinary build-time shader
-/// build.</summary>
+/// <summary><c>puck shaders</c> — the shader tools outside the build: compile one stage, compile, package or inspect a
+/// pipeline, print interfaces, measure loop weight, prune the compiler cache, and collect or compare SPIR-V across hosts.
+/// Subverbs that compose a world document or open a device live with the world verbs and are composed in by the
+/// root.</summary>
 public static class ShadersCommand {
-    public static Command Create() {
+    /// <summary>Creates the verb.</summary>
+    /// <param name="composed">The subverbs another assembly provides (<c>specialize</c>, <c>statistics</c>), listed with
+    /// this assembly's own in ordinal name order.</param>
+    /// <returns>The <c>shaders</c> command.</returns>
+    public static Command Create(IEnumerable<Command> composed) {
         var command = new Command(
-            description: "Shader authoring verbs.",
+            description: "Shader tools outside the build: compile, inspect, specialize and compare shaders.",
             name: "shaders"
         );
 
-        command.Subcommands.Add(item: CacheCommand.Create());
-        command.Subcommands.Add(item: CompareCommand.CreateCollect());
-        command.Subcommands.Add(item: CompareCommand.Create());
-        command.Subcommands.Add(item: CompileShaderCommand.Create());
-        command.Subcommands.Add(item: InterfaceCommand.Create());
-        command.Subcommands.Add(item: LoopWeightCommand.Create());
-        command.Subcommands.Add(item: PackageCommand.Create());
-        command.Subcommands.Add(item: PipelineCommand.Create());
+        foreach (var subcommand in new[] {
+            CacheCommand.Create(),
+            CompareCommand.CreateCollect(),
+            CompareCommand.Create(),
+            CompileShaderCommand.Create(),
+            InterfaceCommand.Create(),
+            LoopWeightCommand.Create(),
+            PipelineCommand.Create(),
+        }.Concat(second: composed).OrderBy(keySelector: static subcommand => subcommand.Name, comparer: StringComparer.Ordinal)) {
+            command.Subcommands.Add(item: subcommand);
+        }
         return command;
     }
 }

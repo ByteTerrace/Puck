@@ -2,7 +2,7 @@ namespace Puck.Cli;
 
 /// <summary>
 /// The hand-written documentation corpus: every markdown page a reader or an agent takes as current, derived from the
-/// tree and never listed by hand. <c>puck docs links</c> checks it, and <c>puck affected</c> selects that check when a
+/// tree and never listed by hand. <c>puck docs check</c> checks it, and <c>puck affected</c> selects that check when a
 /// change touches one of its pages. A page belongs when its path is one of:
 /// <list type="bullet">
 /// <item><description><c>AGENTS.md</c> or <c>README.md</c> at the repository root;</description></item>

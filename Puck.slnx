@@ -19,7 +19,6 @@
         <Project Path="src/Puck.Cli.Format/Puck.Cli.Format.csproj" />
         <Project Path="src/Puck.Cli.Gate/Puck.Cli.Gate.csproj" />
         <Project Path="src/Puck.Cli.Harness/Puck.Cli.Harness.csproj" />
-        <Project Path="src/Puck.Cli.Laws/Puck.Cli.Laws.csproj" />
         <Project Path="src/Puck.Cli.Release/Puck.Cli.Release.csproj" />
         <Project Path="src/Puck.Cli.Runs/Puck.Cli.Runs.csproj" />
         <Project Path="src/Puck.Cli.Shaders/Puck.Cli.Shaders.csproj" />
@@ -114,7 +113,6 @@
         <Project Path="tests/Puck.Cli.Format.Tests/Puck.Cli.Format.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Gate.Tests/Puck.Cli.Gate.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Harness.Tests/Puck.Cli.Harness.Tests.csproj" />
-        <Project Path="tests/Puck.Cli.Laws.Tests/Puck.Cli.Laws.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Release.Tests/Puck.Cli.Release.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Runs.Tests/Puck.Cli.Runs.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Shaders.Tests/Puck.Cli.Shaders.Tests.csproj" />

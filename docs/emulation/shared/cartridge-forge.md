@@ -358,7 +358,7 @@ exclusive guard's safety.
 `CartridgeCost` advises on per-frame work. That model counts abstract work units—one unit is an
 eleventh of a `set` step writing a literal to a variable—and compares the
 total against a per-frame reservation. The weights are measured, not estimated:
-[`puck cartridge-cost`](../../reference/cli.md#puck-cartridge-costcartridge-cost-measurement)
+[`puck bench calibrate cartridges`](../../reference/cli.md#puck-bench-calibrate)
 boots `CartridgeCostMeasurement`'s probe documents on the emulated Color and Advanced machines and reports the
 largest per-frame iteration count each sustains at full frame rate, and cost per
 iteration is inversely proportional to that. Each target has its own weights and reservation;
@@ -367,7 +367,7 @@ changing `/target` can change the estimate and observed cadence. Cross-target un
 A primitive with no measured weight prices as `Unmodeled`, leaving the document without usable cost advice.
 Cost alone does not refuse compilation, so a probe past a reservation still
 compiles and simply misses frames. Adding a primitive therefore means measuring
-it: add its shape to `CartridgeCostMeasurement.Shapes`, run `puck cartridge-cost`,
+it: add its shape to `CartridgeCostMeasurement.Shapes`, run `puck bench calibrate cartridges`,
 and fold the reported capacities into the weights. CGB exports are 32 KiB; AGB exports are
 64 KiB. Source hashes identify canonical source; they are distinct from the
 engine's hash of exported ROM bytes. `CartridgeCompilation.Variables` and `.Arrays` map source names to native

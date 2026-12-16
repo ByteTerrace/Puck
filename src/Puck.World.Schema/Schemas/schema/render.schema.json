@@ -1034,7 +1034,7 @@
             "title": "WorldFrameBar"
           },
           "rules": {
-            "description": "What the device spends on each quantity the rule work sheet prices, as puck bench rules measured it there. Rule admission converts the sheet to time with each device\u0027s figures and holds the slowest device the world authors to the tick\u0027s rule budget (WorldRuleTimePricing); a device without figures is priced at the slowest calibrated device\u0027s, and says so.",
+            "description": "What the device spends on each quantity the rule work sheet prices, as puck bench calibrate rules measured it there. Rule admission converts the sheet to time with each device\u0027s figures and holds the slowest device the world authors to the tick\u0027s rule budget (WorldRuleTimePricing); a device without figures is priced at the slowest calibrated device\u0027s, and says so.",
             "type": [
               "object",
               "null"
@@ -1065,7 +1065,7 @@
                 "type": "integer"
               },
               "host": {
-                "description": "Picoseconds per unit of the host\u0027s own passes beside the rules that run no program (Units): a slot a decision\u0027s perception image visits as it freezes, and each unit its neighbourhood\u0027s rebuild spends keying, sorting and grouping points. Measured by puck bench rules\u0027 host leg. A host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at Binding and Check.",
+                "description": "Picoseconds per unit of the host\u0027s own passes beside the rules that run no program (Units): a slot a decision\u0027s perception image visits as it freezes, and each unit its neighbourhood\u0027s rebuild spends keying, sorting and grouping points. Measured by puck bench calibrate rules\u0027 host leg. A host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at Binding and Check.",
                 "type": "integer"
               },
               "growth": {

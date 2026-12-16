@@ -82,7 +82,7 @@ show rather than at the flattened chord's end.
 
 ## Silhouette targets, view by view
 
-Each is checkable on `puck mesh preview`'s views (author frame, azimuth 0 the
+Each is checkable on `puck creation preview`'s views (author frame, azimuth 0 the
 front, +90 the bird's own left, elevation 90 from above), where every triangle
 shows its palette albedo and paints are omitted, so these are statements about
 form alone. The critic's hard fails (a seam, a tear, an open edge drawn red, a

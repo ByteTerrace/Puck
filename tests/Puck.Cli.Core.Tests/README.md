@@ -6,7 +6,9 @@ directories and a root's invocation. `RunDirectorySweepLawTests` checks that a
 sweep removes a stale run directory of any depth and leaves a link out of its
 root untouched. `CliProcessHandshakeTests` checks that
 output can release a final stdin command without closing input early, and that
-early exit and timeout remain bounded. The suite references `Puck.Cli.Core`
+early exit and timeout remain bounded. `CheckoutBuildLockLawTests` serializes the builds of one checkout,
+`ReferenceAssemblyRecoveryLawTests` repairs a diagnosed corrupt reference once, and `SetupCommandLawTests` holds
+`puck setup` to making the skills link and the hooks path without replacing what it did not make. The suite references `Puck.Cli.Core`
 and the shared run-directory policy's `Puck.Confinement` leaf.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).

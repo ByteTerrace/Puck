@@ -18,11 +18,10 @@ public static class DeclarationsCommand {
         var options = new DeclarationsOptions {
             Attribute = null,
             Base = null,
-            Doc = false,
             Exclude = [],
             Include = [],
             Json = false,
-            Kinds = new HashSet<string>(comparer: StringComparer.Ordinal),
+            Kinds = AnalysisKinds.TypeKinds,
             Members = false,
             Name = null,
             Quiet = false,
@@ -33,40 +32,12 @@ public static class DeclarationsCommand {
             .Select(selector: static record => (record.Path, record.SimpleName!))];
     }
 
-    // The requested kinds, empty for "every type kind", or null with the error already written.
-    private static IReadOnlySet<string>? ParseKinds(string? raw) {
-        if (raw is null) {
-            return new HashSet<string>(comparer: StringComparer.Ordinal);
-        }
-
-        var requested = raw.Split(
-            options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries,
-            separator: ','
-        )
-            .Select(selector: static kind => kind.ToLowerInvariant())
-            .ToHashSet(comparer: StringComparer.Ordinal);
-
-        foreach (var kind in requested) {
-            if (
-                !DeclarationsWalker.TypeKinds.Contains(item: kind) &&
-                !DeclarationsWalker.MemberKinds.Contains(item: kind)
-            ) {
-                Console.Error.WriteLine(value: $"declarations: unknown kind '{kind}' (known: {string.Join(
-                    separator: ", ",
-                    values: DeclarationsWalker.TypeKinds.Concat(second: DeclarationsWalker.MemberKinds).Order(comparer: StringComparer.Ordinal)
-                )}).");
-
-                return null;
-            }
-        }
-
-        return requested;
-    }
     private static int Run(
         string? attribute,
         string? baseFragment,
-        bool doc,
+        bool contains,
         string[] exclude,
+        bool ignoreCase,
         string[] include,
         bool json,
         string? kind,
@@ -74,17 +45,16 @@ public static class DeclarationsCommand {
         string? name,
         bool quiet,
         string[] roots) {
-        var kinds = ParseKinds(raw: kind);
-
-        if (kinds is null) {
-            return 2;
+        if (AnalysisKinds.Parse(absent: AnalysisKinds.TypeKinds, namespaces: false, raw: kind, verb: "declarations") is not { } kinds) {
+            return CliExit.Refused;
         }
 
         var options = new DeclarationsOptions {
             Attribute = attribute,
             Base = baseFragment,
-            Doc = doc,
+            Contains = contains,
             Exclude = [.. exclude.Select(selector: static glob => new CliGlob(glob: glob))],
+            IgnoreCase = ignoreCase,
             Include = [.. include.Select(selector: static glob => new CliGlob(glob: glob))],
             Json = json,
             Kinds = kinds,
@@ -103,7 +73,7 @@ public static class DeclarationsCommand {
         );
 
         if (files is null) {
-            return 2;
+            return CliExit.Refused;
         }
 
         var corpus = SourceCorpus.Parse(
@@ -124,13 +94,14 @@ public static class DeclarationsCommand {
     public static Command Create() {
         var attributeOption = new Option<string?>(name: "--attribute") { Description = "Keep declarations carrying an attribute whose name contains this fragment (ordinal)." };
         var baseOption = new Option<string?>(name: "--base") { Description = "Keep declarations whose base list contains this fragment (ordinal); types only." };
-        var docOption = new Option<bool>(name: "--doc") { Description = "Also emit XML-doc cref targets, filtered by --name alone." };
+        var containsOption = new Option<bool>(name: "--contains") { Description = "Treat --name as a substring of the declared name rather than the exact simple name." };
         var excludeOption = new Option<string[]>(name: "--not") { DefaultValueFactory = static _ => [], Description = "Exclude glob (repeatable; a glob with no '/' matches a file OR directory basename)." };
+        var ignoreCaseOption = new Option<bool>(name: "--ignore-case") { Description = "Match --name case-insensitively." };
         var includeOption = new Option<string[]>(name: "--glob") { DefaultValueFactory = static _ => [], Description = "Include glob (repeatable; a glob with no '/' matches the basename)." };
         var jsonOption = CliOptions.Json();
-        var kindOption = new Option<string?>(name: "--kind") { Description = "Comma-separated kinds: class, struct, record, interface, enum, delegate, method, property, field, event, ctor. Absent means every type kind." };
+        var kindOption = new Option<string?>(name: "--kind") { Description = $"Comma-separated kinds, as references takes them: {AnalysisKinds.Known(namespaces: false)}; type and member name every kind of each. Absent means type." };
         var membersOption = new Option<bool>(name: "--members") { Description = "List members inside each type (implied by a member --kind)." };
-        var nameOption = new Option<string?>(name: "--name") { Description = "Keep declarations whose declared simple name contains this fragment (ordinal)." };
+        var nameOption = new Option<string?>(name: "--name") { Description = "Keep declarations whose simple name is exactly this (ordinal), as references matches its name." };
         var quietOption = new Option<bool>(name: "--quiet") { Description = "Print nothing; report the verdict in the exit code alone." };
         var rootsArgument = new Argument<string[]>(name: "path") {
             Arity = ArgumentArity.ZeroOrMore,
@@ -144,8 +115,9 @@ public static class DeclarationsCommand {
             rootsArgument,
             attributeOption,
             baseOption,
-            docOption,
+            containsOption,
             excludeOption,
+            ignoreCaseOption,
             includeOption,
             jsonOption,
             kindOption,
@@ -155,21 +127,30 @@ public static class DeclarationsCommand {
         };
 
         CliOptions.Exclusive(command, jsonOption, quietOption);
+        command.Validators.Add(item: result => {
+            if ((result.GetResult(option: nameOption) is not { Implicit: false }) && ((result.GetResult(option: containsOption) is { Implicit: false }) || (result.GetResult(option: ignoreCaseOption) is { Implicit: false }))) {
+                result.AddError(errorMessage: "--contains and --ignore-case say how --name matches and require --name.");
+            }
+        });
         command.Detail(detail: $"""
             Output is `path:line:col decl <kind> <qualified name>[ : <base list>]`, sorted by
             path then position. Both record forms report the kind `record`. {FileWalk.WalkSummary}
 
+            --name, --contains, --ignore-case and --kind take what `puck references` takes, so a
+            query moves between the two tiers unchanged (references alone takes `namespace`).
+
             This tier reads syntax, not symbols: it sees every .cs file on disk, including the
             ones no project compiles, but it matches names rather than resolving them. Use
-            `puck references` for who-uses-what.
+            `puck references` for who-uses-what, and for documentation `cref` uses.
 
             Exit codes: 0 found, 1 nothing found, 2 usage error.
             """);
         command.SetAction(action: parseResult => Run(
             attribute: parseResult.GetValue(option: attributeOption),
             baseFragment: parseResult.GetValue(option: baseOption),
-            doc: parseResult.GetValue(option: docOption),
+            contains: parseResult.GetValue(option: containsOption),
             exclude: parseResult.GetRequiredValue(option: excludeOption),
+            ignoreCase: parseResult.GetValue(option: ignoreCaseOption),
             include: parseResult.GetRequiredValue(option: includeOption),
             json: parseResult.GetValue(option: jsonOption),
             kind: parseResult.GetValue(option: kindOption),
