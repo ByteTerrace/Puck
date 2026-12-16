@@ -5,8 +5,12 @@ namespace Puck.Cli.Bench;
 
 /// <summary>How a reading answers a change in the code or in the machine, which decides how a comparison reads it.</summary>
 internal enum BenchmarkReadingKind {
-    /// <summary>Counted per tick and exact: compared exactly on any machine under any load.</summary>
+    /// <summary>Counted per tick and exact: compared exactly on any machine under any load, and across backends.</summary>
     Deterministic,
+    /// <summary>Exact on one backend: compared exactly between two runs on the same backend, never across backends.</summary>
+    PerBackend,
+    /// <summary>An allocation reading: compared only as zero or not zero.</summary>
+    ZeroNonzero,
     /// <summary>Counted over rendered frames or iterations, so it is read with its denominator under like conditions.</summary>
     Cadence,
     /// <summary>A timing, or work that depends on residency and what the machine was doing: read in a quiet window.</summary>
@@ -29,7 +33,7 @@ internal static class BenchmarkMetrics {
     /// <summary>Names a chapter in a metric: its name lower-cased with every run of other characters one hyphen.</summary>
     /// <param name="name">The chapter's name.</param>
     /// <returns>The slug.</returns>
-    public static string Slug(string name) => BenchmarkCommand.ChapterSlug(name: name);
+    public static string Slug(string name) => RouteBenchmarks.ChapterSlug(name: name);
 
     /// <summary>Reads every number a chapter's report holds as a named metric: the frame statistics, the hitch count, each
     /// GPU pass's mean and longest, each pass detail's mean count a frame (<c>work.&lt;node&gt;:&lt;pass&gt;.&lt;detail&gt;.&lt;count&gt;</c>,
@@ -71,6 +75,19 @@ internal static class BenchmarkMetrics {
                 }
             }
         }
+        if (chapter["tour"] is JsonObject tour) {
+            foreach (var (name, value) in tour) { Add(metrics, name, value, RouteBenchmarks.TourUnit(name: name), BenchmarkReadingKind.Load); }
+        }
+        if (chapter["counts"] is JsonArray counts) {
+            foreach (var count in counts.OfType<JsonObject>()) {
+                Add(metrics, CountName(count: count), count["value"], "count", (count["class"]?.GetValue<string>() switch {
+                    "deterministic" => BenchmarkReadingKind.Deterministic,
+                    "per-backend-deterministic" => BenchmarkReadingKind.PerBackend,
+                    "allocation-zero-nonzero" => BenchmarkReadingKind.ZeroNonzero,
+                    _ => BenchmarkReadingKind.Load,
+                }));
+            }
+        }
         if (chapter["readings"] is JsonObject readings) {
             foreach (var (name, reading) in readings) {
                 Add(metrics, $"reading.{name}", (reading as JsonObject)?["change"], "count", (name.StartsWith(value: "counters.", comparisonType: StringComparison.Ordinal) ? BenchmarkReadingKind.Cadence : BenchmarkReadingKind.Load));
@@ -79,6 +96,12 @@ internal static class BenchmarkMetrics {
 
         return metrics;
     }
+
+    /// <summary>Names a counters reading's count by where it was read: its kind, pass, detail, node and source.</summary>
+    /// <param name="count">The count, as a <c>puck.counters.report.v1</c> run holds it.</param>
+    /// <returns>The name.</returns>
+    public static string CountName(JsonObject count) =>
+        $"kind={count["kind"]?.GetValue<string>()} pass={(count["pass"]?.GetValue<string>() ?? "-")} detail={(count["detail"]?.GetValue<string>() ?? "-")} node={(count["node"]?.GetValue<string>() ?? "-")} source={count["source"]?.GetValue<string>()}";
 
     /// <summary>Reads the numbers of a run's remote authority window as named metrics: its ticks, their rate, the owed steps
     /// it shed, the cost of a tick and each named tick part's mean per tick.</summary>
@@ -107,10 +130,11 @@ internal static class BenchmarkMetrics {
     /// the pass counted any, is compared where both have it and noted where one does not.</summary>
     /// <param name="name">The metric's name.</param>
     /// <returns><see langword="true"/> for a metric a comparison refuses to go on without.</returns>
-    public static bool IsRequired(string name) => !(name.StartsWith(value: "reading.", comparisonType: StringComparison.Ordinal) || name.StartsWith(value: "work.", comparisonType: StringComparison.Ordinal));
+    public static bool IsRequired(string name) => !(name.StartsWith(value: "reading.", comparisonType: StringComparison.Ordinal) || name.StartsWith(value: "work.", comparisonType: StringComparison.Ordinal) || name.StartsWith(value: "kind=", comparisonType: StringComparison.Ordinal));
 
+    // A number as a report holds it: parsed from its file, or set in memory as a count or a reading.
     private static void Add(SortedDictionary<string, BenchmarkMetric> metrics, string name, JsonNode? value, string unit, BenchmarkReadingKind kind) {
-        if (value is JsonValue number && number.TryGetValue<double>(value: out var parsed) && double.IsFinite(d: parsed)) {
+        if ((value is JsonValue number) && (number.TryGetValue<double>(value: out var parsed) || (number.TryGetValue<long>(value: out var whole) && ((parsed = whole) == whole))) && double.IsFinite(d: parsed)) {
             metrics[name] = new BenchmarkMetric(Kind: kind, Unit: unit, Value: parsed);
         }
     }

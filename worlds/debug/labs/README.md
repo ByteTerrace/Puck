@@ -41,8 +41,8 @@ world.wait captures 60
 Run each leg with its own fresh, empty cache directory. Use a new directory on every repeat to keep the destination and marker unstored. These commands use Direct3D 12 on a quiet Windows host with a built World.
 
 ```powershell
-puck lease quiet -- puck benchmark --world worlds/debug/labs/paintings.puck --route paintings --backend directx --cache-dir obj/paintings/cross-01 --output obj/paintings/results
-puck lease quiet -- puck benchmark --world worlds/debug/labs/paintings.puck --route paintings-retreat --backend directx --cache-dir obj/paintings/retreat-01 --output obj/paintings/results
+puck lease quiet -- puck bench route --world worlds/debug/labs/paintings.puck --route paintings --backend directx --cache-dir obj/paintings/cross-01 --output obj/paintings/results
+puck lease quiet -- puck bench route --world worlds/debug/labs/paintings.puck --route paintings-retreat --backend directx --cache-dir obj/paintings/retreat-01 --output obj/paintings/results
 ```
 
 Compare the slowest work time of the `crossing` chapter with `approach` and the 16.67 ms frame budget. Check a separate visual run at the first garden frame against the settled marker. For the retreat, compare `world.residency` and `host.memory owners` at the turn and ten seconds later. Look for the arrival demand to leave, the unused garden tables to park and their device bytes to retire. A held window image can outlive those tables. A headless walk can verify routing but cannot measure the renderer.
@@ -133,7 +133,7 @@ example an author starts a world from, since everything it seats, frames, binds
 and builds with is the standard's and it declares only its floor, its spawn
 point, its seats and a route. It is also the smallest world that boots, so it
 hosts the benchmark's `walk` route, the remote pair
-(`puck benchmark --world worlds/debug/labs/minimal.puck --route walk --remote local`)
+(`puck bench route --world worlds/debug/labs/minimal.puck --route walk --remote local`)
 and the four-seat run. Its body capacity of 8 leaves room for those seats.
 
 ### Climbing
@@ -446,7 +446,7 @@ What each part uses, all of it the standard's:
   the standard.
 
 The route `companion-run` (`world.benchmark run companion-run`, or
-`puck benchmark --headless --world worlds/debug/labs/companion.puck --route companion-run`)
+`puck bench route --headless --world worlds/debug/labs/companion.puck --route companion-run`)
 plays every part in turn through seat 1's controls, the bell, seat 2's
 companion and the camera feed running throughout, and ends in the guided
 flight with the window on `companion-chase`. Places: `hero`, `second`,
@@ -606,7 +606,7 @@ and judged by state alone:
 
 Its `test` blocks are the verdicts (`puck test worlds/debug/labs/rules.puck --reproduce`,
 which replays every tick with the rule schedules off and compares), and a route:
-`puck benchmark --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck`
+`puck bench route --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck`
 plays them in one World. Each run's report, which `world.benchmark` writes to the
 run's directory (`puck.benchmark.run.v2`), keeps each chapter's measured rule
 sheet (`world.budget.rules --spent`) as raw answers at the chapter's start and
@@ -982,7 +982,7 @@ of the gallery's catalog; its header says what it holds. Its four chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
 station0-table` lists who holds which;
 `WorldEngagement` is the engine's chair contract),
-and its admission lets a remote player sit too: `puck benchmark serve --world
+and its admission lets a remote player sit too: `puck bench serve --world
 worlds/debug/labs/board-games.puck --listen <ip:port> --bundle <dir> --seats 2`
 stages the pair.
 [board-games-stress.puck](board-games-stress.puck) is its stress root, not a
@@ -1293,6 +1293,6 @@ Places: `hero`, `porch`, `road-west` and `trough` (`debug.go <place>`); cameras:
 
 Its benchmark route is `waystation-walk`: across the cobbles in the downpour, under the porch's glass, out past the
 eaves to the trough, and back to the lantern as the rain stops and returns
-(`puck benchmark --world worlds/debug/labs/waystation.puck --route waystation-walk`). Its determinism proof is
+(`puck bench route --world worlds/debug/labs/waystation.puck --route waystation-walk`). Its determinism proof is
 [waystation-tests.puck](waystation-tests.puck) (`puck test worlds/debug/labs/waystation-tests.puck --reproduce`):
 the rain's rows after it stops, thins and returns.

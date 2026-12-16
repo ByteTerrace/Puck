@@ -6,7 +6,7 @@
     "generator": "Puck.World.WorldSchema"
   },
   "title": "Puck counters report (puck.counters.report.v1)",
-  "description": "A puck.counters.report.v1 document: what puck counters read from one authored workload booted offscreen once per backend, every count tagged with the WorkClass its owner declared. Two reports of the same workload at the same code agree on every deterministic count; puck counters compare says where they do not.",
+  "description": "A puck.counters.report.v1 document: what puck bench counters read from one authored workload booted offscreen once per backend, every count tagged with the WorkClass its owner declared. Two reports of the same workload at the same code agree on every deterministic count; puck bench compare says where they do not.",
   "type": [
     "object",
     "null"

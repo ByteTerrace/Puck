@@ -36,5 +36,5 @@ Run a Release build with `-p:PuckAotAnalysis=true` to match CI's AOT/trim analyz
 | Skill | Use when the task involves |
 |---|---|
 | [rendering](../rendering/SKILL.md) | GPU frame cost, shader occupancy, and device allocations. |
-| [world-operator](../world-operator/SKILL.md) | Running `puck bench`, `puck counters`, or live World measurements. |
+| [world-operator](../world-operator/SKILL.md) | Running `puck bench` lanes (`route`, `counters` and the rest) or live World measurements. |
 | [tooling](../tooling/SKILL.md) | MSBuild properties, build identity, and packaging. |

@@ -20,8 +20,8 @@ description: >-
 | Judge tick-pinned body/camera motion or sweeps | `puck motion`, `puck sweep` |
 | Prove disclosure noninterference or run canary checks | `puck disclosure`, `puck canary` |
 | Run live console commands and inspect/capture frames | `puck_worlds` → `puck_world_start` → `puck_world_start_wait` → `puck_exec` → `puck_capture_frame` → `puck_world_stop` |
-| Judge whether a change altered the work done (deterministic counts per backend) | `puck counters`, then `puck counters compare <before> <after>` |
-| Judge whether a change altered timing (the one timing judge) | `puck measure request` over `puck benchmark` or `puck bench frames`, then `puck measure run` |
+| Judge whether a change altered the work done (deterministic counts per backend) | `puck bench counters`, then `puck bench compare <before> <after>` |
+| Judge whether a change altered timing (the one timing judge) | `puck measure request` over a timed `puck bench` lane (`route`, `startup`, `world`, `loops`, `idle`), then `puck measure run` |
 | Read live GPU frame timings and pass counters | `puck_world_start(windowed: true, unbounded: true, measure: true)` + `world.gpu-timing` |
 
 ## Live World discipline and rules that bite

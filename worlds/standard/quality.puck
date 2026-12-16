@@ -280,7 +280,7 @@ render {
       deviceMemoryMiB: 8192
       hostMemoryMiB: 8192
       frameBar { width: 2560, height: 1440, hertz: 60 }
-      // Measured by `puck bench rules`.
+      // Measured by `puck bench calibrate rules`.
       rules {
         setup: 30633
         binding: 54012
@@ -300,7 +300,7 @@ render {
       deviceMemoryMiB: 4608
       hostMemoryMiB: 6144
       frameBar { width: 1920, height: 1080, hertz: 60 }
-      // Measured by `puck bench rules`.
+      // Measured by `puck bench calibrate rules`.
       rules {
         setup: 33085
         binding: 100021

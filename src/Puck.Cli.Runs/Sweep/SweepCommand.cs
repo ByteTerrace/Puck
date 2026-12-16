@@ -36,13 +36,20 @@ public static partial class SweepCommand {
         var scenariosOption = new Option<string[]>(name: "--scenarios") { AllowMultipleArgumentsPerToken = true, Description = "Override the plan's scenario sources with these paths or file patterns; run serially with puck test --jobs 1." };
         var noScenariosOption = new Option<bool>(name: "--no-scenarios") { Description = "Skip the plan's scenario set for a focused tools or tour run." };
         var worldOption = new Option<string>(name: "--world") { Description = $"The world to boot; {DefaultWorld} when omitted." };
-        var artifactOption = new Option<string>(name: "--world-artifact") { Description = "Run this Puck.World entry assembly instead of the build of the checkout's sources. Never builds." };
+        var artifactOption = new Option<string>(name: MeasuredCommand.ArtifactOption) { Description = "Run this Puck.World entry assembly instead of the build of the checkout's sources. Never builds." };
         var backendOption = WorldLaunch.BackendOption(description: "The graphics backend for a new windowed World: auto, directx or vulkan; the document's when omitted. Requires --tour and cannot change an attached World.");
         var captureToolOption = new Option<string>(name: "--capture-tool") { Description = "Load the World's existing GPU capture tool before device creation (pix or renderdoc), so a plan can invoke gpu.capture. Requires a new windowed World." };
         var cacheOption = new Option<string>(name: "--cache-dir") { Description = "The World's device-cache root, shared by fresh Worlds; its per-user default when omitted. Use a writable lane directory in a sandbox." };
         var timeoutOption = CliOptions.Count(defaultValue: 2400, description: "The most seconds the whole run may take, a build excepted: every World call, boot, lease wait and scenario process is bounded by what remains (default 2400).", minimum: 1, name: "--timeout-seconds");
-        var command = new Command(
+        // puck measure reads a numeric signal of the plan's: /signals/<index>/metrics/<key>.
+        var lane = new MeasuredLane(Pointer: static (parse, pointer) => {
+            if (pointer.Split('/') is ["", "signals", var index, "metrics", { Length: > 0 }] && int.TryParse(s: index, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out _)) { return; }
+
+            throw new InvalidDataException(message: $"Metric {pointer} is not a signal metric in report schema {SweepReport.SchemaName}; available pointers: /signals/<index>/metrics/<name> (numeric readings from the plan).");
+        });
+        var command = new MeasuredCommand(
             description: "Sweep a world, the gallery by default: run its tools, read every signal, take the capture tour, and write a report a later sweep compares with.",
+            lane: lane,
             name: Verb
         ) { planOption, outputOption, baselineOption, tourOption, attachOption, noHeadlessOption, stopOption, scenariosOption, noScenariosOption, worldOption, artifactOption, backendOption, captureToolOption, cacheOption, timeoutOption };
 

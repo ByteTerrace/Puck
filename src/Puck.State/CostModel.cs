@@ -3,7 +3,7 @@ using Puck.Maths;
 namespace Puck.State;
 
 /// <summary>Identity and service policy for the portable semantic cost model, whose reference-cycle prices are not
-/// calibrated: rule work is priced in time by <c>RuleCostCalibration</c> (the <c>bench rules</c> run) instead.</summary>
+/// calibrated: rule work is priced in time by <c>RuleCostCalibration</c> (the <c>bench calibrate rules</c> run) instead.</summary>
 public sealed class CostModel {
     /// <summary>Gets the uncalibrated portable model. No host discovery participates in its identity.</summary>
     public static CostModel Default { get; } = new(

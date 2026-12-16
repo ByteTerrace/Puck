@@ -485,7 +485,7 @@ two can read in one tick.
 ### The budget
 
 A sheet is admitted in time, not units. Each device profile a world authors
-(`render.devices`) carries what `puck bench rules` measured each priced
+(`render.devices`) carries what `puck bench calibrate rules` measured each priced
 quantity costs there (`WorldDeviceProfile.Rules`, a `RuleCostCalibration`):
 picoseconds per setup unit, check unit and effect unit, per door (a cell
 write's or an effect arm's fixed cost, `RuleWorkBudget.DoorUnits` on the
@@ -656,7 +656,7 @@ cycles, and the two never add.
 
 Admission runs on heuristic units. The trailing line of `world.budget.rules`
 shows the reference model, the cycle bound, and whether that bound is
-certified. `puck bench rules` measures what the heuristic units cost on a
+certified. `puck bench calibrate rules` measures what the heuristic units cost on a
 device instead (`RuleCostCalibration`), which is what prices a sheet in time.
 The evidence still needed before admission can move to reference cycles is
 described in the costing decision.

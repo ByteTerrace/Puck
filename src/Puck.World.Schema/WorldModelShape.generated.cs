@@ -7355,7 +7355,7 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.World.WorldRoute), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("name", typeof(global::System.String), typeof(global::Puck.World.WorldRoute), "Name", Read | Write | Required, static value => ((global::Puck.World.WorldRoute)value).Name, text: "a route's name, which world.benchmark and puck benchmark take"),
+                M("name", typeof(global::System.String), typeof(global::Puck.World.WorldRoute), "Name", Read | Write | Required, static value => ((global::Puck.World.WorldRoute)value).Name, text: "a route's name, which world.benchmark and puck bench route take"),
                 M("program", typeof(global::System.String), typeof(global::Puck.World.WorldRoute), "Program", Read | Write | Required, static value => ((global::Puck.World.WorldRoute)value).Program, text: "a seat program name"),
                 M("chapters", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.WorldRouteChapter>), typeof(global::Puck.World.WorldRoute), "Chapters", Read | Write | Required, static value => ((global::Puck.World.WorldRoute)value).Chapters),
                 M("seat", typeof(global::System.Int32), typeof(global::Puck.World.WorldRoute), "Seat", Read | Write, static value => ((global::Puck.World.WorldRoute)value).Seat),

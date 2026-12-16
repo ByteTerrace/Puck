@@ -4,9 +4,9 @@ using Puck.Abstractions.Gpu;
 namespace Puck.World;
 
 /// <summary>
-/// A <c>puck.counters.report.v1</c> document: what <c>puck counters</c> read from one authored workload booted
+/// A <c>puck.counters.report.v1</c> document: what <c>puck bench counters</c> read from one authored workload booted
 /// offscreen once per backend, every count tagged with the <see cref="WorkClass"/> its owner declared. Two reports of
-/// the same workload at the same code agree on every deterministic count; <c>puck counters compare</c> says where they
+/// the same workload at the same code agree on every deterministic count; <c>puck bench compare</c> says where they
 /// do not.
 /// </summary>
 /// <param name="Revision">The source the World that produced the counts was built from.</param>

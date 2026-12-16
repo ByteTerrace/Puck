@@ -2613,7 +2613,7 @@ nothing is refused and lists the sources. `--json` prints one line:
 `{"sources":[{"name":…,"counts":{"<kind>":<value>}}],"gpu":{"device":{…},"capabilities":{…},"nodes":[…]},"allocation":{"gcMode":…,"windows":{…}},"kinds":{"<kind>":{"unit":…,"class":…}}}`.
 The `kinds` legend gives every reported kind's unit and class
 (`deterministic`, `per-backend-deterministic` or `pacing`), which
-`puck counters` reads to tag each count.
+`puck bench counters` reads to tag each count.
 A headless host has no `gpu` section. Totals only go up; read twice and subtract
 for a window. A peak kind has `"peak":true` in the legend and holds the largest
 value one staging or build raised since `world.counters <source-or-prefix>

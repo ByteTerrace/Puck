@@ -1,6 +1,6 @@
 # Puck.Cli.Content
 
-Puck.Cli.Content holds content generators and export tools: `branding`, `firmware`, `cartridge-cost` and `wasm-stdlib`.
+Puck.Cli.Content holds content generators and export tools: `branding`, `firmware` and `wasm-stdlib`.
 
 ## Documentation
 

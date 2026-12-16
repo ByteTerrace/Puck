@@ -12744,7 +12744,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `seatPrograms[].operations[][tap].action` | `WorldSeatProgramOp.Tap.Action` | a seat program action |
 | `seatPrograms[].operations[][tap].source` | `WorldSeatProgramOp.Tap.Source` | an input-source id, in the input vocabulary |
 | `seatPrograms[].operations[][rise].source` | `WorldSeatProgramOp.Rise.Source` | an input-source id, in the input vocabulary |
-| `routes[].name` | `WorldRoute.Name` | a route's name, which world.benchmark and puck benchmark take |
+| `routes[].name` | `WorldRoute.Name` | a route's name, which world.benchmark and puck bench route take |
 | `routes[].program` | `WorldRoute.Program` | a seat program name |
 | `routes[].chapters[].name` | `WorldRouteChapter.Name` | a chapter's name, local to its route |
 | `routes[].chapters[].steps[][line].text` | `WorldRouteStep.Line.Text` | console command text |

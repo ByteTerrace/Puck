@@ -39,7 +39,7 @@ Build with `dotnet build src/Puck.SdfVm -c Release -nodeReuse:false`. Single-pro
 
 Measure the **entire frame** on an unbounded, steady view before optimizing one pass ([GPU profiling](references/gpu-profiling.md)):
 
-- Compare wall cost (`world.gpu-timing` with `world.unbounded on`, `world.cadence off`, `world.render-scale auto off`) alongside deterministic counts (`world.counters gpu`, `puck counters compare`, `world.budget`, `world.residency`).
+- Compare wall cost (`world.gpu-timing` with `world.unbounded on`, `world.cadence off`, `world.render-scale auto off`) alongside deterministic counts (`world.counters gpu`, `puck bench compare`, `world.budget`, `world.residency`).
 - Keep `views` off the interpreted shade fallback: `world.counters sdf.residency.shade` should show `interpreted.held == 0` in steady play while `SdfShadeKernels` builds replacements in the background.
 - Keep compute kernels under **16 KB** of `groupshared` memory to avoid NVIDIA occupancy cliffs, and check `registers` / `waves` / `spilled` via `puck shaders statistics` for RADV VGPR pressure.
 - Never allocate GPU heap memory on the frame thread; retryable paths enter `GpuMemoryProvisioning.Defer()` and handle `GpuMemoryRefusedException.Deferred`.
@@ -62,7 +62,7 @@ Full architecture docs: [SDF renderer](../../../docs/rendering/sdf/README.md), [
 |---|---|
 | [gpu-backends](../gpu-backends/SKILL.md) | Direct3D 12 / Vulkan substrate, Enhanced Barriers, arenas, swap chains, validation layers, or GPU fault forensics. |
 | [sdf-authoring](../sdf-authoring/SKILL.md) | Authoring `.puck` creations, primitives, blends, paints, rigs, attachments, or bounded volumes. |
-| [world-operator](../world-operator/SKILL.md) | Starting/attaching to Worlds, `puck_capture_frame`, `puck look`, `puck counters`, or running benchmarks. |
+| [world-operator](../world-operator/SKILL.md) | Starting/attaching to Worlds, `puck_capture_frame`, `puck look`, `puck bench counters`, or running benchmarks. |
 | [puck-world](../puck-world/SKILL.md) | World document schema, server tick, presentation feed, probes, and OS windowing/capture seams. |
 | [physics](../physics/SKILL.md) | Fixed-point contact fields sharing SDF geometry. |
 | [dotnet-performance](../dotnet-performance/SKILL.md) | Managed CPU allocations, SIMD, and cold-path tuning. |

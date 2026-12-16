@@ -3,23 +3,24 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 
+using Puck.Cli.Mesh;
 using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.World.Client;
 
-namespace Puck.Cli.Mesh;
+namespace Puck.Cli.Bench;
 
 /// <summary>
-/// <c>puck mesh scene --world &lt;path&gt;</c>: times the irradiance volume's trace scene (<see cref="SdfMeshIrradianceScene"/>)
+/// <c>puck bench scene --world &lt;path&gt;</c>: times the irradiance volume's trace scene (<see cref="SdfMeshIrradianceScene"/>)
 /// over the static meshes a World stored for a world, with no device: a build from nothing, a trace of probe rays about one
 /// draw, then the scene updated for a change of that draw alone (its mesh replaced by new geometry, then the draw moved,
 /// then the original draws back, then moved again) and traced again. Each build prints the bytes it allocated, and the
-/// first and the restored scene print their GPU export's size and the hash of the tree it holds. Exit codes: 0 timed;
-/// 1 loading failed, or no static group had a stored mesh; 2 a usage error.
+/// first and the restored scene print their GPU export's size and the hash of the tree it holds. Exit codes: 0 timed; 2 a
+/// usage error, a world that did not load, or no static group with a stored mesh.
 /// </summary>
-public static class MeshSceneCommand {
-    private const string Verb = "mesh scene";
+public static class SceneBenchmarks {
+    private const string Verb = "bench scene";
     // The same finest High window and angular quadrature as the volume, over a fixed comparison reach.
     private const int Rays = SdfMeshProbeDepth.HitCount;
     private const float Reach = 200f;
@@ -35,10 +36,23 @@ public static class MeshSceneCommand {
         var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "directx", Description = "The backend the World baked on: directx or vulkan." };
         var waitOption = HeavyLease.WaitOption();
         var command = new Command(
-            description: "Times the irradiance volume's CPU trace scene over a world's stored static meshes: a full build, a trace of probe rays, and the update for a change of one draw (new geometry, a move, the original back, a move again), with the geometries each update built and reused, the bytes each build allocated, and the GPU export's words and tree hash. Reads the store; never writes it.",
+            description: "Time the irradiance volume's CPU trace scene over a world's stored static meshes: a full build, a probe-ray trace and the update for a change of one draw.",
             name: "scene"
         ) { worldOption, changeOption, cacheOption, buildOption, identityOption, backendOption, waitOption };
 
+        command.Detail(detail: """
+            Reads the static meshes a World stored for the world (under the bake identity of --build's World build, or
+            --identity) from the mesh store (--cache-dir's, or the per-user store) and builds the irradiance volume's CPU
+            trace scene over them under the heavy lease, timing each build in seconds and processor seconds with the bytes it
+            allocated: a build from nothing, then the scene updated for a change of one draw (--change, or the draw with the
+            most triangles): its mesh replaced by new geometry, the draw moved, the original draws back, and moved again. A
+            trace of a High-tier window's probe rays about the changed draw follows the first build, the new geometry and the
+            restore, and the first and the restored scene print their GPU export's words and tree hash, which two builds of one
+            scene print alike. It times this CLI's own engine build, so `puck measure` does not run it. Reads the store; never
+            writes it.
+            Exit 0: timed. Exit 2: a usage error, a world that did not load, a store holding no static mesh of the world under
+            the identity, or a --change no draw's label holds.
+            """);
         command.SetAction(action: parseResult => Run(
             backend: parseResult.GetValue(option: backendOption)!,
             wait: parseResult.GetValue(option: waitOption),
@@ -123,7 +137,7 @@ public static class MeshSceneCommand {
         var output = Console.Out;
         var triangles = draws.Sum(selector: static draw => ((long)draw.Mesh.TriangleCount));
 
-        output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh scene: {CliPaths.ToDisplay(fullPath: fullPath)}, {draws.Count} static draw(s) with stored meshes ({missing} without), {triangles} triangles; store {meshes}, bake identity {identity:x32}"));
+        output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Verb}: {CliPaths.ToDisplay(fullPath: fullPath)}, {draws.Count} static draw(s) with stored meshes ({missing} without), {triangles} triangles; store {meshes}, bake identity {identity:x32}"));
         output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"  change: {labels[changed]}, {target.Mesh.TriangleCount} triangles, probes about {new VectorText(decimals: 1, padded: true, value: center)}"));
 
         var full = Timed(label: "build", build: () => SdfMeshIrradianceScene.Build(draws: draws), output: output);

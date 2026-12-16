@@ -11,8 +11,11 @@ using BenchmarkDotNet.Toolchains.InProcess.Emit;
 
 namespace Puck.Cli.Bench;
 
-// The `puck bench` verb: `kernels`, the BenchmarkDotNet microscope over the Maths, SDF and state kernels, beside the
-// `world`, `rules`, `startup`, `frames` and `loops` lanes, which run outside BenchmarkDotNet entirely.
+// The `puck bench` verb, the one home of what time or work costs: `kernels`, the BenchmarkDotNet microscope over the Maths,
+// SDF and state kernels, beside the lanes that run outside BenchmarkDotNet entirely (`world`, `startup`, `loops`, `route`,
+// `idle`, `counters`, `scene`), the calibrations (`calibrate rules`, `calibrate cartridges`), the one comparison of two
+// reports' counts (`compare`), and a route's remote authority (`serve`) and hand-played runs (`fold`). Every lane that
+// times a World build is a MeasuredCommand, so `puck measure` runs it in pairs by the contract it declares.
 //
 // BenchmarkDotNet owns the whole option grammar of `kernels`, so it arrives as one unparsed string[] the switcher reads
 // itself: puck rewrites no token of it, and reads BenchmarkDotNet's own parse only to judge the run's outcome.
@@ -99,8 +102,8 @@ public static class BenchRunner {
     }
 
     /// <summary>Creates the <c>bench</c> verb.</summary>
-    /// <param name="sampleHost">The host sampler the <c>world</c>, <c>startup</c> and <c>frames</c> lanes record their load with, or
-    /// <see langword="null"/> to record none.</param>
+    /// <param name="sampleHost">The host sampler the timed lanes record their load with, or <see langword="null"/> to
+    /// record none.</param>
     /// <returns>The verb.</returns>
     public static Command Create(BenchHostSample? sampleHost = null) {
         var benchmarkArguments = CliOptions.Forwarded(
@@ -113,17 +116,28 @@ public static class BenchRunner {
         ) { benchmarkArguments };
         var worldArgument = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = $"The world's asset package folder, .puck source or .world.json document. Default: the official world, {CliPaths.OfficialWorld}." };
         var repeatsOption = CliOptions.Count(defaultValue: 1, description: "How many times the whole lane runs, 1 to 100; each metric's median, p10 and p90 are taken over them.", maximum: 100, minimum: 1, name: "--repeats");
-        var artifactOption = new Option<string?>(name: "--world-artifact") { Description = "A World build's Puck.World.dll whose engine is measured in place of this CLI's own; the bench code stays this CLI's." };
-        var outputOption = new Option<string?>(name: "--output") { Description = "Parent of a unique run directory that receives report.json (puck.bench.v1)." };
+        var artifactOption = new Option<string?>(name: MeasuredCommand.ArtifactOption) { Description = "A World build's Puck.World.dll whose engine is measured in place of this CLI's own; the bench code stays this CLI's." };
+        var outputOption = new Option<string?>(name: MeasuredCommand.OutputOption) { Description = "Parent of a unique run directory that receives report.json (puck.bench.v1)." };
         var jsonOption = new Option<bool>(name: "--json") { Description = "Print the report (puck.bench.v1) on standard output, with the table on standard error." };
-        var worldCommand = new Command(
+        // The tick path's metrics are named as it measures them (per screen machine among them), so any name is one.
+        var worldLane = new MeasuredLane(Pointer: (parse, pointer) => BenchFigures.Pointer(pointer: pointer, named: static _ => true, samples: parse.GetValue(option: repeatsOption), described: "the lane's metrics, such as idle-tick")) { Replication = repeatsOption };
+        var worldCommand = new MeasuredCommand(
             description: "Time the Puck.World.Server tick path with a plain stopwatch harness.",
+            lane: worldLane,
             name: "world"
         ) { worldArgument, repeatsOption, artifactOption, outputOption, jsonOption };
+        var calibrate = new Command(
+            description: "Measure a unit cost on this machine and print the calibration source code carries.",
+            name: "calibrate"
+        ) { RuleCalibrationBench.Create(), CartridgeCalibrationBench.Create() };
         var command = new Command(
-            description: "Measure kernels, the server tick path, World startup, the edit loops, windowed frames and rule costs.",
+            description: "Measure what time or work costs: kernels, the server tick, World startup, the edit loops, routes, a still World, work counts, the trace scene and unit costs; compare two reports' counts.",
             name: "bench"
-        ) { kernelsCommand, StartupBenchmarks.Create(sampleHost: sampleHost), IterationBenchmarks.Create(sampleHost: sampleHost), FrameBenchmarks.Create(sampleHost), worldCommand, RuleCalibrationBench.Create() };
+        ) {
+            kernelsCommand, worldCommand, StartupBenchmarks.Create(sampleHost: sampleHost), IterationBenchmarks.Create(sampleHost: sampleHost),
+            RouteBenchmarks.Create(sampleHost: sampleHost), IdleBenchmarks.Create(), CountersBench.Create(), SceneBenchmarks.Create(),
+            BenchCompare.Create(), calibrate, RouteBenchmarks.CreateServe(), RouteBenchmarks.CreateFold(),
+        };
 
         kernelsCommand.Detail(detail: """
             Every argument reaches BenchmarkDotNet's switcher unchanged. Job rigor is chosen there and layered over the

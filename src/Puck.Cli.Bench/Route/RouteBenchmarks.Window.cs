@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Nodes;
 using Puck.Abstractions;
 using Puck.Cli.Sweep;
 using Puck.Commands;
@@ -10,7 +11,7 @@ namespace Puck.Cli.Bench;
 // unlocked from ticks and nothing waited on or settled once the timeline is armed; the readings are console lines pinned to
 // the ticks the window opens and closes at, so each is taken in the drain of its own tick, and the change across the window
 // is the difference of the two answers.
-public static partial class FrameBenchmarks {
+public static partial class RouteBenchmarks {
     private const double WindowBudgetMilliseconds = 16.7;
     private const string WindowFrames = "host.frames 4096 16.7 8";
 
@@ -49,18 +50,22 @@ public static partial class FrameBenchmarks {
     ];
 
     // Everything a window needs of the run that owns it.
-    private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, bool AllPasses, string[] ConsoleSettings, Func<string, bool, string> Ask, Action<string, double> Add, List<KeyValuePair<string, string>> Rows, Action<string> Print);
+    private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, bool AllPasses, string[] ConsoleSettings, Func<string, bool, string> Ask, JsonObject Chapter, List<KeyValuePair<string, string>> Rows, Action<string> Print);
 
-    private static IEnumerable<string> WindowMetricNames(string stop) =>
-        [.. FrameFields.Select(field => $"{stop}.window.frames.{field}"), $"{stop}.window.frames.over", $"{stop}.window.frames.missed",
-            .. FrameFields.Select(field => $"{stop}.window.{FrameWork}.{field}"), $"{stop}.window.steps.shed"];
+    // The readings a windowed chapter reports.
+    private static IEnumerable<string> WindowMetricNames() =>
+        [.. FrameFields.Select(static field => $"window.frames.{field}"), "window.frames.over", "window.frames.missed",
+            .. FrameFields.Select(static field => $"window.{FrameWork}.{field}"), "window.steps.shed"];
 
     // The host.frames phase that is the frame thread's own work in an iteration, apart from the waits around it. A window
     // reports it beside the intervals because a display-paced interval only moves by whole refresh periods: work that
     // grows within one period shows here and nowhere in the intervals.
     private const string FrameWork = "produce-work";
 
-    private static string WindowUnit(string name) => ((name.EndsWith(".over", StringComparison.Ordinal) || name.EndsWith(".missed", StringComparison.Ordinal) || name.EndsWith(".shed", StringComparison.Ordinal)) ? "count" : "ms");
+    /// <summary>The unit of a tour chapter's reading: a count of frames or steps, else milliseconds.</summary>
+    /// <param name="name">The reading's name.</param>
+    /// <returns><c>count</c> or <c>ms</c>.</returns>
+    internal static string TourUnit(string name) => ((name.EndsWith(".over", StringComparison.Ordinal) || name.EndsWith(".missed", StringComparison.Ordinal) || name.EndsWith(".shed", StringComparison.Ordinal)) ? "count" : "ms");
 
     // Opens a World display-paced and ready. The renderer-ready wait is the only wait: the cold-bake wait the settled mode
     // takes is what the window leaves to the crossing.
@@ -196,18 +201,18 @@ public static partial class FrameBenchmarks {
                 if (!header.TryGetValue(field, out var value) || !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number)) {
                     throw new InvalidDataException($"{stop.Name}: the window's host.frames lacks a finite {field}.");
                 }
-                run.Add($"{stop.Name}.window.frames.{field}", number);
+                Reading(run.Chapter, $"window.frames.{field}", number);
             }
             foreach (var field in FrameFields) {
                 if (header.TryGetValue($"{FrameWork}.{field}", out var work) && double.TryParse(work, NumberStyles.Float, CultureInfo.InvariantCulture, out var workMilliseconds) && double.IsFinite(workMilliseconds)) {
-                    run.Add($"{stop.Name}.window.{FrameWork}.{field}", workMilliseconds);
+                    Reading(run.Chapter, $"window.{FrameWork}.{field}", workMilliseconds);
                 }
             }
-            if (header.TryGetValue("over", out var over) && double.TryParse(over, NumberStyles.Float, CultureInfo.InvariantCulture, out var overCount)) { run.Add($"{stop.Name}.window.frames.over", overCount); }
-            if (header.TryGetValue("missed", out var missed) && double.TryParse(missed, NumberStyles.Float, CultureInfo.InvariantCulture, out var missedCount)) { run.Add($"{stop.Name}.window.frames.missed", missedCount); }
+            if (header.TryGetValue("over", out var over) && double.TryParse(over, NumberStyles.Float, CultureInfo.InvariantCulture, out var overCount)) { Reading(run.Chapter, "window.frames.over", overCount); }
+            if (header.TryGetValue("missed", out var missed) && double.TryParse(missed, NumberStyles.Float, CultureInfo.InvariantCulture, out var missedCount)) { Reading(run.Chapter, "window.frames.missed", missedCount); }
             var shed = ConsoleReadings.Values(WindowReads[0].Parse, OpenAnswer(WindowReads[0].Open), out _).GetValueOrDefault("steps.shed");
             var shedAfter = ConsoleReadings.Values(WindowReads[0].Parse, frames, out _).GetValueOrDefault("steps.shed");
-            if ((shed is not null) && (shedAfter is not null)) { run.Add($"{stop.Name}.window.steps.shed", Parse(shedAfter) - Parse(shed)); }
+            if ((shed is not null) && (shedAfter is not null)) { Reading(run.Chapter, "window.steps.shed", Parse(shedAfter) - Parse(shed)); }
             text.AppendLine($"  the slowest frames and what each did: the answer's tail, kept in {stop.Name}/frames.txt; {SweepSignals.Read("frames", frames, null).GetValueOrDefault("iterations", "?")} iterations read, budget {WindowBudgetMilliseconds:0.0} ms");
             File.WriteAllText(Path.Combine(folder, "frames.txt"), frames);
         } else {
@@ -220,7 +225,7 @@ public static partial class FrameBenchmarks {
                 text.AppendLine($"  gpu passes {(run.AllPasses ? "(all)" : string.Join(", ", run.Passes))}: unmeasured: no complete timestamp window");
             } else {
                 foreach (var (pass, value) in gpu) {
-                    run.Add($"{stop.Name}.gpu.{pass}", value);
+                    Pass(run.Chapter, pass, value);
                     text.AppendLine($"  gpu {pass}: {value:0.###} ms (rolling mean over the window)");
                 }
             }

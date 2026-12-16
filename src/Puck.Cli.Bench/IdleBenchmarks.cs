@@ -13,8 +13,12 @@ using Puck.World;
 
 namespace Puck.Cli.Bench;
 
-public static partial class BenchmarkCommand {
-    private const string IdleVerb = "benchmark idle";
+/// <summary><c>puck bench idle</c>: an instrument of the work a settled World does held still, and of the work a one-cell
+/// state edit and a one-shape edit cause beyond the still rate.</summary>
+public static partial class IdleBenchmarks {
+    private const string IdleVerb = "bench idle";
+    // The headline metrics a reading reports.
+    private static readonly string[] MetricNames = ["still.work-counts", "still.frame-thread-bytes-per-iteration", "still.sampled-allocated-bytes", "state-edit.world-scale-counts", "shape-edit.world-scale-counts"];
     // An edit's work past the still rate in one count is judged to scale with the world when it is at least this share
     // of what the count held when the still window opened: the work the World did to build and settle the whole world
     // (for a peak, the largest single step of it). A one-cell or one-shape edit proportional to itself costs that cell's
@@ -44,17 +48,21 @@ public static partial class BenchmarkCommand {
         public readonly Option<string> Profile = new("--profile") { DefaultValueFactory = _ => "auto", Description = "The device profile a booted windowed World applies before settling (`world.device-profile`), and whose frame bar sizes its window: a name of render.devices, auto (the default) or none." };
         public readonly Option<int> Timeout = CliOptions.Count("--timeout-seconds", "The reading's wall-time limit, boot and settling included (60..7200, default 1800).", 60, 1800, 7200);
         public readonly Option<string?> Cache = new("--cache-dir") { Description = "The mesh cache directory a booted World uses." };
-        public readonly Option<string?> Artifact = new("--world-artifact") { Description = "A World build's Puck.World.dll to boot in place of the checkout's own build." };
-        public readonly Option<string?> Output = new("--output") { Description = "Parent of a unique run directory that receives report.json (puck.bench.v1, verb benchmark idle), the World's logs and still.nettrace." };
+        public readonly Option<string?> Artifact = new(MeasuredCommand.ArtifactOption) { Description = "A World build's Puck.World.dll to boot in place of the checkout's own build." };
+        public readonly Option<string?> Output = new(MeasuredCommand.OutputOption) { Description = "Parent of a unique run directory that receives report.json (puck.bench.v1, verb bench idle), the World's logs and still.nettrace." };
         public readonly Option<bool> Json = new("--json") { Description = "Print the report on standard output, with the summary on standard error." };
-        public Command Command { get; }
+        public MeasuredCommand Command { get; }
 
-        public IdleOptions() => Command = new Command("idle", "Read the work a settled World does held still, the work a one-cell state edit and a one-shape edit cause beyond the still rate and whether it scales with the world, and the still window's allocation by stack.") {
+        public IdleOptions() => Command = new MeasuredCommand("idle", "Read the work a settled World does held still, the work a one-cell state edit and a one-shape edit cause beyond the still rate and whether it scales with the world, and the still window's allocation by stack.", new MeasuredLane(Pointer: static (_, pointer) => BenchFigures.Pointer(pointer: pointer, named: MetricNames.Contains, samples: 1, described: string.Join(separator: ", ", values: MetricNames))) {
+            ConsoleLines = [StateEdit, ShapeEdit, Setup],
+        }) {
             World, Attach, Headless, Backend, Ticks, StateEdit, ShapeEdit, Setup, EditSeconds, NoTrace, Top, Profile, Timeout, Cache, Artifact, Output, Json,
         };
     }
 
-    private static Command CreateIdle() {
+    /// <summary>Creates the <c>idle</c> lane.</summary>
+    /// <returns>The lane.</returns>
+    public static MeasuredCommand Create() {
         var options = new IdleOptions();
 
         options.Command.SetAction((parse, token) => Task.FromResult(RunIdle(options: options, parse: parse, token: token)));
@@ -93,7 +101,7 @@ public static partial class BenchmarkCommand {
         var headless = parse.GetValue(options.Headless);
         var json = parse.GetValue(options.Json);
         var print = (json ? Console.Error : Console.Out);
-        var directory = RunDirectory(output: parse.GetValue(options.Output));
+        var directory = RouteBenchmarks.RunDirectory(output: parse.GetValue(options.Output));
         var world = Path.GetFullPath(path: parse.GetValue(options.World)!);
         var ticks = parse.GetValue(options.Ticks);
 
@@ -133,7 +141,7 @@ public static partial class BenchmarkCommand {
                 World = world,
             };
 
-            if (!SweepWorld.TryBoot(request, directory, BootTimeout, budget, out live, out var bootError)) {
+            if (!SweepWorld.TryBoot(request, directory, RouteBenchmarks.BootTimeout, budget, out live, out var bootError)) {
                 build.Dispose();
 
                 return CliExit.Refuse(IdleVerb, "boot", $"the World did not boot: {bootError}");
@@ -157,7 +165,7 @@ public static partial class BenchmarkCommand {
 
         try {
             if (windowed) {
-                WaitForRenderer(budget: budget, live: session, print: print.Write);
+                RouteBenchmarks.WaitForRenderer(budget: budget, live: session, print: print.Write, verb: IdleVerb);
                 if (attach is null) {
                     var profile = session.Run($"world.device-profile {CommandEcho.Quote(parse.GetValue(options.Profile) ?? "auto")}", 60);
 
@@ -179,7 +187,7 @@ public static partial class BenchmarkCommand {
                 }
             }
             reading["setup"] = setup;
-            if (windowed && (session.WaitForSettled(settle: TimeSpan.FromSeconds(seconds: DefaultSettleSeconds), progress: line => print.Write($"{Verb}: {line}\n")) is { } unsettled)) {
+            if (windowed && (session.WaitForSettled(settle: TimeSpan.FromSeconds(seconds: RouteBenchmarks.DefaultSettleSeconds), progress: line => print.Write($"{IdleVerb}: {line}\n")) is { } unsettled)) {
                 print.WriteLine($"{IdleVerb}: {unsettled}; taking a partial reading");
             }
 

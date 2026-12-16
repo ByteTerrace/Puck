@@ -3805,7 +3805,7 @@ export type RuleCostCalibration = {
    */
   effect: number;
   /**
-   * Picoseconds per unit of the host's own passes beside the rules that run no program (Units): a slot a decision's perception image visits as it freezes, and each unit its neighbourhood's rebuild spends keying, sorting and grouping points. Measured by puck bench rules' host leg. A host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at Binding and Check.
+   * Picoseconds per unit of the host's own passes beside the rules that run no program (Units): a slot a decision's perception image visits as it freezes, and each unit its neighbourhood's rebuild spends keying, sorting and grouping points. Measured by puck bench calibrate rules' host leg. A host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at Binding and Check.
    */
   host: number;
   /**
@@ -8647,7 +8647,7 @@ export type WorldDeviceProfile = {
    */
   frameBar?: WorldFrameBar | null;
   /**
-   * What the device spends on each quantity the rule work sheet prices, as puck bench rules measured it there. Rule admission converts the sheet to time with each device's figures and holds the slowest device the world authors to the tick's rule budget (WorldRuleTimePricing); a device without figures is priced at the slowest calibrated device's, and says so.
+   * What the device spends on each quantity the rule work sheet prices, as puck bench calibrate rules measured it there. Rule admission converts the sheet to time with each device's figures and holds the slowest device the world authors to the tick's rule budget (WorldRuleTimePricing); a device without figures is priced at the slowest calibrated device's, and says so.
    */
   rules?: RuleCostCalibration | null;
 };
